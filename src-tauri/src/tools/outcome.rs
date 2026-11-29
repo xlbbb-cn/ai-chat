@@ -92,10 +92,13 @@ pub(crate) fn measure(tool: &str, args: &Value, result: &str, duration_ms: u64) 
         ..ToolOutcome::default()
     };
 
-    if tool_output_is_error(result) {
+    // A process that exited non-zero failed even though its text does not start
+    // with "Error": `format_process_output` ends such a result with `Exit code: N`.
+    outcome.exit_code = exit_code_of(result);
+    let process_failed = outcome.exit_code.is_some_and(|code| code != 0);
+    if tool_output_is_error(result) || process_failed {
         outcome.error = Some(error_excerpt(result));
     }
-    outcome.exit_code = exit_code_of(result);
 
     // Per-tool fields the generic rules cannot read off the text.
     let action = args["action"].as_str().unwrap_or("");
@@ -228,10 +231,10 @@ fn error_excerpt(result: &str) -> String {
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .collect();
-    let picked = match lines.first() {
-        Some(&"STDERR:") => lines.get(1).copied().unwrap_or("STDERR:"),
-        Some(first) => first,
-        None => "(no output)",
+    // stdout may come first, so the marker is looked up anywhere in the result.
+    let picked = match lines.iter().position(|line| *line == "STDERR:") {
+        Some(at) => lines.get(at + 1).copied().unwrap_or("STDERR:"),
+        None => lines.first().copied().unwrap_or("(no output)"),
     };
     clip(picked, ERROR_CHARS)
 }
