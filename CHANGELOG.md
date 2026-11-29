@@ -9,6 +9,26 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.10.1](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.10.1) — 2026-11-29
+
+### 新增
+
+- **db,monitor**: 日志载荷上限与自动回收，图片载荷移出数据库 ([`bf36b81`](https://github.com/xlbbb-cn/ai-chat/commit/bf36b8131d09fe94a53c8b5b8dd421559cf48551))
+  - 新增 `log_payload_max_kb`（config，默认 32 KiB，`0` 关闭）： `save_interaction_log` 作为唯一写入口统一截断，保留头 3/4 + 尾 1/4（按字符 边界，CJK 不会被切坏），真实字符数与 FNV-1a 指纹写进 `metadata.payload`； `llm_api` / `llm_error` 另外记录 prompt 摘要（消息数、角色直方图、序列化长度、 指纹），中间被裁掉后仍能辨认这一轮。
+  - `shrink_log_payloads` 把已有超长日志行原地收到预算（分批事务，只改写不删行）； `compact_logs_at` 串起 清理过期 → 收紧载荷 → 附件落盘 → `VACUUM`； `startup_maintenance` 在库超过 256 MB 时于后台执行，有回合在跑就延后到下次启动。
+  - 带图消息的 `data:` URL 移到 `<工作区>/.data/attachments/<fnv1a>.dataurl` （同一张图只存一份），行内只留 `attachment://` 引用；两个读路径还原成逐字节 一致的 `data:` URL，所以发给模型的请求不变（prompt 缓存照旧）。`gc_attachments` 在启动时回收孤立文件；取不回文件的引用由 `normalize_content_parts` 降级成文字 说明，不会让整个会话每次都 400；配置备份带上 `attachments/`。
+  - 「删除会话后压缩数据库」从 设置 → 调试 移到交互监视器顶部，切换即持久化；详情 页对被截断的载荷给出提示。i18n 三语同步，wiki（中/英）记录载荷上限、附件目录与 开关的新位置。
+
+### 文档
+
+- **changelog**: v3.10.0 ([`22bfaca`](https://github.com/xlbbb-cn/ai-chat/commit/22bfacadd15a76aebbc0c616d2cf728256723ce4))
+
+### 杂项
+
+- bump version to 3.10.1 ([`56b667a`](https://github.com/xlbbb-cn/ai-chat/commit/56b667a27f3577cadf6531c76ce91ef258a6f386))
+
+**完整对比**：[v3.10.0...v3.10.1](https://github.com/xlbbb-cn/ai-chat/compare/v3.10.0...v3.10.1)
+
 ## [v3.10.0](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.10.0) — 2026-11-29
 
 ### 新增
