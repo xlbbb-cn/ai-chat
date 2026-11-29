@@ -9,6 +9,31 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.10.2](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.10.2) — 2026-11-29
+
+### 新增
+
+- **env**: 插件子进程挂载托管环境，提示词只留一行 APP_RUN_ENV ([`5922acd`](https://github.com/xlbbb-cn/ai-chat/commit/5922acd96134c4fa0daeba5b62ec4b0aba8c36e6))
+  - 插件子进程按 ready.json 把 <app_data>/env 的 bin、uv 目录与 venv Scripts 挂到 PATH，并设置 VIRTUAL_ENV、清除 PYTHONHOME；解释器与 manifest 的 command 先在挂载目录里解析，plugin.json 的 env 仍可覆盖
+  - prepend_to_path 收进 env.rs，run_shell 与插件子进程共用同一实现
+  - 系统提示词删除 ENVIRONMENT 清单块，改为一行 APP_RUN_ENV=<root>， 仍只在启用 run_shell 时注入；pending 时仍落地 setup-env 手册但不宣告
+
+### 性能
+
+- **prompt**: 按轮文本移出系统提示，子智能体提示词按工具裁剪 ([`e6706c9`](https://github.com/xlbbb-cn/ai-chat/commit/e6706c9fa9a5831cafd024d0d1597386eb38bf72))
+  - 系统提示改为逐轮字节不变：agent picks、declined 提示、explicit-invocation 合并成 `INTERNAL CONTEXT - THIS TURN` 尾块，放在 append-only 历史之后；技能上下文、摘要与历史 不再因为一次选择器判定而整段失效（prompt 缓存优先）。
+  - agents 块不再按选择器收窄，改全量按 id 排序——每轮变化的块比重打一次前缀贵得多。
+  - `self_evolution_prompt` 增加 tools 参数：没有 `experience` / `memory` 的子智能体不再收到 对应契约，最简 agent 每任务省约 2.5k 字符。
+  - 手册：共享的 Python/portability 段抽成 `python-and-portability.md`，三本作者手册改为一行 指针；`mcp_self write` 与 `agent_admin save` 增加 `manuals::require_read` 先读门。
+  - 去重：`[WAIT_EVT]` 规则只留在 nudge、plugin 描述删掉与 action 参数重复的条目、MEMORY 块 删掉与 schema 重复的 scope 语义；planner 任务字段改条目式并补「描述须自包含」，维护提示词 合并重复的工具/禁改文件规则。
+  - 文档：新增 docs/prompt-optimization-review.md，docs/agents/architecture.md 同步花名册行为。
+
+### 杂项
+
+- bump version to 3.10.2 ([`682e3fe`](https://github.com/xlbbb-cn/ai-chat/commit/682e3fe91a37df0ca0726128b438a8f77d087217))
+
+**完整对比**：[v3.10.1...v3.10.2](https://github.com/xlbbb-cn/ai-chat/compare/v3.10.1...v3.10.2)
+
 ## [v3.10.1](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.10.1) — 2026-11-29
 
 ### 新增
