@@ -63,6 +63,8 @@ Top controls:
 - **Compact database** applies the policy again and runs `VACUUM`;
 - **chat history `history` is never pruned automatically**.
 
+The other direction is deliberate too: deleting a session deletes its own `api_requests` / `interaction_log` rows. Only rows left in the log tables by an older build — whose session no longer exists — are swept by the window above at startup.
+
 ### Privacy
 
 `llm_api` input includes the full request body: system prompt, conversation, attachment text and tool results may all be there. Request bodies are the main driver of `chat.db` growth and may contain secrets or business data. Compact/clear logs before sharing `chat.db` or an export.
@@ -160,7 +162,7 @@ Notes:
 | Symptom | Explanation |
 | --- | --- |
 | Monitor is empty | No interactions in this session, or logs were cleared |
-| Disk usage did not shrink after clearing | Deleting rows does not shrink the file; run **Compact database** |
+| Disk usage did not shrink after clearing | Deleting rows does not shrink the file; run **Compact database** (or turn on the setting that rewrites it after a session delete) |
 | Compaction is slow | `VACUUM` on a large database takes time; do not click repeatedly |
 | Release build has no `app-<date>.log` | By design; use the Interaction Monitor and MCP logs |
 | Logs contain secrets | Request bodies include prompts and tool results; clean before exporting/sharing |

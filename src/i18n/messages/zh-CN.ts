@@ -528,6 +528,9 @@ const zhCN: Messages = {
             retention: "日志保留天数",
             retentionHint:
                 "启动时和压缩数据库时删除更早的日志。0 = 永久保留。",
+            vacuumAfterDelete: "删除会话后压缩数据库",
+            vacuumAfterDeleteHint:
+                "删会话只释放行、不缩小文件。打开后，只要腾出 32 MB 以上就在后台重写文件；运行中不影响使用，但需要与数据库等量的空闲磁盘。",
             monitors: "监视器",
             monitorsHint: "每行打开只读对话框；运行中的回合在结束后可读。",
             interactionMonitor: "交互监视器",

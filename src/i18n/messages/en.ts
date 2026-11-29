@@ -584,6 +584,9 @@ const en = {
             retention: "Log retention (days)",
             retentionHint:
                 "Delete logs older than this at startup and on Compact DB. 0 = keep forever.",
+            vacuumAfterDelete: "Compact the database after deleting a chat",
+            vacuumAfterDeleteHint:
+                "Deleting a conversation frees rows, not disk. With this on, the file is rewritten afterwards when at least 32 MB became free; it runs in the background but needs free space equal to the database size.",
             monitors: "Monitors",
             monitorsHint: "Each row opens a read-only dialog; a running turn shows after it ends.",
             interactionMonitor: "Interaction monitor",

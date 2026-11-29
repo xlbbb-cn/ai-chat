@@ -786,6 +786,33 @@ impl TimerRegistry {
             .count()
     }
 
+    /// Drop every pending timer of one chat session; returns how many went.
+    ///
+    /// Used when the conversation is deleted: the timer would otherwise resume
+    /// a session that no longer has a transcript, re-injecting its message into
+    /// a chat the user removed. Armed sleepers are detached — they look their id
+    /// up in the registry when they wake up and become no-ops.
+    pub fn remove_for_session(&self, session_id: &str) -> usize {
+        let removed = {
+            let mut guard = self.timers.lock().unwrap();
+            let ids: Vec<String> = guard
+                .values()
+                .filter(|entry| entry.session_id == session_id)
+                .map(|entry| entry.id.clone())
+                .collect();
+            if ids.is_empty() {
+                return 0;
+            }
+            for id in &ids {
+                guard.remove(id);
+            }
+            self.persist(&guard);
+            ids.len()
+        };
+        self.sync_sleep_guard();
+        removed
+    }
+
     /// Existing pending timer in `session_id` with the same label and message,
     /// so `timer_set` can be idempotent instead of stacking duplicates.
     pub fn find_matching(
@@ -964,6 +991,16 @@ pub fn cancel(app: &AppHandle, id: &str) -> Result<TimerEntry, String> {
         .ok_or_else(|| format!("No pending timer with id '{id}'."))?;
     emit_state(app);
     Ok(removed)
+}
+
+/// Cancel every pending timer of one chat session (its conversation is being
+/// deleted). Returns how many were removed.
+pub fn cancel_for_session(app: &AppHandle, session_id: &str) -> usize {
+    let removed = app.state::<TimerRegistry>().remove_for_session(session_id);
+    if removed > 0 {
+        emit_state(app);
+    }
+    removed
 }
 
 /// Re-arm the timers persisted by a previous run. Timers whose fire time has
@@ -1192,6 +1229,36 @@ mod tests {
     fn remaining_ms_clamps_overdue_timers_to_zero() {
         assert_eq!(entry("overdue", now_ms() - 5_000).remaining_ms(), 0);
         assert!(entry("future", now_ms() + 60_000).remaining_ms() > 0);
+    }
+
+    /// Deleting a conversation drops its timers only: a wake-up for a session
+    /// that no longer exists would re-inject its message into a dead chat, while
+    /// another session's timer must keep running.
+    #[test]
+    fn remove_for_session_leaves_other_sessions_alone() {
+        let path = temp_path("remove-session");
+        let _ = std::fs::remove_file(&path);
+        let registry =
+            TimerRegistry::load(path.clone(), SleepLock::for_tests(counting_backend().0));
+        registry.insert(entry("a1", now_ms() + 60_000));
+        registry.insert(entry("a2", now_ms() + 120_000));
+        registry.insert(TimerEntry {
+            session_id: "session-b".to_string(),
+            ..entry("b1", now_ms() + 180_000)
+        });
+
+        assert_eq!(registry.remove_for_session("session-a"), 2);
+        assert_eq!(registry.remove_for_session("session-a"), 0);
+        let remaining: Vec<String> = registry.list().into_iter().map(|t| t.id).collect();
+        assert_eq!(remaining, vec!["b1".to_string()]);
+
+        // The removal is persisted, so a restart cannot re-arm the deleted chat.
+        let reloaded =
+            TimerRegistry::load(path.clone(), SleepLock::for_tests(counting_backend().0));
+        assert_eq!(reloaded.count_for_session("session-a"), 0);
+        assert_eq!(reloaded.count_for_session("session-b"), 1);
+
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

@@ -601,6 +601,12 @@ export interface AppConfig {
    * 0 keeps logs forever; chat history is never pruned.
    */
   log_retention_days?: number;
+  /**
+   * Rewrite the database file after a chat session is deleted, so its disk
+   * space comes back at once instead of at the next "Compact DB". Off by
+   * default: the rewrite takes seconds on a large file.
+   */
+  vacuum_after_session_delete?: boolean;
 }
 
 /** A bundle attached to a GitHub release. */

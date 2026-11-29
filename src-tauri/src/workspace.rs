@@ -95,13 +95,13 @@ pub fn deliver_root(workspace_dir: &Path) -> PathBuf {
     data_root(workspace_dir).join("deliver")
 }
 
-/// Deliverable exchange area of one chat session
-/// (`<workspace>/.data/deliver/<session-id>`).
+/// Validate a session id that is about to become a directory name.
 ///
-/// The session id becomes a path component, so it is validated instead of
-/// sanitized: a value that could navigate (separator, `..`, empty) is refused.
-/// Chat sessions use UUIDs, so a valid id always passes.
-pub fn session_deliver_root(workspace_dir: &Path, session_id: &str) -> Result<PathBuf, String> {
+/// Both `<workspace>/.data/deliver/<session-id>/` and
+/// `<workspace>/.data/todos/<session-id>/` use the id as a path component, so
+/// a value that could navigate (separator, `..`, empty) is refused instead of
+/// sanitized. Chat sessions use UUIDs, so a valid id always passes.
+pub fn validate_session_id(session_id: &str) -> Result<&str, String> {
     let trimmed = session_id.trim();
     let valid = !trimmed.is_empty()
         && trimmed.len() <= 128
@@ -112,10 +112,28 @@ pub fn session_deliver_root(workspace_dir: &Path, session_id: &str) -> Result<Pa
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
     if !valid {
         return Err(format!(
-            "invalid session id for the deliverable directory: '{session_id}'"
+            "invalid session id for a workspace directory: '{session_id}'"
         ));
     }
-    Ok(deliver_root(workspace_dir).join(trimmed))
+    Ok(trimmed)
+}
+
+/// Deliverable exchange area of one chat session
+/// (`<workspace>/.data/deliver/<session-id>`).
+///
+/// The session id becomes a path component, so it is validated instead of
+/// sanitized (see [`validate_session_id`]).
+pub fn session_deliver_root(workspace_dir: &Path, session_id: &str) -> Result<PathBuf, String> {
+    Ok(deliver_root(workspace_dir).join(validate_session_id(session_id)?))
+}
+
+/// Todo list directory of one chat session
+/// (`<workspace>/.data/todos/<session-id>`).
+///
+/// The lists are workspace state owned by the conversation that wrote them, so
+/// deleting the conversation removes this directory too.
+pub fn session_todos_root(workspace_dir: &Path, session_id: &str) -> Result<PathBuf, String> {
+    Ok(todos_root(workspace_dir).join(validate_session_id(session_id)?))
 }
 
 /// Root of the self-built MCP servers (`<workspace>/.data/mcp`).
@@ -428,6 +446,10 @@ mod tests {
         assert_eq!(
             session_deliver_root(workspace, session).unwrap(),
             workspace.join(".data").join("deliver").join(session)
+        );
+        assert_eq!(
+            session_todos_root(workspace, session).unwrap(),
+            workspace.join(".data").join("todos").join(session)
         );
         for bad in ["", "  ", ".", "..", "../escape", "a/b", "a\\b"] {
             assert!(

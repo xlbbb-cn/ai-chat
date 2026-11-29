@@ -168,6 +168,10 @@ Controls:
 - Interaction Monitor → **Compact database** prunes expired logs and runs `VACUUM`;
 - delete unneeded history sessions.
 
+Deleting one session takes everything it owns with it: its `session_meta` / `session_summaries` rows, its rows in `api_requests` and `interaction_log`, its `agent_missions` / `agent_bus_messages` / `agent_tasks` records, the `.data/deliver/<session-id>/` and `.data/todos/<session-id>/` directories, and any timer it still had pending. The database **file size** only shrinks after **Compact database** (`VACUUM`); startup additionally sweeps rows that live in the log tables but whose session no longer exists.
+
+To get the disk space back right after a delete, turn on **Settings → Debug → Compact the database after deleting a chat**: when a delete frees at least 32 MB, the file is rewritten in the background (it needs free disk space equal to the database size). Below that threshold the free pages are simply reused.
+
 Chat history is never pruned automatically.
 
 ## FAQ

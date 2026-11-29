@@ -1367,6 +1367,23 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                 </small>
               </label>
 
+              <label className="settings-checkbox">
+                <input
+                  type="checkbox"
+                  checked={config.vacuum_after_session_delete ?? false}
+                  onChange={(e) =>
+                    setConfig((prev) => ({
+                      ...prev,
+                      vacuum_after_session_delete: e.target.checked,
+                    }))
+                  }
+                />
+                <div className="settings-checkbox-copy">
+                  <span>{t("settings.debug.vacuumAfterDelete")}</span>
+                  <small>{t("settings.debug.vacuumAfterDeleteHint")}</small>
+                </div>
+              </label>
+
               <div className="settings-divider" />
 
               <div className="settings-field-row settings-field-row-stacked">

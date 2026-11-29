@@ -528,6 +528,9 @@ const zhTW: Messages = {
             retention: "日誌保留天數",
             retentionHint:
                 "啟動時與壓縮資料庫時刪除更早的日誌。0 = 永久保留。",
+            vacuumAfterDelete: "刪除會話後壓縮資料庫",
+            vacuumAfterDeleteHint:
+                "刪會話只釋放列、不縮小檔案。開啟後，只要騰出 32 MB 以上就在背景重寫檔案；執行中不影響使用，但需要與資料庫等量的空閒磁碟。",
             monitors: "監視器",
             monitorsHint: "每一列開啟唯讀對話框；執行中的回合在結束後可讀。",
             interactionMonitor: "互動監視器",

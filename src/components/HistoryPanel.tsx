@@ -42,6 +42,14 @@ interface Props {
     string,
     { started_at_ms: number; model?: string; effort?: string }
   >;
+  /**
+   * Called after a delete when the list has no session left to switch to. The
+   * deleted rows are gone from SQLite, so the transcript on screen can never be
+   * saved again without re-creating that session id (and with it a chat that
+   * only holds the messages typed after the delete). The app answers this by
+   * starting a fresh conversation.
+   */
+  onDeletedSession?: (sessionId: string) => void;
   onClose: () => void;
 }
 
@@ -110,7 +118,14 @@ function formatHistoryTimestampFull(timestamp: string, locale: Locale): string {
  * Shared with the reload re-attach path (`src/historyRows.ts`).
  */
 
-export function HistoryPanel({ currentSessionId, onLoad, refreshKey = 0, runningSessions, onClose }: Props) {
+export function HistoryPanel({
+  currentSessionId,
+  onLoad,
+  refreshKey = 0,
+  runningSessions,
+  onDeletedSession,
+  onClose,
+}: Props) {
   const { t, locale } = useI18n();
   const [summaries, setSummaries] = useState<HistorySessionSummary[]>([]);
   const [searchKeyword, setSearchKeyword] = useState("");
@@ -352,6 +367,11 @@ export function HistoryPanel({ currentSessionId, onLoad, refreshKey = 0, running
         const targetIndex = deletedIndex > 0 ? deletedIndex - 1 : 0;
         const safeIndex = Math.min(targetIndex, remainingSessions.length - 1);
         await handleLoad(remainingSessions[safeIndex].session_id);
+      } else if (sessionId === currentSessionId) {
+        // Nothing left to switch to and the open conversation is the deleted
+        // one: its rows no longer exist, so keeping the transcript would make
+        // the next message re-create the session id with a partial history.
+        onDeletedSession?.(sessionId);
       }
     } catch (err) {
       console.error("Failed to delete history:", err);

@@ -58,9 +58,10 @@ pub(crate) fn load_session_messages(
 #[tauri::command]
 pub(crate) fn delete_history(
     session_id: String,
+    app: tauri::AppHandle,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<(), String> {
-    crate::db::delete_history(session_id, state)
+    crate::db::delete_history(session_id, app, state)
 }
 
 #[tauri::command]

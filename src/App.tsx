@@ -5907,6 +5907,13 @@ export default function App() {
                 currentSessionId={sessionId}
                 refreshKey={historyRefreshKey}
                 runningSessions={runningSessions}
+                onDeletedSession={(sid) => {
+                  // The open conversation was deleted and nothing is left to
+                  // switch to: start a fresh one, otherwise the next message
+                  // saves against the deleted id and resurrects it with only
+                  // the new turns.
+                  if (sid === sessionId) resetConversation();
+                }}
                 onLoad={async (sid, msgs) => {
                   // Multi-session: switching is always allowed. A running
                   // reply of the CURRENT conversation is handed to its

@@ -378,6 +378,20 @@ fn reopen_workspace_db(state: &AppState, workspace_dir: &PathBuf) -> Result<(), 
             .unwrap()
             .log("WARN", &format!("Log retention failed: {err}")),
     }
+    // Same repair as at startup: a database written by an older build (or
+    // edited by hand) can hold log rows of sessions that no longer exist.
+    match db::prune_orphan_session_rows(&db, db::ORPHAN_ROW_MIN_AGE_MINUTES) {
+        Ok(0) => {}
+        Ok(removed) => state.logger.lock().unwrap().log(
+            "INFO",
+            &format!("Removed {removed} row(s) of deleted sessions from the log tables"),
+        ),
+        Err(err) => state
+            .logger
+            .lock()
+            .unwrap()
+            .log("WARN", &format!("Orphan session sweep failed: {err}")),
+    }
     *state.db.lock().unwrap() = db;
     Ok(())
 }
@@ -701,6 +715,15 @@ pub struct AppConfig {
     /// Chat history is never pruned.
     #[serde(default = "db::default_log_retention_days")]
     pub log_retention_days: u32,
+    /// Rewrite the database file (`VACUUM`) after a chat session is deleted,
+    /// so the rows just removed hand their disk space back right away instead
+    /// of at the next "Compact DB".
+    ///
+    /// Off by default: deleting rows never shrinks the file, but the rewrite
+    /// takes seconds on a multi-gigabyte database and temporarily needs free
+    /// disk space equal to its size.
+    #[serde(default)]
+    pub vacuum_after_session_delete: bool,
     /// Also consider releases flagged as pre-release in the update check.
     #[serde(default)]
     pub include_prerelease_updates: bool,
@@ -760,6 +783,7 @@ impl Default for AppConfig {
             check_updates_on_startup: true,
             include_prerelease_updates: false,
             log_retention_days: db::default_log_retention_days(),
+            vacuum_after_session_delete: false,
             single_instance: true,
             notify_when_hidden: true,
         }
@@ -2062,6 +2086,19 @@ pub fn run() {
                     ),
                 ),
                 Err(err) => app_logger.log("WARN", &format!("Log retention failed: {err}")),
+            }
+
+            // Sessions deleted by an older build kept their log and
+            // orchestration rows: the Monitor queries by the current session,
+            // so nothing can reach them, yet they hold their disk space until
+            // the window expires. Sweep them once per open.
+            match db::prune_orphan_session_rows(&db, db::ORPHAN_ROW_MIN_AGE_MINUTES) {
+                Ok(0) => {}
+                Ok(removed) => app_logger.log(
+                    "INFO",
+                    &format!("Removed {removed} row(s) of deleted sessions from the log tables"),
+                ),
+                Err(err) => app_logger.log("WARN", &format!("Orphan session sweep failed: {err}")),
             }
 
             // The dated log files follow the same window (`0` = keep forever):

@@ -1,6 +1,7 @@
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use tauri::Manager;
 
 /// Open the workspace database and bring its schema up to date.
 ///
@@ -445,8 +446,99 @@ pub(crate) fn load_session_messages(
     query_session_messages(&db, &session_id).map_err(|e| e.to_string())
 }
 
+/// Rows removed from each session-scoped table by [`purge_session_rows`].
+#[derive(Debug, Default, Serialize)]
+pub struct PurgeCounts {
+    pub history: usize,
+    pub summaries: usize,
+    pub meta: usize,
+    pub requests: usize,
+    pub interactions: usize,
+    pub missions: usize,
+    pub tasks: usize,
+    pub bus_messages: usize,
+}
+
+impl PurgeCounts {
+    /// Monitor log rows (`api_requests` + `interaction_log`) removed.
+    pub fn log_rows(&self) -> usize {
+        self.requests + self.interactions
+    }
+}
+
+/// Delete every row one session owns, in a single transaction.
+///
+/// A session is not only its transcript: the summary, the title/favorite/meta
+/// row, the two Monitor log tables and the orchestration records all carry
+/// `session_id`. There are no foreign keys and every writer prunes by age only,
+/// so rows left behind are unreachable from the UI (the Monitor queries by the
+/// *current* session) while still holding their disk space until the retention
+/// window expires. Deleting the conversation therefore deletes all of it.
+///
+/// `agent_tasks` hang off `agent_missions` (no FK), so they go first; the
+/// transaction keeps a failure from leaving a half-deleted session behind.
+pub fn purge_session_rows(db: &mut Connection, session_id: &str) -> Result<PurgeCounts, String> {
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    let mut counts = PurgeCounts::default();
+
+    counts.tasks = tx
+        .execute(
+            "DELETE FROM agent_tasks WHERE mission_id IN \
+             (SELECT mission_id FROM agent_missions WHERE session_id = ?1)",
+            rusqlite::params![session_id],
+        )
+        .map_err(|e| e.to_string())?;
+    counts.missions = tx
+        .execute(
+            "DELETE FROM agent_missions WHERE session_id = ?1",
+            rusqlite::params![session_id],
+        )
+        .map_err(|e| e.to_string())?;
+    counts.bus_messages = tx
+        .execute(
+            "DELETE FROM agent_bus_messages WHERE session_id = ?1",
+            rusqlite::params![session_id],
+        )
+        .map_err(|e| e.to_string())?;
+    counts.history = tx
+        .execute(
+            "DELETE FROM history WHERE session_id = ?1",
+            rusqlite::params![session_id],
+        )
+        .map_err(|e| e.to_string())?;
+    counts.summaries = tx
+        .execute(
+            "DELETE FROM session_summaries WHERE session_id = ?1",
+            rusqlite::params![session_id],
+        )
+        .map_err(|e| e.to_string())?;
+    // Also drop the session's title/favorite/archived meta row.
+    counts.meta = tx
+        .execute(
+            "DELETE FROM session_meta WHERE session_id = ?1",
+            rusqlite::params![session_id],
+        )
+        .map_err(|e| e.to_string())?;
+    counts.requests = tx
+        .execute(
+            "DELETE FROM api_requests WHERE session_id = ?1",
+            rusqlite::params![session_id],
+        )
+        .map_err(|e| e.to_string())?;
+    counts.interactions = tx
+        .execute(
+            "DELETE FROM interaction_log WHERE session_id = ?1",
+            rusqlite::params![session_id],
+        )
+        .map_err(|e| e.to_string())?;
+
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(counts)
+}
+
 pub(crate) fn delete_history(
     session_id: String,
+    app: tauri::AppHandle,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<(), String> {
     // A running turn still writes this session's rows (and owns its
@@ -458,37 +550,100 @@ pub(crate) fn delete_history(
                 .to_string(),
         );
     }
-    {
-        let db = state.db.lock().unwrap();
-        db.execute(
-            "DELETE FROM history WHERE session_id = ?1",
-            rusqlite::params![session_id],
-        )
-        .map_err(|e| e.to_string())?;
-        delete_session_summary(&db, &session_id)?;
-        // Also drop the session's title/favorite/archived meta row.
-        db.execute(
-            "DELETE FROM session_meta WHERE session_id = ?1",
-            rusqlite::params![session_id],
-        )
-        .map_err(|e| e.to_string())?;
-    }
+    let counts = {
+        let mut db = state.db.lock().unwrap();
+        purge_session_rows(&mut db, &session_id)?
+    };
+    state.logger.lock().unwrap().log(
+        "INFO",
+        &format!(
+            "Deleted session '{session_id}': {} history row(s), {} summary/meta row(s), {} log row(s), {} mission/bus/task row(s)",
+            counts.history,
+            counts.summaries + counts.meta,
+            counts.log_rows(),
+            counts.missions + counts.bus_messages + counts.tasks
+        ),
+    );
 
-    // Deliverables belong to the session that produced them. The directory is
-    // workspace state, not a cache, so it goes with the chat row; a failure to
-    // remove it is logged and never blocks deleting the conversation.
+    // Workspace state owned by the session goes with it: deliverables are the
+    // user output it produced (`<ws>/.data/deliver/<session-id>/`) and the todo
+    // lists are the plan it wrote (`<ws>/.data/todos/<session-id>/`). Both are
+    // plain directories, so a failure is logged and never blocks deleting the
+    // conversation.
     let workspace_dir = state.workspace_dir.lock().unwrap().clone();
-    if let Ok(dir) = crate::workspace::session_deliver_root(&workspace_dir, &session_id) {
+    for (label, dir) in [
+        (
+            "deliverables",
+            crate::workspace::session_deliver_root(&workspace_dir, &session_id),
+        ),
+        (
+            "todo lists",
+            crate::workspace::session_todos_root(&workspace_dir, &session_id),
+        ),
+    ] {
+        // An invalid session id never created a directory, and its rows are
+        // already gone, so there is nothing left to report.
+        let Ok(dir) = dir else { continue };
         if let Err(err) = std::fs::remove_dir_all(&dir) {
             if err.kind() != std::io::ErrorKind::NotFound {
                 state.logger.lock().unwrap().log(
                     "WARN",
                     &format!(
-                        "Could not delete session deliverables '{}': {err}",
+                        "Could not delete session {label} '{}': {err}",
                         dir.display()
                     ),
                 );
             }
+        }
+    }
+
+    // A pending timer resumes its session by re-injecting `message` as a new
+    // user turn; on a deleted conversation that would resurrect it as a chat
+    // with no transcript. The detached sleeper becomes a no-op once its id is
+    // gone from the registry.
+    let cancelled = crate::tools::timer::cancel_for_session(&app, &session_id);
+    if cancelled > 0 {
+        state.logger.lock().unwrap().log(
+            "INFO",
+            &format!("Cancelled {cancelled} pending timer(s) of the deleted session"),
+        );
+    }
+
+    // Optional (Settings → Debug, off by default): give the rows just deleted
+    // back to the filesystem. Deleting rows only moves pages to the free list,
+    // so without this the file keeps its size until the next "Compact DB".
+    // `compact_logs_at` opens its own connection and rewrites on a blocking
+    // thread, so this command returns at once and the chat keeps working.
+    if state.config.lock().unwrap().vacuum_after_session_delete {
+        let reclaimable = reclaimable_bytes(&state.db.lock().unwrap());
+        if reclaimable < MIN_AUTO_VACUUM_BYTES {
+            state.logger.lock().unwrap().log(
+                "INFO",
+                &format!(
+                    "Skipped the post-delete compaction: only {reclaimable} bytes are free"
+                ),
+            );
+        } else {
+            let path = state.db_path();
+            let days = state.config.lock().unwrap().log_retention_days as i64;
+            let handle = app.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                let state = handle.state::<crate::AppState>();
+                match compact_logs_at(&path, days) {
+                    Ok(result) => state.logger.lock().unwrap().log(
+                        "INFO",
+                        &format!(
+                            "Compacted after deleting a session: {} → {} bytes",
+                            result.bytes_before, result.bytes_after
+                        ),
+                    ),
+                    Err(err) => state
+                        .logger
+                        .lock()
+                        .unwrap()
+                        .log("WARN", &format!("Post-delete compaction failed: {err}")),
+                }
+            });
         }
     }
     Ok(())
@@ -943,6 +1098,76 @@ pub fn prune_old_logs(db: &rusqlite::Connection, days: i64) -> Result<usize, Str
     Ok(removed)
 }
 
+/// Minimum age before a row whose session is gone counts as garbage: a turn
+/// logs its first request before its user message is persisted, and the UI can
+/// re-create a just-deleted session id, so only older rows are removed.
+pub const ORPHAN_ROW_MIN_AGE_MINUTES: i64 = 60;
+
+/// Delete log and orchestration rows whose session no longer exists.
+///
+/// `delete_history` purges a session's own rows, so this only repairs what the
+/// older behaviour (and any external edit of the database) left behind: rows
+/// whose `session_id` has no `history` row at all. They are invisible in the UI
+/// — the Monitor queries by the current session — yet still occupy disk until
+/// the retention window expires, and a deleted session's log can be most of
+/// what its conversation ever wrote.
+///
+/// Rows younger than `min_age_minutes` are kept (see
+/// [`ORPHAN_ROW_MIN_AGE_MINUTES`]). Returns the number of removed rows.
+pub fn prune_orphan_session_rows(
+    db: &rusqlite::Connection,
+    min_age_minutes: i64,
+) -> Result<usize, String> {
+    if min_age_minutes < 0 {
+        return Ok(0);
+    }
+    let cutoff = format!("-{min_age_minutes} minutes");
+    let mut removed = 0usize;
+
+    for table in ["api_requests", "interaction_log"] {
+        removed += db
+            .execute(
+                &format!(
+                    "DELETE FROM {table} WHERE session_id IS NOT NULL \
+                     AND timestamp IS NOT NULL AND timestamp < datetime('now', ?1) \
+                     AND NOT EXISTS (SELECT 1 FROM history h WHERE h.session_id = {table}.session_id)"
+                ),
+                rusqlite::params![cutoff],
+            )
+            .map_err(|e| e.to_string())?;
+    }
+    // Orchestration records hang off the session too (`agent_tasks` off
+    // `agent_missions`, no FK), so the tasks of an orphaned mission go first.
+    removed += db
+        .execute(
+            "DELETE FROM agent_tasks WHERE mission_id IN (\
+                 SELECT mission_id FROM agent_missions \
+                 WHERE created_at IS NOT NULL AND created_at < datetime('now', ?1) \
+                 AND NOT EXISTS (SELECT 1 FROM history h WHERE h.session_id = agent_missions.session_id)\
+             )",
+            rusqlite::params![cutoff],
+        )
+        .map_err(|e| e.to_string())?;
+    removed += db
+        .execute(
+            "DELETE FROM agent_missions WHERE created_at IS NOT NULL \
+             AND created_at < datetime('now', ?1) \
+             AND NOT EXISTS (SELECT 1 FROM history h WHERE h.session_id = agent_missions.session_id)",
+            rusqlite::params![cutoff],
+        )
+        .map_err(|e| e.to_string())?;
+    removed += db
+        .execute(
+            "DELETE FROM agent_bus_messages WHERE created_at IS NOT NULL \
+             AND created_at < datetime('now', ?1) \
+             AND NOT EXISTS (SELECT 1 FROM history h WHERE h.session_id = agent_bus_messages.session_id)",
+            rusqlite::params![cutoff],
+        )
+        .map_err(|e| e.to_string())?;
+
+    Ok(removed)
+}
+
 /// Logical database size (page count × page size). After `VACUUM` this equals
 /// the on-disk file size.
 fn db_size_bytes(db: &rusqlite::Connection) -> i64 {
@@ -953,6 +1178,22 @@ fn db_size_bytes(db: &rusqlite::Connection) -> i64 {
     )
     .unwrap_or(0)
 }
+
+/// Free pages in the file, in bytes: what a `VACUUM` could hand back now.
+pub fn reclaimable_bytes(db: &rusqlite::Connection) -> i64 {
+    db.query_row(
+        "SELECT freelist_count * page_size FROM pragma_freelist_count(), pragma_page_size()",
+        [],
+        |row| row.get(0),
+    )
+    .unwrap_or(0)
+}
+
+/// Smallest amount of free space that makes a post-delete `VACUUM` worth it.
+///
+/// The rewrite is a full copy of the file, so below this it costs more than it
+/// returns; the free pages are simply reused by later writes.
+const MIN_AUTO_VACUUM_BYTES: i64 = 32 * 1024 * 1024;
 
 #[derive(Serialize)]
 pub struct CompactResult {
@@ -1485,6 +1726,186 @@ mod tests {
             rusqlite::params![session_id, role, content],
         )
         .unwrap();
+    }
+
+    /// The session-scoped tables `purge_session_rows` walks, in the shape
+    /// `open_db` creates them (only the columns the purge touches).
+    fn test_conn_with_session_tables() -> Connection {
+        let conn = test_conn();
+        for statement in [
+            "CREATE TABLE session_summaries (\
+                session_id TEXT PRIMARY KEY, summary TEXT NOT NULL)",
+            "CREATE TABLE api_requests (\
+                id INTEGER PRIMARY KEY, session_id TEXT, \
+                timestamp DATETIME DEFAULT CURRENT_TIMESTAMP)",
+            "CREATE TABLE interaction_log (\
+                id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, \
+                timestamp DATETIME DEFAULT CURRENT_TIMESTAMP)",
+            "CREATE TABLE agent_missions (\
+                mission_id TEXT PRIMARY KEY, session_id TEXT, \
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
+            "CREATE TABLE agent_bus_messages (\
+                id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, \
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
+            "CREATE TABLE agent_tasks (\
+                task_id TEXT PRIMARY KEY, mission_id TEXT NOT NULL)",
+        ] {
+            conn.execute(statement, []).unwrap();
+        }
+        conn
+    }
+
+    /// One row per table for `session`, so a purge can be recognised by the
+    /// difference between the two sets.
+    fn insert_session_everywhere(conn: &Connection, session: &str) {
+        insert(conn, session, "user", "hi");
+        conn.execute(
+            "INSERT INTO session_meta (session_id) VALUES (?1)",
+            rusqlite::params![session],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session_summaries (session_id, summary) VALUES (?1, 's')",
+            rusqlite::params![session],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO api_requests (session_id) VALUES (?1)",
+            rusqlite::params![session],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO interaction_log (session_id) VALUES (?1)",
+            rusqlite::params![session],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO agent_bus_messages (session_id) VALUES (?1)",
+            rusqlite::params![session],
+        )
+        .unwrap();
+        let mission = format!("mission-{session}");
+        conn.execute(
+            "INSERT INTO agent_missions (mission_id, session_id) VALUES (?1, ?2)",
+            rusqlite::params![mission, session],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO agent_tasks (task_id, mission_id) VALUES (?1, ?2)",
+            rusqlite::params![format!("task-{session}"), mission],
+        )
+        .unwrap();
+    }
+
+    /// Deleting a conversation must not leave a single row behind — the log
+    /// tables and the orchestration records are the ones an older build kept
+    /// forever, and they are the bulk of `chat.db`.
+    #[test]
+    fn purge_session_rows_clears_every_session_table_and_spares_others() {
+        let mut conn = test_conn_with_session_tables();
+        insert_session_everywhere(&conn, "gone");
+        insert_session_everywhere(&conn, "kept");
+
+        let counts = purge_session_rows(&mut conn, "gone").unwrap();
+        assert_eq!(counts.history, 1);
+        assert_eq!(counts.summaries, 1);
+        assert_eq!(counts.meta, 1);
+        assert_eq!(counts.requests, 1);
+        assert_eq!(counts.interactions, 1);
+        assert_eq!(counts.bus_messages, 1);
+        assert_eq!(counts.missions, 1);
+        assert_eq!(counts.tasks, 1);
+        assert_eq!(counts.log_rows(), 2);
+
+        for table in [
+            "history",
+            "session_meta",
+            "session_summaries",
+            "api_requests",
+            "interaction_log",
+            "agent_bus_messages",
+        ] {
+            let count = |session: &str| -> i64 {
+                conn.query_row(
+                    &format!("SELECT COUNT(*) FROM {table} WHERE session_id = ?1"),
+                    rusqlite::params![session],
+                    |row| row.get(0),
+                )
+                .unwrap()
+            };
+            assert_eq!(count("gone"), 0, "{table} kept a row of the deleted session");
+            assert_eq!(count("kept"), 1, "{table} lost the surviving session's row");
+        }
+
+        let surviving: String = conn
+            .query_row("SELECT mission_id FROM agent_tasks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(surviving, "mission-kept", "the purge crossed sessions");
+        let missions: i64 = conn
+            .query_row("SELECT COUNT(*) FROM agent_missions", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(missions, 1);
+    }
+
+    /// The one-shot repair for rows a pre-fix build left behind: only rows of a
+    /// session with no history row *and* older than the grace window go, and a
+    /// live session's log is never touched.
+    #[test]
+    fn prune_orphan_session_rows_spares_live_and_young_rows() {
+        let conn = test_conn_with_session_tables();
+        insert(&conn, "alive", "user", "still here");
+        for (table, session, age) in [
+            ("api_requests", "gone", "-2 hours"),
+            ("interaction_log", "gone", "-2 hours"),
+            ("interaction_log", "starting", "-1 minutes"),
+            ("interaction_log", "alive", "-2 hours"),
+        ] {
+            conn.execute(
+                &format!(
+                    "INSERT INTO {table} (session_id, timestamp) VALUES (?1, datetime('now', ?2))"
+                ),
+                rusqlite::params![session, age],
+            )
+            .unwrap();
+        }
+        // Orchestration records of the deleted session, plus one of the live one.
+        for (mission, session, age) in
+            [("m-gone", "gone", "-3 hours"), ("m-alive", "alive", "-3 hours")]
+        {
+            conn.execute(
+                "INSERT INTO agent_missions (mission_id, session_id, created_at) \
+                 VALUES (?1, ?2, datetime('now', ?3))",
+                rusqlite::params![mission, session, age],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO agent_tasks (task_id, mission_id) VALUES (?1, ?2)",
+                rusqlite::params![format!("t-{mission}"), mission],
+            )
+            .unwrap();
+        }
+
+        let removed = prune_orphan_session_rows(&conn, 60).unwrap();
+        assert_eq!(removed, 4, "two log rows, one mission, one task");
+
+        let count = |table: &str, session: &str| -> i64 {
+            conn.query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE session_id = ?1"),
+                rusqlite::params![session],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(count("api_requests", "gone"), 0);
+        assert_eq!(count("interaction_log", "gone"), 0);
+        assert_eq!(count("interaction_log", "starting"), 1, "young row kept");
+        assert_eq!(count("interaction_log", "alive"), 1, "live session kept");
+        assert_eq!(count("agent_missions", "gone"), 0);
+        assert_eq!(count("agent_missions", "alive"), 1);
+        let tasks: i64 = conn
+            .query_row("SELECT COUNT(*) FROM agent_tasks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(tasks, 1, "only the live mission's task survives");
     }
 
     /// Regression: the sidebar must list sessions that start past any fixed
