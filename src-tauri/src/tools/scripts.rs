@@ -1008,7 +1008,9 @@ mod tests {
 
         let block = prompt_block(&workspace, true);
         assert!(block.contains("SCRIPT LIBRARY"));
-        assert!(block.contains("at least twice"));
+        // The "a command that succeeds twice is worth saving as a script" policy
+        // is appended as a hint after the second success, not spelled out here.
+        assert!(!block.contains("at least twice"));
         assert!(block.contains("AVAILABLE SCRIPTS"));
         assert!(block.contains("build — Build the app"));
 

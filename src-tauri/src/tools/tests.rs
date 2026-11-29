@@ -677,13 +677,10 @@ fn self_evolution_can_create_new_skill_files_and_folders() {
         );
     }
 
-    // The workspace state folder is part of the workspace: the memory store,
-    // the todo lists and the skill status file are reachable in both modes.
-    for path in [
-        workspace_root.join(".data").join("skills.status"),
-        workspace_root.join(".data").join("memory").join("repo").join("note.md"),
-        workspace_root.join(".data").join("todos").join("sess").join("list.json"),
-    ] {
+    // Status files under `.data` stay reachable in both modes. `.data/memory`
+    // and `.data/todos` do not: they are app-managed state, covered by
+    // `ensure_mutation_target_allowed_guards_app_managed_state`.
+    for path in [workspace_root.join(".data").join("skills.status")] {
         assert!(
             ensure_mutation_target_allowed(&path, &workspace_root, Some(&writable_root), "write")
                 .is_ok(),
