@@ -107,7 +107,7 @@ Every planner-dispatched mission creates an in-process pub/sub bus (`mbus`): the
 5. Model (optional): leave empty to inherit the main model; fill in to override.
 6. Max completion tokens and temperature (optional).
 7. Max iterations: default 10; `0` means unlimited (the external task state decides when to stop).
-8. Allowed tools: check a subset of `file_actions` / `run_cmd` / `run_shell`; **All** / **None** shortcuts are available.
+8. Allowed tools: check a subset of `file_actions` / `run_shell`; **All** / **None** shortcuts are available.
 9. Save and enable.
 
 The panel only offers those three execution tools; `timer` is always filtered. Every `llm` sub-agent also starts with the **`memory` tool** and the memory scopes are **shared with the main agent**: `session` is keyed by the main chat's `session_id` (main agent + every sibling task), `user` / `repo` live in `<workspace>/.data/memory`, and `evolution` exists in self-evolution mode. The sub-agent prompt tells it to search memory before starting and record one concise conclusion before finishing; it never runs `consolidate`. `cli` / `cloud` agents cannot call app tools, so they receive no memory digest. In **self-evolution mode** a sub-agent additionally receives `file_actions`, because it may evolve skills.

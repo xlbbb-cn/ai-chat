@@ -842,6 +842,9 @@ async fn ask_confirmation(
         preview,
         "user_software",
         "none",
+        // `mcp_self` installs software the user asked for; there is no
+        // shell-command risk report to show.
+        None,
         cancel,
         None,
     )

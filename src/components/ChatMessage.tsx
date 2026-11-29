@@ -6,7 +6,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
 import { BackgroundTaskGroup } from "./BackgroundTaskGroup";
 import { ToolCallGroup } from "./ToolCallGroup";
@@ -314,8 +313,6 @@ interface Props {
   onDelete?: (messageId: string) => void;
   onFork?: (messageId: string) => void;
   dbId?: number;
-  /** Inline allow/deny for a pending `run_shell` confirmation in the tool-call group. */
-  onConfirm?: (requestId: string, allowed: boolean) => void;
   /** Stop a running background tool task (its process tree is terminated). */
   onCancelBackground?: (taskId: string) => void;
   /**
@@ -343,17 +340,6 @@ interface Props {
    * assistant message gets it, so the list is drawn once per session.
    */
   todoActive?: boolean;
-  /**
-   * The pending `todos ask` question form, already built by the caller —
-   * rendered as the last block of this assistant bubble, on the line right
-   * after the reply's output. Like a figure card the form is a stable child of
-   * the message row: the streamed-token rebuilds replace the markdown subtree
-   * only (that region is written imperatively) and the reply grows above the
-   * card, so React keeps this instance — and with it the answers typed so far —
-   * alive across every commit, exactly the guarantee `mountFigures` gets from
-   * its card cache.
-   */
-  todoAskPanel?: ReactNode;
 }
 
 /**
@@ -880,7 +866,7 @@ function writingTailHost(content: HTMLElement): HTMLElement {
   return host;
 }
 
-function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelete, onFork, dbId, onConfirm, onCancelBackground, backgroundTasks, backgroundWaiting, skillNames, agentTokens, sessionId, todoActive, todoAskPanel }: Props) {
+function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelete, onFork, dbId, onCancelBackground, backgroundTasks, backgroundWaiting, skillNames, agentTokens, sessionId, todoActive }: Props) {
   const { t, locale } = useI18n();
   const isUser = message.role === "user";
   const isAssistant = message.role === "assistant";
@@ -1347,7 +1333,7 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
             />
           </details>
         )}
-        {isAssistant && <ToolCallGroup message={message} onConfirm={onConfirm} onCancelBackground={onCancelBackground} />}
+        {isAssistant && <ToolCallGroup message={message} onCancelBackground={onCancelBackground} />}
         {isAssistant && backgroundTasks !== undefined && (
           <BackgroundTaskGroup
             tasks={backgroundTasks}
@@ -1412,16 +1398,6 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
             ))}
           </div>
         )}
-        {/* The pending `todos ask` form: the last block of the assistant
-            bubble, on the line right after the reply's output — the reply
-            keeps streaming above it (this message row is one turn), so the
-            card stays pinned after the assistant's text, exactly like a
-            trailing figure card. It is a stable React child at a stable tree
-            position, so the answers typed so far survive every streamed-token
-            commit (the figure-card guarantee, via reconciliation instead of a
-            moved DOM element: the markdown region above is written
-            imperatively, this sibling is not). */}
-        {isAssistant && todoAskPanel}
         {/* Information the user pushed into this turn while it was running.
             One turn stays one bubble, so the block sits under the reply and
             states when the model actually received it. Background task

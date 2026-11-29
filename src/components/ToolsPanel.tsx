@@ -18,11 +18,6 @@ const AVAILABLE_TOOLS: { id: string; nameKey: MessageKey; descriptionKey: Messag
         descriptionKey: "tools.items.fileActions.description",
     },
     {
-        id: "run_cmd",
-        nameKey: "tools.items.runCmd.name",
-        descriptionKey: "tools.items.runCmd.description",
-    },
-    {
         id: "run_shell",
         nameKey: "tools.items.runShell.name",
         descriptionKey: "tools.items.runShell.description",
@@ -60,16 +55,6 @@ const AVAILABLE_TOOL_IDS = new Set(AVAILABLE_TOOLS.map((t) => t.id));
  * it — the switches stay visible and checked, just locked.
  */
 const SELF_EVOLUTION_LOCKED_TOOLS = ["file_actions", "memory"];
-
-/**
- * Tools a selected tool silently pulls in, mirrored from `TOOL_DEPENDENCIES`
- * in `src-tauri/src/lib.rs`. The calculator's tool description tells the model
- * to compute anything its expression grammar cannot express with `run_cmd`, so
- * enabling the calculator enables `run_cmd` with it — and `run_cmd` stays
- * locked while the calculator is on. The backend enforces the same invariant
- * on every config write, so this is only the UI mirror.
- */
-const TOOL_DEPENDENCIES: Record<string, string> = { calculator: "run_cmd" };
 
 /**
  * Confirmation kinds that can actually reach the approval dialog. The `kind`
@@ -164,24 +149,10 @@ export function ToolsPanel({ onClose, onToolsChange }: Props) {
         if (!config) return;
         // Self-evolution mode owns these two — they stay on.
         if (config.self_evolution_mode && SELF_EVOLUTION_LOCKED_TOOLS.includes(toolId)) return;
-        // A required tool cannot be switched off while the tool that needs it
-        // is selected (the calculator keeps `run_cmd` on).
-        const dependencyLocked = Object.entries(TOOL_DEPENDENCIES).some(
-            ([tool, required]) => toolId === required && (config.selected_tools ?? []).includes(tool)
-        );
-        if (dependencyLocked) return;
         const current = config.selected_tools ?? [];
-        let updated = current.includes(toolId)
+        const updated = current.includes(toolId)
             ? current.filter(t => t !== toolId)
             : [...current, toolId];
-
-        // Enabling a tool with a dependency enables the requirement too: the
-        // calculator's description advertises `run_cmd` as its fallback, so
-        // the pair must reach the selection together.
-        const required = TOOL_DEPENDENCIES[toolId];
-        if (required && updated.includes(toolId) && !updated.includes(required)) {
-            updated = [...updated, required];
-        }
 
         const newConfig = { ...config, selected_tools: updated };
         setConfig(newConfig);
@@ -249,16 +220,8 @@ export function ToolsPanel({ onClose, onToolsChange }: Props) {
     const selfEvolution = config.self_evolution_mode ?? false;
     const isSelfEvolutionLocked = (toolId: string) =>
         selfEvolution && SELF_EVOLUTION_LOCKED_TOOLS.includes(toolId);
-    const isDependencyLocked = (toolId: string) =>
-        Object.entries(TOOL_DEPENDENCIES).some(
-            ([tool, required]) => toolId === required && selectedTools.includes(tool)
-        );
-    const isLockedTool = (toolId: string) =>
-        isSelfEvolutionLocked(toolId) || isDependencyLocked(toolId);
-    const lockReason = (toolId: string) =>
-        isSelfEvolutionLocked(toolId)
-            ? t("tools.lockedBySelfEvolution")
-            : t("tools.lockedByDependency");
+    const isLockedTool = isSelfEvolutionLocked;
+    const lockReason = (_toolId: string) => t("tools.lockedBySelfEvolution");
     const autoAcceptKinds = sanitizeAutoAcceptKinds(config.auto_accept_confirm_kinds);
     const autoAcceptAll = autoAcceptKinds.includes(AUTO_ACCEPT_ALL);
     const allAutoAcceptEnabled =

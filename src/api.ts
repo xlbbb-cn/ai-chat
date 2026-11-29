@@ -35,6 +35,7 @@ import type {
   TodoListSummary,
   TodoAskAnswer,
   TodoAskRequest,
+  ConfirmRequest,
   ToolCallOutcome,
   TurnUsageMeta,
   UpdateInfo,
@@ -400,7 +401,7 @@ export async function listSkills(): Promise<Skill[]> {
  * Global experience packages — `<app_data>/experiences/<slug>/`.
  *
  * These are *not* skills: they never appear in `list_skills`, the workspace
- * `.data/skills` folder, the `run_cmd` library or the MCP roster. A package
+ * `.data/skills` folder, the script library or the MCP roster. A package
  * bundles a guide plus executable tools and is only reachable through the
  * `experience` tool while self-evolution mode is on.
  */
@@ -694,6 +695,15 @@ export async function todoAskReply(
  */
 export async function getPendingTodoAsk(): Promise<TodoAskRequest | null> {
   return invoke("get_pending_todo_ask");
+}
+
+/**
+ * The still-open approval request, if any — same reason as
+ * `getPendingTodoAsk`: a webview reload must land back on the gate that is
+ * blocking the turn instead of waiting out the 120 s timeout.
+ */
+export async function getPendingConfirm(): Promise<ConfirmRequest | null> {
+  return invoke("get_pending_confirm");
 }
 
 /** Stop one background task; its whole process tree is terminated. */

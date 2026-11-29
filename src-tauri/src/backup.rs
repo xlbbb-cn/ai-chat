@@ -11,7 +11,7 @@
 //! workspace/memory/...    workspace-scoped memory notes
 //! workspace/todos/...     workspace-scoped todo lists
 //! workspace/skills/...    workspace skills (the one skills root)
-//! workspace/scripts/...   run_cmd script library (+ .index.json)
+//! workspace/scripts/...   run_shell script library
 //! workspace/mcp/...       self-built MCP servers (evolution mode)
 //! workspace/deliver/...   sub-agent deliverables, one dir per chat session
 //! workspace/mcp.conf      roster of those servers (merged with mcp_servers.json)

@@ -3,7 +3,7 @@
 //!
 //! There is deliberately no execution here. A package is a portable folder; `install`
 //! copies its parts into `<workspace>/.data/{skills,scripts,mcp}` and from then on
-//! `use_skill`, `run_shell`/`run_cmd` and `mcp_self` do the running — the same audited
+//! `use_skill`, `run_shell` and `mcp_self` do the running — the same audited
 //! paths as any other workspace artifact. `requires` is metadata for whoever installs
 //! the dependencies (the model or the user), never something this code executes.
 
@@ -20,7 +20,7 @@ pub(crate) fn tool_definition() -> Value {
         "type": "function",
         "function": {
             "name": "experience",
-            "description": "Global experience packages (app-data, survives every workspace switch): a portable folder with a `guide.md` method, optional skill/script/MCP parts and the environment it needs; this tool never runs it. Use `search` before solving a familiar problem from scratch, `load` to read the method, `install` to copy the parts into this workspace — then run them with the ordinary tools (`use_skill`, `run_cmd` / `run_shell`, `mcp_self`). `pack` snapshots workspace artifacts into a package, `distill` folds several into one, `forget` archives one. Available only while self-evolution mode is on.",
+            "description": "Global experience packages (app-data, survives every workspace switch): a portable folder with a `guide.md` method, optional skill/script/MCP parts and the environment it needs; this tool never runs it. Use `search` before solving a familiar problem from scratch, `load` to read the method, `install` to copy the parts into this workspace — then run them with the ordinary tools (`use_skill`, `run_shell`, `mcp_self`). `pack` snapshots workspace artifacts into a package, `distill` folds several into one, `forget` archives one. Available only while self-evolution mode is on.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -236,7 +236,7 @@ fn install(store: &Path, args: &Value, workspace_dir: &Path) -> String {
         }
     }
 
-    // Scripts → `.data/scripts/<name>` flat, because `run_shell`/`run_cmd` resolve a
+    // Scripts → `.data/scripts/<name>` flat, because `run_shell` resolve a
     // bare first word against that folder; a collision is refused rather than renamed.
     let scripts_source = package.dir.join("scripts");
     if scripts_source.is_dir() {

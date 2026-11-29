@@ -1,20 +1,18 @@
-这三个工具工作在不同层级：
+这些工具工作在不同层级：
 
 | 工具 | 适合 | 不适合 |
 | --- | --- | --- |
 | `file_actions` | 读/写/搜索/patch/改名/删除工作区文件 | 访问工作区外；运行命令 |
-| `run_cmd` | 运行一个经 PATH 解析的程序或工作区脚本，如 `git status`、`npm test` | 管道、重定向、`&&`、变量展开、绝对路径 |
-| `run_shell` | PowerShell/Bash 脚本、管道、循环、构建、后台 serve | 绕过风险评估 |
+| `run_shell` | PowerShell/Bash 脚本、`./.data/scripts` 里的库脚本、管道、循环、构建、后台 serve | 绕过风险评估 |
 
-三者都从**工作区根目录**启动。`run_shell` 脚本自己可以 `cd` 到别处，但路径操作仍受风险评估约束；`file_actions` 没有「在工作区外」这种出口。
+它们都从**工作区根目录**启动。`run_shell` 脚本自己可以 `cd` 到别处，但路径操作仍受风险评估约束；`file_actions` 没有「在工作区外」这种出口。
 
-## 三个作用域一览
+## 作用域一览
 
 | 工具 | 能到哪 | 审计 |
 | --- | --- | --- |
 | `file_actions` | 工作区根目录，**包括**隐藏的 `.data`（技能、记忆、待办、技能状态、脚本、MCP 名单）。唯一例外是工作区数据库 `.data/chat.db`，不可修改。 | 路径沙箱——无越界出口 |
-| `run_cmd` | 一个由操作系统经 `PATH` 解析的程序——裸名如 `python`、`python3`、`git`，或工作区脚本库里的一条脚本。绝对路径与相对路径都会被**拒绝**。 | 风险 L0–L6 + 确认 + 技能命令白名单 |
-| `run_shell` | 任意位置，含工作区外 | 风险 L0–L6 + 确认 + 语法闸门 |
+| `run_shell` | 任意位置，含工作区外。`.data/scripts`、app data 的 `bin` 与 3.13 venv 都在它的 `PATH` 上。 | 风险 L0–L6 + 确认 + 语法闸门 + 回合结束杀进程树 |
 
 ## `file_actions`
 
@@ -118,44 +116,20 @@
 
 返回 `+N / -M lines across K hunk(s)` 与完整 diff。
 
-## `run_cmd`
+## 脚本库
 
-直接运行一个程序，不经过 shell。
+`<workspace>/.data/scripts` 是本工作区共享的脚本库（启动时创建）。该目录在每个 `run_shell`
+子进程的 `PATH` 最前面，所以：
 
-```json
-{
-  "action": "run",
-  "command": "git status --short",
-  "timeout_seconds": 30
-}
-```
+- 放在其中的 `.ps1` / `.cmd` / `.exe` 可以用**裸名**调用（`build-frontend --release`）；
+- `.py` / `.js` / `.sh` 通过各自的解释器调用（`python ./.data/scripts/x.py`）。
 
-行为：
+元数据只取自头部注释（`#`、`//`、`REM` 或 `::`）：`@description:` 说明脚本做什么、什么时候用，
+`@usage:` 说明怎么调用。库内容与这些描述会列进系统提示，模型因此会复用已有脚本而不是重敲一长串
+命令；`run_shell` 的 schema 也要求它在同一段操作成功两次后把过程存成脚本。
 
-- **第一个词分两步解析**：先查**工作区脚本库** `<workspace>/.data/scripts`——裸名，扩展名可选（`build-frontend`、`deploy.py`）；脚本库会被前置到子进程 `PATH`，所以同名时脚本优先。否则必须是操作系统经 `PATH` 解析的裸程序名——`python`、`python3`、`git`、`npm`、`node`、`cargo`、`curl`。绝对路径（`C:\Python\python.exe`、`/usr/bin/python3`）与相对路径（`.\build\tool.exe`、`sub/tool`）在风险评估之前就被**拒绝**。确实需要路径时改用 `run_shell`。
-- 第一个词是程序，其余是参数。
-- 支持引号与反斜杠转义。
-- **不支持**管道、重定向、`&&`、`||`、`$VAR`、通配展开——这些走 `run_shell`。
-- 工作目录：工作区根目录。
-- 默认超时 30 秒，最大 3600。
-- 有技能激活时，可执行文件必须在 `allowed-commands` 并集里。
-- 执行前跑 L0–L6 风险评估；L0–L3 需要确认。
-
-适合：`git`、`npm`、`node`、`cargo`、`python`、`curl`。
-
-### 工作区脚本库
-
-`run_cmd` 维护 `<workspace>/.data/scripts` 下的脚本库（启动时创建，整个工作区共享）：
-
-```json
-{ "action": "list" }
-```
-
-- `list` 列出每条脚本的解释器、`@description` / `@usage` 头部注释与使用次数。元数据只从头部注释里读（`#`、`//`、`REM`、`::`）。
-- 脚本库会写进系统提示词，所以模型会复用已有脚本而不是重敲一长串命令。约定：一条多步命令成功两次以上、或你要求保留时，就存成脚本；Windows 上用 `.ps1`，Linux/macOS 上用 `.sh`；保持参数驱动、自包含；绝不在里面放凭据。
-- 脚本正文若含破坏性或敏感模式，会一次性请求确认；该批准对这份确切内容记到文件变化为止。
-- 脚本就是普通文件：用 `file_actions` 管理，纳入版本控制；备份包含 `workspace/scripts/`。
-
+脚本就是普通文件：用 `file_actions` 管理、纳入版本控制、备份会包含 `workspace/scripts/`。库里
+的内容**没有任何预审批**——库脚本和普通脚本体一样要过风险评估，所以只保留你自己写过或读过的东西。
 ## `run_shell`
 
 在构建时确定的 shell 里运行脚本。工具 schema 会写明宿主系统与固定语言，因此**没有 shell 类型参数**：Windows 上写 PowerShell，Linux/macOS 上写 Bash。
@@ -213,7 +187,7 @@
 
 适合：
 
-- 为本轮启动一个服务，然后用 `run_cmd` 请求它、跑测试或收日志；
+- 为本轮启动一个服务，然后用 `run_shell` 请求它、跑测试或收日志；
 - 在本轮结束前显式停掉。
 
 不适合：
@@ -246,7 +220,7 @@
 
 | 工具 | 支持的后台形式 |
 | --- | --- |
-| `run_cmd` | 任意调用 |
+| `run_shell`（`direct`） | 任意调用 |
 | `run_shell` | 仅 `run_type: "direct"`（`serve` 有自己的 list/stop） |
 | `file_actions` | 仅 `action: "search"` |
 | MCP 工具 | 任意调用；stdio 服务器拿到独立短命进程 |
@@ -274,7 +248,7 @@
 
 ### 限制与清理
 
-- 后台 `run_cmd` / `run_shell` 走带超时的 runner：可取消、杀进程树、默认 **600 秒**。
+- 后台 `run_shell` 走带超时的 runner：可取消、杀进程树、默认 **600 秒**。
 - 后台 `file_actions` 搜索被取消时会在并行遍历器内部中止。
 - 后台 stdio MCP 调用使用独立的短命进程，因为共享池在一把互斥锁上串行、单次往返上限 10 秒。
 - 确认对话框串行处理；被取消的任务不再等待确认。
@@ -302,13 +276,13 @@ file_actions search path="." query="fn main" glob="**/*.rs" respect_gitignore=tr
 
 1. `file_actions read ./src/utils.ts` 读原文。
 2. 用真实上下文行 `file_actions patch`。
-3. `run_cmd` 跑 `npm test`。
+3. `run_shell` 跑 `npm test`。
 4. 失败就 `read` 失败区域再 patch。
 
 ### 启服务并验证
 
 1. `run_shell serve` 启动 `npm run dev -- --host 127.0.0.1`。
-2. `run_cmd` 跑 `curl -s http://127.0.0.1:5173`。
+2. `run_shell` 跑 `curl -s http://127.0.0.1:5173`。
 3. `run_shell serve action="list"` 看输出。
 4. `run_shell serve action="stop"` 停止。
 
@@ -327,12 +301,12 @@ file_actions search path="." query="fn main" glob="**/*.rs" respect_gitignore=tr
 | `Path ... is outside the workspace root` | `file_actions` 出不了工作区；改用 `run_shell` 并接受风险提示 |
 | `The workspace database (.data/chat.db) is managed by the application` | 聊天数据库是 `file_actions` 唯一不能改的文件；请用应用自带的历史/监控面板 |
 | `The skills root itself cannot be modified or deleted` | 删某个技能目录（`.data/skills/<name>`），不是技能根 |
-| `run_cmd only runs programs that PATH resolves` | 用裸程序名（`python`），或需要路径时改用 `run_shell` |
+| 裸名找不到某个程序 | 在 `code` 里写全路径（`& "C:\path\tool.exe"`），或把包装脚本放进 `.data/scripts` |
 | `Command 'xxx' is not in this skill's allowed-commands list` | 技能命令白名单里没有这个可执行文件 |
 | `Syntax gate blocked` | 脚本语法错误；按报出的行/列修正 |
 | `Execution rejected by user` | 你拒绝了确认；模型能看到原因 |
 | 命令超时 | 调大 `timeout_seconds`（最大 3600），或改用 serve |
-| `run_cmd` 里管道不生效 | 用 `run_shell` |
+| 长脚本被闸门拒绝（`Unclosed single quote`） | 把逻辑放进 `.data/tmp` 下的 `.cjs` / `.py` 文件再运行（`node .data/tmp/x.cjs`） |
 | serve 进程下一轮就没了 | 设计如此：serve 进程树在轮末被杀 |
 | 工具 schema 里没有 `run_in_background` | 打开 **设置 → 运行 → 后台执行** |
 | 后台任务一直没送结果 | 它被取消了，或这一轮结束了；在当前轮重新启动 |

@@ -164,7 +164,7 @@ ai-chat/
 │  │  ├─ patch.rs
 │  │  ├─ paths.rs
 │  │  ├─ risk.rs
-│  │  ├─ scripts.rs             run_cmd 脚本库（解析、元数据、批准）
+│  │  ├─ scripts.rs             run_shell 脚本库（元数据、PATH 挂载、系统提示）
 │  │  ├─ search.rs
 │  │  ├─ serve.rs
 │  │  ├─ background.rs

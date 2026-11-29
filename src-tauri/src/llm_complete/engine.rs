@@ -30,7 +30,6 @@ fn log_app_event(state: &AppState, level: &str, message: String) {
 struct PromptBundle {
     system_content: String,
     loaded_skills_content: String,
-    skill_allowed_commands: Vec<String>,
     active_skill_dirs: Vec<(String, PathBuf)>,
     skill_evolution_root: Option<PathBuf>,
     enabled_agents: Vec<agents::SubAgent>,
@@ -50,7 +49,6 @@ fn build_prompt_bundle(
     orchestration: Option<&agents::OrchestrationOutcome>,
     subagents_enabled: bool,
 ) -> PromptBundle {
-    let mut skill_allowed_commands: Vec<String> = Vec::new();
     let workspace_dir_for_roots = state.workspace_dir.lock().unwrap().clone();
 
     // 1. Skills already loaded earlier in this session. The UI records the
@@ -105,7 +103,7 @@ fn build_prompt_bundle(
     if config.parallel_tools && config.max_parallel_tools > 1 {
         system_content.push_str(
             "\n\nTool calls: independent calls can be emitted in ONE response and then run at the \
-            same time — file reads, searches, `run_cmd` / `run_shell`, MCP tools and sub-agent \
+            same time — file reads, searches, `run_shell`, MCP tools and sub-agent \
             delegations. A call that writes files, touches memory/todos/timers or loads a skill \
             runs alone and splits the round, so only batch calls that do not depend on each \
             other's result.",
@@ -125,8 +123,6 @@ fn build_prompt_bundle(
     for skill_name in skill_ids {
         if let Ok(resolved_skill) = skills::resolve_skill_by_name(&ws_skills_dir, skill_name) {
             let skill = resolved_skill.skill;
-            merge_allowed_commands(&mut skill_allowed_commands, &skill.allowed_commands);
-
             // Track skill dir for skill_read tool injection
             if !active_skill_dirs.iter().any(|(n, _)| n == &skill.name) {
                 active_skill_dirs.push((skill.name.clone(), resolved_skill.skill_dir.clone()));
@@ -157,7 +153,6 @@ fn build_prompt_bundle(
         }
         if let Ok(resolved_skill) = skills::resolve_skill_by_name(&ws_skills_dir, skill_name) {
             let skill = resolved_skill.skill;
-            merge_allowed_commands(&mut skill_allowed_commands, &skill.allowed_commands);
             if !active_skill_dirs.iter().any(|(n, _)| n == &skill.name) {
                 active_skill_dirs.push((skill.name.clone(), resolved_skill.skill_dir.clone()));
             }
@@ -241,7 +236,7 @@ fn build_prompt_bundle(
     // Self-evolution mode adds the save policy; every mode lists the scripts
     // that already exist so the model reuses them instead of retyping the same
     // command from scratch.
-    if config.effective_tools().iter().any(|t| t == "run_cmd") {
+    if config.effective_tools().iter().any(|t| t == "run_shell") {
         let scripts_context = crate::tools::scripts::prompt_block(
             &workspace_dir_for_roots,
             config.self_evolution_mode,
@@ -286,12 +281,12 @@ fn build_prompt_bundle(
     // completion flag is missing the pointer block announces the `setup-env`
     // manual; once it is valid only a short note plus the `ready.json`
     // inventory remains (`env.rs`). The block is gated on a shell tool: with
-    // neither `run_cmd` nor `run_shell` there is nothing to run, and the
+    // no `run_shell` there is nothing to run, and the
     // inventory would be prompt noise.
     let shell_tools_enabled = config
         .selected_tools
         .iter()
-        .any(|tool| tool == "run_cmd" || tool == "run_shell");
+        .any(|tool| tool == "run_shell");
     let env_context = crate::env::prompt_block(
         state.instance.data_dir(),
         &workspace_dir_for_roots,
@@ -531,7 +526,6 @@ fn build_prompt_bundle(
     PromptBundle {
         system_content,
         loaded_skills_content,
-        skill_allowed_commands,
         active_skill_dirs,
         skill_evolution_root,
         enabled_agents,
@@ -1208,7 +1202,6 @@ struct ToolRound<'a> {
     activated_skills: &'a [String],
     workspace_dir_for_roots: &'a Path,
     loaded_this_turn: &'a mut std::collections::HashSet<String>,
-    skill_allowed_commands: &'a mut Vec<String>,
     active_skill_dirs: &'a mut Vec<(String, PathBuf)>,
     turn: &'a crate::turn::LlmTurn,
     guard: &'a turn_guard::ToolFailureGuard,
@@ -1251,7 +1244,6 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
         activated_skills,
         workspace_dir_for_roots,
         loaded_this_turn,
-        skill_allowed_commands,
         active_skill_dirs,
         turn,
         guard,
@@ -1423,7 +1415,6 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
                         &call.parsed,
                         &activated_skills,
                         &mut *loaded_this_turn,
-                        &mut *skill_allowed_commands,
                         &mut *active_skill_dirs,
                     );
                     if let Some(context) = context {
@@ -1443,7 +1434,6 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
                             args: &call.args,
                             parsed: &call.parsed,
                         },
-                        &skill_allowed_commands,
                         skill_evolution_root.as_deref(),
                         &active_skill_dirs,
                         &mcp_tool_map,
@@ -1475,7 +1465,6 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
                             args: &call.args,
                             parsed: &call.parsed,
                         },
-                        &skill_allowed_commands,
                         skill_evolution_root.as_deref(),
                         &active_skill_dirs,
                         &mcp_tool_map,
@@ -1797,7 +1786,6 @@ pub(crate) async fn run_chat_turn(
         orchestration.as_ref(),
     );
     let PromptBundle {
-        skill_allowed_commands,
         active_skill_dirs,
         skill_evolution_root,
         enabled_agents,
@@ -1805,7 +1793,6 @@ pub(crate) async fn run_chat_turn(
         workspace_dir_for_roots,
         ..
     } = prompt;
-    let mut skill_allowed_commands = skill_allowed_commands;
     let mut active_skill_dirs = active_skill_dirs;
     let url = format!(
         "{}/chat/completions",
@@ -2824,7 +2811,6 @@ only when every item is done, or when you are blocked and need the user.\n\n{wai
                 activated_skills: &activated_skills,
                 workspace_dir_for_roots: &workspace_dir_for_roots,
                 loaded_this_turn: &mut loaded_this_turn,
-                skill_allowed_commands: &mut skill_allowed_commands,
                 active_skill_dirs: &mut active_skill_dirs,
                 turn: &turn,
                 guard,
@@ -2860,9 +2846,9 @@ only when every item is done, or when you are blocked and need the user.\n\n{wai
 /// `use_skill` of the main agent: loads one skill for this turn.
 ///
 /// It is a barrier in the tool loop, not a concurrent call, because it mutates
-/// the round's own state: the merged allowed-command list, the active skill
-/// directories, the "loaded this turn" set and the skill-context message that
-/// is appended after the round's `tool` messages.
+/// the round's own state: the active skill directories, the "loaded this turn"
+/// set and the skill-context message that is appended after the round's `tool`
+/// messages.
 ///
 /// Returns the tool result and, when the skill was newly loaded, the context
 /// message for the model.
@@ -2875,7 +2861,6 @@ fn load_skill_for_call(
     args: &Value,
     activated_skills: &[String],
     loaded_this_turn: &mut std::collections::HashSet<String>,
-    skill_allowed_commands: &mut Vec<String>,
     active_skill_dirs: &mut Vec<(String, PathBuf)>,
 ) -> (String, Option<Value>) {
     let skill_name = args["skill_name"].as_str().unwrap_or("");
@@ -2895,7 +2880,6 @@ fn load_skill_for_call(
     }
 
     loaded_this_turn.insert(skill.name.clone());
-    merge_allowed_commands(skill_allowed_commands, &skill.allowed_commands);
     // Track skill dir for skill_read tool injection
     if !active_skill_dirs.iter().any(|(n, _)| n == &skill.name) {
         active_skill_dirs.push((skill.name.clone(), resolved_skill.skill_dir.clone()));
@@ -2904,7 +2888,7 @@ fn load_skill_for_call(
         String::new()
     } else {
         format!(
-            "\n[Allowed commands for this skill: {}]\n",
+            "\n[Preferred commands for this skill: {}]\n",
             skill.allowed_commands.join(", ")
         )
     };

@@ -1,9 +1,8 @@
-//! Executor for the built-in tools: argument parsing, the `run_cmd`
-//! path and the dispatch table itself.
+//! Executor for the built-in tools: argument parsing, the execution
+//! paths and the dispatch table itself.
 
 use super::*;
 
-mod run_cmd;
 mod run_shell;
 mod skill_read;
 
@@ -13,62 +12,12 @@ mod skill_read;
 pub(crate) struct ToolContext<'a> {
     pub app: &'a AppHandle,
     pub workspace_dir: &'a Path,
-    pub allowed_commands: &'a [String],
     pub mission_id: Option<&'a str>,
     pub session_id: Option<&'a str>,
     pub call_id: Option<&'a str>,
     pub active_skill_dirs: &'a [(String, PathBuf)],
     pub cancel: Option<&'a std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub working_dir: Option<&'a Path>,
-}
-
-/// Simple command-line splitter that handles single/double quotes and
-/// backslash escapes before whitespace/quotes (so `rm\ -rf\ ~` parses as
-/// `rm -rf ~` and is caught by the risk assessment). Backslashes before other
-/// characters (e.g. `..\..` on Windows) are kept literal.
-pub(crate) fn split_command_line(code: &str) -> Vec<String> {
-    let mut args: Vec<String> = Vec::new();
-    let mut current = String::new();
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut chars = code.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\\' if !in_single => {
-                // Backslash escape is only meaningful before whitespace or a
-                // quote; otherwise keep it literal (Windows path separators).
-                if let Some(&next) = chars.peek() {
-                    if next.is_whitespace() || next == '\'' || next == '"' || next == '\\' {
-                        chars.next();
-                        current.push(next);
-                    } else {
-                        current.push('\\');
-                    }
-                } else {
-                    current.push('\\');
-                }
-            }
-            '\'' if !in_double => {
-                in_single = !in_single;
-            }
-            '"' if !in_single => {
-                in_double = !in_double;
-            }
-            ' ' | '\t' if !in_single && !in_double => {
-                if !current.is_empty() {
-                    args.push(current.clone());
-                    current.clear();
-                }
-            }
-            _ => {
-                current.push(ch);
-            }
-        }
-    }
-    if !current.is_empty() {
-        args.push(current);
-    }
-    args
 }
 
 pub(crate) async fn request_tool_confirmation(
@@ -81,6 +30,10 @@ pub(crate) async fn request_tool_confirmation(
     code: String,
     confirm_kind: &'static str,
     requires_auth: &'static str,
+    // The risk report this asker already emitted as `risk-assessment`, carried
+    // inside the request so the dialog shows the score of *its own* command
+    // and a reload can restore it.
+    risk: Option<serde_json::Value>,
     // Cancel flag of the background task this call belongs to. A cancelled
     // task must not keep holding the (serialized) confirmation slot.
     cancel: Option<&std::sync::Arc<std::sync::atomic::AtomicBool>>,
@@ -141,23 +94,29 @@ pub(crate) async fn request_tool_confirmation(
     // Register the reply slot *before* emitting, so an immediate click cannot
     // find an empty slot and be dropped.
     let (tx, rx) = tokio::sync::oneshot::channel::<crate::ToolConfirmation>();
+    let payload = crate::events::ConfirmRequired {
+        request_id: request_id.clone(),
+        call_id: call_id.map(str::to_string),
+        session_id: session_id.map(str::to_string),
+        reason: reason.clone(),
+        cmd_type: cmd_type.clone(),
+        code: code.clone(),
+        confirm_kind: confirm_kind.to_string(),
+        requires_auth: requires_auth.to_string(),
+        risk,
+    };
     {
-        *state.confirm.sender.lock().unwrap() = Some((request_id.clone(), tx));
+        // The payload is kept beside the sender: `get_pending_confirm` hands it
+        // back after a webview reload.
+        let stored = serde_json::to_value(&payload).unwrap_or(serde_json::Value::Null);
+        *state.confirm.sender.lock().unwrap() = Some(crate::ConfirmPending {
+            request_id: request_id.clone(),
+            payload: stored,
+            tx,
+        });
     }
 
-    let _ = app.emit(
-        crate::events::CONFIRM_REQUIRED,
-        crate::events::ConfirmRequired {
-            request_id: request_id.clone(),
-            call_id: call_id.map(str::to_string),
-            session_id: session_id.map(str::to_string),
-            reason: reason.clone(),
-            cmd_type: cmd_type.clone(),
-            code: code.clone(),
-            confirm_kind: confirm_kind.to_string(),
-            requires_auth: requires_auth.to_string(),
-        },
-    );
+    let _ = app.emit(crate::events::CONFIRM_REQUIRED, payload);
 
     let await_reply = async {
         match cancel {
@@ -187,10 +146,19 @@ pub(crate) async fn request_tool_confirmation(
     // an unknown request id and is ignored by `confirm_command`.
     {
         let mut slot = state.confirm.sender.lock().unwrap();
-        if matches!(slot.as_ref(), Some((id, _)) if id == &request_id) {
+        if matches!(slot.as_ref(), Some(pending) if pending.request_id == request_id) {
             *slot = None;
         }
     }
+
+    // Tell the UI the wait is over (answered, timed out, or the turn was
+    // cancelled) so a gate that is no longer backed by this slot closes itself.
+    let _ = app.emit(
+        crate::events::CONFIRM_CLOSED,
+        crate::events::ConfirmClosed {
+            request_id: request_id.clone(),
+        },
+    );
 
     outcome.unwrap_or(crate::ToolConfirmation {
         confirmed: false,
@@ -266,8 +234,6 @@ pub async fn execute_tool(
     args_str: &str,
     workspace_dir: PathBuf,
     config: &crate::AppConfig,
-    // Allowlist of executable names from the active skill (empty = unrestricted).
-    allowed_commands: &[String],
     // The one skill root that self-evolution mode makes writable. It requires
     // automatic `.bak.N` backups before mutation. `None` = nothing outside the
     // workspace is writable.
@@ -294,7 +260,6 @@ pub async fn execute_tool(
     let ctx = ToolContext {
         app,
         workspace_dir: &workspace_dir,
-        allowed_commands,
         mission_id,
         session_id,
         call_id,
@@ -413,7 +378,6 @@ pub async fn execute_tool(
                 session_id,
                 &workspace_dir,
                 config,
-                allowed_commands,
                 protected_skill_root,
                 mission_id,
                 active_skill_dirs,
@@ -437,8 +401,15 @@ pub async fn execute_tool(
         }
         "calculator" => calculator::handle(&args),
         "skill_read" => skill_read::handle(&ctx, &args).await,
-        "run_cmd" => return run_cmd::handle(&ctx, &args).await,
         "run_shell" => return run_shell::handle(&ctx, &args).await,
+        // `run_cmd` was merged into `run_shell`. A call replayed from an older
+        // transcript (or hallucinated from an old prompt) gets a pointer
+        // instead of a bare "unknown tool".
+        "run_cmd" => {
+            return "Error: `run_cmd` has been merged into `run_shell` — pass the whole script as \
+                    `\"code\"` (every run now goes through the fixed shell of this build)."
+                .to_string()
+        }
         "file_actions" => {
             file_actions::handle_file_actions(
                 app,

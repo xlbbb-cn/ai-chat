@@ -96,6 +96,11 @@ pub(crate) fn get_pending_todo_ask(state: State<'_, AppState>) -> Option<serde_j
 }
 
 #[tauri::command]
+pub(crate) fn get_pending_confirm(state: State<'_, AppState>) -> Option<serde_json::Value> {
+    crate::get_pending_confirm(state)
+}
+
+#[tauri::command]
 pub(crate) fn get_active_todo_list(
     app: AppHandle,
     session_id: String,

@@ -867,27 +867,57 @@ reserves no space.
   failure bubble. The turn stays on disk with its `status: "error"` for history
   and for the retry path, but the user-facing report is the notice alone.
 
+#### Turn gate — approval and question (`components/TurnGate.tsx`)
+
+Every blocking ask — a risky-command approval and a `todos ask` form — is the
+same card in the same layer. `TurnGate` owns the frame; `ConfirmGate` and
+`TodoAskPanel` only fill its body and footer.
+
+- **Layer:** absolutely positioned inside `.chat-area` (never a portal), so the
+  scrim covers the conversation window alone and leaves the sidebar and the
+  toolbar's History button usable — switching conversation is the documented
+  way to reach a background ask. `inset: var(--panel-header-h) 0 0 0`,
+  `z-index: 8`: under `.chat-notice` (9) and `.toolbar` (10), so a live error
+  stays readable above the scrim.
+- **Scrim:** the modal recipe — `rgba(128,128,128,.65)` +
+  `blur(var(--glass-blur-scrim))`, fading in over `--t-dur`. Clicking it closes
+  nothing: both gates are *answered*, never dismissed by accident.
+- **Card:** `--c-popup` + 1px `--c-border-i` + 4px radius, no shadow,
+  `width: min(600px, 100%)`, `max-height: min(640px, 100%)` with the body
+  scrolling; header (glyph + title + optional figure + tone chip), body, and a
+  footer above a 1px `--c-border` rule at the 34px compact height. The header
+  glyph carries the tone: `--c-warning` for an approval, `--c-accent-text` for a
+  question — one accent per card, as everywhere else.
+- **Session routing:** the pending record carries the `session_id` of the turn it
+  blocks, and the card renders only in that conversation's window. A blocked
+  *background* conversation shows nothing but a `.history-waiting-badge`
+  ("approval" / "answer", which outranks the running badge — a blocked turn is
+  not progressing) plus one desktop notification, and the card appears the
+  moment the user switches to it. The state is app-level and survives the
+  handoff from a foreground turn to a background driver untouched.
+- **Keyboard:** focus moves into the card on mount and returns on unmount, Tab
+  cycles inside it, `role="alertdialog"` + `aria-modal`. `Esc` dismisses a
+  question (same as "Dismiss", reported to the backend as cancelled) and does
+  nothing on an approval — leaving an approval is a decision, not an escape.
+- **Restore:** both gates come back after a webview reload
+  (`get_pending_confirm` / `get_pending_todo_ask`); a reloaded window must never
+  leave a turn waiting behind a card nobody can see.
+- **Closing:** the backend owns the wait, so it also ends the card — `confirm-closed`
+  (a click, a second window's answer, the 120 s timeout, a cancelled turn) and
+  `todo-ask-closed` clear it, and the owning turn settling clears what is left.
+
 #### Question form (`todos ask`)
 
 The `todos` tool's `ask` action opens an interactive form while the assistant's
-tool call is blocked waiting for the answers. It is hosted **inside the
-assistant bubble that owns the `todos ask` tool call**: the last block of the
-message, on the line right after the reply's output, with the reply streaming
-above it — the question closes the assistant's turn, exactly where a trailing
-figure card would sit, and it is a stable child of the message column like one
-(figures keep that guarantee by caching and re-inserting the card element; the
-form gets the same from React reconciliation, because it is a sibling of the
-imperatively written markdown region, not a part of it). One tab per question,
-the active question's card underneath, one submit button for the whole form.
-When no transcript row can host it — a form restored after a webview reload
-mid-turn, or a second window mirroring the session — the same panel falls back
-to the floating slot above the chat input, beside the confirmation panel, so
-the waiting tool call can always be unblocked.
+tool call is blocked waiting for the answers. It is the shared gate card of the
+section above — one tab per question, the active question's card underneath, one
+submit button for the whole form. Nothing is rendered into the transcript: the
+tool-call group already carries the `Asking the user …` row, so the question has
+exactly one home and can never hide behind a scrolled-away bubble.
 
-- **Surface:** the confirmation panel's recipe — `--c-popup` + 1px
-  `--c-border-i` + 4px radius, no shadow, `max-height: 46vh` with the body
-  scrolling; actions separated by a 1px `--c-border` rule like the confirm
-  panel's footer.
+- **Surface:** `TurnGate`'s frame (see above). The form adds no border, radius or
+  height of its own: its tabs and card sit in the gate body, the gate footer
+  holds the hint and the two buttons.
 - **Tabs** (shown from two questions on): compact 12px buttons, transparent at
   rest, `--c-hover` on hover. The active tab is the selection state the History
   filter tabs use — `--c-accent-soft` fill, `--c-accent-text` label — and it is
@@ -910,12 +940,13 @@ the waiting tool call can always be unblocked.
 - **Typing clears the chosen option and choosing an option clears the text** —
   one answer per question, never a mix. Submitting sends one `{id, value}` pair
   per question; the backend validates them against the options it offered.
-- **Lifecycle:** the panel belongs to the turn that opened it. It is not gated
-  on the active session (a session switch must not strand the model behind a
-  question nobody can see), it is restored after a webview reload from
-  `get_pending_todo_ask`, and it is removed when streaming ends, on Stop, and
-  on the backend's `todo-ask-closed` (timeout, or an answer that came from
-  another window) — a stale form must never keep asking.
+- **Lifecycle:** the form belongs to the turn that opened it *and to that turn's
+  conversation*: it renders only in the window showing that session (anywhere
+  else, a History badge plus one notification — see the turn gate). It is
+  restored after a webview reload from `get_pending_todo_ask`, and removed on
+  the backend's `todo-ask-closed` (timeout, or an answer from another window), on
+  Stop, and when the owning session's turn settles — a stale form must never
+  keep asking.
 
 #### Empty-state nap face (evolution maintenance)
 

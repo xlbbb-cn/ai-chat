@@ -1,0 +1,169 @@
+/* The blocking surface of a conversation: scrim + card, shared by the risky
+   command approval and the `todos ask` question form (docs/DESIGN.md →
+   Overlays and popups). The frame lives here; the bodies carry their own
+   component CSS.
+
+   It is deliberately NOT a window-level modal: the layer starts below the
+   toolbar, so the History button stays reachable while a turn is blocked —
+   switching to the conversation that is waiting is the point of the badge.
+   The sidebar itself sits outside `.chat-area` and is never dimmed. */
+
+.turn-gate {
+  position: absolute;
+  /* Below `.toolbar` (`--panel-header-h`): the nav row keeps working. */
+  inset: var(--panel-header-h) 0 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  /* Under the chat notices (9) and the toolbar (10): a warning about the turn
+     must stay readable while the gate is up; the card is centred, away from
+     the notice band. */
+  z-index: 8;
+}
+
+/* Modal backdrop (docs/DESIGN.md → Overlays and popups). The scrim is a
+   pseudo-element so the card needs no wrapper of its own. */
+.turn-gate::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(128, 128, 128, 0.65);
+  -webkit-backdrop-filter: blur(var(--glass-blur-scrim));
+  backdrop-filter: blur(var(--glass-blur-scrim));
+  animation: turn-gate-fade 200ms ease;
+}
+
+.turn-gate-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(600px, 100%);
+  max-height: min(640px, 100%);
+  min-width: 0;
+  min-height: 0;
+  background: var(--c-popup);
+  border: 1px solid var(--c-border-i);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  animation: turn-gate-fade 200ms ease;
+}
+
+.turn-gate-card:focus {
+  outline: none;
+}
+
+/* ── Header ─────────────────────────────────────────────────────────────── */
+
+.turn-gate-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  min-width: 0;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid var(--c-border);
+}
+
+.turn-gate-icon {
+  flex-shrink: 0;
+  color: var(--c-warning);
+}
+
+.turn-gate-card--ask .turn-gate-icon {
+  color: var(--c-accent-text);
+}
+
+.turn-gate-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--c-text);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The figure beside the title: a count, never a state — so it stays neutral
+   and never borrows the accent. */
+.turn-gate-aside {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--c-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* State chip: the tone is the kind of ask (danger for a risky command, the
+   accent for a question), the same fill-is-state language as the risk level
+   chips inside the body. */
+.turn-gate-badge {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.turn-gate-card--ask .turn-gate-badge {
+  background: var(--c-accent-soft);
+  color: var(--c-accent-text);
+}
+
+/* ── Body / actions ─────────────────────────────────────────────────────── */
+
+.turn-gate-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  padding: 10px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.turn-gate-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--c-border);
+}
+
+.turn-gate-actions .btn-secondary,
+.turn-gate-actions .btn-primary {
+  flex: 0 0 auto;
+  min-width: 88px;
+  min-height: 34px;
+}
+
+/* The left-hand note of an action row (the form's completeness hint). */
+.turn-gate-hint {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--c-muted);
+}
+
+@keyframes turn-gate-fade {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .turn-gate::before,
+  .turn-gate-card {
+    animation: none;
+  }
+}

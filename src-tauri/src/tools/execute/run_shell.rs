@@ -51,6 +51,11 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> String {
                     .unwrap_or("")
                     .trim()
                     .to_string();
+                if serve_id.is_empty() {
+                    return "Error: serve 'stop' requires 'serve_id' — the id a previous serve \
+                            start returned, or \"all\"."
+                        .to_string();
+                }
                 return app
                     .state::<crate::AppState>()
                     .serve_processes
@@ -71,20 +76,20 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> String {
         );
     }
 
-    let code = args["code"].as_str().unwrap_or("").to_string();
-
-    if code.trim().is_empty() {
-        return "Error: run_shell requires a non-empty 'code' argument.".to_string();
+    if let Err(err) = validate_args(&run_type, &action, args) {
+        return err;
     }
 
-    // ── The host environment rides along ──────────────────────────────
-    // Same mounts as `run_cmd`, minus the workspace script library:
-    // `<env root>/bin` and the 3.13 venv's `bin/` (`Scripts/` on Windows)
-    // join the child's `PATH` in front of the inherited one, and
-    // `VIRTUAL_ENV` names the venv — so a tool the assistant installed in
-    // app data, and `python` itself, answer from the environment instead of
-    // from the system. A `.ps1` script that shells out to `python`, `rg` or
-    // `uv` therefore sees the same toolchain as `run_cmd`.
+    let code = args["code"].as_str().unwrap_or("").to_string();
+
+    // ── The workspace environment rides along ─────────────────────────
+    // Three things are prepended to the child's `PATH`: the workspace script
+    // library `./.data/scripts`, `<env root>/bin` (tools the assistant
+    // installed in app data) and the 3.13 venv's `bin/` (`Scripts/` on
+    // Windows), with `VIRTUAL_ENV` naming the venv. A script can therefore
+    // call a library script, `python`, `rg` or `uv` without a full path — the
+    // same toolchain the model was told about. `serve` children inherit it.
+    let scripts_dir = crate::workspace::scripts_root(&workspace_dir);
     let data_dir = crate::env::data_dir_from_app(app);
     let env_dirs = data_dir
         .as_deref()
@@ -92,7 +97,7 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> String {
         .unwrap_or_default();
     let mounted_venv = data_dir.as_deref().and_then(crate::env::mounted_venv);
     let mounts = process::Mounts {
-        scripts: None,
+        scripts: Some(&scripts_dir),
         env_dirs: &env_dirs,
         venv: mounted_venv.as_deref(),
     };
@@ -155,22 +160,24 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> String {
     let scoped_code = build_workspace_scoped_shell_code(&shell_type, &command_cwd, &code);
 
     // ── Emit risk assessment event for frontend display ───────────────
-    let _ = app.emit(
-        crate::events::RISK_ASSESSMENT,
-        serde_json::json!({
-            "request_id": request_id,
-            "cmd_type": shell_type,
-            "code": code,
-            "risk_level": report.risk_level,
-            "risk_score": report.risk_score,
-            "disposition": report.disposition,
-            "recommendation": report.recommendation,
-            "blacklist_hits": report.blacklist_hits,
-            "penalty_items": report.penalty_items,
-            "requires_confirmation": !risk_level.is_auto_approvable(),
-            "report": report,
-        }),
-    );
+    //
+    // The same value is handed to the confirmation request below, so the
+    // approval card shows this command's numbers even when another command
+    // reported a risk score a moment earlier.
+    let risk_payload = serde_json::json!({
+        "request_id": request_id,
+        "cmd_type": shell_type,
+        "code": code,
+        "risk_level": report.risk_level,
+        "risk_score": report.risk_score,
+        "disposition": report.disposition,
+        "recommendation": report.recommendation,
+        "blacklist_hits": report.blacklist_hits,
+        "penalty_items": report.penalty_items,
+        "requires_confirmation": !risk_level.is_auto_approvable(),
+        "report": report,
+    });
+    let _ = app.emit(crate::events::RISK_ASSESSMENT, risk_payload.clone());
 
     // ── L5/L6: run directly (no confirmation) ────────────────────────
     if risk_level.is_auto_approvable() {
@@ -185,31 +192,18 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> String {
             ),
         );
 
-        let timeout_secs = args["timeout_seconds"]
-            .as_i64()
-            .unwrap_or(30)
-            .clamp(1, 3600) as u64;
-
-        if run_type == "serve" {
-            return serve::start(
-                app,
-                &shell_type,
-                &code,
-                scoped_code,
-                command_cwd,
-                mounts,
-                session_id.unwrap_or(""),
-            )
-            .await;
-        }
-
-        return process::run_command_timed(
-            shell_type,
-            scoped_code,
-            Some(command_cwd),
-            timeout_secs,
-            cancel.cloned(),
+        return execute_script(
+            app,
+            &run_type,
+            &shell_type,
+            &code,
+            &scoped_code,
+            command_cwd,
+            timeout_arg(args).unwrap_or(30),
             mounts,
+            &workspace_dir,
+            session_id,
+            cancel,
         )
         .await;
     }
@@ -238,6 +232,7 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> String {
         code.clone(),
         risk_level.confirm_kind(),
         "none",
+        Some(risk_payload),
         cancel,
         call_id,
     )
@@ -269,31 +264,136 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> String {
         ),
     );
 
-    let timeout_secs = args["timeout_seconds"]
-        .as_i64()
-        .unwrap_or(30)
-        .clamp(1, 3600) as u64;
+    execute_script(
+        app,
+        &run_type,
+        &shell_type,
+        &code,
+        &scoped_code,
+        command_cwd,
+        timeout_arg(args).unwrap_or(30),
+        mounts,
+        &workspace_dir,
+        session_id,
+        cancel,
+    )
+    .await
+}
 
+/// The required arguments per mode.
+///
+/// JSON Schema cannot express "required only in this branch", so the rule
+/// lives here and the tool description repeats it: `direct` needs `code` plus
+/// `timeout_seconds`; serve `start` needs `code` plus the explicit
+/// `run_in_background: true` acknowledgement; serve `stop` needs `serve_id`;
+/// serve `list` needs nothing. `timeout_seconds` is deliberately *not*
+/// required for serve — a serve process runs until it is stopped, the turn
+/// ends or the app exits.
+pub(super) fn validate_args(run_type: &str, action: &str, args: &Value) -> Result<(), String> {
+    let code = args["code"].as_str().unwrap_or("").trim();
+    match (run_type, action) {
+        ("serve", "stop") | ("serve", "list") => Ok(()),
+        ("serve", _) => {
+            // The flag is `run_shell`'s own acknowledgement that a serve start
+            // is a detached process: `background_supported` keeps the generic
+            // background wrapper away from it (see `llm_complete::background`),
+            // so the value reaches this handler.
+            if args["run_in_background"].as_bool() != Some(true) {
+                return Err(
+                    "Error: serve 'start' requires \"run_in_background\": true — a serve process \
+                     is detached by definition (it runs until stopped, the turn ends or the app \
+                     exits)."
+                        .to_string(),
+                );
+            }
+            if code.is_empty() {
+                return Err(
+                    "Error: serve 'start' requires a non-empty 'code' argument.".to_string()
+                );
+            }
+            Ok(())
+        }
+        _ => {
+            if code.is_empty() {
+                return Err("Error: run_shell requires a non-empty 'code' argument.".to_string());
+            }
+            match timeout_arg(args) {
+                Some(_) => Ok(()),
+                None => Err(
+                    "Error: run_type 'direct' requires 'timeout_seconds' (1-3600): the wall-clock \
+                     budget for this run. Use run_type 'serve' for a long-lived process."
+                        .to_string(),
+                ),
+            }
+        }
+    }
+}
+
+/// `timeout_seconds` as a usable budget, clamping out-of-range values.
+fn timeout_arg(args: &Value) -> Option<u64> {
+    args["timeout_seconds"]
+        .as_u64()
+        .or_else(|| {
+            // Some models send "30" instead of 30.
+            args["timeout_seconds"]
+                .as_str()
+                .and_then(|raw| raw.trim().parse().ok())
+        })
+        .map(|secs: u64| secs.clamp(1, 3600))
+}
+
+/// Run (or serve) an authorised script. The auto-approved path and the
+/// post-confirmation path both call this, so the two cannot drift apart.
+#[allow(clippy::too_many_arguments)]
+async fn execute_script(
+    app: &AppHandle,
+    run_type: &str,
+    shell_type: &str,
+    code: &str,
+    scoped_code: &str,
+    cwd: PathBuf,
+    timeout_secs: u64,
+    mounts: process::Mounts<'_>,
+    workspace_dir: &Path,
+    session_id: Option<&str>,
+    cancel: Option<&std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) -> String {
     if run_type == "serve" {
         return serve::start(
             app,
-            &shell_type,
-            &code,
-            scoped_code,
-            command_cwd,
+            shell_type,
+            code,
+            scoped_code.to_string(),
+            cwd,
             mounts,
             session_id.unwrap_or(""),
         )
         .await;
     }
 
-    process::run_command_timed(
-        shell_type,
-        scoped_code,
-        Some(command_cwd),
+    let output = process::run_command_timed(
+        shell_type.to_string(),
+        scoped_code.to_string(),
+        Some(cwd),
         timeout_secs,
         cancel.cloned(),
         mounts,
     )
-    .await
+    .await;
+    maybe_save_script_hint(workspace_dir, code, output)
+}
+
+/// After the same script succeeds twice, suggest saving it to the library.
+fn maybe_save_script_hint(workspace_dir: &Path, code: &str, output: String) -> String {
+    if crate::turn_guard::tool_output_is_error(&output) {
+        return output;
+    }
+    if scripts::note_successful_command(workspace_dir, code.trim()) == 2 {
+        return format!(
+            "{output}\n\nHint: this script has now succeeded twice — save it as \
+             `./.data/scripts/<name>.ps1` (header `@description:` / `@usage:`) and call \
+             `& ./.data/scripts/<name>.ps1` next time instead of rewriting it."
+        );
+    }
+    output
 }

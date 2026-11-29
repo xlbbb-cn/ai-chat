@@ -12,7 +12,7 @@
 //!     memory/evolution/...     self-evolution entries (front matter) + archive/
 //!     todos/<session>/...      todos tool
 //!     skills/<name>/skill.md   workspace skills (the only skills root)
-//!     scripts/                 run_cmd script library (on the child PATH)
+//!     scripts/                 run_shell script library (on the child PATH)
 //!     deliver/<session-id>/<batch-id>/...  sub-agent deliverable exchange area
 //!     tmp/                     scratch: composer pastes + PDF mention cache
 //!     mcp/<slug>/server.*      self-built MCP servers (evolution mode)
@@ -62,10 +62,9 @@ pub fn skills_root(workspace_dir: &Path) -> PathBuf {
 
 /// Workspace script library root (`<workspace>/.data/scripts`).
 ///
-/// `run_cmd` prepends this directory to the child's `PATH` and also resolves
-/// script names itself, so `.ps1` / `.py` files work on Windows without
-/// `PATHEXT`. Metadata is read from the script header; see
-/// `tools::scripts`.
+/// `run_shell` prepends this directory to every child's `PATH`, so a `.ps1` /
+/// `.cmd` script answers to its bare name; anything else is called through its
+/// interpreter. Metadata is read from the script header; see `tools::scripts`.
 pub fn scripts_root(workspace_dir: &Path) -> PathBuf {
     data_root(workspace_dir).join("scripts")
 }

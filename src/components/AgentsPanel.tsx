@@ -53,11 +53,6 @@ const KNOWN_TOOLS: ToolOption[] = [
     hintKey: "agents.toolHints.fileActions",
   },
   {
-    id: "run_cmd",
-    label: "run_cmd",
-    hintKey: "agents.toolHints.runCmd",
-  },
-  {
     id: "run_shell",
     label: "run_shell",
     hintKey: "agents.toolHints.runShell",

@@ -76,7 +76,6 @@ export function recordsToMessages(sessionRecords: HistoryRecord[]): Message[] {
           thinking: undefined,
           // A pending inline confirmation is dead the moment the turn ended —
           // never replay its allow/deny buttons from persisted history.
-          confirm: undefined,
         }));
         if (parsed.length > 0) toolCalls = parsed;
       } catch { /* ignore malformed */ }

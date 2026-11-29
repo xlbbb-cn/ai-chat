@@ -15,17 +15,6 @@ fn log_event(state: &State<'_, AppState>, level: &str, message: String) {
     }
 }
 
-fn merge_allowed_commands(allowed_commands: &mut Vec<String>, incoming: &[String]) {
-    for command in incoming {
-        if !allowed_commands
-            .iter()
-            .any(|existing| existing.eq_ignore_ascii_case(command))
-        {
-            allowed_commands.push(command.clone());
-        }
-    }
-}
-
 /// Union of the `loaded_skills` recorded across the conversation history, in
 /// first-seen order (deterministic, so the injected prompt prefix stays stable
 /// across turns). The UI records these names explicitly per message; nothing
@@ -59,7 +48,7 @@ fn push_loaded_skill_block(
         String::new()
     } else {
         format!(
-            "\n[Allowed commands for this skill: {}]\n",
+            "\n[Preferred commands for this skill: {}]\n",
             skill.allowed_commands.join(", ")
         )
     };
@@ -256,8 +245,9 @@ const BACKGROUND_TOOL_NAME: &str = "background_task";
 /// Upper bound on simultaneously running background tasks per session. Beyond
 /// this the model is told to wait or cancel instead of piling up processes.
 const BACKGROUND_MAX_CONCURRENT: usize = 4;
-/// `run_cmd` / `run_shell` default to 30 s in the foreground; a background task
-/// is, by definition, the slow case, so it gets a much larger default.
+/// `run_shell` (direct) requires an explicit `timeout_seconds`; a tool without
+/// one — an MCP call — gets this bound when it runs in the background, where
+/// the slow case is the norm.
 const BACKGROUND_DEFAULT_TIMEOUT_SECS: i64 = 600;
 /// One hold round waits at most this long for results.
 const BACKGROUND_HOLD_WAIT_SECS: u64 = 120;

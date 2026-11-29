@@ -1030,6 +1030,8 @@ pub(crate) async fn request_external_agent_approval(
         target.clone(),
         "external_agent",
         "none",
+        // An external agent carries no command risk report of its own.
+        None,
         None,
         None,
     )

@@ -83,9 +83,17 @@ const ISSUE_URL: &str = "https://github.com/xlbbb-cn/ai-chat/issues/new";
 ///
 /// They can still linger in a persisted `selected_tools` (the knowledge graph
 /// tool was removed, its client now lives in the standalone `knowledge-graph`
-/// crate at `src/utils/knowledge_graph`). Dropping them on load / save / read
-/// keeps the prompt, the dispatcher and the Tools panel free of phantom tools.
-pub const RETIRED_TOOL_IDS: [&str; 1] = ["knowledge_graph"];
+/// crate at `src/utils/knowledge_graph`; `run_cmd` was merged into
+/// `run_shell`). Dropping them on load / save / read keeps the prompt, the
+/// dispatcher and the Tools panel free of phantom tools.
+pub const RETIRED_TOOL_IDS: [&str; 2] = ["knowledge_graph", "run_cmd"];
+
+/// Tool ids that moved into another tool.
+///
+/// A selection carrying the old id follows it instead of losing the capability
+/// (`run_cmd` was merged into `run_shell`, so a config that only ever had
+/// `run_cmd` keeps the ability to run something), and is de-duplicated after.
+pub const TOOL_ID_MIGRATIONS: [(&str, &str); 1] = [("run_cmd", "run_shell")];
 
 /// Tools that self-evolution mode always keeps enabled.
 ///
@@ -93,14 +101,6 @@ pub const RETIRED_TOOL_IDS: [&str; 1] = ["knowledge_graph"];
 /// remember what it learned (`memory`). While the mode is on they cannot be
 /// switched off — not from the Tools panel and not by hand-editing `config.json`.
 pub const SELF_EVOLUTION_REQUIRED_TOOLS: [&str; 2] = ["file_actions", "memory"];
-
-/// Tools each entry of `TOOL_DEPENDENCIES` pulls in automatically.
-///
-/// `calculator`'s tool description (tools/schema.rs) tells the model to compute
-/// anything its expression grammar cannot express with `run_cmd` instead — so
-/// selecting the calculator silently selects `run_cmd`. Enforced on every
-/// config write / load / read, exactly like the self-evolution tools.
-pub const TOOL_DEPENDENCIES: [(&str, &str); 1] = [("calculator", "run_cmd")];
 
 /// How many workspaces `AppConfig::workspace_history` keeps.
 ///
@@ -407,7 +407,6 @@ pub(crate) fn apply_config(
     let mut config = config;
     config.strip_retired_tools();
     config.enforce_self_evolution_tools();
-    config.enforce_tool_dependencies();
     config.normalize_turn_limits();
     config.normalize_removed_palette();
 
@@ -618,7 +617,7 @@ pub struct AppConfig {
     /// leave the system half-on.
     #[serde(default)]
     pub plugins_enabled: bool,
-    /// Allow the model to run `run_cmd` / `run_shell` / `file_actions search`
+    /// Allow the model to run `run_shell` / `file_actions search`
     /// as background tasks (`run_in_background: true`). The turn stays open
     /// until a started task delivers its result or is cancelled.
     #[serde(default = "update::default_true")]
@@ -797,8 +796,31 @@ impl AppConfig {
     /// handed to the UI, so a hand-edited or stale `config.json` cannot keep a
     /// retired tool selected.
     fn strip_retired_tools(&mut self) {
+        self.migrate_tool_ids();
         self.selected_tools
             .retain(|tool| !RETIRED_TOOL_IDS.contains(&tool.as_str()));
+    }
+
+    /// Follow a tool id that moved into another tool, then de-duplicate.
+    ///
+    /// `run_cmd` was merged into `run_shell`. Dropping the old id outright
+    /// would take execution away from a selection that only ever carried
+    /// `run_cmd`, so the id is rewritten to its new home instead.
+    fn migrate_tool_ids(&mut self) {
+        for tool in self.selected_tools.iter_mut() {
+            if let Some((_, to)) = TOOL_ID_MIGRATIONS.iter().find(|(from, _)| *from == tool.as_str())
+            {
+                *tool = (*to).to_string();
+            }
+        }
+        let mut seen: Vec<String> = Vec::with_capacity(self.selected_tools.len());
+        self.selected_tools.retain(|tool| {
+            if seen.contains(tool) {
+                return false;
+            }
+            seen.push(tool.clone());
+            true
+        });
     }
 
     /// Force the self-evolution tools into the persisted selection.
@@ -811,29 +833,6 @@ impl AppConfig {
         }
         for required in SELF_EVOLUTION_REQUIRED_TOOLS {
             if !self.selected_tools.iter().any(|tool| tool == required) {
-                self.selected_tools.push(required.to_string());
-            }
-        }
-    }
-
-    /// Force the tools a selected tool depends on into the selection.
-    ///
-    /// `calculator`'s description tells the model to fall back to `run_cmd`
-    /// for anything its expression grammar cannot express, so the calculator
-    /// never reaches the model without it. Called on every config write /
-    /// load / read next to `enforce_self_evolution_tools`, so the persisted
-    /// selection, the Tools panel and the request payload all agree.
-    fn enforce_tool_dependencies(&mut self) {
-        for (tool, required) in TOOL_DEPENDENCIES {
-            if self
-                .selected_tools
-                .iter()
-                .any(|selected| selected == tool)
-                && !self
-                    .selected_tools
-                    .iter()
-                    .any(|existing| existing == required)
-            {
                 self.selected_tools.push(required.to_string());
             }
         }
@@ -912,11 +911,18 @@ impl AppConfig {
     pub fn effective_tools(&self) -> Vec<String> {
         let mut tools: Vec<String> = Vec::with_capacity(self.selected_tools.len() + 2);
         for tool in &self.selected_tools {
-            if RETIRED_TOOL_IDS.contains(&tool.as_str()) {
+            // A moved id follows its new tool (`run_cmd` → `run_shell`).
+            let tool = TOOL_ID_MIGRATIONS
+                .iter()
+                .find(|(from, _)| *from == tool.as_str())
+                .map(|(_, to)| *to)
+                .unwrap_or(tool.as_str());
+            // … and an id with no successor is simply dropped.
+            if RETIRED_TOOL_IDS.contains(&tool) {
                 continue;
             }
             if !tools.iter().any(|existing| existing == tool) {
-                tools.push(tool.clone());
+                tools.push(tool.to_string());
             }
         }
         if self.self_evolution_mode {
@@ -932,16 +938,6 @@ impl AppConfig {
         // `plugin` control tool that cannot be called.
         if self.plugins_enabled && !tools.iter().any(|existing| existing == "plugin") {
             tools.push("plugin".to_string());
-        }
-        // Tool dependencies as the last line of defence for a stale in-memory
-        // selection: the calculator's prompt advertises `run_cmd` as its
-        // fallback, so the pair must reach the request payload together.
-        for (tool, required) in TOOL_DEPENDENCIES {
-            if tools.iter().any(|existing| existing == tool)
-                && !tools.iter().any(|existing| existing == required)
-            {
-                tools.push(required.to_string());
-            }
         }
         tools
     }
@@ -968,11 +964,21 @@ impl AppConfig {
 /// Serialized user decisions: tool confirmation, the `todos ask` form and
 /// external-agent approval. Each slot has one sender, so a second request
 /// queues on the matching lock instead of overwriting the pending dialog.
+/// A pending approval: what the UI shows and how the answer travels back.
+/// The payload stays until the wait ends, so a webview reload can restore the
+/// gate (`get_pending_confirm`) instead of leaving the turn blocked on an
+/// invisible dialog until the 120 s timeout.
+pub struct ConfirmPending {
+    pub request_id: String,
+    pub payload: serde_json::Value,
+    pub tx: tokio::sync::oneshot::Sender<ToolConfirmation>,
+}
+
 pub struct ConfirmState {
     /// One-shot channel sender used to relay the user's confirm/deny response
     /// back to a waiting `execute_tool` call. Stores the request_id alongside
     /// the sender so a stale confirmation can never approve the wrong command.
-    pub sender: Mutex<Option<(String, tokio::sync::oneshot::Sender<ToolConfirmation>)>>,
+    pub sender: Mutex<Option<ConfirmPending>>,
     /// Serializes tool confirmation dialogs: `sender` is one slot, so the main
     /// agent and background tasks must queue instead of overwriting each
     /// other's pending request.
@@ -1158,10 +1164,8 @@ pub(crate) fn get_config(state: State<'_, AppState>) -> AppConfig {
     // a switch for a tool that no longer exists.
     config.strip_retired_tools();
     // The UI must see the enforced selection, so the two self-evolution tools
-    // always show as enabled while the mode is on — and a selected calculator
-    // always shows its required `run_cmd`.
+    // always show as enabled while the mode is on.
     config.enforce_self_evolution_tools();
-    config.enforce_tool_dependencies();
     // A value written by an older build must not reach the UI either.
     config.normalize_removed_palette();
     config
@@ -1363,15 +1367,31 @@ pub(crate) fn confirm_command(
     password: Option<String>,
 ) {
     let mut guard = state.confirm.sender.lock().unwrap();
-    if let Some((pending_id, tx)) = guard.take() {
-        if pending_id == request_id {
-            let _ = tx.send(ToolConfirmation {
-                confirmed,
-                username,
-                password,
-            });
-        }
+    // A stale answer must not take a newer request's slot: only the matching
+    // request id is consumed, everything else is left untouched.
+    if !matches!(guard.as_ref(), Some(pending) if pending.request_id == request_id) {
+        return;
     }
+    if let Some(pending) = guard.take() {
+        let _ = pending.tx.send(ToolConfirmation {
+            confirmed,
+            username,
+            password,
+        });
+    }
+}
+
+/// The still-open approval request, if any — a webview reload loses the
+/// listener and the dialog, so the restored UI fetches the pending payload the
+/// same way `get_pending_todo_ask` restores the question form.
+pub(crate) fn get_pending_confirm(state: State<'_, AppState>) -> Option<serde_json::Value> {
+    state
+        .confirm
+        .sender
+        .lock()
+        .ok()?
+        .as_ref()
+        .map(|pending| pending.payload.clone())
 }
 
 /// The frontend's answer to a pending `todos ask` form. `answers` carries one
@@ -1953,7 +1973,6 @@ pub fn run() {
             let mut config = config;
             config.strip_retired_tools();
             config.enforce_self_evolution_tools();
-            config.enforce_tool_dependencies();
             config.normalize_turn_limits();
             // A palette this build no longer ships is dropped now; the startup
             // write below persists the cleaned value.
@@ -2387,6 +2406,7 @@ pub fn run() {
             ipc::chat::confirm_command,
             ipc::chat::todo_ask_reply,
             ipc::chat::get_pending_todo_ask,
+    ipc::chat::get_pending_confirm,
             ipc::chat::get_active_todo_list,
             ipc::chat::list_background_tasks,
             ipc::chat::cancel_background_task,
@@ -2553,72 +2573,36 @@ mod tests {
     /// A hand-edited config that drops the tools cannot take them away from
     /// the model while the mode is on.
     #[test]
-    fn retired_tools_are_dropped_from_the_selection() {
+    fn retired_tools_are_dropped_and_moved_ids_follow_their_tool() {
         let mut config = AppConfig::default();
         config.selected_tools = vec![
             "run_cmd".to_string(),
+            "run_shell".to_string(),
             "knowledge_graph".to_string(),
             "memory".to_string(),
         ];
 
         config.strip_retired_tools();
+        // `run_cmd` follows its merge into `run_shell` and collapses into the
+        // entry that was already there; `knowledge_graph` is simply dropped.
         assert_eq!(
             config.selected_tools,
-            vec!["run_cmd".to_string(), "memory".to_string()]
+            vec!["run_shell".to_string(), "memory".to_string()]
         );
 
         // `effective_tools` is the last line of defence for a stale in-memory
         // selection that never went through `strip_retired_tools`.
         config.selected_tools.push("knowledge_graph".to_string());
+        config.selected_tools.push("run_cmd".to_string());
         let tools = config.effective_tools();
         assert!(!tools.contains(&"knowledge_graph".to_string()));
-        assert!(tools.contains(&"run_cmd".to_string()));
-    }
-
-    /// The calculator's description tells the model to compute anything its
-    /// grammar cannot express with `run_cmd`, so selecting the calculator
-    /// silently selects `run_cmd` — persisted on write, read back on load,
-    /// and patched into `effective_tools` as the last line of defence.
-    #[test]
-    fn calculator_selects_run_cmd_through_the_tool_dependency() {
-        let mut config = AppConfig::default();
-        config.selected_tools = vec!["calculator".to_string()];
-
-        config.enforce_tool_dependencies();
-        assert!(
-            config.selected_tools.contains(&"run_cmd".to_string()),
-            "selecting the calculator pulls run_cmd in"
-        );
-
-        // Enforcing twice must not duplicate the entry.
-        config.enforce_tool_dependencies();
+        assert!(!tools.contains(&"run_cmd".to_string()));
         assert_eq!(
-            config
-                .selected_tools
-                .iter()
-                .filter(|tool| *tool == "run_cmd")
-                .count(),
-            1
+            tools.iter().filter(|tool| *tool == "run_shell").count(),
+            1,
+            "the moved id must not duplicate the tool: {tools:?}"
         );
-
-        // An already-explicit selection is left alone.
-        config.selected_tools = vec!["run_cmd".to_string(), "calculator".to_string()];
-        config.enforce_tool_dependencies();
-        assert_eq!(config.selected_tools.len(), 2);
-
-        // Tools without dependencies are untouched.
-        config.selected_tools = vec!["run_shell".to_string()];
-        config.enforce_tool_dependencies();
-        assert_eq!(config.selected_tools, vec!["run_shell".to_string()]);
-
-        // `effective_tools` patches a stale in-memory selection that never
-        // went through the enforcement.
-        let mut stale = AppConfig::default();
-        stale.selected_tools = vec!["calculator".to_string()];
-        let tools = stale.effective_tools();
-        assert!(tools.contains(&"run_cmd".to_string()));
     }
-
     /// A `config.json` written by an older version still parses: the removed
     /// knowledge graph settings are ignored instead of failing deserialization.
     #[test]

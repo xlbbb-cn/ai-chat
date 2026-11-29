@@ -13,13 +13,12 @@ The main risks are not "a malicious model" but:
 
 ## Path boundaries
 
-The three execution tools have deliberately different scopes:
+The executing tools have deliberately different scopes:
 
 | Tool | Where it may reach | How it is bounded |
 | --- | --- | --- |
 | `file_actions` | The workspace root, **including** the hidden `.data` folder | Path sandbox — no escape hatch |
-| `run_cmd` | One PATH-resolved program | Name check + risk assessment |
-| `run_shell` | Anywhere, including outside the workspace | Risk assessment + confirmation |
+| `run_shell` | Anywhere, including outside the workspace | Risk assessment + confirmation + syntax gate |
 
 ### `file_actions`
 
@@ -33,13 +32,12 @@ The three execution tools have deliberately different scopes:
 - the one skills root (`./.data/skills`) cannot be deleted as a whole;
 - everything under the skills root gets a `.bak.N` backup before it is overwritten or deleted.
 
-### `run_cmd` / `run_shell`
+### `run_shell`
 
 - processes start in the workspace root;
-- `run_cmd` runs a **bare program name** that the OS resolves through `PATH` (`python`, `python3`, `git`, …); absolute and relative paths are rejected before the risk assessment runs;
-- `run_shell` scripts can `cd` elsewhere; the tool does not prevent it;
-- path boundaries for the shell rely on risk assessment and confirmation, not a sandbox;
-- use `run_shell` for external paths and expect higher risk levels.
+- the script can `cd` elsewhere; the tool does not prevent it;
+- path boundaries for the shell rely on risk assessment and confirmation, not a sandbox — expect higher risk levels for external paths;
+- `.data/scripts`, the app-data `bin` and the 3.13 venv are on the child's `PATH`. Library scripts are **not** content-scanned: the command channel that used to do that was merged into `run_shell`, so treat a file found there exactly like the script body itself.
 
 ### MCP
 
@@ -58,12 +56,12 @@ The three execution tools have deliberately different scopes:
 Three layers stack:
 
 1. **Global tool switches** (`config.selected_tools`): which built-in tools the main agent sees;
-2. **Skill command allowlist** (`allowed-commands`): `run_cmd` executable names must be in the union of enabled/loaded skills;
-3. **Sub-agent tool allowlist** (`allowed_tools`): `llm` sub-agents only get a subset of `file_actions` / `run_cmd` / `run_shell`.
+2. **Skill command hint** (`allowed-commands`): the union of the enabled/loaded skills' commands is shown to the model as the preferred set — advisory, not enforced (execution is a free-form script now);
+3. **Sub-agent tool allowlist** (`allowed_tools`): `llm` sub-agents only get a subset of `file_actions` / `run_shell`.
 
 Notes:
 
-- `allowed-commands` is currently enforced only on `run_cmd`; `run_shell` still goes through risk confirmation;
+- `allowed-commands` became a hint when `run_cmd` was merged into `run_shell`: there is no executable name left to filter, so risk assessment and confirmation are the real gate;
 - sub-agents' panel only offers the three execution tools; `timer` is always filtered;
 - MCP tools are not controlled by `selected_tools`; only the server enable switch controls them;
 - **background execution** (`config.background_tools`) does not add a new permission: it only lets an already-enabled tool run asynchronously, and the same risk assessment, confirmation, path checks and allowlists apply before the task starts;
@@ -71,7 +69,7 @@ Notes:
 
 ## Risk levels and confirmations
 
-`run_cmd` / `run_shell` run a static assessment:
+`run_shell` runs a static assessment:
 
 | Level | Score | Behavior |
 | --- | --- | --- |
@@ -164,7 +162,8 @@ Recommendations:
 - `run_shell` cwd is not restricted to the workspace; scripts can `cd` out.
 - `file_actions` can write into `.data` (skills, memory, todos, skill status); only the workspace database is protected.
 - MCP and CLI/cloud agents are not inside the workspace sandbox.
-- `allowed-commands` is enforced only on `run_cmd`.
+- `allowed-commands` is advisory only: execution is a free-form script, so the list cannot be enforced.
+- Library scripts in `.data/scripts` run through the shell like any other script; they are not content-approved before use.
 - Risk assessment is a static rule set, not a runtime sandbox; obfuscated commands may evade the score.
 - Auto-accept `"*"` also covers future confirmation kinds.
 - Release builds do not write `app-<date>.log`; use the Interaction Monitor and MCP logs.

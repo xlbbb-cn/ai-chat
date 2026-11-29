@@ -421,6 +421,49 @@
   font-weight: 400;
 }
 
+/* A conversation whose turn is blocked on the user. Same geometry as the
+   running badge (the two are one state column), but waiting wins: a blocked
+   turn is not progressing, so it shows the blocker, not a ticking counter.
+   Approval is a risk gate (warning tone), a question is a request for input
+   (accent tone) — the same tones the gate cards use for their headers. */
+.history-waiting-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: normal;
+}
+
+.history-waiting-badge::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.history-waiting-badge--confirm {
+  background: var(--c-warning-soft);
+  color: var(--c-warning-text);
+}
+
+.history-waiting-badge--confirm::before {
+  background: var(--c-warning);
+}
+
+.history-waiting-badge--ask {
+  background: var(--c-accent-soft);
+  color: var(--c-accent-text);
+}
+
+.history-waiting-badge--ask::before {
+  background: var(--c-accent);
+}
+
 .history-created {
   flex-shrink: 0;
   white-space: nowrap;

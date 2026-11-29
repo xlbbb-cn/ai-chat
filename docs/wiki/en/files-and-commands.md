@@ -1,20 +1,18 @@
-These three tools operate at different levels:
+These tools operate at different levels:
 
 | Tool | Good for | Not for |
 | --- | --- | --- |
 | `file_actions` | Read, write, search, patch, rename, delete workspace files | Access outside the workspace; running commands |
-| `run_cmd` | Run one PATH-resolved program or a workspace script, e.g. `git status`, `npm test` | Pipes, redirection, `&&`, variable expansion, absolute paths |
-| `run_shell` | PowerShell/Bash scripts, pipes, loops, builds, background serve | Bypassing risk assessment |
+| `run_shell` | PowerShell/Bash scripts, a `./.data/scripts` library script, pipes, loops, builds, background serve | Bypassing risk assessment |
 
-All three start in the **workspace root**. `run_shell` scripts can `cd` elsewhere themselves, but path operations are still subject to risk assessment; `file_actions` has no "outside the workspace" escape hatch.
+All of them start in the **workspace root**. A `run_shell` script can `cd` elsewhere itself, but path operations are still subject to risk assessment; `file_actions` has no "outside the workspace" escape hatch.
 
-## The three scopes at a glance
+## The scopes at a glance
 
 | Tool | Where it may reach | Audit |
 | --- | --- | --- |
 | `file_actions` | The workspace root, **including** the hidden `.data` folder (skills, memory, todos, skill status, scripts, MCP rosters). The workspace database `.data/chat.db` is the single exception and cannot be modified. | Path sandbox — no escape hatch |
-| `run_cmd` | One program the OS resolves through `PATH` — a bare name like `python`, `python3`, `git` — or a script from the workspace script library. Absolute and relative paths are **rejected**. | Risk L0–L6 + confirmation + skill allowlist |
-| `run_shell` | Anywhere, including outside the workspace | Risk L0–L6 + confirmation + syntax gate |
+| `run_shell` | Anywhere, including outside the workspace. `.data/scripts`, the app-data `bin` and the 3.13 venv are on its `PATH`. | Risk L0–L6 + confirmation + syntax gate + process-tree kill at the end of the turn |
 
 ## `file_actions`
 
@@ -118,44 +116,24 @@ Rules:
 
 Returns `+N / -M lines across K hunk(s)` and the full diff.
 
-## `run_cmd`
+## Script library
 
-Runs one program directly, without a shell.
+`<workspace>/.data/scripts` is the shared script library (created at startup). The directory is on
+the `PATH` of every `run_shell` child, in front of the inherited one, so:
 
-```json
-{
-  "action": "run",
-  "command": "git status --short",
-  "timeout_seconds": 30
-}
-```
+- a `.ps1` / `.cmd` / `.exe` script there answers to its **bare name** (`build-frontend --release`);
+- a `.py` / `.js` / `.sh` script is called through its interpreter (`python ./.data/scripts/x.py`).
 
-Behavior:
+Metadata comes only from header comments (`#`, `//`, `REM` or `::`): `@description:` says what the
+script does and when to use it, `@usage:` how to call it. The library and those descriptions are
+listed in the system prompt, so the model reuses an existing script instead of retyping a long
+command, and the `run_shell` schema tells it to save a procedure there once it has succeeded
+twice.
 
-- **The first word resolves in two steps**: first against the **workspace script library** `<workspace>/.data/scripts` — a bare name, extension optional (`build-frontend`, `deploy.py`); the library is prepended to the child's `PATH`, so a script wins over a same-named program. Otherwise it must be a bare program name that the OS resolves through `PATH` — `python`, `python3`, `git`, `npm`, `node`, `cargo`, `curl`. Absolute paths (`C:\Python\python.exe`, `/usr/bin/python3`) and relative paths (`.\build\tool.exe`, `sub/tool`) are **rejected** before the risk assessment even runs. Use `run_shell` when a path is really needed.
-- The first word is the program; the rest are arguments.
-- Quotes and backslash escapes are supported.
-- **No** pipes, redirection, `&&`, `||`, `$VAR` or glob expansion — use `run_shell` for those.
-- Working directory: workspace root.
-- Default timeout 30 seconds, maximum 3600.
-- When skills are active, the executable must be in the `allowed-commands` union.
-- L0–L6 risk assessment runs before execution; L0–L3 require confirmation.
-
-Good for: `git`, `npm`, `node`, `cargo`, `python`, `curl`.
-
-### Workspace script library
-
-`run_cmd` maintains a script library at `<workspace>/.data/scripts` (created at startup, shared by the whole workspace):
-
-```json
-{ "action": "list" }
-```
-
-- `list` shows every library script with its interpreter, the `@description` / `@usage` header comments and its use count. Metadata is read only from header comments (`#`, `//`, `REM` or `::`).
-- The library is listed in the system prompt, so the model reuses an existing script instead of retyping a long command. Convention: save a multi-step command as a script once it has succeeded at least twice, or whenever you ask to keep it; prefer `.ps1` on Windows and `.sh` on Linux/macOS; keep it argument-driven and self-contained; never store credentials in it.
-- A script whose body contains destructive or sensitive patterns asks for confirmation once; the approval is remembered for that exact content until the file changes.
-- Scripts are ordinary files: manage them with `file_actions`, keep them in version control; backups include `workspace/scripts/`.
-
+Scripts are ordinary files: manage them with `file_actions`, keep them in version control, and
+backups include `workspace/scripts/`. Nothing in the library is pre-approved — a library script
+runs through the same risk assessment as any other script body, so only keep scripts you wrote or
+read.
 ## `run_shell`
 
 Runs a script in the build's shell. The tool schema states the host OS and the fixed language, so there is **no shell-type argument**: write PowerShell on Windows, Bash on Linux/macOS.
@@ -213,7 +191,7 @@ Important: **serve processes live only for the current chat turn.** When the tur
 
 Good for:
 
-- starting a service for this turn, then using `run_cmd` to request it, run tests or collect logs;
+- starting a service for this turn, then using `run_shell` to request it, run tests or collect logs;
 - stopping it explicitly before the turn ends.
 
 Not for:
@@ -246,7 +224,7 @@ With **Settings → Run → Background execution** on, these accept `run_in_back
 
 | Tool | Supported background form |
 | --- | --- |
-| `run_cmd` | Every call |
+| `run_shell` (`direct`) | Every call |
 | `run_shell` | `run_type: "direct"` only (`serve` has its own list/stop) |
 | `file_actions` | `action: "search"` only |
 | MCP tools | Every call; a stdio server gets its own short-lived process |
@@ -274,7 +252,7 @@ You can cancel from the **Background** card at the end of the reply — one Canc
 
 ### Limits and cleanup
 
-- Background `run_cmd` / `run_shell` use the timed runner: cancellable, process-tree kill, **600 s** default timeout.
+- Background `run_shell` use the timed runner: cancellable, process-tree kill, **600 s** default timeout.
 - A background `file_actions` search aborts inside the parallel walker when cancelled.
 - A background stdio MCP call uses an isolated short-lived process, because the shared pool serialises on one mutex and caps a round trip at 10 s.
 - Confirmation dialogs are serialised; a cancelled task stops waiting for one.
@@ -302,13 +280,13 @@ file_actions search path="." query="fn main" glob="**/*.rs" respect_gitignore=tr
 
 1. `file_actions read ./src/utils.ts` to read the original.
 2. `file_actions patch` with real context lines.
-3. `run_cmd` to run `npm test`.
+3. `run_shell` to run `npm test`.
 4. On failure, `read` the failing area and patch again.
 
 ### Start a service and verify it
 
 1. `run_shell serve` to start `npm run dev -- --host 127.0.0.1`.
-2. `run_cmd` to run `curl -s http://127.0.0.1:5173`.
+2. `run_shell` to run `curl -s http://127.0.0.1:5173`.
 3. `run_shell serve action="list"` to inspect output.
 4. `run_shell serve action="stop"` to stop.
 
@@ -327,12 +305,12 @@ For multi-page scraping or article extraction, prefer the MCP fetch server (see 
 | `Path ... is outside the workspace root` | `file_actions` cannot leave the workspace; use `run_shell` and accept the risk prompt |
 | `The workspace database (.data/chat.db) is managed by the application` | The chat database is the one file `file_actions` may not modify; use the app's own history/monitor panels |
 | `The skills root itself cannot be modified or deleted` | Delete a skill folder (`.data/skills/<name>`), not the skills root |
-| `run_cmd only runs programs that PATH resolves` | Use a bare program name (`python`), or switch to `run_shell` for an absolute path |
+| A binary is not found by bare name | Give a full path inside `code` (`& "C:\path\tool.exe"`), or put a wrapper in `.data/scripts` |
 | `Command 'xxx' is not in this skill's allowed-commands list` | The skill command allowlist does not include the executable |
 | `Syntax gate blocked` | Script syntax error; fix the reported line/column |
 | `Execution rejected by user` | You denied the confirmation; the model sees the reason |
 | Command timed out | Raise `timeout_seconds` (max 3600) or switch to serve |
-| Pipes do not work in `run_cmd` | Use `run_shell` |
+| The shell refuses a long script (`Unclosed single quote`) | Put the logic in a `.cjs` / `.py` file under `.data/tmp` and run it (`node .data/tmp/x.cjs`) |
 | serve process is gone next turn | By design: serve trees are killed at turn end |
 | `run_in_background` is not in the tool schema | Turn on **Settings → Run → Background execution** |
 | A background task never delivers a result | It was cancelled, or the turn ended; start it again in the current turn |

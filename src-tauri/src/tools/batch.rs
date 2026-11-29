@@ -44,7 +44,7 @@ pub(crate) fn call_mode(name: &str, args: &Value, is_mcp: bool) -> CallMode {
         // overlap instead of queueing. The shell working directory is the
         // caller's, and two commands that fight over it are the model's
         // choice, not a race this module can resolve.
-        "run_cmd" | "run_shell" => CallMode::Concurrent,
+        "run_shell" => CallMode::Concurrent,
         "file_actions" => {
             let action = args["action"].as_str().unwrap_or("");
             if READ_ONLY_FILE_ACTIONS.contains(&action) {
@@ -110,7 +110,6 @@ mod tests {
             mode("file_actions", json!({"action": "search"})),
             CallMode::Concurrent
         );
-        assert_eq!(mode("run_cmd", json!({})), CallMode::Concurrent);
         assert_eq!(mode("run_shell", json!({})), CallMode::Concurrent);
         assert_eq!(mode("skill_read", json!({})), CallMode::Concurrent);
         assert_eq!(mode("calculator", json!({})), CallMode::Concurrent);

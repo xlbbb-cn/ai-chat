@@ -328,7 +328,7 @@ pub struct AgentsConfig {
 }
 
 pub(crate) fn default_config_version() -> u32 {
-    5
+    6
 }
 
 impl Default for AgentsConfig {
@@ -390,6 +390,28 @@ pub fn normalize_config(config: &mut AgentsConfig) {
             }
         }
         config.version = 5;
+    }
+
+    // v6 follows the merge of `run_cmd` into `run_shell`: an agent that was
+    // allowed to run commands keeps that ability under the new tool id instead
+    // of silently losing it (and a duplicate is collapsed).
+    if config.version < 6 {
+        for agent in &mut config.agents {
+            for tool in agent.allowed_tools.iter_mut() {
+                if tool == "run_cmd" {
+                    *tool = "run_shell".to_string();
+                }
+            }
+            let mut seen: Vec<String> = Vec::with_capacity(agent.allowed_tools.len());
+            agent.allowed_tools.retain(|tool| {
+                if seen.contains(tool) {
+                    return false;
+                }
+                seen.push(tool.clone());
+                true
+            });
+        }
+        config.version = 6;
     }
 
     for agent in &mut config.agents {

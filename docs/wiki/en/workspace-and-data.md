@@ -65,7 +65,7 @@ After a switch:
       <folder>/skill.md        the one skills root (also accepts SKILL.md)
     skills.status              skill enablement and metadata for this workspace
     timers.json                pending delay timers of this workspace
-    scripts/                   run_cmd script library (bare-name scripts, created at startup)
+    scripts/                   run_shell script library (bare-name scripts, created at startup)
     mcp/
       <slug>/server.*          self-built MCP server scripts (self-evolution mode)
     mcp.conf                   roster of those servers (merged with the app-data mcp_servers.json)

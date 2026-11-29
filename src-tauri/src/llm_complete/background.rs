@@ -35,11 +35,8 @@ pub(crate) fn format_subagent_delivery(
 /// mutation could race a second edit the model starts while it waits.
 pub(crate) fn background_supported(name: &str, args: &Value) -> bool {
     match name {
-        // Listing the library is instant and must not invent a pending task.
-        "run_cmd" => !args["action"]
-            .as_str()
-            .unwrap_or("run")
-            .eq_ignore_ascii_case("list"),
+        // serve starts its own detached child and `list`/`stop` answer
+        // immediately, so only a `direct` run is a background task.
         "run_shell" => args["run_type"].as_str().unwrap_or("direct") != "serve",
         "file_actions" => args["action"].as_str().unwrap_or("") == "search",
         _ => false,
@@ -73,14 +70,6 @@ pub(crate) fn tool_args_block(args: &Value) -> String {
 /// One-line label for the UI and for the result header.
 pub(crate) fn background_label(name: &str, args: &Value) -> String {
     let detail = match name {
-        "run_cmd" => {
-            let action = args["action"].as_str().unwrap_or("run");
-            if action.eq_ignore_ascii_case("list") {
-                "list scripts".to_string()
-            } else {
-                args["command"].as_str().unwrap_or("").to_string()
-            }
-        }
         "run_shell" => {
             let code = args["code"].as_str().unwrap_or("");
             format!("{}: {code}", tools::RUN_SHELL_TYPE)
@@ -209,28 +198,19 @@ where
     ))
 }
 
-/// Background `run_cmd` / `run_shell` / `file_actions search`.
+/// Background `run_shell` (run_type direct) and `file_actions search`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn start_background_tool_call(
     app: &AppHandle,
     session_id: &str,
     tool_name: &str,
-    mut args: Value,
+    args: Value,
     label: &str,
     workspace_dir: PathBuf,
     config: &crate::AppConfig,
-    allowed_commands: &[String],
     protected_skill_root: Option<PathBuf>,
     active_skill_dirs: &[(String, PathBuf)],
 ) -> Result<String, String> {
-    if matches!(tool_name, "run_cmd" | "run_shell") {
-        if !args.is_object() {
-            args = json!({});
-        }
-        if args.get("timeout_seconds").is_none() {
-            args["timeout_seconds"] = json!(BACKGROUND_DEFAULT_TIMEOUT_SECS);
-        }
-    }
     let args_str = args.to_string();
     let args_preview: String = args_str.chars().take(300).collect();
 
@@ -238,7 +218,6 @@ pub(crate) fn start_background_tool_call(
     let tool = tool_name.to_string();
     let session = session_id.to_string();
     let config_for_task = config.clone();
-    let allowed = allowed_commands.to_vec();
     let skill_root = protected_skill_root;
     let dirs = active_skill_dirs.to_vec();
 
@@ -255,7 +234,6 @@ pub(crate) fn start_background_tool_call(
                 &args_str,
                 workspace_dir,
                 &config_for_task,
-                &allowed,
                 skill_root.as_deref(),
                 None,
                 Some(&session),

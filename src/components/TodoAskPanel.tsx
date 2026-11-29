@@ -1,12 +1,9 @@
 import { useState } from "react";
 import { useI18n } from "../i18n";
 import type { TodoAskAnswer, TodoAskRequest, TodoAskQuestion } from "../types";
-import {
-    FontAwesomeIcon,
-    faCircle,
-    faCircleCheck,
-    faListCheck,
-} from "../icons";
+import { FontAwesomeIcon, faCircle, faCircleCheck } from "../icons";
+import { TurnGate } from "./TurnGate";
+import "./TodoAskPanel.css";
 
 interface TodoAskPanelProps {
     /** The pending form as announced by the `todo-ask` event. */
@@ -18,12 +15,14 @@ interface TodoAskPanelProps {
 }
 
 /**
- * The interactive question form of the `todos` tool's `ask` action.
+ * The question half of the turn gate: the `todos` tool's `ask` action.
  *
  * One tab per question, one card under the tabs showing that question with its
  * selectable options and/or its manual input, and one submit button in the
- * footer that answers the whole form. The panel mounts only while a form is
- * pending; the backend serializes asks, so at most one is ever open.
+ * footer that answers the whole form. The form is the gate's body — the frame,
+ * the focus path and the session routing are `TurnGate`'s, so it is blocked in
+ * exactly the same way as an approval and appears only in the conversation
+ * whose turn is waiting (see `App.tsx`, `gateKind`).
  */
 export function TodoAskPanel({ request, onSubmit, onDismiss }: TodoAskPanelProps) {
     const { t } = useI18n();
@@ -72,19 +71,39 @@ export function TodoAskPanel({ request, onSubmit, onDismiss }: TodoAskPanelProps
     };
 
     return (
-        <div className="todo-ask-panel" role="region" aria-label={t("app.ask.title")}>
-            <div className="todo-ask-header">
-                <FontAwesomeIcon icon={faListCheck} className="todo-ask-icon" />
-                <span className="todo-ask-title">
-                    {request.topic?.trim() || t("app.ask.title")}
-                </span>
-                <span className="todo-ask-progress">
+        <TurnGate
+            kind="ask"
+            title={request.topic?.trim() || t("app.ask.title")}
+            aside={
+                <span className="turn-gate-aside">
                     {t("app.ask.progress", {
                         answered: answeredCount,
                         total: questions.length,
                     })}
                 </span>
-            </div>
+            }
+            // The form may be skipped (the tool tells the model so); an
+            // approval may not — `Esc` is wired only here.
+            onEscape={onDismiss}
+            footer={
+                <>
+                    <span className="turn-gate-hint">
+                        {complete ? t("app.ask.ready") : t("app.ask.incomplete")}
+                    </span>
+                    <button type="button" className="btn-secondary" onClick={onDismiss}>
+                        {t("app.ask.dismiss")}
+                    </button>
+                    <button
+                        type="button"
+                        className="btn-primary"
+                        disabled={!complete}
+                        onClick={submit}
+                    >
+                        {t("app.ask.submit")}
+                    </button>
+                </>
+            }
+        >
             {questions.length > 1 && (
                 <div className="todo-ask-tabs" role="tablist">
                     {questions.map((q, i) => {
@@ -115,69 +134,50 @@ export function TodoAskPanel({ request, onSubmit, onDismiss }: TodoAskPanelProps
                     })}
                 </div>
             )}
-            <div className="todo-ask-body">
-                <div className="todo-ask-card" role="tabpanel">
-                    <div className="todo-ask-question">{question.title}</div>
-                    {question.description?.trim() && (
-                        <div className="todo-ask-description">
-                            {question.description.trim()}
-                        </div>
-                    )}
-                    {question.options && question.options.length > 0 && (
-                        <div className="todo-ask-options" role="radiogroup">
-                            {question.options.map((option) => {
-                                const chosen =
-                                    valueOf(question) === option;
-                                return (
-                                    <button
-                                        key={option}
-                                        type="button"
-                                        role="radio"
-                                        aria-checked={chosen}
-                                        className={
-                                            "todo-ask-option" +
-                                            (chosen ? " todo-ask-option--selected" : "")
-                                        }
-                                        onClick={() => chooseOption(question.id, option)}
-                                    >
-                                        <span className="todo-ask-option-icon">
-                                            <FontAwesomeIcon
-                                                icon={chosen ? faCircleCheck : faCircle}
-                                            />
-                                        </span>
-                                        <span className="todo-ask-option-label">{option}</span>
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    )}
-                    {question.allow_custom && (
-                        <textarea
-                            className="todo-ask-input"
-                            rows={2}
-                            value={texts[question.id] ?? ""}
-                            placeholder={t("app.ask.customPlaceholder")}
-                            onChange={(e) => typeCustom(question.id, e.target.value)}
-                        />
-                    )}
-                </div>
+            <div className="todo-ask-card" role="tabpanel">
+                <div className="todo-ask-question">{question.title}</div>
+                {question.description?.trim() && (
+                    <div className="todo-ask-description">
+                        {question.description.trim()}
+                    </div>
+                )}
+                {question.options && question.options.length > 0 && (
+                    <div className="todo-ask-options" role="radiogroup">
+                        {question.options.map((option) => {
+                            const chosen = valueOf(question) === option;
+                            return (
+                                <button
+                                    key={option}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={chosen}
+                                    className={
+                                        "todo-ask-option" +
+                                        (chosen ? " todo-ask-option--selected" : "")
+                                    }
+                                    onClick={() => chooseOption(question.id, option)}
+                                >
+                                    <span className="todo-ask-option-icon">
+                                        <FontAwesomeIcon
+                                            icon={chosen ? faCircleCheck : faCircle}
+                                        />
+                                    </span>
+                                    <span className="todo-ask-option-label">{option}</span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                )}
+                {question.allow_custom && (
+                    <textarea
+                        className="todo-ask-input"
+                        rows={2}
+                        value={texts[question.id] ?? ""}
+                        placeholder={t("app.ask.customPlaceholder")}
+                        onChange={(e) => typeCustom(question.id, e.target.value)}
+                    />
+                )}
             </div>
-            <div className="todo-ask-actions">
-                <span className="todo-ask-hint">
-                    {complete ? t("app.ask.ready") : t("app.ask.incomplete")}
-                </span>
-                <button type="button" className="btn-secondary" onClick={onDismiss}>
-                    {t("app.ask.dismiss")}
-                </button>
-                <button
-                    type="button"
-                    className="btn-primary"
-                    disabled={!complete}
-                    onClick={submit}
-                >
-                    {t("app.ask.submit")}
-                </button>
-            </div>
-        </div>
+        </TurnGate>
     );
 }

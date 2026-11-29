@@ -147,7 +147,7 @@ Workspace-level files live in `<workspace>/.data/`:
   skills/<name>/skill.md  skills
   skills.status           skill enablement for this workspace
   timers.json             this workspace's pending delay timers
-  scripts/                run_cmd script library
+  scripts/                run_shell script library
   tmp/                    composer pastes + PDF mention cache
   deliver/<session>/…     sub-agent deliverables, one directory per batch
 ```
@@ -155,7 +155,7 @@ Workspace-level files live in `<workspace>/.data/`:
 ## 7. Next steps
 
 - To let the model read and write code: read [Tools Overview](Tools-Overview) first, then enable **File Actions**.
-- To run builds/tests: see `run_cmd` / `run_shell` in [Files and Commands](Files-and-Commands).
+- To run builds/tests: see `run_shell` in [Files and Commands](Files-and-Commands).
 - To make it follow a fixed workflow: write a [Skill](Skills).
 - To connect external systems: configure [MCP Servers](MCP-Servers).
 - To parallelize large tasks: configure [Sub-Agents](Sub-Agents).

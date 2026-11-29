@@ -65,7 +65,7 @@
       <folder>/skill.md        唯一的技能根目录（也接受 SKILL.md）
     skills.status              本工作区的技能启用状态与元数据
     timers.json                本工作区待触发的延时定时器
-    scripts/                   run_cmd 脚本库（裸名脚本，启动时创建）
+    scripts/                   run_shell 脚本库（裸名脚本，启动时创建）
     mcp/
       <slug>/server.*          自建 MCP 服务器脚本（自我进化模式）
     mcp.conf                   这些服务器的名册（与应用数据的 mcp_servers.json 合并）

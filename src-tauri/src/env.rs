@@ -204,7 +204,7 @@ pub fn flagged_uv_dir(data_dir: &Path) -> Option<PathBuf> {
     uv.parent().map(Path::to_path_buf)
 }
 
-/// The venv the shells (`run_cmd` and `run_shell`) mount into their children.
+/// The venv the shells (`run_shell`) mount into their children.
 ///
 /// `ready.json` wins: an environment the flag describes is the one that was
 /// actually prepared on this host, whatever its layout. Without a usable flag
@@ -397,7 +397,7 @@ pub fn auto_flag(data_dir: &Path) -> bool {
 /// environment is pending, the one-line note plus the installed-software list
 /// once the flag is valid.
 ///
-/// `shells` is whether `run_cmd` / `run_shell` are enabled: the whole block is
+/// `shells` is whether `run_shell` are enabled: the whole block is
 /// about running things, so it stays out of a prompt whose model cannot.
 pub fn prompt_block(data_dir: &Path, workspace: &Path, shells: bool) -> String {
     if !shells {
@@ -425,8 +425,8 @@ pub fn prompt_block(data_dir: &Path, workspace: &Path, shells: bool) -> String {
     }
 }
 
-/// Directories from the host environment that the shells (`run_cmd` and
-/// `run_shell`) mount on a child's `PATH`, in order: `<env root>/bin` (tools the
+/// Directories from the host environment that `run_shell` mounts on a child's
+/// `PATH`, in order: `<env root>/bin` (tools the
 /// assistant installed there), the directory of the `uv` the flag records, and
 /// the venv's `bin/` (`Scripts/` on Windows) — the one the flag names when it
 /// is valid, else the conventional 3.13 `<env root>/py313`.
@@ -661,7 +661,7 @@ mod tests {
         let _ = fs::remove_dir_all(&data);
     }
 
-    /// Without `run_cmd` / `run_shell` the whole block is prompt noise: nothing
+    /// Without `run_shell` the whole block is prompt noise: nothing
     /// can be run, and the inventory would only cost tokens.
     #[test]
     fn nothing_is_injected_without_a_shell_tool() {

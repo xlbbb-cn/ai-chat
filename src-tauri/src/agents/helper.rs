@@ -167,16 +167,6 @@ async fn prepare_agent_run<'a>(
             }
         }
     }
-    // Tool dependencies: the calculator's shared description advertises
-    // `run_cmd` as its fallback, so a sub-agent given the calculator must get
-    // `run_cmd` too — it can never be told to call a tool it does not have.
-    for (tool, required) in crate::TOOL_DEPENDENCIES {
-        if agent_tool_ids.iter().any(|id| id == tool)
-            && !agent_tool_ids.iter().any(|id| id == required)
-        {
-            agent_tool_ids.push(required.to_string());
-        }
-    }
     let mut tools_list = tools::get_all_tools(&agent_tool_ids, config.self_evolution_mode, false, false);
     drop_mcp_self(&mut tools_list);
     tools_list.extend(tools::get_agent_task_tools());
@@ -226,7 +216,7 @@ async fn prepare_agent_run<'a>(
 
     // The workspace script library is shared with the main chat. Only a
     // sub-agent that can actually run commands sees the listing.
-    if agent_tool_ids.iter().any(|tool| tool == "run_cmd") {
+    if agent_tool_ids.iter().any(|tool| tool == "run_shell") {
         let scripts_context =
             crate::tools::scripts::prompt_block(&workspace_dir, config.self_evolution_mode);
         if !scripts_context.is_empty() {
@@ -304,7 +294,7 @@ async fn prepare_agent_run<'a>(
     // Static system prompt: built once, reused every iteration (cache-friendly).
     // The working directory lives here rather than in the mission snapshot so it
     // survives context compression (the static system message is re-sent on
-    // every request). `run_cmd` / `run_shell` / `serve` start there, while
+    // every request). `run_shell` / `serve` start there, while
     // `file_actions` paths stay relative to the workspace root.
     let mbus_block = mbus
         .map(|bus| {
@@ -347,7 +337,7 @@ async fn prepare_agent_run<'a>(
     // "return it inline" note instead of a path it cannot use.
     let can_write_files = agent_tool_ids
         .iter()
-        .any(|tool| matches!(tool.as_str(), "file_actions" | "run_cmd" | "run_shell"));
+        .any(|tool| matches!(tool.as_str(), "file_actions" | "run_shell"));
     let exchange_block = exchange
         .map(|area| area.prompt_block(&task.id, can_write_files))
         .unwrap_or_default();
@@ -405,7 +395,7 @@ async fn prepare_agent_run<'a>(
         )
     };
     let static_system_prompt = format!(
-        "{}\n\nWorking directory: {} — `run_cmd`, `run_shell` and serve processes start here, while \
+        "{}\n\nWorking directory: {} — `run_shell` and serve processes start here, while \
          `file_actions` paths stay relative to the workspace root ({}).{}{}{}{}{}",
         build_agent_static_system_prompt(agent, &self_evolution_context),
         task_cwd.display(),
@@ -1280,7 +1270,6 @@ pub(crate) async fn run_llm_agent_body(
                                     &call.args,
                                     workspace_dir.clone(),
                                     config,
-                                    &[],
                                     skill_access_root.as_deref(),
                                     Some(&mission_id),
                                     Some(session_id),
@@ -1307,7 +1296,6 @@ pub(crate) async fn run_llm_agent_body(
                                 &call.args,
                                 workspace_dir.clone(),
                                 config,
-                                &[],
                                 skill_access_root.as_deref(),
                                 Some(&mission_id),
                                 Some(session_id),

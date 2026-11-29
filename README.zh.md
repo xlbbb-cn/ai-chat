@@ -127,13 +127,13 @@ Rabbit Chat Studio 是一个桌面端 AI 助手应用，支持接入任意 OpenA
 
 ### 4) 工具系统（Tools）
 
-三个执行工具的作用域刻意不同：
+只有一个执行工具：
 
-- run_cmd：只运行由系统通过 `PATH` 解析的程序（`python`、`python3`、`git` 等），绝对路径与相对路径一律拒绝
-- run_shell：完全自由——脚本可以 `cd` 到任何地方执行任何内容，但每个脚本执行前都会经过风险引擎审计
-- **主机环境**：两个 shell 都跑在 app data 里 `ready.json` 描述的环境上——`<env root>/bin`、该文件指名的 `uv` 与 venv 的 `bin/`（Windows 为 `Scripts/`）加入子进程 `PATH`，`VIRTUAL_ENV` 指向该 venv，所以脚本里的 `python` 就是准备好的 3.13，不需要写全路径
+- run_shell：完全自由——脚本可以 `cd` 到任何地方执行任何内容，但每个脚本执行前都会经过风险引擎审计。`direct` 执行脚本并返回输出（必填 `code` 与 `timeout_seconds`）；`serve` 启动分离进程并返回 `serve_id`（`action`：`start` / `stop` / `list`）
+- **脚本库**：`<workspace>/.data/scripts` 在每个 `run_shell` 子进程的 `PATH` 上，所以其中的 `.ps1` / `.cmd` / `.exe` 可以用裸名调用，其他类型通过各自的解释器执行
+- **主机环境**：子进程跑在 app data 里 `ready.json` 描述的环境上——`<env root>/bin`、该文件指名的 `uv` 与 venv 的 `bin/`（Windows 为 `Scripts/`）加入子进程 `PATH`，`VIRTUAL_ENV` 指向该 venv，所以脚本里的 `python` 就是准备好的 3.13，不需要写全路径
 - run_shell serve：当前回合的后台进程；回合结束时整棵进程树会被停止并核验退出
-- **后台工具任务**：`run_cmd`、`run_shell`（`direct`）、`file_actions` 搜索、所有 MCP 工具与 `call_subagent` 都支持 `run_in_background: true`——调用立即返回 `bg-…` 任务 id，模型继续工作，真实结果会在其下一次请求前以 user 消息送达。回合会一直保持到所有任务结束；输入框上方的任务条显示进度并可取消，模型侧用 `background_task`（`list` / `wait` / `get` / `cancel`）管理。任务属于当前回合：Stop 或回合结束会杀掉它们的进程树。总开关：设置 → 运行 → 后台执行（子智能体不会收到该参数）
+- **后台工具任务**：`run_shell`（`direct`）、`file_actions` 搜索、所有 MCP 工具与 `call_subagent` 都支持 `run_in_background: true`——调用立即返回 `bg-…` 任务 id，模型继续工作，真实结果会在其下一次请求前以 user 消息送达。回合会一直保持到所有任务结束；输入框上方的任务条显示进度并可取消，模型侧用 `background_task`（`list` / `wait` / `get` / `cancel`）管理。任务属于当前回合：Stop 或回合结束会杀掉它们的进程树。总开关：设置 → 运行 → 后台执行（子智能体不会收到该参数）
 - file_actions：文件读写、编辑、补丁、比对（diff），支持 mkdir / rename / move / delete；严格限制在工作区内（包含隐藏的 `.data` 状态目录，工作区数据库受保护）
 - memory：`session` / `user` / `repo` / `evolution` 四级记忆，可检索与沉淀结论
 - todos：按会话维护任务清单，模型可规划、更新与关闭
@@ -314,7 +314,7 @@ git push origin v2.0.0
     "reasoning_effort": "medium",
     "max_tokens": 4096
   },
-  "selected_tools": ["run_cmd", "file_actions"],
+  "selected_tools": ["run_shell", "file_actions"],
   "self_evolution_mode": false,
   "background_tools": false,
   "main_agent_max_rounds": 40,
@@ -361,7 +361,7 @@ rabbit-chat-studio/
                           profiles.json、agents/（llm 定义 + index.yaml 发现清单）、
                           shadow/（多窗口配置分叉）、workspace/（默认工作区）
 <workspace>/.data/         chat.db、memory/{user,repo,evolution}/、todos/、skills/、
-                          skills.status、scripts/（run_cmd 脚本库）、tmp/（子代理
+                          skills.status、scripts/（run_shell 脚本库）、tmp/（子代理
                           交付物）、mcp/ + mcp.conf（自建 MCP 服务器）、timers.json
                           （挂起的延时定时器，按工作区隔离）                       （隐藏）
 ```
@@ -375,8 +375,7 @@ rabbit-chat-studio/
 | 工具 | 能触达的范围 | 约束方式 |
 | --- | --- | --- |
 | file_actions | 工作区根目录之内，含隐藏的 `.data` 目录；工作区数据库是唯一例外 | 路径沙箱：工作区外路径、`../` 逃逸、符号链接逃逸一律拒绝 |
-| run_cmd | 一个由系统通过 `PATH` 解析的程序，也就是 `python` 这样的裸名称 | 名称校验、风险评估 L0–L6、L0–L3 需确认 |
-| run_shell | 任意位置，包括工作区之外 | 风险评估 L0–L6、L0–L3 需确认、语法门禁 |
+| run_shell | 任意位置，包括工作区之外 | 风险评估 L0–L6、L0–L3 需确认、语法门禁、回合结束杀进程树 |
 
 其他边界：
 

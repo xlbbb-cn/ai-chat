@@ -5,8 +5,7 @@ Tools are the "what can the model do to the local world" switches. All built-in 
 | Panel name | Config id | Tool(s) seen by the model | Purpose | Tutorial |
 | --- | --- | --- | --- | --- |
 | File Actions | `file_actions` | `file_actions` | Read/write/search/patch/rename/delete files inside the workspace (including `.data`) | [Files and Commands](Files-and-Commands) |
-| Run Command | `run_cmd` | `run_cmd` | Run one program or a workspace script directly (no shell); maintains `.data/scripts` | [Files and Commands](Files-and-Commands) |
-| Run Script | `run_shell` | `run_shell` | Run PowerShell/Bash scripts, including background serve | [Files and Commands](Files-and-Commands) |
+| Run Script | `run_shell` | `run_shell` | Run a PowerShell/Bash script or a `./.data/scripts` library script, including background serve | [Files and Commands](Files-and-Commands) |
 | Calculator | `calculator` | `calculator` | Evaluate expressions: arithmetic, powers, parentheses, factorial, bitwise, functions and constants | — |
 | Memory | `memory` | `memory` | Four scopes: session / user / repo / evolution | [Memory, Todos and Timers](Memory-Todos-and-Timers) |
 | Todos | `todo_list` (alias `todo`) | `todos` | Session-level plan and progress | [Memory, Todos and Timers](Memory-Todos-and-Timers) |
@@ -16,13 +15,12 @@ The state is stored in `config.selected_tools`; changes apply to the next reques
 
 ## Tool scopes
 
-The three execution tools have deliberately different boundaries:
+The executing tools have deliberately different boundaries:
 
 | Tool | Where it may reach | How it is audited |
 | --- | --- | --- |
 | `file_actions` | Inside the workspace root only, **including** the hidden `.data` folder. The one exception is the workspace database (`.data/chat.db`), which cannot be modified. | Path sandbox: absolute paths outside the workspace, `../` escapes and symlink escapes are rejected |
-| `run_cmd` | The first word resolves against the workspace script library `.data/scripts` (bare name) first, then against `PATH` (`python`, `python3`, `git`, …). Absolute and relative paths are refused. | Risk assessment L0–L6, confirmation for L0–L3, content-based approval for risky scripts, skill `allowed-commands` union |
-| `run_shell` | Anywhere: the script starts in the workspace but may `cd` out and run anything. Its shell is fixed at build time and its schema carries the host OS. | Risk assessment L0–L6, confirmation for L0–L3, syntax gate |
+| `run_shell` | Anywhere: the script starts in the workspace but may `cd` out and run anything. Its shell is fixed at build time and its schema carries the host OS; `.data/scripts`, the app-data `bin` and the 3.13 venv are on its `PATH`. | Risk assessment L0–L6, confirmation for L0–L3, syntax gate, process-tree kill at the end of the turn |
 
 See [Files and Commands](Files-and-Commands) and [Security and Boundaries](Security-and-Boundaries).
 
@@ -32,8 +30,7 @@ With **Settings → Run → Background execution** on (`config.background_tools`
 
 | Tool | Background form | What happens |
 | --- | --- | --- |
-| `run_cmd` | any call | The program runs detached through the timed runner (600 s default) |
-| `run_shell` | `run_type: "direct"` only | `serve` already has its own lifecycle |
+| `run_shell` | `run_type: "direct"` only | The script runs detached through the timed runner (`serve` already has its own lifecycle) |
 | `file_actions` | `action: "search"` only | The parallel walker polls the task's cancel flag |
 | MCP tools | any call | A stdio server gets its own short-lived process, so the shared pool is never blocked |
 | `call_subagent` | any call | The sub-agent runs while the main agent keeps working |
@@ -53,7 +50,7 @@ Background tasks keep every normal check: risk assessment and confirmation still
 
 One assistant round can carry several tool calls. **Tools sidebar → Parallel tool calls** (`config.parallel_tools`, at the bottom of the panel, on by default) decides whether they run at the same time:
 
-- **Concurrent**: `file_actions` `read` / `list` / `search` / `diff`, `run_cmd`, `run_shell`, `calculator`, `skill_read`, `call_subagent` and every MCP tool. A batch costs the slowest call instead of the sum.
+- **Concurrent**: `file_actions` `read` / `list` / `search` / `diff`, `run_shell`, `calculator`, `skill_read`, `call_subagent` and every MCP tool. A batch costs the slowest call instead of the sum.
 - **Alone, in order** (and they split the round into segments): `use_skill` (it changes the allowed commands and skill directories the rest of the round sees), `memory` / `todos` / `timer_*` (read-modify-write on a session file), mutating `file_actions` actions (write / patch / rename / move / mkdir / delete), `background_task`, `mcp_self`, `skill_merge`, `experience`, the plugin tools (`plugin` and `plugin_<id>_<tool>`), the mission-board tools, and any tool the app does not know.
 - **Calls per round** (`config.max_parallel_tools`, default 4, range 1–8): how many independent calls may run at once. `1` behaves like the switch being off — strictly one call at a time.
 - **Sub-agents** follow the same rules, with `mbus` and every MCP call as extra barriers (an MCP call owns that task's `AgentMcpSession`).
@@ -109,7 +106,7 @@ The counter is per session and per tool; one success resets it. A disabled tool 
 
 ## Risk levels L0–L6
 
-`run_cmd` and `run_shell` run a static risk assessment before execution, producing a 0–100 score mapped to seven levels:
+`run_shell` run a static risk assessment before execution, producing a 0–100 score mapped to seven levels:
 
 | Level | Score | Meaning | Confirmation |
 | --- | --- | --- | --- |

@@ -41,7 +41,7 @@ pub(crate) struct ToolOutcome {
     /// First line of a failure, clipped. Present only when the call failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// Process exit code (`run_cmd` / `run_shell`).
+    /// Process exit code (`run_shell`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
     /// First line `file_actions read` actually returned (1-based).
@@ -178,20 +178,14 @@ pub(crate) fn call_label(name: &str, args: &Value) -> String {
         }
         ("file_actions", "") => path().to_string(),
         ("file_actions", other) => format!("{other} {}", path()),
-        ("run_cmd", "list") => "list scripts".to_string(),
-        ("run_cmd", _) => {
-            let command = args["command"].as_str().unwrap_or("");
-            if command.is_empty() {
-                "run".to_string()
-            } else {
-                format!("run {command}")
-            }
-        }
-        ("run_shell", _) => format!(
-            "{}: {}",
-            crate::tools::RUN_SHELL_TYPE,
-            first_line(args["code"].as_str().unwrap_or(""))
-        ),
+        ("run_shell", _) => match args["run_type"].as_str().unwrap_or("direct") {
+            "serve" => format!("serve {}", args["action"].as_str().unwrap_or("start")),
+            _ => format!(
+                "{}: {}",
+                crate::tools::RUN_SHELL_TYPE,
+                first_line(args["code"].as_str().unwrap_or(""))
+            ),
+        },
         ("call_subagent", _) => args["prompt"]
             .as_str()
             .map(first_line)

@@ -56,7 +56,6 @@ allowed-commands:
   - npm
 allowed-tools:
   - file_actions
-  - run_cmd
 license: MIT
 ---
 
@@ -125,7 +124,7 @@ Read `templates/review.md` with `skill_read`.
 
 `allowed-commands` 按**并集**合并：多个已启用/已加载的技能都声明了命令时，全部进入本轮允许集合；比较不区分大小写并去重。
 
-当前版本在 `run_cmd` 上生效：第一个可执行文件名（去掉扩展名）必须在白名单里，否则调用被拒。`run_shell` 仍走风险评估与确认，不受这个列表过滤。
+`run_cmd` 并入 `run_shell` 之后它只是**建议**：已经没有可执行名可供过滤，技能的命令并集只作为"优先使用"写进提示，`run_shell` 仍走风险评估与确认。
 
 留空表示不限制。一旦任何已启用/已加载的技能声明了非空白名单，未列出的可执行文件都会被拒绝。尽量收紧：
 
@@ -161,7 +160,7 @@ allowed-commands:
 experiences/<slug>/
   guide.md      方法：怎么用、要注意什么
   skill/        可选的技能部件（装进工作区后 use_skill 可用）
-  scripts/      可选脚本（装进 .data/scripts 后 run_cmd 按裸名解析）
+  scripts/      可选脚本（装进 .data/scripts 后位于 `run_shell` 的 PATH 上）
   mcp/          可选 MCP 服务器（装进 .data/mcp 后由 mcp_self 托管）
 ```
 
@@ -171,7 +170,7 @@ experiences/<slug>/
 | --- | --- |
 | `search` | 按标题与 matchers（`ext:docx`、`mime:…`、`magic:…`、`name:*.pdf`、`tag:…`）搜索，先搜再动手 |
 | `load` | 读 `guide.md`——方法本身，不含任何执行 |
-| `install` | 把部件复制进当前工作区的 `.data/{skills,scripts,mcp}`（同名覆盖时旧副本留 `.bak.n`），之后由 `use_skill` / `run_cmd` / `run_shell` / `mcp_self` 照常运行 |
+| `install` | 把部件复制进当前工作区的 `.data/{skills,scripts,mcp}`（同名覆盖时旧副本留 `.bak.n`），之后由 `use_skill` / `run_shell` / `mcp_self` 照常运行 |
 | `pack` | 把工作区里已有的技能 / 脚本 / MCP 服务器快照成一个包 |
 | `distill` | 把几个包折成一个（默认归档源包，`keep_sources` 可保留） |
 | `forget` | 归档一个包 |
@@ -219,7 +218,7 @@ You are the release owner. Do this in order:
 | `use_skill` 说找不到 | 目录名与 frontmatter `name` 不一致；当前工作区对不对？ |
 | 同一会话里改动不生效 | 已加载的技能不会重载；新开对话或重新启用 |
 | 命令被拒绝 | 该可执行文件不在 `allowed-commands` 并集里 |
-| `run_cmd` 拒绝某个程序 | `run_cmd` 只跑 PATH 里能解析的名字——带路径请用 `run_shell` |
+| 裸名找不到某个程序 | `run_shell` 全部走它自己的 shell 与 `PATH`；在 `code` 里写全路径 |
 | 助手自己改写了技能 | 自我进化模式开着；检查 `.data/skills/*/*.bak.N` |
 | 工具面板里文件操作/记忆变灰 | 这两个工具由自我进化模式接管，开启期间无法关闭 |
 | 导入 zip 后名字不对 | 以 frontmatter `name` 为准，目录名可以不同 |

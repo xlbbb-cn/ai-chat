@@ -127,13 +127,13 @@ Full usage guides live in the GitHub Wiki:
 
 ### 4) Tool System
 
-Three execution tools with deliberately different scopes:
+One execution tool:
 
-- `run_cmd`: runs one program the OS resolves through `PATH` (`python`, `python3`, `git`, …) — absolute and relative paths are refused
-- `run_shell`: full freedom — the script may `cd` anywhere and run anything, and every script is audited by the risk engine before it runs
-- **Host environment**: both shells run on the app-data environment `ready.json` describes — `<env root>/bin`, the `uv` it names and the venv's `bin/` (`Scripts/` on Windows) join the child's `PATH`, and `VIRTUAL_ENV` names that venv, so `python` inside a script is the prepared 3.13 interpreter without a path
+- `run_shell`: full freedom — the script may `cd` anywhere and run anything, and every script is audited by the risk engine before it runs. `direct` runs a script and returns its output (`code` + `timeout_seconds` required); `serve` starts a detached child and returns a `serve_id` (`action`: `start` / `stop` / `list`)
+- **Script library**: `<workspace>/.data/scripts` is on the `PATH` of every `run_shell` child, so a `.ps1` / `.cmd` / `.exe` there answers to its bare name and anything else runs through its interpreter
+- **Host environment**: the child runs on the app-data environment `ready.json` describes — `<env root>/bin`, the `uv` it names and the venv's `bin/` (`Scripts/` on Windows) join the child's `PATH`, and `VIRTUAL_ENV` names that venv, so `python` inside a script is the prepared 3.13 interpreter without a path
 - `run_shell` serve: Background processes for the current turn; the whole process tree is stopped and its exit verified when the turn ends
-- **Background tool tasks**: `run_cmd`, `run_shell` (`direct`), `file_actions` search, every MCP tool and `call_subagent` accept `run_in_background: true` — the call returns a `bg-…` id immediately, the model keeps working, and the real output is injected as a user message before its next request. The turn is held open until every task settles; the task bar above the composer shows progress with a cancel button, and the model manages them with `background_task` (`list` / `wait` / `get` / `cancel`). Tasks are turn-scoped: Stop or the end of the turn kills their process trees. Global switch: Settings → Run → Background execution (sub-agents never get the flag)
+- **Background tool tasks**: `run_shell` (`direct`), `file_actions` search, every MCP tool and `call_subagent` accept `run_in_background: true` — the call returns a `bg-…` id immediately, the model keeps working, and the real output is injected as a user message before its next request. The turn is held open until every task settles; the task bar above the composer shows progress with a cancel button, and the model manages them with `background_task` (`list` / `wait` / `get` / `cancel`). Tasks are turn-scoped: Stop or the end of the turn kills their process trees. Global switch: Settings → Run → Background execution (sub-agents never get the flag)
 - `file_actions`: read/write/edit/patch/diff plus mkdir/rename/move/delete, strictly inside the workspace (including the hidden `.data` state folder; the workspace database stays protected)
 - `memory`: Four scopes (`session` / `user` / `repo` / `evolution`) for searching and persisting conclusions
 - `todos`: Per-session task lists the model can plan, update and close
@@ -317,7 +317,7 @@ After running, a config.json file will be generated in the system app data direc
     "reasoning_effort": "medium",
     "max_tokens": 4096
   },
-  "selected_tools": ["run_cmd", "file_actions"],
+  "selected_tools": ["run_shell", "file_actions"],
   "self_evolution_mode": false,
   "background_tools": false,
   "main_agent_max_rounds": 40,
@@ -365,7 +365,7 @@ Runtime layout — app data holds the application files, the workspace holds its
                             discovery manifest), shadow/ (per-window config forks),
                             workspace/ (default workspace)
 <workspace>/.data/          chat.db, memory/{user,repo,evolution}/, todos/, skills/,
-                            skills.status, scripts/ (run_cmd script library),
+                            skills.status, scripts/ (run_shell script library),
                             tmp/ (sub-agent deliverables), mcp/ + mcp.conf
                             (self-built MCP servers), timers.json (pending delay
                             timers, per workspace)                                    (hidden)
@@ -375,13 +375,12 @@ Runtime layout — app data holds the application files, the workspace holds its
 
 ## Security & Boundaries
 
-The three execution tools have deliberately different scopes:
+The executing tools have deliberately different scopes:
 
 | Tool | Where it may reach | How it is bounded |
 | --- | --- | --- |
 | `file_actions` | Inside the workspace root, including the hidden `.data` folder — the workspace database is the one exception | Path sandbox: outside paths, `../` escapes and symlink escapes are rejected |
-| `run_cmd` | One program the OS resolves through `PATH` — a bare name like `python` | Name check, risk assessment L0–L6, confirmation for L0–L3 |
-| `run_shell` | Anywhere, including outside the workspace | Risk assessment L0–L6, confirmation for L0–L3, syntax gate |
+| `run_shell` | Anywhere, including outside the workspace | Risk assessment L0–L6, confirmation for L0–L3, syntax gate, process-tree kill at the end of the turn |
 
 Other boundaries:
 

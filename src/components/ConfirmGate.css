@@ -1,0 +1,191 @@
+/* Body of the approval gate (see `TurnGate.css` for the frame).
+   The card's geometry — surface, hairline, radius, header, action row — is the
+   frame's; this file only styles what the approval itself has to say: the
+   reason, the command, the credentials a `sudo` run needs, and the risk
+   report of *this* command. */
+
+.confirm-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--c-body);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.confirm-meta strong {
+  margin-right: 4px;
+  font-weight: 500;
+  color: var(--c-muted);
+}
+
+.confirm-preview pre {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 120px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  border: 1px solid var(--c-border-s);
+  border-radius: var(--r-sm);
+  background: var(--c-code);
+  color: var(--c-text);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* ── Credentials (sudo) ─────────────────────────────────────────────────── */
+
+.confirm-credentials {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--c-border-i);
+  border-radius: var(--r-sm);
+  background: var(--c-btn);
+}
+
+.confirm-credentials label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--c-text);
+}
+
+.confirm-credentials input {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--c-border-i);
+  border-radius: var(--r-sm);
+  background: var(--c-field);
+  color: var(--c-text);
+  font-size: 14px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color var(--t-dur) var(--t-ease);
+}
+
+.confirm-credentials input:focus {
+  border-color: var(--c-accent-text);
+}
+
+.confirm-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--c-muted);
+}
+
+/* ── Risk report ────────────────────────────────────────────────────────── */
+
+.confirm-risk {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--c-border-s);
+  border-radius: var(--r-sm);
+  background: var(--c-btn);
+}
+
+.confirm-risk-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.confirm-risk-level {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  background: var(--c-field);
+  border: 1px solid var(--c-border-i);
+  color: var(--c-text);
+}
+
+.confirm-risk-level-l0 {
+  background: var(--c-danger-soft);
+  border-color: var(--c-danger);
+  color: var(--c-danger);
+}
+
+.confirm-risk-level-l1 {
+  background: var(--c-danger-soft);
+  border-color: var(--c-danger);
+  color: var(--c-danger);
+}
+
+.confirm-risk-level-l2 {
+  background: var(--c-warning-soft);
+  border-color: var(--c-warning);
+  color: var(--c-warning);
+}
+
+.confirm-risk-level-l3 {
+  background: var(--c-warning-soft);
+  border-color: var(--c-warning);
+  color: var(--c-warning);
+}
+
+.confirm-risk-level-l4 {
+  background: var(--c-warning-soft);
+  border-color: var(--c-warning);
+  color: var(--c-warning);
+}
+
+.confirm-risk-level-l5 {
+  background: var(--c-success-soft);
+  border-color: var(--c-success);
+  color: var(--c-success);
+}
+
+.confirm-risk-level-l6 {
+  background: var(--c-success-soft);
+  border-color: var(--c-success);
+  color: var(--c-success);
+}
+
+.confirm-risk-score {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--c-text);
+}
+
+.confirm-risk-disposition {
+  font-size: 12px;
+  color: var(--c-body);
+  flex-basis: 100%;
+}
+
+.confirm-risk-section {
+  padding-top: 6px;
+  border-top: 1px solid var(--c-border-s);
+  font-size: 12px;
+  color: var(--c-body);
+}
+
+.confirm-risk-section ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.confirm-risk-section li {
+  font-size: 12px;
+  color: var(--c-body);
+  line-height: 1.4;
+}

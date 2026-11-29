@@ -173,7 +173,7 @@ Two tool surfaces, one bus:
 - the **`plugin` control tool**: `list` (start here), `call` (`{plugin, tool, args}`, optional `topic` / `timeout_ms`), `publish` (fan one event out to every instance subscribed to a topic, no reply), `events` (read instance-pushed events, optionally `drain`), `status` (per-instance state, pid, in-flight count, restarts, last error), `logs` (the plugin log ring) and `start` / `stop` / `reload` (lifecycle);
 - **each declared tool** appears directly as `plugin_<id>_<tool>` (capped at 64, sorted by function name because the tool list sits in the cached request prefix). Both routes end in `PluginHost::call`.
 - A manifest written **mid-turn**, or reloaded, is callable on the next request (the same rebuild condition as MCP's `mcp_revision`).
-- **No confirmation prompt**: a plugin is workspace content you installed, at the same trust level as a skill's scripts, and it never receives a shell — `run_cmd` / `run_shell` remain the risk-scored path.
+- **No confirmation prompt**: a plugin is workspace content you installed, at the same trust level as a skill's scripts, and it never receives a shell — `run_shell` remain the risk-scored path.
 
 ## Writing a minimal plugin
 

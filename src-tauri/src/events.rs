@@ -34,6 +34,10 @@ pub const TURN_STATE: &str = "turn-state";
 pub const TOOL_CALL: &str = "tool-call";
 pub const SKILL_LOADED: &str = "skill-loaded";
 pub const CONFIRM_REQUIRED: &str = "confirm-required";
+/// The approval wait is over — answered (possibly in another window), timed
+/// out, or cancelled with the turn. The gate closes on it, so a card can never
+/// outlive the slot that backs it.
+pub const CONFIRM_CLOSED: &str = "confirm-closed";
 pub const RISK_ASSESSMENT: &str = "risk-assessment";
 pub const SYNTAX_ERROR: &str = "syntax-error";
 
@@ -193,6 +197,17 @@ pub struct ConfirmRequired {
     pub code: String,
     pub confirm_kind: String,
     pub requires_auth: String,
+    /// The risk report of *this* command (the same JSON the asker already
+    /// emitted as `risk-assessment`). Carried inside the request so the dialog
+    /// can never show another command's score, and so a request restored
+    /// after a webview reload still has its numbers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub risk: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ConfirmClosed {
+    pub request_id: String,
 }
 
 // ─── Todos ───────────────────────────────────────────────────────────────────
@@ -386,6 +401,7 @@ mod tests {
             TOOL_CALL,
             SKILL_LOADED,
             CONFIRM_REQUIRED,
+            CONFIRM_CLOSED,
             RISK_ASSESSMENT,
             SYNTAX_ERROR,
             TODO_STATE,
@@ -428,7 +444,7 @@ mod tests {
         ];
         let unique: std::collections::HashSet<_> = names.iter().collect();
         assert_eq!(unique.len(), names.len(), "duplicate event name");
-        assert_eq!(names.len(), 50);
+        assert_eq!(names.len(), 51);
     }
 
     #[test]

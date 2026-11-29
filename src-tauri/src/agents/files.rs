@@ -40,7 +40,7 @@ use uuid::Uuid;
 /// Tools a newly discovered `llm` agent starts with.
 ///
 /// Discovered agents are disabled by default, so granting the read/write tool
-/// does not run anything on its own. `run_cmd` / `run_shell` stay opt-in.
+/// does not run anything on its own. `run_shell` stays opt-in.
 pub const DISCOVERED_DEFAULT_TOOLS: [&str; 2] = ["file_actions", "memory"];
 
 /// Where the app puts agents created from the panel.

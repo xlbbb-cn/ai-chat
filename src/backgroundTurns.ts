@@ -27,6 +27,7 @@ import {
 import type { TurnSnapshot } from "./api";
 import type {
   ChatInjection,
+  ConfirmRequest,
   Message,
   ToolCallEntry,
   TurnUsageMeta,
@@ -56,18 +57,6 @@ export interface TurnSeed {
   stats: TurnStats | null;
 }
 
-export interface PendingConfirm {
-  request_id: string;
-  call_id?: string | null;
-  reason: string;
-  cmd_type: string;
-  code: string;
-  confirm_kind?: string;
-  requires_auth?: string;
-  risk_level?: string;
-  risk_score?: number;
-}
-
 /** App-provided hooks; the driver stays free of React and global state. */
 export interface DriverHost {
   translate: (key: string, vars?: Record<string, unknown>) => string;
@@ -76,7 +65,7 @@ export interface DriverHost {
   /** Undelivered injections become the session's next user turn. */
   onUndelivered: (sessionId: string, items: { text: string }[]) => void;
   /** A risky command awaiting the user (badge + dialog when visible). */
-  onConfirm: (sessionId: string, payload: PendingConfirm | null) => void;
+  onConfirm: (sessionId: string, payload: ConfirmRequest | null) => void;
 }
 
 type TranscriptListener = (messages: Message[]) => void;
@@ -99,7 +88,6 @@ export class BackgroundTurnDriver {
   private pendingInjections: ChatInjection[] = [];
   private stats: TurnStats | null = null;
   private hasRunningTool = false;
-  private pendingConfirm: PendingConfirm | null = null;
   /** A terminal event that arrived before `arm` — kept, never dropped. */
   private pendingTerminal: { status: "done" | "error" | "stopped"; err?: string } | null = null;
   /** When this driver last consumed an event of its turn (0 = never). */
@@ -329,10 +317,9 @@ export class BackgroundTurnDriver {
           this.appendAgentSummary(e.payload.task_id, e.payload.token);
         }
       ),
-      listen<PendingConfirm & { session_id?: string | null }>("confirm-required", (e) => {
+      listen<ConfirmRequest>("confirm-required", (e) => {
         if (!this.armed || this.settled) return;
         if (e.payload.session_id && e.payload.session_id !== this.sessionId) return;
-        this.pendingConfirm = e.payload;
         this.host.onConfirm(this.sessionId, e.payload);
         this.host.notifyBlocked(
           this.host.translate("app.notify.confirmTitle"),
@@ -442,10 +429,6 @@ export class BackgroundTurnDriver {
 
   getPendingInjections(): ChatInjection[] {
     return this.pendingInjections;
-  }
-
-  getPendingConfirm(): PendingConfirm | null {
-    return this.pendingConfirm;
   }
 
   isSettled(): boolean {
@@ -687,10 +670,10 @@ export class BackgroundTurnDriver {
     const finalToolCalls = this.toolCalls.map((e) => {
       if (e.status !== "running") return e;
       if (e.kind === "agent") {
-        return { ...e, status: "skipped" as const, thinking: undefined, confirm: undefined };
+        return { ...e, status: "skipped" as const, thinking: undefined };
       }
       return isError
-        ? { ...e, status: "error" as const, confirm: undefined }
+        ? { ...e, status: "error" as const }
         : { ...e, status: "done" as const };
     });
     this.content = stripControlMarkers(this.content);
@@ -758,7 +741,6 @@ export class BackgroundTurnDriver {
           : m
       );
     this.toolCalls = finalToolCalls;
-    this.pendingConfirm = null;
     this.host.onConfirm(this.sessionId, null);
 
     // Whatever never reached a request is sent as the next user turn.

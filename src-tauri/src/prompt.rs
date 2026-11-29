@@ -75,7 +75,7 @@ live in the workspace: a workspace is copied to other machines, while a venv is 
 (absolute shebangs, per-OS layout). The app therefore keeps one environment root per host under
 **app data**, and this manual is announced only while that environment is missing or broken.
 Once `ready.json` is valid the system prompt stops listing this manual and injects a short note
-plus the `description` recorded in that flag — and only while `run_cmd` / `run_shell` are
+plus the `description` recorded in that flag — and only while `run_shell` is
 enabled, because a prompt without shell tools has nothing to run.
 
 ## Where it lives
@@ -130,7 +130,7 @@ When `-V` reports 3.13, write `<env root>/ready.json`:
 
 `description` is the inventory of what lives under the root: one entry per line, each naming the
 path and its version, so a later turn knows what it can already use. It is quoted into the
-prompt verbatim (keep it to short single lines, no ANSI), and only while `run_cmd` / `run_shell`
+prompt verbatim (keep it to short single lines, no ANSI), and only while `run_shell`
 are enabled. **Every install updates it** — append an entry and keep the existing ones; a stale
 inventory is worse than an empty one, because the next turn trusts it.
 
@@ -224,7 +224,7 @@ another machine, and it must not pollute the system interpreter.
 - **Software you install goes there too**: `python -m venv "<env root>/…"`, a downloaded
   binary into `<env root>/bin`, `uv pip install --python …` for packages — never into the
   workspace, never into the system. Record each install in `ready.json`'s `description`; the
-  prompt quotes that inventory (only while `run_cmd` / `run_shell` are enabled) and a stale
+  prompt quotes that inventory (only while `run_shell` is enabled) and a stale
   list is worse than none.
 - A uv venv seeds no `pip`: inside it `python -m pip …` fails. Install with
   `uv pip install --python "<venv python>" <pkg>`, inspect with `uv pip list --python …`.
@@ -261,7 +261,7 @@ answered by 3.13.
 /// Skill-only tail: helper scripts that ship inside a skill folder.
 const SKILL_SCRIPTS_SECTION: &str = r#"## Scripts that belong to a skill
 
-A skill's helper script is Python too, run through `run_shell` / `run_cmd`: stdlib only,
+A skill's helper script is Python too, run through `run_shell`: stdlib only,
 workspace root from the nearest ancestor holding `.data/` (or `Path(__file__).resolve()
 .parents[3]` for `.data/skills/<name>/script.py`), scratch files into `.data/tmp/`, final
 artifacts into the project folder. When a skill truly needs a package, install it into the

@@ -37,17 +37,6 @@ export interface ToolCallEntry {
    */
   skill_name?: string;
   /**
-   * Set while this entry is blocked waiting for the user to allow or deny a
-   * risky `run_shell` command (a `confirm-required` payload that needs no
-   * credentials). ToolCallGroup renders the inline allow/deny row and the
-   * response is routed back through `confirm_command` with `request_id`.
-   */
-  confirm?: {
-    request_id: string;
-    code: string;
-    reason: string;
-  };
-  /**
    * Set while this entry tracks a background tool task (`run_in_background`).
    * The id is the backend `bg-…` task id, so the cancel button can stop it and
    * `background-task-state` events update the same row.
@@ -86,7 +75,7 @@ export interface ToolCallOutcome {
   tool: string;
   /** First line of a failure, clipped. Present only when the call failed. */
   error?: string;
-  /** Process exit code (`run_cmd` / `run_shell`). */
+  /** Process exit code (`run_shell`). */
   exit_code?: number;
   /** First/last line `file_actions read` returned (1-based, inclusive). */
   line_from?: number;
@@ -478,7 +467,7 @@ export interface AppConfig {
    */
   plugins_enabled?: boolean;
   /**
-   * Allow `run_cmd` / `run_shell` / `file_actions search` to run as background
+   * Allow `run_shell` / `file_actions search` to run as background
    * tasks (`run_in_background: true`). The turn stays open until their results
    * are delivered or the tasks are cancelled. Defaults to on.
    */
@@ -1443,6 +1432,44 @@ export interface TodoAskRequest {
 export interface TodoAskAnswer {
   id: string;
   value: string;
+}
+
+/**
+ * Payload of the `confirm-required` Tauri event (and of
+ * `get_pending_confirm`): a tool call is blocked until the user allows or
+ * denies it.
+ *
+ * `session_id` routes the gate to the conversation whose turn is blocked —
+ * the payload is kept app-level, and only the visible session renders it.
+ * `risk` carries the assessment of *this* command (null for asks that never
+ * went through the risk engine, e.g. an external-agent approval), so a
+ * dialog can never show another command's score.
+ */
+export interface ConfirmRequest {
+  request_id: string;
+  /** `tool_call.id` of the call that is asking, when it has one. */
+  call_id?: string | null;
+  session_id?: string | null;
+  reason: string;
+  cmd_type: string;
+  code: string;
+  confirm_kind?: string;
+  requires_auth?: string;
+  risk?: ConfirmRisk | null;
+}
+
+/** The `risk-assessment` figures of one command, as embedded in its ask. */
+export interface ConfirmRisk {
+  risk_level?: string;
+  risk_score?: number;
+  disposition?: string;
+  blacklist_hits?: Array<{
+    rule_id: string;
+    severity: string;
+    matched: string;
+    contribution: number;
+  }>;
+  penalty_items?: Array<{ name: string; points: number }>;
 }
 
 /**

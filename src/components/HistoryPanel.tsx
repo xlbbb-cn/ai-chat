@@ -43,6 +43,15 @@ interface Props {
     { started_at_ms: number; model?: string; effort?: string }
   >;
   /**
+   * Sessions whose turn is blocked on the user: an approval (`confirm`) or a
+   * `todos ask` question (`ask`). The card itself renders only in the
+   * conversation it belongs to, so this badge is the whole in-app trace a
+   * waiting *background* conversation leaves — it must not be dropped.
+   * Waiting outranks "running" on the same row: a blocked turn is not
+   * progressing, and its elapsed time would read as work.
+   */
+  waitingSessions?: Record<string, "confirm" | "ask">;
+  /**
    * Called after a delete when the list has no session left to switch to. The
    * deleted rows are gone from SQLite, so the transcript on screen can never be
    * saved again without re-creating that session id (and with it a chat that
@@ -123,6 +132,7 @@ export function HistoryPanel({
   onLoad,
   refreshKey = 0,
   runningSessions,
+  waitingSessions,
   onDeletedSession,
   onClose,
 }: Props) {
@@ -533,6 +543,7 @@ export function HistoryPanel({
             const isRenaming = renamingSessionId === sid;
             const title = getSessionTitle(summary);
             const runningEntry = runningSessions?.[sid];
+            const waitingKind = waitingSessions?.[sid];
             const runningStartedAt = runningEntry?.started_at_ms;
             const isRunning = runningStartedAt !== undefined;
             const runningSeconds = runningStartedAt === undefined
@@ -626,7 +637,7 @@ export function HistoryPanel({
                     {isLoading ? t("history.loading") : t("history.messageCount", { count: summary.message_count })}
                     {isArchived ? t("history.archived") : ""}
                   </span>
-                  {isRunning && (
+                  {!waitingKind && isRunning && (
                     <span
                       className="history-running-badge"
                       title={
@@ -646,6 +657,20 @@ export function HistoryPanel({
                       )}
                       {t("history.running")}
                       <span className="history-running-time">{formatUptime(runningSeconds)}</span>
+                    </span>
+                  )}
+                  {waitingKind && (
+                    <span
+                      className={`history-waiting-badge history-waiting-badge--${waitingKind}`}
+                      title={
+                        waitingKind === "confirm"
+                          ? t("history.waitingTitleConfirm")
+                          : t("history.waitingTitleAsk")
+                      }
+                    >
+                      {waitingKind === "confirm"
+                        ? t("history.waitingConfirm")
+                        : t("history.waitingAsk")}
                     </span>
                   )}
                   <span

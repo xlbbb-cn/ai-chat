@@ -116,7 +116,7 @@ const en = {
             subAgentCreate:
                 "Agents panel → + New Agent, enable it, then embed it with +agent.",
             scriptLibrary:
-                "Ask the assistant to save a command as a script; run_cmd runs it by name.",
+                "Ask the assistant to save a command as a script; run_shell runs it by name.",
             modelDepth:
                 "Switch models from the toolbar; reasoning models add a depth control.",
             workspaceSwitch:
@@ -711,20 +711,14 @@ const en = {
         lockedBadge: "Required",
         lockedBySelfEvolution:
             "Required by self-evolution mode — it cannot be switched off.",
-        lockedByDependency:
-            "Required by the calculator — it cannot be switched off while the calculator is on.",
         items: {
             fileActions: {
                 name: "File Actions",
                 description: "Read and edit workspace files",
             },
-            runCmd: {
-                name: "Run Command",
-                description: "Run a command or workspace script",
-            },
             runShell: {
                 name: "Run Shell",
-                description: "Run PowerShell / Bash scripts",
+                description: "Run scripts and long-lived child processes",
             },
             calculator: {
                 name: "Calculator",
@@ -753,7 +747,7 @@ const en = {
             dangerous: {
                 label: "Dangerous commands (L0)",
                 description:
-                    "Skip the approval prompt for L0 system-risk run_cmd / run_shell requests (risk score ≥ 85).",
+                    "Skip the approval prompt for L0 system-risk run_shell requests (risk score ≥ 85).",
             },
             systemConfig: {
                 label: "System configuration changes (L1)",
@@ -910,8 +904,8 @@ const en = {
         },
         toolHints: {
             fileActions: "Read, write, patch and search files inside the workspace",
-            runCmd: "Execute a single command or workspace script with risk assessment",
-            runShell: "Run PowerShell / bash scripts (direct or background serve)",
+            runShell:
+                "Run a script or manage a long-lived child process (direct or serve)",
             todos:
                 "Session todo list: add, update, clear and archive items.",
             memory: "Shared session / user / repo memory store (every sub-agent reads and writes the same one)",
@@ -993,6 +987,10 @@ const en = {
         running: "Running",
         runningTitle: "A turn is still running in this conversation — it keeps working in the background",
         runningTitleWithModel: "Running in the background — {model} · {depth}",
+        waitingConfirm: "Approval",
+        waitingAsk: "Answer",
+        waitingTitleConfirm: "This conversation is blocked until you approve or deny a command",
+        waitingTitleAsk: "This conversation is waiting for your answer",
         tabAll: "All",
         tabFavorites: "Favorites",
         tabArchived: "Archived",

@@ -5,9 +5,9 @@
 //! joins them, and the results are written back in `tool_calls` order.
 //!
 //! `use_skill` is deliberately NOT handled here. It mutates the round's own
-//! state — the merged `allowed_commands` list, the active skill directories
-//! and the queued skill-context messages — so the loop runs it as a barrier
-//! and only starts a concurrent segment after it returned.
+//! state — the active skill directories and the queued skill-context
+//! messages — so the loop runs it as a barrier and only starts a concurrent
+//! segment after it returned.
 
 use super::*;
 
@@ -38,7 +38,6 @@ pub(crate) async fn run_tool_call(
     session_id: &str,
     workspace_dir: &Path,
     call: ToolCall<'_>,
-    skill_allowed_commands: &[String],
     skill_evolution_root: Option<&Path>,
     active_skill_dirs: &[(String, PathBuf)],
     mcp_tool_map: &std::collections::HashMap<String, (mcp::McpServer, String)>,
@@ -64,7 +63,16 @@ pub(crate) async fn run_tool_call(
     // ── Background routing ──────────────────────────────────────────────────
     // The call returns a placeholder immediately; its real output is injected
     // at the next request boundary.
-    if config.background_tools && background_requested(parsed) && name != "call_subagent" {
+    // `run_in_background` on a serve start is `run_shell`'s own "I know this is
+    // detached" acknowledgement: it must reach the tool instead of opening a
+    // background task (a serve start already returns immediately).
+    let serve_ack = name == "run_shell"
+        && parsed["run_type"].as_str().unwrap_or("direct") == "serve";
+    if config.background_tools
+        && background_requested(parsed)
+        && name != "call_subagent"
+        && !serve_ack
+    {
         if let Some((mcp_server, actual_tool_name)) = mcp_tool_map.get(name) {
             let mut mcp_args = parsed.clone();
             if let Some(object) = mcp_args.as_object_mut() {
@@ -108,7 +116,6 @@ pub(crate) async fn run_tool_call(
                 &label,
                 workspace_dir.to_path_buf(),
                 config,
-                skill_allowed_commands,
                 skill_evolution_root.map(|path| path.to_path_buf()),
                 active_skill_dirs,
             ) {
@@ -118,7 +125,7 @@ pub(crate) async fn run_tool_call(
         }
         return format!(
             "Error: `run_in_background` is not supported by the tool '{name}'. \
-             Use it only with `run_cmd`, `run_shell` (run_type \"direct\"), \
+             Use it only with `run_shell` (run_type \"direct\"), \
              `file_actions` action \"search\", MCP tools and `call_subagent`."
         );
     }
@@ -236,7 +243,6 @@ pub(crate) async fn run_tool_call(
             args,
             workspace_dir.to_path_buf(),
             config,
-            skill_allowed_commands,
             skill_evolution_root,
             None,
             Some(session_id),

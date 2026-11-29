@@ -1,7 +1,7 @@
 Rabbit Chat Studio configuration has two layers:
 
 - **Application-level**: `config.json`, `mcp_servers.json`, `sub_agents.json` in the OS app data directory.
-- **Workspace-level**: `<workspace>/.data/` with the chat database, skills, memory, todos, timers, skill status, the `run_cmd` script library and the workspace MCP roster.
+- **Workspace-level**: `<workspace>/.data/` with the chat database, skills, memory, todos, timers, skill status, the `.data/scripts` library and the workspace MCP roster.
 
 ## App data directory
 
@@ -79,7 +79,7 @@ Rules worth knowing:
 | `selected_tools` | string[] | `[]` | Enabled tool ids |
 | `self_evolution_mode` | boolean | `false` | Let the assistant evolve its own skills; forces `file_actions` + `memory` on |
 | `plugins_enabled` | boolean | `false` | The plugin system (Settings → Run). On, it forces the `plugin` tool into the effective tool set and advertises each declared `plugin_<id>_<tool>`; off, the plugin-manager row is hidden too. See [Plugins](Plugins) |
-| `background_tools` | boolean | `false` | Advertise `run_in_background` on `run_cmd` / `run_shell` / `file_actions` search / MCP tools / `call_subagent` (Settings → Run → Background execution) |
+| `background_tools` | boolean | `false` | Advertise `run_in_background` on `run_shell` / `file_actions` search / MCP tools / `call_subagent` (Settings → Run → Background execution) |
 | `parallel_tools` | boolean | `true` | Run the independent tool calls of one round at the same time (Tools sidebar → Parallel tool calls, at the bottom); `false` = strictly one call at a time |
 | `max_parallel_tools` | number | `4` | How many calls of one round may run at once, clamped to 1–8; `1` behaves like `parallel_tools: false` |
 | `max_concurrent_turns` | number | `4` | How many conversations may stream a reply at once in one window (Settings → Advanced → Max concurrent sessions); `0` = unlimited, hard cap 16. A new turn in the same session supersedes the old one and takes no extra slot |
@@ -94,7 +94,7 @@ Rules worth knowing:
 `selected_tools` values:
 
 ```text
-file_actions, run_cmd, run_shell, memory, todo_list, timer
+file_actions, run_shell, memory, todo_list, timer
 ```
 
 Alias: `todo`. `todo_list` is exposed to the model as `todos`. Retired ids (for example `knowledge_graph`) are dropped from `selected_tools` on load and on save.
@@ -190,7 +190,7 @@ experiences/...         global experience packages (app-wide: `guide.md` + optio
 workspace/memory/...    current workspace memory
 workspace/todos/...     current workspace todos
 workspace/skills/...    current workspace skills
-workspace/scripts/...   run_cmd script library
+workspace/scripts/...   run_shell script library
 workspace/mcp/...       self-built MCP server scripts (self-evolution mode)
 workspace/mcp.conf      roster of those servers
 workspace/deliver/...   sub-agent deliverables, one directory per session

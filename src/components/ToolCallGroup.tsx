@@ -1,7 +1,7 @@
 import type { Message, ToolCallEntry } from "../types";
 import { useEffect, useState } from "react";
 import { useI18n, type MessageKey, type TranslateVars } from "../i18n";
-import { FontAwesomeIcon, faChevronRight, faTriangleExclamation } from "../icons";
+import { FontAwesomeIcon, faChevronRight } from "../icons";
 import { formatBytes } from "../utils/format";
 import "./ToolCallGroup.css";
 
@@ -9,11 +9,6 @@ type Translate = (key: MessageKey, vars?: TranslateVars) => string;
 
 interface Props {
   message: Message;
-  /**
-   * Answer an inline `run_shell` confirmation (`request_id`, `allowed`).
-   * Absent for persisted history — the buttons only render for live turns.
-   */
-  onConfirm?: (requestId: string, allowed: boolean) => void;
   /** Stop a running background tool task (`run_in_background`). */
   onCancelBackground?: (taskId: string) => void;
 }
@@ -99,7 +94,7 @@ function metricsFor(entry: ToolCallEntry, t: Translate): string {
   return parts.join(" · ");
 }
 
-export function ToolCallGroup({ message, onConfirm, onCancelBackground }: Props) {
+export function ToolCallGroup({ message, onCancelBackground }: Props) {
   const { t } = useI18n();
   const entries = message.tool_calls ?? [];
   const [open, setOpen] = useState(false);
@@ -120,11 +115,6 @@ export function ToolCallGroup({ message, onConfirm, onCancelBackground }: Props)
   const runningCount = entries.filter((e) => e.status === "running").length;
   const errorCount = entries.filter((e) => e.status === "error").length;
   const skippedCount = entries.filter((e) => e.status === "skipped").length;
-  // At most one confirmation can be pending at a time (the backend blocks the
-  // tool call until it is answered), so the first entry that carries one wins.
-  const confirmEntry = entries.find((e) => e.confirm !== undefined);
-  const confirmInfo = confirmEntry?.confirm;
-
   /**
    * Row 3 text for one entry.
    *
@@ -314,38 +304,6 @@ export function ToolCallGroup({ message, onConfirm, onCancelBackground }: Props)
           ))}
         </ul>
       </details>
-      {confirmInfo && onConfirm && (
-        <div className="tool-call-confirm" role="alertdialog" aria-label={t("toolGroup.confirmTitle")}>
-          <div className="tool-call-confirm-head">
-            <FontAwesomeIcon icon={faTriangleExclamation} className="tool-call-confirm-icon" />
-            <span className="tool-call-confirm-title">{t("toolGroup.confirmTitle")}</span>
-          </div>
-          <div className="tool-call-confirm-reason">
-            <strong>{t("app.confirm.reason")}</strong> {confirmInfo.reason}
-          </div>
-          <pre className="tool-call-confirm-code">
-            {confirmInfo.code.length > 400
-              ? confirmInfo.code.slice(0, 400) + "…"
-              : confirmInfo.code}
-          </pre>
-          <div className="tool-call-confirm-actions">
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => onConfirm(confirmInfo.request_id, false)}
-            >
-              {t("app.confirm.deny")}
-            </button>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => onConfirm(confirmInfo.request_id, true)}
-            >
-              {t("app.confirm.allow")}
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

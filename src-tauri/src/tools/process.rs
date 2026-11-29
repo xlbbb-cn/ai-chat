@@ -1,18 +1,16 @@
 // Child-process execution and output decoding: `run_command`, and the
 // Windows code-page aware decoding of child stdout/stderr.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::split_command_line;
 use super::truncate_tool_output;
 
 #[derive(Clone, Copy)]
 pub(crate) enum OutputDecodeHint {
     Default,
-    Direct,
     CmdShell,
     PowerShell,
 }
@@ -223,108 +221,10 @@ fn format_process_output(output: std::process::Output, hint: OutputDecodeHint) -
 
 pub(crate) fn decode_hint_for_shell(cmd_type: &str) -> OutputDecodeHint {
     match cmd_type {
-        "direct" => OutputDecodeHint::Direct,
         "bash" | "sh" if cfg!(windows) => OutputDecodeHint::CmdShell,
         "powershell" | "pwsh" => OutputDecodeHint::PowerShell,
         _ => OutputDecodeHint::Default,
     }
-}
-
-/// Reject a `run_cmd` program that is a path instead of a bare name.
-///
-/// `run_cmd` runs a *program* that the operating system resolves through the
-/// `PATH` environment variable — `python`, `python3`, `git`, `node`, ….
-/// Absolute paths (`C:\Python\python.exe`, `/usr/bin/python3`) and relative
-/// paths (`.\build\tool.exe`, `sub/tool`) are refused: they would let the
-/// assistant run an arbitrary file instead of a PATH-resolved command.
-///
-/// `run_shell` is the tool with that freedom — it may `cd` anywhere and run
-/// any script — and every script it runs is audited by `tools/risk.rs`.
-pub(crate) fn validate_path_resolved_program(program: &str) -> Result<(), String> {
-    let trimmed = program.trim();
-    if trimmed.is_empty() {
-        return Err("run_cmd requires a program name.".to_string());
-    }
-
-    // A Windows path stays a path on every platform: on Linux the backslashes
-    // are ordinary characters, so `C:\Python\python.exe` would otherwise look
-    // like one bare name and only fail later with a confusing ENOENT.
-    if looks_like_windows_path(trimmed) {
-        return Err(format!(
-            "Error: run_cmd only runs programs that PATH resolves (for example 'python' or \
-             'python3'). '{}' is a path — pass a bare program name instead, or use \
-             `run_shell` when an absolute path is really needed.",
-            trimmed
-        ));
-    }
-
-    // A bare program name is exactly one `Normal` component. Anything else
-    // carries a separator, a drive prefix or a root — that is a path.
-    let mut components = Path::new(trimmed).components();
-    let is_bare_name = matches!(components.next(), Some(Component::Normal(_)))
-        && components.next().is_none();
-
-    if !is_bare_name {
-        return Err(format!(
-            "Error: run_cmd only runs programs that PATH resolves (for example 'python' or \
-             'python3'). '{}' is a path — pass a bare program name instead, or use \
-             `run_shell` when an absolute path is really needed.",
-            trimmed
-        ));
-    }
-
-    Ok(())
-}
-
-/// Shell interpreters `run_cmd` refuses to launch, compared against the
-/// lowercased file stem (`bash.exe`, `CMD`, `Powershell` all match).
-///
-/// Running `run_cmd {command: "bash script.sh"}` would hand arbitrary script
-/// text to an interpreter and bypass the audit `run_shell` applies to every
-/// script it runs (syntax gate, dangerous-pattern scan, per-hash approval).
-/// Workspace library scripts are the exception: they are content-scanned and
-/// approved, and the resolved-script path never reaches this check.
-const SHELL_INTERPRETER_NAMES: &[&str] = &[
-    // POSIX / Unix shells.
-    "sh", "bash", "dash", "ash", "csh", "tcsh", "zsh", "ksh", "ksh93", "fish",
-    // Windows shells and interpreters of the same kind.
-    "cmd", "powershell", "pwsh",
-    // Bridges that would start a shell of another platform.
-    "wsl", "busybox",
-];
-
-/// Reject a `run_cmd` program that is itself a shell interpreter.
-///
-/// `run_cmd` runs a single program with fixed arguments; the interpreter
-/// tools (`bash`, `sh`, `csh`, `cmd`, `powershell`, …) are refused because
-/// their arguments are free-form code that the "direct" risk assessment of
-/// `run_cmd` cannot audit. `run_shell` is the tool that runs scripts, under
-/// the full risk audit.
-pub(crate) fn reject_shell_interpreter(program: &str) -> Result<(), String> {
-    let trimmed = program.trim();
-    let stem = Path::new(trimmed)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(trimmed)
-        .to_lowercase();
-    if SHELL_INTERPRETER_NAMES.contains(&stem.as_str()) {
-        return Err(format!(
-            "Error: run_cmd cannot run shell interpreters ('{trimmed}'). Its arguments would \
-             bypass the script audit. Write the script with `file_actions` and run it through \
-             `run_shell`, or save it in `<workspace>/.data/scripts` and run the library \
-             script by name."
-        ));
-    }
-    Ok(())
-}
-
-/// `C:\dir\x.exe` or `dir\x.exe`: a Windows path, whatever the host platform.
-pub(crate) fn looks_like_windows_path(value: &str) -> bool {
-    if value.contains('\\') {
-        return true;
-    }
-    let bytes = value.as_bytes();
-    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
 }
 
 /// Extra environment mounted into a child this module launches.
@@ -332,9 +232,7 @@ pub(crate) fn looks_like_windows_path(value: &str) -> bool {
 /// Every entry is optional and independent:
 ///
 /// - `scripts` — the workspace script library; prepended to the child's `PATH`
-///   so `run_cmd` resolves library scripts (and programs they spawn) there.
-///   `run_shell` leaves it unset: a free-form script addresses a program or a
-///   path, not a library entry.
+///   so a script resolves library entries (and programs they spawn) there.
 /// - `env_dirs` — the host environment root from app data (`env/bin`, for
 ///   tools the assistant installed), mounted right behind the script library.
 /// - `venv` — the host Python venv (`<app data>/env/py313`); its `bin/`
@@ -342,23 +240,23 @@ pub(crate) fn looks_like_windows_path(value: &str) -> bool {
 ///   library, and `VIRTUAL_ENV` names it, so `python` / `python3` inside a
 ///   child is the 3.13 interpreter and `sys.prefix` points at the venv.
 ///
-/// `run_cmd` and `run_shell` (including its `serve` processes) both pass the
-/// host environment; only `run_cmd` passes the script library.
+/// `run_shell` (including its `serve` processes) passes all three; every other
+/// caller passes `Mounts::default()`.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Mounts<'a> {
     pub scripts: Option<&'a Path>,
     /// Host directories from app data `env/` (e.g. `env/bin` for tools the
-    /// assistant installed), mounted behind the script library — both
-    /// `run_cmd` and `run_shell` pass `env::tool_path_dirs`.
+    /// assistant installed), mounted behind the script library —
+    /// `run_shell` passes `env::tool_path_dirs`.
     pub env_dirs: &'a [PathBuf],
     /// The 3.13 venv `VIRTUAL_ENV` names and whose `bin/` goes on `PATH`.
     pub venv: Option<&'a Path>,
 }
 
 /// Build a command for `cmd_type` rooted at `cwd`, without running it, with the
-/// [`Mounts`] the caller wants in the child's environment: `run_cmd` mounts the
-/// script library and the host environment, `run_shell` (and its `serve`
-/// processes) the host environment alone, every other caller `Mounts::default()`.
+/// [`Mounts`] the caller wants in the child's environment (`run_shell` and its
+/// `serve` processes pass the workspace mounts, every other caller
+/// `Mounts::default()`).
 pub(crate) fn build_command_with_path(
     cmd_type: &str,
     code: &str,
@@ -366,22 +264,6 @@ pub(crate) fn build_command_with_path(
     mounts: Mounts<'_>,
 ) -> Result<tokio::process::Command, String> {
     let mut cmd = match cmd_type {
-        "direct" => {
-            // Run the executable directly — no shell wrapper needed.
-            let parts = split_command_line(code);
-            if parts.is_empty() {
-                return Err("Empty command".to_string());
-            }
-            // `direct` is the `run_cmd` contract: a PATH-resolved program name,
-            // never a path, and never a shell interpreter.
-            validate_path_resolved_program(&parts[0])?;
-            reject_shell_interpreter(&parts[0])?;
-            let mut c = tokio::process::Command::new(&parts[0]);
-            if parts.len() > 1 {
-                c.args(&parts[1..]);
-            }
-            c
-        }
         "bash" | "sh" => {
             #[cfg(windows)]
             let c = {
@@ -459,7 +341,7 @@ fn finish_command(
         cmd.current_dir(&dir);
         // `current_dir` does not update the inherited `PWD`, and programs that
         // resolve their project root from it would keep seeing the app's launch
-        // directory. Keep the two in sync for run_cmd / run_shell (same rule as
+        // directory. Keep the two in sync for the shell types (same rule as
         // `agents/cli.rs` and `mcp.rs`).
         cmd.env("PWD", &dir);
     }
@@ -565,8 +447,8 @@ pub async fn run_command(
 /// `process_guard::kill_process_tree`, which is also what the Stop button and
 /// app exit use.
 ///
-/// `mounts` is what `run_cmd` passes (the script library and the host venv);
-/// `run_shell` passes the host environment alone (no script library).
+/// `mounts` is what `run_shell` passes: the workspace script library plus the
+/// host environment (its `bin/` and the 3.13 venv).
 pub(crate) async fn run_command_timed(
     cmd_type: String,
     code: String,
@@ -589,56 +471,6 @@ pub(crate) async fn run_command_timed(
     }
 }
 
-/// Run a program with pre-split arguments and a timeout.
-///
-/// This is the library-script entry point: the script path stays one `Command`
-/// argument, so spaces / quotes / Windows backslashes cannot be re-parsed as
-/// shell syntax. Cancellation, tree killing and output decoding are identical
-/// to `run_command_timed`.
-pub(crate) async fn run_program_timed(
-    program: String,
-    args: Vec<String>,
-    cwd: Option<PathBuf>,
-    timeout_secs: u64,
-    cancel: Option<Arc<AtomicBool>>,
-    mounts: Mounts<'_>,
-) -> String {
-    let decode_hint = decode_hint_for_program(&program);
-    let mut cmd = tokio::process::Command::new(&program);
-    cmd.args(&args);
-    finish_command(&mut cmd, cwd, mounts);
-
-    match cancel {
-        Some(flag) => {
-            run_prepared_cancellable(
-                cmd,
-                timeout_secs,
-                flag,
-                decode_hint,
-                "background script tool".to_string(),
-            )
-            .await
-        }
-        None => match tokio::time::timeout(Duration::from_secs(timeout_secs), cmd.output()).await {
-            Ok(Ok(output)) => format_process_output(output, decode_hint),
-            Ok(Err(err)) => format!("Error: failed to start '{program}': {err}"),
-            Err(_) => format!("Command timed out after {timeout_secs} seconds."),
-        },
-    }
-}
-
-fn decode_hint_for_program(program: &str) -> OutputDecodeHint {
-    let name = Path::new(program)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or(program)
-        .to_ascii_lowercase();
-    match name.as_str() {
-        "powershell" | "pwsh" => OutputDecodeHint::PowerShell,
-        "cmd" => OutputDecodeHint::CmdShell,
-        _ => OutputDecodeHint::Direct,
-    }
-}
 /// Cancellable, tree-killing variant used by background tasks.
 async fn run_command_cancellable(
     cmd_type: String,
@@ -725,49 +557,6 @@ async fn wait_cancelled(flag: &Arc<AtomicBool>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{reject_shell_interpreter, validate_path_resolved_program};
-
-    /// `run_cmd` runs a program the OS resolves through `PATH`.
-    #[test]
-    fn bare_program_names_are_accepted() {
-        for program in ["python", "python3", "git", "node", "cargo", "npm"] {
-            assert!(
-                validate_path_resolved_program(program).is_ok(),
-                "'{program}' must be accepted"
-            );
-        }
-    }
-
-    /// Absolute and relative paths are refused: they are files, not
-    /// PATH-resolved programs.
-    #[test]
-    fn paths_are_refused() {
-        let paths = [
-            "/usr/bin/python3",
-            "/bin/sh",
-            "./script.sh",
-            "../script.sh",
-            "sub/dir/tool.exe",
-            r"C:\Python\python.exe",
-            r"C:\Windows\System32\cmd.exe",
-            r"..\..\evil.exe",
-        ];
-        for path in paths {
-            let err = validate_path_resolved_program(path)
-                .expect_err(&format!("'{path}' must be refused"));
-            assert!(
-                err.contains("PATH"),
-                "unexpected error for '{path}': {err}"
-            );
-        }
-    }
-
-    /// A drive-relative path (`C:foo`) is a path too.
-    #[cfg(windows)]
-    #[test]
-    fn drive_relative_paths_are_refused() {
-        assert!(validate_path_resolved_program("C:tool.exe").is_err());
-    }
 
     /// The background runner must react to the task's cancel flag: the whole
     /// process tree is killed and a cancellation marker is returned instead of
@@ -804,48 +593,6 @@ mod tests {
         );
     }
 
-    /// A library script is executed as interpreter + path + arguments. This
-    /// covers the whole chain (`resolve` → `command_parts` →
-    /// `run_program_timed`), including a path containing a space.
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn a_library_script_runs_through_its_interpreter() {
-        use std::fs;
-
-        let workspace = std::env::temp_dir().join(format!(
-            "rabbit-chat-studio-run-script-{}",
-            uuid::Uuid::new_v4()
-        ));
-        let scripts_dir = crate::workspace::scripts_root(&workspace);
-        fs::create_dir_all(&scripts_dir).unwrap();
-        fs::write(
-            scripts_dir.join("hello script.ps1"),
-            "param([string]$Name)\nWrite-Output \"hello $Name\"\n",
-        )
-        .unwrap();
-
-        let script = super::super::scripts::resolve(&workspace, "hello script")
-            .unwrap()
-            .expect("library script resolves");
-        let (program, args) = script.command_parts(&["world".to_string()]);
-        let output = super::run_program_timed(
-            program,
-            args,
-            Some(workspace.clone()),
-            60,
-            None,
-            super::Mounts {
-                scripts: Some(&scripts_dir),
-                env_dirs: &[],
-                venv: None,
-            },
-        )
-        .await;
-
-        assert!(output.contains("hello world"), "unexpected output: {output}");
-        let _ = fs::remove_dir_all(&workspace);
-    }
-
     /// Mounted directories come first, in the order given, and an entry that
     /// is already on `PATH` is not duplicated.
     #[test]
@@ -868,102 +615,5 @@ mod tests {
             "a mounted dir must appear once: {parts:?}"
         );
     }
-
-    /// The `run_cmd` contract: a mounted venv becomes the child's `python`,
-    /// with `VIRTUAL_ENV` pointing at it — so a library `.py` script (whose
-    /// interpreter is the bare name `python` / `python3`) runs under 3.13.
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn the_mounted_venv_is_the_childs_python() {
-        use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-
-        let venv = std::env::temp_dir().join(format!(
-            "rabbit-chat-studio-venv-{}",
-            uuid::Uuid::new_v4()
-        ));
-        let bin = venv.join("bin");
-        fs::create_dir_all(&bin).unwrap();
-        let fake = bin.join("python");
-        fs::write(&fake, "#!/bin/sh\nprintf 'fake-venv %s\\n' \"$VIRTUAL_ENV\"\n").unwrap();
-        let mut perms = fs::metadata(&fake).unwrap().permissions();
-        PermissionsExt::set_mode(&mut perms, 0o755);
-        fs::set_permissions(&fake, perms).unwrap();
-
-        let output = super::run_command(
-            "direct".to_string(),
-            "python -V".to_string(),
-            None,
-            super::Mounts {
-                scripts: None,
-                env_dirs: &[],
-                venv: Some(&venv),
-            },
-        )
-        .await
-        .expect("the mounted interpreter runs");
-
-        assert!(output.contains("fake-venv"), "unexpected output: {output}");
-        assert!(
-            output.contains(&venv.display().to_string()),
-            "VIRTUAL_ENV must name the mounted venv: {output}"
-        );
-        let _ = fs::remove_dir_all(&venv);
-    }
-    /// An empty program name is not a program at all.
-    #[test]
-    fn an_empty_program_is_refused() {
-        assert!(validate_path_resolved_program("").is_err());
-        assert!(validate_path_resolved_program("   ").is_err());
-    }
-
-    /// Shell interpreters are refused: `run_cmd "bash script.sh"` would hand
-    /// free-form code to an interpreter and bypass the script audit of
-    /// `run_shell`.
-    #[test]
-    fn shell_interpreters_are_refused() {
-        for program in [
-            "bash",
-            "sh",
-            "csh",
-            "tcsh",
-            "zsh",
-            "ksh",
-            "dash",
-            "fish",
-            "cmd",
-            "powershell",
-            "pwsh",
-            "wsl",
-            "busybox",
-            // Case and Windows spelling variations hit the same check.
-            "Bash",
-            "SH",
-            "CMD",
-            "Powershell",
-            "bash.exe",
-            "sh.exe",
-            "cmd.exe",
-            "powershell.exe",
-        ] {
-            let err = reject_shell_interpreter(program)
-                .expect_err(&format!("'{program}' must be refused"));
-            assert!(
-                err.contains("run_shell"),
-                "unexpected error for '{program}': {err}"
-            );
-        }
-    }
-
-    /// Ordinary PATH programs stay accepted — including a name that merely
-    /// contains a shell word.
-    #[test]
-    fn ordinary_programs_pass_the_interpreter_check() {
-        for program in ["python", "git", "node", "cargo", "bashike", "git-bash", "resh"] {
-            assert!(
-                reject_shell_interpreter(program).is_ok(),
-                "'{program}' must be accepted"
-            );
-        }
-    }
 }
+

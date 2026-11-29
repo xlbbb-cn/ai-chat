@@ -170,11 +170,11 @@ fn calculator_is_advertised_only_when_selected() {
 }
 
 /// The calculator's description carries the "compute with a tool" policy and
-/// the `run_cmd` fallback. `run_cmd` is pulled in by the
-/// calculator's dependency (`AppConfig::enforce_tool_dependencies`), so the
-/// sentence names it unconditionally; `run_shell` is named only when selected.
+/// names `run_shell` as the fallback **only when it is selected** — nothing
+/// pulls it in any more (`run_cmd`, which used to be forced by a dependency,
+/// was merged into `run_shell` and retired).
 #[test]
-fn calculator_description_mandates_tool_computation_with_run_cmd_fallback() {
+fn calculator_description_mandates_tool_computation_with_the_selected_shell() {
     let description = |selected: &[String]| {
         super::get_all_tools(selected, false, false, false)
             .iter()
@@ -196,8 +196,8 @@ fn calculator_description_mandates_tool_computation_with_run_cmd_fallback() {
         "recalling a number from memory must stay forbidden"
     );
     assert!(
-        bare.contains("`run_cmd`"),
-        "run_cmd is a guaranteed dependency and must be named"
+        !bare.contains("run_cmd"),
+        "the retired tool must never be named"
     );
     assert!(
         !bare.contains("`run_shell`"),
@@ -206,48 +206,46 @@ fn calculator_description_mandates_tool_computation_with_run_cmd_fallback() {
 
     let with_shell = description(&["calculator".to_string(), "run_shell".to_string()]);
     assert!(
-        with_shell.contains("`run_cmd` or `run_shell`"),
+        with_shell.contains("with `run_shell` instead"),
         "a selected run_shell joins the fallback sentence"
     );
 }
 
 #[test]
 fn background_flag_and_control_tool_are_only_advertised_when_enabled() {
-    let tools = super::get_all_tools(
-        &["run_cmd".to_string(), "run_shell".to_string()],
-        false,
-        true,
-        false,
-    );
+    let tools = super::get_all_tools(&["run_shell".to_string()], false, true, false);
     assert!(
         tools
             .iter()
             .any(|tool| tool["function"]["name"] == "background_task"),
         "the control tool must be advertised while background execution is on"
     );
-    let run_cmd = tools
+    let run_shell = tools
         .iter()
-        .find(|tool| tool["function"]["name"] == "run_cmd")
-        .expect("run_cmd advertised");
+        .find(|tool| tool["function"]["name"] == "run_shell")
+        .expect("run_shell advertised");
     assert_eq!(
-        run_cmd["function"]["parameters"]["properties"]["run_in_background"]["type"],
+        run_shell["function"]["parameters"]["properties"]["run_in_background"]["type"],
         "boolean"
     );
 
-    let disabled = super::get_all_tools(&["run_cmd".to_string()], false, false, false);
+    let disabled = super::get_all_tools(&["run_shell".to_string()], false, false, false);
     assert!(
         !disabled
             .iter()
             .any(|tool| tool["function"]["name"] == "background_task"),
         "the control tool must disappear when background execution is off"
     );
-    let run_cmd = disabled
+    // `run_in_background` stays declared even with the feature off: a serve
+    // 'start' needs it as its own detached-process acknowledgement.
+    let run_shell = disabled
         .iter()
-        .find(|tool| tool["function"]["name"] == "run_cmd")
-        .expect("run_cmd advertised");
-    assert!(
-        run_cmd["function"]["parameters"]["properties"]["run_in_background"].is_null(),
-        "the per-call flag must disappear when background execution is off"
+        .find(|tool| tool["function"]["name"] == "run_shell")
+        .expect("run_shell advertised");
+    assert_eq!(
+        run_shell["function"]["parameters"]["properties"]["run_in_background"]["type"],
+        "boolean",
+        "serve accepts the flag regardless of the background-execution switch"
     );
 }
 
@@ -271,7 +269,7 @@ fn background_control_tool_needs_a_tool_that_accepts_the_flag() {
     );
 
     // One backgroundable tool is enough to keep it.
-    let mut runs = super::get_all_tools(&["run_cmd".to_string()], false, true, false);
+    let mut runs = super::get_all_tools(&["run_shell".to_string()], false, true, false);
     assert!(super::advertises_background(&runs));
     super::prune_unreachable_background_control(&mut runs);
     assert!(
@@ -285,7 +283,7 @@ fn background_control_tool_needs_a_tool_that_accepts_the_flag() {
 fn decodes_utf8_bom_output() {
     let decoded = decode_process_bytes(
         &[0xEF, 0xBB, 0xBF, 0x54, 0x65, 0x73, 0x74],
-        OutputDecodeHint::Direct,
+        OutputDecodeHint::Default,
     );
 
     assert_eq!(decoded, "Test");
@@ -936,7 +934,7 @@ fn test_risk_score_calculation() {
     use super::calculate_risk_score;
 
     // Test safe command (df -h)
-    let (score, _, _, _) = calculate_risk_score("direct", "df -h");
+    let (score, _, _, _) = calculate_risk_score("bash", "df -h");
     assert!(
         score < 10,
         "Safe command should have low score, got {}",
@@ -944,7 +942,7 @@ fn test_risk_score_calculation() {
     );
 
     // Test dangerous command (rm -rf /)
-    let (score, _, penalties, _) = calculate_risk_score("direct", "rm -rf /");
+    let (score, _, penalties, _) = calculate_risk_score("bash", "rm -rf /");
     assert!(
         score >= 85,
         "Dangerous command should have high score, got {}",
@@ -968,13 +966,13 @@ fn test_generate_risk_report_structure() {
     use super::generate_risk_report;
 
     // Test report for safe command
-    let report = generate_risk_report("direct", "df -h", "test-001");
+    let report = generate_risk_report("bash", "df -h", "test-001");
     assert_eq!(report.syntax_check.status, "passed");
     assert!(report.risk_score < 10);
     assert!(report.risk_level.contains("L6") || report.risk_level.contains("L5"));
 
     // Test report for dangerous command
-    let report = generate_risk_report("direct", "rm -rf /", "test-002");
+    let report = generate_risk_report("bash", "rm -rf /", "test-002");
     assert!(report.risk_score >= 85);
     assert!(report.risk_level.contains("L0"));
     assert!(
@@ -1008,9 +1006,9 @@ fn destructive_user_data_commands_require_confirmation() {
 
     // Previously auto-approved at L4/L6; must now require confirmation.
     let cases = [
-        ("direct", "rm -rf ~"),
-        ("direct", "rm -rf *"),
-        ("direct", "rm -rf ."),
+        ("bash", "rm -rf ~"),
+        ("bash", "rm -rf *"),
+        ("bash", "rm -rf ."),
         ("bash", "rm -rf ~"),
         ("bash", "rm -rf $HOME"),
         ("bash", "rm -rf /home/user"),
@@ -1056,8 +1054,8 @@ fn safe_read_only_commands_still_auto_approve() {
     use super::{calculate_risk_score, score_to_risk_level};
 
     for (cmd_type, code) in [
-        ("direct", "df -h"),
-        ("direct", "ls -la"),
+        ("bash", "df -h"),
+        ("bash", "ls -la"),
         ("bash", "git status"),
         ("bash", "ls -la && pwd"),
     ] {
@@ -1071,20 +1069,6 @@ fn safe_read_only_commands_still_auto_approve() {
             level
         );
     }
-}
-
-#[test]
-fn split_command_line_handles_backslash_escapes() {
-    use super::split_command_line;
-
-    assert_eq!(split_command_line("rm -rf ~"), vec!["rm", "-rf", "~"]);
-    // Escaped spaces are literal, so `rm\ -rf\ ~` is a single token.
-    assert_eq!(split_command_line("rm\\ -rf\\ ~"), vec!["rm -rf ~"]);
-    assert_eq!(
-        split_command_line("echo \"hello world\""),
-        vec!["echo", "hello world"]
-    );
-    assert_eq!(split_command_line("echo 'a b' c"), vec!["echo", "a b", "c"]);
 }
 
 // ─── Unified Patch Application Tests ───────────────────────────────────

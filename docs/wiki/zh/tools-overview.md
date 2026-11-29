@@ -5,8 +5,7 @@
 | 面板名称 | 配置 id | 模型看到的工具 | 用途 | 教程 |
 | --- | --- | --- | --- | --- |
 | 文件操作 | `file_actions` | `file_actions` | 在工作区内读写/搜索/patch/改名/删除文件（含 `.data`） | [文件与命令](文件与命令) |
-| 运行命令 | `run_cmd` | `run_cmd` | 直接运行单个程序或工作区脚本（不经 shell）；维护 `.data/scripts` | [文件与命令](文件与命令) |
-| 运行脚本 | `run_shell` | `run_shell` | 运行 PowerShell/Bash 脚本，含后台 serve | [文件与命令](文件与命令) |
+| 运行脚本 | `run_shell` | `run_shell` | 运行 PowerShell/Bash 脚本或 `./.data/scripts` 里的库脚本，含后台 serve | [文件与命令](文件与命令) |
 | 计算器 | `calculator` | `calculator` | 计算表达式：四则、幂、括号、阶乘、位运算、函数与常量 | — |
 | 记忆 | `memory` | `memory` | 四个作用域：session / user / repo / evolution | [记忆待办与定时器](记忆待办与定时器) |
 | 待办 | `todo_list`（别名 `todo`） | `todos` | 会话级计划与进度 | [记忆待办与定时器](记忆待办与定时器) |
@@ -16,13 +15,12 @@
 
 ## 工具边界
 
-三个执行类工具的边界是刻意不同的：
+执行类工具的边界是刻意不同的：
 
 | 工具 | 能到哪 | 怎么审计 |
 | --- | --- | --- |
 | `file_actions` | 只在工作区根目录内，**包括**隐藏的 `.data`。唯一例外是工作区数据库（`.data/chat.db`），不可修改。 | 路径沙箱：工作区外的绝对路径、`../` 越界、软链越界都会被拒绝 |
-| `run_cmd` | 第一个词先按工作区脚本库 `.data/scripts`（裸名）解析，再按 `PATH` 解析（`python`、`python3`、`git` …）。绝对/相对路径会被拒绝。 | 风险评估 L0–L6、L0–L3 需确认、危险脚本按内容审批、技能 `allowed-commands` 并集 |
-| `run_shell` | 任意位置：脚本从工作区启动，但可以 `cd` 出去执行任何东西。shell 在构建时固定，schema 里带宿主系统信息。 | 风险评估 L0–L6、L0–L3 需确认、语法闸门 |
+| `run_shell` | 任意位置：脚本从工作区启动，但可以 `cd` 出去执行任何东西。shell 在构建时固定，schema 里带宿主系统信息；`.data/scripts`、app data 的 `bin` 与 3.13 venv 都在它的 `PATH` 上。 | 风险评估 L0–L6、L0–L3 需确认、语法闸门、回合结束杀进程树 |
 
 见 [文件与命令](文件与命令) 与 [安全与边界](安全与边界)。
 
@@ -32,8 +30,7 @@
 
 | 工具 | 后台形式 | 行为 |
 | --- | --- | --- |
-| `run_cmd` | 任意调用 | 程序通过带超时的 runner 独立运行（默认 600 秒） |
-| `run_shell` | 仅 `run_type: "direct"` | `serve` 本身已有生命周期 |
+| `run_shell` | 仅 `run_type: "direct"` | 脚本通过带超时的 runner 独立运行（`serve` 本身已有生命周期） |
 | `file_actions` | 仅 `action: "search"` | 并行遍历会轮询任务的取消标记 |
 | MCP 工具 | 任意调用 | stdio 服务器拿到独立短命进程，共享池不会被堵住 |
 | `call_subagent` | 任意调用 | 子智能体运行时主智能体继续干活 |
@@ -53,7 +50,7 @@
 
 一轮回复里模型可以给出多个工具调用。**工具侧边栏底部的“并行工具调用”**（`config.parallel_tools`，默认开启）决定它们是否同时执行：
 
-- **同时执行**：`file_actions` 的 `read` / `list` / `search` / `diff`、`run_cmd`、`run_shell`、`calculator`、`skill_read`、`call_subagent`，以及所有 MCP 工具。它们的执行时间从"逐个相加"变成"取最慢的那个"。
+- **同时执行**：`file_actions` 的 `read` / `list` / `search` / `diff`、`run_shell`、`calculator`、`skill_read`、`call_subagent`，以及所有 MCP 工具。它们的执行时间从"逐个相加"变成"取最慢的那个"。
 - **独占执行**（按模型给出的顺序，并把这一轮切成若干段）：`use_skill`（会改变本轮后续调用看到的允许命令与技能目录）、`memory` / `todos` / `timer_*`（会话文件的读改写）、写/改/删/重命名类的 `file_actions`、`background_task`、`mcp_self`、`skill_merge`、`experience`、插件工具（`plugin` 与 `plugin_<id>_<tool>`）、任务板工具，以及任何本应用不认识的工具。
 - **单轮并发数**（`config.max_parallel_tools`，默认 4，范围 1–8）：一次最多同时跑几个独立调用。设为 1 等于关闭该开关，回到严格逐个执行。
 - **子智能体**用同一套规则，另外把 `mbus` 和所有 MCP 调用作为独占段（MCP 会独占该任务的 `AgentMcpSession`）。
@@ -109,7 +106,7 @@
 
 ## 风险等级 L0–L6
 
-`run_cmd` 与 `run_shell` 在执行前做静态风险评估，得到 0–100 分，映射成七级：
+`run_shell` 在执行前做静态风险评估，得到 0–100 分，映射成七级：
 
 | 等级 | 分数 | 含义 | 确认 |
 | --- | --- | --- | --- |

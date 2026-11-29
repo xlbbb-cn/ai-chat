@@ -118,7 +118,7 @@ fn decode_hint_for(target: &SpawnTarget) -> OutputDecodeHint {
     match target {
         SpawnTarget::CmdShim(_) => OutputDecodeHint::CmdShell,
         SpawnTarget::PsFile(_) => OutputDecodeHint::PowerShell,
-        SpawnTarget::Direct(_) => OutputDecodeHint::Direct,
+        SpawnTarget::Direct(_) => OutputDecodeHint::Default,
     }
 }
 

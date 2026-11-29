@@ -2,13 +2,14 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, laz
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, setWindowVibrancy, savePastedFile, importWorkspacePaths, showNotifyCard, todoAskReply, getPendingTodoAsk, readChatBackground, listActiveTurns, getTurnSnapshot, loadSessionMessages } from "./api";
+import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, setWindowVibrancy, savePastedFile, importWorkspacePaths, showNotifyCard, todoAskReply, getPendingTodoAsk, getPendingConfirm, readChatBackground, listActiveTurns, getTurnSnapshot, loadSessionMessages } from "./api";
 import { recordsToMessages } from "./historyRows";
 import { pickTurnSettings, type TurnSettings } from "./turnSettings";
 
 import { ChatMessageBoundary } from "./components/ChatMessageBoundary";
 import { stripControlMarkers, stripTrailingControlMarkers } from "./turnMarkers";
-import { BackgroundTurnDriver, type PendingConfirm } from "./backgroundTurns";
+import { BackgroundTurnDriver } from "./backgroundTurns";
+import { ConfirmGate } from "./components/ConfirmGate";
 import { TodoAskPanel } from "./components/TodoAskPanel";
 import { Dropdown } from "./components/Dropdown";
 import { ModelSelect } from "./components/ModelSelect";
@@ -53,6 +54,7 @@ import type {
   WorkspaceFileEntry,
   TodoAskRequest,
   TodoAskAnswer,
+  ConfirmRequest,
 } from "./types";
 import { supportsMentionName } from "./attachments";
 import { activeMentionQuery, resolveFileMentions, scoreWorkspaceFile } from "./fileMention";
@@ -95,7 +97,6 @@ import {
   faScrewdriverWrench,
   faSpinner,
   faStopwatch,
-  faTriangleExclamation,
   faWandMagicSparkles,
   faXmark,
 } from "./icons";
@@ -482,9 +483,18 @@ function notifyTurnSettled(ok: boolean, body: string, enabled: boolean) {
  * (the *message* sound), when it is visible the in-app card is already on
  * screen and nothing plays. Fire and forget, like every card show.
  */
-function notifyTurnBlocked(title: string, body: string, kind: string, enabled: boolean) {
+function notifyTurnBlocked(
+  title: string,
+  body: string,
+  kind: string,
+  enabled: boolean,
+  /** The ask belongs to a conversation that is *not* on screen: the visible
+   *  window shows nothing for it, so the card is the only alert even when the
+   *  main window is focused. */
+  force = false,
+) {
   if (!enabled) return;
-  if (document.visibilityState !== "hidden" && document.hasFocus()) return;
+  if (!force && document.visibilityState !== "hidden" && document.hasFocus()) return;
   playSound("info");
   showNotifyCard(title, body.replace(/\s+/g, " ").trim().slice(0, 160), kind).catch(() => {});
 }
@@ -916,42 +926,23 @@ export default function App() {
    */
   const [autoPlanEnabled, setAutoPlanEnabled] = useState(true);
   const [agentStatuses, setAgentStatuses] = useState<Record<string, AgentStatus>>({});
-  const [confirmDialog, setConfirmDialog] = useState<{
-    request_id: string;
-    reason: string;
-    cmd_type: string;
-    code: string;
-    /** Where the ask came from (frontend payload typing only). */
-    session_id?: string | null;
-    confirm_kind?: string;
-    requires_auth?: string;
-    risk_level?: string;
-    risk_score?: number;
-    disposition?: string;
-    blacklist_hits?: Array<{ rule_id: string; severity: string; matched: string; contribution: number }>;
-    penalty_items?: Array<{ name: string; points: number }>;
-  } | null>(null);
-  const [confirmUsername, setConfirmUsername] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [riskAssessment, setRiskAssessment] = useState<{
-    request_id?: string;
-    cmd_type?: string;
-    code?: string;
-    risk_level?: string;
-    risk_score?: number;
-    disposition?: string;
-    recommendation?: string;
-    blacklist_hits?: Array<{ rule_id: string; severity: string; matched: string; contribution: number }>;
-    penalty_items?: Array<{ name: string; points: number }>;
-    requires_confirmation?: boolean;
-  } | null>(null);
   /**
-   * The pending `todos ask` form (tab + cards above the input row). The
-   * backend serializes asks, so at most one is ever open; the payload is kept
-   * app-level like `confirmDialog` because the form outlives a session switch
-   * — the turn it belongs to keeps running in its own session either way.
+   * The two ways a running turn blocks on the user, each carrying the
+   * conversation it belongs to: a risky command's approval and the
+   * `todos ask` question form.
+   *
+   * Both are app-level records, and both are *routed* rather than hosted: the
+   * gate (`gateKind` below) renders only the record whose `session_id` is the
+   * visible conversation, so a background session's ask can never appear over
+   * the chat being read — it shows as a History badge plus one notification
+   * and appears the moment the user switches to it.
+   *
+   * The backend serializes each channel (`tool_lock` / `todo_ask_lock`), so a
+   * single record per kind is the whole state: there is never a second ask
+   * queued behind the one on screen.
    */
-  const [todoAsk, setTodoAsk] = useState<TodoAskRequest | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<ConfirmRequest | null>(null);
+  const [pendingAsk, setPendingAsk] = useState<TodoAskRequest | null>(null);
   const [backupExporting, setBackupExporting] = useState(false);
   const [backupExportPhase, setBackupExportPhase] = useState<"idle" | "preparing" | "status">("idle");
   const [backupExportStatus, setBackupExportStatus] = useState("");
@@ -1110,10 +1101,6 @@ export default function App() {
   /** Render copy of the driver map; bumped whenever ownership changes. */
   const [driversVersion, setDriversVersion] = useState(0);
   const bumpDrivers = useCallback(() => setDriversVersion((v) => v + 1), []);
-  /** Risky commands awaiting the user inside a background conversation. */
-  const [pendingDriverConfirms, setPendingDriverConfirms] = useState<
-    Record<string, PendingConfirm | null>
-  >({});
   /**
    * Sessions whose turn is running somewhere in this window, keyed by session
    * id (from the backend `turn-state` event family). The History panel's
@@ -1649,7 +1636,9 @@ export default function App() {
       notifyTurnSettled(ok, body, notifyWhenHiddenRef.current);
     },
     notifyBlocked: (title: string, body: string, kind: string) => {
-      notifyTurnBlocked(title, body, kind, notifyWhenHiddenRef.current);
+      // A background conversation's ask is never on screen: the card is the
+      // only channel that reaches the user, so it fires even while focused.
+      notifyTurnBlocked(title, body, kind, notifyWhenHiddenRef.current, true);
     },
     onUndelivered: (sid: string, items: { text: string }[]) => {
       setPendingAutoPrompts((prev) => [
@@ -1657,8 +1646,16 @@ export default function App() {
         ...items.map((item) => ({ text: item.text, session_id: sid })),
       ]);
     },
-    onConfirm: (sid: string, payload: PendingConfirm | null) => {
-      setPendingDriverConfirms((prev) => ({ ...prev, [sid]: payload }));
+    // The driver only reports: the record is app-level and keyed by its own
+    // `session_id`, so it survives the handoff without being copied around.
+    onConfirm: (sid: string, payload: ConfirmRequest | null) => {
+      setPendingConfirm((current) =>
+        payload
+          ? payload
+          : current && (current.session_id ?? sid) === sid
+            ? null
+            : current
+      );
     },
   }), [t]);
 
@@ -1678,7 +1675,9 @@ export default function App() {
       driversRef.current.set(sid, driver);
       driver.onSettled(() => {
         driversRef.current.delete(sid);
-        setPendingDriverConfirms((prev) => ({ ...prev, [sid]: null }));
+        setPendingConfirm((current) =>
+          current && (current.session_id ?? sid) === sid ? null : current
+        );
         // The turn is over, so the badge must not wait for an event that may
         // already have been missed. A newer turn of the same session keeps its
         // own entry: the ids have to agree.
@@ -2187,158 +2186,94 @@ export default function App() {
     };
   }, []);
 
-  // Dangerous-command confirmation dialog
+  // Risky-command approvals. One event, one record, one gate: the payload says
+  // which conversation is blocked, and `gateKind` decides whether this window
+  // shows it or only badges it. The risk report of *this* command travels
+  // inside the payload (`risk`), so the dialog can never display another
+  // command's score.
   useEffect(() => {
-    // Risk assessment event (emitted before confirmation for L0-L4 commands)
-    const unlistenRisk = listen<{
-      request_id?: string;
-      cmd_type?: string;
-      code?: string;
-      risk_level?: string;
-      risk_score?: number;
-      disposition?: string;
-      recommendation?: string;
-      blacklist_hits?: Array<{ rule_id: string; severity: string; matched: string; contribution: number }>;
-      penalty_items?: Array<{ name: string; points: number }>;
-      requires_confirmation?: boolean;
-    }>("risk-assessment", (e) => {
-      setRiskAssessment(e.payload);
+    const unlisten = listen<ConfirmRequest>("confirm-required", (e) => {
+      const payload = e.payload;
+      // Multi-session: a background conversation's approval is mirrored into
+      // the app state by its driver (which also notifies). Answering it from
+      // the global listener as well would double-report the notification.
+      if (payload.session_id && driversRef.current.has(payload.session_id)) return;
+      // The turn is blocked either way — a foreground ask or a background one
+      // the user is not looking at — so the notification follows the same
+      // rule as the ask form: cue a user who cannot see the card.
+      notifyTurnBlocked(
+        t("app.notify.confirmTitle"),
+        payload.reason || payload.code.split("\n")[0] || "",
+        "confirm",
+        notifyWhenHiddenRef.current,
+        (payload.session_id ?? sessionIdRef.current) !== sessionIdRef.current
+      );
+      setPendingConfirm(payload);
     });
-
-    const unlisten = listen<{
-      request_id: string;
-      /** `tool_call.id` of the call that is asking, when it has one. */
-      call_id?: string | null;
-      /** Session the asking turn belongs to; routes the dialog per chat. */
-      session_id?: string | null;
-      reason: string;
-      cmd_type: string;
-      code: string;
-      confirm_kind?: "dangerous" | "sudo" | "elevation" | "system_config" | "user_software" | "user_data" | "sensitive_read" | "general_query" | "external_agent";
-      requires_auth?: "none" | "sudo" | "elevation";
-      risk_level?: string;
-      risk_score?: number;
-      disposition?: string;
-      blacklist_hits?: Array<{ rule_id: string; severity: string; matched: string; contribution: number }>;
-      penalty_items?: Array<{ name: string; points: number }>;
-    }>(
-      "confirm-required",
-      (e) => {
-        const { request_id, reason, cmd_type, code, confirm_kind, requires_auth, risk_level, risk_score, disposition, blacklist_hits, penalty_items } = e.payload;
-        // Multi-session: a background conversation's confirmation is collected
-        // by its driver (badge), never shown over the chat being read.
-        if (e.payload.session_id && driversRef.current.has(e.payload.session_id)) return;
-        // The turn is blocked on the user either way — an inline allow/deny
-        // row and the standalone dialog both wait — so the notification fires
-        // for both paths (external-agent approvals included; they arrive on
-        // the same event).
-        notifyTurnBlocked(
-          t("app.notify.confirmTitle"),
-          reason || code.split("\n")[0] || "",
-          "confirm",
-          notifyWhenHiddenRef.current
-        );
-        // `run_shell` confirmations that need no credentials are answered
-        // inline in the tool-call group (allow/deny buttons on the card);
-        // everything else — run_cmd, sudo/elevation, external agents — keeps
-        // the standalone dialog. `run_shell` carries the shell type as
-        // `cmd_type`, `run_cmd` sends "direct".
-        const inlineShell =
-          (requires_auth ?? "none") === "none" &&
-          confirm_kind !== "external_agent" &&
-          ["bash", "sh", "powershell", "pwsh"].includes(cmd_type);
-        if (inlineShell) {
-          const entry: ToolCallEntry = {
-            // The call's own id when the backend sent one, so the tool's next
-            // `tool-call` event updates this exact row instead of leaving a
-            // pending confirmation behind.
-            task_id: e.payload.call_id ?? request_id,
-            agent_name: "run_shell",
-            description: code.split("\n")[0].slice(0, 140),
-            status: "running",
-            confirm: { request_id, code, reason },
-          };
-          currentToolCallsRef.current = [...currentToolCallsRef.current, entry];
-          updateActiveAssistantToolCalls(currentToolCallsRef.current);
-          hasRunningToolCallRef.current = true;
-          return;
-        }
-        setConfirmDialog((current) =>
-          current ?? { request_id, reason, cmd_type, code, confirm_kind, requires_auth, risk_level, risk_score, disposition, blacklist_hits, penalty_items }
-        );
-        setConfirmUsername("");
-        setConfirmPassword("");
-      }
-    );
     return () => {
       unlisten.then((fn) => fn());
-      unlistenRisk.then((fn) => fn());
     };
-  }, [updateActiveAssistantToolCalls]);
+  }, []);
 
   // Pending `todos ask` form: announced by the `todo-ask` event while a tool
-  // call waits for the user's answers. The payload carries the session it
-  // belongs to, but the panel is not gated on the active session — the form is
-  // the only way to unblock that turn, and a session switch must not strand
-  // the model behind a question nobody can see. On mount the still-open form
-  // is fetched, so a webview reload restores the panel instead of leaving the
-  // assistant waiting on something invisible.
+  // call waits for the user's answers. The payload carries its conversation,
+  // and the form is routed exactly like an approval: visible only in that
+  // chat, a badge plus one notification everywhere else. The form itself is
+  // what unblocks the turn, so it is never dropped on a session switch — it
+  // waits for the backend's own close (timeout, Stop, or the answer).
+  // On mount the still-open form is fetched, so a webview reload restores it
+  // instead of leaving the assistant waiting on something invisible.
   useEffect(() => {
     const unlisten = listen<TodoAskRequest>("todo-ask", (e) => {
-      setTodoAsk(e.payload);
+      setPendingAsk(e.payload);
       // The form blocks the turn until answered — cue a user who is not
-      // looking at the app. The mount-time `getPendingTodoAsk()` restore
-      // below deliberately stays silent: a reload means the user is here.
+      // looking at the app, or who is reading another conversation. The
+      // mount-time `getPendingTodoAsk()` restore below deliberately stays
+      // silent: a reload means the user is here.
       notifyTurnBlocked(
         t("app.notify.askTitle"),
         e.payload.questions[0]?.title || e.payload.topic || "",
         "ask",
-        notifyWhenHiddenRef.current
+        notifyWhenHiddenRef.current,
+        (e.payload.session_id ?? sessionIdRef.current) !== sessionIdRef.current
       );
     });
     // The backend closes the form on timeout, Stop, or a reply that arrived
-    // from another window — clear any panel that is still showing it. The
-    // answering window already cleared its own copy.
+    // from another window — clear any copy that is still showing it. The
+    // answering window already cleared its own.
     const unlistenClosed = listen<{ request_id: string }>("todo-ask-closed", (e) => {
-      setTodoAsk((current) =>
+      setPendingAsk((current) =>
         current?.request_id === e.payload.request_id ? null : current
+      );
+    });
+    // The approval slot is the only truth: whoever ends the wait (a click, a
+    // second window, the 120 s timeout, a cancelled turn) the backend closes it
+    // and the card here goes with it.
+    const unlistenConfirmClosed = listen<{ request_id: string }>("confirm-closed", (e) => {
+      setPendingConfirm((current) =>
+        current?.request_id === e.payload.request_id ? null : current,
       );
     });
     getPendingTodoAsk()
       .then((pending) => {
-        if (pending) setTodoAsk(pending);
+        if (pending) setPendingAsk(pending);
       })
       .catch(() => {
         // No pending form (or the workspace is switching) — stay hidden.
       });
+    getPendingConfirm()
+      .then((pending) => {
+        if (pending) setPendingConfirm(pending);
+      })
+      .catch(() => {
+        // No pending approval — nothing to restore.
+      });
     return () => {
       unlisten.then((fn) => fn());
       unlistenClosed.then((fn) => fn());
+      unlistenConfirmClosed.then((fn) => fn());
     };
   }, []);
-
-  // A pending form belongs to the turn that opened it: when streaming ends
-  // (done, error, Stop) the wait is already resolved backend-side, so the
-  // panel would be stale. Runs on mount too, before the fetch above resolves —
-  // harmless while the panel is null.
-  useEffect(() => {
-    if (!streaming) setTodoAsk(null);
-  }, [streaming]);
-
-  // ── Multi-session: background confirmations ──────────────────────────────
-  // A background conversation waiting on a risky command shows its dialog only
-  // while that conversation is visible; the History badge marks it otherwise.
-  // The pending record is cleared by `respondToConfirm` (and by the driver's
-  // settle), so the effect cannot re-open an answered dialog.
-  useEffect(() => {
-    const pending = pendingDriverConfirms[sessionId];
-    const driver = driversRef.current.get(sessionId);
-    if (!pending || !driver || driver.isSettled()) return;
-    if (confirmDialog) return;
-    setConfirmDialog({ ...pending });
-    setConfirmUsername("");
-    setConfirmPassword("");
-  }, [sessionId, pendingDriverConfirms, driversVersion, confirmDialog]);
 
   // ── Multi-session: driver-owned visible transcript ───────────────────────
   // Switching back to a conversation whose turn runs in a background driver
@@ -2397,20 +2332,22 @@ export default function App() {
     setSelectedModel((prev) => (prev === target.model ? prev : target.model));
   }, [sessionId, runningSessions]);
 
-  const respondToConfirm = useCallback((confirmed: boolean) => {
-    const requiresSudo = confirmDialog?.requires_auth === "sudo";
-    confirmCommand(confirmDialog?.request_id ?? "", confirmed, requiresSudo ? { username: confirmUsername, password: confirmPassword } : undefined).catch(console.error);
-    // Multi-session: if the dialog answered a background conversation's ask,
-    // clear its badge so the pending-record effect does not re-open it.
-    const sid = sessionIdRef.current;
-    if (driversRef.current.has(sid)) {
-      setPendingDriverConfirms((prev) => ({ ...prev, [sid]: null }));
-    }
-    setConfirmDialog(null);
-    setConfirmUsername("");
-    setConfirmPassword("");
-    setRiskAssessment(null);
-  }, [confirmDialog, confirmUsername, confirmPassword]);
+  /**
+   * Answer the pending approval. The backend matches the request id to its one
+   * blocked tool call and ignores a stale id, so a late answer cannot approve
+   * anything else. `auth` carries the sudo credentials, when the ask needs
+   * them.
+   */
+  const respondToConfirm = useCallback(
+    (confirmed: boolean, auth?: { username: string; password: string }) => {
+      const request = pendingConfirm;
+      setPendingConfirm(null);
+      if (request) {
+        confirmCommand(request.request_id, confirmed, auth).catch(console.error);
+      }
+    },
+    [pendingConfirm]
+  );
 
   /**
    * Submit the pending `todos ask` form: reply to the backend (its tool call
@@ -2418,42 +2355,21 @@ export default function App() {
    * ignores a stale request id, so a late panel cannot answer a newer form.
    */
   const submitTodoAsk = useCallback((answers: TodoAskAnswer[]) => {
-    const request = todoAsk;
-    setTodoAsk(null);
+    const request = pendingAsk;
+    setPendingAsk(null);
     if (request) {
       todoAskReply(request.request_id, answers).catch(console.error);
     }
-  }, [todoAsk]);
+  }, [pendingAsk]);
 
   /** Dismiss the pending form without answering — the tool reports it. */
   const dismissTodoAsk = useCallback(() => {
-    const request = todoAsk;
-    setTodoAsk(null);
+    const request = pendingAsk;
+    setPendingAsk(null);
     if (request) {
       todoAskReply(request.request_id, null).catch(console.error);
     }
-  }, [todoAsk]);
-
-  /**
-   * Answer an inline `run_shell` confirmation from the tool-call group: reply
-   * to the backend (it is blocked inside the tool call), then settle the
-   * pending entry — "running" on allow (the follow-up `tool-call` event marks
-   * it done), "error" on deny (the tool returns without emitting anything).
-   */
-  const respondToolCallConfirm = useCallback((requestId: string, allowed: boolean) => {
-    confirmCommand(requestId, allowed).catch(console.error);
-    currentToolCallsRef.current = currentToolCallsRef.current.map((entry) =>
-      entry.confirm?.request_id === requestId
-        ? {
-            ...entry,
-            confirm: undefined,
-            status: allowed ? ("running" as const) : ("error" as const),
-            error: allowed ? undefined : t("toolGroup.rejected"),
-          }
-        : entry
-    );
-    updateActiveAssistantToolCalls(currentToolCallsRef.current);
-  }, [updateActiveAssistantToolCalls, t]);
+  }, [pendingAsk]);
 
   // Startup timing anchor: React has mounted and committed. The deltas from
   // `main.tsx`'s `boot:main-entry` mark are the JS parse/execute + mount
@@ -3533,7 +3449,9 @@ export default function App() {
     driversRef.current.set(sessionId, driver);
     driver.onSettled(() => {
       driversRef.current.delete(sessionId);
-      setPendingDriverConfirms((prev) => ({ ...prev, [sessionId]: null }));
+      setPendingConfirm((current) =>
+        current && (current.session_id ?? sessionId) === sessionId ? null : current
+      );
       bumpDrivers();
     });
     driver.onTranscript(() => bumpDrivers());
@@ -3554,7 +3472,6 @@ export default function App() {
     pendingTurnWriteRef.current = null;
     setAgentStatuses({});
     setStreaming(false);
-    setConfirmDialog(null);
     return true;
   }, [streaming, runningSessions, driverHost, bumpDrivers]);
 
@@ -3889,11 +3806,10 @@ export default function App() {
             return {
               ...e,
               status: "skipped" as const,
-              confirm: undefined,
               thinking: undefined,
             };
           }
-          return { ...e, status: "error" as const, confirm: undefined };
+          return { ...e, status: "error" as const };
         });
         // The transcript holds no failure row any more, so a turn that can
         // still be pushed forward offers "continue" from the notice.
@@ -4343,11 +4259,10 @@ export default function App() {
             return {
               ...e,
               status: "skipped" as const,
-              confirm: undefined,
               thinking: undefined,
             };
           }
-          return { ...e, status: "error" as const, confirm: undefined };
+          return { ...e, status: "error" as const };
         });
         // Same as the first-turn handler: the failure is reported through the
         // notice, and the notice carries the resume action when there is
@@ -4665,153 +4580,33 @@ export default function App() {
   const driverVisible = !!visibleDriver && !visibleDriver.isSettled();
   const composerBusy = streaming || driverVisible;
 
-  const renderConfirmDialog = () => {
-    if (!confirmDialog) {
-      return null;
-    }
-    const requiresSudo = confirmDialog.requires_auth === "sudo";
-    const requiresElevation = confirmDialog.requires_auth === "elevation";
-    const isExternalAgent = confirmDialog.confirm_kind === "external_agent";
-    // Prefer structured risk data from the risk-assessment event, falling back
-    // to fields carried on the confirm-required payload itself.
-    const riskLevel = riskAssessment?.risk_level ?? confirmDialog.risk_level;
-    const riskScore = riskAssessment?.risk_score ?? confirmDialog.risk_score;
-    const disposition = riskAssessment?.disposition ?? confirmDialog.disposition;
-    const blacklistHits = riskAssessment?.blacklist_hits ?? confirmDialog.blacklist_hits;
-    const penaltyItems = riskAssessment?.penalty_items ?? confirmDialog.penalty_items;
-    const hasRisk = riskLevel !== undefined && riskScore !== undefined;
+  // ── The turn gate: one blocking surface, routed per conversation ─────────
+  // A pending ask belongs to the conversation whose turn it blocks, so only
+  // that conversation's window renders it. Everywhere else it is a History
+  // badge plus one notification, and switching to that conversation shows the
+  // card immediately — the record is already in state, nothing is re-fetched
+  // or re-announced. Approval wins over the question form when both are
+  // somehow pending (the risk came first, so it is answered first).
+  const gateKind: "confirm" | "ask" | null =
+    pendingConfirm && (pendingConfirm.session_id ?? sessionId) === sessionId
+      ? "confirm"
+      : pendingAsk && (pendingAsk.session_id ?? sessionId) === sessionId
+        ? "ask"
+        : null;
 
-    const title = requiresSudo
-      ? t("app.confirm.titleSudo")
-      : requiresElevation
-        ? t("app.confirm.titleElevation")
-        : isExternalAgent
-          ? t("app.confirm.titleExternalAgent")
-          : hasRisk
-            ? t("app.confirm.titleRisk", { level: riskLevel ?? "" })
-            : t("app.confirm.titleDangerous");
-    const badge = requiresSudo
-      ? t("app.confirm.badgeSudo")
-      : requiresElevation
-        ? t("app.confirm.badgeAdmin")
-        : isExternalAgent
-          ? t("app.confirm.badgeExternalAgent")
-          : hasRisk
-            ? riskLevel ?? t("app.confirm.badgeRisk")
-            : t("app.confirm.badgeDangerous");
-    const preview =
-      confirmDialog.code.length > 400
-        ? confirmDialog.code.slice(0, 400) + "…"
-        : confirmDialog.code;
+  /** Sessions waiting on the user: History badges + the toolbar's hint dot. */
+  const waitingSessions = useMemo(() => {
+    const waiting: Record<string, "confirm" | "ask"> = {};
+    if (pendingConfirm?.session_id) waiting[pendingConfirm.session_id] = "confirm";
+    if (pendingAsk?.session_id) waiting[pendingAsk.session_id] = "ask";
+    return waiting;
+  }, [pendingConfirm, pendingAsk]);
 
-    return (
-      <div className="confirm-panel" role="alertdialog" aria-label={title}>
-        <div className="confirm-panel-body">
-          <div className="confirm-panel-header">
-            <FontAwesomeIcon icon={faTriangleExclamation} className="confirm-panel-icon" />
-            <span className="confirm-panel-title">{title}</span>
-            <span className="confirm-panel-badge">{badge}</span>
-          </div>
-          <div className="confirm-panel-meta">
-            <span>
-              <strong>{t("app.confirm.reason")}</strong> {confirmDialog.reason}
-            </span>
-            <span>
-              <strong>{t("app.confirm.type")}</strong> {confirmDialog.cmd_type}
-            </span>
-          </div>
-          <div className="confirm-panel-preview">
-            <pre>{preview}</pre>
-          </div>
-          {requiresSudo && (
-            <div className="confirm-panel-credentials">
-              <label>
-                {t("app.confirm.username")}
-                <input
-                  value={confirmUsername}
-                  onChange={(e) => setConfirmUsername(e.target.value)}
-                  placeholder={t("app.confirm.usernamePlaceholder")}
-                />
-              </label>
-              <label>
-                {t("app.confirm.password")}
-                <input
-                  type="password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder={t("app.confirm.passwordPlaceholder")}
-                  autoFocus
-                />
-              </label>
-              <p className="confirm-panel-hint">
-                {t("app.confirm.sudoHint")}
-              </p>
-            </div>
-          )}
-          {requiresElevation && (
-            <p className="confirm-panel-hint">
-              {t("app.confirm.elevationHint")}
-            </p>
-          )}
-          {isExternalAgent && (
-            <p className="confirm-panel-hint">
-              {t("app.confirm.externalAgentHint")}
-            </p>
-          )}
-          {hasRisk && (
-            <div className="confirm-panel-risk">
-              <div className="confirm-risk-header">
-                <span className={`confirm-risk-level confirm-risk-level-${String(riskLevel).toLowerCase()}`}>
-                  {riskLevel}
-                </span>
-                <span className="confirm-risk-score">{t("app.confirm.score", { score: riskScore ?? 0 })}</span>
-                <span className="confirm-risk-disposition">{disposition}</span>
-              </div>
-              {blacklistHits && blacklistHits.length > 0 && (
-                <div className="confirm-risk-section">
-                  <strong>{t("app.confirm.blacklistHits")}:</strong>
-                  <ul>
-                    {blacklistHits.map((hit, i) => (
-                      <li key={i}>
-                        [{hit.rule_id}] ({hit.severity}) {hit.matched} — +{hit.contribution}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {penaltyItems && penaltyItems.length > 0 && (
-                <div className="confirm-risk-section">
-                  <strong>{t("app.confirm.penaltyItems")}:</strong>
-                  <ul>
-                    {penaltyItems.map((item, i) => (
-                      <li key={i}>{item.name} — +{item.points}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-        <div className="confirm-panel-actions">
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => respondToConfirm(false)}
-          >
-            {t("app.confirm.deny")}
-          </button>
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() => respondToConfirm(true)}
-            disabled={requiresSudo && confirmPassword.trim().length === 0}
-          >
-            {t("app.confirm.allow")}
-          </button>
-        </div>
-      </div>
-    );
-  };
+  /** Waiting conversations the user is not looking at — the count the History
+   *  button advertises while the sidebar is closed. */
+  const waitingElsewhere = Object.keys(waitingSessions).filter(
+    (id) => id !== sessionId,
+  ).length;
 
   async function stopStreaming() {
     try {
@@ -4839,12 +4634,16 @@ export default function App() {
       ? messages.find((m) => m.id === assistantId)
       : undefined;
     const stopSuffix = "\n\n" + t("app.generationStopped");
-    // A stopped turn also drops any pending inline confirmation: clear the
-    // `confirm` payload so no stale allow/deny row survives the settle (the
-    // 120 s backend timeout already answers it as "not confirmed"). The same
-    // applies to a pending `todos ask` form — Stop already resolved the wait
-    // backend-side as "cancelled".
-    setTodoAsk(null);
+    // A stopped turn ends whatever gate it was holding: the backend answers a
+    // pending approval as "not confirmed" and a pending question as
+    // "cancelled", so drop this conversation's card here too. A gate that
+    // belongs to another conversation is left alone.
+    setPendingConfirm((current) =>
+      current && (current.session_id ?? sessionId) === sessionId ? null : current,
+    );
+    setPendingAsk((current) =>
+      current && (current.session_id ?? sessionId) === sessionId ? null : current,
+    );
     const settledToolCalls = currentToolCallsRef.current.map((e) => {
       if (e.status !== "running") return e;
       // A sub-agent torn down by Stop was cancelled, not completed and not a
@@ -4854,11 +4653,10 @@ export default function App() {
         return {
           ...e,
           status: "skipped" as const,
-          confirm: undefined,
           thinking: undefined,
         };
       }
-      return { ...e, status: "error" as const, confirm: undefined };
+      return { ...e, status: "error" as const };
     });
     // The turn is over: sub-agents were torn down by the backend and their
     // `agent-task-done` events arrive after the listeners are gone, so settle
@@ -5655,38 +5453,6 @@ export default function App() {
     return null;
   }, [messages]);
 
-  /**
-   * Which assistant bubble hosts the pending `todos ask` form.
-   *
-   * The backend emits the tool-call progress row (`Asking the user …`)
-   * before `todo-ask`, so the turn's assistant message already carries the
-   * matching `tool_calls` entry — match by `call_id` and the form mounts inside
-   * the bubble it belongs to, pinned after the reply's output. A form restored
-   * after a webview reload (or mirrored into a second window) has no such row
-   * in this window yet: fall back to the newest assistant message while this
-   * window is the one streaming, and otherwise to `null`, which keeps the panel
-   * in its floating slot above the input — the form is the only way to unblock
-   * that turn, so it must never become invisible just because the transcript
-   * row does not exist here.
-   */
-  const todoAskHostId = useMemo(() => {
-    if (!todoAsk) return null;
-    if (todoAsk.call_id) {
-      for (let i = messages.length - 1; i >= 0; i -= 1) {
-        const m = messages[i];
-        if (m.role === "assistant" && (m.tool_calls ?? []).some((e) => e.task_id === todoAsk.call_id)) {
-          return m.id;
-        }
-      }
-    }
-    if (streaming) {
-      for (let i = messages.length - 1; i >= 0; i -= 1) {
-        if (messages[i].role === "assistant") return messages[i].id;
-      }
-    }
-    return null;
-  }, [todoAsk, messages, streaming]);
-
   const usageTotal = usage ? (usage.total_tokens ?? usage.prompt_tokens + usage.completion_tokens) : 0;
   const fallbackMaxTokens = 131072; // 128k tokens as a hard upper bound for usage ratio calculations when no explicit max is provided
   const usageMax = usage?.max_tokens ?? maxTokens ?? fallbackMaxTokens;
@@ -5907,6 +5673,7 @@ export default function App() {
                 currentSessionId={sessionId}
                 refreshKey={historyRefreshKey}
                 runningSessions={runningSessions}
+                waitingSessions={waitingSessions}
                 onDeletedSession={(sid) => {
                   // The open conversation was deleted and nothing is left to
                   // switch to: start a fresh one, otherwise the next message
@@ -6062,6 +5829,11 @@ export default function App() {
             >
               <FontAwesomeIcon icon={faClockRotateLeft} />
               {t("app.toolbarHistory")}
+              {waitingElsewhere > 0 && (
+                <span className="toolbar-btn-count toolbar-btn-count--waiting">
+                  {waitingElsewhere}
+                </span>
+              )}
             </button>
             <button
               className={`toolbar-btn ${sidebar === "settings" ? "active" : ""}`}
@@ -6266,7 +6038,7 @@ export default function App() {
               m.role === "user" && m.id === pendingRetryMessageId && !streaming;
             const newest = m.id === messages[messages.length - 1]?.id;
             return m.role === "tool_group" ? (
-              <ToolCallGroup key={m.id} message={m} onConfirm={respondToolCallConfirm} onCancelBackground={handleCancelBackgroundTask} />
+              <ToolCallGroup key={m.id} message={m} onCancelBackground={handleCancelBackgroundTask} />
             ) : (
               // One row failing to render must not blank the transcript, so
               // every message gets its own boundary.
@@ -6278,7 +6050,6 @@ export default function App() {
                   onDelete={handleDeleteMessage}
                   onFork={handleForkMessage}
                   dbId={m.dbId}
-                  onConfirm={respondToolCallConfirm}
                   onCancelBackground={handleCancelBackgroundTask}
                   onNotice={setError}
                   backgroundTasks={
@@ -6289,15 +6060,6 @@ export default function App() {
                   }
                   sessionId={sessionId}
                   todoActive={m.role === "assistant" && m.id === todoMessageId}
-                  todoAskPanel={
-                    todoAsk && m.role === "assistant" && m.id === todoAskHostId ? (
-                      <TodoAskPanel
-                        request={todoAsk}
-                        onSubmit={submitTodoAsk}
-                        onDismiss={dismissTodoAsk}
-                      />
-                    ) : undefined
-                  }
                   skillNames={knownSkillNames}
                   agentTokens={knownAgentTokens}
                 />
@@ -6412,20 +6174,6 @@ export default function App() {
                 </span>
               ))}
             </div>
-          )}
-          {renderConfirmDialog()}
-          {/* Floating fallback only: normally the form is hosted inside the
-              assistant bubble that owns the `todos ask` tool call. This slot
-              covers the cases where that row does not exist in this window —
-              a form restored after a webview reload mid-turn, or a second
-              window mirroring the same session. The form is the only way to
-              unblock the waiting tool call, so it must stay answerable. */}
-          {todoAsk && !todoAskHostId && (
-            <TodoAskPanel
-              request={todoAsk}
-              onSubmit={submitTodoAsk}
-              onDismiss={dismissTodoAsk}
-            />
           )}
           {/* Dragging a file in from the OS: say what is about to happen. The
               drop itself is handled by the native event (see the effect above),
@@ -6586,6 +6334,27 @@ export default function App() {
             </motion.div>
           </div>
         </div>
+        {/* The turn gate — one blocking card for both approval requests and
+            `todos ask` questions, scoped to the conversation whose turn it
+            blocks. Mounted here (not in the composer) so it can scrim the
+            transcript and the composer while the toolbar above stays usable:
+            the History button is how a waiting background conversation gets
+            found, and its badge is the only in-app trace it leaves. */}
+        {gateKind === "confirm" && pendingConfirm && (
+          <ConfirmGate
+            key={pendingConfirm.request_id}
+            request={pendingConfirm}
+            onAnswer={respondToConfirm}
+          />
+        )}
+        {gateKind === "ask" && pendingAsk && (
+          <TodoAskPanel
+            key={pendingAsk.request_id}
+            request={pendingAsk}
+            onSubmit={submitTodoAsk}
+            onDismiss={dismissTodoAsk}
+          />
+        )}
       </div >
     </div >
   );

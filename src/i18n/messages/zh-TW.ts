@@ -98,7 +98,7 @@ const zhTW: Messages = {
             createSkill: "技能面板 → + 新增技能，再用 /skill 載入。",
             mcpSetup: "MCP 面板 → + 新增伺服器：stdio 填指令，SSE 填位址與 token。",
             subAgentCreate: "代理程式面板 → + 新增代理，啟用後用 +代理程式 嵌入。",
-            scriptLibrary: "請助理把驗證過的指令存成腳本，之後 run_cmd 直接按名稱執行。",
+            scriptLibrary: "請助理把驗證過的指令存成腳本，之後 run_shell 直接按名稱執行。",
             modelDepth: "在工具列切換模型；推理模型還有思考深度。",
             workspaceSwitch: "點一下標題列的工作區名稱即可切換。",
             timerBackground: "讓助理用計時器等待；還需開啟背景執行。",
@@ -650,19 +650,14 @@ const zhTW: Messages = {
         parallelCountHint: "最多同時執行幾個獨立呼叫（1–8）。設為 1 即嚴格逐個執行。",
         lockedBadge: "必需",
         lockedBySelfEvolution: "自我演化模式需要，無法關閉。",
-        lockedByDependency: "計算機需要，無法單獨關閉。",
         items: {
             fileActions: {
                 name: "檔案操作",
                 description: "讀寫與搜尋工作區檔案",
             },
-            runCmd: {
-                name: "執行命令",
-                description: "執行指令或工作區指令碼",
-            },
             runShell: {
                 name: "執行指令碼",
-                description: "執行 PowerShell 或 Bash 指令碼",
+                description: "執行指令碼或管理長期子程序",
             },
             calculator: {
                 name: "計算器",
@@ -689,7 +684,7 @@ const zhTW: Messages = {
             },
             dangerous: {
                 label: "危險命令（L0）",
-                description: "對 L0 系統級風險的 run_cmd / run_shell 請求（風險分 ≥ 85）略過確認提示。",
+                description: "對 L0 系統級風險的 run_shell 請求（風險分 ≥ 85）略過確認提示。",
             },
             systemConfig: {
                 label: "系統設定修改（L1）",
@@ -835,8 +830,7 @@ const zhTW: Messages = {
         },
         toolHints: {
             fileActions: "在工作區內讀取、寫入、修補與搜尋檔案",
-            runCmd: "執行單一命令或工作區指令碼並附帶風險評估",
-            runShell: "執行 PowerShell / bash 指令碼（direct / serve 背景程序）",
+            runShell: "執行指令碼或管理長期子程序（direct / serve）",
             todos:
                 "工作階段待辦：新增、更新、清除與封存。",
             memory: "共用的工作階段 / 使用者 / 儲存庫記憶儲存（所有子 agent 讀寫同一份）",
@@ -918,6 +912,10 @@ const zhTW: Messages = {
         running: "執行中",
         runningTitle: "該工作階段的回覆仍在背景繼續生成",
         runningTitleWithModel: "背景繼續生成中 — {model} · {depth}",
+        waitingConfirm: "等待授權",
+        waitingAsk: "等待回答",
+        waitingTitleConfirm: "該工作階段的命令在等你允許或拒絕，之後才能繼續",
+        waitingTitleAsk: "該工作階段在等你的回答，之後才能繼續",
         tabAll: "全部",
         tabFavorites: "收藏",
         tabArchived: "已封存",

@@ -76,7 +76,7 @@
 | `use_skill` 说找不到 | 文件夹名与 frontmatter `name` 不一致；当前工作区对吗？ |
 | 同一会话里改了不生效 | 已加载的技能不会重载；开新对话或重新启用 |
 | 命令被拒 | 该可执行文件不在 `allowed-commands` 并集里 |
-| `run_cmd` 拒绝某个程序 | 它只运行 PATH 解析的名字；带路径请用 `run_shell` |
+| 裸名找不到某个程序 | `run_shell` 全部走它自己的 shell 与 `PATH`；在 `code` 里写全路径（`& "C:\path\tool.exe"`） |
 | 助手自己改了技能 | 自我进化模式开着；查看 `.data/skills/*/*.bak.N` |
 | 文件操作 / 记忆是灰的 | 自我进化模式强制占用这两个工具 |
 | 导入 zip 后名字不对 | frontmatter 的 `name` 才是权威 |
@@ -91,11 +91,11 @@
 | 确认了却没执行 | 读工具结果；可能被路径或白名单拦住 |
 | `Path ... outside the workspace` | `file_actions` 不能离开工作区；用 `run_shell` |
 | 写 `.data/chat.db` 被拒 | 工作区数据库受保护——文件工具只能截断或删除它 |
-| `run_cmd` 里管道不工作 | 用 `run_shell` |
-| `run_cmd` 拒绝绝对路径 | 它只运行 PATH 解析的程序名；用 `run_shell` |
+| 长脚本被拒（`Unclosed single quote`） | 把逻辑放进 `.data/tmp` 下的 `.cjs` / `.py` 文件再运行（`node .data/tmp/x.cjs`） |
+| 绝对路径 | 允许——`code` 是脚本体，`& "C:\path\tool.exe"` 可用 |
 | 命令超时 | 调大 `timeout_seconds`（最大 3600）或用 serve |
 | serve 下一轮就没了 | serve 进程树在轮次结束时被杀；长期服务请放应用之外 |
-| `run_cmd` 找不到工作区脚本 | 文件必须直接在 `.data/scripts` 下、用裸名调用（扩展名可省）——不支持子目录与路径 |
+| 库脚本裸名找不到 | 只有 `.ps1` / `.cmd` / `.exe` 能从 `.data/scripts` 按裸名解析；其他类型用解释器调用（`python ./.data/scripts/x.py`） |
 | patch 失败 | 上下文行不匹配；重新读取并原样复制 |
 | 工具输出被截断 | 保留头部 6,000 + 尾部 2,000；缩小范围 |
 | 自动接受没生效 | 检查 `auto_accept_confirm_kinds`（L0–L3 类型或 `"*"`）；`external_agent` 不在该面板 |

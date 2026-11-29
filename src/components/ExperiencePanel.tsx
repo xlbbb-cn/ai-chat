@@ -21,7 +21,7 @@ interface Props {
  * Read-only view of the global experience store (`<app_data>/experiences/`).
  *
  * These packages are not skills: they never appear in the skills folder, the
- * `run_cmd` library or the MCP panel, and only the `experience` tool reaches
+ * script library or the MCP panel, and only the `experience` tool reaches
  * them. Nothing here edits a package — a package is created by `experience
  * pack` inside a self-evolution turn; this panel only lists, inspects and
  * archives one (archiving moves it to `.archive/`, it never deletes bytes).

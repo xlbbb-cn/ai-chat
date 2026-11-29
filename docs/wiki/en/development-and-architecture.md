@@ -164,7 +164,7 @@ ai-chat/
 │  │  ├─ patch.rs
 │  │  ├─ paths.rs
 │  │  ├─ risk.rs
-│  │  ├─ scripts.rs             run_cmd script library (resolve, metadata, approvals)
+│  │  ├─ scripts.rs             run_shell script library (resolve, metadata, approvals)
 │  │  ├─ search.rs
 │  │  ├─ serve.rs
 │  │  ├─ background.rs

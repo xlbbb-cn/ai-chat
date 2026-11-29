@@ -180,7 +180,7 @@ fn v2_config_adopts_smart_selection_once() {
     .expect("config parses");
     normalize_config(&mut config);
     assert!(config.orchestration.auto_configure);
-    assert_eq!(config.version, 5);
+    assert_eq!(config.version, 6);
 
     // … while a v3 file keeps whatever the user chose.
     let mut config: AgentsConfig = serde_json::from_str(
@@ -235,7 +235,7 @@ fn v3_config_migrates_the_old_iteration_default_once() {
 
     assert_eq!(config.agents[0].max_iterations, 0);
     assert_eq!(config.agents[1].max_iterations, 25);
-    assert_eq!(config.version, 5);
+    assert_eq!(config.version, 6);
 }
 
 #[test]
@@ -257,7 +257,7 @@ fn v4_config_adds_shared_memory_to_llm_agents_once() {
         .allowed_tools
         .iter()
         .any(|tool| tool == "memory"));
-    assert_eq!(config.version, 5);
+    assert_eq!(config.version, 6);
 
     // A v5 file keeps a deliberate opt-out.
     let mut config: AgentsConfig = serde_json::from_str(
@@ -705,7 +705,7 @@ fn saving_config_keeps_only_runtime_config_for_file_backed_agents() {
     let saved: Value =
         serde_json::from_str(&std::fs::read_to_string(&path).expect("read config"))
             .expect("json");
-    assert_eq!(saved["version"], 5);
+    assert_eq!(saved["version"], 6);
     let agents = saved["agents"].as_array().expect("agents array");
     assert_eq!(agents.len(), 2, "virtual agents are never persisted");
 

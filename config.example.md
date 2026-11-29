@@ -22,7 +22,7 @@ Typical locations:
     "max_tokens": 4096
   },
   "system_message": "You are a helpful assistant.",
-  "selected_tools": ["run_cmd", "file_actions"],
+  "selected_tools": ["run_shell", "file_actions"],
   "check_updates_on_startup": true,
   "include_prerelease_updates": false,
   "glass_effect": "standard",
@@ -42,7 +42,7 @@ Typical locations:
 - model_reasoning_effort: Per-model "thinking depth" picked next to the model selector in the chat toolbar, forwarded as `reasoning_effort`. Keyed by model id; allowed values are `minimal`, `low`, `medium`, `high` (anything else is dropped so a typo can never be sent upstream). A missing/empty entry means "let the provider decide" and falls back to `model_settings.reasoning_effort`. Only sent for the model that was configured — reasoning models that reject the parameter can be left on Default.
 - model_settings: Advanced model parameters forwarded to chat completion.
 - system_message: Global system prompt appended to each conversation.
-- selected_tools: Enabled tools list. Supported values: run_cmd, run_shell, file_actions, memory, todo_list (alias todo) and timer. A retired id (for example `knowledge_graph`) is dropped on load and on save.
+- selected_tools: Enabled tools list. Supported values: run_shell, file_actions, memory, todo_list (alias todo) and timer. A retired id (for example `knowledge_graph`) is dropped on load and on save; `run_cmd` was merged into `run_shell`, so it is rewritten to it (and de-duplicated) instead.
 - check_updates_on_startup: Check the GitHub Releases API for a newer published release when the app starts (default true).
 - include_prerelease_updates: Also consider releases flagged as pre-release; draft releases are never visible to the public API.
 - glass_effect: Frosted-glass strength for the titlebar, toolbar, sidebar, panel headers and modal scrims — `off` (opaque bars, no blur), `subtle` (12px), `standard` (20px, also the default when the field is absent) or `strong` (32px). The backend never interprets it; the frontend writes it to `<html>` as `data-glass`, which selects the `--glass-*` token block in `src/App.css`. On Windows the same level also drives the window's Acrylic backdrop (the DWM system backdrop on 11, the v1809 accent blur on 10): the frame is tinted by `--c-window` so the blurred desktop shows through it, while the transcript stays opaque. `off` clears the backdrop and returns the window to its opaque canvas; a platform without a backdrop does the same on its own.

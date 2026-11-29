@@ -98,7 +98,7 @@ const zhCN: Messages = {
             createSkill: "技能面板 → + 新建技能，然后用 /skill 加载。",
             mcpSetup: "MCP 面板 → + 添加服务器：stdio 填命令，SSE 填地址和 token。",
             subAgentCreate: "智能体面板 → + 新建智能体，启用后用 +智能体 嵌入。",
-            scriptLibrary: "让助手把验证过的命令存成脚本，之后 run_cmd 直接按名字运行。",
+            scriptLibrary: "让助手把验证过的命令存成脚本，之后 run_shell 直接按名字运行。",
             modelDepth: "在工具栏切换模型；推理模型还有思考深度。",
             workspaceSwitch: "点击标题栏的工作区名称即可切换。",
             timerBackground: "让助手用定时器等待；还需开启后台执行。",
@@ -650,19 +650,14 @@ const zhCN: Messages = {
         parallelCountHint: "最多同时执行几个独立调用（1–8）。设为 1 即严格逐个执行。",
         lockedBadge: "必需",
         lockedBySelfEvolution: "自进化模式需要，无法关闭。",
-        lockedByDependency: "计算器需要，无法单独关闭。",
         items: {
             fileActions: {
                 name: "文件操作",
                 description: "读写与检索工作区文件",
             },
-            runCmd: {
-                name: "运行命令",
-                description: "运行命令或工作区脚本",
-            },
             runShell: {
                 name: "运行脚本",
-                description: "运行 PowerShell 或 Bash 脚本",
+                description: "运行脚本或管理长期子进程",
             },
             calculator: {
                 name: "计算器",
@@ -689,7 +684,7 @@ const zhCN: Messages = {
             },
             dangerous: {
                 label: "危险命令（L0）",
-                description: "对 L0 系统级风险的 run_cmd / run_shell 请求（风险分 ≥ 85）跳过确认提示。",
+                description: "对 L0 系统级风险的 run_shell 请求（风险分 ≥ 85）跳过确认提示。",
             },
             systemConfig: {
                 label: "系统配置修改（L1）",
@@ -835,8 +830,7 @@ const zhCN: Messages = {
         },
         toolHints: {
             fileActions: "在工作区内读取、写入、修补和搜索文件",
-            runCmd: "执行单条命令或工作区脚本并附带风险评估",
-            runShell: "运行 PowerShell / bash 脚本（direct / serve 后台进程）",
+            runShell: "运行脚本或管理长期子进程（direct / serve）",
             todos:
                 "会话待办：添加、更新、清理和归档。",
             memory: "共享的会话 / 用户 / 仓库记忆存储（所有子 agent 读写同一份）",
@@ -918,6 +912,10 @@ const zhCN: Messages = {
         running: "运行中",
         runningTitle: "该会话的回复仍在后台继续生成",
         runningTitleWithModel: "后台继续生成中 — {model} · {depth}",
+        waitingConfirm: "等待授权",
+        waitingAsk: "等待回答",
+        waitingTitleConfirm: "该会话的命令在等你允许或拒绝，之后才能继续",
+        waitingTitleAsk: "该会话在等你的回答，之后才能继续",
         tabAll: "全部",
         tabFavorites: "收藏",
         tabArchived: "已归档",

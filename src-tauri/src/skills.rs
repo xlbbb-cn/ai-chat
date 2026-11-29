@@ -321,12 +321,12 @@ pub fn self_evolution_prompt(root: Option<&Path>, for_sub_agent: bool, memory_hi
     // ── EXPERIENCE PACKAGES: the run-them part depends on the audience ──────
     let experience_run = if for_sub_agent {
         "then run what it placed with your ordinary tools: read the skill part with \
-         `file_actions` (`./.data/skills/<slug>/skill.md`), run the scripts with `run_shell` or \
-         `run_cmd` (bare names resolve in `.data/scripts`); the MCP part needs the main agent's \
+         `file_actions` (`./.data/skills/<slug>/skill.md`), run the scripts with `run_shell` \
+         (`.data/scripts` is on the child `PATH`); the MCP part needs the main agent's \
          `mcp_self`, so report that starting the server belongs to the main agent."
     } else {
         "then use the ordinary tools on what it placed: `use_skill` for the skill, `run_shell` \
-         or `run_cmd` for the scripts in `.data/scripts` (bare names resolve there), `mcp_self` \
+         for the scripts in `.data/scripts` (that directory is on the child `PATH`), `mcp_self` \
          for the server."
     };
 

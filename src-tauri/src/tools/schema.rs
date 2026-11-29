@@ -48,7 +48,6 @@ pub fn get_all_tools(
 ) -> Vec<Value> {
     let mut tools = vec![];
 
-    let want_run_cmd = selected_tools.iter().any(|t| t == "run_cmd");
     let want_run_shell = selected_tools.iter().any(|t| t == "run_shell");
 
     // The plugin control tool. The per-plugin functions
@@ -57,37 +56,6 @@ pub fn get_all_tools(
     // selection alone.
     if selected_tools.iter().any(|t| t == "plugin") {
         tools.push(crate::plugins::tool::tool_definition());
-    }
-
-    if want_run_cmd {
-        tools.push(json!({
-            "type": "function",
-            "function": {
-                "name": "run_cmd",
-                "description": "Run a program or workspace script directly, without a shell. The process starts in the workspace root.\n\n`action: \"run\"` (default) takes `command`: its first word is a script name in the library `.data/scripts` (extension optional, e.g. `build-frontend`) or a bare program name resolved through PATH (`python`, `git`, `node`). Absolute and relative paths are refused, and so are shell interpreters (`bash`, `sh`, `cmd`, `powershell`, …) — their arguments would bypass the script audit. Risk tiers: L0-L3 need the user's confirmation with the risk score, L4-L6 run directly; syntax errors are rejected.\n\n`action: \"list\"` shows the library scripts with their `@description` / `@usage` header, interpreter and use count.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "action": {
-                            "type": "string",
-                            "enum": ["run", "list"],
-                            "description": "'run' (default) executes `command`; 'list' returns the workspace script library without running anything."
-                        },
-                        "command": {
-                            "type": "string",
-                            "description": "Required for 'run'. Command line: the first word is a library script name or a PATH program, the rest are arguments (e.g. 'build-frontend --release', 'python -V')."
-                        },
-                        "timeout_seconds": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 3600,
-                            "description": "Optional timeout in seconds. Defaults to 30."
-                        }
-                    },
-                    "required": ["action"]
-                }
-            }
-        }));
     }
 
     if want_run_shell {
@@ -101,10 +69,11 @@ pub fn get_all_tools(
             "function": {
                 "name": "run_shell",
                 "description": format!(
-                    "Execute or manage a shell script under the same risk and confirmation rules as `run_cmd`.\n\n\
-                     This machine runs {machine}. The shell is fixed for this build: write {language} scripts (no shell-type argument). The script starts in the working directory but may `cd` and run anything — pipes, loops, absolute paths — on the app-data environment, so `python` and `uv` answer without a full path.\n\n\
+                    "The one execution tool: run a script, or manage a long-lived child process. Every run goes through the fixed shell of this build under risk scoring and (above L3) the user's confirmation.\n\n\
+                     Required arguments — `run_type: \"direct\"` (default): `code` + `timeout_seconds`; serve `action: \"start\"`: `code` + `run_in_background: true`; serve `action: \"stop\"`: `serve_id`; serve `action: \"list\"`: nothing.\n\n\
+                     This machine runs {machine}. Write {language} (no shell-type argument). The script starts in the working directory but may `cd` and run anything — pipes, loops, absolute paths — on the app-data environment: `./.data/scripts` (the workspace script library), the app-data `bin` and the Python 3.13 venv (`VIRTUAL_ENV`) are on `PATH`, so library scripts, `python`, `uv` and `rg` answer without a full path.\n\n\
                      It runs headless: interactive elevation (a `sudo` prompt or a UAC dialog) is not available — tell the user to run that step themselves.\n\n\
-                     `run_type: \"direct\"` (default) returns the output; `serve` starts a long-lived child and returns a `serve_id` (`action: \"list\"` / `\"stop\"`), which dies with this turn and at app exit.\n"
+                     `direct` waits for the script and returns its output, and is the only mode that uses `timeout_seconds`. `serve` starts a detached child and returns a `serve_id`; it runs until `action: \"stop\"`, the turn ends or the app exits, so it takes no `timeout_seconds`.\n"
                 ),
                 "parameters": {
                     "type": "object",
@@ -125,13 +94,17 @@ pub fn get_all_tools(
                         },
                         "code": {
                             "type": "string",
-                            "description": "The shell script body. Required for run_type 'direct' and serve 'start'; not needed for 'stop'/'list'."
+                            "description": "The script body. Required for run_type 'direct' and for serve 'start'; not needed for serve 'stop'/'list'. It runs as one script file, so a bare library-script name (`build-frontend`) has to be invoked the way the shell does it: `& ./.data/scripts/build-frontend.ps1`."
                         },
                         "timeout_seconds": {
                             "type": "integer",
                             "minimum": 1,
                             "maximum": 3600,
-                            "description": "Optional timeout for run_type 'direct', in seconds (default 30). Ignored for serve processes, which run until stopped, the turn ends or the app exits."
+                            "description": "Required for run_type 'direct': the wall-clock budget in seconds (1-3600). Not used by serve, which runs until stopped, the turn ends or the app exits."
+                        },
+                        "run_in_background": {
+                            "type": "boolean",
+                            "description": "Two jobs. For `run_type: \"direct\"`: run as a background task and return a task id immediately (the result is delivered before your next request) — for slow work you can do something else meanwhile, never for a quick command. For serve 'start': required and must be true, because a serve process is detached by definition."
                         }
                     }
                 }
@@ -499,14 +472,13 @@ pub fn get_all_tools(
     }
 
     if selected_tools.iter().any(|t| t == "calculator") {
-        // The calculator pulls `run_cmd` in as a dependency (AppConfig::
-        // enforce_tool_dependencies), so the fallback sentence below can name
-        // it unconditionally. `run_shell` is mentioned only when selected, so
-        // the model is never pointed at a tool it does not have.
+        // There is no tool dependency any more: the fallback sentence names
+        // `run_shell` only when the selection actually carries it, so the
+        // model is never pointed at a tool it does not have.
         let shell_fallback = if selected_tools.iter().any(|t| t == "run_shell") {
-            " For what the grammar cannot express, run a short python / node snippet with `run_cmd` or `run_shell` instead."
+            " For what the grammar cannot express, run a short python / node snippet with `run_shell` instead."
         } else {
-            " For what the grammar cannot express, run a short python / node snippet with `run_cmd` instead."
+            " For what the grammar cannot express, compute it in explicit steps instead of guessing the result."
         };
         let description = concat!(
             "Evaluate a mathematical expression and return the numeric result.\n\n",
@@ -552,7 +524,9 @@ pub fn get_all_tools(
     if background_tools {
         for tool in tools.iter_mut() {
             let name = tool["function"]["name"].as_str().unwrap_or("");
-            if matches!(name, "run_cmd" | "run_shell" | "file_actions") {
+            // `run_shell` declares `run_in_background` itself (serve needs it
+            // even when this feature is off), so it is not injected here.
+            if matches!(name, "file_actions") {
                 tool["function"]["parameters"]["properties"]["run_in_background"] = json!({
                     "type": "boolean",
                     "description": "Run as a background task: return a task id immediately instead of blocking the turn. The result is delivered automatically before your next request (the turn is held open until it arrives), so there is nothing to clean up. Use it for slow work (large searches, builds, long commands) you can do something else meanwhile — not for a quick command. Use `background_task` action `wait` only when you cannot continue without the result right away."

@@ -18,7 +18,7 @@
 //!   its own context matching as a second line of defence; `write` is a blind
 //!   overwrite, so it is the case this guard exists for.
 //!
-//! Known boundary: `run_shell` / `run_cmd` can modify any file without going
+//! Known boundary: `run_shell` can modify any file without going
 //! through here — they are the user's free-form escape hatch by design. The
 //! registry is in-memory only and clears on restart, so a session that
 //! outlives the app starts clean.

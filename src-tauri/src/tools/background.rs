@@ -1,4 +1,4 @@
-// Background tool tasks: `run_cmd` / `run_shell` / `file_actions search` with
+// Background tool tasks: `run_shell` / `file_actions search` with
 // `run_in_background: true` return a task id immediately instead of blocking
 // the chat turn, and their result is injected into the conversation at the
 // next request boundary.

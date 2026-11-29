@@ -56,7 +56,6 @@ allowed-commands:
   - npm
 allowed-tools:
   - file_actions
-  - run_cmd
 license: MIT
 ---
 
@@ -125,7 +124,7 @@ The system prompt treats this as a direct request and asks the model to load the
 
 `allowed-commands` is merged as a **union**: if several enabled/loaded skills allow commands, all of them enter the allowed set for the turn; comparison is case-insensitive and deduplicated.
 
-In the current version it is enforced on `run_cmd`: the first executable name (extension stripped) must be in the allowlist, otherwise the call is rejected. `run_shell` still goes through risk assessment and confirmation and is not filtered by this list.
+It is **advisory** since `run_cmd` was merged into `run_shell`: there is no executable name to filter any more, so the union is quoted in the prompt as the commands the skill prefers, and `run_shell` still goes through risk assessment and confirmation.
 
 Empty means unrestricted. Once any enabled/loaded skill declares a non-empty allowlist, unlisted executables are rejected. Keep it tight:
 
@@ -161,7 +160,7 @@ A skill belongs to one workspace (`.data/skills`); an **experience package** bel
 experiences/<slug>/
   guide.md      the method: how to use it, what to watch for
   skill/        optional skill part (usable with use_skill once installed)
-  scripts/      optional scripts (resolved by bare name through run_cmd once in .data/scripts)
+  scripts/      optional scripts (on the `run_shell` PATH once installed in .data/scripts)
   mcp/          optional MCP server (served by mcp_self once in .data/mcp)
 ```
 
@@ -171,7 +170,7 @@ The `experience` tool (self-evolution mode only) drives it and **never executes 
 | --- | --- |
 | `search` | Match titles and matchers (`ext:docx`, `mime:…`, `magic:…`, `name:*.pdf`, `tag:…`) — search before solving from scratch |
 | `load` | Read `guide.md` — the method itself, no execution |
-| `install` | Copy the parts into the current workspace's `.data/{skills,scripts,mcp}` (a same-name part is replaced and the old copy kept as `.bak.n`); `use_skill` / `run_cmd` / `run_shell` / `mcp_self` then run them like any other workspace artifact |
+| `install` | Copy the parts into the current workspace's `.data/{skills,scripts,mcp}` (a same-name part is replaced and the old copy kept as `.bak.n`); `use_skill` / `run_shell` / `mcp_self` then run them like any other workspace artifact |
 | `pack` | Snapshot workspace skills / scripts / an MCP server into a package |
 | `distill` | Fold several packages into one (sources are archived unless `keep_sources`) |
 | `forget` | Archive a package |
@@ -219,7 +218,7 @@ You are the release owner. Do this in order:
 | `use_skill` says not found | Folder/frontmatter `name` mismatch; are you in the current workspace? |
 | Changes do not take effect in the same session | Loaded skills are not reloaded; start a new chat or re-enable |
 | Command rejected | The executable is not in the `allowed-commands` union |
-| `run_cmd` refuses a program | `run_cmd` only runs PATH-resolved names — use `run_shell` for a path |
+| A bare name is not found | `run_shell` runs everything through its own shell and `PATH`; give the full path inside `code` |
 | The assistant rewrote a skill on its own | Self-evolution mode is on; check `.data/skills/*/*.bak.N` |
 | The Tools panel greys out File Actions / Memory | Self-evolution mode owns these two tools; they cannot be switched off while it is on |
 | Wrong name after importing a zip | The frontmatter `name` is authoritative; the folder can differ |

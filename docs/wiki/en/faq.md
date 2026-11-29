@@ -76,7 +76,7 @@ Look up the symptom. Each entry gives the most likely cause first, then the next
 | `use_skill` says not found | Folder/frontmatter `name` mismatch; current workspace? |
 | Changes do not apply in the same session | Loaded skills are not reloaded; start a new chat or re-enable |
 | Command rejected | The executable is not in the `allowed-commands` union |
-| `run_cmd` refuses a program | It only runs PATH-resolved names; use `run_shell` for a path |
+| A bare name is not found | `run_shell` runs everything through its own shell and `PATH`; give the full path inside `code` (`& "C:\path\tool.exe"`) |
 | The assistant rewrote a skill on its own | Self-evolution mode is on; check `.data/skills/*/*.bak.N` |
 | File Actions / Memory are greyed out | Self-evolution mode owns these two tools |
 | Wrong name after importing a zip | The frontmatter `name` is authoritative |
@@ -91,11 +91,11 @@ Look up the symptom. Each entry gives the most likely cause first, then the next
 | Confirmed but still not executed | Read the tool result; a path or allowlist may have blocked it |
 | `Path ... outside the workspace` | `file_actions` cannot leave the workspace; use `run_shell` |
 | `.data/chat.db` write rejected | The workspace database is protected — the file tools could only truncate or delete it |
-| Pipes do not work in `run_cmd` | Use `run_shell` |
-| `run_cmd` rejects an absolute path | It only runs PATH-resolved program names; use `run_shell` |
+| A long script is refused with `Unclosed single quote` | Put the logic in a `.cjs` / `.py` file under `.data/tmp` and run it (`node .data/tmp/x.cjs`) |
+| Absolute paths | Allowed — `code` is a script body, so `& "C:\path\tool.exe"` works |
 | Command timed out | Raise `timeout_seconds` (max 3600) or use serve |
 | serve disappears next turn | Serve trees are killed at turn end; run long-lived services outside the app |
-| Workspace script not found by `run_cmd` | The file must be directly in `.data/scripts` and called by bare name (extension optional) — no subfolders, no paths |
+| A library script is not found by bare name | Only `.ps1` / `.cmd` / `.exe` resolve by bare name from `.data/scripts`; call anything else through its interpreter (`python ./.data/scripts/x.py`) |
 | Patch fails | Context lines do not match; re-read and copy them exactly |
 | Tool output is truncated | Head 6,000 + tail 2,000; narrow the range |
 | Auto-accept did not apply | Check `auto_accept_confirm_kinds` (L0–L3 kinds or `"*"`); `external_agent` is not in this panel |

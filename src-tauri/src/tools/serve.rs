@@ -458,7 +458,8 @@ fn verify_trees_exited(targets: &[(String, u32)]) -> Vec<String> {
 /// `mounts` is what `run_shell` passes: the app-data environment (its `bin/`,
 /// the `uv` the flag names and the venv), so a serve process — a dev server, a
 /// watcher — runs on the same toolchain as the shell scripts that started it.
-/// The workspace script library is not part of it; that stays `run_cmd`'s.
+/// The workspace script library rides along on `PATH` like it does for a
+/// direct run, so a serve process can call a library script too.
 pub async fn start(
     app: &AppHandle,
     shell_type: &str,

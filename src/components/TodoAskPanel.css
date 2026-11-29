@@ -1,0 +1,161 @@
+/* Body of the question gate (see `TurnGate.css` for the frame): the tab row,
+   the active question's card, its options and its manual input. The form's
+   header, progress figure, hint and buttons belong to the frame, so both
+   interrupts of a turn share one outline. */
+
+/* One tab per question. The active tab is the only accent fill (selection
+   state); the glyph carries the answered state instead of the label colour,
+   so a finished question reads without reading its title. */
+.todo-ask-tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.todo-ask-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.todo-ask-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 5px 8px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--c-muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  font-family: inherit;
+  letter-spacing: normal;
+  cursor: pointer;
+  transition: background-color var(--t-dur) var(--t-ease),
+    color var(--t-dur) var(--t-ease);
+}
+
+.todo-ask-tab:hover {
+  background: var(--c-hover);
+  color: var(--c-text);
+}
+
+.todo-ask-tab--active,
+.todo-ask-tab--active:hover {
+  background: var(--c-accent-soft);
+  color: var(--c-accent-text);
+}
+
+.todo-ask-tab-icon {
+  display: inline-flex;
+  color: inherit;
+}
+
+.todo-ask-tab--active .todo-ask-tab-icon,
+.todo-ask-tab:hover .todo-ask-tab-icon {
+  color: inherit;
+}
+
+.todo-ask-tab-label {
+  white-space: nowrap;
+}
+
+.todo-ask-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--c-border-i);
+  border-radius: var(--r-sm);
+  background: var(--c-btn);
+}
+
+.todo-ask-question {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--c-text);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.todo-ask-description {
+  font-size: 12px;
+  color: var(--c-body);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.todo-ask-options {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.todo-ask-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--c-text);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.4;
+  font-family: inherit;
+  letter-spacing: normal;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--t-dur) var(--t-ease),
+    color var(--t-dur) var(--t-ease);
+}
+
+.todo-ask-option:hover {
+  background: var(--c-hover);
+}
+
+.todo-ask-option--selected,
+.todo-ask-option--selected:hover {
+  background: var(--c-accent-soft);
+  color: var(--c-accent-text);
+}
+
+.todo-ask-option-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--c-placeholder);
+  transition: color var(--t-dur) var(--t-ease);
+}
+
+.todo-ask-option--selected .todo-ask-option-icon {
+  color: inherit;
+}
+
+.todo-ask-option-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.todo-ask-input {
+  padding: 7px 10px;
+  border: 1px solid var(--c-border-i);
+  border-radius: var(--r-sm);
+  background: var(--c-field);
+  color: var(--c-text);
+  font-size: 13px;
+  font-family: inherit;
+  line-height: 1.5;
+  min-height: 56px;
+  max-height: 140px;
+  resize: none;
+  outline: none;
+  transition: border-color var(--t-dur) var(--t-ease);
+}
+
+.todo-ask-input:focus {
+  border-color: var(--c-accent-text);
+}
