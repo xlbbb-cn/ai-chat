@@ -1007,6 +1007,9 @@ fn is_image_data_url(url: &str) -> bool {
 /// later turn — including after the frontend stopped producing them.
 ///
 /// Three rewrites, in order:
+/// 0. an `image_url` whose URL is a stored payload this build could not inflate
+///    (`attachment://…`, its file is gone) → a text part naming it: forwarding
+///    the reference would fail the turn with a 400 on every later retry.
 /// 1. `data:image/…` → an `image_url` part: the payload is an image that was
 ///    classified as a binary further upstream.
 /// 2. a base64 payload that decodes to UTF-8 → the text itself, inlined in the
@@ -1026,6 +1029,21 @@ pub(crate) fn normalize_content_parts(req_body: &mut Value) {
             continue;
         };
         for part in parts.iter_mut() {
+            let unresolved = part
+                .get("image_url")
+                .and_then(|image| image.get("url"))
+                .and_then(|url| url.as_str())
+                .filter(|url| url.starts_with(crate::db::ATTACHMENT_SCHEME))
+                .map(str::to_string);
+            if let Some(reference) = unresolved {
+                *part = json!({
+                    "type": "text",
+                    "text": format!(
+                        "\n[Attached image unavailable: its stored payload {reference} is missing from this workspace]"
+                    ),
+                });
+                continue;
+            }
             if part.get("type").and_then(|t| t.as_str()) != Some("file") {
                 continue;
             }

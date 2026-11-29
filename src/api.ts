@@ -1249,6 +1249,8 @@ export async function onPluginBus(
 export interface CompactDbResult {
   /** Expired log rows dropped by the retention policy during this run. */
   rows_pruned: number;
+  /** Log rows whose payload was rewritten down to `log_payload_max_kb`. */
+  rows_shrunk: number;
   /** Retention window (days) that was applied; `0` = pruning disabled. */
   retention_days: number;
   bytes_before: number;
@@ -1265,8 +1267,10 @@ export async function clearLogs(): Promise<number> {
 }
 
 /**
- * Apply the configured log retention window (Settings → Debug) and
- * `VACUUM` the database file so deleted rows actually free disk space.
+ * Apply the configured log retention window, rewrite every stored payload down
+ * to `log_payload_max_kb` and `VACUUM` the database file, so the space actually
+ * returns to the disk (dropping or shrinking rows alone leaves the file size
+ * unchanged).
  */
 export async function compactDatabase(): Promise<CompactDbResult> {
   return invoke("compact_database");

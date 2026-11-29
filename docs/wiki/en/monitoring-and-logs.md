@@ -39,7 +39,8 @@ Top controls:
 
 - **Auto-refresh**: every 2 seconds;
 - **Clear logs**: delete **all** rows from `api_requests` and `interaction_log` (not filtered by session); chat history is untouched;
-- **Compact database**: apply the retention window and `VACUUM` to reclaim disk space.
+- **Compact database**: apply the retention window, cut oversized log rows down to the payload budget, move the transcript's inline image payloads into `.data/attachments/`, then `VACUUM` to reclaim disk space;
+- **Compact after deleting a chat**: with this on, deleting one session does the same thing automatically (this switch moved here from Settings → Debug).
 
 ### What is logged
 
@@ -63,7 +64,10 @@ Top controls:
 - **Compact database** applies the policy again and runs `VACUUM`;
 - **chat history `history` is never pruned automatically**.
 
-The other direction is deliberate too: deleting a session deletes its own `api_requests` / `interaction_log` rows. Only rows left in the log tables by an older build — whose session no longer exists — are swept by the window above at startup.
+### Payload budget
+
+`log_payload_max_kb` in `config.json` (default 32, `0` disables it) caps **one** log payload: the head (3/4) and the tail (1/4) are kept, the middle is replaced by a one-line note, and the real character count plus a fingerprint move into that row's `metadata.payload`. Every `llm_api` row stores the whole prompt of its round, so the longer the conversation the bigger each row — this is what decides the size of `chat.db`. The request is rebuilt from `history` and never reads this table, so the cap costs review detail, not reasoning quality. The monitor detail view says when a payload was capped.
+
 
 ### Privacy
 
@@ -162,7 +166,8 @@ Notes:
 | Symptom | Explanation |
 | --- | --- |
 | Monitor is empty | No interactions in this session, or logs were cleared |
-| Disk usage did not shrink after clearing | Deleting rows does not shrink the file; run **Compact database** (or turn on the setting that rewrites it after a session delete) |
+| Disk usage did not shrink after clearing | Deleting rows does not shrink the file; run **Compact database** (or tick "Compact after deleting a chat" in the monitor so a session delete does it) |
+| The file is still large | Check `log_payload_max_kb`: `llm_api` used to store the whole prompt each round, so the longer the conversation the bigger every row |
 | Compaction is slow | `VACUUM` on a large database takes time; do not click repeatedly |
 | Release build has no `app-<date>.log` | By design; use the Interaction Monitor and MCP logs |
 | Logs contain secrets | Request bodies include prompts and tool results; clean before exporting/sharing |

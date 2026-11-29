@@ -430,6 +430,35 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
   }
 
   /**
+   * "Compact the database after deleting a chat" belongs to the maintenance
+   * actions, so the Monitor owns the switch (it sits next to "Compact DB") and
+   * persists it on toggle — like the language picker, it must not depend on
+   * "Save Changes". The form copy is updated too, so a later save cannot roll
+   * the choice back.
+   */
+  async function handleSessionVacuumChange(next: boolean) {
+    setConfig((prev) => ({ ...prev, vacuum_after_session_delete: next }));
+    try {
+      const persisted = await getConfig();
+      const normalized: AppConfig = {
+        ...config,
+        vacuum_after_session_delete: next,
+        // Owned by the titlebar switcher / tools panel — never roll those back.
+        workspace_dir: persisted.workspace_dir,
+        chat_background: persisted.chat_background ?? null,
+        selected_tools: persisted.selected_tools ?? [],
+        conversation_id_header: normalizeConversationHeader(config.conversation_id_header),
+        custom_headers: normalizeCustomHeaders(config.custom_headers),
+      };
+      await saveConfig(normalized);
+      setConfig(normalized);
+      onConfigSaved?.(normalized);
+    } catch (e) {
+      console.error("Failed to persist the compaction preference", e);
+    }
+  }
+
+  /**
    * Pick a photo and copy it into `<app_data>/backgrounds/` right away.
    *
    * The background is a preference, not a staged form field: the backend
@@ -1367,23 +1396,6 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                 </small>
               </label>
 
-              <label className="settings-checkbox">
-                <input
-                  type="checkbox"
-                  checked={config.vacuum_after_session_delete ?? false}
-                  onChange={(e) =>
-                    setConfig((prev) => ({
-                      ...prev,
-                      vacuum_after_session_delete: e.target.checked,
-                    }))
-                  }
-                />
-                <div className="settings-checkbox-copy">
-                  <span>{t("settings.debug.vacuumAfterDelete")}</span>
-                  <small>{t("settings.debug.vacuumAfterDeleteHint")}</small>
-                </div>
-              </label>
-
               <div className="settings-divider" />
 
               <div className="settings-field-row settings-field-row-stacked">
@@ -1544,7 +1556,13 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
 
       {showMonitor && (
         <Portal>
-          <MonitorPanel sessionId={sessionId!} busy={turnActive} onClose={() => setShowMonitor(false)} />
+          <MonitorPanel
+            sessionId={sessionId!}
+            busy={turnActive}
+            sessionVacuum={config.vacuum_after_session_delete ?? false}
+            onSessionVacuumChange={handleSessionVacuumChange}
+            onClose={() => setShowMonitor(false)}
+          />
         </Portal>
       )}
 

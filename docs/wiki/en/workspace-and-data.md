@@ -77,11 +77,15 @@ After a switch:
       .link-token              one-time connection token for service plugins
     deliver/
       <session-id>/<batch-id>/ sub-agent deliverable exchange: shared/ + one folder per task
+    attachments/
+      <fnv1a>.dataurl          image payloads of the transcript (the database keeps a reference)
     tmp/
       pdf/<stem>-<digest>.md   cached @-mention PDF→Markdown conversions
 ```
 
 `scripts/`, `tmp/` and `deliver/` are created at startup. `deliver/` lives as long as its session — it is part of a backup and disappears when the session is deleted; open it via the title-bar `⋯` menu (**Open deliverables folder**) or the button next to the mission monitor's refresh. `tmp/` is pure scratch: a plain file sitting directly in it expires after a day. The script library is listed to the model and included in backups. `plugins/` is never created for you: it only holds what you (or the assistant) put in it — see [Plugins](Plugins).
+
+`attachments/` holds the image payloads of messages that carry pictures: one file per payload, named by the fingerprint of its content, so the same picture is stored once. The database row keeps only an `attachment://` reference and inflates it back into the original `data:` URL when the history is read — the bytes sent to the model are unchanged. It is part of a backup, and files whose session was deleted are collected at the next startup.
 
 On Windows the folder has the hidden attribute; on macOS/Linux the dot prefix hides it.
 

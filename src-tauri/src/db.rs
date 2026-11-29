@@ -1,6 +1,7 @@
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 use tauri::Manager;
 
 /// Open the workspace database and bring its schema up to date.
@@ -247,6 +248,195 @@ pub struct HistoryRecord {
     pub usage_meta: Option<String>,
 }
 
+// ─── Attachment payload store ────────────────────────────────────────────────
+//
+// A user message that carries an image stores the same base64 twice: once as
+// an `image_url` part inside `content` (that is what the model receives) and
+// once as `data_url` in `attachments` (that is what the thumbnail renders). A
+// 1 MB photo therefore costs ~2.7 MB in one row, and re-attaching the same
+// picture in another session copies it again. Measured on a real database: a
+// 45 MB transcript whose two base64 columns held 25 MB — the same few pictures,
+// twice each, for images the user had on disk all along.
+//
+// The payloads therefore live in `<db dir>/attachments/<fnv1a>.dataurl`, stored
+// *as text* — the exact `data:…;base64,…` string — so a read puts back a
+// byte-identical value and the request the model sees is unchanged (no
+// re-encoded pixels, no re-serialised JSON: prompt caching keeps working).
+// `save_history` externalises on the way in, the two `query_*_session_messages`
+// readers inflate on the way out, and `gc_attachments` drops what nothing
+// references any more.
+
+/// Scheme that marks a stored payload inside a JSON column.
+pub(crate) const ATTACHMENT_SCHEME: &str = "attachment://";
+
+/// Payloads below this length stay inline: a file per 2 KB is more directory
+/// entries than saved bytes.
+const ATTACHMENT_INLINE_MAX_CHARS: usize = 2048;
+
+const ATTACHMENT_EXT: &str = ".dataurl";
+
+/// Where this database keeps its payload files — next to itself, so a workspace
+/// copy or backup carries the images with the rows.
+fn attachment_store(conn: &Connection) -> Option<std::path::PathBuf> {
+    let path = conn.path()?;
+    // An in-memory database has no directory to put files in.
+    if path.is_empty() {
+        return None;
+    }
+    std::path::Path::new(path)
+        .parent()
+        .map(|dir| dir.join("attachments"))
+}
+
+/// Every `attachment://<name>` a payload references, in order, deduplicated.
+fn sentinel_names(json: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut rest = json;
+    while let Some(position) = rest.find(ATTACHMENT_SCHEME) {
+        let after = &rest[position + ATTACHMENT_SCHEME.len()..];
+        let end = after
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '.'))
+            .unwrap_or(after.len());
+        if end > 0 && !names.iter().any(|seen| seen == &after[..end]) {
+            names.push(after[..end].to_string());
+        }
+        rest = &after[end..];
+    }
+    names
+}
+
+fn collect_json_strings(value: &serde_json::Value, out: &mut Vec<String>) {
+    match value {
+        serde_json::Value::String(text) => out.push(text.clone()),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_json_strings(item, out);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for item in map.values() {
+                collect_json_strings(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Move every image-sized `data:` string of one JSON payload into the store and
+/// return the rewritten payload.
+///
+/// A payload that is not JSON, or whose file cannot be written, comes back
+/// untouched: a missing image is worse than a large row. The rewrite is a
+/// textual replacement of the exact JSON string literal, so every other byte of
+/// the row (key order, spacing) survives.
+fn externalize_json(store: &std::path::Path, json: &str) -> String {
+    if !json.contains("data:") {
+        return json.to_string();
+    }
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+        return json.to_string();
+    };
+    let mut found: Vec<String> = Vec::new();
+    collect_json_strings(&value, &mut found);
+    let mut out = json.to_string();
+    for payload in found {
+        if payload.len() <= ATTACHMENT_INLINE_MAX_CHARS || !payload.starts_with("data:") {
+            continue;
+        }
+        let name = format!("{}{ATTACHMENT_EXT}", payload_fingerprint(&payload));
+        let path = store.join(&name);
+        if !path.exists()
+            && (std::fs::create_dir_all(store).is_err() || std::fs::write(&path, &payload).is_err())
+        {
+            continue;
+        }
+        out = out.replace(
+            &format!("\"{payload}\""),
+            &format!("\"{ATTACHMENT_SCHEME}{name}\""),
+        );
+    }
+    out
+}
+
+/// Put stored payloads back into one JSON payload, byte for byte.
+///
+/// A reference whose file is gone stays a reference on purpose:
+/// [`crate::llm_client::normalize_content_parts`] turns it into a text part
+/// naming it, so a lost image degrades one message instead of failing the
+/// session on every later turn.
+fn restore_json(store: &std::path::Path, json: &str) -> String {
+    let names = sentinel_names(json);
+    if names.is_empty() {
+        return json.to_string();
+    }
+    let mut out = json.to_string();
+    for name in names {
+        let Ok(payload) = std::fs::read_to_string(store.join(&name)) else {
+            continue;
+        };
+        out = out.replace(
+            &format!("\"{ATTACHMENT_SCHEME}{name}\""),
+            &format!("\"{}\"", payload.trim_end()),
+        );
+    }
+    out
+}
+
+/// Inflate every stored payload of the rows a reader is about to hand out.
+fn restore_records(conn: &Connection, mut rows: Vec<HistoryRecord>) -> Vec<HistoryRecord> {
+    let Some(store) = attachment_store(conn) else {
+        return rows;
+    };
+    for row in rows.iter_mut() {
+        row.content = restore_json(&store, &row.content);
+        if let Some(attachments) = row.attachments.as_deref() {
+            row.attachments = Some(restore_json(&store, attachments));
+        }
+    }
+    rows
+}
+
+/// Delete stored payloads no row references any more.
+///
+/// Nothing ties a file to a row (SQLite has no foreign key to the filesystem),
+/// so a deleted session, a re-rolled message and a forked-then-deleted branch
+/// all leave files behind. A file is referenced when its name appears in some
+/// `content` or `attachments` payload; the scan is a `LIKE` over the history
+/// table and runs once per launch, off the UI thread.
+pub fn gc_attachments(conn: &Connection) -> usize {
+    let Some(store) = attachment_store(conn) else {
+        return 0;
+    };
+    let Ok(entries) = std::fs::read_dir(&store) else {
+        return 0;
+    };
+    let mut referenced: std::collections::HashSet<String> = std::collections::HashSet::new();
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT content, COALESCE(attachments, '') FROM history \
+         WHERE content LIKE '%attachment://%' OR COALESCE(attachments, '') LIKE '%attachment://%'",
+    ) {
+        if let Ok(rows) = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        }) {
+            for (content, attachments) in rows.filter_map(Result::ok) {
+                referenced.extend(sentinel_names(&content));
+                referenced.extend(sentinel_names(&attachments));
+            }
+        }
+    }
+    let mut removed = 0;
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if referenced.contains(&name) {
+            continue;
+        }
+        if std::fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn save_history(
     session_id: String,
@@ -262,6 +452,14 @@ pub(crate) fn save_history(
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<i64, String> {
     let db = state.db.lock().unwrap();
+    // Images live in the payload store, not in the row (see the section above).
+    let (content, attachments) = match attachment_store(&db) {
+        Some(store) => (
+            externalize_json(&store, &content),
+            attachments.map(|json| externalize_json(&store, &json)),
+        ),
+        None => (content, attachments),
+    };
     db.execute(
         "INSERT INTO history (session_id, role, content, tool_calls, reasoning_content, attachments, injections, error, status, usage_meta) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         rusqlite::params![session_id, role, content, tool_calls, reasoning_content, attachments, injections, error, status, usage_meta],
@@ -383,7 +581,7 @@ pub(crate) fn query_session_messages(
         .filter_map(Result::ok)
         .collect();
 
-    Ok(messages)
+    Ok(restore_records(conn, messages))
 }
 
 /// Load the most recent `limit` messages of a session, oldest first. Used by
@@ -407,7 +605,7 @@ pub(crate) fn query_recent_session_messages(
         .filter_map(Result::ok)
         .collect();
     messages.reverse();
-    Ok(messages)
+    Ok(restore_records(conn, messages))
 }
 
 fn history_record_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryRecord> {
@@ -625,11 +823,17 @@ pub(crate) fn delete_history(
             );
         } else {
             let path = state.db_path();
-            let days = state.config.lock().unwrap().log_retention_days as i64;
+            let (days, cap_kb) = {
+                let config = state.config.lock().unwrap();
+                (
+                    config.log_retention_days as i64,
+                    config.log_payload_max_kb,
+                )
+            };
             let handle = app.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || {
                 let state = handle.state::<crate::AppState>();
-                match compact_logs_at(&path, days) {
+                match compact_logs_at(&path, days, cap_kb) {
                     Ok(result) => state.logger.lock().unwrap().log(
                         "INFO",
                         &format!(
@@ -1201,8 +1405,274 @@ pub struct CompactResult {
     pub rows_pruned: usize,
     /// Retention window that was applied (`0` = pruning disabled).
     pub retention_days: i64,
+    /// Log rows whose payload was rewritten down to the budget.
+    pub rows_shrunk: usize,
+    /// History rows whose attachment payload moved into the store.
+    pub rows_externalised: usize,
     pub bytes_before: i64,
     pub bytes_after: i64,
+}
+
+/// Rows per transaction while rewriting payloads: keeps the rollback journal
+/// small and lets the app's own inserts through between batches.
+const SHRINK_BATCH: usize = 200;
+
+/// Rewrite the payload of one log row down to `cap_kb`.
+///
+/// `Ok(false)` when the row already fits (nothing to do).
+fn shrink_log_row(db: &rusqlite::Connection, id: i64, cap_kb: u32) -> Result<bool, String> {
+    let cap_bytes = cap_kb as usize * 1024;
+    let (input, output, metadata): (String, String, String) = db
+        .query_row(
+            "SELECT input_data, output_data, COALESCE(metadata, '{}') \
+             FROM interaction_log WHERE id = ?1",
+            rusqlite::params![id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    let input_cut = cap_payload(&input, cap_bytes);
+    let output_cut = cap_payload(&output, cap_bytes);
+    if input_cut.is_none() && output_cut.is_none() {
+        return Ok(false);
+    }
+    let metadata = payload_metadata(
+        &metadata,
+        cap_kb,
+        &input,
+        input_cut.is_some(),
+        &output,
+        output_cut.is_some(),
+    );
+    db.execute(
+        "UPDATE interaction_log SET input_data = ?1, output_data = ?2, metadata = ?3 \
+         WHERE id = ?4",
+        rusqlite::params![
+            input_cut.as_deref().unwrap_or(&input),
+            output_cut.as_deref().unwrap_or(&output),
+            metadata,
+            id
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Rewrite the oversized payloads already sitting in `interaction_log`.
+///
+/// The write path caps *new* rows; this makes the rows on disk obey the same
+/// budget without deleting anything: the head and the tail of every prompt stay
+/// readable in the Monitor, the middle is replaced by the marker, and the real
+/// size + fingerprint move into the row's metadata. Batched so a multi-gigabyte
+/// rewrite never holds the write lock for long. Returns the rewritten count.
+pub fn shrink_log_payloads(db: &rusqlite::Connection, cap_kb: u32) -> Result<usize, String> {
+    if cap_kb == 0 {
+        return Ok(0);
+    }
+    let cap_bytes = cap_kb as usize * 1024;
+    // `length()` on TEXT counts characters, so this prefilter under-estimates
+    // the byte size and lets every candidate through; `cap_payload` decides.
+    let prefilter = (cap_bytes / 4).max(1) as i64;
+    let ids: Vec<i64> = {
+        let mut stmt = db
+            .prepare(
+                "SELECT id FROM interaction_log \
+                 WHERE length(input_data) > ?1 OR length(output_data) > ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(rusqlite::params![prefilter], |row| row.get::<_, i64>(0))
+            .map_err(|e| e.to_string())?;
+        rows.filter_map(Result::ok).collect()
+    };
+
+    let mut shrunk = 0usize;
+    for chunk in ids.chunks(SHRINK_BATCH) {
+        let own_transaction = db.is_autocommit();
+        if own_transaction {
+            db.execute_batch("BEGIN IMMEDIATE")
+                .map_err(|e| e.to_string())?;
+        }
+        let mut outcome: Result<(), String> = Ok(());
+        for id in chunk {
+            match shrink_log_row(db, *id, cap_kb) {
+                Ok(true) => shrunk += 1,
+                Ok(false) => {}
+                Err(err) => {
+                    outcome = Err(err);
+                    break;
+                }
+            }
+        }
+        if own_transaction {
+            if outcome.is_ok() {
+                if let Err(err) = db.execute_batch("COMMIT") {
+                    outcome = Err(err.to_string());
+                }
+            } else {
+                let _ = db.execute_batch("ROLLBACK");
+            }
+        }
+        outcome?;
+    }
+    Ok(shrunk)
+}
+
+/// Move the inline payloads of rows written before the store existed.
+///
+/// A rewrite, never a delete: the row keeps its text, its ordering and every
+/// byte of JSON, only the base64 leaves it. Rows that are already externalised
+/// (or whose payloads stay inline) are untouched, so a second run is a no-op.
+pub fn externalize_history_payloads(conn: &Connection) -> Result<usize, String> {
+    let Some(store) = attachment_store(conn) else {
+        return Ok(0);
+    };
+    let ids: Vec<i64> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id FROM history \
+                 WHERE content LIKE '%data:%' OR COALESCE(attachments, '') LIKE '%data:%'",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, i64>(0))
+            .map_err(|e| e.to_string())?;
+        rows.filter_map(Result::ok).collect()
+    };
+    let mut moved = 0usize;
+    for chunk in ids.chunks(SHRINK_BATCH) {
+        let transactional = conn.is_autocommit();
+        if transactional {
+            conn.execute_batch("BEGIN IMMEDIATE")
+                .map_err(|e| e.to_string())?;
+        }
+        let mut batch: Result<(), String> = Ok(());
+        for id in chunk {
+            match externalize_history_row(conn, &store, *id) {
+                Ok(true) => moved += 1,
+                Ok(false) => {}
+                Err(err) => {
+                    batch = Err(err);
+                    break;
+                }
+            }
+        }
+        if transactional {
+            match &batch {
+                Ok(()) => {
+                    if let Err(err) = conn.execute_batch("COMMIT") {
+                        batch = Err(err.to_string());
+                    }
+                }
+                Err(_) => {
+                    let _ = conn.execute_batch("ROLLBACK");
+                }
+            }
+        }
+        batch?;
+    }
+    Ok(moved)
+}
+
+fn externalize_history_row(
+    conn: &Connection,
+    store: &std::path::Path,
+    id: i64,
+) -> Result<bool, String> {
+    let (content, attachments): (String, Option<String>) = conn
+        .query_row(
+            "SELECT content, attachments FROM history WHERE id = ?1",
+            rusqlite::params![id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    let next_content = externalize_json(store, &content);
+    let next_attachments = attachments
+        .as_deref()
+        .map(|json| externalize_json(store, json));
+    if next_content == content && next_attachments == attachments {
+        return Ok(false);
+    }
+    conn.execute(
+        "UPDATE history SET content = ?1, attachments = ?2 WHERE id = ?3",
+        rusqlite::params![next_content, next_attachments, id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Database size above which a launch runs the log maintenance in the
+/// background. A database that follows the budget sits far below this.
+const STARTUP_MAINTENANCE_MIN_BYTES: i64 = 256 * 1024 * 1024;
+
+/// Reclaim what an over-long log left behind, once per launch.
+///
+/// Two things inflate `chat.db`: rows past the retention window (pruned at
+/// startup) and single rows holding a whole prompt (`shrink_log_payloads`
+/// brings the existing ones down to the budget). Both only move pages to the
+/// free list, so the `VACUUM` is what actually returns the space. Runs on its
+/// own connection in a blocking thread — never on the UI thread — and skips the
+/// rewrite while a turn is running instead of fighting it for the write lock.
+///
+/// The same pass collects orphaned attachment payloads ([`gc_attachments`]),
+/// which is cheap enough to run on every launch, whether or not the database
+/// needs compaction.
+pub fn startup_maintenance(app: tauri::AppHandle) {
+    let state = app.state::<crate::AppState>();
+    let (db_path, days, cap_kb) = {
+        let config = state.config.lock().unwrap();
+        (
+            state.db_path(),
+            config.log_retention_days as i64,
+            config.log_payload_max_kb,
+        )
+    };
+    drop(state);
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<crate::AppState>();
+        {
+            let removed = match state.db.lock() {
+                Ok(db) => gc_attachments(&db),
+                Err(_) => 0,
+            };
+            if removed > 0 {
+                state.logger.lock().unwrap().log(
+                    "INFO",
+                    &format!("Attachment store: removed {removed} orphaned payload file(s)"),
+                );
+            }
+        }
+        let size = match state.db.lock() {
+            Ok(db) => db_size_bytes(&db),
+            Err(_) => return,
+        };
+        if cap_kb == 0 || size < STARTUP_MAINTENANCE_MIN_BYTES {
+            return;
+        }
+        if state.turns.any() {
+            state.logger.lock().unwrap().log(
+                "INFO",
+                "Log maintenance deferred to the next launch: a turn is running",
+            );
+            return;
+        }
+        match compact_logs_at(&db_path, days, cap_kb) {
+            Ok(result) => state.logger.lock().unwrap().log(
+                "INFO",
+                &format!(
+                    "Log maintenance: rewrote {} oversized log row(s), moved {} attachment payload(s) out of the transcript, compacted {} → {} bytes",
+                    result.rows_shrunk,
+                    result.rows_externalised,
+                    result.bytes_before,
+                    result.bytes_after
+                ),
+            ),
+            Err(err) => state
+                .logger
+                .lock()
+                .unwrap()
+                .log("WARN", &format!("Log maintenance failed: {err}")),
+        }
+    });
 }
 
 /// Apply the retention policy, then `VACUUM` so the freed space actually
@@ -1210,19 +1680,32 @@ pub struct CompactResult {
 /// unchanged). Runs on its own connection in a blocking thread because a
 /// 1 GB+ `VACUUM` takes seconds and must not freeze the UI; the app's own
 /// connection is left untouched.
-pub fn compact_logs_at(path: &std::path::Path, days: i64) -> Result<CompactResult, String> {
+///
+/// Three payload sources are brought down before the rewrite: log rows past the
+/// retention window are pruned, oversized log payloads are cut to the budget,
+/// and inline image payloads already in the transcript move into the attachment
+/// store.
+pub fn compact_logs_at(
+    path: &std::path::Path,
+    days: i64,
+    cap_kb: u32,
+) -> Result<CompactResult, String> {
     let conn = Connection::open(path).map_err(|e| e.to_string())?;
     // Wait for the app's connection instead of failing with SQLITE_BUSY.
     conn.busy_timeout(std::time::Duration::from_secs(30))
         .map_err(|e| e.to_string())?;
 
     let rows_pruned = prune_old_logs(&conn, days)?;
+    let rows_shrunk = shrink_log_payloads(&conn, cap_kb)?;
+    let rows_externalised = externalize_history_payloads(&conn)?;
     let bytes_before = db_size_bytes(&conn);
     conn.execute("VACUUM", []).map_err(|e| e.to_string())?;
     let bytes_after = db_size_bytes(&conn);
 
     Ok(CompactResult {
         rows_pruned,
+        rows_shrunk,
+        rows_externalised,
         retention_days: days,
         bytes_before,
         bytes_after,
@@ -1242,17 +1725,21 @@ pub(crate) fn clear_logs(state: tauri::State<'_, crate::AppState>) -> Result<usi
     Ok(removed)
 }
 
-/// Prune expired logs and compact the database file. The retention window
-/// comes from the user's settings (`log_retention_days`).
+/// Prune expired logs, bring every stored payload down to the budget and
+/// compact the database file. Both knobs come from the user's settings
+/// (`log_retention_days`, `log_payload_max_kb`).
 pub(crate) async fn compact_database(
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<CompactResult, String> {
     let db_path = state.db_path();
-    let days = {
+    let (days, cap_kb) = {
         let config = state.config.lock().unwrap();
-        config.log_retention_days as i64
+        (
+            config.log_retention_days as i64,
+            config.log_payload_max_kb,
+        )
     };
-    tauri::async_runtime::spawn_blocking(move || compact_logs_at(&db_path, days))
+    tauri::async_runtime::spawn_blocking(move || compact_logs_at(&db_path, days, cap_kb))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -1294,6 +1781,149 @@ pub struct InteractionLogDetail {
     pub metadata: String,
 }
 
+// ─── Log payload budget ──────────────────────────────────────────────────────
+//
+// Every `llm_api` row carries the *whole* prompt of its round, and a prompt
+// grows with the conversation, so the same history is written again on each
+// round. Measured on a real database: 10 674 rounds held 4.3 GB — 94 % of
+// `chat.db` — while the transcript itself was 45 MB. The request path never
+// reads this table (the prompt is rebuilt from `history`), so capping a log row
+// costs no reasoning quality, and `save_interaction_log` is the single choke
+// point every producer (API rounds, tool output, MCP traffic) goes through.
+
+/// Default per-payload budget in KiB: the head and the tail of a payload are
+/// kept, the middle is replaced by a marker.
+pub const DEFAULT_LOG_PAYLOAD_MAX_KB: u32 = 32;
+
+/// Live budget, pushed in from `AppConfig::log_payload_max_kb` at startup and
+/// on every config save (`0` = unlimited, the pre-budget behaviour). A global
+/// rather than a parameter because the log call sites (`llm_client`, the
+/// engine, the tool layer) have no config handle of their own.
+static LOG_PAYLOAD_MAX_KB: AtomicU32 = AtomicU32::new(DEFAULT_LOG_PAYLOAD_MAX_KB);
+
+/// Serde default for `AppConfig::log_payload_max_kb`.
+pub fn default_log_payload_max_kb() -> u32 {
+    DEFAULT_LOG_PAYLOAD_MAX_KB
+}
+
+pub fn set_log_payload_max_kb(kb: u32) {
+    LOG_PAYLOAD_MAX_KB.store(kb, Ordering::Relaxed);
+}
+
+pub fn log_payload_max_kb() -> u32 {
+    LOG_PAYLOAD_MAX_KB.load(Ordering::Relaxed)
+}
+
+fn log_payload_max_bytes() -> usize {
+    log_payload_max_kb() as usize * 1024
+}
+
+/// Text dropped in place of a cut middle. Plain text, not JSON, on purpose: the
+/// Monitor's pretty-printer then falls back to showing the raw body instead of
+/// hiding a payload that no longer parses.
+fn truncation_marker(removed_chars: usize) -> String {
+    format!("\n…[{removed_chars} chars cut from the log: log_payload_max_kb caps one row]…\n")
+}
+
+/// `None` when the payload fits the budget, otherwise head + marker + tail, cut
+/// on character boundaries so a CJK prompt is never mangled.
+fn cap_payload(text: &str, cap_bytes: usize) -> Option<String> {
+    if cap_bytes == 0 || text.len() <= cap_bytes {
+        return None;
+    }
+    // The marker itself must fit inside the budget, otherwise a second pass
+    // over an already capped row would cut it again and eat the payload.
+    const MARKER_RESERVE: usize = 160;
+    let mut keep = cap_bytes.saturating_sub(MARKER_RESERVE).max(2);
+    loop {
+        // 3/4 head, 1/4 tail: the system prompt and the newest messages — the
+        // two ends a debugging session actually looks at — survive the cut.
+        let head_bytes = keep * 3 / 4;
+        let tail_bytes = keep - head_bytes;
+        let head_end = floor_boundary(text, head_bytes);
+        let tail_start = ceil_boundary(text, text.len() - tail_bytes);
+        let head = &text[..head_end];
+        let tail = &text[tail_start..];
+        let removed = text.chars().count() - head.chars().count() - tail.chars().count();
+        let capped = format!("{head}{}{tail}", truncation_marker(removed));
+        if capped.len() <= cap_bytes {
+            return Some(capped);
+        }
+        // A big removed count made the marker longer than the reserve: give it
+        // that room back and retry (converges in one or two passes).
+        let over = capped.len() - cap_bytes;
+        if keep <= over + 2 {
+            return Some(capped);
+        }
+        keep -= over;
+    }
+}
+
+fn floor_boundary(text: &str, mut index: usize) -> usize {
+    while index > 0 && !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
+}
+
+fn ceil_boundary(text: &str, mut index: usize) -> usize {
+    while index < text.len() && !text.is_char_boundary(index) {
+        index += 1;
+    }
+    index
+}
+
+/// FNV-1a (64 bit) of the full payload, as hex.
+///
+/// It is what still identifies a payload whose middle was cut, and it lets two
+/// rounds that sent the same prompt be recognised without storing it. FNV is
+/// enough for identification (this is not a security boundary) and saves
+/// pulling a hashing crate in for four bytes of real state.
+pub fn payload_fingerprint(text: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// Metadata for a stored row: the payload's real size and fingerprint ride
+/// along, so the Monitor can say "capped, 3.5 MB total" instead of showing a
+/// body that silently stops mid-sentence. Only added when it earns its bytes —
+/// a small payload stored verbatim keeps the caller's metadata untouched.
+fn payload_metadata(
+    metadata: &str,
+    cap_kb: u32,
+    input: &str,
+    input_cut: bool,
+    output: &str,
+    output_cut: bool,
+) -> String {
+    if !input_cut && !output_cut && input.len() < 4096 && output.len() < 4096 {
+        return metadata.to_string();
+    }
+    let mut root = serde_json::from_str::<serde_json::Value>(metadata)
+        .ok()
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let Some(map) = root.as_object_mut() {
+        map.insert(
+            "payload".to_string(),
+            serde_json::json!({
+                "cap_kb": cap_kb,
+                "input_chars": input.chars().count(),
+                "input_fnv1a": payload_fingerprint(input),
+                "input_cut": input_cut,
+                "output_chars": output.chars().count(),
+                "output_fnv1a": payload_fingerprint(output),
+                "output_cut": output_cut,
+            }),
+        );
+    }
+    root.to_string()
+}
+
 pub fn save_interaction_log(
     db: &rusqlite::Connection,
     session_id: &str,
@@ -1306,6 +1936,17 @@ pub fn save_interaction_log(
     duration_ms: i64,
     metadata: Option<&str>,
 ) -> Result<(), String> {
+    let cap_bytes = log_payload_max_bytes();
+    let input_cut = cap_payload(input_data, cap_bytes);
+    let output_cut = cap_payload(output_data, cap_bytes);
+    let metadata = payload_metadata(
+        metadata.unwrap_or("{}"),
+        log_payload_max_kb(),
+        input_data,
+        input_cut.is_some(),
+        output_data,
+        output_cut.is_some(),
+    );
     db.execute(
         "INSERT INTO interaction_log (session_id, interaction_type, actor, action_name, \
          input_data, output_data, error_message, duration_ms, metadata) \
@@ -1315,11 +1956,11 @@ pub fn save_interaction_log(
             interaction_type,
             actor,
             action_name,
-            input_data,
-            output_data,
+            input_cut.as_deref().unwrap_or(input_data),
+            output_cut.as_deref().unwrap_or(output_data),
             error_message.unwrap_or(""),
             duration_ms,
-            metadata.unwrap_or("{}")
+            metadata
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -2199,6 +2840,348 @@ mod tests {
                 .unwrap(),
             1
         );
+    }
+
+    /// The payload budget is process-global (the real call sites have no config
+    /// handle), so the tests that change it serialise here.
+    static BUDGET_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// A log table with the columns `save_interaction_log` writes.
+    fn test_conn_with_log() -> Connection {
+        let conn = test_conn();
+        conn.execute(
+            "CREATE TABLE interaction_log (\
+                id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, interaction_type TEXT, \
+                actor TEXT, action_name TEXT, input_data TEXT, output_data TEXT, \
+                error_message TEXT, duration_ms INTEGER, metadata TEXT, \
+                timestamp DATETIME DEFAULT CURRENT_TIMESTAMP)",
+            [],
+        )
+        .unwrap();
+        conn
+    }
+
+    fn stored_log_row(conn: &Connection) -> (String, String, String) {
+        conn.query_row(
+            "SELECT input_data, output_data, COALESCE(metadata, '{}') \
+             FROM interaction_log ORDER BY id LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap()
+    }
+
+    /// One `llm_api` row holds a whole prompt. The budget keeps its head and
+    /// tail and moves the real size + fingerprint into the metadata, so a
+    /// capped row stays explainable instead of looking like a cut request.
+    #[test]
+    fn save_interaction_log_caps_the_payload_but_keeps_its_fingerprint() {
+        let _guard = BUDGET_LOCK.lock().unwrap();
+        let conn = test_conn_with_log();
+        let body = format!("HEAD-{}-TAIL", "x".repeat(8 * 1024));
+
+        set_log_payload_max_kb(1);
+        save_interaction_log(
+            &conn,
+            "s",
+            "llm_api",
+            "m",
+            "chat_completion",
+            &body,
+            "",
+            None,
+            1,
+            None,
+        )
+        .unwrap();
+        set_log_payload_max_kb(DEFAULT_LOG_PAYLOAD_MAX_KB);
+
+        let (stored, _, metadata) = stored_log_row(&conn);
+        assert!(
+            stored.len() < body.len() / 4,
+            "the body is cut down: {} bytes",
+            stored.len()
+        );
+        assert!(stored.starts_with("HEAD-"), "head survives");
+        assert!(stored.ends_with("-TAIL"), "tail survives");
+        assert!(stored.contains("chars cut from the log"));
+
+        let meta: serde_json::Value = serde_json::from_str(&metadata).unwrap();
+        let payload = &meta["payload"];
+        assert_eq!(payload["input_cut"], serde_json::json!(true));
+        assert_eq!(payload["cap_kb"], serde_json::json!(1));
+        assert_eq!(
+            payload["input_chars"],
+            serde_json::json!(body.chars().count()),
+            "the real size survives the cut"
+        );
+        assert_eq!(
+            payload["input_fnv1a"],
+            serde_json::json!(payload_fingerprint(&body)),
+            "the fingerprint identifies the full payload"
+        );
+    }
+
+    /// A payload inside the budget is stored verbatim, metadata included: the
+    /// cap must not add a byte to the common (small) row.
+    #[test]
+    fn save_interaction_log_keeps_small_payloads_verbatim() {
+        let _guard = BUDGET_LOCK.lock().unwrap();
+        let conn = test_conn_with_log();
+        save_interaction_log(
+            &conn,
+            "s",
+            "tool",
+            "tools",
+            "read",
+            "{\"path\":\"a\"}",
+            "ok",
+            None,
+            3,
+            Some("{\"k\":1}"),
+        )
+        .unwrap();
+        let (input, output, metadata) = stored_log_row(&conn);
+        assert_eq!(input, "{\"path\":\"a\"}");
+        assert_eq!(output, "ok");
+        assert_eq!(metadata, "{\"k\":1}", "small payloads pay no metadata tax");
+    }
+
+    /// Rows written before the budget existed are rewritten in place: the row
+    /// count and every small row are untouched, only the middle of an oversized
+    /// payload goes away (and a second run has nothing left to do).
+    #[test]
+    fn shrink_log_payloads_rewrites_oversized_rows_only() {
+        let _guard = BUDGET_LOCK.lock().unwrap();
+        let conn = test_conn_with_log();
+        let big = format!("HEAD{}-TAIL", "y".repeat(64 * 1024));
+        conn.execute(
+            "INSERT INTO interaction_log \
+             (session_id, interaction_type, input_data, output_data, metadata) \
+             VALUES ('s', 'llm_api', ?1, '', '{}')",
+            rusqlite::params![big],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO interaction_log \
+             (session_id, interaction_type, input_data, output_data, metadata) \
+             VALUES ('s', 'tool', 'small', 'small', '{}')",
+            [],
+        )
+        .unwrap();
+
+        assert_eq!(
+            shrink_log_payloads(&conn, 1).unwrap(),
+            1,
+            "only the oversized row is rewritten"
+        );
+
+        let rows: Vec<(String, String)> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT input_data, COALESCE(metadata, '{}') \
+                     FROM interaction_log ORDER BY id",
+                )
+                .unwrap();
+            let mapped = stmt
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .unwrap();
+            mapped.filter_map(Result::ok).collect()
+        };
+        assert_eq!(rows.len(), 2, "a rewrite never deletes a row");
+        assert!(rows[0].0.starts_with("HEAD"));
+        assert!(rows[0].0.ends_with("-TAIL"));
+        assert!(rows[0].0.contains("chars cut from the log"));
+        assert_eq!(rows[1].0, "small");
+        let meta: serde_json::Value = serde_json::from_str(&rows[0].1).unwrap();
+        assert_eq!(meta["payload"]["input_cut"], serde_json::json!(true));
+        assert_eq!(meta["payload"]["cap_kb"], serde_json::json!(1));
+        assert_eq!(
+            shrink_log_payloads(&conn, 1).unwrap(),
+            0,
+            "a second run is a no-op"
+        );
+    }
+
+    /// The maintenance path must hand the space back: shrinking rows leaves the
+    /// file size unchanged until the `VACUUM`, which is why both live in
+    /// `compact_logs_at`.
+    #[test]
+    fn compact_logs_at_shrinks_the_file_on_disk() {
+        let dir = std::env::temp_dir().join(format!(
+            "chat-compact-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("chat.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute(
+                "CREATE TABLE interaction_log (\
+                    id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, interaction_type TEXT, \
+                    actor TEXT, action_name TEXT, input_data TEXT, output_data TEXT, \
+                    error_message TEXT, duration_ms INTEGER, metadata TEXT, \
+                    timestamp DATETIME DEFAULT CURRENT_TIMESTAMP)",
+                [],
+            )
+            .unwrap();
+            let body = "z".repeat(2 * 1024 * 1024);
+            for _ in 0..2 {
+                conn.execute(
+                    "INSERT INTO interaction_log \
+                     (session_id, interaction_type, input_data, output_data, metadata) \
+                     VALUES ('s', 'llm_api', ?1, '', '{}')",
+                    rusqlite::params![body],
+                )
+                .unwrap();
+            }
+            // One transcript row with an inline image: the compaction moves the
+            // base64 into the attachment store next to the database.
+            conn.execute(
+                "CREATE TABLE history (\
+                    id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, role TEXT, \
+                    content TEXT, attachments TEXT)",
+                [],
+            )
+            .unwrap();
+            let picture = format!("data:image/png;base64,{}", "A".repeat(1024 * 1024));
+            conn.execute(
+                "INSERT INTO history (session_id, role, content) VALUES ('s', 'user', ?1)",
+                rusqlite::params![format!(
+                    r#"[{{"type":"image_url","image_url":{{"url":"{picture}"}}}}]"#
+                )],
+            )
+            .unwrap();
+        }
+
+        let result = compact_logs_at(&path, 0, 1).unwrap();
+        assert_eq!(result.rows_shrunk, 2);
+        assert_eq!(result.rows_externalised, 1);
+        let store = dir.join("attachments");
+        assert!(
+            std::fs::read_dir(&store)
+                .map(|entries| entries.count())
+                .unwrap_or(0)
+                == 1,
+            "the transcript's picture now lives in the store"
+        );
+        assert!(
+            result.bytes_before > 3_000_000,
+            "the file starts big: {}",
+            result.bytes_before
+        );
+        assert!(
+            result.bytes_after * 4 < result.bytes_before,
+            "…and ends small: {} -> {}",
+            result.bytes_before,
+            result.bytes_after
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A stored payload must come back byte for byte — the model has to see the
+    /// same `data:` URL it saw before the row was externalised, and every other
+    /// byte of the row (key order, spacing) has to survive.
+    #[test]
+    fn externalised_payload_round_trips_byte_for_byte() {
+        let dir = std::env::temp_dir().join(format!(
+            "chat-attachment-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let store = dir.join("attachments");
+        let payload = format!("data:image/png;base64,{}", "A".repeat(4096));
+        let content = format!(
+            r#"[{{"type":"text","text":"看图"}},{{"type":"image_url","image_url":{{"url":"{payload}"}}}}]"#
+        );
+
+        let stored = externalize_json(&store, &content);
+        assert!(!stored.contains(&payload), "the base64 left the row");
+        let names = sentinel_names(&stored);
+        assert_eq!(names.len(), 1);
+        assert_eq!(
+            std::fs::read_to_string(store.join(&names[0])).unwrap(),
+            payload,
+            "the stored file is the exact data URL"
+        );
+
+        assert_eq!(restore_json(&store, &stored), content, "round trip is exact");
+
+        // Below the inline threshold nothing is externalised: a file per 2 KB
+        // would be more directory entries than saved bytes.
+        let small = r#"{"data_url":"data:image/png;base64,AAAA"}"#;
+        assert_eq!(externalize_json(&store, small), small);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The reader inflates stored payloads, and the collector keeps exactly the
+    /// files some row still references.
+    #[test]
+    fn session_messages_inflate_payloads_and_gc_keeps_referenced_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "chat-attachment-db-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("chat.db");
+        let store = dir.join("attachments");
+        let payload = format!("data:image/jpeg;base64,{}", "B".repeat(3000));
+        let content = format!(r#"[{{"type":"image_url","image_url":{{"url":"{payload}"}}}}]"#);
+        let stored = externalize_json(&store, &content);
+        std::fs::write(store.join("orphan.dataurl"), "data:image/png;base64,AAAA").unwrap();
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute(
+                "CREATE TABLE history (\
+                    id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, role TEXT, content TEXT, \
+                    timestamp DATETIME DEFAULT CURRENT_TIMESTAMP, tool_calls TEXT, \
+                    reasoning_content TEXT, attachments TEXT, injections TEXT, error TEXT, \
+                    status TEXT, usage_meta TEXT)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO history (session_id, role, content) VALUES ('s', 'user', ?1)",
+                rusqlite::params![stored],
+            )
+            .unwrap();
+
+            let messages = query_session_messages(&conn, "s").unwrap();
+            assert_eq!(
+                messages[0].content, content,
+                "the reader restores the data URL"
+            );
+
+            assert_eq!(gc_attachments(&conn), 1, "only the orphan goes away");
+            assert!(
+                store.join("orphan.dataurl").exists() == false,
+                "the unreferenced file is gone"
+            );
+            assert_eq!(queries_plain_content(&conn), 1);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Number of rows whose stored `content` still holds a payload reference.
+    fn queries_plain_content(conn: &Connection) -> usize {
+        conn.query_row(
+            "SELECT COUNT(*) FROM history WHERE content LIKE '%attachment://%'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap_or(0) as usize
     }
 
     /// The Monitor's session report must read token usage from `api_requests`

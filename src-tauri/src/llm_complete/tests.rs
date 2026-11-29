@@ -908,6 +908,31 @@ fn file_part(name: &str, data: &str) -> Value {
 }
 
 #[test]
+fn unresolved_stored_payload_becomes_a_text_part() {
+    // `attachment://…` is a payload the reader could not inflate (its file is
+    // gone). Forwarding it as an image URL fails the request on every retry, so
+    // it degrades to a named text part — and a real data URL is left alone.
+    let mut body = user_body(json!([
+        { "type": "text", "text": "看图" },
+        { "type": "image_url", "image_url": { "url": "attachment://abc.dataurl" } },
+        { "type": "image_url", "image_url": { "url": "data:image/png;base64,AAAA" } },
+    ]));
+    stream::normalize_content_parts(&mut body);
+    let parts = body["messages"][1]["content"].as_array().unwrap();
+    assert_eq!(parts.len(), 3);
+    assert_eq!(parts[1]["type"], json!("text"));
+    assert!(parts[1]["text"]
+        .as_str()
+        .unwrap()
+        .contains("attachment://abc.dataurl"));
+    assert_eq!(parts[2]["type"], json!("image_url"));
+    assert_eq!(
+        parts[2]["image_url"]["url"],
+        json!("data:image/png;base64,AAAA")
+    );
+}
+
+#[test]
 fn image_inside_a_file_part_becomes_an_image_url() {
     // A mis-classified screenshot: the part type says file, the bytes say png.
     let mut body = user_body(json!([

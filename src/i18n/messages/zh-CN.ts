@@ -528,9 +528,6 @@ const zhCN: Messages = {
             retention: "日志保留天数",
             retentionHint:
                 "启动时和压缩数据库时删除更早的日志。0 = 永久保留。",
-            vacuumAfterDelete: "删除会话后压缩数据库",
-            vacuumAfterDeleteHint:
-                "删会话只释放行、不缩小文件。打开后，只要腾出 32 MB 以上就在后台重写文件；运行中不影响使用，但需要与数据库等量的空闲磁盘。",
             monitors: "监视器",
             monitorsHint: "每行打开只读对话框；运行中的回合在结束后可读。",
             interactionMonitor: "交互监视器",
@@ -979,6 +976,9 @@ const zhCN: Messages = {
         compactConfirm:
             "删除超过保留期的日志？聊天记录会保留。",
         compacting2: "正在压缩…可能需要几秒钟",
+        vacuumAfterDelete: "删除会话后压缩",
+        vacuumAfterDeleteHint:
+            "删会话只释放行、不缩小文件。打开后，只要腾出 32 MB 以上就在后台重写文件；运行中不影响使用，但需要与数据库等量的空闲磁盘。",
         interactions: "交互记录（{count}）",
         cacheChip: "缓存 {percent}%",
         thinkingChip: "思考 {duration}",
@@ -995,12 +995,14 @@ const zhCN: Messages = {
         input: "输入",
         output: "输出",
         metadata: "元数据",
+        capped: "日志按 {kb} KB 上限保存：原始 {chars} 字符，中间部分在此显示为省略标记。完整载荷指纹 {hash}。",
         removed: "已删除 {count} 行日志 —— 可执行压缩以释放空间",
         clearFailed: "清空失败：{error}",
         compactFailed: "压缩失败：{error}",
         compacted: "已压缩：{before} → {after}",
         freed: "（释放 {bytes}）",
         pruned: " · 清理 {count} 行过期数据",
+        shrunk: " · 重写 {count} 条超长记录",
         window: " · 保留 {days} 天",
         retentionDisabled: " · 保留策略已关闭",
         report: {

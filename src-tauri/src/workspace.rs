@@ -94,6 +94,18 @@ pub fn deliver_root(workspace_dir: &Path) -> PathBuf {
     data_root(workspace_dir).join("deliver")
 }
 
+/// Attachment payload store (`<workspace>/.data/attachments`).
+///
+/// Image payloads of the transcript live here instead of inside the database
+/// row (see the "attachment payload store" section in `db.rs`): one file per
+/// payload, named by its FNV-1a fingerprint, holding the exact `data:` URL.
+/// Content-addressed and flat on purpose — a forked or copied session keeps
+/// pointing at the same files, and `gc_attachments` drops what nothing
+/// references any more.
+pub fn attachments_root(workspace_dir: &Path) -> PathBuf {
+    data_root(workspace_dir).join("attachments")
+}
+
 /// Validate a session id that is about to become a directory name.
 ///
 /// Both `<workspace>/.data/deliver/<session-id>/` and

@@ -584,9 +584,6 @@ const en = {
             retention: "Log retention (days)",
             retentionHint:
                 "Delete logs older than this at startup and on Compact DB. 0 = keep forever.",
-            vacuumAfterDelete: "Compact the database after deleting a chat",
-            vacuumAfterDeleteHint:
-                "Deleting a conversation frees rows, not disk. With this on, the file is rewritten afterwards when at least 32 MB became free; it runs in the background but needs free space equal to the database size.",
             monitors: "Monitors",
             monitorsHint: "Each row opens a read-only dialog; a running turn shows after it ends.",
             interactionMonitor: "Interaction monitor",
@@ -1055,6 +1052,9 @@ const en = {
         compactConfirm:
             "Delete logs older than the retention window? Chat history is kept.",
         compacting2: "Compacting… this can take a few seconds",
+        vacuumAfterDelete: "Compact after deleting a chat",
+        vacuumAfterDeleteHint:
+            "Deleting a conversation frees rows, not disk. With this on the file is rewritten afterwards (in the background) once at least 32 MB became free; the rewrite needs free space equal to the database size.",
         interactions: "Interactions ({count})",
         cacheChip: "Cache {percent}%",
         thinkingChip: "thought {duration}",
@@ -1071,6 +1071,7 @@ const en = {
         input: "Input",
         output: "Output",
         metadata: "Metadata",
+        capped: "Stored capped at {kb} KB — {chars} char(s) were logged in full, the middle is replaced here. Full-payload fingerprint {hash}.",
         removed: {
             one: "Removed {count} log row — compact to free the space",
             other: "Removed {count} log rows — compact to free the space",
@@ -1080,6 +1081,7 @@ const en = {
         compacted: "Compacted: {before} → {after}",
         freed: " (freed {bytes})",
         pruned: " · pruned {count} expired rows",
+        shrunk: " · rewrote {count} oversized row(s)",
         window: " · window {days}d",
         retentionDisabled: " · retention disabled",
         report: {

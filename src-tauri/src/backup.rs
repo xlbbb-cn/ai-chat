@@ -14,6 +14,7 @@
 //! workspace/scripts/...   run_shell script library
 //! workspace/mcp/...       self-built MCP servers (evolution mode)
 //! workspace/deliver/...   sub-agent deliverables, one dir per chat session
+//! workspace/attachments/...  image payloads the transcript references
 //! workspace/mcp.conf      roster of those servers (merged with mcp_servers.json)
 //! workspace/skills.status workspace skill enablement + metadata
 //! chat.db                 SQLite snapshot (VACUUM INTO)
@@ -38,7 +39,7 @@ use crate::{agents, apply_config, experience, mcp, AppConfig, AppState};
 
 /// Workspace-scoped state directories that are part of a backup, as
 /// `(zip name, path under <workspace>/.data)`.
-fn workspace_backup_dirs(workspace_dir: &Path) -> [(&'static str, PathBuf); 6] {
+fn workspace_backup_dirs(workspace_dir: &Path) -> [(&'static str, PathBuf); 7] {
     [
         ("memory", crate::workspace::memory_root(workspace_dir)),
         ("todos", crate::workspace::todos_root(workspace_dir)),
@@ -46,6 +47,10 @@ fn workspace_backup_dirs(workspace_dir: &Path) -> [(&'static str, PathBuf); 6] {
         ("scripts", crate::workspace::scripts_root(workspace_dir)),
         ("mcp", crate::workspace::mcp_root(workspace_dir)),
         ("deliver", crate::workspace::deliver_root(workspace_dir)),
+        // The transcript's image payloads are files, not rows (see `db.rs`):
+        // a backup that carried `chat.db` alone would restore rows whose
+        // pictures are gone.
+        ("attachments", crate::workspace::attachments_root(workspace_dir)),
     ]
 }
 

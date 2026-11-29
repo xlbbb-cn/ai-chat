@@ -432,12 +432,13 @@ pub(crate) fn apply_config(
     // A changed failure limit must also release tools that were disabled under
     // the old value: raising the limit is how a user un-breaks a session
     // without restarting the app.
-    let previous_failure_limit = {
+    let (previous_failure_limit, log_payload_max_kb) = {
         let mut current = state.config.lock().unwrap();
         let previous = current.tool_failure_limit;
         *current = config;
-        previous
+        (previous, current.log_payload_max_kb)
     };
+    db::set_log_payload_max_kb(log_payload_max_kb);
     let failure_limit_changed =
         previous_failure_limit != state.config.lock().unwrap().tool_failure_limit;
     if failure_limit_changed {
@@ -714,6 +715,18 @@ pub struct AppConfig {
     /// Chat history is never pruned.
     #[serde(default = "db::default_log_retention_days")]
     pub log_retention_days: u32,
+    /// Per-payload budget (KiB) for one row of the log tables: the head and the
+    /// tail of `input_data` / `output_data` are kept, the middle is cut and
+    /// marked, and the payload's real size + fingerprint move into the row's
+    /// metadata.
+    ///
+    /// One `llm_api` row holds the *whole* prompt of its round, which is what
+    /// inflates `chat.db`: a 10 674-round history measured 4.3 GB — 94 % of the
+    /// file — while the transcript itself was 45 MB. The prompt is rebuilt from
+    /// `history` and never read back from this table, so the cap costs no
+    /// reasoning quality. `0` keeps full payloads (the pre-budget behaviour).
+    #[serde(default = "db::default_log_payload_max_kb")]
+    pub log_payload_max_kb: u32,
     /// Rewrite the database file (`VACUUM`) after a chat session is deleted,
     /// so the rows just removed hand their disk space back right away instead
     /// of at the next "Compact DB".
@@ -782,6 +795,7 @@ impl Default for AppConfig {
             check_updates_on_startup: true,
             include_prerelease_updates: false,
             log_retention_days: db::default_log_retention_days(),
+            log_payload_max_kb: db::default_log_payload_max_kb(),
             vacuum_after_session_delete: false,
             single_instance: true,
             notify_when_hidden: true,
@@ -2133,6 +2147,11 @@ pub fn run() {
                 );
             }
 
+            // The log payload budget is process-global (the write path has no
+            // config handle), so it is pushed in before the first request can
+            // be logged.
+            db::set_log_payload_max_kb(config.log_payload_max_kb);
+
             app.manage(AppState {
                 config: Mutex::new(config),
                 config_path,
@@ -2175,6 +2194,11 @@ pub fn run() {
             app.manage(sleep_lock.clone());
             app.manage(timer::TimerRegistry::load(timers_path, sleep_lock));
             timer::restore_on_startup(app.handle());
+
+            // A database inflated by an older build (full prompts in every log
+            // row) is brought back to the budget once per launch, in the
+            // background: rewrite the oversized rows, then `VACUUM`.
+            db::startup_maintenance(app.handle().clone());
 
             // Window title: the active workspace, tagged when this is a shadow
             // window so two of them are distinguishable in the task bar.

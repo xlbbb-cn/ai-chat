@@ -591,6 +591,18 @@ export interface AppConfig {
    */
   log_retention_days?: number;
   /**
+   * Per-payload budget (KiB) for one row of the log tables: the head and the
+   * tail of a payload are kept, the middle is cut and marked, and the payload's
+   * real size + fingerprint move into the row's metadata.
+   *
+   * One `llm_api` row holds the whole prompt of its round, which is what
+   * inflates the database (a 10 674-round history measured 4.3 GB against a
+   * 45 MB transcript). The prompt is rebuilt from the message history and never
+   * read back from the log, so the cap costs no reasoning quality. 0 keeps full
+   * payloads.
+   */
+  log_payload_max_kb?: number;
+  /**
    * Rewrite the database file after a chat session is deleted, so its disk
    * space comes back at once instead of at the next "Compact DB". Off by
    * default: the rewrite takes seconds on a large file.

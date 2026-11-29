@@ -13,6 +13,13 @@ interface Props {
      * the panel shows a "wait for the turn" notice instead of reading them.
      */
     busy?: boolean;
+    /**
+     * Settings → Debug used to own this switch; the maintenance actions own it
+     * now, so it sits next to "Compact DB". The parent keeps the config value
+     * (and persists it on change, like the language picker).
+     */
+    sessionVacuum?: boolean;
+    onSessionVacuumChange?: (enabled: boolean) => void;
     onClose: () => void;
 }
 
@@ -111,6 +118,34 @@ function rowReasoningMs(metadata: string | undefined): number | null {
 }
 
 /**
+ * A log payload is stored capped (`log_payload_max_kb`): the head and the tail
+ * are kept and the middle is replaced by a marker, so the body alone looks like
+ * a request that stops mid-sentence. The metadata carries the real size and the
+ * fingerprint of the full payload; `null` means it was stored whole.
+ */
+interface PayloadInfo {
+    chars: number;
+    capKb: number;
+    hash: string;
+}
+
+function payloadInfo(metadata: string | undefined, side: "input" | "output"): PayloadInfo | null {
+    if (!metadata || metadata === "{}") return null;
+    try {
+        const parsed = JSON.parse(metadata) as { payload?: Record<string, unknown> };
+        const payload = parsed.payload;
+        if (!payload || payload[`${side}_cut`] !== true) return null;
+        return {
+            chars: typeof payload[`${side}_chars`] === "number" ? (payload[`${side}_chars`] as number) : 0,
+            capKb: typeof payload.cap_kb === "number" ? (payload.cap_kb as number) : 0,
+            hash: typeof payload[`${side}_fnv1a`] === "string" ? (payload[`${side}_fnv1a`] as string) : "",
+        };
+    } catch {
+        return null;
+    }
+}
+
+/**
  * Error rows of the dispatch path. `mcp_call` is the *failure* row of an MCP
  * call (`mcp_response` is the success one) — see `log_interaction` in
  * `src-tauri/src/llm_complete.rs`.
@@ -152,7 +187,13 @@ function ReportTile({
     );
 }
 
-export function MonitorPanel({ sessionId, busy = false, onClose }: Props) {
+export function MonitorPanel({
+    sessionId,
+    busy = false,
+    sessionVacuum = false,
+    onSessionVacuumChange,
+    onClose,
+}: Props) {
     const { t, locale } = useI18n();
     const [interactions, setInteractions] = useState<InteractionLogRecord[]>([]);
     const [selectedInteraction, setSelectedInteraction] = useState<InteractionLogDetail | null>(null);
@@ -278,6 +319,7 @@ export function MonitorPanel({ sessionId, busy = false, onClose }: Props) {
                 }) +
                 (freed > 0 ? t("monitor.freed", { bytes: formatBytes(freed) }) : "") +
                 (result.rows_pruned > 0 ? t("monitor.pruned", { count: result.rows_pruned.toLocaleString() }) : "") +
+                (result.rows_shrunk > 0 ? t("monitor.shrunk", { count: result.rows_shrunk.toLocaleString() }) : "") +
                 window
             );
         } catch (err) {
@@ -298,6 +340,10 @@ export function MonitorPanel({ sessionId, busy = false, onClose }: Props) {
             : null;
     const reportEmpty = !stats || (stats.requests === 0 && stats.interactions === 0);
 
+    // A capped payload says so above the body (see `payloadInfo`).
+    const inputPayload = selectedInteraction ? payloadInfo(selectedInteraction.metadata, "input") : null;
+    const outputPayload = selectedInteraction ? payloadInfo(selectedInteraction.metadata, "output") : null;
+
     return (
         <div className="monitor-overlay" role="dialog" aria-modal="true" aria-label={t("monitor.aria")}>
             <div className="monitor-shell">
@@ -305,6 +351,15 @@ export function MonitorPanel({ sessionId, busy = false, onClose }: Props) {
                     <h2>{t("monitor.title")}</h2>
                     <div className="monitor-controls">
                         {status && <span className="monitor-status">{status}</span>}
+                        <label className="monitor-toggle" title={t("monitor.vacuumAfterDeleteHint")}>
+                            <input
+                                type="checkbox"
+                                checked={sessionVacuum}
+                                disabled={!onSessionVacuumChange}
+                                onChange={(e) => onSessionVacuumChange?.(e.target.checked)}
+                            />
+                            <span>{t("monitor.vacuumAfterDelete")}</span>
+                        </label>
                         <button
                             type="button"
                             className="monitor-action-btn"
@@ -466,11 +521,29 @@ export function MonitorPanel({ sessionId, busy = false, onClose }: Props) {
 
                                         <div className="detail-section">
                                             <label className="detail-label">{t("monitor.input")}</label>
+                                            {inputPayload && (
+                                                <div className="detail-note">
+                                                    {t("monitor.capped", {
+                                                        kb: inputPayload.capKb.toLocaleString(),
+                                                        chars: inputPayload.chars.toLocaleString(),
+                                                        hash: inputPayload.hash,
+                                                    })}
+                                                </div>
+                                            )}
                                             <pre className="detail-code">{tryParseJson(selectedInteraction.input_data)}</pre>
                                         </div>
 
                                         <div className="detail-section">
                                             <label className="detail-label">{t("monitor.output")}</label>
+                                            {outputPayload && (
+                                                <div className="detail-note">
+                                                    {t("monitor.capped", {
+                                                        kb: outputPayload.capKb.toLocaleString(),
+                                                        chars: outputPayload.chars.toLocaleString(),
+                                                        hash: outputPayload.hash,
+                                                    })}
+                                                </div>
+                                            )}
                                             <pre className="detail-code">{tryParseJson(selectedInteraction.output_data)}</pre>
                                         </div>
 

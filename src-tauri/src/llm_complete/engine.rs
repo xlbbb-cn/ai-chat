@@ -993,11 +993,38 @@ pub(crate) fn render_embedded_roles(roles: &[db::EmbeddedRole]) -> String {
     block
 }
 
+/// Identity of one round's prompt, kept in the log metadata.
+///
+/// `interaction_log.input_data` holds the whole prompt of the round but is
+/// capped to `log_payload_max_kb`, so this is what survives the cut: how many
+/// messages the round sent, their roles, the serialized size and an FNV-1a
+/// fingerprint that recognises the same prompt across rounds without storing it
+/// again.
+fn prompt_digest(snapshot: &Value, body: &str) -> Value {
+    let messages = snapshot
+        .get("messages")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut roles = serde_json::Map::new();
+    for message in &messages {
+        let role = message.get("role").and_then(Value::as_str).unwrap_or("?");
+        let count = roles.get(role).and_then(Value::as_u64).unwrap_or(0);
+        roles.insert(role.to_string(), json!(count + 1));
+    }
+    json!({
+        "messages": messages.len(),
+        "roles": Value::Object(roles),
+        "chars": body.chars().count(),
+        "fnv1a": crate::db::payload_fingerprint(body),
+    })
+}
+
 /// Record one streamed request in the API monitor and the interaction log.
 ///
-/// Metrics only: the full prompt is already stored once in
-/// `interaction_log.input_data`, and writing a second copy doubled the
-/// database size. Side effects are logging only — the loop state is untouched.
+/// Metrics only: the full prompt is stored (capped) in
+/// `interaction_log.input_data`, and writing a second copy doubled the database
+/// size. Side effects are logging only — the loop state is untouched.
 fn log_request_round(
     state: &State<'_, AppState>,
     session_id: &str,
@@ -1056,6 +1083,13 @@ fn log_request_round(
             // timings ride along so the detail pane can explain the wait.
             let usage_metadata = {
                 let mut meta = serde_json::Map::new();
+                // The prompt body is capped on the way into the log
+                // (`db::save_interaction_log`), so the digest is what still
+                // identifies this round once the middle of it was cut.
+                meta.insert(
+                    "prompt".into(),
+                    prompt_digest(request_snapshot, &request_body_display),
+                );
                 if let Some(cached) = sr.cached_tokens {
                     meta.insert("prompt_tokens".into(), json!(sr.prompt_tokens));
                     meta.insert("cached_tokens".into(), json!(cached));
@@ -1109,6 +1143,9 @@ fn log_request_round(
             );
             // Log to interaction_log table
             let request_body_display = request_snapshot.to_string();
+            let prompt_metadata =
+                json!({ "prompt": prompt_digest(request_snapshot, &request_body_display) })
+                    .to_string();
             log_interaction(
                 &db,
                 &session_id,
@@ -1119,7 +1156,7 @@ fn log_request_round(
                 String::new(),
                 Some(err.clone()),
                 duration_ms,
-                None,
+                Some(prompt_metadata),
             );
             drop(db);
             log_event(

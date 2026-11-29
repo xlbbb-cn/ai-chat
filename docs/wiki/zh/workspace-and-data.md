@@ -77,11 +77,15 @@
       .link-token              服务式插件的一次性连接令牌
     deliver/
       <session-id>/<batch-id>/ 子智能体交付物交换区：shared/ + 每个任务一个目录
+    attachments/
+      <fnv1a>.dataurl          聊天里的图片载荷：数据库只存 attachment:// 引用
     tmp/
       pdf/<stem>-<digest>.md   缓存的 @ 提及 PDF→Markdown 转换
 ```
 
 `scripts/`、`tmp/` 与 `deliver/` 在启动时创建。`deliver/` 与其会话同寿——它纳入配置备份，会话删除时一并消失；可从标题栏 `⋯` 菜单（**打开交付物目录**）或任务监视器刷新按钮旁进入。`tmp/` 是纯草稿区：直接放在其中的普通文件一天后过期。脚本库会列给模型，也纳入配置备份。`plugins/` 不会自动创建：它完全由你（或助手）放文件进来，见 [插件](插件)。
+
+`attachments/` 保存带图消息的图片载荷（每个文件的文件名是内容的指纹，同一张图只存一份），数据库行里只留 `attachment://` 引用，读历史时再还原成原来的 `data:` URL——发给模型的字节不变。它纳入配置备份；被删会话留下的孤立文件在下次启动时回收。
 
 Windows 上该目录带隐藏属性；macOS/Linux 靠点前缀隐藏。
 

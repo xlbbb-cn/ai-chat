@@ -65,6 +65,10 @@
 .monitor-controls {
     display: flex;
     align-items: center;
+    /* The row carries a preference switch plus three actions: wrap instead of
+       squeezing them when the panel is narrow. */
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 10px;
 }
 
@@ -89,6 +93,31 @@
     height: 6px;
     border-radius: 50%;
     background: var(--c-success);
+}
+
+/* Preference owned by the maintenance actions ("compact after deleting a
+   chat"): a compact switch, with the explanation in its title. */
+.monitor-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--c-muted);
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+}
+
+.monitor-toggle input {
+    width: 13px;
+    height: 13px;
+    margin: 0;
+    accent-color: var(--c-accent-text);
+    cursor: pointer;
+}
+
+.monitor-toggle input:disabled {
+    cursor: default;
 }
 
 .monitor-action-btn {
@@ -391,6 +420,19 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     overflow-x: auto;
+}
+
+/* Says a payload was stored capped, above the body itself. */
+.detail-note {
+    margin-bottom: 6px;
+    padding: 6px 9px;
+    background: var(--c-surface-2);
+    border-left: 2px solid var(--c-warning, var(--c-accent-text));
+    border-radius: var(--r-sm);
+    color: var(--c-muted);
+    font-size: 11px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
 }
 
 /* ─── Session report (bottom third) ─────────────────────────────────────────── */

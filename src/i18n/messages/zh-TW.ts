@@ -528,9 +528,6 @@ const zhTW: Messages = {
             retention: "日誌保留天數",
             retentionHint:
                 "啟動時與壓縮資料庫時刪除更早的日誌。0 = 永久保留。",
-            vacuumAfterDelete: "刪除會話後壓縮資料庫",
-            vacuumAfterDeleteHint:
-                "刪會話只釋放列、不縮小檔案。開啟後，只要騰出 32 MB 以上就在背景重寫檔案；執行中不影響使用，但需要與資料庫等量的空閒磁碟。",
             monitors: "監視器",
             monitorsHint: "每一列開啟唯讀對話框；執行中的回合在結束後可讀。",
             interactionMonitor: "互動監視器",
@@ -979,6 +976,9 @@ const zhTW: Messages = {
         compactConfirm:
             "刪除超過保留期的日誌？聊天記錄會保留。",
         compacting2: "正在壓縮…可能需要幾秒鐘",
+        vacuumAfterDelete: "刪除會話後壓縮",
+        vacuumAfterDeleteHint:
+            "刪會話只釋放列、不縮小檔案。開啟後，只要騰出 32 MB 以上就在背景重寫檔案；執行中不影響使用，但需要與資料庫等量的空閒磁碟。",
         interactions: "互動記錄（{count}）",
         cacheChip: "快取 {percent}%",
         thinkingChip: "思考 {duration}",
@@ -995,12 +995,14 @@ const zhTW: Messages = {
         input: "輸入",
         output: "輸出",
         metadata: "中繼資料",
+        capped: "日誌依 {kb} KB 上限保存：原始 {chars} 字元，中間部分在此顯示為省略標記。完整載荷指紋 {hash}。",
         removed: "已刪除 {count} 筆日誌 —— 可執行壓縮以釋放空間",
         clearFailed: "清除失敗：{error}",
         compactFailed: "壓縮失敗：{error}",
         compacted: "已壓縮：{before} → {after}",
         freed: "（釋放 {bytes}）",
         pruned: " · 清理 {count} 筆過期資料",
+        shrunk: " · 重寫 {count} 筆超長記錄",
         window: " · 保留 {days} 天",
         retentionDisabled: " · 保留策略已關閉",
         report: {
