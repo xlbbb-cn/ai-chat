@@ -9,6 +9,46 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.10.0](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.10.0) — 2026-11-29
+
+### 新增
+
+- **tools**: run_cmd 并入 run_shell，执行统一走固定 shell ([`9a91edd`](https://github.com/xlbbb-cn/ai-chat/commit/9a91eddd5c3419d90470bcde0f2e3e2ae54dc82f))
+  - run_type "direct"：code + timeout_seconds
+  - serve action "start"：code + run_in_background: true（serve 本身即分离进程，不取 timeout）
+  - serve action "stop"：serve_id
+  - serve action "list"：无 serve 的 run_in_background 由 tool_call 的剥旗分支放行，避免被通用后台包装层以 "run_in_background is not supported" 拒绝。
+  - execute/run_cmd.rs 整体，process.rs 的 direct 通道（validate_path_resolved_program、 reject_shell_interpreter、run_program_timed、OutputDecodeHint::Direct）与 split_command_line
+  - risk.rs 的 direct 白名单分支与库脚本体扫描（script_destructive_regex / push_script_hit / scan_script_body）
+  - scripts.rs 的 resolve / render_list / 内容扫描 / 按哈希批准索引（ScriptEntry 精简为 file_name + name + description）
+  - TOOL_DEPENDENCIES / enforce_tool_dependencies，以及 allowed_commands 强制链 （ToolContext、execute_tool、run_tool_call、后台启动、memory 工具、engine 的贯穿参数）
+  - .data/scripts 恒挂在 run_shell 子进程的 PATH 上（serve 继承）；.ps1/.cmd/.exe 可裸名调用， 其余走解释器；重复执行成功的脚本体提示存成 .ps1
+  - 脚本通道与 serve 共用同一套风险报告、语法门与确认链
+  - run_cmd 进 RETIRED_TOOL_IDS，但按 TOOL_ID_MIGRATIONS 改写为 run_shell（去重）， 只选过 run_cmd 的旧配置不会丢能力
+  - agents/config.rs 加 v6 迁移，把子智能体 allowed_tools 里的 run_cmd 换成 run_shell
+  - 模型调用 run_cmd 时返回一句迁移提示（不是别名，不进 schema）
+  - 技能 allowed-commands 不再强制，只作为提示词里的建议命令集
+  - .data/scripts 库脚本不再做内容扫描与按哈希批准，风险分级 + 确认是唯一闸门
+- **history,db**: 删除会话彻底清理，可选删后压缩数据库 ([`1c5f4a3`](https://github.com/xlbbb-cn/ai-chat/commit/1c5f4a39b3b1aca83542a918cbacce8538619b4d))
+  - db: purge_session_rows 在一个事务里删掉会话名下的全部行（agent_tasks 先删， 它们挂在 agent_missions 上且无外键），delete_history 改用它并记录各类行数；
+  - workspace: 抽出 validate_session_id，新增 session_todos_root，删除会话时连同 .data/deliver/<id>/ 与 .data/todos/<id>/ 两个目录一起删；
+  - timer: cancel_for_session 取消该会话所有待触发的计时器——否则计时器醒来会把 消息重新注入一个已经不存在的对话（已挂起的 sleeper 醒来查不到 id，自动变成空操作）；
+  - db: prune_orphan_session_rows 启动时（以及切换工作区重开库时）扫掉「日志表里有、 会话已不存在」且超过 60 分钟的残行，修复旧版本留下的数据，也给新会话 id 的复用留出 余量；reclaimable_bytes 用 freelist 页数算出 VACUUM 能归还多少；
+  - 新增配置 config.vacuum_after_session_delete（默认关）：删除会话后若腾出 32 MB 以上，就在 blocking 线程上重写一次文件，命令本身立刻返回；低于阈值只把空闲页留给 后续写入。设置页调试区加了开关，i18n 三份、types.ts 同步；
+  - HistoryPanel: 新增 onDeletedSession 回调。删掉的正好是当前会话、且列表里已经没有 可切换的会话时，界面上的对话不能再留着——它的行已经没了，下一条消息会拿这个 id 重新 建出一个只剩新内容的会话；App 收到回调后重置到新对话；
+  - docs: 中英文 wiki 的 monitor / workspace 页说明删除会话会带走什么、文件大小何时 才变小，以及这个开关。
+
+### 修复
+
+- **tools**: 非零退出码也算工具失败，STDERR 摘录不再只看首行 ([`aa4b92d`](https://github.com/xlbbb-cn/ai-chat/commit/aa4b92dc18ab72e5da32881826053c3752ffacbe))
+- **build**: 给 cargo 测试 harness 链接 comctl32 v6 清单 ([`9c17a91`](https://github.com/xlbbb-cn/ai-chat/commit/9c17a91c57e1e83dbb741fb256917f3a951ec90f))
+
+### 测试
+
+- **tools**: 对齐应用托管目录与脚本提示的断言 ([`71aaa7a`](https://github.com/xlbbb-cn/ai-chat/commit/71aaa7a000e91070ce50a9f4a673e040d01ff5f3))
+
+**完整对比**：[v3.9.2...v3.10.0](https://github.com/xlbbb-cn/ai-chat/compare/v3.9.2...v3.10.0)
+
 ## [v3.9.2](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.9.2) — 2026-11-29
 
 ### 新增
