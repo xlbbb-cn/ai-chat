@@ -27,15 +27,8 @@ pub fn tool_definition() -> Value {
         "type": "function",
         "function": {
             "name": "plugin",
-            "description": "Plugin system. The chain is: you -> this tool -> the plugin message bus -> N long-lived plugin instances. Plugins live in `<workspace>/.data/plugins/<id>/` (`plugin.json` + an entry script); each plugin runs `instances` child processes that speak line-delimited JSON, and every declared tool is also advertised directly as `plugin_<id>_<tool>`.\n\n\
-                `action: \"list\"` — installed plugins, their tools, live instances and the bus/log counters (start here).\n\
-                `action: \"call\"` — send one request through the bus to a plugin instance and return its reply: `{plugin, tool, args}`; optional `topic`, `timeout_ms`. The instance is chosen by least in-flight work and the call fails over to a sibling instance once.\n\
-                `action: \"publish\"` — fan one event out to every instance subscribed to `topic` (fire-and-forget, no reply).\n\
-                `action: \"events\"` — read (and optionally drain) the events an instance pushed without a request.\n\
-                `action: \"status\"` — per-instance state, pid, in-flight count, restarts, last error.\n\
-                `action: \"logs\"` — a plugin's own log ring (spawn errors, stderr, rejected lines).\n\
-                `action: \"start\"` / `\"stop\"` / `\"reload\"` — bring a plugin's instance pool up, take it down, or re-read the manifests from disk after editing `plugin.json`.\n\n\
-                A plugin that declares no tools is still usable through `call` with the tool name it accepts. Use `plugin_<id>_<tool>` for the normal path.",
+            "description": "Plugin system. The chain is: you -> this tool -> the plugin message bus -> N long-lived plugin instances. Plugins live in `<workspace>/.data/plugins/<id>/` (`plugin.json` + an entry script); each plugin runs `instances` child processes that speak line-delimited JSON, and every declared tool is also advertised directly as `plugin_<id>_<tool>` — that is the normal path for a declared tool; this tool is the bus (list / call / publish / events / status / logs / lifecycle).\n\n\
+                The `action` parameter says what each action does — start with `list`. A plugin that declares no tools is still usable through `call` with the tool name it accepts.",
             "parameters": {
                 "type": "object",
                 "properties": {

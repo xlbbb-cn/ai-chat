@@ -208,6 +208,7 @@ async fn prepare_agent_run<'a>(
         skill_access_root.as_deref(),
         true,  // sub-agent: no `use_skill` / `mcp_self`, no memory hint
         false,
+        &agent_tool_ids,
     );
 
     // Verified facts are not preloaded here either: the sub-agent searches the

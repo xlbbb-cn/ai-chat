@@ -369,6 +369,19 @@ pub async fn execute_tool(
             if !config.self_evolution_mode {
                 return "Error: mcp_self is only available in self-evolution mode.".to_string();
             }
+            // Authoring gate: the pointer block announces the manual, this makes
+            // "announced" mean "read" for the one action that writes a server.
+            if args["action"].as_str().unwrap_or("list") == "write" {
+                let locks = app.state::<crate::tools::file_locks::FileLockRegistry>();
+                if let Some(err) = crate::manuals::require_read(
+                    &locks,
+                    session_id,
+                    &workspace_dir,
+                    crate::manuals::Manual::CreateMcpServer,
+                ) {
+                    return err;
+                }
+            }
             return self::mcp_self::handle(app, &args, &workspace_dir, cancel).await;
         }
         "memory" => {

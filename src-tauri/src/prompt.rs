@@ -299,6 +299,30 @@ The plugin is copied to another machine — Windows, macOS, another Python, no p
 
 "#;
 
+/// Where the shared language/portability rules now live.
+///
+/// They used to be appended to every authoring manual, so a session that read
+/// two of them paid for the same ~5k characters twice — and the copy pushed the
+/// manual's own content away from the model's attention. Each manual now ends
+/// with this pointer; the section is seeded as its own file next to them.
+const PYTHON_POINTER: &str = "## Language and portability\n\
+     Which interpreter to use and what keeps an artifact working on another host live in \
+     `.data/manuals/python-and-portability.md` — read it once this session, before writing the \
+     artifact, and do not restate it here.\n";
+
+/// `python-and-portability` manual: the section every authoring manual shares.
+pub fn python_portability_manual() -> String {
+    let mut body = "# Language and portability (shared)\n\n\
+     Referenced by `create-skill`, `create-mcp-server` and `create-plugin`. Read it once per \
+     session, together with the first of those you open.\n\n"
+        .to_string();
+    body.push_str(PYTHON_SECTION);
+    body.push_str("\n\n");
+    body.push_str(PLUGIN_PORTABILITY_SECTION);
+    body.push_str("\n");
+    body
+}
+
 /// `create-skill` manual: how to author/edit a workspace skill by hand.
 pub fn skill_manual() -> String {
     let mut body = "# Creating / editing a skill (self-evolution)\n\n\
@@ -342,7 +366,7 @@ pub fn skill_manual() -> String {
      - Never claim a skill exists without having written AND registered it."
         .to_string();
     body.push_str("\n\n");
-    body.push_str(PYTHON_SECTION);
+    body.push_str(PYTHON_POINTER);
     body.push_str("\n");
     body.push_str(SKILL_SCRIPTS_SECTION);
     body
@@ -383,7 +407,7 @@ pub fn mcp_manual() -> String {
      - Keep servers small and focused; drop the ones no longer needed."
         .to_string();
     body.push_str("\n\n");
-    body.push_str(PYTHON_SECTION);
+    body.push_str(PYTHON_POINTER);
     body.push_str("\n");
     body.push_str(MCP_INTERPRETER_SECTION);
     body
@@ -609,9 +633,7 @@ declares `config_page` — the schema still owns defaults and validation.
 "#
         .to_string();
     body.push_str("\n");
-    body.push_str(PYTHON_SECTION);
-    body.push_str("\n");
-    body.push_str(PLUGIN_PORTABILITY_SECTION);
+    body.push_str(PYTHON_POINTER);
     body
 }
 

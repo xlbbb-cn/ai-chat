@@ -1298,13 +1298,13 @@ pub(crate) async fn plan_tasks(
         shared files go to {exchange_root}/shared. In `context`, name a dependency artifact as \
         `<task-id>/<filename>` relative to the exchange root; never paste large artifacts into a \
         description.\n\n\
-        A task may name one working directory with `cwd` (workspace-relative, e.g. \"./apps/web\") — use \
-        it whenever the request names or targets a specific project/folder, omit it (or \".\") for the \
-        workspace root, and never invent a directory the conversation does not mention.\n\n\
-        A task may also carry `images` (workspace-relative input file paths the conversation names, \
-        e.g. [\"figures/src.png\"] — for image-to-image / image-to-video agents) and `params` (a JSON \
-        object of request-template variables a cloud agent accepts, e.g. {{\"size\":\"2048x1152\",\
-        \"quality\":\"high\",\"duration\":5}}); omit both when they do not apply.\n\n\
+        Task fields, set only what the request itself implies:\n\
+        - `cwd` — the one workspace-relative directory the work happens in (e.g. \"./apps/web\"); omit \
+        it for the workspace root, and never invent a directory the conversation does not mention.\n\
+        - `images` — workspace-relative input files the conversation names, for an image/video agent \
+        (e.g. [\"figures/src.png\"]).\n\
+        - `params` — request-template variables a cloud agent accepts (e.g. {{\"size\":\"2048x1152\",\
+        \"quality\":\"high\"}}).\n\n\
         Return ONLY valid JSON — no markdown, no extra text:\n\
         {{\"delegate\":false,\"why\":\"...\"}}\n\
         or\n\
@@ -1320,7 +1320,8 @@ pub(crate) async fn plan_tasks(
         browser/network tools — never assign it to a file-only agent (mcp=none), which would burn \
         iterations scanning local snapshots. If no listed agent can fetch the data, leave the fetch to \
         the main agent and plan only analysis.\n\
-        - Keep descriptions brief and actionable",
+        - Keep descriptions brief but self-contained: a sub-agent sees this task, the `context` you \
+        pass and a lossy conversation summary — name the exact paths, files and what done means",
         workspace_root = workspace_dir.display(),
         exchange_root = exchange_root.display(),
     );

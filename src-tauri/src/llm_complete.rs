@@ -167,6 +167,10 @@ const CONTEXT_SUMMARY_CONTINUATION_PREFIX: &str = "[This session is being contin
 /// excludes it from coverage counting.
 const CONTEXT_CONTINUE_MARKER: &str = "INTERNAL CONTEXT - CONTEXT COMPRESSED";
 const CONTEXT_TODO_MARKER: &str = "INTERNAL CONTEXT - ACTIVE TODO LIST";
+/// Per-turn notes — explicit invocation, the agent pick, "no sub-agents needed"
+/// — sit at the tail of the request, so the system prompt stays byte-identical
+/// between turns and the provider's prefix cache survives.
+const CONTEXT_TURN_MARKER: &str = "INTERNAL CONTEXT - THIS TURN";
 const CONTEXT_MISSION_MARKER: &str = "INTERNAL CONTEXT - MULTI-AGENT MISSION RESULTS";
 /// Marks the system message that turns the last budgeted request into a
 /// wrap-up request (no tools) once the turn's round / tool-call budget is

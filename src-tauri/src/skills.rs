@@ -297,9 +297,26 @@ pub fn self_evolution_skill_root(
 /// (`config.memory_hint` for the main chat, always `false` for sub-agents),
 /// because the text states that matched titles are prepended to the user
 /// message.
-pub fn self_evolution_prompt(root: Option<&Path>, for_sub_agent: bool, memory_hint: bool) -> String {
+pub fn self_evolution_prompt(
+    root: Option<&Path>,
+    for_sub_agent: bool,
+    memory_hint: bool,
+    tools: &[String],
+) -> String {
     let Some(root) = root else {
         return String::new();
+    };
+
+    // Only describe what this audience can actually call: an agent holding a
+    // bare `file_actions` + `run_shell` set used to receive the whole
+    // experience-package and evolution-memory contract (~2.5k characters) for
+    // tools it does not have.
+    let has_memory = tools.iter().any(|tool| tool == "memory");
+    let has_experience = tools.iter().any(|tool| tool == "experience");
+    let store_clause = if has_experience {
+        ", apart from the experience store described below"
+    } else {
+        ""
     };
 
     let opener = if for_sub_agent {
@@ -360,7 +377,7 @@ pub fn self_evolution_prompt(root: Option<&Path>, for_sub_agent: bool, memory_hi
         "{opener}\
          The one skill directory is `{}` (workspace-relative: `./.data/skills`); there is no \
          second one — do not create or look for it, and never reference app-data paths or any \
-         path outside the workspace root, apart from the experience store described below.\n\
+         path outside the workspace root{store_clause}.\n\
          Edit with `file_actions` and workspace-relative `./.data/skills/...` paths: `mkdir` a \
          skill folder, `write`/`patch` its `skill.md`, `move`/`rename` to reorganise, `delete` to \
          remove. {skill_shape} Every mutation creates a \
@@ -384,8 +401,9 @@ pub fn self_evolution_prompt(root: Option<&Path>, for_sub_agent: bool, memory_hi
         );
     }
 
-    out.push_str(&format!(
-        "EXPERIENCE PACKAGES (global, app-data top level): `experience` reaches \
+    if has_experience {
+        out.push_str(&format!(
+            "EXPERIENCE PACKAGES (global, app-data top level): `experience` reaches \
          `<app_data>/experiences/<slug>/` — a portable folder with a `guide.md` plus optional \
          `skill/`, `scripts/` and `mcp/` parts, and it survives every workspace switch. The tool \
          never executes anything. `search` before re-solving a familiar problem from scratch, \
@@ -393,8 +411,13 @@ pub fn self_evolution_prompt(root: Option<&Path>, for_sub_agent: bool, memory_hi
          `pack` snapshots workspace artifacts into a package, `distill` folds several into one, \
          `forget` archives one. Matchers are program-side (`ext:docx`, `magic:504b0304:word/`, \
          `mime:…`, `name:…`, `tag:…`). `requires` lists what the machine needs — installing it is \
-         your job, and the package never runs anything to find out.\n\n\
-         EVOLUTION MEMORY: the `evolution` scope of the `memory` tool holds verified facts that \
+         your job, and the package never runs anything to find out.\n\n",
+        ));
+    }
+
+    if has_memory {
+        out.push_str(&format!(
+            "EVOLUTION MEMORY: the `evolution` scope of the `memory` tool holds verified facts that \
          must survive across sessions — the runtime environment (default interpreter `python` vs \
          `python3`, package manager, shell, a project interpreter path), the correct way to \
          operate a tool (how to drive the browser, how to run the project's tests, the exact \
@@ -412,9 +435,10 @@ pub fn self_evolution_prompt(root: Option<&Path>, for_sub_agent: bool, memory_hi
          on a match a plain re-add raises its confidence. The `memory` tool description carries \
          the exact contract.\n\n\
          {archiving}",
-    ));
+        ));
+    }
 
-    out
+    out.trim_end().to_string()
 }
 
 // ─── Skill status (`<workspace>/.data/skills.status`) ────────────────────────
@@ -936,6 +960,39 @@ pub(crate) fn filter_existing_skills(state: State<'_, AppState>, names: Vec<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The self-evolution block must only describe tools its audience actually
+    /// holds: a sub-agent with a bare file/shell set used to be handed the
+    /// whole experience + evolution-memory contract (~2.5k characters) for
+    /// tools it cannot call, on every task's first request.
+    #[test]
+    fn self_evolution_prompt_describes_only_the_tools_the_audience_holds() {
+        let root = Path::new("E:/ws");
+        let bare = ["file_actions".to_string(), "run_shell".to_string()];
+
+        let text = self_evolution_prompt(Some(root), true, false, &bare);
+        assert!(text.starts_with("SELF-EVOLUTION"));
+        assert!(text.contains("`./.data/skills`"));
+        assert!(!text.contains("EXPERIENCE PACKAGES"));
+        assert!(!text.contains("EVOLUTION MEMORY"));
+        assert!(!text.contains("TRUST CALIBRATION"));
+        // The dangling pointer to a section that is not there must be gone too.
+        assert!(!text.contains("experience store described below"));
+
+        let full = [
+            "memory".to_string(),
+            "experience".to_string(),
+            "file_actions".to_string(),
+        ];
+        let text = self_evolution_prompt(Some(root), false, true, &full);
+        assert!(text.contains("EXPERIENCE PACKAGES"));
+        assert!(text.contains("experience store described below"));
+        assert!(text.contains("EVOLUTION MEMORY"));
+        assert!(text.contains("TRUST CALIBRATION"));
+        assert!(text.contains("ARCHIVING MEMORY INTO A SKILL"));
+        // No trailing separator when the block ends here.
+        assert!(!text.ends_with('\n'));
+    }
 
     fn write_skill(root: &Path, folder: &str, declared_name: &str, file_name: &str) {
         let dir = root.join(folder);

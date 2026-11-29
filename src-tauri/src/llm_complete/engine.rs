@@ -46,7 +46,6 @@ fn build_prompt_bundle(
     messages: &[ChatMessage],
     skill_ids: &[String],
     session_id: &str,
-    orchestration: Option<&agents::OrchestrationOutcome>,
     subagents_enabled: bool,
 ) -> PromptBundle {
     let workspace_dir_for_roots = state.workspace_dir.lock().unwrap().clone();
@@ -78,24 +77,13 @@ fn build_prompt_bundle(
     // The machine's OS name and version are advertised by the `run_shell` tool
     // schema itself (tools::get_all_tools), next to the fixed script language
     // they explain, instead of sitting in this system prompt.
-    // Explicit invocation: only announce the `{tool:…}` / `{mcp:…}` / `{skill:…}`
-    // syntax when the newest user message actually uses it, instead of paying
-    // for it on every turn.
-    let newest_user_text = last_user_text(&messages);
-    let mentions_invocation = newest_user_text.contains("{tool:")
-        || newest_user_text.contains("{mcp:")
-        || newest_user_text.contains("{skill:");
-    if mentions_invocation {
-        if !system_content.is_empty() {
-            system_content.push_str("\n\n");
-        }
-        system_content.push_str(
-            "Explicit invocation: `{tool:<name>}`, `{mcp:<server>.<tool>}` and `{skill:<name>}` written \
-            in a user message are direct requests — call the tool or load the skill before answering, \
-            instead of asking the user for permission in chat. The ordinary risk-based confirmation \
-            dialogs still apply to whatever the call runs.",
-        );
-    }
+    // Per-turn text does not belong in this string. Explicit invocation, the
+    // agent pick and the "no sub-agents needed" hint all depend on the newest
+    // message or on the selector; splicing them in here made the whole system
+    // message — plus everything after it (skill context, summary, history) —
+    // miss the provider's prefix cache on exactly those turns.
+    // `build_initial_messages` renders them into `CONTEXT_TURN_MARKER` at the
+    // tail of the request instead, after the append-only history.
 
     // Batching guidance. Only advertised while the switch can actually
     // parallelise: with `parallel_tools` off (or a concurrency of 1) the round
@@ -185,6 +173,7 @@ fn build_prompt_bundle(
         skill_evolution_root.as_deref(),
         false, // main chat: owns `use_skill` / `mcp_self`
         config.memory_hint,
+        &config.effective_tools(),
     );
     if !self_evolution_context.is_empty() {
         if !system_content.is_empty() {
@@ -312,33 +301,14 @@ fn build_prompt_bundle(
         Vec::new()
     };
 
-    // Soft narrowing: the system prompt lists only the agents the selector
-    // picked for this turn. The `call_subagent` executor still accepts any
-    // enabled agent id below, so one bad pick cannot lock the right agent out.
-    let advertised_agents: Vec<agents::SubAgent> = {
-        let selected_ids: Vec<&str> = orchestration
-            .as_ref()
-            .and_then(|outcome| outcome.selection.as_ref())
-            .filter(|selection| selection.delegate)
-            .map(|selection| {
-                selection
-                    .choices
-                    .iter()
-                    .map(|choice| choice.id.as_str())
-                    .collect()
-            })
-            .unwrap_or_default();
-        let narrowed: Vec<agents::SubAgent> = enabled_agents
-            .iter()
-            .filter(|agent| selected_ids.iter().any(|id| *id == agent.id))
-            .cloned()
-            .collect();
-        if narrowed.is_empty() {
-            enabled_agents.clone()
-        } else {
-            narrowed
-        }
-    };
+    // Stable roster on purpose. Narrowing the list to the selector's picks made
+    // this block change on every planned turn, and a changed block re-prefills
+    // everything after it — far more than the characters it saved. The picks
+    // are announced in the turn tail (`CONTEXT_TURN_MARKER`) instead, right
+    // before the user message; `call_subagent` still accepts any enabled agent
+    // id either way.
+    let mut advertised_agents: Vec<agents::SubAgent> = enabled_agents.clone();
+    advertised_agents.sort_by(|a, b| a.id.cmp(&b.id));
 
     if !advertised_agents.is_empty() {
         let mut available_agents_info = String::new();
@@ -361,7 +331,7 @@ fn build_prompt_bundle(
                 agent.id, kind, agent.name, agent.description, detail
             ));
         }
-        let mut agents_sys_msg = format!(
+        let agents_sys_msg = format!(
         "Agents you can reach with `call_subagent` (exact `agent_id`, self-contained `task_description` — they never see this conversation). Types: `llm` runs an autonomous tool loop inside the app; `cli` is a headless coding CLI on this machine that edits workspace files directly; `cloud` runs the task on a remote endpoint (its generated images/videos are saved into the workspace and reported as file paths). Pass `images` (workspace-relative input files) for image-to-image / image-to-video agents and `params` (template variables like size/quality/duration) when the agent accepts them. Prefer `llm` for reasoning/reporting, `cli`/`cloud` for large end-to-end coding; a first `cli`/`cloud` run may need the user's approval.\n\
         Workspace root: {} — pass a workspace-relative `cwd` (e.g. \"./apps/web\") when the task targets a subfolder, omit it for the root.\n\n\
         Available agents:\n{}",
@@ -369,62 +339,16 @@ fn build_prompt_bundle(
         available_agents_info
     );
 
-        // Explain the selection so the main agent writes task descriptions that
-        // match the picked agents' purpose instead of guessing.
-        if let Some(selection) = orchestration
-            .as_ref()
-            .and_then(|outcome| outcome.selection.as_ref())
-            .filter(|selection| selection.delegate && !selection.choices.is_empty())
-        {
-            agents_sys_msg.push_str(
-                "\n<agent-selection>\nPicked for this turn (the others stay callable if the work really needs them):\n",
-            );
-            for choice in &selection.choices {
-                if choice.why.is_empty() {
-                    agents_sys_msg.push_str(&format!("- {} ({})\n", choice.name, choice.role));
-                } else {
-                    agents_sys_msg.push_str(&format!(
-                        "- {} ({}): {}\n",
-                        choice.name, choice.role, choice.why
-                    ));
-                }
-            }
-            agents_sys_msg.push_str("</agent-selection>");
-        }
-
         if !system_content.is_empty() {
             system_content.push_str("\n\n");
         }
         system_content.push_str(&agents_sys_msg);
     }
 
-    // A declined turn is not a ban — just a hint that the cheap path is to
-    // answer directly. Reached by the delegation gate (deterministic) and by a
-    // planner that declined; both mean "one direct answer is enough".
-    if matches!(
-        orchestration
-            .as_ref()
-            .and_then(|outcome| outcome.selection.as_ref()),
-        Some(selection) if !selection.delegate
-    ) {
-        if !system_content.is_empty() {
-            system_content.push_str("\n\n");
-        }
-        system_content.push_str(
-            "This request was judged to need no sub-agents. Answer directly; delegate only if it clearly requires it.",
-        );
-    }
-
     // ── Memory guidance ─────────────────────────────────────────────────────
     // Explicit instructions so conclusions are reliably persisted via the
     // `memory` tool (the tool description carries the full scope/usage details).
     if config.effective_tools().iter().any(|t| t == "memory") {
-        let evolution_hint = if config.self_evolution_mode {
-            ", `evolution` for verified facts that must survive across sessions (runtime \
-             environment, correct tool usage, file locations)"
-        } else {
-            ""
-        };
         // The hint sentence must agree with the actual gating: with
         // `memory_hint` off no titles are prepended, and the model must not be
         // told to expect one.
@@ -436,16 +360,16 @@ fn build_prompt_bundle(
         } else {
             ""
         };
+        // The scope meanings live in the tool description (`schema.rs`), which
+        // is sent on every request anyway; repeating them here was the same
+        // text twice, with two places to drift apart. What only this block can
+        // say is the *trigger*: persist a conclusion before the turn ends.
         let memory_guidance = format!(
             "\
-        MEMORY: You have a `memory` tool (scopes: `session`, `user`, `repo`{}). \
-        {hint_sentence}\
-        When you reach a definitive, accurate conclusion (a resolved question, confirmed \
-        root cause, decided approach, verified fact), `memory add` it before ending your \
-        turn: `repo` for codebase facts and decisions, `user` for preferences and general \
-        insights, `session` for in-progress notes. Short descriptive `key`, conclusion in \
-        `content`.",
-            evolution_hint
+        MEMORY: the `memory` tool is persistent memory, not scratch space. When you reach a \
+        definitive, accurate conclusion (a resolved question, confirmed root cause, decided \
+        approach, verified fact), `memory add` it before ending your turn — a short descriptive \
+        `key`, the conclusion in `content`. {hint_sentence}"
         );
         if !system_content.is_empty() {
             system_content.push_str("\n\n");
@@ -479,20 +403,17 @@ fn build_prompt_bundle(
         .iter()
         .any(|t| t == "todo_list" || t == "todo")
     {
-        let mut todo_guidance = "\
+        // The `[WAIT_EVT]` rule itself stays in the goal-loop continuation
+        // message — that is the point of use (the model only needs it when a
+        // turn ends with items still open), and repeating it here cost ~230
+        // characters on every turn that merely has the todo tool enabled.
+        let todo_guidance = "\
         TODOS: `todos` holds this session's plan — `list` it before starting non-trivial work and \
         continue the existing list (`pending` → `in_progress` → `completed`), `add` items when a \
         multi-step task begins, and use action `ask` when a decision needs the user's choice. The \
         goal loop keeps working while items are unfinished: end with [goal:DONE] when the goal is \
-        reached (or you are blocked and need the user), or wait for an external event instead."
-            .to_string();
-        let has_timer = config.selected_tools.iter().any(|t| t == "timer");
-        todo_guidance.push(' ');
-        todo_guidance.push_str(if has_timer {
-            WAIT_EVT_TIMER
-        } else {
-            WAIT_EVT_PLAIN
-        });
+        reached (or you are blocked and need the user), or wait for an external event instead — the \
+        continuation message states that rule in full.";
         if !system_content.is_empty() {
             system_content.push_str("\n\n");
         }
@@ -707,6 +628,38 @@ fn build_initial_messages(
         }));
     }
 
+    // ── This turn's notes (prompt-cache tail) ───────────────────────────────
+    // Everything that can differ between two otherwise identical turns is
+    // rendered here, after the append-only history, instead of inside the
+    // system prompt: the system message, the skill context, the summary and the
+    // whole history stay byte-identical, so a turn that only changed the picks
+    // or the wording of the request still hits the provider's prefix cache.
+    let mut turn_notes: Vec<String> = Vec::new();
+    let newest_user_text = last_user_text(messages);
+    if newest_user_text.contains("{tool:")
+        || newest_user_text.contains("{mcp:")
+        || newest_user_text.contains("{skill:")
+    {
+        turn_notes.push(
+            "Explicit invocation: `{tool:<name>}`, `{mcp:<server>.<tool>}` and `{skill:<name>}` \
+             written in a user message are direct requests — call the tool or load the skill \
+             before answering, instead of asking the user for permission in chat. The ordinary \
+             risk-based confirmation dialogs still apply to whatever the call runs."
+                .to_string(),
+        );
+    }
+    if let Some(selection) = orchestration.and_then(|outcome| outcome.selection.as_ref()) {
+        if let Some(note) = render_agent_pick(selection) {
+            turn_notes.push(note);
+        }
+    }
+    if !turn_notes.is_empty() {
+        all_messages.push(json!({
+            "role": "system",
+            "content": format!("{CONTEXT_TURN_MARKER}\n{}", turn_notes.join("\n\n"))
+        }));
+    }
+
     if let Some(m) = last_user_msg {
         // ── Memory hint ─────────────────────────────────────────────────────
         // A ≤200-character, confidence-ranked pointer at the memories that
@@ -748,6 +701,81 @@ fn build_initial_messages(
     }
 
     (all_messages, summary_coverage)
+}
+
+/// The selector's decision, rendered for the turn tail.
+///
+/// A declined turn is not a ban — just a hint that the cheap path is to answer
+/// directly. Reached by the delegation gate (deterministic) and by a planner
+/// that declined; both mean "one direct answer is enough".
+fn render_agent_pick(selection: &agents::AgentSelection) -> Option<String> {
+    if !selection.delegate {
+        return Some(
+            "This request was judged to need no sub-agents. Answer directly; delegate only if it \
+             clearly requires it."
+                .to_string(),
+        );
+    }
+    if selection.choices.is_empty() {
+        return None;
+    }
+    let mut out = String::from(
+        "Picked for this turn (the others stay callable if the work really needs them):\n",
+    );
+    for choice in &selection.choices {
+        if choice.why.is_empty() {
+            out.push_str(&format!("- {} ({})\n", choice.name, choice.role));
+        } else {
+            out.push_str(&format!(
+                "- {} ({}): {}\n",
+                choice.name, choice.role, choice.why
+            ));
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod turn_tail_tests {
+    use super::*;
+
+    fn choice(name: &str, role: &str, why: &str) -> agents::AgentChoice {
+        agents::AgentChoice {
+            id: format!("{name}-id"),
+            name: name.to_string(),
+            role: role.to_string(),
+            why: why.to_string(),
+        }
+    }
+
+    #[test]
+    fn agent_pick_is_rendered_for_the_turn_tail() {
+        let declined = agents::AgentSelection {
+            delegate: false,
+            ..Default::default()
+        };
+        assert!(render_agent_pick(&declined)
+            .unwrap()
+            .contains("need no sub-agents"));
+
+        // Delegating without a pick has nothing to say.
+        let empty = agents::AgentSelection {
+            delegate: true,
+            ..Default::default()
+        };
+        assert!(render_agent_pick(&empty).is_none());
+
+        let picked = agents::AgentSelection {
+            delegate: true,
+            confidence: 0.8,
+            choices: vec![choice("reviewer", "code review", "touches Rust")],
+        };
+        assert_eq!(
+            render_agent_pick(&picked).unwrap(),
+            "Picked for this turn (the others stay callable if the work really needs them):\n\
+             - reviewer (code review): touches Rust\n"
+        );
+    }
 }
 
 /// Put the memory hint at the very front of the user's own message.
@@ -1807,7 +1835,6 @@ pub(crate) async fn run_chat_turn(
         &messages,
         &skill_ids,
         &session_id,
-        orchestration.as_ref(),
         subagents_enabled,
     );
     let (mut all_messages, mut summary_coverage) = build_initial_messages(

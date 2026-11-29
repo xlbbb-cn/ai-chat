@@ -30,6 +30,12 @@ pub enum Manual {
     CreateSubagent,
     /// Authoring a workspace plugin (manifest, stdio protocol, service attach).
     CreatePlugin,
+    /// Shared language/portability rules the authoring manuals point at.
+    ///
+    /// Never announced in the pointer block: `create-skill`,
+    /// `create-mcp-server` and `create-plugin` name it, and it is seeded
+    /// whenever one of those is.
+    PythonPortability,
     /// Preparing the per-host Python environment in app data (`env.rs`).
     ///
     /// Unlike the authoring manuals this one is conditional: `env.rs` announces
@@ -47,6 +53,7 @@ impl Manual {
             Manual::CreateMcpServer => "create-mcp-server",
             Manual::CreateSubagent => "create-subagent",
             Manual::CreatePlugin => "create-plugin",
+            Manual::PythonPortability => "python-and-portability",
             Manual::SetupEnv => "setup-env",
         }
     }
@@ -79,6 +86,10 @@ impl Manual {
                 "plugin folder + `plugin.json`, the stdio protocol, service attach and \
                  `config.schema.yaml` — read before writing a plugin",
             ),
+            Manual::PythonPortability => (
+                "Language and portability",
+                "the shared Python/portability rules the authoring manuals point at",
+            ),
             Manual::SetupEnv => (
                 "Environment bootstrap",
                 "build the per-host environment in app data (the 3.13 venv, tools you install, \
@@ -96,6 +107,7 @@ impl Manual {
             Manual::CreateMcpServer => prompt::mcp_manual(),
             Manual::CreateSubagent => prompt::subagent_manual(),
             Manual::CreatePlugin => prompt::plugin_manual(),
+            Manual::PythonPortability => prompt::python_portability_manual(),
             Manual::SetupEnv => prompt::env_manual(),
         }
     }
@@ -113,6 +125,31 @@ fn manual_path(workspace: &Path, manual: Manual) -> PathBuf {
 /// Workspace-relative display path used in the pointer block.
 fn manual_display_path(manual: Manual) -> String {
     format!("{}/{}.md", prompt::MANUALS_DIR, manual.name())
+}
+
+/// Absolute path of the seeded manual file.
+pub fn file_path(workspace: &Path, manual: Manual) -> PathBuf {
+    manual_path(workspace, manual)
+}
+
+/// Gate for an authoring action: the pointer block only *announces* the
+/// manual, so the dispatcher refuses to write until this session has read it —
+/// a server, plugin or agent written from guesswork fails at the handshake
+/// instead. Returns the tool-message text to send instead of running.
+pub fn require_read(
+    locks: &crate::tools::file_locks::FileLockRegistry,
+    session: Option<&str>,
+    workspace: &Path,
+    manual: Manual,
+) -> Option<String> {
+    if locks.has_read(session, &file_path(workspace, manual)) {
+        return None;
+    }
+    Some(format!(
+        "Error: read `{}` first (this session) — it carries the protocol and the exact field \
+         shapes; then repeat this call.",
+        manual_display_path(manual)
+    ))
 }
 
 /// Content fingerprint of a static manual body. An edit in `prompt.rs` changes
@@ -181,6 +218,16 @@ pub(crate) fn pointer_for(workspace: &Path, manuals: &[Manual]) -> String {
         return String::new();
     }
     seed_manuals(workspace, manuals);
+    // The shared section is not announced (the authoring manuals point at it),
+    // but its file must exist whenever one of those is announced.
+    if manuals.iter().any(|manual| {
+        matches!(
+            manual,
+            Manual::CreateSkill | Manual::CreateMcpServer | Manual::CreatePlugin
+        )
+    }) {
+        seed_manuals(workspace, &[Manual::PythonPortability]);
+    }
     let lines: Vec<String> = manuals
         .iter()
         .map(|manual| {
@@ -227,6 +274,47 @@ mod tests {
         let _ = fs::remove_dir_all(&tmp);
         assert_eq!(pointer_for(&tmp, &[]), "");
         assert!(!tmp.join(prompt::MANUALS_DIR).exists());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn authoring_gate_needs_a_read_in_this_session() {
+        let locks = crate::tools::file_locks::FileLockRegistry::default();
+        let workspace = std::env::temp_dir();
+        let manual = Manual::CreateMcpServer;
+        assert!(
+            require_read(&locks, Some("s1"), &workspace, manual).is_some(),
+            "an unread manual must block the authoring action"
+        );
+        locks.record_read(Some("s1"), &file_path(&workspace, manual));
+        assert!(require_read(&locks, Some("s1"), &workspace, manual).is_none());
+        assert!(
+            require_read(&locks, Some("s2"), &workspace, manual).is_some(),
+            "another session has to read it itself"
+        );
+        // Panel-driven / background callers are never gated.
+        assert!(require_read(&locks, None, &workspace, manual).is_none());
+    }
+
+    #[test]
+    fn the_shared_language_manual_is_seeded_beside_the_authoring_ones() {
+        let tmp = std::env::temp_dir().join(format!(
+            "ai-chat-manuals-shared-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        pointer_for(&tmp, &[Manual::CreatePlugin]);
+        assert!(
+            manual_path(&tmp, Manual::PythonPortability).exists(),
+            "the shared manual is referenced by create-plugin, so it has to exist"
+        );
+        let plugin = prompt::plugin_manual();
+        assert!(plugin.contains("python-and-portability.md"));
+        assert!(
+            !plugin.contains("## Language: Python first"),
+            "the shared section must not be inlined into the plugin manual any more"
+        );
+        assert!(prompt::python_portability_manual().contains("## Language: Python first"));
         let _ = fs::remove_dir_all(&tmp);
     }
 

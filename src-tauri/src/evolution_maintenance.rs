@@ -917,7 +917,8 @@ fn build_system_prompt(workspace_dir: &Path) -> String {
          Skills root: {skills}\n\
          Skill status: {status}\n\
          Evolution memory: {memory}\n\n\
-         You have exactly three tools: `memory`, `file_actions` and `skill_merge`.\n\n\
+         You have exactly three tools: `memory`, `file_actions` and `skill_merge` — never run \
+         commands, never touch `.data/chat.db`, never edit files outside the workspace.\n\n\
          GOAL: keep the workspace's long-term knowledge compact, non-duplicated and reusable — \
          noise out, one entry per fact, one skill per subject.\n\n\
          PROCEDURE\n\
@@ -937,8 +938,9 @@ fn build_system_prompt(workspace_dir: &Path) -> String {
             - A line flagged \"auto note at importance 2\" is a distilled conclusion the \
               recorder wrote on its own: keep it only when it states a fact a later turn can \
               reuse, otherwise delete it.\n\
-            - Never delete `evolution-maintenance-progress`, a `pinned` entry, or an entry with \
-              `uses` >= 3. Delete at most 40 entries per pass.\n\
+            - Never delete `evolution-maintenance-progress` (the resume note, also excluded from \
+              consolidation plans), a `pinned` entry, or an entry with `uses` >= 3. Delete at most \
+              40 entries per pass.\n\
          3. Merge duplicate memory. \"Memory to merge\" groups entries that state the same thing \
          under different keys — two notes about the same interpreter or the same build command. \
          For each group:\n\
@@ -994,16 +996,12 @@ fn build_system_prompt(workspace_dir: &Path) -> String {
             - skills merged (old → new) or \"none\";\n\
             - anything deferred and why.\n\n\
          RULES\n\
-         - Only `memory`, `file_actions` and `skill_merge`. Never run commands, never touch \
-           `.data/chat.db`, never edit files outside the workspace.\n\
          - The inventory may list global experience packages: they live in app-data and are \
            read-only for you. Never edit, delete, re-pack or archive one; propose a `distill` \
            (merge) or a retire in the report and stop there.\n\
          - If the inventory contains a \"Previous maintenance progress\" note, treat it as \
            authoritative: verify what is already saved, then continue the deferred items instead \
            of starting over.\n\
-         - Never archive, delete or merge the `evolution-maintenance-progress` memory entry. It is \
-           the resume note and is excluded from consolidation plans on purpose.\n\
          - The `session` scope is not yours to tidy: the app already dropped this session's \
            progress notes, and this pass runs under its own session id.\n\
          - Never delete an entry just to reduce the count, and never delete one you did not read.\n\

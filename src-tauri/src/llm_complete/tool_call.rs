@@ -145,6 +145,19 @@ pub(crate) async fn run_tool_call(
                     self-evolution mode are both enabled."
                 .to_string();
         }
+        // Same authoring gate as `mcp_self write`: the manual is announced in
+        // the pointer block and has to be read before the first `save`.
+        if parsed["action"].as_str().unwrap_or("") == "save" {
+            let locks = app.state::<crate::tools::file_locks::FileLockRegistry>();
+            if let Some(err) = crate::manuals::require_read(
+                &locks,
+                Some(id),
+                workspace_dir,
+                crate::manuals::Manual::CreateSubagent,
+            ) {
+                return err;
+            }
+        }
         return tools::agent_admin::handle(app, state, Some(id), parsed).await;
     }
 
