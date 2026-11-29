@@ -95,18 +95,23 @@ impl PluginRuntime {
     }
 
     /// The interpreter plus the flags that come before the entry path.
-    pub fn interpreter(&self) -> Result<(String, Vec<String>), String> {
+    ///
+    /// `extra_dirs` are searched before the inherited `PATH` — the host passes
+    /// the mounted app-data environment directories (`env::tool_path_dirs`), so
+    /// a `python` runtime resolves to the 3.13 venv rather than to a bare
+    /// `python` that is a Windows Store stub or an unrelated install.
+    pub fn interpreter(&self, extra_dirs: &[PathBuf]) -> Result<(String, Vec<String>), String> {
         let flags = |values: &[&str]| values.iter().map(|value| value.to_string()).collect();
         match self {
             PluginRuntime::Python => {
-                resolve_first(&["python", "python3", "py"])
+                resolve_first(&["python", "python3", "py"], extra_dirs)
                     .map(|program| (program, flags(&["-u"])))
                     .ok_or_else(|| {
                         "Python was not found on PATH (install it or set the plugin's `command`)"
                             .to_string()
                     })
             }
-            PluginRuntime::Node => resolve_first(&["node", "nodejs"])
+            PluginRuntime::Node => resolve_first(&["node", "nodejs"], extra_dirs)
                 .map(|program| (program, flags(&[])))
                 .ok_or_else(|| {
                     "Node.js was not found on PATH (install it or set the plugin's `command`)"
@@ -115,7 +120,7 @@ impl PluginRuntime {
             PluginRuntime::Shell => {
                 #[cfg(windows)]
                 {
-                    resolve_first(&["pwsh", "powershell"])
+                    resolve_first(&["pwsh", "powershell"], extra_dirs)
                         .map(|program| {
                             (
                                 program,
@@ -126,7 +131,7 @@ impl PluginRuntime {
                 }
                 #[cfg(not(windows))]
                 {
-                    resolve_first(&["bash", "sh"])
+                    resolve_first(&["bash", "sh"], extra_dirs)
                         .map(|program| (program, flags(&[])))
                         .ok_or_else(|| "bash was not found on PATH".to_string())
                 }
@@ -138,9 +143,9 @@ impl PluginRuntime {
     }
 }
 
-fn resolve_first(candidates: &[&str]) -> Option<String> {
+fn resolve_first(candidates: &[&str], extra_dirs: &[PathBuf]) -> Option<String> {
     candidates.iter().find_map(|candidate| {
-        crate::executable::resolve_executable(candidate)
+        crate::executable::resolve_executable_in(candidate, extra_dirs)
             .ok()
             .map(|path| path.to_string_lossy().to_string())
     })
@@ -685,6 +690,14 @@ impl Sink {
             logs: Arc::new(Mutex::new(HashMap::new())),
             events: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// The app-data directory the host mounts into plugin children — the same
+    /// one `run_shell` takes its environment from. `None` when the sink has no
+    /// app handle, which is how the tests drive this code path without Tauri:
+    /// no mount, everything else unchanged.
+    pub fn data_dir(&self) -> Option<PathBuf> {
+        self.app.as_ref().and_then(crate::env::data_dir_from_app)
     }
 
     pub fn log(&self, plugin_id: &str, level: &str, message: impl Into<String>) {

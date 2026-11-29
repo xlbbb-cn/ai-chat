@@ -161,35 +161,17 @@ for it through `AI_CHAT_ENV_ROOT` but must not require it.
         .to_string()
 }
 
-/// Lead line of the pending environment block; the `setup-env` manual pointer
-/// follows it (`env.rs`).
-pub fn env_pending_block(root_display: &str, reason: &str) -> String {
+/// The one-line environment note: where software is installed on this host.
+///
+/// Exactly two facts — the root, and that `ready.json` lists what is already
+/// there. The interpreter path, the version, the inventory and a `setup-env`
+/// pointer are deliberately absent: the manual is still seeded as a file
+/// (`env.rs`), so the model can read it when it actually has to install
+/// something, but nothing about the host is quoted into every turn.
+pub fn env_block(root_display: &str) -> String {
     format!(
-        "ENVIRONMENT (pending): the per-host environment lives in app data (`{root_display}` on \
-         this host) and no working Python 3.13 venv is prepared yet ({reason}). Everything you \
-         install for your own use belongs under that root — never in the workspace (it travels) \
-         and never in the system. Read `{}/setup-env.md` before the first script that needs a \
-         third-party package.",
-        MANUALS_DIR
-    )
-}
-
-/// One-line environment note injected once the completion flag is valid.
-pub fn env_ready_block(python: &str, version: &str, root_display: &str, installed: &str) -> String {
-    let inventory = installed.trim();
-    let inventory = if inventory.is_empty() {
-        format!(
-            "Installed in `{root_display}`: only the venv so far — install software you need \
-             there (`{root_display}/bin`, or another venv) and record it in \
-             `{root_display}/ready.json` so a later turn sees it."
-        )
-    } else {
-        format!("Installed in `{root_display}`:\n{inventory}")
-    };
-    format!(
-        "ENVIRONMENT: Python 3.13 venv at `{python}` (CPython {version}) in app data — host \
-         scoped, never copied into an artifact; software you install belongs under \
-         `{root_display}` and is recorded in `{root_display}/ready.json`.\n{inventory}"
+        "APP_RUN_ENV={root_display}; install software under APP_RUN_ENV — \
+         APP_RUN_ENV/ready.json lists what is already installed."
     )
 }
 

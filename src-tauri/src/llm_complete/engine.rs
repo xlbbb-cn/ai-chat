@@ -275,14 +275,12 @@ fn build_prompt_bundle(
         system_content.push_str(&figures_context);
     }
 
-    // ── Host Python environment (app data) ──────────────────────────────────
-    // The recommended 3.13 venv lives in app data — a venv carries absolute
-    // host paths, so it must not travel with the workspace. While the
-    // completion flag is missing the pointer block announces the `setup-env`
-    // manual; once it is valid only a short note plus the `ready.json`
-    // inventory remains (`env.rs`). The block is gated on a shell tool: with
-    // no `run_shell` there is nothing to run, and the
-    // inventory would be prompt noise.
+    // ── Host run environment (app data) ─────────────────────────────────────
+    // One line only: `APP_RUN_ENV=<root>`, that installs go there, and that the
+    // inventory is read from `APP_RUN_ENV/ready.json` (`env.rs`). The
+    // interpreter path, the version and the inventory stay out of the prompt on
+    // purpose — the model opens the file when it installs something. Gated on a
+    // shell tool: with no `run_shell` nothing can be installed.
     let shell_tools_enabled = config
         .selected_tools
         .iter()

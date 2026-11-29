@@ -349,7 +349,8 @@ fn finish_command(
     // Mounted in order: the script library first (a library script beats a
     // same-named program), then the app-data environment directories
     // (`<env root>/bin`, the venv's `bin/`), then the inherited `PATH`.
-    // `prepend_to_path` de-duplicates, so a directory named twice is harmless.
+    // `env::prepend_to_path` de-duplicates, so a directory named twice is
+    // harmless (the venv's `bin/` arrives both mounted and inside `env_dirs`).
     let mut mounted: Vec<PathBuf> = Vec::new();
     if let Some(dir) = mounts.scripts {
         mounted.push(dir.to_path_buf());
@@ -366,7 +367,7 @@ fn finish_command(
     }
     if !mounted.is_empty() {
         let dirs: Vec<&Path> = mounted.iter().map(PathBuf::as_path).collect();
-        cmd.env("PATH", prepend_to_path(&dirs));
+        cmd.env("PATH", crate::env::prepend_to_path(&dirs));
     }
 
     #[cfg(windows)]
@@ -385,43 +386,6 @@ fn finish_command(
     // A dropped run (e.g. the 30s timeout future in `execute_tool`) must not
     // leave the child running.
     cmd.kill_on_drop(true);
-}
-
-/// Prepend `dirs` to the current `PATH` value, in order, dropping duplicates.
-///
-/// `split_paths` / `join_paths` handle the platform separator and quoting, so
-/// a directory containing `;` or spaces is passed through correctly.
-fn prepend_to_path(dirs: &[&Path]) -> std::ffi::OsString {
-    use std::ffi::OsString;
-
-    // Callers assemble the mounts from several sources (script library, the
-    // environment root, the venv) and may name the same directory twice.
-    let mut unique: Vec<&Path> = Vec::new();
-    for dir in dirs {
-        if !unique.iter().any(|seen| seen == dir) {
-            unique.push(dir);
-        }
-    }
-    let dirs = unique.as_slice();
-
-    let mut paths: Vec<PathBuf> = std::env::split_paths(
-        &std::env::var_os("PATH").unwrap_or_else(OsString::new),
-    )
-    .collect();
-    paths.retain(|existing| !dirs.contains(&existing.as_path()));
-    for dir in dirs.iter().rev() {
-        paths.insert(0, dir.to_path_buf());
-    }
-    std::env::join_paths(paths).unwrap_or_else(|_| {
-        // A mounted directory holding the platform separator cannot be joined;
-        // fall back to the mounts alone instead of the inherited PATH.
-        let separator = if cfg!(windows) { ";" } else { ":" };
-        dirs.iter()
-            .map(|dir| dir.display().to_string())
-            .collect::<Vec<_>>()
-            .join(separator)
-            .into()
-    })
 }
 
 pub async fn run_command(
@@ -593,27 +557,5 @@ mod tests {
         );
     }
 
-    /// Mounted directories come first, in the order given, and an entry that
-    /// is already on `PATH` is not duplicated.
-    #[test]
-    fn mounted_dirs_go_first_in_order() {
-        let one = std::path::Path::new("/tmp/mount-one");
-        let two = std::path::Path::new("/tmp/mount-two");
-        let joined = super::prepend_to_path(&[one, two]);
-        let parts: Vec<String> = std::env::split_paths(&joined)
-            .map(|part| part.display().to_string())
-            .collect();
-
-        assert_eq!(parts[0], one.display().to_string());
-        assert_eq!(parts[1], two.display().to_string());
-        assert_eq!(
-            parts
-                .iter()
-                .filter(|part| **part == one.display().to_string())
-                .count(),
-            1,
-            "a mounted dir must appear once: {parts:?}"
-        );
-    }
 }
 

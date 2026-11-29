@@ -404,3 +404,71 @@ fn the_creation_manual_settings_example_parses() {
         }
     }
 }
+
+// ─── Host environment mount ──────────────────────────────────────────────────
+
+/// A plugin child gets the same host mount `run_shell` gets: the app-data
+/// directories first on `PATH`, and the venv named by `VIRTUAL_ENV` so an
+/// activation inside the plugin is complete.
+#[test]
+fn plugin_children_mount_the_host_environment() {
+    let venv = PathBuf::from("/tmp/env-root/py313");
+    let dirs = vec![
+        PathBuf::from("/tmp/env-root/bin"),
+        crate::env::venv_bin_dir(&venv),
+    ];
+    let entries = instance::env_mounts(&dirs, Some(venv.as_path()));
+
+    let paths: Vec<&(&'static str, std::ffi::OsString)> =
+        entries.iter().filter(|(key, _)| *key == "PATH").collect();
+    assert_eq!(paths.len(), 1, "PATH must be set once: {entries:?}");
+    let parts: Vec<PathBuf> = std::env::split_paths(&paths[0].1).collect();
+    assert_eq!(parts[0], dirs[0], "the env root comes first");
+    assert_eq!(parts[1], dirs[1], "then the venv's bin directory");
+    assert_eq!(
+        parts.iter().filter(|part| **part == dirs[1]).count(),
+        1,
+        "the venv bin arrives both mounted and via `venv` — once on PATH: {parts:?}"
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .find(|(key, _)| *key == "VIRTUAL_ENV")
+            .map(|(_, value)| value.clone()),
+        Some(venv.into_os_string())
+    );
+}
+
+/// No host environment — a sink without an app handle, or a host whose env is
+/// not set up yet — leaves the child's environment alone.
+#[test]
+fn no_host_mount_adds_no_environment() {
+    assert!(instance::env_mounts(&[], None).is_empty());
+
+    let only_dirs = instance::env_mounts(&[PathBuf::from("/tmp/env-root/bin")], None);
+    assert_eq!(only_dirs.len(), 1);
+    assert_eq!(only_dirs[0].0, "PATH");
+    assert!(
+        only_dirs.iter().all(|(key, _)| *key != "VIRTUAL_ENV"),
+        "no venv, no activation: {only_dirs:?}"
+    );
+}
+
+/// A `python` runtime resolves from the mounted directory before the app's own
+/// `PATH` — on a Windows host a bare `python` there is often a Store stub, and
+/// passing an absolute launcher is what makes the plugin start at all.
+#[test]
+fn a_python_runtime_resolves_from_the_mount_first() {
+    let dir = std::env::temp_dir().join(format!("ai-chat-plugin-interp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let python = dir.join(if cfg!(windows) { "python.exe" } else { "python" });
+    std::fs::write(&python, "").unwrap();
+
+    let (program, flags) = PluginRuntime::Python
+        .interpreter(std::slice::from_ref(&dir))
+        .expect("the mounted interpreter is found");
+    assert_eq!(PathBuf::from(&program), python);
+    assert_eq!(flags, vec!["-u".to_string()]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

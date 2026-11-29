@@ -30,7 +30,7 @@
 //! instance). stderr is drained into the plugin's log ring.
 
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -374,7 +374,17 @@ pub fn attach(
 /// Spawn one instance of `plugin` and wait for its `ready` line.
 pub async fn spawn(sink: &Sink, plugin: &Plugin, index: u32, generation: u32) -> Result<Arc<Instance>, String> {
     let manifest = &plugin.manifest;
-    let mut command = build_command(plugin, index)?;
+    // The same host environment `run_shell` gets (see `env::tool_path_dirs`):
+    // `<env root>/bin`, the `uv` the flag records and the 3.13 venv's
+    // `Scripts/`. It is searched for the interpreter *and* put on the child's
+    // `PATH`, so a plugin that spawns `python` itself also gets the venv.
+    let data_dir = sink.data_dir();
+    let env_dirs = data_dir
+        .as_deref()
+        .map(crate::env::tool_path_dirs)
+        .unwrap_or_default();
+    let venv = data_dir.as_deref().and_then(crate::env::mounted_venv);
+    let mut command = build_command(plugin, index, &env_dirs, venv.as_deref())?;
     command
         .current_dir(&plugin.dir)
         .stdin(std::process::Stdio::piped())
@@ -633,12 +643,24 @@ fn command_label(plugin: &Plugin) -> String {
 /// there, so a plugin is self-contained: it may keep data files next to its
 /// entry script. The workspace root reaches it through `PLUGIN_WORKSPACE` and
 /// the `hello` line, never through the working directory.
-fn build_command(plugin: &Plugin, index: u32) -> Result<tokio::process::Command, String> {
+///
+/// `env_dirs` is the host mount from `env::tool_path_dirs`, searched before the
+/// inherited `PATH` when the interpreter / `command` is resolved to an absolute
+/// file: passing a directory on the child's `PATH` alone would not help,
+/// because the launcher is resolved here, in the app process. The same mount is
+/// put in the child's environment, so `python` a plugin spawns itself is the
+/// venv interpreter too.
+fn build_command(
+    plugin: &Plugin,
+    index: u32,
+    env_dirs: &[PathBuf],
+    venv: Option<&Path>,
+) -> Result<tokio::process::Command, String> {
     let manifest = &plugin.manifest;
     let (program, args) = if !manifest.command.trim().is_empty() {
         // Escape hatch: a manifest that names its own executable (a compiled
         // binary, `npx …`, a vendored interpreter).
-        let program = crate::executable::resolve_executable(&manifest.command)?;
+        let program = crate::executable::resolve_executable_in(&manifest.command, env_dirs)?;
         let mut args = manifest.args.clone();
         if !manifest.entry.trim().is_empty() {
             let entry = resolve_entry(plugin)?;
@@ -655,7 +677,7 @@ fn build_command(plugin: &Plugin, index: u32) -> Result<tokio::process::Command,
             // own shebang. A+x is the manifest's job, not ours.
             (entry, manifest.args.clone())
         } else {
-            let (program, mut args) = runtime.interpreter()?;
+            let (program, mut args) = runtime.interpreter(env_dirs)?;
             args.extend(manifest.args.clone());
             args.push(entry.to_string_lossy().to_string());
             (std::path::PathBuf::from(program), args)
@@ -672,6 +694,9 @@ fn build_command(plugin: &Plugin, index: u32) -> Result<tokio::process::Command,
     command.env("PYTHONIOENCODING", "utf-8");
     command.env("PYTHONUNBUFFERED", "1");
     command.env("NODE_NO_WARNINGS", "1");
+    // Host mount before the manifest's own `env`, so a plugin that pins `PATH`
+    // or `VIRTUAL_ENV` in `plugin.json` still wins.
+    mount_env(&mut command, env_dirs, venv);
     for (key, value) in &manifest.env {
         command.env(key, value);
     }
@@ -683,6 +708,49 @@ fn build_command(plugin: &Plugin, index: u32) -> Result<tokio::process::Command,
     }
 
     Ok(command)
+}
+
+/// The environment entries the host mount adds to a plugin child.
+///
+/// Same rule `run_shell` applies (`tools::process::finish_command`): the host
+/// directories come first on `PATH` (de-duplicated, so the venv's `Scripts/`
+/// arriving both in `env_dirs` and from `venv` is harmless), then the venv is
+/// named by `VIRTUAL_ENV`. Kept as a plain list because a `Command` cannot be
+/// read back — this is what the tests assert on.
+pub(super) fn env_mounts(
+    env_dirs: &[PathBuf],
+    venv: Option<&Path>,
+) -> Vec<(&'static str, std::ffi::OsString)> {
+    let mut mounted: Vec<PathBuf> = env_dirs.to_vec();
+    if let Some(venv) = venv {
+        mounted.push(crate::env::venv_bin_dir(venv));
+    }
+
+    let mut entries: Vec<(&'static str, std::ffi::OsString)> = Vec::new();
+    if !mounted.is_empty() {
+        let dirs: Vec<&Path> = mounted.iter().map(PathBuf::as_path).collect();
+        entries.push(("PATH", crate::env::prepend_to_path(&dirs)));
+    }
+    if let Some(venv) = venv {
+        entries.push(("VIRTUAL_ENV", venv.as_os_str().to_os_string()));
+    }
+    entries
+}
+
+/// Mount the host environment into a plugin child: `PATH` plus the venv
+/// activation pair, the same one `run_shell` sets.
+///
+/// A venv on `PATH` without `VIRTUAL_ENV` is half an activation — tools that
+/// resolve their environment from it would still see the host — and
+/// `PYTHONHOME` overrides the venv's own prefix, so the mount clears it exactly
+/// like a real activation.
+fn mount_env(command: &mut tokio::process::Command, env_dirs: &[PathBuf], venv: Option<&Path>) {
+    for (key, value) in env_mounts(env_dirs, venv) {
+        command.env(key, value);
+    }
+    if venv.is_some() {
+        command.env_remove("PYTHONHOME");
+    }
 }
 
 fn resolve_entry(plugin: &Plugin) -> Result<std::path::PathBuf, String> {
