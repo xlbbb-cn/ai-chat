@@ -883,12 +883,29 @@ same card in the same layer. `TurnGate` owns the frame; `ConfirmGate` and
 - **Scrim:** the modal recipe — `rgba(128,128,128,.65)` +
   `blur(var(--glass-blur-scrim))`, fading in over `--t-dur`. Clicking it closes
   nothing: both gates are *answered*, never dismissed by accident.
+- **Sheet:** scrim and card retract as one sheet, so the transcript the gate is
+  asking about becomes readable while the turn stays blocked. The header's
+  chevron folds it to a 30px strip: the header in one line
+  (`min(600px, 100%)`, bottom corners only), flush under the toolbar, while the
+  scrim goes to `opacity: 0` without its frost. The card is never unmounted, so
+  typed answers survive. Clicking the strip, or `Esc`, restores it.
+  Collapsed, the layer and scrim take `pointer-events: none` and the card
+  `visibility: hidden` — the transcript scrolls with the wheel and leaves the
+  Tab cycle — while a capture-phase `click` swallow on `.chat-area` keeps it
+  non-operable: a blocked turn is read, not driven. One variable,
+  `--gate-sheet` (0 → 1), holds the whole resting state and every animated
+  property keys off it; there is no drag gesture, so a press is never half-way
+  between the two states.
 - **Card:** `--c-popup` + 1px `--c-border-i` + 4px radius, no shadow,
   `width: min(600px, 100%)`, `max-height: min(640px, 100%)` with the body
   scrolling; header (glyph + title + optional figure + tone chip), body, and a
   footer above a 1px `--c-border` rule at the 34px compact height. The header
   glyph carries the tone: `--c-warning` for an approval, `--c-accent-text` for a
   question — one accent per card, as everywhere else.
+- **Body:** the scrim hides the transcript, so a body that asks *about* the
+  conversation may open with one read-only context block above its own content
+  — today the question form's message quote (see below). A quote, never a
+  second card, and never more than one.
 - **Session routing:** the pending record carries the `session_id` of the turn it
   blocks, and the card renders only in that conversation's window. A blocked
   *background* conversation shows nothing but a `.history-waiting-badge`
@@ -900,6 +917,9 @@ same card in the same layer. `TurnGate` owns the frame; `ConfirmGate` and
   cycles inside it, `role="alertdialog"` + `aria-modal`. `Esc` dismisses a
   question (same as "Dismiss", reported to the backend as cancelled) and does
   nothing on an approval — leaving an approval is a decision, not an escape.
+  A collapsed sheet takes `Esc` back first: focus leaves the card when it
+  retracts, so dismissal must never be one keystroke away from a form that is
+  out of sight.
 - **Restore:** both gates come back after a webview reload
   (`get_pending_confirm` / `get_pending_todo_ask`); a reloaded window must never
   leave a turn waiting behind a card nobody can see.
@@ -919,6 +939,22 @@ exactly one home and can never hide behind a scrolled-away bubble.
 - **Surface:** `TurnGate`'s frame (see above). The form adds no border, radius or
   height of its own: its tabs and card sit in the gate body, the gate footer
   holds the hint and the two buttons.
+- **Context** (the message quote): a question is only answerable next to the
+  reply that introduced it, and the scrim covers the transcript — so the body
+  opens with the **visible text of the assistant message that owns the blocked
+  call** (`content` alone; the reasoning is not repeated — the form is not
+  asking about the thought), found in the frontend transcript by the blocked
+  call's id. One block for the whole form, not one per tab: it belongs to the
+  call, not to a question. It quotes the transcript's own bubble text, so it is
+  a quote and not a surface: no fill, a 2px `--c-border-i` leading rule (the
+  divider weight `--c-border` disappears at reading scale). The label
+  ("Message") is 12px/500 `--c-muted`, the text 12px `--c-body` / 1.55,
+  `pre-wrap`, `user-select: text`. Capped at 160px with its own scroll and opened
+  at its end (the last line of the reply belongs to the first question), trimmed
+  to the last 2000 characters. Absent — not an empty box — whenever the owning
+  message cannot be identified (a sub-agent's call, a reload whose partial row
+  was never persisted) or has no visible text: another message's text would be
+  worse than none.
 - **Tabs** (shown from two questions on): compact 12px buttons, transparent at
   rest, `--c-hover` on hover. The active tab is the selection state the History
   filter tabs use — `--c-accent-soft` fill, `--c-accent-text` label — and it is

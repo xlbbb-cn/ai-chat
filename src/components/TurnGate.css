@@ -20,6 +20,18 @@
      must stay readable while the gate is up; the card is centred, away from
      the notice band. */
   z-index: 8;
+  /* How far the sheet has left: 0 = open, 1 = retracted to the peek strip.
+     `[data-collapsed]` below flips it; everything the sheet animates keys off
+     it. */
+  --gate-sheet: 0;
+}
+
+.turn-gate[data-collapsed="true"] {
+  --gate-sheet: 1;
+  /* The scrim is gone, so the transcript behind it is the wheel's target
+     again — reading is the point of collapsing. Clicks there are swallowed by
+     the capture handler in TurnGate.tsx; the strip keeps its own pointer. */
+  pointer-events: none;
 }
 
 /* Modal backdrop (docs/DESIGN.md → Overlays and popups). The scrim is a
@@ -32,6 +44,14 @@
   -webkit-backdrop-filter: blur(var(--glass-blur-scrim));
   backdrop-filter: blur(var(--glass-blur-scrim));
   animation: turn-gate-fade 200ms ease;
+  opacity: calc(1 - var(--gate-sheet));
+  transition: opacity var(--t-dur) var(--t-ease);
+}
+
+.turn-gate[data-collapsed="true"]::before {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  pointer-events: none;
 }
 
 .turn-gate-card {
@@ -47,10 +67,89 @@
   border-radius: var(--r-sm);
   overflow: hidden;
   animation: turn-gate-fade 200ms ease;
+  /* Retracting, the card leaves upward behind the strip. */
+  opacity: calc(1 - var(--gate-sheet));
+  transform: translateY(calc(var(--gate-sheet) * -240px));
+  /* Hidden only once the fade is over: `visibility` takes the retracted card
+     and its controls out of the Tab cycle without unmounting the form. */
+  visibility: visible;
+  transition: opacity var(--t-dur) var(--t-ease),
+    transform var(--t-dur) var(--t-ease), visibility 0s linear;
+}
+
+.turn-gate[data-collapsed="true"] .turn-gate-card {
+  pointer-events: none;
+  visibility: hidden;
+  transition: opacity var(--t-dur) var(--t-ease),
+    transform var(--t-dur) var(--t-ease),
+    visibility 0s linear var(--t-dur);
 }
 
 .turn-gate-card:focus {
   outline: none;
+}
+
+/* ── The sheet's leftover (30px strip) ──────────────────────────────────── */
+
+/* The card retracted to one header line, flush under the toolbar and centred
+   like the card, so it reads as the sheet's own edge. It is the only part of
+   the gate that keeps a pointer while collapsed. */
+.turn-gate-peek {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(600px, calc(100% - 32px));
+  height: 30px;
+  margin: 0;
+  padding: 0 10px;
+  background: var(--c-popup);
+  border: 1px solid var(--c-border-i);
+  border-top: none;
+  border-radius: 0 0 var(--r-sm) var(--r-sm);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  opacity: var(--gate-sheet);
+  pointer-events: none;
+  transform: translate(-50%, calc((1 - var(--gate-sheet)) * -100%));
+  transition: opacity var(--t-dur) var(--t-ease),
+    transform var(--t-dur) var(--t-ease);
+}
+
+.turn-gate[data-collapsed="true"] .turn-gate-peek {
+  pointer-events: auto;
+}
+
+.turn-gate-peek:focus-visible {
+  outline: 2px solid var(--c-accent-text);
+  outline-offset: -2px;
+}
+
+.turn-gate-peek .turn-gate-icon {
+  font-size: 12px;
+}
+
+.turn-gate-peek[data-tone="ask"] .turn-gate-icon {
+  color: var(--c-accent-text);
+}
+
+.turn-gate-peek-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--c-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.turn-gate-peek-chevron {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--c-muted);
 }
 
 /* ── Header ─────────────────────────────────────────────────────────────── */
@@ -63,6 +162,38 @@
   min-width: 0;
   padding: 10px 12px 8px;
   border-bottom: 1px solid var(--c-border);
+}
+
+.turn-gate-head button {
+  cursor: pointer;
+}
+
+/* Collapse control: the header's only affordance, so it stays quiet (muted
+   glyph, no border) until hovered, and it is not the card's first focus stop —
+   the form's own control keeps `data-autofocus`. */
+.turn-gate-collapse {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--c-muted);
+  font-size: 11px;
+}
+
+.turn-gate-collapse:hover {
+  background: var(--c-btn);
+  color: var(--c-text);
+}
+
+.turn-gate-collapse:focus-visible {
+  outline: 2px solid var(--c-accent-text);
+  outline-offset: -2px;
 }
 
 .turn-gate-icon {
@@ -163,7 +294,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .turn-gate::before,
-  .turn-gate-card {
+  .turn-gate-card,
+  .turn-gate-peek {
     animation: none;
+    transition: none;
   }
 }

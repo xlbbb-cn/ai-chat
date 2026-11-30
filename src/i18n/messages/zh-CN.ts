@@ -264,9 +264,15 @@ const zhCN: Messages = {
             allow: "允许",
         },
 
+        gate: {
+            expand: "展开",
+            collapse: "收起",
+        },
+
         ask: {
             title: "助手向你提问",
             progress: "已回答 {answered}/{total}",
+            contextBody: "正文",
             tabN: "第 {n} 问",
             customPlaceholder: "输入你的答案…",
             incomplete: "请回答全部问题后再提交。",

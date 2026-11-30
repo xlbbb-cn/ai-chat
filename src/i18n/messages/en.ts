@@ -301,9 +301,15 @@ const en = {
             allow: "Allow",
         },
 
+        gate: {
+            expand: "Expand",
+            collapse: "Collapse",
+        },
+
         ask: {
             title: "The assistant is asking you",
             progress: "{answered}/{total} answered",
+            contextBody: "Message",
             tabN: "Q{n}",
             customPlaceholder: "Type your own answer…",
             incomplete: "Answer every question, then submit.",

@@ -264,9 +264,15 @@ const zhTW: Messages = {
             allow: "允許",
         },
 
+        gate: {
+            expand: "展開",
+            collapse: "收合",
+        },
+
         ask: {
             title: "助手向你提問",
             progress: "已回答 {answered}/{total}",
+            contextBody: "正文",
             tabN: "第 {n} 問",
             customPlaceholder: "輸入你的答案…",
             incomplete: "請回答全部問題後再提交。",

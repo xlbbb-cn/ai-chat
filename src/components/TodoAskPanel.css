@@ -3,6 +3,39 @@
    header, progress figure, hint and buttons belong to the frame, so both
    interrupts of a turn share one outline. */
 
+/* The text of the message that opened this form, repeated above the tabs: the
+   scrim hides the transcript while the form is up, and the questions are only
+   answerable next to the reply that introduced them. It is a quote, so it
+   carries a 2px `--c-border-i` leading rule and no fill — a second filled
+   surface next to the question card would read as a second card. Height is
+   capped and the component scrolls the box to its end on mount: the last line
+   of the reply is what belongs to the first question. */
+.todo-ask-context {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 160px;
+  padding: 6px 10px 6px 8px;
+  border-left: 2px solid var(--c-border-i);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.todo-ask-context-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--c-muted);
+}
+
+.todo-ask-context-text {
+  font-size: 12px;
+  color: var(--c-body);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 /* One tab per question. The active tab is the only accent fill (selection
    state); the glyph carries the answered state instead of the label colour,
    so a finished question reads without reading its title. */

@@ -4601,6 +4601,31 @@ export default function App() {
     return waiting;
   }, [pendingConfirm, pendingAsk]);
 
+  /** The visible text a pending question form is asking *about*. The gate's
+   *  scrim hides the transcript, so the card repeats the tail of the assistant
+   *  message that owns the blocked call: `call_id` is that call's
+   *  `tool_call.id`, which the tool row carries as `task_id`, so a turn that
+   *  asks twice shows each form its own round. Only the message text — never
+   *  the reasoning, which the questions are not about. No owner — a
+   *  sub-agent's call, or a reload whose partial row was never persisted —
+   *  means no block at all: another message's text would be worse than none.
+   *  Guarded on `gateKind` so a plain streaming turn never scans `messages`
+   *  for this. */
+  const askContext = useMemo(() => {
+    if (gateKind !== "ask" || !pendingAsk) return "";
+    const callId = pendingAsk.call_id;
+    if (!callId) return "";
+    const content = messages.find((m) =>
+      m.tool_calls?.some((call) => call.task_id === callId),
+    )?.content;
+    if (content === undefined) return "";
+    const text =
+      typeof content === "string"
+        ? content
+        : content.map((part) => (part.type === "text" ? part.text : "")).join("");
+    return text.trim();
+  }, [gateKind, pendingAsk, messages]);
+
   /** Waiting conversations the user is not looking at — the count the History
    *  button advertises while the sidebar is closed. */
   const waitingElsewhere = Object.keys(waitingSessions).filter(
@@ -6245,6 +6270,7 @@ export default function App() {
           <TodoAskPanel
             key={pendingAsk.request_id}
             request={pendingAsk}
+            contextText={askContext}
             onSubmit={submitTodoAsk}
             onDismiss={dismissTodoAsk}
           />
