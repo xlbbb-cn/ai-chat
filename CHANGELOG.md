@@ -9,6 +9,41 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.10.4](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.10.4) — 2026-11-30
+
+### 新增
+
+- **prompt,settings**: 画图契约内联，会话钉住模型与切换压缩 ([`f8f0872`](https://github.com/xlbbb-cn/ai-chat/commit/f8f0872e256278c98f647b62a51067fd0db83ef7))
+  - 系统提示注入约 190 token 的画图硬规则契约（prompt::figures_contract_block）， 全量语法仍在 .data/manuals/enhanced-figures.md 按需读；手册指针描述改为 "3D/动画/交互图前再读"。实测两种放法命中率只差 0.01pp，整本内联会让 89% 不画图的请求白背 1,015 token。
+  - Settings → Advanced 新增"按会话钉住模型"（AppConfig.pin_model，默认关）： 开启后会话产生首次回复即冻结模型，输入框选择器变灰，后端拒绝对外来的切换。
+  - 未钉住时中途换模型强制先压缩历史：session_meta.model 记录会话模型， run_chat_turn 检测到切换就在请求前跑一次压缩并持久化 summary + coverage， 新模型只带摘要块与短尾（实测 14 天 11 次切换浪费 1.15M token）。
+  - 新增 get_session_model IPC，fork 继承钉住值（db::copy_session_model）； i18n 补 app.modelPinned 与 settings.advanced.pinModel/pinModelHint 三份。
+  - 评审与实测数据落档 docs/figures-prompt-cache-review.md。
+- **memory**: 搜索结果按时间倒序，冲突即删除记录 ([`5452581`](https://github.com/xlbbb-cn/ai-chat/commit/54525812256ff67e6cffd32e116dd5c78823c264))
+  - `search`（evolution）主排序改为时间倒序：新的 `entry_time` 取 `updated_at`、 回退 `created_at`；relevance（TF-IDF / phrase / tier / 覆盖度 / 经验分）降为同一 时间戳的次级键，`key` 保证确定性。结果行加 `YYYY-MM-DD HH:MM` 时间列，头部改为 「newest first (relevance as tie-break)」，截断提示改为「older matches」。
+  - `user` / `repo` 的 note 搜索新增 `render_note_matches`：note 没有自己的时间戳， 用文件 mtime 倒序，行内带时间、命中层级与正文摘要，超过 12 条给「older matches」； 只在有关键词且有命中时接管，其余仍回退 `run_integrated_search` 字面扫描。
+  - 冲突 = 删除：`add` 带 `conflict: true` 时不再把 confidence 降到 1 留在记忆里， 改由新原语 `remove_evolution_records` 删掉该记录以及**同一正文的所有副本** —— 读路径只合并证据、文件仍在，留副本会让它带着新证据复活。同一调用给了修正 `content` 就以 confidence 2 / evidence 1 写成全新记录，`merge` 对冲突关闭，避免 相似合并把删除指向另一条事实。工具输出回报 `deleted` / `removed_keys` / `conflict_note` / `replacement`。
+  - `memory delete` 复用同一原语，并修好旧缺陷：按别名或已合并的 key 删不掉文件。
+  - 守卫未变：未知 key 报错、维护笔记拒绝、必须显式 `conflict: true`； `contradictions` / `last_conflict` 保留为只读遗留字段（旧文件与面板仍显示）。
+  - 文案同步：`tools/schema.rs`（TRUST CALIBRATION、`content`、`conflict`、`search`）、 `skills.rs` 提示段、`evolution_maintenance.rs` 第 6 步改为按 confidence 复验。
+- **gate**: quote the asking message and fold the gate to a 30px strip ([`ef3fe04`](https://github.com/xlbbb-cn/ai-chat/commit/ef3fe04a116aade5a11c884e6099b61001a24988))
+  - 问答卡与审批卡共用的 TurnGate 新增收起态：卡片头部的按钮把卡片折到工具栏下沿的 30px 折角条（宽 `min(600px, 100%)`，只有下方两角 4px 圆角），遮罩去掉模糊并淡到 0；点折角条或按 `Esc` 恢复，`Esc` 在收起态只恢复、不取消请求。收起时卡片不卸载， 已填答案与选中的 tab 都保留；卡片的 `visibility` 延迟到淡出结束才隐藏，收起期间 控件退出 Tab 序列，焦点交给层，恢复时回到原控件。收起后正文可滚可读：层与遮罩 `pointer-events: none`，滚轮直接落到 `.messages`；同时在 `.chat-area` 捕获阶段吞掉 `click`，turn 仍被阻塞，正文只读不驱动。整个收起态只由 `--gate-sheet`（0 → 1） 一个变量表达，没有拖拽手势。
+  - 问答卡正文引用：遮罩挡住了提问所依据的正文，卡片在题卡上方引一段只读正文 —— 由 `App.tsx` 用 `call_id`（即工具行的 `task_id`）在前端 transcript 里定位发起这次提问 的 assistant 消息，只取它的 `content`（多模态按 text 段拼接，取末 2000 字），定位 不到就不显示，绝不引用别的消息。外观是 2px `--c-border-i` 左定线的引用块，160px 封顶、打开在末尾（最后一行才是正对着问题的那行）。
+  - i18n 三语补 `app.ask.contextBody` 与 `app.gate.expand` / `app.gate.collapse`； DESIGN.md 的 Turn gate 增加 Sheet 与 Body 条、Question form 增加 Context 条， modules.md 记录正文来源与「收起只在 `TurnGate.tsx`」。
+
+### 修复
+
+- **gate**: let the folded sheet scroll the transcript ([`52fe7e3`](https://github.com/xlbbb-cn/ai-chat/commit/52fe7e36e1d7a278af2cde01c176cd5e5f742675))
+  - 折叠后遮罩与层都是 pointer-events: none，只有指针正好落在 .messages 上滚轮才生效， 折角条、两侧留白、输入条上方的空白都滚不动；键盘更是完全无效，因为焦点落在不可 滚动的遮罩层上。折叠期间在 .chat-area 上挂一个非 passive 的 wheel 监听，按 deltaMode 换算后把增量转发给 .messages；事件本身已经落在 .messages（原生滚动） 或 textarea/input/select（输入控件自己的滚动）上时不动。
+  - 新增 scrollKeys：折叠时焦点在层上，↑/↓ 各 56px、PageUp/PageDown 一屏减 60px、 Space 同 PageDown、Home/End 到顶/到底，直接驱动正文滚动；与原有的 Tab 陷阱串在 同一个 onKeyDown，展开时两者都不生效。
+  - DESIGN.md 的 Sheet 条同步写明：折叠后滚轮与方向/翻页键驱动正文滚动，滚轮落在正文 上仍走浏览器原生。
+
+### 杂项
+
+- bump version to 3.10.4 ([`a71169a`](https://github.com/xlbbb-cn/ai-chat/commit/a71169ac1676c1412dfcb78802f9f229f5aa82ba))
+
+**完整对比**：[v3.10.3...v3.10.4](https://github.com/xlbbb-cn/ai-chat/compare/v3.10.3...v3.10.4)
+
 ## [v3.10.3](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.10.3) — 2026-11-30
 
 ### 新增
