@@ -52,7 +52,8 @@ pub const EVOLUTION_FORMAT_VERSION: u32 = 2;
 /// Character caps that keep one entry from crowding out the rest.
 const EVOLUTION_TITLE_MAX: usize = 100;
 const EVOLUTION_SUMMARY_MAX: usize = 300;
-/// Cap of the one-line conflict reason kept in `last_conflict`.
+/// Cap of the one-line conflict reason echoed back when a refuted record is
+/// deleted (and of the legacy `last_conflict` field an old file still carries).
 const EVOLUTION_CONFLICT_NOTE_MAX: usize = 200;
 /// Maximum number of automatic (`source: auto`) entries kept on disk.
 const EVOLUTION_AUTO_LIMIT: usize = 40;
@@ -121,10 +122,12 @@ pub struct EvolutionMeta {
     pub importance: u32,
     /// 1–5, how strong the evidence behind the fact is.
     pub confidence: u32,
-    /// Times a real result disagreed with this fact. A conflict forces
-    /// `confidence` down to the floor and is never cleared automatically.
+    /// Legacy: before a refutation deleted the record, this counted how often a
+    /// real result disagreed with it. Still parsed and displayed for the files
+    /// that already carry it; never written any more.
     pub contradictions: u32,
-    /// One-line reason of the most recent conflict (`get` only).
+    /// Legacy: one-line reason of the most recent conflict, shown for an entry
+    /// an older build demoted instead of deleting.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_conflict: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -530,6 +533,34 @@ fn parse_ts(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     chrono::DateTime::parse_from_rfc3339(raw)
         .ok()
         .map(|stamp| stamp.with_timezone(&chrono::Utc))
+}
+
+/// Recency of an entry: when it was last written or re-confirmed
+/// (`updated_at`), falling back to its creation stamp.
+///
+/// This is the primary order of a `search` result list — a memory search
+/// answers "what did I learn most recently" — so it must be readable without a
+/// file access. An entry that carries neither stamp sorts as the oldest one.
+fn entry_time(entry: &EvolutionEntry) -> chrono::DateTime<chrono::Utc> {
+    parse_ts(&entry.meta.updated_at)
+        .or_else(|| parse_ts(&entry.meta.created_at))
+        .unwrap_or_else(|| chrono::DateTime::<chrono::Utc>::from(std::time::UNIX_EPOCH))
+}
+
+/// `YYYY-MM-DD HH:MM` (UTC) of one stamp, the time column of a search line.
+///
+/// Both result lists are ordered by recency, so the stamp has to be visible to
+/// explain the order.
+fn stamp_of(time: chrono::DateTime<chrono::Utc>) -> String {
+    time.format("%Y-%m-%d %H:%M").to_string()
+}
+
+/// `YYYY-MM-DD HH:MM` (UTC) of [`entry_time`], for an evolution search line.
+fn search_stamp(entry: &EvolutionEntry) -> String {
+    if entry.meta.updated_at.trim().is_empty() && entry.meta.created_at.trim().is_empty() {
+        return "time unknown".to_string();
+    }
+    stamp_of(entry_time(entry))
 }
 
 /// Age in days of the last proven usefulness (or the last update).
@@ -1431,10 +1462,15 @@ fn phrase_match(name_tokens: &[String], query_ordered: &[String]) -> bool {
             .any(|pair| name_tokens.windows(2).any(|window| window == pair))
 }
 
-/// Match every entry against `query`, ordered by relevance: TF-IDF score first,
-/// then phrase, tier, coverage, the experience score, then `key`. (The hint
-/// still orders by confidence — this richer order is for `search`, where
-/// relevance beats evidence.)
+/// Match every entry against `query`, newest first.
+///
+/// Recency (`updated_at`, the last write or re-confirmation) is the primary
+/// order: a memory search answers "what do I know, most recently learned
+/// first", so a strong keyword hit on an old note must not push a fact recorded
+/// five minutes ago off the list. Relevance (TF-IDF score, phrase, tier,
+/// coverage, the experience score) stays as the tie-break, and `key` keeps two
+/// entries written within the same second deterministic. (The hint is a
+/// different block and still orders by confidence.)
 fn rank_keyword_matches(ranked: Vec<ScoredEntry>, query: &str) -> Vec<(KeywordMatch, ScoredEntry)> {
     let keywords = hint_keywords(query);
     let query_ordered = tokenize_multi(query);
@@ -1453,10 +1489,14 @@ fn rank_keyword_matches(ranked: Vec<ScoredEntry>, query: &str) -> Vec<(KeywordMa
         })
         .collect();
     matches.sort_by(|(left_hit, left), (right_hit, right)| {
-        right_hit
-            .score
-            .partial_cmp(&left_hit.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
+        entry_time(&right.entry)
+            .cmp(&entry_time(&left.entry))
+            .then_with(|| {
+                right_hit
+                    .score
+                    .partial_cmp(&left_hit.score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
             .then_with(|| right_hit.phrase.cmp(&left_hit.phrase))
             .then_with(|| right_hit.tier.cmp(&left_hit.tier))
             .then_with(|| right_hit.hits.cmp(&left_hit.hits))
@@ -1470,10 +1510,12 @@ fn rank_keyword_matches(ranked: Vec<ScoredEntry>, query: &str) -> Vec<(KeywordMa
     });
     matches
 }
+
+/// One line per match, newest first.
 ///
-/// The tier and the coverage are printed because they *are* the order: a name
-/// hit means the memory is about the question, a body hit only that the words
-/// appear somewhere in it.
+/// The stamp leads the parenthesis because recency *is* the order; the tier and
+/// the coverage follow as evidence: a name hit means the memory is about the
+/// question, a body hit only that the words appear somewhere in it.
 fn render_search_matches(matches: &[(KeywordMatch, ScoredEntry)]) -> String {
     let mut text = String::new();
     for (hit, scored) in matches.iter().take(EVOLUTION_SEARCH_MAX_MATCHES) {
@@ -1483,8 +1525,9 @@ fn render_search_matches(matches: &[(KeywordMatch, ScoredEntry)]) -> String {
             label.push_str(", phrase");
         }
         text.push_str(&format!(
-            "- {} ({}, c{}, {}, {}{}): {}\n",
+            "- {} ({}, {}, c{}, {}, {}{}): {}\n",
             scored.entry.meta.key,
+            search_stamp(&scored.entry),
             scored.entry.meta.kind,
             scored.entry.meta.confidence,
             label,
@@ -1495,11 +1538,104 @@ fn render_search_matches(matches: &[(KeywordMatch, ScoredEntry)]) -> String {
     }
     if matches.len() > EVOLUTION_SEARCH_MAX_MATCHES {
         text.push_str(&format!(
-            "+ {} lower-ranked matches — narrow the query\n",
+            "+ {} older matches — narrow the query\n",
             matches.len() - EVOLUTION_SEARCH_MAX_MATCHES
         ));
     }
     text.trim_end().to_string()
+}
+
+/// One matched `user` / `repo` note.
+struct NoteHit {
+    key: String,
+    summary: String,
+    /// The note file's mtime — a free-text note carries no clock of its own.
+    time: Option<chrono::DateTime<chrono::Utc>>,
+    label: &'static str,
+    hits: usize,
+}
+
+/// Matched `user` / `repo` notes, newest file first.
+///
+/// The integrated search renders filesystem order, which answers "which file
+/// contains this word" but not "what did I learn most recently" — and that is
+/// the question a memory search is asked. A note has no front matter to date
+/// it, so its mtime is the only clock available.
+///
+/// `None` when the query has no usable keyword or nothing matches, so the
+/// caller keeps its literal sweep as the fallback rather than losing hits the
+/// tokenizer cannot see.
+fn render_note_matches(workspace_dir: &Path, scope: &str, query: &str) -> Option<String> {
+    let keywords = hint_keywords(query);
+    if keywords.is_empty() {
+        return None;
+    }
+
+    let mut hits: Vec<NoteHit> = Vec::new();
+    for path in scope_note_paths(workspace_dir, scope) {
+        let Some((key, body, tags)) = read_scope_note(&path) else {
+            continue;
+        };
+        // A note's name is its `# key` heading, so it ranks as a title hit.
+        let fields = [
+            tokenize(&key),
+            tokenize(&key),
+            tokenize(&tags.join(" ")),
+            tokenize(&body),
+        ];
+        let Some(hit) = keyword_match(&fields, &keywords) else {
+            continue;
+        };
+        hits.push(NoteHit {
+            key,
+            summary: one_line(&body, EVOLUTION_SUMMARY_MAX),
+            time: fs::metadata(&path)
+                .and_then(|meta| meta.modified())
+                .ok()
+                .map(chrono::DateTime::<chrono::Utc>::from),
+            label: hit.tier_label(),
+            hits: hit.hits,
+        });
+    }
+    if hits.is_empty() {
+        return None;
+    }
+
+    // Newest first. `Option<DateTime>` orders `None` below every stamp, so an
+    // unreadable mtime lands at the end instead of impersonating "just now".
+    hits.sort_by(|left, right| {
+        right
+            .time
+            .cmp(&left.time)
+            .then_with(|| left.key.cmp(&right.key))
+    });
+
+    let total = hits.len();
+    let mut text = format!(
+        "{total} {scope} {} for '{query}', newest first:\n",
+        if total == 1 { "match" } else { "matches" }
+    );
+    for hit in hits.iter().take(EVOLUTION_SEARCH_MAX_MATCHES) {
+        let stamp = hit
+            .time
+            .map(stamp_of)
+            .unwrap_or_else(|| "time unknown".to_string());
+        text.push_str(&format!(
+            "- {} ({stamp}, {scope} note, {}, {} {}): {}\n",
+            hit.key,
+            hit.label,
+            hit.hits,
+            if hit.hits == 1 { "hit" } else { "hits" },
+            hit.summary,
+        ));
+    }
+    if total > EVOLUTION_SEARCH_MAX_MATCHES {
+        text.push_str(&format!(
+            "+ {} older matches — narrow the query\n",
+            total - EVOLUTION_SEARCH_MAX_MATCHES
+        ));
+    }
+    Some(text.trim_end().to_string())
 }
 
 /// Render the largest prefix of `ranked` that fits `budget_chars`; `None` when
@@ -1547,11 +1683,24 @@ fn hint_text(placed: &[HintCandidate], omitted: usize) -> String {
 
 #[derive(Debug)]
 pub struct UpsertOutcome {
+    /// State after the call. When [`Self::deleted`] is set this is the record
+    /// that was removed (its last state), because there is nothing left on disk.
     pub entry: EvolutionEntry,
     pub merged_into: Option<String>,
     pub created: bool,
     /// Trust before this call, so the caller can report the delta.
     pub confidence_before: u32,
+    /// The stored fact was refuted and removed from disk — together with every
+    /// file that stated the same fact.
+    pub deleted: bool,
+    /// Keys of the files the refutation removed (more than one when the same
+    /// fact lived in several copies).
+    pub removed_keys: Vec<String>,
+    /// One-line reason supplied with the conflict, echoed back: the file that
+    /// would have carried it is gone.
+    pub conflict_note: Option<String>,
+    /// The corrected fact written in the same call, when `content` was given.
+    pub replacement: Option<EvolutionEntry>,
 }
 
 fn find_similar(entries: &[EvolutionEntry], title: &str, tags: &[String]) -> Option<usize> {
@@ -1617,7 +1766,8 @@ fn resolve_entry_index(entries: &[EvolutionEntry], key: &str) -> Option<usize> {
 /// second file — that is what keeps auto-recorded conclusions from piling up.
 ///
 /// A plain re-add also counts as a **confirmation**: it raises `confidence` by
-/// one. Use [`upsert_evolution_entry_trusted`] to refute a fact instead.
+/// one. [`upsert_evolution_entry_trusted`] refutes a fact instead, which
+/// **deletes** the stored record rather than keeping it at the lowest trust.
 #[allow(clippy::too_many_arguments)]
 pub fn upsert_evolution_entry(
     workspace_dir: &Path,
@@ -1651,7 +1801,9 @@ pub struct TrustUpdate {
     /// Explicit trust (1–5). It **overwrites** the stored value, which is the
     /// only way trust may fall — `importance` keeps its `max` semantics.
     pub confidence: Option<u32>,
-    /// The real result disagreed with the stored fact.
+    /// The real result disagreed with the stored fact: the record is deleted
+    /// (every file that states it), with the corrected `content` written as a
+    /// fresh entry when one is supplied.
     pub conflict: bool,
     /// One-line reason of the conflict, stored as `last_conflict`.
     pub note: String,
@@ -1672,9 +1824,11 @@ impl TrustUpdate {
 
 /// Insert or update an entry and calibrate its trust (see [`TrustUpdate`]).
 ///
-/// Why the asymmetry: a fact costs one conflict to lose its credibility but one
-/// confirmation to earn a single point of it back. Trust is cheap to lose and
-/// expensive to regain — that is what keeps a stale fact from staying loud.
+/// Why the asymmetry: a confirmation earns one point of trust and is capped at
+/// five, while a refutation costs the fact its whole record — a claim the real
+/// result has contradicted is not worth the lowest rank, so it leaves memory at
+/// once (deleted, not demoted). That is what keeps a stale fact from answering a
+/// later search at all.
 #[allow(clippy::too_many_arguments)]
 pub fn upsert_evolution_entry_trusted(
     workspace_dir: &Path,
@@ -1713,6 +1867,65 @@ pub fn clear_evolution_entry(workspace_dir: &Path, key: &str) -> bool {
     fs::remove_file(path).is_ok()
 }
 
+/// Which records a removal actually took with it.
+#[derive(Debug, Default, Clone)]
+pub struct RemovalReport {
+    /// Keys of the deleted files, in scan order.
+    pub keys: Vec<String>,
+    pub files: usize,
+}
+
+/// Delete one memory record, and every file that states the same fact.
+///
+/// The dedupe path only folds identical bodies together *while reading*, so a
+/// wrong fact can sit on disk as several files. Removing just the resolved one
+/// would let a copy reappear on the next scan — the same fact, now with fresh
+/// evidence — which is exactly the state a refutation is supposed to end.
+///
+/// `Err` carries the user-facing reason when the key resolves to no hot entry
+/// (unknown, or already archived into a skill).
+pub fn remove_evolution_records(workspace_dir: &Path, key: &str) -> Result<RemovalReport, String> {
+    if key == MAINTENANCE_PROGRESS_KEY {
+        return Err(format!(
+            "The '{MAINTENANCE_PROGRESS_KEY}' entry is the maintenance resume note and is cleared \
+             by the maintenance pass, not by a memory delete."
+        ));
+    }
+
+    let entries: Vec<EvolutionEntry> = load_evolution_entries(workspace_dir);
+    let Some(index) = resolve_entry_index(&entries, key) else {
+        return Err(match find_archived_entry(workspace_dir, key) {
+            Some((skill, _)) => format!(
+                "Memory '{key}' is archived into skill '{skill}'; delete or edit that skill instead."
+            ),
+            None => format!("No evolution memory found for key '{key}'."),
+        });
+    };
+
+    let target = &entries[index];
+    let signature = normalize_text(&target.body);
+    let target_path = target.path.clone();
+    let mut report = RemovalReport::default();
+    for cached in scan_entries(workspace_dir) {
+        let same_file = target_path.is_some() && cached.entry.path == target_path;
+        let same_fact = !signature.is_empty() && cached.signature == signature;
+        if !same_file && !same_fact {
+            continue;
+        }
+        let Some(path) = cached.entry.path.clone() else {
+            continue;
+        };
+        if fs::remove_file(&path).is_ok() {
+            report.files += 1;
+            report.keys.push(cached.entry.meta.key.clone());
+        }
+    }
+    if report.keys.is_empty() {
+        return Err(format!("No evolution memory found for key '{key}'."));
+    }
+    Ok(report)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn upsert_evolution_entry_with_source(
     workspace_dir: &Path,
@@ -1730,11 +1943,13 @@ fn upsert_evolution_entry_with_source(
     let dir = evolution_dir(workspace_dir);
     fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
 
-    let existing_entries = load_evolution_entries(workspace_dir);
+    let mut existing_entries = load_evolution_entries(workspace_dir);
     let mut merged_into: Option<String> = None;
 
     let mut index = resolve_entry_index(&existing_entries, key);
-    if index.is_none() && merge && !title.trim().is_empty() {
+    // A refutation must target the entry its key names — never a merely similar
+    // one — so the similarity merge is off for it.
+    if index.is_none() && merge && !trust.conflict && !title.trim().is_empty() {
         if let Some(found) = find_similar(&existing_entries, title, tags) {
             // Never fold another fact into the maintenance resume note; it is
             // a task note, not knowledge. The maintenance turn writes it by
@@ -1767,6 +1982,46 @@ fn upsert_evolution_entry_with_source(
                  retrieved. Record a new fact with a plain add instead."
             ));
         }
+    }
+
+    // A conflict *deletes* the stored fact — and every copy of it — instead of
+    // parking it at the lowest trust: a record the real result just contradicted
+    // must not stay in the memory area at all. A corrected fact supplied in the
+    // same call continues below as a brand new record.
+    let mut removed_keys: Vec<String> = Vec::new();
+    let mut conflict_note: Option<String> = None;
+    let mut removed_entry: Option<EvolutionEntry> = None;
+    let mut confidence_before = 3u32;
+    let mut deleted = false;
+    if trust.conflict {
+        let found = index.expect("the guards above reject an unknown key");
+        let stored = existing_entries[found].clone();
+        confidence_before = stored.meta.confidence.clamp(1, 5);
+        let note = trust.note.trim();
+        if !note.is_empty() {
+            conflict_note = Some(truncate_with_ellipsis(note, EVOLUTION_CONFLICT_NOTE_MAX));
+        }
+        let report = remove_evolution_records(workspace_dir, &stored.meta.key)?;
+        removed_keys = report.keys;
+        deleted = true;
+        removed_entry = Some(stored);
+        // The refuted record is neither an update nor a merge target any more.
+        index = None;
+        existing_entries.clear();
+    }
+
+    // A conflict with nothing to replace it with is a pure deletion.
+    if deleted && content.trim().is_empty() {
+        return Ok(UpsertOutcome {
+            entry: removed_entry.expect("a deletion always keeps the removed record"),
+            merged_into: None,
+            created: false,
+            confidence_before,
+            deleted: true,
+            removed_keys,
+            conflict_note,
+            replacement: None,
+        });
     }
 
     let now = chrono::Utc::now().to_rfc3339();
@@ -1806,30 +2061,27 @@ fn upsert_evolution_entry_with_source(
         ),
     };
 
-    let confidence_before = entry.meta.confidence.clamp(1, 5);
-    if trust.conflict {
-        // A conflict is not a confirmation: evidence stays where it was.
-        entry.meta.evidence = entry.meta.evidence.max(1);
-    } else if !created {
-        entry.meta.evidence = entry.meta.evidence.max(1) + 1;
-    } else {
-        entry.meta.evidence = 1;
+    let stored_confidence = entry.meta.confidence.clamp(1, 5);
+    if !deleted {
+        confidence_before = stored_confidence;
     }
-    if trust.conflict {
-        // Fast to distrust: one contradiction drops the fact to the floor.
-        entry.meta.contradictions = entry.meta.contradictions.saturating_add(1);
-        let note = trust.note.trim();
-        if !note.is_empty() {
-            entry.meta.last_conflict =
-                Some(truncate_with_ellipsis(note, EVOLUTION_CONFLICT_NOTE_MAX));
-        }
-        entry.meta.last_conflict_at = Some(now.clone());
-        entry.meta.confidence = 1;
+    if created {
+        entry.meta.evidence = 1;
+    } else {
+        entry.meta.evidence = entry.meta.evidence.max(1) + 1;
+    }
+    if deleted {
+        // The corrected fact is a fresh observation, never a confirmation of the
+        // record that was just removed.
+        entry.meta.confidence = trust
+            .confidence
+            .map(|value| value.clamp(1, 5))
+            .unwrap_or(2);
     } else if let Some(explicit) = trust.confidence.map(|value| value.clamp(1, 5)) {
         entry.meta.confidence = explicit;
     } else if !created && trust.confirm {
         // Slow to trust: a plain re-add is one confirmation, +1 capped at 5.
-        entry.meta.confidence = (confidence_before + 1).clamp(1, 5);
+        entry.meta.confidence = (stored_confidence + 1).clamp(1, 5);
     }
     if let Some(importance) = importance {
         let clamped = importance.clamp(1, 5);
@@ -1889,11 +2141,28 @@ fn upsert_evolution_entry_with_source(
         }
     }
 
+    if deleted {
+        return Ok(UpsertOutcome {
+            entry: removed_entry.expect("a deletion always keeps the removed record"),
+            merged_into: None,
+            created: false,
+            confidence_before,
+            deleted: true,
+            removed_keys,
+            conflict_note,
+            replacement: Some(entry),
+        });
+    }
+
     Ok(UpsertOutcome {
         entry,
         merged_into,
         created,
         confidence_before,
+        deleted: false,
+        removed_keys: Vec::new(),
+        conflict_note: None,
+        replacement: None,
     })
 }
 
@@ -3522,6 +3791,12 @@ pub(super) async fn handle_memory_tool(
                     call_id,
                     format!("*Searching {} memories for '{}'*\n", scope, query),
                 );
+                // A memory search answers "what did I learn most recently":
+                // notes come newest first. The literal file sweep below stays
+                // the fallback for a query the tokenizer cannot use.
+                if let Some(listing) = render_note_matches(workspace_dir, scope, &query) {
+                    return listing;
+                }
                 match run_integrated_search(
                     &query,
                     &memory_root,
@@ -3585,8 +3860,8 @@ pub(super) async fn handle_memory_tool(
 /// re-verifies it before relying on it again.
 const LOW_TRUST_CONFIDENCE: u32 = 2;
 
-/// Warning line for a fact whose trust was calibrated down. `None` while the
-/// fact is still trusted.
+/// Warning line for a fact recorded at low confidence. `None` while the fact is
+/// still trusted.
 fn low_trust_hint(entry: &EvolutionEntry) -> Option<String> {
     if entry.meta.confidence > LOW_TRUST_CONFIDENCE {
         return None;
@@ -3599,10 +3874,44 @@ fn low_trust_hint(entry: &EvolutionEntry) -> Option<String> {
         hint.push_str(&format!(" — last conflict: {reason}"));
     }
     hint.push_str(
-        ". Verify it against the real environment before relying on it, then re-add the fact \
-         (`conflict: true` if it is still wrong).",
+        ". Verify it against the real environment before relying on it; if it is still wrong, \
+         `add` the same key with `conflict: true` and an optional `note` — the contradicted record \
+         is deleted, and the corrected `content` is stored as a fresh entry.",
     );
     Some(hint)
+}
+
+/// Report a refuted fact that was removed from memory.
+///
+/// The response is the only record left: the file that carried the fact is gone,
+/// so it names what was deleted and why.
+fn render_conflict_removal(outcome: &UpsertOutcome) -> String {
+    let mut payload = json!({
+        "key": outcome.entry.meta.key,
+        "deleted": true,
+        "removed_keys": outcome.removed_keys,
+        "removed_files": outcome.removed_keys.len(),
+        "confidence_before": outcome.confidence_before,
+        "scope": EVOLUTION_SCOPE,
+    });
+    if let Some(note) = outcome.conflict_note.as_deref() {
+        payload["reason"] = json!(note);
+    }
+    if let Some(replacement) = &outcome.replacement {
+        payload["replacement"] = json!({
+            "key": replacement.meta.key,
+            "title": replacement.display_title(),
+            "confidence": replacement.meta.confidence,
+            "evidence": replacement.meta.evidence,
+        });
+    }
+    let mut text = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string());
+    text.push_str(
+        "\n\nThe contradicted record was deleted (every copy of it) instead of being kept at low \
+         trust, so nothing stale can answer a later search. A corrected fact is not lost: store it \
+         with a plain add.",
+    );
+    text
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3646,7 +3955,6 @@ fn handle_evolution_scope(
                 note: args["note"].as_str().unwrap_or("").to_string(),
                 confirm: true,
             };
-            let conflicted = trust.conflict;
 
             match upsert_evolution_entry_trusted(
                 workspace_dir,
@@ -3668,8 +3976,8 @@ fn handle_evolution_scope(
                         call_id,
                         format!(
                             "*Evolution memory {}: {}*\n",
-                            if conflicted {
-                                "contradicted"
+                            if outcome.deleted {
+                                "removed (contradicted)"
                             } else if outcome.created {
                                 "stored"
                             } else {
@@ -3678,6 +3986,9 @@ fn handle_evolution_scope(
                             outcome.entry.meta.key
                         ),
                     );
+                    if outcome.deleted {
+                        return render_conflict_removal(&outcome);
+                    }
                     let mut payload = json!({
                         "key": outcome.entry.meta.key,
                         "title": outcome.entry.display_title(),
@@ -3835,7 +4146,7 @@ fn handle_evolution_scope(
             bump_uses(workspace_dir, &used);
 
             let mut text = format!(
-                "{} evolution {} for '{}', ordered by hit tier then coverage:\n{}",
+                "{} evolution {} for '{}', newest first (relevance as tie-break):\n{}",
                 matches.len(),
                 if matches.len() == 1 { "match" } else { "matches" },
                 query,
@@ -3861,10 +4172,8 @@ fn handle_evolution_scope(
             if key == MAINTENANCE_PROGRESS_KEY {
                 return "The evolution-maintenance progress entry is the resume note and cannot be deleted manually. Run the maintenance again to complete it.".to_string();
             }
-            let safe_key = safe_memory_key(key);
-            let path = dir.join(format!("{safe_key}.md"));
-            match fs::remove_file(&path) {
-                Ok(_) => {
+            match remove_evolution_records(workspace_dir, key) {
+                Ok(report) => {
                     let _ = emit_tool_progress(
                         app,
                         mission_id,
@@ -3872,18 +4181,17 @@ fn handle_evolution_scope(
                         call_id,
                         format!("*Evolution memory deleted: {}*\n", key),
                     );
-                    format!("Evolution memory '{key}' deleted.")
-                }
-                Err(_) => {
-                    if let Some((skill, _)) = find_archived_entry(workspace_dir, key) {
+                    if report.keys.len() > 1 {
                         format!(
-                            "Evolution memory '{key}' is archived into skill '{skill}'; delete or \
-                             edit that skill instead."
+                            "Evolution memory '{key}' deleted — {} files stated the same fact: {}.",
+                            report.files,
+                            report.keys.join(", ")
                         )
                     } else {
-                        format!("No evolution memory found for key '{key}'.")
+                        format!("Evolution memory '{key}' deleted.")
                     }
                 }
+                Err(error) => error,
             }
         }
         "consolidate" => {
@@ -5028,10 +5336,10 @@ mod tests {
         assert_eq!(confidences, vec![3, 4, 5, 5, 5]);
     }
 
-    /// A conflict is fast to lose: confidence drops straight to 1, the body is
-    /// rewritten when the corrected fact is supplied, and evidence stays put.
+    /// A refuted fact leaves memory: the record is deleted and the corrected
+    /// fact is stored as a fresh entry in the same call.
     #[test]
-    fn a_conflict_drops_confidence_to_one_and_rewrites_the_body() {
+    fn a_conflict_deletes_the_record_and_stores_the_correction() {
         let workspace = TempWorkspace::new("trust-conflict");
         upsert_evolution_entry(
             &workspace.dir,
@@ -5055,7 +5363,7 @@ mod tests {
             None,
             false,
             &[],
-            true,
+            false,
             TrustUpdate {
                 conflict: true,
                 note: "python3 打开应用商店，实测失败".to_string(),
@@ -5064,36 +5372,38 @@ mod tests {
         )
         .unwrap();
 
+        assert!(outcome.deleted, "a refutation deletes the record");
         assert_eq!(outcome.confidence_before, 3);
-        assert_eq!(outcome.entry.meta.confidence, 1);
-        assert_eq!(outcome.entry.meta.contradictions, 1);
+        assert_eq!(outcome.removed_keys, vec!["python-default".to_string()]);
         assert_eq!(
-            outcome.entry.meta.evidence, 1,
-            "a conflict is not a confirmation"
+            outcome.conflict_note.as_deref(),
+            Some("python3 打开应用商店，实测失败")
         );
-        assert!(outcome.entry.body.contains("Store stub"));
-        assert!(outcome
-            .entry
-            .meta
-            .last_conflict
-            .as_deref()
-            .unwrap_or_default()
-            .contains("python3"));
-        assert!(outcome.entry.meta.last_conflict_at.is_some());
+        // `entry` is the removed record, so the caller can report what was wrong.
+        assert!(outcome.entry.body.contains("for everything"));
 
-        // Persisted, not only returned in memory.
-        let stored =
-            parse_evolution_entry(&workspace.evolution().join("python-default.md")).unwrap();
-        assert_eq!(stored.meta.confidence, 1);
-        assert_eq!(stored.meta.contradictions, 1);
-        assert!(stored.body.contains("Store stub"));
-        assert!(!stored.body.contains("for everything"));
+        let replacement = outcome.replacement.expect("the corrected fact is stored");
+        assert_eq!(replacement.meta.confidence, 2);
+        assert_eq!(replacement.meta.evidence, 1);
+        assert!(replacement.body.contains("Store stub"));
+
+        // Exactly one record survives, and it is the corrected one.
+        let stored = load_evolution_entries(&workspace.dir);
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].meta.key, "python-default");
+        assert_eq!(stored[0].meta.confidence, 2);
+        assert!(stored[0].body.contains("Store stub"));
+        assert!(!stored[0].body.contains("for everything"));
+        assert_eq!(
+            stored[0].meta.contradictions, 0,
+            "no legacy demotion counter is written any more"
+        );
     }
 
-    /// Without a corrected fact the entry keeps its body — only trust drops and
-    /// the reason is recorded.
+    /// Without a corrected fact the record still goes: a fact the real result
+    /// contradicted must not be left behind at low trust.
     #[test]
-    fn a_conflict_without_content_keeps_the_body_but_records_the_reason() {
+    fn a_conflict_without_content_still_deletes_the_record() {
         let workspace = TempWorkspace::new("trust-no-content");
         upsert_evolution_entry(
             &workspace.dir,
@@ -5125,12 +5435,12 @@ mod tests {
             },
         )
         .unwrap();
+        assert!(outcome.deleted);
+        assert!(outcome.replacement.is_none());
+        assert_eq!(outcome.conflict_note.as_deref(), Some("该跳板机已下线"));
         assert_eq!(outcome.entry.body, "跳板机 10.0.0.1");
-        assert_eq!(outcome.entry.meta.confidence, 1);
-        assert_eq!(
-            outcome.entry.meta.last_conflict.as_deref(),
-            Some("该跳板机已下线")
-        );
+        assert!(load_evolution_entries(&workspace.dir).is_empty());
+        assert!(!workspace.evolution().join("idc-sh.md").exists());
     }
 
     /// A conflict must target an entry that exists, and the maintenance resume
@@ -5176,12 +5486,130 @@ mod tests {
         assert!(note.contains(MAINTENANCE_PROGRESS_KEY), "{note}");
     }
 
-    /// The panel row and the tool hints surface the calibration, so a
-    /// contradicted entry cannot be mistaken for a trusted one.
+    /// Every copy of the refuted fact goes: the read path only folds identical
+    /// bodies together, so a leftover file would resurrect it with fresh evidence.
     #[test]
-    fn the_panel_and_the_hints_surface_a_contradicted_entry() {
-        let workspace = TempWorkspace::new("trust-panel");
+    fn a_conflict_removes_every_copy_of_the_wrong_fact() {
+        let workspace = TempWorkspace::new("trust-conflict-copies");
+        for key in ["python-default", "python-copy"] {
+            workspace.write(
+                key,
+                &format!(
+                    "---\nformat_version: 2\nkey: {key}\ntitle: 默认解释器\nkind: fact\ntags: []\n\
+                     confidence: 3\nevidence: 1\n---\n\nUse `python3` for everything.\n"
+                ),
+            );
+        }
+        assert_eq!(
+            load_evolution_entries(&workspace.dir).len(),
+            1,
+            "identical bodies collapse when read"
+        );
+
+        let outcome = upsert_evolution_entry_trusted(
+            &workspace.dir,
+            "python-default",
+            "",
+            "",
+            "",
+            None,
+            false,
+            &[],
+            false,
+            TrustUpdate {
+                conflict: true,
+                ..TrustUpdate::default()
+            },
+        )
+        .unwrap();
+        assert!(outcome.deleted);
+        assert_eq!(outcome.removed_keys.len(), 2, "{:?}", outcome.removed_keys);
+        assert!(load_evolution_entries(&workspace.dir).is_empty());
+        assert!(!workspace.evolution().join("python-copy.md").exists());
+    }
+
+    /// A refutation targets the key it names: the similarity merge must never
+    /// turn it into the deletion of a *different* fact.
+    #[test]
+    fn a_conflict_never_deletes_a_merely_similar_entry() {
+        let workspace = TempWorkspace::new("trust-conflict-merge");
         upsert_evolution_entry(
+            &workspace.dir,
+            "idc-shanghai",
+            "跳板机 10.0.0.1",
+            "上海机房跳板机",
+            "location",
+            Some(3),
+            false,
+            &["idc".to_string()],
+            true,
+        )
+        .unwrap();
+
+        let error = upsert_evolution_entry_trusted(
+            &workspace.dir,
+            "idc-shanghai-bastion",
+            "",
+            "上海机房跳板机",
+            "location",
+            None,
+            false,
+            &["idc".to_string()],
+            true,
+            TrustUpdate {
+                conflict: true,
+                ..TrustUpdate::default()
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("must target"), "{error}");
+        assert_eq!(load_evolution_entries(&workspace.dir).len(), 1);
+    }
+
+    /// `delete` finds a key that was folded into another entry as an alias.
+    #[test]
+    fn delete_resolves_a_key_folded_into_another_entry() {
+        let workspace = TempWorkspace::new("delete-alias");
+        upsert_evolution_entry(
+            &workspace.dir,
+            "idc-shanghai",
+            "跳板机 10.0.0.1",
+            "上海机房跳板机",
+            "location",
+            Some(3),
+            false,
+            &["idc".to_string()],
+            true,
+        )
+        .unwrap();
+        upsert_evolution_entry(
+            &workspace.dir,
+            "idc-shanghai-bastion",
+            "跳板机 10.0.0.1，端口 22",
+            "上海机房跳板机",
+            "location",
+            Some(3),
+            false,
+            &["idc".to_string()],
+            true,
+        )
+        .unwrap();
+        assert_eq!(load_evolution_entries(&workspace.dir).len(), 1);
+
+        let report = remove_evolution_records(&workspace.dir, "idc-shanghai-bastion").unwrap();
+        assert_eq!(report.files, 1);
+        assert!(load_evolution_entries(&workspace.dir).is_empty());
+
+        let error = remove_evolution_records(&workspace.dir, "never-stored").unwrap_err();
+        assert!(error.contains("No evolution memory found"), "{error}");
+    }
+
+    /// An entry recorded at explicit low confidence is still flagged, so a claim
+    /// the model must re-verify cannot pass for a trusted fact.
+    #[test]
+    fn the_panel_and_the_hints_flag_an_explicitly_low_confidence_entry() {
+        let workspace = TempWorkspace::new("trust-panel");
+        let created = upsert_evolution_entry_trusted(
             &workspace.dir,
             "python-default",
             "Use python3",
@@ -5191,38 +5619,21 @@ mod tests {
             false,
             &[],
             false,
-        )
-        .unwrap();
-        assert!(low_trust_hint(&load_evolution_entries(&workspace.dir)[0]).is_none());
-
-        upsert_evolution_entry_trusted(
-            &workspace.dir,
-            "python-default",
-            "Use python",
-            "默认解释器",
-            "fact",
-            None,
-            false,
-            &[],
-            false,
             TrustUpdate {
-                conflict: true,
-                note: "python3 是 Store 桩".to_string(),
+                confidence: Some(1),
                 ..TrustUpdate::default()
             },
         )
         .unwrap();
+        assert_eq!(created.entry.meta.confidence, 1);
 
         let entries = load_evolution_entries(&workspace.dir);
         let hint = low_trust_hint(&entries[0]).expect("a confidence-1 entry is flagged");
         assert!(hint.contains("confidence 1/5"), "{hint}");
-        assert!(hint.contains("contradicted 1×"), "{hint}");
-        assert!(hint.contains("Store"), "{hint}");
+        assert!(hint.contains("conflict: true"), "{hint}");
 
         let view = evolution_memory_view(&workspace.dir);
         assert_eq!(view[0].confidence, 1);
-        assert_eq!(view[0].contradictions, 1);
-        assert_eq!(view[0].last_conflict.as_deref(), Some("python3 是 Store 桩"));
     }
 
     /// The panel view uses the same ranking and marks injected rows.
@@ -5270,6 +5681,26 @@ mod tests {
             &format!(
                 "---\nformat_version: 2\nkey: {key}\ntitle: {title}\nimportance: {importance}\n\
                  confidence: {confidence}\nevidence: 1\n---\n\n{body}\n"
+            ),
+        );
+    }
+
+    /// Write one structured entry whose write time is fixed, so a test can pin
+    /// the recency order instead of racing the filesystem clock.
+    fn write_entry_at(
+        workspace: &TempWorkspace,
+        key: &str,
+        title: &str,
+        confidence: u32,
+        updated_at: &str,
+        body: &str,
+    ) {
+        workspace.write(
+            key,
+            &format!(
+                "---\nformat_version: 2\nkey: {key}\ntitle: {title}\nimportance: 3\n\
+                 confidence: {confidence}\nevidence: 1\ncreated_at: {updated_at}\n\
+                 updated_at: {updated_at}\n---\n\n{body}\n"
             ),
         );
     }
@@ -5429,6 +5860,67 @@ mod tests {
         assert_eq!(hint.keys, vec!["runtime", "repo interpreter note"]);
     }
 
+    /// Write one `user` / `repo` note and return its path.
+    fn write_note(workspace: &TempWorkspace, scope: &str, key: &str, body: &str) -> PathBuf {
+        let dir = crate::workspace::memory_root(&workspace.dir).join(scope);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("{key}.md"));
+        fs::write(&path, format!("# {key}\n\n{body}\n")).unwrap();
+        path
+    }
+
+    /// Backdate a note so the ordering test does not race the file clock.
+    fn set_mtime(path: &Path, seconds_ago: u64) {
+        let stamp = std::time::SystemTime::now() - std::time::Duration::from_secs(seconds_ago);
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+    }
+
+    /// A `user` / `repo` search lists the newest note first and shows its time,
+    /// the hit tier and the body summary.
+    #[test]
+    fn note_search_lists_the_newest_note_first() {
+        let workspace = TempWorkspace::new("note-search-order");
+        let old = write_note(
+            &workspace,
+            "repo",
+            "python-old",
+            "Prefer the workspace python for scripts.",
+        );
+        let new = write_note(
+            &workspace,
+            "repo",
+            "python-new",
+            "The python interpreter is pinned to 3.13.",
+        );
+        // The file clock is the only ordering signal a free-text note has.
+        set_mtime(&old, 7_200);
+        set_mtime(&new, 60);
+
+        let listing = render_note_matches(&workspace.dir, "repo", "python interpreter").unwrap();
+        assert!(
+            listing.starts_with("2 repo matches for 'python interpreter', newest first:"),
+            "{listing}"
+        );
+        let newest = listing.find("python-new").expect(&listing);
+        let oldest = listing.find("python-old").expect(&listing);
+        assert!(newest < oldest, "{listing}");
+        assert!(listing.contains(", repo note, "), "{listing}");
+        assert!(listing.contains("pinned to 3.13"), "{listing}");
+
+        // One hit still renders; a query with no usable keyword, or one that
+        // matches nothing, defers to the literal sweep instead of inventing a
+        // match.
+        let single = render_note_matches(&workspace.dir, "repo", "pinned").unwrap();
+        assert!(single.starts_with("1 repo match"), "{single}");
+        assert!(render_note_matches(&workspace.dir, "repo", "??").is_none());
+        assert!(render_note_matches(&workspace.dir, "repo", "mermaid rendering").is_none());
+    }
+
     /// Without the self-evolution mode only file notes are considered.
     #[test]
     fn without_the_evolution_mode_only_file_notes_are_used() {
@@ -5581,37 +6073,40 @@ mod tests {
         assert_eq!(matches[0].0.tier, HINT_TITLE_WEIGHT);
     }
 
-    /// Relevance first: a name hit carrying the query words *in order* (phrase)
-    /// outranks everything; after that, more coverage beats less.
+    /// Recency first: the newest entry leads even when its match is weaker, and
+    /// entries written within the same second fall back to relevance (a name hit
+    /// carrying both query words in order, then coverage, then tier).
     #[test]
-    fn search_orders_by_relevance_then_tier_then_coverage() {
+    fn search_orders_by_recency_then_relevance() {
         let workspace = TempWorkspace::new("search-order");
-        write_entry(
+        // One instant for the whole block: the clock alone must not decide.
+        let same = "2026-06-01T09:00:00+00:00";
+        write_entry_at(
             &workspace,
             "name-hit",
             "Python interpreter",
             3,
-            3,
+            same,
             "No prose match here.",
         );
         workspace.write(
             "tag-hit",
-            "---\nformat_version: 2\nkey: tag-hit\ntitle: Shell notes\nimportance: 3\nconfidence: 3\ntags: [python]\n---\n\nUnrelated prose.\n",
+            "---\nformat_version: 2\nkey: tag-hit\ntitle: Shell notes\nimportance: 3\nconfidence: 3\ntags: [python]\ncreated_at: 2026-06-01T09:00:00+00:00\nupdated_at: 2026-06-01T09:00:00+00:00\n---\n\nUnrelated prose.\n",
         );
-        write_entry(
+        write_entry_at(
             &workspace,
             "body-two",
             "Misc one",
             3,
-            3,
+            same,
             "The python interpreter lives in the toolchain.",
         );
-        write_entry(
+        write_entry_at(
             &workspace,
             "body-one",
             "Misc two",
             3,
-            3,
+            same,
             "Only python appears.",
         );
 
@@ -5623,17 +6118,42 @@ mod tests {
             .iter()
             .map(|(_, scored)| scored.entry.meta.key.as_str())
             .collect();
+        // The same instant → relevance decides: phrase, coverage, tier.
         assert_eq!(order, vec!["name-hit", "body-two", "tag-hit", "body-one"]);
         // Both words, in order, in the title → the phrase flag is on.
         assert!(matches[0].0.phrase);
 
         let text = render_search_matches(&matches);
         assert_eq!(text.lines().count(), 4, "{text}");
-        assert!(text.starts_with("- name-hit ("), "{text}");
+        assert!(text.starts_with("- name-hit (2026-06-01 09:00,"), "{text}");
         assert!(text.contains(", title, phrase, 2 hits):"), "{text}");
         assert!(text.contains(", tags, 1 hit):"), "{text}");
         assert!(text.contains(", body, 2 hits):"), "{text}");
         assert!(text.contains(", body, 1 hit):"), "{text}");
+
+        // A newer entry with a single body keyword jumps ahead of all of them.
+        write_entry_at(
+            &workspace,
+            "fresh",
+            "Fresh note",
+            3,
+            "2026-06-02T09:00:00+00:00",
+            "A fresh note about python only.",
+        );
+        let matches = rank_keyword_matches(
+            ranked_evolution_entries(&workspace.dir),
+            "python interpreter",
+        );
+        let order: Vec<&str> = matches
+            .iter()
+            .map(|(_, scored)| scored.entry.meta.key.as_str())
+            .collect();
+        assert_eq!(
+            order,
+            vec!["fresh", "name-hit", "body-two", "tag-hit", "body-one"]
+        );
+        let text = render_search_matches(&matches);
+        assert!(text.starts_with("- fresh (2026-06-02 09:00,"), "{text}");
     }
 
     /// A body-only single-keyword hit is still found, but it is not evidence

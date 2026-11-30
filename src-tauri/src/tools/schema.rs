@@ -228,7 +228,7 @@ pub fn get_all_tools(
             "type": "function",
             "function": {
                 "name": "memory",
-                "description": format!("Manage persistent memory:\n- `session`: in-memory, cleared at app restart — task context and in-progress notes.\n- `user`: file-backed, cross-session — preferences, patterns, insights.\n- `repo`: file-backed, repository-scoped — conventions, build commands, project facts.{evolution_scope}\n\n`scope: \"all\"` reads every scope at once. `user`/`repo` are app-managed files in `.data/memory` — never edit them with file tools.{hint_clause} Keep each entry to one dense fact. `consolidate` archives an evolution cluster into a skill: `plan` first, then `apply` with the full `skill_md` and the same `keys`.\n\nTRUST CALIBRATION (evolution): a retrieved fact is a claim, not the truth. When the real result disagrees, `add` the same key with `conflict: true` (plus the corrected `content`) — the entry is rewritten and its confidence drops to 1; a plain re-add raises it by one. Re-verify anything at confidence 2 or below before relying on it."),
+                "description": format!("Manage persistent memory:\n- `session`: in-memory, cleared at app restart — task context and in-progress notes.\n- `user`: file-backed, cross-session — preferences, patterns, insights.\n- `repo`: file-backed, repository-scoped — conventions, build commands, project facts.{evolution_scope}\n\n`scope: \"all\"` reads every scope at once. `user`/`repo` are app-managed files in `.data/memory` — never edit them with file tools.{hint_clause} Keep each entry to one dense fact. `consolidate` archives an evolution cluster into a skill: `plan` first, then `apply` with the full `skill_md` and the same `keys`.\n\nTRUST CALIBRATION (evolution): a retrieved fact is a claim, not the truth. When the real result disagrees, `add` the same key with `conflict: true` — the contradicted record is deleted, together with every copy of the same fact, and is never kept at low trust; pass the corrected `content` in the same call to store it as a fresh entry (confidence 2). A plain re-add raises confidence by one. Re-verify anything at confidence 2 or below before relying on it."),
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -239,7 +239,7 @@ pub fn get_all_tools(
                             } else {
                                 json!(["add", "get", "list", "search", "delete"])
                             },
-                            "description": "'add' stores or updates an entry, 'get' fetches by key, 'list' lists entries (ranked), 'search' finds by content, 'delete' removes one, 'consolidate' folds a large evolution cluster into a skill archive."
+                            "description": "'add' stores or updates an entry, 'get' fetches by key, 'list' lists entries (ranked), 'search' finds by content (newest first), 'delete' removes one, 'consolidate' folds a large evolution cluster into a skill archive."
                         },
                         "scope": {
                             "type": "string",
@@ -260,7 +260,7 @@ pub fn get_all_tools(
                         },
                         "content": {
                             "type": "string",
-                            "description": "The fact (required for 'add'). Markdown is allowed; for evolution keep it to one dense sentence — never a whole conversation or answer. On a conflict, pass the corrected fact here and the entry is rewritten in the same call."
+                            "description": "The fact (required for 'add'). Markdown is allowed; for evolution keep it to one dense sentence — never a whole conversation or answer. On a conflict, pass the corrected fact here: the contradicted record is deleted and this text is stored as a fresh entry in the same call."
                         },
                         "title": {
                             "type": "string",
@@ -293,7 +293,7 @@ pub fn get_all_tools(
                         },
                         "conflict": {
                             "type": "boolean",
-                            "description": "Evolution: the real result contradicted this stored fact. Forces `confidence` to 1, counts a contradiction, keeps `note` as the reason and rewrites the body when `content` is given. Only valid for an existing key you retrieved."
+                            "description": "Evolution: the real result contradicted this stored fact. DELETES the stored record — and every file stating the same fact — instead of demoting it; `note` is echoed back as the reason, and `content` stores the corrected fact as a fresh entry (confidence 2). Only valid for an existing key you retrieved."
                         },
                         "note": {
                             "type": "string",

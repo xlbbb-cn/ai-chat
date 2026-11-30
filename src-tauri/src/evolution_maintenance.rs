@@ -982,10 +982,13 @@ fn build_system_prompt(workspace_dir: &Path) -> String {
               `keys` and the full `skill_md`.\n\
             - One apply per cluster. Do not archive keys that are not in the plan. If the plan \
               says no cluster is large enough, skip this step.\n\
-         6. Prune stale evolution entries. An entry with recorded conflicts (`contradictions` > \
-         0) is stale: delete it instead of folding it into a trusted entry. Use `memory list` / \
-         `search` on the evolution scope for anything the inventory missed. Never invent facts. \
-         Never edit memory files with `file_actions`.\n\
+         6. Prune stale evolution entries. An entry recorded at low confidence (trust 2 or \
+         below) is a claim you must re-verify: check it against the real environment and, when it \
+         is wrong, call `memory` `add` with the same key and `conflict: true` — the record is \
+         deleted. Legacy entries an older build demoted (`contradictions` > 0, confidence 1) are \
+         stale: delete them with `memory delete` instead of folding them into a trusted entry. Use \
+         `memory list` / `search` on the evolution scope for anything the inventory missed. Never \
+         invent facts. Never edit memory files with `file_actions`.\n\
          7. Verify and report. List skills and evolution memory again. If you are running low on \
          rounds or tool calls, stop starting new work and report what is already saved. Report:\n\
             - noise entries forgotten (scope/key), or \"none\", plus the candidates you kept and \

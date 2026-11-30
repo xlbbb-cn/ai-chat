@@ -431,9 +431,10 @@ pub fn self_evolution_prompt(
          full entry or a problem needs earlier experience instead of guessing or rediscovering it, \
          and `memory add` as soon as you confirm a fact; never store guesses.\n\n\
          TRUST CALIBRATION: a retrieved fact is a claim, not the truth — on a mismatch re-add \
-         the same `key` with `conflict: true` (plus the corrected `content` when you know it); \
-         on a match a plain re-add raises its confidence. The `memory` tool description carries \
-         the exact contract.\n\n\
+         the same `key` with `conflict: true`: the wrong record is deleted, together with every \
+         copy of the same fact, and the corrected `content`, when you pass it, is stored as a \
+         fresh entry (confidence 2); on a match a plain re-add raises its confidence. The `memory` \
+         tool description carries the exact contract.\n\n\
          {archiving}",
         ));
     }
