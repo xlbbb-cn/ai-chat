@@ -9,6 +9,22 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.10.3](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.10.3) — 2026-11-30
+
+### 新增
+
+- **composer,figures**: 提及统一为 @，文档解析与链接卡片 ([`0ef2c3b`](https://github.com/xlbbb-cn/ai-chat/commit/0ef2c3b4f201efadadf4b241439c2aa62484ce9b))
+  - 图卡：`webbrowse` / `webfile` 围栏成为新的卡片类型，点击才用系统默认浏览器 或应用打开；只放行 http(s)，拒绝带凭据的地址，可执行文件仅允许在文件夹中 定位。判决集中在 src-tauri/src/open_target.rs。
+  - 文档提及：`@report.docx#3`、`@deck.pptx#2`、`@book.xlsx#1`、`@notes.odt` 在发送前转成 Markdown 并缓存，作为 text 附件内联。转换器是注册表（内置 docx/odt/pptx/xlsx + 插件 plugin.json 的 converters），管线不含具体格式； 插件声明后无需重建即出现在 @ 弹窗。
+  - 读穿缓存：pdf 与 doc 共用一种缓存文件格式（mention_cache.rs），key = 请求 范围 + 大小 + mtime + 转换器身份，命中即跳过转换；改文件或 bump 插件 version 自动失效，进度与日志以 cached 标记。
+  - `&` 并入 `@`：只剩一个文件 token，发送时按能否解析决定内联 / 转文本 / 只给 路径（handoff）。弹窗不再按模型能力过滤，改为逐行角标预告结果；删除 src/pathRef.ts，输入框提示与追加态提示都不再出现 `&`，老消息里的 `&path` 仍照常高亮。
+
+### 杂项
+
+- bump version to 3.10.3 ([`e21d268`](https://github.com/xlbbb-cn/ai-chat/commit/e21d2684bf8b30a4bed6c36b15c6600cb37011ab))
+
+**完整对比**：[v3.10.2...v3.10.3](https://github.com/xlbbb-cn/ai-chat/compare/v3.10.2...v3.10.3)
+
 ## [v3.10.2](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.10.2) — 2026-11-29
 
 ### 新增
