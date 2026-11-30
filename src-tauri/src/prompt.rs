@@ -611,6 +611,43 @@ Renaming a field orphans its stored value: it stays in `config.yaml` but no long
 plugin, because only declared keys are passed on. A plugin that wants its own page instead
 declares `config_page` — the schema still owns defaults and validation.
 
+## Converting documents (`converters`)
+
+An `@file` mention is turned into Markdown before the turn starts. Four containers are built in
+(`docx`, `odt`, `pptx`, `xlsx`); a plugin adds the formats the app cannot read by declaring
+them, and the composer starts offering them in its `@` popup without a rebuild.
+
+```json
+{
+  "tools": [{ "name": "rtf", "description": "RTF to text" }],
+  "converters": [{ "extension": "rtf", "unit": "paragraph", "tool": "rtf" }]
+}
+```
+
+`@notes.rtf#2` makes the app call `rtf` with
+`{"path": "notes.rtf", "extension": "rtf", "unit": "paragraph"}`. `path` is workspace-relative
+and the plugin opens the file itself — the bytes never travel through the bus, because a 48 MiB
+container as base64 would cost more than it buys. Reply with the text only, no JSON envelope.
+
+| Field | Meaning |
+| --- | --- |
+| `extension` | **Required.** No dot; `.rtf` and `RTF` are accepted and normalized |
+| `tool` | **Required.** The declared tool that does the work |
+| `unit` | What `#N` counts in the reply: `paragraph`, `slide`, `sheet`, `entry`… Free text; an unknown word is shown as written, empty means `part` |
+| `split` | Separator between the units in the reply (default `"\n\n"`). Empty means the whole reply is one unit, so only `#1` works |
+
+Rules: a built-in converter always wins (declaring `docx` does not replace the built-in reader —
+a machine with your plugin and one without must answer `@report.docx` the same way); empty text
+fails the mention with your plugin named; the reply is capped at 4 Mi characters, then the
+prompt budget cuts to about 60 000 and points at the cache file, so a long document stays
+readable with a tool.
+
+A conversion is cached, so `version` is part of the contract: the key is the mention
+(`@notes.rtf#2`), the source's size and mtime, and your plugin's `version`. Your tool is not
+called a second time for the same file and range. Fix the parser, bump `version` in
+`plugin.json`, and the next mention converts again instead of serving the Markdown the broken
+build produced.
+
 ## Workflow
 
 1. Create the folder and files with `file_actions` (`./.data/plugins/<id>/…`).

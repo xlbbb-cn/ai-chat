@@ -39,6 +39,7 @@ crate/二进制名：`rabbit-chat-studio`（`src-tauri/Cargo.toml`），库目�
 │ agents/supervisor.rs 规划器监督器（事件驱动，仅总线工具）                      │
 │ instance.rs        单实例 / 影子窗口（配置分叉）                              │
 │ pdf_mentions.rs    `@paper.pdf#pages` → Markdown（经 pdf2md-rs）              │
+│ doc_mentions.rs    `@report.docx#N` → Markdown（docx/odt/pptx/xlsx）        │
 │ mcp.rs             stdio / SSE / HTTP / Streamable HTTP                       │
 │ skills.rs          SKILL.md 解析、技能状态                                     │
 │ workspace.rs       <工作区>/.data 布局                                        │
@@ -126,8 +127,7 @@ ai-chat/
 │  ├─ App.tsx                   主界面外壳
 │  ├─ api.ts                    invoke/listen 封装
 │  ├─ types.ts                  共享 TS 类型
-│  ├─ fileMention.ts            `@文件` 弹窗查询/打分（行区间）
-│  ├─ pathRef.ts                `&路径` 引用语法（不附加内容）
+│  ├─ fileMention.ts            `@文件` 弹窗查询/打分（区间、转换、路径移交）
 │  ├─ slashMention.ts           `/技能` 弹窗查询/打分
 │  ├─ attachments.ts            发送时把 `@路径` 提及落成附件
 │  ├─ components/               Chat/History/Settings/Skills/Tools/MCP/Agents/
@@ -149,6 +149,7 @@ ai-chat/
 │  ├─ src/instance.rs           单实例 / 影子窗口
 │  ├─ src/turn_guard.rs         轮次预算 + 工具失败守卫
 │  ├─ src/pdf_mentions.rs       `@paper.pdf#pages` 转换 + 缓存
+│  ├─ src/doc_mentions.rs       `@report.docx#N` 转换 + 缓存
 │  ├─ src/mcp.rs                MCP 客户端
 │  ├─ src/skills.rs             SKILL.md 解析、技能状态
 │  ├─ src/workspace_files.rs    `@` 提及用的工作区文件列表

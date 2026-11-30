@@ -27,6 +27,17 @@
  * …one self-contained HTML5 fragment (markup + style + script)…
  * ```
  *
+ * ```webbrowse https://example.com/docs
+ * ```
+ *
+ * ```webfile figures/chart.png
+ * ```
+ *
+ * The last two are not drawings: they hand a destination to the OS — a URL to
+ * the browser, a workspace file to its default app — and are rendered as a card
+ * with an explicit open button, so nothing leaves the app unasked. What a card
+ * is allowed to point at lives in `linkTarget.ts`.
+ *
  * The fourth kind is the dynamic one: a fragment that moves, or that the user
  * can drag. It cannot be sanitised into the transcript like an `<svg>` (a
  * drawing has no script, this one runs), so it is rendered inside a sandboxed
@@ -58,7 +69,13 @@ import {
 } from "./fenceLines";
 import { slotToken as sharedSlotToken } from "./slotTokens";
 
-export type FigureKind = "svg" | "carve" | "flow" | "html-fig";
+export type FigureKind =
+  | "svg"
+  | "carve"
+  | "flow"
+  | "html-fig"
+  | "webbrowse"
+  | "webfile";
 
 /**
  * Fence languages that name a figure. `htmlfig` is accepted because models drop
@@ -72,6 +89,8 @@ const FIGURE_LANGS: Record<string, FigureKind> = {
   flow: "flow",
   "html-fig": "html-fig",
   htmlfig: "html-fig",
+  webbrowse: "webbrowse",
+  webfile: "webfile",
 };
 
 export interface FigureSpec {
@@ -136,6 +155,53 @@ function parseFenceMeta(rest: string, body: string, kind: FigureKind): { title: 
     }
   }
   return { title, name };
+}
+
+/** The two kinds that hand a destination to the OS instead of drawing. */
+export function isLinkKind(kind: FigureKind): boolean {
+  return kind === "webbrowse" || kind === "webfile";
+}
+
+function drawnFigure(
+  rest: string,
+  body: string,
+  kind: FigureKind,
+  pending: boolean,
+): FigureSpec {
+  const meta = parseFenceMeta(rest, body, kind);
+  return {
+    kind,
+    source: body,
+    title: meta.title,
+    name: meta.name,
+    // No closing fence yet: the card shows the pen for every kind, and an
+    // `html-fig` is no exception (its frame waits for the settle commit).
+    pending,
+  };
+}
+
+/**
+ * A link block: the destination is the body, or the rest of the fence line when
+ * the body is empty (```webbrowse https://…```) — and then the body is its
+ * caption.
+ *
+ * `#name` is deliberately not read here: a URL fragment (`…/docs#install`) is
+ * part of the address, and slicing it out would change where the card goes.
+ */
+function linkFigure(
+  kind: FigureKind,
+  rest: string,
+  body: string,
+  pending: boolean,
+): FigureSpec {
+  const target = body.trim();
+  return {
+    kind,
+    source: target || rest.trim(),
+    title: target ? rest.trim() : "",
+    name: "",
+    pending,
+  };
 }
 
 /**
@@ -308,16 +374,11 @@ export function extractFigures(
     const kind = FIGURE_LANGS[open.lang];
     if (kind && (end !== -1 || opts.streaming)) {
       flushProse();
-      const meta = parseFenceMeta(open.rest, body, kind);
-      figures.push({
-        kind,
-        source: body,
-        title: meta.title,
-        name: meta.name,
-        // No closing fence yet: the card shows the pen for every kind, and an
-        // `html-fig` is no exception (its frame waits for the settle commit).
-        pending: end === -1,
-      });
+      figures.push(
+        isLinkKind(kind)
+          ? linkFigure(kind, open.rest, body, end === -1)
+          : drawnFigure(open.rest, body, kind, end === -1),
+      );
       out.push(slotIndent(open.indent) + slotToken(figures.length - 1));
     } else {
       // An ordinary code block is copied verbatim — and it must bypass the

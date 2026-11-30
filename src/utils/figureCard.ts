@@ -14,7 +14,7 @@
 
 import { writeText as tauriWriteText } from "@tauri-apps/plugin-clipboard-manager";
 
-import { openFiguresDir, saveFigure, saveFigureHtml } from "../api";
+import { openFiguresDir, openWebTarget, openWorkspaceTarget, saveFigure, saveFigureHtml } from "../api";
 import { t as text } from "../i18n";
 import {
   defaultView,
@@ -26,7 +26,7 @@ import {
   type CarveView,
 } from "./carve3d";
 import { canvasToPngBase64, svgToPngBase64 } from "./figurePng";
-import { figureSlug, type FigureSpec } from "./figures";
+import { figureSlug, isLinkKind, type FigureSpec } from "./figures";
 import {
   FRAME_MESSAGE_TAG,
   MAX_FRAME_HEIGHT,
@@ -39,6 +39,7 @@ import {
   readFigureTokens,
 } from "./htmlFigure";
 import { parseFlow, renderFlowSvg, resolveFlowPalette } from "./flowDiagram";
+import { parseFileTarget, parseWebTarget, pathOf } from "./linkTarget";
 import { expandSlots, hashSource, slotHost } from "./slotTokens";
 import { sanitizeSvg } from "./svgSanitize";
 
@@ -197,6 +198,7 @@ export function watchTheme(redraw: () => void): void {
 interface CardParts {
   figure: HTMLElement;
   viewport: HTMLElement;
+  title: HTMLElement;
   actions: HTMLElement;
   status: HTMLElement;
 }
@@ -219,11 +221,15 @@ function buildCard(spec: FigureSpec, index: number): CardParts {
   const status = document.createElement("span");
   status.className = "chat-figure-status";
   status.setAttribute("role", "status");
-  status.title = text("figure.openFolder");
-  // Once a figure is saved, its status line is the way to the folder.
-  status.addEventListener("click", () => {
-    if (status.dataset.state === "ok") void openFiguresDir();
-  });
+  // Once a figure is saved, its status line is the way to the folder. A link
+  // card has no folder to offer, so its status line only says whether the click
+  // worked — attaching the folder jump there would be a lie.
+  if (!isLinkKind(spec.kind)) {
+    status.title = text("figure.openFolder");
+    status.addEventListener("click", () => {
+      if (status.dataset.state === "ok") void openFiguresDir();
+    });
+  }
 
   const actions = document.createElement("span");
   actions.className = "chat-figure-actions";
@@ -231,7 +237,7 @@ function buildCard(spec: FigureSpec, index: number): CardParts {
   bar.append(title, status, actions);
   figure.append(viewport, bar);
   figure.setAttribute("aria-label", title.textContent ?? "");
-  return { figure, viewport, actions, status };
+  return { figure, viewport, title, actions, status };
 }
 
 function addButton(
@@ -707,6 +713,137 @@ function fitFlowDiagram(svg: SVGSVGElement, viewport: HTMLElement, figure: HTMLE
   svg.style.maxWidth = "none";
 }
 
+/** Where a link card sends the user, once it is known to be usable. */
+type Destination =
+  | {
+      ok: true;
+      /** The line the card leads with: a host, or a file name. */
+      headline: string;
+      /** What follows it: the path under that host, or the folder. */
+      detail: string;
+      open: () => Promise<void>;
+      /** File cards only: select the entry in the file manager. */
+      reveal?: () => Promise<void>;
+    }
+  | { ok: false; reason: string };
+
+function webDestination(source: string): Destination {
+  const target = parseWebTarget(source);
+  if (!target.ok) return target;
+  return {
+    ok: true,
+    headline: target.host,
+    detail: pathOf(target.url),
+    open: () => openWebTarget(target.url),
+  };
+}
+
+function fileDestination(source: string): Destination {
+  const target = parseFileTarget(source);
+  if (!target.ok) return target;
+  return {
+    ok: true,
+    headline: target.name,
+    detail: target.folder,
+    open: () => openWorkspaceTarget(target.path, "open"),
+    reveal: () => openWorkspaceTarget(target.path, "reveal"),
+  };
+}
+
+/**
+ * A card that hands a destination to the OS: the browser for a URL, the default
+ * app (or the file manager) for a workspace file.
+ *
+ * The click is the whole point. The destination was written by the model while
+ * the user was reading, so nothing here opens on its own — an auto-opening tab
+ * would be a navigation the user never asked for. The card leads with the host
+ * (or the file name) and shows the address underneath, so a friendly prefix
+ * cannot hide where the click really goes.
+ */
+function buildLinkCard(spec: FigureSpec, index: number): FigureHandle {
+  const parts = buildCard(spec, index);
+  const web = spec.kind === "webbrowse";
+
+  if (spec.pending) {
+    // Still streaming: the address may be half-written, so there is nothing to
+    // open yet — the card shows the pen like every other unfinished figure.
+    parts.figure.dataset.figureState = "pending";
+    parts.viewport.textContent = text("figure.drawing");
+    return unrenderable(parts);
+  }
+
+  const target = web ? webDestination(spec.source) : fileDestination(spec.source);
+  if (!target.ok) {
+    showSource(
+      parts,
+      spec.source,
+      `unusable destination (${target.reason})`,
+      web ? text("figure.linkInvalid") : text("figure.pathInvalid"),
+    );
+    return unrenderable(parts);
+  }
+
+  parts.figure.dataset.figureState = "ready";
+  // A caption from the model wins; otherwise the destination says more than
+  // "Figure 3" ever could.
+  parts.title.textContent = spec.title || target.headline;
+  // `buildCard` labelled the card before the destination was known.
+  parts.figure.setAttribute("aria-label", parts.title.textContent ?? "");
+
+  const openTarget = (mode: "open" | "reveal"): void => {
+    const run = mode === "reveal" && target.reveal ? target.reveal : target.open;
+    parts.status.dataset.state = "";
+    parts.status.textContent = text("figure.opening");
+    void run()
+      .then(() => {
+        parts.status.textContent = text("figure.opened");
+        parts.status.dataset.state = "ok";
+      })
+      .catch((error: unknown) => {
+        console.error("[figures] opening a card destination failed", error);
+        parts.status.textContent = text("figure.openFailed");
+        parts.status.dataset.state = "error";
+      });
+  };
+
+  // The viewport is the button: the address *is* the content, so one hit area
+  // beats a small caption button beside it.
+  const primary = document.createElement("button");
+  primary.type = "button";
+  primary.className = "chat-figure-link";
+  primary.title = `${target.headline}${target.detail}`;
+  const headline = document.createElement("span");
+  headline.className = "chat-figure-link-headline";
+  headline.textContent = target.headline;
+  primary.appendChild(headline);
+  if (target.detail) {
+    const detail = document.createElement("span");
+    detail.className = "chat-figure-link-detail";
+    detail.textContent = target.detail;
+    primary.appendChild(detail);
+  }
+  primary.addEventListener("click", () => openTarget("open"));
+  parts.viewport.replaceChildren(primary);
+
+  addButton(parts.actions, text("figure.open"), "chat-figure-open", () => openTarget("open"));
+  if (target.reveal) {
+    addButton(parts.actions, text("figure.reveal"), "chat-figure-reveal", () =>
+      openTarget("reveal"),
+    );
+  }
+
+  return {
+    element: parts.figure,
+    activate: noop,
+    // Nothing to rasterise: the card is an address, not a drawing. `png()` is
+    // only reached through "save", which this card does not offer.
+    png: async () => {
+      throw new Error("a link card has no image");
+    },
+    save: async () => false,
+  };
+}
+
 /**
  * A dynamic figure: one sandboxed frame holding the model's HTML5 fragment.
  *
@@ -989,6 +1126,7 @@ export function mountFigures(
       if (spec.kind === "carve") handle = buildCarveCard(spec, index);
       else if (spec.kind === "html-fig") handle = buildHtmlCard(spec, index, options);
       else if (spec.kind === "flow") handle = buildFlowCard(spec, index);
+      else if (isLinkKind(spec.kind)) handle = buildLinkCard(spec, index);
       else handle = buildSvgCard(spec, index);
       cache.set(key, handle);
     }

@@ -2,6 +2,8 @@
 //!
 //! Keep the argument names identical to `src/api.ts`: they are the wire names.
 
+use crate::doc_mentions::DocumentMention;
+use crate::doc_mentions::DocumentMentionProgress;
 use crate::pdf_mentions::PdfMention;
 use crate::pdf_mentions::PdfMentionProgress;
 use crate::workspace_files::ImportedPaths;
@@ -64,6 +66,45 @@ pub(crate) async fn convert_pdf_mention(
     on_progress: Channel<PdfMentionProgress>,
 ) -> Result<PdfMention, String> {
     crate::pdf_mentions::convert_pdf_mention(app, path, start_page, end_page, on_progress).await
+}
+
+#[tauri::command]
+pub(crate) async fn convert_document_mention(
+    app: AppHandle,
+    path: String,
+    start_unit: Option<usize>,
+    end_unit: Option<usize>,
+    on_progress: Channel<DocumentMentionProgress>,
+) -> Result<DocumentMention, String> {
+    crate::doc_mentions::convert_document_mention(app, path, start_unit, end_unit, on_progress)
+        .await
+}
+
+/// Extensions the composer may offer as a convertible `@file` mention: the
+/// built-ins plus whatever an enabled parser plugin declared, each with the
+/// unit its `#N` counts (the composer words the progress line from it).
+///
+/// The frontend keeps its own copy (it gates the mention popup, which cannot
+/// await), refreshed at startup and when the user comes back from the plugin
+/// manager window.
+#[tauri::command]
+pub(crate) fn convertible_extensions(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::doc_mentions::ConvertibleExtension>, String> {
+    let workspace = state
+        .workspace_dir
+        .lock()
+        .map(|dir| dir.clone())
+        .map_err(|_| "workspace directory lock poisoned".to_string())?;
+    let plugins_enabled = state
+        .config
+        .lock()
+        .map(|config| config.plugins_enabled)
+        .unwrap_or(true);
+    Ok(crate::doc_mentions::convertible_extensions(
+        &workspace,
+        plugins_enabled,
+    ))
 }
 
 #[tauri::command]

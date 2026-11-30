@@ -166,6 +166,22 @@ A schema that does not parse is shown **verbatim** in the manager instead of the
 - a successful save **hot-pushes** `{"type":"config","config":{…}}` to every ready instance — no restart. Instances also see the values in `welcome.config`, or read `config.yaml` / `PLUGIN_DIR` themselves.
 - **The model has no way to write settings**: the `plugin` tool deliberately has no action that edits config, so a prompt-injected turn cannot retarget a plugin.
 
+## Converting documents
+
+An `@file` mention is turned into Markdown *before* the turn is built, cached under `.data/tmp/doc/`, and inlined as text — so every model can read it and no `file` part is ever created. Four containers are built in (`.docx`, `.odt`, `.pptx`, `.xlsx`); a plugin adds the rest by declaring converters:
+
+```json
+{
+  "tools": [{ "name": "rtf", "description": "RTF to text" }],
+  "converters": [{ "extension": "rtf", "unit": "paragraph", "tool": "rtf" }]
+}
+```
+
+- `@notes.rtf#2` calls the declared tool with `{path, extension, unit}`; the plugin opens the file itself, so the bytes never travel through the bus.
+- The reply is the text. `split` (default `"\n\n"`) cuts it into the units `#N` counts, and `unit` is the word the composer shows (a word it does not know is shown as written).
+- A **built-in always wins**: declaring `docx` does not replace the built-in reader, because `@report.docx` must mean the same thing on every machine.
+- The list reaches the composer through `convertible_extensions` — it refreshes at startup and when you come back from the plugin manager, so a new parser shows up in the `@` popup without a restart.
+
 ## What the model sees
 
 Two tool surfaces, one bus:

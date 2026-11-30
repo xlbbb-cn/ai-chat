@@ -18,6 +18,7 @@ pub mod agents;
 mod background;
 mod backup;
 mod db;
+mod doc_mentions;
 mod env;
 mod events;
 mod executable;
@@ -35,8 +36,10 @@ mod manuals;
 // `src/utils/` is a plain folder holding standalone crates (workspace members
 // `pdf2md-rs` and `knowledge-graph`), not a module: nothing here declares it.
 pub mod mcp;
+mod mention_cache;
 pub mod model_metadata;
 mod notify;
+mod open_target;
 mod pdf_mentions;
 mod plugins;
 mod prompt;
@@ -624,10 +627,11 @@ pub struct AppConfig {
     #[serde(default = "update::default_true")]
     pub background_tools: bool,
     /// Draw figures — `mermaid` first as the cheap option, then `flow` /
-    /// `svg` / `carve` / `html-fig` (Settings → Advanced, on by default). Off
-    /// injects no drawing block at all, so the model is not asked to draw and
-    /// the rasterise-and-save path stays unused; the transcript still renders a
-    /// `mermaid` fence the user pastes itself.
+    /// `svg` / `carve` / `html-fig`, plus the `webbrowse` / `webfile` cards
+    /// (Settings → Advanced, on by default). Off injects no drawing block at
+    /// all, so the model is not asked to draw and the rasterise-and-save path
+    /// stays unused; the transcript still renders a `mermaid` fence the user
+    /// pastes itself.
     #[serde(default = "update::default_true")]
     pub enhanced_figures: bool,
     /// Prefix the newest user message with a ≤200-character, confidence-ranked
@@ -2514,6 +2518,8 @@ pub fn run() {
             ipc::workspace::save_pasted_file,
             ipc::workspace::import_workspace_paths,
             ipc::workspace::convert_pdf_mention,
+            ipc::workspace::convert_document_mention,
+            ipc::workspace::convertible_extensions,
             ipc::workspace::get_workspace_dir,
             ipc::workspace::set_workspace_dir,
             ipc::workspace::workspace_history_entries,
@@ -2529,6 +2535,9 @@ pub fn run() {
             ipc::figures::save_figure,
             ipc::figures::save_figure_html,
             ipc::figures::app_open_figures_dir,
+            // "Go there" cards: a `webbrowse` / `webfile` block the user clicks.
+            ipc::open_target::open_web_target,
+            ipc::open_target::open_workspace_target,
         ])
         .build(context)
         .expect("error while building tauri application")

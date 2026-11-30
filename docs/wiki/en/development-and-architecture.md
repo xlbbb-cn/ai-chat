@@ -39,6 +39,7 @@ Crate/binary name: `rabbit-chat-studio` (`src-tauri/Cargo.toml`), library target
 │ agents/supervisor.rs planner supervisor (event-driven, mbus-only tools)        │
 │ instance.rs        single instance / shadow windows on forked configs         │
 │ pdf_mentions.rs    `@paper.pdf#pages` → Markdown via pdf2md-rs                │
+│ doc_mentions.rs    `@report.docx#N` → Markdown (docx/odt/pptx/xlsx)        │
 │ mcp.rs             stdio / SSE / HTTP / Streamable HTTP                       │
 │ skills.rs          SKILL.md parsing, skill status                             │
 │ workspace.rs       <workspace>/.data layout                                   │
@@ -126,8 +127,7 @@ ai-chat/
 │  ├─ App.tsx                   main UI shell
 │  ├─ api.ts                    invoke/listen wrappers
 │  ├─ types.ts                  shared TS types
-│  ├─ fileMention.ts            `@file` popup query/scoring (line ranges)
-│  ├─ pathRef.ts                `&path` reference grammar (no attachment)
+│  ├─ fileMention.ts            `@file` popup query/scoring (ranges, conversion, hand-off)
 │  ├─ slashMention.ts           `/skill` popup query/scoring
 │  ├─ attachments.ts            materializes `@path` mentions on send
 │  ├─ components/               Chat/History/Settings/Skills/Tools/MCP/Agents/
@@ -149,6 +149,7 @@ ai-chat/
 │  ├─ src/instance.rs           single instance / shadow windows
 │  ├─ src/turn_guard.rs         turn budget + tool-failure guard
 │  ├─ src/pdf_mentions.rs       `@paper.pdf#pages` conversion + cache
+│  ├─ src/doc_mentions.rs       `@report.docx#N` conversion + cache
 │  ├─ src/mcp.rs                MCP client
 │  ├─ src/skills.rs             SKILL.md parsing, skill status
 │  ├─ src/workspace_files.rs    workspace file listing for `@` mentions

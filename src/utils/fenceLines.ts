@@ -1,10 +1,10 @@
 /**
  * Fence scanning shared by the two extractors.
  *
- * `figures.ts` (svg / carve / flow / html-fig) and `mermaidDiagrams.ts` cut a
- * block out of a reply *before* markdown-it runs, so both have to agree on what
- * counts as a fence — one copy, so a fix cannot land in one file and be
- * forgotten in the other.
+ * `figures.ts` (svg / carve / flow / html-fig / webbrowse / webfile) and
+ * `mermaidDiagrams.ts` cut a block out of a reply *before* markdown-it runs, so
+ * both have to agree on what counts as a fence — one copy, so a fix cannot land
+ * in one file and be forgotten in the other.
  *
  * Two shapes bite in practice:
  *

@@ -97,3 +97,16 @@
   direction: rtl;
   text-align: left;
 }
+
+/* Marks a row whose bytes are not sent: the backend converts it to Markdown
+   first, which is also why the row is offered to every model. Quieter than the
+   file name — it answers a question the user asks once. */
+.file-mention-badge {
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid var(--c-border-i);
+  border-radius: 3px;
+  color: var(--c-muted);
+  font-size: 10px;
+  line-height: 14px;
+}

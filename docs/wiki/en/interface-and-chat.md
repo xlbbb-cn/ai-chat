@@ -124,16 +124,16 @@ Long thinking streams are not killed by a wall clock: requests run without a tot
 - a stream that closes without `finish_reason`/`[DONE]` is treated as an error, not as a finished answer;
 - after three attempts the turn fails with the error visible in the transcript.
 
-## Composer mentions (`@file`, `&path`, `/skill`)
+## Composer mentions (`@file`, `/skill`, `+agent`)
 
-The composer has three inline pickers; they replaced the old paperclip button:
+The composer has four inline pickers; they replaced the old paperclip button:
 
-- **`@` — reference a file.** Typing `@` at a word boundary opens a popup listing the files the model could be shown: workspace files, hidden and `.gitignore`-excluded paths skipped, capped at 20 000 entries. `↑`/`↓` move, `Enter`/`Tab` accept, `Esc` closes; the popup never takes focus. Accepting inserts `@path` into the text.
-- **`&` — reference a path, without the bytes.** The same popup, the same keys, the same list — but accepting inserts `&path` and **no file content is sent**: the model sees the path and opens the file itself with a tool when it needs to. Three consequences follow: no `#` line range (nothing is sliced), no filtering by what the model can read (a model without support for a format can still be pointed at it), and a path holding a space, `#`, `@` or `&` is not offered, because the token could not represent it. This is the one picker that also works while a reply streams — an injected `&path` is plain text.
+- **`@` — reference a file.** Typing `@` at a word boundary opens a popup listing the workspace files (hidden and `.gitignore`-excluded paths skipped, capped at 20 000 entries). `↑`/`↓` move, `Enter`/`Tab` accept, `Esc` closes; the popup never takes focus. Accepting inserts `@path` into the text.
+- **How the file travels is decided when the message is sent**, and each row says which it will be. No badge: the bytes travel (text is inlined, an image or audio the model takes becomes a content part). A `text` badge: the backend converts the file to Markdown first — a PDF, an office container, a parser plugin's format — so `#2` counts its own unit. A `path` badge: **nothing travels** — the model gets the path and opens the file itself with a tool. That last case is the old `&path` reference, merged into `@` because the right behaviour depends on the file and the model, not on a character the user had to pick before knowing. A path holding a space, `#` or `@` is not offered, because the token could not represent it.
 - **`/` — reference a skill.** Typing `/` lists the workspace skills (`.data/skills`). Accepting inserts the plain text `/skill-name` into the message — nothing is attached; the model resolves the token with its `use_skill` tool at run time.
 - **`@@` — address a temp file.** Files under `.data/tmp` (pastes and drops) are reachable as `@@name`, so a long path never has to be typed.
 - **`+` — embed a sub-agent role.** In a new conversation, `+agent` starts the turn with that sub-agent's role, without opening the Agents panel.
-- Only one popup is open at a time: inside a word the `@`, `&` and `/` grammars are mutually exclusive, so no stacking rule is needed.
+- Only one popup is open at a time: inside a word the `@`, `/` and `+` grammars are mutually exclusive, so no stacking rule is needed.
 
 ### Line ranges
 
@@ -148,9 +148,11 @@ A `#` suffix narrows a text attachment to specific lines:
 
 Files that cannot be sliced by lines (images, binaries) attach the whole file and say so.
 
-### PDF mentions count pages
+### PDF and office mentions count pages or units
 
-A PDF has no lines, so its `#` suffix counts **pages**:
+A PDF has no lines, so its `#` suffix counts **pages**. The four office
+containers count their own unit instead — a paragraph in Word/ODT, a slide in a
+deck, a worksheet in a workbook:
 
 | Mention | Converts |
 | --- | --- |
@@ -158,12 +160,18 @@ A PDF has no lines, so its `#` suffix counts **pages**:
 | `@paper.pdf#2` | page 2 |
 | `@paper.pdf#2-5` | pages 2–5 |
 | `@paper.pdf#2-` | page 2 to the last page |
+| `@report.docx` | the whole document (cut at 60k characters) |
+| `@report.docx#3` | paragraph 3 (`#3-7`: paragraphs 3–7) |
+| `@deck.pptx#2` | slide 2 |
+| `@book.xlsx#1` | worksheet 1 |
 
 The pages are rendered to **Markdown text** by the built-in `pdf2md-rs` converter and inlined into the prompt like any text attachment — no model capability is involved, so a PDF mention works with models that have no **Files** badge. Details:
 
-- A progress strip above the input shows the conversion ("converting `paper.pdf` — page 3 of 30") and clears when it finishes or fails.
-- Conversions are cached at `<workspace>/.data/tmp/pdf/<name>-<digest>.md`; the same mention reuses the cache, and a converter upgrade invalidates it.
+- A progress strip above the input shows the conversion ("converting `paper.pdf` — page 3 of 30", or "slide 2 of 12" for a deck) and clears when it finishes or fails.
+- Conversions are cached at `<workspace>/.data/tmp/pdf/<name>-<digest>.md` (PDF) and `<workspace>/.data/tmp/doc/<name>-<digest>.md` (documents); the same mention reuses the cache, and a converter upgrade invalidates it.
 - The prompt copy is capped at 60k characters; the cache file always holds the full conversion, so a tool can read the rest later.
+- `.docx`, `.odt`, `.pptx` and `.xlsx` are converted in-process by `src-tauri/src/doc_mentions.rs`: Word/ODT become paragraphs (table rows as `a | b`), a deck becomes one `## Slide N` section per slide, a workbook one Markdown table per sheet. The converters live in a registry, so a parser plugin can contribute a format later.
+- Containers this build cannot read (`.doc`, `.xls`, `.ppt`, `.epub`, `.rtf`) are not offered as content: the path travels instead and the assistant parses the file itself.
 - A failed conversion (encrypted, scanned, page past the end) is reported per mention and never blocks the message.
 
 ### What a mention becomes on send
@@ -214,6 +222,8 @@ The assistant can draw, and a drawing arrives as a card in the transcript:
 | 3D scene | `carve` | Boxes, spheres, cylinders, planes, edges and labels with real shading and a contact shadow; drag to orbit |
 | 2D SVG | `svg` | Inline vector diagram using the UI tokens |
 | Dynamic figure | `html-fig` | A sandboxed frame for anything that needs motion or interaction; it is CSP-restricted, has no network access and only runs after you accept the execution gate |
+| Link card | `webbrowse` | One `http(s)` URL; the card opens it in your default browser, and only when you click it |
+| File card | `webfile` | One workspace-relative path; opens the file in its own app (documents, images, media) or shows it in the folder — a file that could run (`.exe`, `.bat`, `.ps1`) is never opened |
 
 - With the enhanced drawing toggle off, no drawing instructions are injected: the assistant stops drawing on its own, but a `mermaid` block you paste yourself still renders.
 - Flow charts can animate (`flow` sends a packet along each edge, `step` reveals ranks in order) without running a script, and `prefers-reduced-motion` is honoured twice — at build time and inside the emitted style.

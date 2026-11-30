@@ -166,6 +166,22 @@ schema 解析失败时，管理器会把解析器原文显示在表单的位置�
 - 保存成功后**热推送** `{"type":"config","config":{…}}` 给所有就绪实例，不用重启；实例也能在 `welcome.config` 或自己的 `config.yaml` / `PLUGIN_DIR` 里拿到设置。
 - **模型没有写设置的入口**：`plugin` 工具刻意没有改配置的动作，避免被提示词注入的回合把插件指向别处。
 
+## 转换文档
+
+`@file` 提及会在**回合构建之前**被转成 Markdown，缓存在 `.data/tmp/doc/` 下，以文本形式内联——任何模型都能读，也不会产生 `file` part。内置四种容器（`.docx`、`.odt`、`.pptx`、`.xlsx`）；插件通过声明 converter 补上其余格式：
+
+```json
+{
+  "tools": [{ "name": "rtf", "description": "RTF 转文本" }],
+  "converters": [{ "extension": "rtf", "unit": "paragraph", "tool": "rtf" }]
+}
+```
+
+- `@notes.rtf#2` 会调用声明的工具，参数是 `{path, extension, unit}`；文件由插件自己打开，字节不走总线。
+- 回复就是文本。`split`（默认 `"\n\n"`）把它切成 `#N` 计数的单元，`unit` 是输入区显示的量词（不认识的词按原样显示）。
+- **内置永远优先**：声明 `docx` 不会替换内置读取器——`@report.docx` 在每台机器上必须是同一个意思。
+- 这份列表通过 `convertible_extensions` 到达输入区：启动时刷新，从插件管理器返回时再刷新，所以新装的解析器**不用重启**就出现在 `@` 弹窗里。
+
 ## 模型看到什么
 
 两套工具面，一条总线：

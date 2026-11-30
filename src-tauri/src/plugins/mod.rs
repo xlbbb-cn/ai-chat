@@ -173,8 +173,37 @@ impl Default for PluginManifest {
             transport: PluginTransport::Spawn,
             config_schema: String::new(),
             config_page: String::new(),
+            converters: Vec::new(),
         }
     }
+}
+
+/// One document format a plugin converts for an `@file` mention.
+///
+/// The mention pipeline hands the plugin a workspace-relative path and takes
+/// back text; the plugin opens the bytes itself, with its own interpreter and
+/// its own format library. That split is deliberate: posting a 48 MiB container
+/// through the JSON bus as base64 would cost more than it buys, and the format
+/// knowledge is exactly what a parser plugin exists to own.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginConverter {
+    /// Extension it answers to, no dot, compared case-insensitively.
+    pub extension: String,
+    /// What `#N` counts in the text it returns: `paragraph`, `slide`, `page`…
+    /// Free text — the composer shows the word as written. Empty → `part`.
+    #[serde(default)]
+    pub unit: String,
+    /// Tool that does the work. It receives `{path, extension, unit}` and
+    /// returns the text of the document.
+    pub tool: String,
+    /// Separator between the units the returned text is made of (`"\n\n"` for
+    /// paragraphs). Empty → the whole reply is one unit, so only `#1` works.
+    #[serde(default = "default_converter_split")]
+    pub split: String,
+}
+
+fn default_converter_split() -> String {
+    "\n\n".to_string()
 }
 
 /// One tool a plugin exposes to the model.
@@ -263,6 +292,11 @@ pub struct PluginManifest {
     /// more than a form. The schema still owns values and validation.
     #[serde(default)]
     pub config_page: String,
+    /// Document formats this plugin converts for `@file` mentions
+    /// (`doc_mentions.rs`): whatever it can read — `.epub`, `.rtf`, a scanner
+    /// format of your own. Empty for a plugin that only exposes tools.
+    #[serde(default)]
+    pub converters: Vec<PluginConverter>,
 }
 
 fn default_instances() -> u32 {
@@ -528,6 +562,31 @@ impl PluginRegistry {
             for tool in &plugin.manifest.tools {
                 if adapt_tool_name(&plugin.manifest.id, &tool.name) == function_name {
                     return Some((plugin, tool));
+                }
+            }
+        }
+        None
+    }
+
+    /// The plugin converter for `extension` — enabled plugins only.
+    ///
+    /// Plugins are scanned in folder order, so two plugins claiming the same
+    /// extension resolve the same way on every run. Same rule as the tool list:
+    /// a result that depends on enumeration order is a bug nobody can
+    /// reproduce.
+    pub fn converter(&self, extension: &str) -> Option<(&Plugin, &PluginConverter)> {
+        // A manifest that writes ".rtf" means "rtf": the dot is what the author
+        // was looking at in the file name, not part of the extension.
+        let extension = extension.trim().trim_start_matches('.');
+        for plugin in self.enabled() {
+            for converter in &plugin.manifest.converters {
+                if converter
+                    .extension
+                    .trim()
+                    .trim_start_matches('.')
+                    .eq_ignore_ascii_case(extension)
+                {
+                    return Some((plugin, converter));
                 }
             }
         }

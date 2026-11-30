@@ -31,22 +31,52 @@
  * - `@paper.pdf#2-5`      → pages 2…5
  * - `@paper.pdf#2-`       → page 2 to the end
  *
+ * An office document counts its own unit, with the same three forms:
+ *
+ * - `@report.docx#3`      → paragraph 3 (a table row is one paragraph)
+ * - `@deck.pptx#2`        → slide 2
+ * - `@book.xlsx#1`        → worksheet 1
+ *
  * The token stays in the message body — the model then sees *which* file was
  * quoted — while the content travels through the normal attachment pipeline:
  * text is inlined into the prompt, images/audio become content parts. A PDF
  * becomes text too: the backend renders the page range to Markdown
  * (`convert_pdf_mention`), caches it under `.data/tmp/pdf/` and the Markdown is
  * inlined — so a PDF mention works with any model, no `supports_files` needed.
+ * A `.docx`/`.odt`/`.pptx`/`.xlsx` mention takes the same road
+ * (`convert_document_mention`, cached under `.data/tmp/doc/`); the other
+ * containers keep the hand-off, because a wrong extraction is worse than a path
+ * the assistant can parse itself.
  * A range on an image is ignored (with a warning) and the whole file is
  * attached.
+ *
+ * A mention whose file cannot travel as content is not a failure: the token
+ * stays in the body, the assistant is handed the path and told to parse the
+ * file itself (`handoffNote`), and the composer says which references were not
+ * attached. That is the whole contract — `@` always means "this file", and
+ * *how* it arrives (inlined text, a converted document, a content part, or just
+ * the path) is decided when the message is sent, from the model's capabilities
+ * and from whether the conversion succeeded. The composer used to have a second
+ * token, `&path`, for the path-only case; the two merged because the right
+ * behaviour depends on the moment, not on a character the user had to pick
+ * before knowing.
  */
-import { convertPdfMention, readWorkspaceFileBytes, readWorkspaceFileRange } from "./api";
-import type { PdfMentionResult } from "./api";
+import {
+  convertDocumentMention,
+  convertPdfMention,
+  convertibleExtensions,
+  readWorkspaceFileBytes,
+  readWorkspaceFileRange,
+} from "./api";
+import type { DocumentMentionResult, PdfMentionResult } from "./api";
 import {
   classifyName,
+  convertibleUnit,
   extensionOf,
+  isConvertibleExtension,
   looksLikeBinaryText,
   mimeForName,
+  setConvertibleExtensions,
   supportsAttachmentKind,
 } from "./attachments";
 import { t } from "./i18n";
@@ -57,6 +87,24 @@ const TMP_REL = ".data/tmp";
 
 /** `@path` / `@@tmp-name`, optionally followed by `#start`, `#start-end` or `#start-`. */
 const MENTION_RE = /(@@?)([^\s@#]+)(?:#(\d+)(?:-(\d*))?)?/g;
+
+/**
+ * Characters {@link MENTION_RE} refuses inside a path — the two have to stay in
+ * step, which is why the class lives next to the expression.
+ */
+export const MENTION_STOP = /[\s@#]/;
+
+/**
+ * Whether `path` can be written as one `@path` token.
+ *
+ * A path holding whitespace (or another stop character) would be cut in half by
+ * the tokenizer — `@my file.md` reads as the path `my` and then prose — so such
+ * files stay out of the popup instead of being offered as a reference that
+ * resolves to the wrong file.
+ */
+export function isMentionExpressible(path: string): boolean {
+  return path.length > 0 && !MENTION_STOP.test(path);
+}
 
 export interface FileMentionToken {
   /** Index of the `@` in the source text. */
@@ -131,9 +179,11 @@ export function activeMentionQuery(
   // completed from the workspace listing, so the popup stays closed.
   if (previous && !/\s/.test(previous)) return null;
   const query = before.slice(at + 1);
-  // `&` also ends the query: it opens the sibling `&path` picker
-  // (`pathRef.ts`), and two popups must never be open at once.
-  if (/[\s@#&]/.test(query)) return null;
+  // The same characters `MENTION_RE` refuses inside a path: a query holding one
+  // can never be the start of a token, so there is nothing to complete. `&` is
+  // deliberately *not* one of them any more — the old `&path` picker is gone
+  // and `&` is a legal character in a file name.
+  if (MENTION_STOP.test(query)) return null;
   return { start: at, query };
 }
 
@@ -213,6 +263,79 @@ function pdfLabel(path: string, result: PdfMentionResult): string {
 }
 
 /**
+ * `true` when the mention names a container the backend lifts text out of.
+ *
+ * Kept next to {@link isPdfMention} instead of in `attachments.ts` because the
+ * two only make sense together: both are *converted* rather than attached as
+ * bytes, which is why `supportsMentionName` offers them to every model.
+ */
+function isDocumentMention(path: string): boolean {
+  return isConvertibleExtension(extensionOf(path));
+}
+
+/** Attachment label for a converted document, with the units actually taken. */
+function documentLabel(path: string, result: DocumentMentionResult): string {
+  return result.start_unit === result.end_unit
+    ? `${path}#${result.start_unit}`
+    : `${path}#${result.start_unit}-${result.end_unit}`;
+}
+
+/**
+ * Which unit word the composer's progress line uses for `name`.
+ *
+ * The same `#N` is a page, a paragraph, a slide or a sheet depending on the
+ * container: "第 2 / 30 页" over a `.pptx` would be wrong twice.
+ */
+export function mentionUnitKey(
+  name: string,
+):
+  | "app.fileMention.unitPage"
+  | "app.fileMention.unitParagraph"
+  | "app.fileMention.unitSlide"
+  | "app.fileMention.unitSheet"
+  | "app.fileMention.unitPart" {
+  const extension = extensionOf(name);
+  // A PDF is not in the convertible registry — it has its own road
+  // (`pdf_mentions.rs`) — but its `#N` is a page, the one unit the composer has
+  // always known.
+  if (extension === "pdf") return "app.fileMention.unitPage";
+  // The unit comes from the registry, not from the extension: a plugin may
+  // declare `entry` or `page` for an extension this build has never seen, and
+  // the four built-in words are translated because the composer knows them.
+  switch (convertibleUnit(extension)) {
+    case "paragraph":
+      return "app.fileMention.unitParagraph";
+    case "slide":
+      return "app.fileMention.unitSlide";
+    case "sheet":
+      return "app.fileMention.unitSheet";
+    case "page":
+      return "app.fileMention.unitPage";
+    default:
+      // A plugin's own word (`entry`, `section`, …): shown as written
+      // (`unitPart`), because inventing a translation would be a guess.
+      return "app.fileMention.unitPart";
+  }
+}
+
+/**
+ * Ask the backend which extensions it can convert right now and adopt the
+ * answer — built-ins plus whatever an enabled parser plugin declared.
+ *
+ * Called at startup and when the user returns from the plugin manager window
+ * (which runs in its own webview and may have installed or disabled a parser).
+ * Failures are swallowed on purpose: the seeded built-ins stay valid, and a
+ * missing plugin format costs one mention, not the composer.
+ */
+export async function refreshConvertibleExtensions(): Promise<void> {
+  try {
+    setConvertibleExtensions(await convertibleExtensions());
+  } catch (error) {
+    console.warn("[mentions] could not refresh the convertible extension list", error);
+  }
+}
+
+/**
  * Turn the mentions in `text` into attachments.
  *
  * Failures are collected instead of thrown: a mention that cannot be resolved
@@ -270,6 +393,35 @@ export async function resolveFileMentions(
         });
       } catch (err) {
         problems.push(t("app.fileMention.pdfFailed", { name: token.path, error: String(err) }));
+        // A conversion that failed is still a file in the workspace: the
+        // assistant gets the path and can try with a tool, which beats
+        // answering as if nothing had been mentioned.
+        if (!handoff.includes(token.path)) handoff.push(token.path);
+      }
+      continue;
+    }
+
+    // An office document is the same deal as a PDF: the container cannot be
+    // sent (no `file` part) and its text is what the model needs, so the
+    // backend lifts it out and the mention arrives as Markdown.
+    if (isDocumentMention(token.path)) {
+      try {
+        const result = await convertDocumentMention(
+          token.path,
+          { startUnit: token.startLine, endUnit: token.endLine },
+          (update) => onProgress?.({ name: token.path, ...update }),
+        );
+        attachments.push({
+          name: documentLabel(token.path, result),
+          kind: "text",
+          mime: "text/markdown",
+          text_content: result.markdown,
+          path: result.path,
+        });
+      } catch (err) {
+        problems.push(t("app.fileMention.docFailed", { name: token.path, error: String(err) }));
+        // Same reasoning as a failed PDF: hand the path over, drop nothing.
+        if (!handoff.includes(token.path)) handoff.push(token.path);
       }
       continue;
     }
@@ -277,7 +429,13 @@ export async function resolveFileMentions(
     const kind = classifyName(token.path);
     if (!supportsAttachmentKind(metadata, kind)) {
       // Not a failure: the file stays where it is and the assistant gets the
-      // path plus an instruction to parse it (see `handoffNote`).
+      // path plus an instruction to parse it (see `handoffNote`). This is the
+      // merged token's other half — a file that cannot travel as content still
+      // names itself, and a range it cannot honour is reported instead of
+      // silently dropped.
+      if (token.hasRange) {
+        problems.push(t("app.fileMention.rangeIgnored", { name: token.path }));
+      }
       if (!handoff.includes(token.path)) handoff.push(token.path);
       continue;
     }

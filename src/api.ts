@@ -236,6 +236,31 @@ export async function openFiguresDir(): Promise<void> {
 }
 
 /**
+ * Open one `webbrowse` destination in the user's browser.
+ *
+ * The backend re-validates: only `http(s)`, no credentials, no whitespace. A
+ * card that reaches this call has already been checked in `linkTarget.ts`; this
+ * is the copy that decides, because the model wrote the URL.
+ */
+export async function openWebTarget(url: string): Promise<void> {
+  return invoke("open_web_target", { url });
+}
+
+/**
+ * Open (or reveal) one workspace file from a `webfile` card.
+ *
+ * `open` hands the file to the OS default handler, and is refused for anything
+ * that would *run* (`.exe`, `.bat`, `.ps1`, …); `reveal` selects it in the file
+ * manager instead, which is what a refused file falls back to.
+ */
+export async function openWorkspaceTarget(
+  path: string,
+  mode: "open" | "reveal",
+): Promise<void> {
+  return invoke("open_workspace_target", { path, mode });
+}
+
+/**
  * Write one dynamic figure into `<workspace>/figures/<id>.html`.
  *
  * A `<html-fig>` is the one figure kind with no single frame to rasterise, so
@@ -308,6 +333,83 @@ export async function convertPdfMention(
     endPage: opts?.endPage ?? null,
     onProgress: progress,
   });
+}
+
+/**
+ * One converted document (`docx`, `odt`, `pptx`, `xlsx`).
+ *
+ * Same shape as {@link PdfMentionResult} with a *unit* instead of a page: what
+ * `#N` counts depends on the container — a paragraph in Word/ODT, a slide in a
+ * deck, a sheet in a workbook — and `unit` carries the word so the composer can
+ * label the number the user actually typed.
+ */
+export interface DocumentMentionResult {
+  markdown: string;
+  /** Workspace-relative path of the cached Markdown. */
+  path: string;
+  /** Container that was read: `docx`, `odt`, `pptx` or `xlsx`. */
+  format: string;
+  /**
+   * What `start_unit`/`end_unit` count. A built-in converter answers
+   * `paragraph` / `slide` / `sheet`; a parser plugin answers whatever its
+   * manifest declared, so this is not a closed union.
+   */
+  unit: string;
+  /** 1-based first converted unit. */
+  start_unit: number;
+  /** 1-based last converted unit (clamped to the document). */
+  end_unit: number;
+  total_units: number;
+  /** The unit range or the prompt budget dropped content. */
+  truncated: boolean;
+}
+
+/**
+ * Lift one range of a workspace document out as Markdown (`#2`, `#2-5`, `#2-`).
+ *
+ * Omitting both bounds converts the whole document; the backend cuts it at the
+ * prompt budget and names the cache file in a provenance comment, exactly like
+ * a PDF mention. `onProgress` streams the same tick shape as
+ * {@link convertPdfMention} — one progress line serves both in the composer.
+ */
+export async function convertDocumentMention(
+  path: string,
+  opts?: { startUnit?: number; endUnit?: number },
+  onProgress?: (update: PdfMentionProgress) => void,
+): Promise<DocumentMentionResult> {
+  const progress = new Channel<PdfMentionProgress>();
+  progress.onmessage = (update) => onProgress?.(update);
+  return invoke("convert_document_mention", {
+    path,
+    startUnit: opts?.startUnit ?? null,
+    endUnit: opts?.endUnit ?? null,
+    onProgress: progress,
+  });
+}
+
+/**
+ * One extension the backend can turn into Markdown, and what `#N` counts there.
+ *
+ * The list is the backend registry (`doc_mentions.rs`): the four built-ins plus
+ * every `converters` entry an enabled parser plugin declared. The composer keeps
+ * a copy (`src/attachments.ts`, because the `@` popup cannot await) and re-reads
+ * it at startup and on return from the plugin manager window.
+ */
+export interface ConvertibleExtension {
+  /** Extension, lowercase, no dot. */
+  extension: string;
+  /** What `#N` counts: `paragraph`, `slide`, `sheet`, or a plugin's own word. */
+  unit: string;
+}
+
+/**
+ * Which `@file` extensions the backend can convert right now.
+ *
+ * Cheap enough to re-read whenever the plugin set may have changed: it loads the
+ * plugin manifests and reads declared converters, nothing is started.
+ */
+export async function convertibleExtensions(): Promise<ConvertibleExtension[]> {
+  return invoke("convertible_extensions");
 }
 
 export async function saveConfig(config: AppConfig): Promise<void> {

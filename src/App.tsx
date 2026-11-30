@@ -56,15 +56,16 @@ import type {
   TodoAskAnswer,
   ConfirmRequest,
 } from "./types";
-import { supportsMentionName } from "./attachments";
-import { activeMentionQuery, resolveFileMentions, scoreWorkspaceFile } from "./fileMention";
-import type { MentionProgress, MentionResolution } from "./fileMention";
+import { convertibleUnit, extensionOf } from "./attachments";
 import {
-  activePathRefQuery,
-  isPathRefExpressible,
-  pathRefTokenFor,
-  PATH_REF_STOP,
-} from "./pathRef";
+  activeMentionQuery,
+  isMentionExpressible,
+  mentionUnitKey,
+  refreshConvertibleExtensions,
+  resolveFileMentions,
+  scoreWorkspaceFile,
+} from "./fileMention";
+import type { MentionProgress, MentionResolution } from "./fileMention";
 import { partsForContent } from "./messageParts";
 import {
   canonicalTmpMentions,
@@ -688,19 +689,6 @@ export default function App() {
   /** Timestamped cache, so the roster is read at most every 15s. */
   const agentMentionRef = useRef<{ at: number; options: AgentMentionOption[] } | null>(null);
   const agentMentionPendingRef = useRef(false);
-  /**
-   * Composer `&file` popup, the fourth trigger of the same surface: it names a
-   * workspace file in the message **without** attaching it. `start` is the
-   * index of the `&` that opened it — the whole token is replaced when an item
-   * is accepted. The listing and its 15 s cache are shared with `@file`
-   * (`workspaceFiles` below), so switching triggers costs no second walk.
-   */
-  const [pathRefState, setPathRefState] = useState<{
-    open: boolean;
-    query: string;
-    start: number;
-  }>({ open: false, query: "", start: 0 });
-  const [pathRefIndex, setPathRefIndex] = useState(0);
   const [embeddedAgents, setEmbeddedAgents] = useState<AgentMentionOption[]>([]);
   /**
    * Drop the pending `+agent` selections. Called whenever the session changes
@@ -1130,6 +1118,30 @@ export default function App() {
   useEffect(() => {
     streamingRef.current = streaming;
   }, [streaming]);
+
+  /**
+   * Adopt the backend's convertible-mention registry: the built-in converters
+   * plus whatever an enabled parser plugin declared (`convertible_extensions`).
+   *
+   * Re-read when the user comes back from the plugin manager, because plugins
+   * live in their own webview: installing a `.epub` parser there is invisible
+   * here until focus returns, and a format the backend can read must show up in
+   * the `@` popup without restarting the app.
+   */
+  useEffect(() => {
+    void refreshConvertibleExtensions();
+    let lastRefresh = Date.now();
+    const onFocus = (): void => {
+      // Focus fires on every click back into the window, and the registry only
+      // changes when a plugin is installed or toggled: a few seconds of
+      // staleness is free, an invoke per click is noise.
+      if (Date.now() - lastRefresh < 3000) return;
+      lastRefresh = Date.now();
+      void refreshConvertibleExtensions();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
   /** Serialises reconcile sweeps (focus + mount + switch can overlap). */
   const reconcilingRef = useRef(false);
   /** Pending grace timer for the foreground abandon check. */
@@ -2083,7 +2095,6 @@ export default function App() {
         setInput("");
         setMentionState({ open: false, query: "", start: 0 });
         setSlashState({ open: false, query: "", start: 0 });
-        setPathRefState({ open: false, query: "", start: 0 });
         setTimerNotice(null);
         setPendingAutoPrompts([]);
         await applyConfigToUi();
@@ -3587,7 +3598,6 @@ export default function App() {
       setMentionState({ open: false, query: "", start: 0 });
       setSlashState({ open: false, query: "", start: 0 });
       setAgentMentionState({ open: false, query: "", start: 0 });
-      setPathRefState({ open: false, query: "", start: 0 });
     }
     setStreaming(true);
     setError(null);
@@ -4390,23 +4400,13 @@ export default function App() {
     // the popup is often open while an IME is active.
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
 
-    // An open composer popup (`&file`, `@file`, `/skill` or `+agent`) owns the
+    // An open composer popup (`@file`, `/skill` or `+agent`) owns the
     // arrow keys, Enter/Tab and Escape while it is visible. Their token
     // grammars are mutually exclusive (no trigger character can appear inside
     // another token), so at most one is open and it decides which list, index
     // and accept handler the keys act on. One table instead of a branch per
     // popup, so a fifth trigger cannot forget a key.
     const popups = [
-      {
-        open: pathRefState.open,
-        count: pathRefItems.length,
-        move: (delta: number) =>
-          setPathRefIndex((prev) => wrapIndex(prev + delta, pathRefItems.length)),
-        accept: () => {
-          const item = pathRefItems[pathRefActiveIndex];
-          if (item) acceptPathRef(item);
-        },
-      },
       {
         open: mentionState.open,
         count: mentionItems.length,
@@ -4444,7 +4444,6 @@ export default function App() {
     if (popup) {
       if (e.key === "Escape") {
         e.preventDefault();
-        closePathRef();
         closeMention();
         closeSlash();
         closeAgentMention();
@@ -4807,18 +4806,19 @@ export default function App() {
   // ─── Composer `@file` mentions ────────────────────────────────────────────
 
   /**
-   * Files the `@file` popup offers: only the attachment kinds the selected
-   * model can consume (`filter_by_externname` — text is always fine, images
-   * need vision, binaries are hidden), ranked by file name first
-   * and path second.
+   * Files the `@file` popup offers: every workspace file whose path fits one
+   * token, ranked by file name first and path second.
+   *
+   * Not filtered by the model's capabilities any more — a file it cannot read is
+   * still mentionable, and the send step hands the assistant the path instead of
+   * the bytes (the popup marks that per row). A path that cannot be written as
+   * a single token is still hidden, because the token would resolve elsewhere.
    */
   const mentionItems = useMemo(() => {
     if (!mentionState.open || !workspaceFiles) return [];
     const scored: { item: WorkspaceFileEntry; score: number }[] = [];
     for (const file of workspaceFiles) {
-      // `@paper.pdf#2` reaches the model as Markdown text, so PDFs are offered
-      // to every model.
-      if (!supportsMentionName(selectedMetadata, file.name)) continue;
+      if (!isMentionExpressible(file.path)) continue;
       const score = scoreWorkspaceFile(file, mentionState.query);
       if (score === null) continue;
       scored.push({ item: file, score });
@@ -4830,7 +4830,9 @@ export default function App() {
         a.item.path.localeCompare(b.item.path),
     );
     return scored.slice(0, MENTION_MAX_ITEMS).map((entry) => entry.item);
-  }, [mentionState.open, mentionState.query, workspaceFiles, selectedMetadata]);
+    // No `selectedMetadata` here: the list no longer depends on the model —
+    // what it can actually take is decided per row (and per send).
+  }, [mentionState.open, mentionState.query, workspaceFiles]);
 
   /** Index stays valid while the filtered list shrinks under the cursor. */
   const mentionActiveIndex = Math.min(mentionIndex, Math.max(0, mentionItems.length - 1));
@@ -4912,105 +4914,6 @@ export default function App() {
       });
     },
     [closeMention, input, mentionState.start],
-  );
-
-  // ─── Composer `&file` path references ─────────────────────────────────────
-
-  /**
-   * Files the `&file` popup offers: the whole workspace listing, ranked exactly
-   * like `@file` (name first, path second, then the shorter path).
-   *
-   * Two deliberate differences from `@file`. No capability filter: nothing is
-   * attached, so a model that cannot read a format can still be pointed at the
-   * path and parse it with a tool. And no inexpressible path: a file whose path
-   * holds whitespace or a stop character cannot be written as a single token
-   * (`isPathRefExpressible`), so offering it would insert a reference that
-   * points somewhere else.
-   */
-  const pathRefItems = useMemo(() => {
-    if (!pathRefState.open || !workspaceFiles) return [];
-    const scored: { item: WorkspaceFileEntry; score: number }[] = [];
-    for (const file of workspaceFiles) {
-      if (!isPathRefExpressible(file.path)) continue;
-      const score = scoreWorkspaceFile(file, pathRefState.query);
-      if (score === null) continue;
-      scored.push({ item: file, score });
-    }
-    scored.sort(
-      (a, b) =>
-        a.score - b.score ||
-        a.item.path.length - b.item.path.length ||
-        a.item.path.localeCompare(b.item.path),
-    );
-    return scored.slice(0, MENTION_MAX_ITEMS).map((entry) => entry.item);
-  }, [pathRefState.open, pathRefState.query, workspaceFiles]);
-
-  /** Index stays valid while the filtered list shrinks under the cursor. */
-  const pathRefActiveIndex = Math.min(
-    pathRefIndex,
-    Math.max(0, pathRefItems.length - 1),
-  );
-
-  const closePathRef = useCallback(() => {
-    setPathRefState((prev) => (prev.open ? { open: false, query: "", start: 0 } : prev));
-  }, []);
-
-  /**
-   * Open/close the `&file` popup for the token under the caret. Only a real
-   * user edit reaches this — accepting an item inserts text programmatically,
-   * which must not immediately reopen the popup.
-   *
-   * Unlike `@` / `/` / `+`, this one stays available while a reply streams: the
-   * composer is then an injection channel, and an injected `&path` is plain
-   * text — there is no attachment it could promise and then lose.
-   */
-  const syncPathRefFromInput = useCallback(
-    (value: string, caret: number) => {
-      if (backupExporting) {
-        closePathRef();
-        return;
-      }
-      const active = activePathRefQuery(value, caret);
-      if (!active) {
-        closePathRef();
-        return;
-      }
-      setPathRefState((prev) =>
-        prev.open && prev.start === active.start && prev.query === active.query
-          ? prev
-          : { open: true, query: active.query, start: active.start },
-      );
-      setPathRefIndex(0);
-      void ensureWorkspaceFiles();
-    },
-    [backupExporting, closePathRef, ensureWorkspaceFiles],
-  );
-
-  /**
-   * Insert `&<path>` for `item`, replacing the whole `&query` run and leaving
-   * the caret right behind the token. Unlike `@`, there is no `#` range to type
-   * afterwards: nothing is sliced out of the file.
-   */
-  const acceptPathRef = useCallback(
-    (item: WorkspaceFileEntry) => {
-      const el = textareaRef.current;
-      const token = pathRefTokenFor(item.path);
-      const start = pathRefState.start;
-      // Replace the run rather than only the part before the caret: a click or
-      // an arrow key can leave the caret inside the token.
-      let end = start + 1;
-      while (end < input.length && !PATH_REF_STOP.test(input[end])) end += 1;
-      const before = input.slice(0, start);
-      const after = input.slice(end);
-      setInput(`${before}${token}${after}`);
-      closePathRef();
-      requestAnimationFrame(() => {
-        const position = before.length + token.length;
-        el?.focus();
-        el?.setSelectionRange(position, position);
-      });
-    },
-    [closePathRef, input, pathRefState.start],
   );
 
   // ─── Composer `/skill` mentions ───────────────────────────────────────────
@@ -6136,20 +6039,24 @@ export default function App() {
               )}
             </div>
           )}
-          {/* A PDF mention converts before the turn starts: say which page the
-              backend is on instead of letting the composer look stuck. Same
-              recipe as the injection bar — one muted row, no fill, no border. */}
+          {/* A convertible mention (PDF, Word/ODT, deck, workbook) converts
+              before the turn starts: say which unit the backend is on instead
+              of letting the composer look stuck. Same recipe as the injection
+              bar — one muted row, no fill, no border. */}
           {mentionProgress && (
             <div className="mention-progress" role="status" aria-live="polite">
               <span className="mention-progress-text">
                 <FontAwesomeIcon icon={faSpinner} spin aria-hidden="true" />
-                {t("app.fileMention.pdfConverting", { name: mentionProgress.name })}
+                {t("app.fileMention.converting", { name: mentionProgress.name })}
               </span>
               {mentionProgress.page > 0 && (
                 <span className="mention-progress-detail">
-                  {t("app.fileMention.pdfConvertingPage", {
+                  {t(mentionUnitKey(mentionProgress.name), {
                     page: mentionProgress.page,
                     total: mentionProgress.total,
+                    // Used only by the fallback wording, for a word a parser
+                    // plugin invented (see `mentionUnitKey`).
+                    unit: convertibleUnit(extensionOf(mentionProgress.name)),
                   })}
                 </span>
               )}
@@ -6226,18 +6133,7 @@ export default function App() {
               query={mentionState.query}
               onHover={setMentionIndex}
               onSelect={acceptMention}
-            />
-            {/* Same surface, opposite promise: this one inserts `&path` and
-                sends no file content, so its header says so. */}
-            <FileMentionPopup
-              mode="path"
-              open={pathRefState.open}
-              items={pathRefItems}
-              activeIndex={pathRefActiveIndex}
-              loading={workspaceFilesLoading}
-              query={pathRefState.query}
-              onHover={setPathRefIndex}
-              onSelect={acceptPathRef}
+              metadata={selectedMetadata}
             />
             <textarea
               ref={textareaRef}
@@ -6251,7 +6147,6 @@ export default function App() {
                 syncMentionFromInput(value, caret);
                 syncSlashFromInput(value, caret);
                 syncAgentMentionFromInput(value, caret);
-                syncPathRefFromInput(value, caret);
               }}
               onKeyDown={handleKeyDown}
               onFocus={requestTranscriptChunk}
@@ -6263,7 +6158,6 @@ export default function App() {
                 closeMention();
                 closeSlash();
                 closeAgentMention();
-                closePathRef();
               }}
               placeholder={composerBusy ? t("app.injections.placeholder") : t("app.inputPlaceholder")}
               // Stays usable while a reply streams: Enter then adds the text to

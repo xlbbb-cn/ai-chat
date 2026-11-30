@@ -782,12 +782,12 @@ accent colour. A badge that is not a state must not compete with the one accent.
   (`saturate(var(--glass-saturate))` added where the header tints its backdrop).
   Both tokens follow Settings → Appearance → Frosted glass.
 
-#### Composer mention popups (`&file`, `@file`, `/skill`, `+agent`)
+#### Composer mention popups (`@file`, `/skill`, `+agent`)
 
 One surface, four triggers, one behaviour. `components/FileMentionPopup.css` owns
 the frame — header, rows, active fill, empty state — and
-`components/FileMentionPopup.tsx` (both file pickers: `@file`, and `&file` as its
-`mode="path"` variant), `components/SlashMentionPopup.tsx` and
+`components/FileMentionPopup.tsx` (`@file`, with a per-row outcome badge),
+`components/SlashMentionPopup.tsx` and
 `components/AgentMentionPopup.tsx` render those `.file-mention-*` classes.
 `SlashMentionPopup.css` may only add the skill glyph colour
 (`--c-accent-text`) and the left-to-right description row, and
@@ -803,22 +803,23 @@ may restate the frame.
 - Row: 4px radius, transparent at rest, `--c-hover` on hover; name `--c-text`
   500, meta (path or description) `--c-muted` 11px, truncated, `margin-left: auto`.
 - **At most one popup is open** — the token grammars are mutually exclusive
-  (`@` needs a word boundary and no whitespace/`&`/`/`; `&` needs a word boundary
-  and stops at whitespace/`&`/`@`/`#`; `/` needs a word boundary and
+  (`@` needs a word boundary and stops at whitespace/`@`/`#`; `/` needs a word boundary and
   no whitespace/`@`/`#`; `+` needs to open the line and the line may only hold
   `+token` words), so no stacking rule is needed.
-- The `@` picker materialises attachments on send; the `&` picker attaches
-  nothing (a `&path` token is a reference the model may open itself, so the list
-  is not filtered by model capability and there is no `#` range to type); the
-  `/` picker leaves a plain `/skill-name` token in the body for the model to
+- **`@` has one token and three outcomes, decided on send.** The list is every
+  expressible path, not only what the model can read: the send step attaches
+  the bytes, converts the container to Markdown, or hands the assistant the path
+  and lets it parse the file with a tool (`handoffNote`). Each row previews
+  which, with a `text` or `path` badge — the badge is the only place the popup
+  promises something about the future, which is why it follows the converter
+  registry rather than a hardcoded extension list. The `/` picker leaves a plain
+  `/skill-name` token in the body for the model to
   resolve with `use_skill`; the `+` picker leaves a `+agent-token` the backend
   resolves into a session-scoped system-prompt snapshot (only in a conversation
   with no history yet).
-- **`&` is the one picker that survives injection mode.** While a reply streams
-  the composer is an injection channel, and `@` / `/` / `+` close because their
-  tokens promise an attachment, a skill load or a role snapshot that injected
-  text cannot carry. A `&path` is plain text, so its popup stays open — the one
-  sync function without a `streaming` guard (`syncPathRefFromInput`).
+- **All four close while a reply streams.** The composer is then an injection
+  channel, and an injected token promises an attachment, a skill load or a role
+  snapshot that injected text cannot carry.
 
 #### Chat notices (warning / error)
 
@@ -1254,6 +1255,40 @@ complete page (`src/utils/htmlFigure.ts`) and handed to a sandboxed frame.
 - **A fragment over the cap shows its source** (`htmlTooLarge` in the status
   line) instead of running, exactly as an undrawable `svg` does.
 
+#### Link cards (`webbrowse` / `webfile`)
+
+Some replies hand something over instead of drawing it: "here is the page",
+"here is the file". A fence whose body is one address becomes the same
+`.chat-figure` card, with the destination as its content — the viewport *is* the
+button.
+
+- **Nothing opens on its own.** The address was written by the model while the
+  user was reading, so the click is the consent; an auto-opened tab would be a
+  navigation the user never asked for. The card is a button, not a link, and it
+  does not render one while the reply is streaming — a half-written URL has
+  nothing to open yet.
+- **The scheme is a whitelist on both sides.** `utils/linkTarget.ts` decides
+  whether a card can be drawn; `src-tauri/src/open_target.rs` decides whether the
+  OS is asked. Both want `http(s)` only, at most 2048 characters, no whitespace
+  or control characters, a host, and no credentials
+  (`https://github.com@evil.example` reads as one host and opens another).
+- **The host leads, the path follows.** The headline is the host in `--c-text`,
+  the path sits under it in `--c-muted` and wraps: a tracking tail cannot hide
+  behind a familiar domain. The caption falls back to the host when the model
+  gave no title.
+- **A file is opened only when the OS *displays* it.** `open_workspace_target`
+  resolves the path through the same sandbox every workspace write uses, then
+  either opens it (documents, images, media, pages — `OPENABLE_EXTENSIONS`) or
+  refuses and offers `Show in folder`. `.exe`, `.bat`, `.ps1`, `.lnk`, `.vbs` and
+  `.jar` are absent on purpose: starting a program is a decision the user makes
+  in Explorer, not one a model makes in a fence.
+- **The status line reports the click, it is not a way to a folder.** On a
+  drawing the green status line opens `figures/`; a link card has no folder, so
+  `buildCard` attaches that handler only to the kinds that save.
+- **There is nothing to save.** `save()` returns false — so "save all figures"
+  steps over it — and `png()` throws, the contract `showUnrenderable` already
+  uses. In a PDF export the card prints as the text it is.
+
 #### Mermaid diagrams
 
 `enhanced_figures` (Settings → Advanced) decides whether a drawing block is
@@ -1395,19 +1430,38 @@ never causes layout shift.
 
 ### Mention progress strip
 
-A PDF mention (`@paper.pdf#2`) is converted to Markdown *before* the turn
+A convertible mention — a PDF (`@paper.pdf#2`) or one of the four office
+containers (`@report.docx#3`) — is turned into Markdown *before* the turn
 starts, so the input area grows one status row while it runs:
 
 - one muted 12px row (`--c-muted`): spinner + "converting `paper.pdf`…", the
-  page counter in 11px `--c-placeholder` with tabular numerals, then a 2px
-  `--c-accent` track inside the row — a bar in the stack, where the composer's
-  own context bar is the 1px line on the band's edge (no gradient, no fill);
+  unit counter in 11px `--c-placeholder` with tabular numerals — the word is the
+  container's own (`page`, `paragraph`, `slide`, `sheet`), so the number always
+  means what the user's `#N` means — then a 2px `--c-accent` track inside the
+  row: a bar in the stack, where the composer's own context bar is the 1px line
+  on the band's edge (no gradient, no fill);
 - it is **in flow**, unlike the usage bar: it shares `.injection-bar`'s recipe,
   so a transient row enters and leaves the stack the same way and needs no
   reserved height;
 - `prefers-reduced-motion` drops the width transition, the row is `role="status"`
-  so a screen reader hears the page change, and the composer clears it in a
+  so a screen reader hears the unit change, and the composer clears it in a
   `finally` — a failed conversion never leaves it behind.
+
+The conversion behind that row is cached, and the cache is read back. Sending
+the same attachment twice converts it once: the key is the *request*
+(`@report.docx#3`), the source's size and mtime, and the converter's identity —
+`pdf2md_rs::VERSION` for a PDF, `CONVERTER_VERSION` for an office container, the
+version a parser plugin declared for its own format — so an edited file, a
+different range, or a fixed converter all miss. A filesystem
+that reports no mtime never reads the cache at all; there is no way to tell an
+untouched file from one replaced behind our back. The file itself is a header
+(`<!-- mention {…} -->`, the numbers the second send would otherwise have to
+convert to learn), then the provenance line the model reads, then the body — so
+a prompt that was cut to the budget still points at the full text, and the
+read-through is invisible in the transcript apart from the stage word
+(`cached` instead of `reading`/`rendering`). `mention_cache.rs` owns that file
+format for both roads: one reader, one writer, one set of tests, because the two
+are supposed to behave the same to the user.
 
 ### The compact zone
 
@@ -1775,15 +1829,16 @@ page.
 |---|---|
 | `src/App.css` | **All tokens**, app shell, toolbar, **titlebar / window chrome**, transcript, **floating chat notices**, input row, dialogs, markdown editor, scrollbars, shared primitives (**incl. the dropdown primitive**) |
 | `src/components/ChatMessage.css` | Transcript turns, reasoning, code blocks, tables (`--ts-*` are aliases of `--c-*`) |
-| `src/utils/figures.ts` | Figure extraction (`svg` / `carve` / `html-fig` fences, raw tags) — slot tokens handed to the transcript |
-| `src/utils/figureCard.ts` | The `.chat-figure` card: sanitised SVG, three.js canvas, sandboxed frame, save action, per-source cache |
+| `src/utils/figures.ts` | Figure extraction (`svg` / `carve` / `html-fig` / `webbrowse` / `webfile` fences, raw tags) — slot tokens handed to the transcript |
+| `src/utils/figureCard.ts` | The `.chat-figure` card: sanitised SVG, three.js canvas, sandboxed frame, link card, save action, per-source cache |
+| `src/utils/linkTarget.ts` | Where a `webbrowse` / `webfile` card may send the user: `http(s)` scheme, host, credentials, workspace-relative path |
 | `src/utils/htmlFigure.ts` | `<html-fig>`: the frame document (CSP, token `:root`, height reporter), its message protocol, and the standalone document a save writes |
 | `src/utils/carve3d.ts` | `<carve>` scene parsing and the shared off-screen `WebGLRenderer` |
 | `src/utils/figurePng.ts` | SVG / canvas → base64 PNG (computed styles inlined, 2× backing store) |
 | `src/utils/svgSanitize.ts` | Element allowlist and attribute blocklist for model-authored SVG |
 | `src/components/ToolCallGroup.css` | Tool-call cards and streaming states |
 | `src/components/TodoList.css` | Todo rows |
-| `src/components/FileMentionPopup.css` | Composer mention popup — one surface shared by the `&file`, `@file`, `/skill` and `+agent` pickers (`FileMentionPopup.tsx` serves both file pickers, `&file` as `mode="path"`); `SlashMentionPopup.css` / `AgentMentionPopup.css` only add the glyph colour and the left-to-right description |
+| `src/components/FileMentionPopup.css` | Composer mention popup — one surface shared by the `@file`, `/skill` and `+agent` pickers (`FileMentionPopup.tsx` also owns the per-row `text` / `path` outcome badge); `SlashMentionPopup.css` / `AgentMentionPopup.css` only add the glyph colour and the left-to-right description |
 | `src/components/{Skills,Mcp,Tools,Agents,History}Panel.css` | Panel-specific layout only — chrome comes from the shared primitives |
 | `src/components/SettingsPanel.css` | Settings page (`--t-*` are aliases of `--c-*`) |
 | `src/components/Dropdown.tsx` | The one select / listbox (trigger, portal, keyboard contract) — the only dropdown in the app |

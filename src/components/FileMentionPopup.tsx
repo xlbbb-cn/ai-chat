@@ -2,17 +2,26 @@
  * Inline file picker for the composer.
  *
  * Typing `@` in the message box opens this popup above the input row; it lists
- * workspace files filtered by the current model's supported attachment kinds
- * (text is always allowed, images need vision, binaries are not offered)
- * and ranked by file name first, path second. Selecting a file inserts
- * `@<path>`; appending `#12`, `#12-24` or `#12-` attaches only those lines.
- * A PDF is the exception: it is offered to every model because the backend
- * converts the mentioned pages to Markdown text (`convert_pdf_mention`), so
- * `#2` means page 2 there instead of line 2.
+ * workspace files ranked by file name first, path second. Selecting a file
+ * inserts `@<path>`; appending `#12`, `#12-24` or `#12-` attaches only those
+ * lines.
  *
- * The same surface serves the `&path` picker (`mode="path"`, see `pathRef.ts`):
- * one list, one keyboard contract and one look — only the header text promises
- * the opposite, that the file's content is *not* sent with the message.
+ * One token, two outcomes — decided when the message is sent, not here:
+ *
+ * - **the content travels** (`text`, an image or audio the model takes) — the
+ *   bytes are inlined or become a content part, and there is no badge;
+ * - **the backend converts it** (a PDF, the office containers, a parser
+ *   plugin's format) — the `text` badge, because the file is read for the model
+ *   and `#2` counts its own unit (page, paragraph, slide, sheet);
+ * - **nothing travels** (a binary this model cannot read) — the `path` badge:
+ *   the token stays, the assistant gets the path and parses the file itself
+ *   with a tool. This is the old `&path` reference, merged into `@` because the
+ *   right behaviour depends on the file and the model, not on a character the
+ *   user had to pick before knowing.
+ *
+ * The same surface serves the `/skill` picker (`SlashMentionPopup.tsx`, which
+ * only adds its glyph colour and a left-to-right description row): one list, one
+ * keyboard contract and one look.
  *
  * The popup is not a dialog: it never takes focus (rows accept on `mousedown`
  * with `preventDefault`), so the caret stays in the textarea and the keyboard
@@ -25,14 +34,19 @@ import {
   faImage,
   faVolumeHigh,
 } from "@fortawesome/free-solid-svg-icons";
-import { classifyName } from "../attachments";
+import {
+  classifyName,
+  extensionOf,
+  isConvertibleExtension,
+  supportsAttachmentKind,
+} from "../attachments";
 import { useI18n } from "../i18n";
-import type { WorkspaceFileEntry } from "../types";
+import type { ModelMetadata, WorkspaceFileEntry } from "../types";
 import "./FileMentionPopup.css";
 
 interface FileMentionPopupProps {
   open: boolean;
-  /** Already filtered (model capabilities) and ranked, capped by the caller. */
+  /** Already filtered (expressible paths) and ranked, capped by the caller. */
   items: WorkspaceFileEntry[];
   activeIndex: number;
   loading: boolean;
@@ -41,13 +55,11 @@ interface FileMentionPopupProps {
   onHover: (index: number) => void;
   onSelect: (item: WorkspaceFileEntry) => void;
   /**
-   * Which token the surface serves. `attach` (default) is the `@file` picker:
-   * the bytes ride along, so the header promises them and the caller filters
-   * the list by what the model can consume. `path` is the `&file` picker
-   * (`pathRef.ts`): same list, same surface, same keys — only the header says
-   * that the content is *not* sent and that there is no `#` range.
+   * The model that will receive the message. Only the *badge* needs it: the
+   * list itself is not filtered by capability any more, because a file the
+   * model cannot read is still worth referencing by path.
    */
-  mode?: "attach" | "path";
+  metadata?: ModelMetadata;
 }
 
 function iconFor(kind: ReturnType<typeof classifyName>) {
@@ -63,6 +75,19 @@ function iconFor(kind: ReturnType<typeof classifyName>) {
   }
 }
 
+/**
+ * What will happen to one file when the mention is sent — `null` when the bytes
+ * travel as they are (no badge: that is the plain case the popup always had).
+ */
+function outcomeFor(
+  name: string,
+  metadata: ModelMetadata | undefined,
+): "text" | "path" | null {
+  const extension = extensionOf(name);
+  if (extension === "pdf" || isConvertibleExtension(extension)) return "text";
+  return supportsAttachmentKind(metadata, classifyName(name)) ? null : "path";
+}
+
 function directoryOf(path: string): string {
   const slash = path.lastIndexOf("/");
   return slash > 0 ? path.slice(0, slash) : "";
@@ -76,13 +101,13 @@ export function FileMentionPopup({
   query,
   onHover,
   onSelect,
-  mode = "attach",
+  metadata,
 }: FileMentionPopupProps) {
   const { t } = useI18n();
   if (!open) return null;
 
-  const title = mode === "path" ? t("app.pathRef.title") : t("app.fileMention.title");
-  const hint = mode === "path" ? t("app.pathRef.hint") : t("app.fileMention.hint");
+  const title = t("app.fileMention.title");
+  const hint = t("app.fileMention.hint");
 
   return (
     <div className="file-mention-popup" role="listbox" aria-label={title}>
@@ -91,14 +116,13 @@ export function FileMentionPopup({
         <div className="file-mention-empty">{t("app.fileMention.loading")}</div>
       ) : items.length === 0 ? (
         <div className="file-mention-empty">
-          {mode === "path"
-            ? t("app.pathRef.noMatches", { query })
-            : t("app.fileMention.noMatches", { query })}
+          {t("app.fileMention.noMatches", { query })}
         </div>
       ) : (
         items.map((item, index) => {
           const kind = classifyName(item.name);
           const directory = directoryOf(item.path);
+          const outcome = outcomeFor(item.name, metadata);
           return (
             <button
               key={item.path}
@@ -115,18 +139,29 @@ export function FileMentionPopup({
                 onSelect(item);
               }}
             >
-              {/* The kind colour answers "will the model accept this?" — a
-                  question the `&file` picker never asks, so it stays neutral
-                  there (the row shape is identical either way). */}
+              {/* The kind colour answers "will the model accept this?" — and the
+                  badge answers what will actually happen to it. */}
               <span
-                className={`file-mention-icon${
-                  mode === "attach" ? ` file-mention-kind-${kind}` : ""
-                }`}
+                className={`file-mention-icon file-mention-kind-${kind}`}
                 aria-hidden="true"
               >
                 <FontAwesomeIcon icon={iconFor(kind)} />
               </span>
               <span className="file-mention-name">{item.name}</span>
+              {outcome && (
+                <span
+                  className={`file-mention-badge file-mention-badge-${outcome}`}
+                  title={
+                    outcome === "text"
+                      ? t("app.fileMention.convertsHint")
+                      : t("app.fileMention.pathOnlyHint")
+                  }
+                >
+                  {outcome === "text"
+                    ? t("app.fileMention.converts")
+                    : t("app.fileMention.pathOnly")}
+                </span>
+              )}
               {directory && <span className="file-mention-path">{directory}</span>}
             </button>
           );

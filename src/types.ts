@@ -474,7 +474,8 @@ export interface AppConfig {
   background_tools?: boolean;
   /**
    * Draw figures — `mermaid` first, then `svg` / `carve` / `html-fig` (saved as
-   * PNG, plus 3D scenes). Defaults to on; when off the system prompt carries no
+   * PNG, plus 3D scenes), and the `webbrowse` / `webfile` cards that hand a link
+   * or a file to the OS. Defaults to on; when off the system prompt carries no
    * drawing block, while the transcript still renders pasted `mermaid` fences.
    */
   enhanced_figures?: boolean;

@@ -35,6 +35,7 @@ use crate::workspace;
 use crate::workspace_files::resolve_in_workspace;
 use crate::util::truncate_chars;
 use crate::AppState;
+use crate::mention_cache::{read_cached, source_stamp, write_cached, CachedMention};
 
 /// Largest PDF a mention may convert (48 MiB). Bigger files are a deliberate
 /// drop-the-whole-book case, not a page quote.
@@ -47,7 +48,9 @@ const DEFAULT_PAGE_LIMIT: usize = 60;
 
 /// Characters of Markdown handed to the prompt per mention (≈ 15k tokens).
 /// The full text stays in the cache file.
-const MAX_MARKDOWN_CHARS: usize = 60_000;
+///
+/// Shared with `doc_mentions.rs`: one prompt, one budget.
+pub(crate) const MAX_MARKDOWN_CHARS: usize = 60_000;
 
 /// Cached conversions older than this are dropped when a new one is written.
 /// A 60-page conversion is not small, and the scratch root is shared with
@@ -72,6 +75,12 @@ pub struct PdfMention {
     pub total_pages: usize,
     /// The range or the character budget dropped content.
     pub truncated: bool,
+    /// This answer came from the cache file instead of a fresh conversion.
+    ///
+    /// Not on the wire: the composer learns it from the `cached` progress
+    /// stage, and the field is here for the log line.
+    #[serde(skip)]
+    pub cached: bool,
 }
 
 /// One progress tick of a mention conversion, streamed to the composer.
@@ -132,7 +141,10 @@ fn plan_range(total: usize, start: Option<usize>, end: Option<usize>) -> Result<
 /// FNV-1a over the cache key. Hand-rolled (not `DefaultHasher`) so the file
 /// name is identical across Rust versions — a rebuild must not orphan a cache
 /// the prompt already points at.
-fn fnv1a(bytes: &[u8]) -> u64 {
+///
+/// The cache helpers below are `pub(crate)` because `doc_mentions.rs` keeps its
+/// conversions in exactly this shape, one directory over.
+pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for byte in bytes {
         hash ^= u64::from(*byte);
@@ -142,7 +154,7 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 }
 
 /// File name without the extension of a workspace-relative path.
-fn file_stem(relative: &str) -> &str {
+pub(crate) fn file_stem(relative: &str) -> &str {
     let name = relative.rsplit('/').next().unwrap_or(relative);
     name.rsplit_once('.')
         .map(|(stem, _)| stem)
@@ -151,7 +163,7 @@ fn file_stem(relative: &str) -> &str {
 }
 
 /// Keep the cache names readable and portable; the digest carries uniqueness.
-fn sanitize_stem(stem: &str) -> String {
+pub(crate) fn sanitize_stem(stem: &str) -> String {
     let mut out: String = stem
         .chars()
         .map(|ch| if ch.is_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' })
@@ -164,13 +176,22 @@ fn sanitize_stem(stem: &str) -> String {
 }
 
 /// Where the Markdown of this mention is cached.
-fn cache_path(workspace_dir: &Path, relative: &str, plan: PagePlan, source_len: u64) -> PathBuf {
-    // The converter version is part of the key: a shipped upgrade that renders
-    // tables or equations differently must not silently serve an old cache.
+///
+/// The key is the *request* (`@paper.pdf#2`), not the resolved window: the
+/// window needs the page count, which is exactly what the cache exists to avoid
+/// recomputing. The converter version is part of it too — a shipped upgrade that
+/// renders tables or equations differently must not silently serve an old cache.
+fn cache_path(
+    workspace_dir: &Path,
+    relative: &str,
+    start: Option<usize>,
+    end: Option<usize>,
+    source: &std::fs::Metadata,
+) -> PathBuf {
     let key = format!(
-        "{relative}|{}|{}|{source_len}|{}",
-        plan.from,
-        plan.to,
+        "{relative}|{start:?}|{end:?}|{}|{}|{}",
+        source.len(),
+        source_stamp(source).map(|stamp| stamp.to_string()).unwrap_or_default(),
         pdf2md_rs::VERSION
     );
     let digest = fnv1a(key.as_bytes());
@@ -179,8 +200,31 @@ fn cache_path(workspace_dir: &Path, relative: &str, plan: PagePlan, source_len: 
         .join(format!("{}-{digest:016x}.md", sanitize_stem(file_stem(relative))))
 }
 
+/// The answer a still-valid cache file gives, with the prompt budget re-applied.
+///
+/// Split out of [`convert_blocking`] so the read-through is testable on its own:
+/// this is the path a second send takes, and it has to hand back what a fresh
+/// conversion would have — same numbers, same truncation flag, same provenance
+/// line (which names this very file, so it stays true).
+fn cached_answer(cached: &Path, cached_relative: &str) -> Option<PdfMention> {
+    let (stored, full) = read_cached(cached)?;
+    if stored.format != "pdf" {
+        return None;
+    }
+    let (markdown, budget_cut) = prompt_markdown(&full, cached_relative);
+    Some(PdfMention {
+        markdown,
+        path: cached_relative.to_string(),
+        start_page: stored.from,
+        end_page: stored.to,
+        total_pages: stored.total,
+        truncated: stored.clipped || budget_cut,
+        cached: true,
+    })
+}
+
 /// Relative path with `/` separators, for display and for the prompt.
-fn slash_path(root: &Path, path: &Path) -> String {
+pub(crate) fn slash_path(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
         .unwrap_or(path)
         .components()
@@ -215,7 +259,7 @@ fn prompt_markdown(full: &str, cached_relative: &str) -> (String, bool) {
 ///
 /// Only our own `*.md` files in the cache directory are touched and every
 /// failure is ignored: a stale file is better than a failed mention.
-fn prune_cache(dir: &Path, now: std::time::SystemTime) -> usize {
+pub(crate) fn prune_cache(dir: &Path, now: std::time::SystemTime) -> usize {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
     };
@@ -279,6 +323,24 @@ fn convert_blocking(
         ));
     }
 
+    let cached = cache_path(workspace_dir, relative, start, end, &meta);
+    let cached_relative = slash_path(workspace_dir, &cached);
+
+    // Read-through: the same attachment sent twice must not run the pipeline
+    // twice. The key carries size and mtime, so an edited PDF misses; a
+    // filesystem without an mtime never reads here.
+    if source_stamp(&meta).is_some() {
+        if let Some(answer) = cached_answer(&cached, &cached_relative) {
+            progress(PdfMentionProgress {
+                stage: "cached".to_string(),
+                page: answer.end_page,
+                total: answer.total_pages,
+                percent: 100,
+            });
+            return Ok(answer);
+        }
+    }
+
     let bytes = std::fs::read(&file).map_err(|e| format!("{relative}: {e}"))?;
     let total_pages =
         pdf2md_rs::pipeline::page_count(&bytes).map_err(|e| describe_error(relative, &e))?;
@@ -311,11 +373,9 @@ fn convert_blocking(
         ));
     }
 
-    let cached = cache_path(workspace_dir, relative, plan, meta.len());
     if let Some(parent) = cached.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
-    let cached_relative = slash_path(workspace_dir, &cached);
 
     // The provenance line is part of the prompt on purpose: it names the source
     // and the cache file, so a later tool call can read the full Markdown.
@@ -327,7 +387,15 @@ fn convert_blocking(
     );
     // The cache is the full conversion — that is what makes it worth keeping
     // once the prompt has been cut. Only the returned text is budgeted.
-    std::fs::write(&cached, &full).map_err(|e| format!("{}: {e}", cached.display()))?;
+    let stored = CachedMention {
+        format: "pdf".to_string(),
+        unit: "page".to_string(),
+        from: plan.from,
+        to: plan.to,
+        total: total_pages,
+        clipped: plan.truncated,
+    };
+    write_cached(&cached, &stored, &full).map_err(|e| format!("{}: {e}", cached.display()))?;
     // Sweep stale conversions while we are writing into that directory anyway.
     if let Some(dir) = cached.parent() {
         prune_cache(dir, std::time::SystemTime::now());
@@ -342,6 +410,7 @@ fn convert_blocking(
         end_page: plan.to,
         total_pages,
         truncated,
+        cached: false,
     })
 }
 
@@ -360,13 +429,14 @@ fn log_conversion(
         Ok(mention) => logger.log(
             "INFO",
             &format!(
-                "pdf2md {name}: pages {}-{} of {} → {} ({} chars{}) in {} ms",
+                "pdf2md {name}: pages {}-{} of {} → {} ({} chars{}{}) in {} ms",
                 mention.start_page,
                 mention.end_page,
                 mention.total_pages,
                 mention.path,
                 mention.markdown.chars().count(),
                 if mention.truncated { ", truncated" } else { "" },
+                if mention.cached { ", cached" } else { "" },
                 elapsed.as_millis()
             ),
         ),
@@ -624,11 +694,17 @@ mod tests {
 
         assert!(mention.path.starts_with(".data/tmp/pdf/"), "{}", mention.path);
         assert!(mention.path.ends_with(".md"), "{}", mention.path);
-        // Readable back from the workspace root with the relative path.
+        // Readable back from the workspace root with the relative path: a header
+        // carrying the numbers, then exactly the text the prompt got.
         let cached = std::fs::read_to_string(ws.dir.join(&mention.path)).expect("cache file");
-        assert_eq!(cached, mention.markdown);
+        let (stored, full) = read_cached(&ws.dir.join(&mention.path)).expect("header");
+        assert_eq!(
+            (stored.format.as_str(), stored.from, stored.to, stored.total),
+            ("pdf", 1, 1, 3)
+        );
+        assert!(cached.ends_with(&mention.markdown), "{cached}");
         // The provenance comment names the source, the range and the cache.
-        assert!(cached.contains("pdf2md: papers/kk.pdf · pages 1-1 of 3"), "{cached}");
+        assert!(full.contains("pdf2md: papers/kk.pdf · pages 1-1 of 3"), "{full}");
     }
 
     #[test]
@@ -641,6 +717,28 @@ mod tests {
 
         assert_eq!(first.path, second.path);
         assert_ne!(first.path, other.path, "a different range is a different file");
+    }
+
+    #[test]
+    fn a_second_send_is_answered_from_the_cache_file() {
+        let ws = TempWorkspace::new();
+        ws.put("kk.pdf", &sample_pdf(3));
+        let first = convert(&ws.dir, "kk.pdf", Some(1), Some(2)).expect("first");
+        assert!(!first.cached, "the first send must convert");
+
+        // Plant a body the pipeline cannot produce. If the second send ran the
+        // conversion again, it would overwrite this text.
+        let path = ws.dir.join(&first.path);
+        let (stored, _) = read_cached(&path).expect("header");
+        write_cached(&path, &stored, "<!-- pdf2md: planted -->\n\nPLANTED BODY").expect("plant");
+
+        let second = convert(&ws.dir, "kk.pdf", Some(1), Some(2)).expect("second");
+        assert!(second.cached, "the same mention must not convert twice");
+        assert!(second.markdown.contains("PLANTED BODY"), "{}", second.markdown);
+        assert_eq!(
+            (second.start_page, second.end_page, second.total_pages),
+            (1, 2, 3)
+        );
     }
 
     #[test]

@@ -39,6 +39,56 @@ export const IMAGE_EXTENSIONS = [
 export const AUDIO_EXTENSIONS = ["mp3", "wav"];
 
 /**
+ * Extensions the backend lifts text out of before the request is sent
+ * (`src-tauri/src/doc_mentions.rs`), mapped to what `#N` counts in each:
+ * `.docx`/`.odt` paragraphs, `.pptx` slides, `.xlsx` sheets. A mention of one
+ * becomes a *text* attachment, so every model can read it — no `supports_files`
+ * involved and no container part a gateway would reject.
+ *
+ * Not a constant *in the backend either*: a parser plugin declares `converters`
+ * in its `plugin.json` and the registry grows without a rebuild, so this map is
+ * refreshed from `convertible_extensions` (`setConvertibleExtensions`). The four
+ * built-ins are seeded here so the composer is right before the first IPC round
+ * trip — and stays right if that call fails, because a format the backend
+ * *can* read must never disappear from the popup over a failed invoke.
+ */
+const CONVERTIBLE_UNITS = new Map<string, string>([
+  ["docx", "paragraph"],
+  ["odt", "paragraph"],
+  ["pptx", "slide"],
+  ["xlsx", "sheet"],
+]);
+
+/** Replace the convertible map from the backend's registry (built-ins + plugins). */
+export function setConvertibleExtensions(
+  entries: { extension: string; unit: string }[],
+): void {
+  // An empty answer means the invoke failed or nothing is registered; keeping
+  // the seeded built-ins is the honest fallback (see the note above).
+  if (entries.length === 0) return;
+  CONVERTIBLE_UNITS.clear();
+  for (const entry of entries) {
+    const extension = entry.extension.trim().toLowerCase();
+    if (!extension) continue;
+    CONVERTIBLE_UNITS.set(extension, entry.unit.trim().toLowerCase() || "part");
+  }
+}
+
+/** `true` when the backend converts a mention of `extension` to Markdown text. */
+export function isConvertibleExtension(extension: string): boolean {
+  return CONVERTIBLE_UNITS.has(extension.toLowerCase());
+}
+
+/**
+ * What `#N` counts for `extension` — the word the composer's progress line
+ * shows. `part` for a plugin that declared no unit, so an unknown format never
+ * claims to have pages.
+ */
+export function convertibleUnit(extension: string): string {
+  return CONVERTIBLE_UNITS.get(extension.toLowerCase()) ?? "part";
+}
+
+/**
  * Extensions that stay binary: a mention of one can only ever be a `file`
  * part, because inlining its decoded bytes would put mojibake in the prompt.
  *
@@ -180,7 +230,11 @@ export function supportsMentionName(
   metadata: ModelMetadata | undefined,
   name: string,
 ): boolean {
-  if (extensionOf(name) === "pdf") return true;
+  const extension = extensionOf(name);
+  // A PDF or a document the backend can convert (built-in or supplied by a
+  // parser plugin) becomes Markdown text, not a `file` part: available to every
+  // model, like a text file.
+  if (extension === "pdf" || isConvertibleExtension(extension)) return true;
   return supportsAttachmentKind(metadata, classifyName(name));
 }
 

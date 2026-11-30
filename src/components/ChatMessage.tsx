@@ -431,14 +431,16 @@ function highlightFileMentions(root: HTMLElement) {
 }
 
 /**
- * Wrap `&path` references in the body with the same accent span `@file`
- * mentions wear — both name a workspace file, and which of the two promises the
- * bytes is the popup's business, not the transcript's.
+ * Wrap *legacy* `&path` references in the body with the same accent span
+ * `@file` mentions wear.
  *
- * Mirrors `activePathRefQuery` in `pathRef.ts`: the `&` must open the line or
- * follow whitespace, and the token ends at whitespace or at one of the
- * grammar's stop characters — so `R&D`, `A & B` and a shell's `&&` stay prose.
- * Trailing punctuation belongs to the sentence, not to the path.
+ * The `&` token was merged into `@` — a file the model cannot read now travels
+ * as a path under the same token — so the composer no longer produces one.
+ * Messages written before the merge still carry them, and this keeps those
+ * readable instead of rewriting history. The rule stays narrow: the `&` must
+ * open the line or follow whitespace, and the token ends at a stop character,
+ * so `R&D`, `A & B` and a shell's `&&` stay prose. Trailing punctuation belongs
+ * to the sentence, not to the path.
  */
 function highlightPathRefs(root: HTMLElement) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -1037,7 +1039,7 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
       if (isUser) {
         try {
           highlightFileMentions(el);
-          // `&path` is the sibling reference: same accent, no attachment.
+          // Legacy `&path` references, written before the `&`/`@` merge.
           highlightPathRefs(el);
         } catch (error) {
           console.error("Mention highlighting failed", error);
