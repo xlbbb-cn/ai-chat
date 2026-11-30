@@ -79,6 +79,16 @@ pub fn open_db(path: &Path) -> rusqlite::Result<Connection> {
         "ALTER TABLE session_meta ADD COLUMN embedded_roles TEXT NOT NULL DEFAULT ''",
         [],
     );
+    // The model this conversation is pinned to: frozen by its first request and
+    // the ground truth for a later mid-session switch (one switch is one cold
+    // prefill of the whole transcript for the new model, so a switch that keeps
+    // the raw history costs far more than the equivalent cache hit). A session
+    // restored from an older database reads as "unpinned".
+    let _ = db.execute(
+        "ALTER TABLE session_meta ADD COLUMN model TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+
     db.execute(
         "CREATE TABLE IF NOT EXISTS session_summaries (\
             session_id TEXT PRIMARY KEY, \
@@ -963,6 +973,10 @@ pub(crate) fn fork_session(
     // A fork is a copy of the conversation, so it inherits the roles embedded
     // at its first send and keeps answering in the same voice.
     copy_embedded_roles(&db, &source_session_id, &new_session_id)?;
+    // Same for the pinned model: the fork continues the transcript, so it
+    // continues on the model that transcript was built for — otherwise its next
+    // turn looks like a mid-session switch and pays a cold re-prefill.
+    copy_session_model(&db, &source_session_id, &new_session_id)?;
 
     Ok(count)
 }
@@ -1042,6 +1056,47 @@ pub fn copy_embedded_roles(db: &Connection, from: &str, to: &str) -> Result<(), 
         return Ok(());
     }
     set_embedded_roles(db, to, &roles)
+}
+
+/// The model a conversation is pinned to, or `None` when it never sent a turn
+/// (or its row predates the column).
+pub fn get_session_model(db: &Connection, session_id: &str) -> Option<String> {
+    let raw: Option<String> = db
+        .query_row(
+            "SELECT model FROM session_meta WHERE session_id = ?1",
+            rusqlite::params![session_id],
+            |row| row.get(0),
+        )
+        .ok();
+    raw.filter(|model| !model.trim().is_empty())
+}
+
+/// Freeze the model of a conversation, creating its meta row when needed
+/// (like `set_embedded_roles`). Everything else in the row is left untouched.
+pub fn set_session_model(db: &Connection, session_id: &str, model: &str) -> Result<(), String> {
+    if model.trim().is_empty() {
+        return Ok(());
+    }
+    db.execute(
+        "INSERT OR IGNORE INTO session_meta (session_id) VALUES (?1)",
+        rusqlite::params![session_id],
+    )
+    .map_err(|e| e.to_string())?;
+    db.execute(
+        "UPDATE session_meta SET model = ?2 WHERE session_id = ?1",
+        rusqlite::params![session_id, model],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Carry the pinned model across when a session is forked, so the branch
+/// continues the transcript on the model that transcript was built for.
+pub fn copy_session_model(db: &Connection, from: &str, to: &str) -> Result<(), String> {
+    match get_session_model(db, from) {
+        Some(model) => set_session_model(db, to, &model),
+        None => Ok(()),
+    }
 }
 
 /// List all session meta rows. Sessions without a meta row are simply absent
@@ -2353,7 +2408,8 @@ mod tests {
                 title TEXT, \
                 favorite INTEGER NOT NULL DEFAULT 0, \
                 archived INTEGER NOT NULL DEFAULT 0, \
-                embedded_roles TEXT NOT NULL DEFAULT ''\
+                embedded_roles TEXT NOT NULL DEFAULT '', \
+                model TEXT NOT NULL DEFAULT ''\
             )",
             [],
         )
@@ -3335,6 +3391,42 @@ mod tests {
         // Copying a session without roles leaves the target untouched.
         copy_embedded_roles(&conn, "plain", "other").unwrap();
         assert!(get_embedded_roles(&conn, "other").is_empty());
+    }
+
+    #[test]
+    fn conversation_model_freezes_and_survives_meta_updates() {
+        let conn = test_conn();
+
+        // A session that never sent a turn (or one from before the column) reads
+        // as unpinned, so its first request only records the model.
+        assert_eq!(get_session_model(&conn, "s"), None);
+
+        set_session_model(&conn, "s", "model-a").unwrap();
+        assert_eq!(get_session_model(&conn, "s").as_deref(), Some("model-a"));
+
+        // Freezing must not disturb the rest of the meta row.
+        conn.execute(
+            "UPDATE session_meta SET title = 'kept', favorite = 1 WHERE session_id = 's'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(get_session_model(&conn, "s").as_deref(), Some("model-a"));
+
+        // A later turn may move the conversation legitimately (a switch that was
+        // compacted first), so the write is last-value-wins.
+        set_session_model(&conn, "s", "model-b").unwrap();
+        assert_eq!(get_session_model(&conn, "s").as_deref(), Some("model-b"));
+
+        // A blank model never overwrites a recorded one.
+        set_session_model(&conn, "s", "  ").unwrap();
+        assert_eq!(get_session_model(&conn, "s").as_deref(), Some("model-b"));
+
+        // A fork continues on the same model; forking an unpinned session leaves
+        // the target unpinned instead of inventing one.
+        copy_session_model(&conn, "s", "fork").unwrap();
+        assert_eq!(get_session_model(&conn, "fork").as_deref(), Some("model-b"));
+        copy_session_model(&conn, "plain", "other").unwrap();
+        assert_eq!(get_session_model(&conn, "other"), None);
     }
 
     /// The Monitor must transfer a bounded preview per row, not the payload:

@@ -64,8 +64,11 @@ impl Manual {
         match self {
             Manual::EnhancedFigures => (
                 "Enhanced figures",
-                "draw syntax for `mermaid` / `flow` / `svg` / `carve` / `html-fig` blocks and the \
-                 `webbrowse` / `webfile` cards — read before drawing the first figure of the session",
+                // The fences and the rules that fail silently are already inline
+                // (`prompt::figures_contract_block`), so this manual is only
+                // worth a round-trip for the heavy shapes.
+                "complete draw syntax for `mermaid` / `flow` / `svg` / `carve` / `html-fig` and \
+                 the `webbrowse` / `webfile` cards — read before a 3D, animated or interactive figure",
             ),
             Manual::CreateSkill => (
                 "Skill creation",
@@ -264,6 +267,42 @@ mod tests {
                 "pointer line must name the seeded file: {line}"
             );
         }
+    }
+
+    /// The drawing guidance is split by cost: a short contract inline in every
+    /// system prompt, the exhaustive reference lazy behind the pointer. Both
+    /// halves must keep standing on their own — the inline one because the
+    /// model may draw a plain figure without ever opening the manual, the
+    /// pointer because a session that never draws must not pay for the syntax.
+    #[test]
+    fn figures_guidance_is_split_between_inline_contract_and_manual() {
+        let contract = prompt::figures_contract_block();
+        // Byte-stable text, or the provider prefix cache is lost every turn.
+        assert_eq!(contract, prompt::figures_contract_block());
+        for fence in ["`mermaid`", "`svg`", "`flow`", "`carve`", "`html-fig`", "`webbrowse`"] {
+            assert!(contract.contains(fence), "contract must name {fence}");
+        }
+        // The rules that fail silently, not the field lists.
+        assert!(contract.contains("STRIPPED") && contract.contains("var(--c-accent)"));
+        assert!(contract.contains("one JSON object"));
+        // A deliberate budget: the old inline block was ~3,700 characters, and
+        // that volume is what the manual exists to avoid paying per request.
+        assert!(
+            contract.chars().count() < 1_800,
+            "the inline contract grew past its budget: {} chars",
+            contract.chars().count()
+        );
+        // The pointer defers to it instead of demanding a read for any figure.
+        let (title, description) = Manual::EnhancedFigures.title_and_description();
+        assert!(title == "Enhanced figures");
+        assert!(
+            description.contains("3D, animated or interactive"),
+            "the manual must stay the heavy-case reference: {description}"
+        );
+        assert!(
+            Manual::EnhancedFigures.body().contains(&crate::figures::prompt_block()),
+            "the manual still carries the complete syntax"
+        );
     }
 
     #[test]

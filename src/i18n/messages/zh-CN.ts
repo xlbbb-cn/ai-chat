@@ -203,6 +203,8 @@ const zhCN: Messages = {
         reasoningMedium: "中",
         reasoningHigh: "高",
         modelSettingsLocked: "该会话的这一轮仍在运行，模型与思考深度在结束前不会改变",
+        modelPinned:
+            "已为本会话钉住模型（设置 → 高级）：它沿用首次回复所用的模型，因为服务商按模型缓存提示词，换模型会把整段记录重读一遍。请新建会话，或关闭钉住。",
         send: "发送",
         stop: "停止",
         contextUsage: "上下文用量：{percent}%",
@@ -515,6 +517,9 @@ const zhCN: Messages = {
             enhancedFigures: "增强画图",
             enhancedFiguresHint:
                 "让助手画图：Mermaid、SVG 和 HTML 图，保存到 figures/。",
+            pinModel: "按会话钉住模型",
+            pinModelHint:
+                "把每个会话锁定在它首次回复的模型上：选择器变灰。换模型会让新模型重读整段记录；未钉住时仍可切换，但会先压缩历史。",
             memoryHint: "在用户输入上附带记忆提示",
             memoryHintHint:
                 "在最新消息前加上关键词匹配的记忆标题（200 字符内）。",

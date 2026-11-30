@@ -244,16 +244,27 @@ fn build_prompt_bundle(
     // thing that tells it. With `enhanced_figures` (Settings → Advanced, on by
     // default) off nothing is injected: the model is not asked to draw, while
     // the renderer keeps working for a `mermaid` fence the user pastes in.
-    // The block follows the manuals design (`manuals.rs`): the system prompt
-    // only announces the draw-syntax manual, the model reads
-    // `.data/manuals/enhanced-figures.md` before its first figure, and that
-    // manual lists `mermaid` first as the cheap option. Static text, so it
-    // stays a stable prefix.
+    // Split by cost, following the manuals design (`manuals.rs`): the ~1,000-token
+    // syntax reference stays lazy in `.data/manuals/enhanced-figures.md` behind a
+    // pointer line, and only the ~190-token contract — the rules that fail
+    // *silently* (hex colours and `<foreignObject>` are stripped, a non-JSON
+    // `flow`/`carve` body renders nothing, `html-fig` at `100vh` fills the page) —
+    // rides in every system prompt. Inline text cannot be partially cached, but
+    // this amount is stable, so it is part of the prefix that every session
+    // (and every second request inside one) reuses.
     let figures_context = if config.enhanced_figures {
-        crate::manuals::pointer_for(
+        let pointer = crate::manuals::pointer_for(
             &workspace_dir_for_roots,
             &[crate::manuals::Manual::EnhancedFigures],
-        )
+        );
+        let contract = crate::prompt::figures_contract_block();
+        // Seeding can fail on a read-only workspace; the contract alone still
+        // names every fence the renderer supports.
+        if pointer.is_empty() {
+            contract
+        } else {
+            format!("{contract}\n\n{pointer}")
+        }
     } else {
         String::new()
     };
@@ -1884,6 +1895,80 @@ pub(crate) async fn run_chat_turn(
         headers: &request_headers,
         cancelled: turn_cancelled.as_ref(),
     };
+
+    // ── Mid-session model switch ────────────────────────────────────────────
+    // The provider prefix cache is keyed by model, so the first request after a
+    // switch re-prefills the WHOLE transcript cold for the new model: the one
+    // change to a live conversation the cache cannot absorb (measured here: 11
+    // switches cost 1.15M uncached tokens in 14 days). Two rules follow, both
+    // anchored on the model recorded when this conversation started:
+    //   * `pin_model` (Settings → Advanced) forbids the switch outright — the
+    //     composer greys the picker out, and a turn that still arrives with
+    //     another model (an old client, a retry, a hand-made call) is refused
+    //     instead of silently re-prefilling everything;
+    //   * with the pin off the switch is honoured, but only together with a
+    //     compression pass: the new model then starts from one summary block
+    //     plus a short verbatim tail, and the persisted coverage keeps it there
+    //     for every later turn of this conversation.
+    let pinned_model = state
+        .db
+        .lock()
+        .ok()
+        .and_then(|db| db::get_session_model(&db, &session_id));
+    let switched_model = pinned_model
+        .as_deref()
+        .is_some_and(|pinned| pinned != active_model)
+        // A conversation with no reply yet has nothing to invalidate: the first
+        // turn simply records the model it started with.
+        && messages.iter().any(|m| m.role == "assistant");
+    if switched_model && config.pin_model {
+        return Err(format!(
+            "This conversation is pinned to {} (Settings → Advanced → Pin model). Turn the pin \
+             off, or start a new conversation, to switch to {}.",
+            pinned_model.unwrap_or_default(),
+            active_model
+        ));
+    }
+    if switched_model {
+        // `None` = nothing to compress (a history too short to compact), which is
+        // no reason to refuse the switch — the re-prefill is already small.
+        if let Some(outcome) = compressor
+            .compress(&mut all_messages, CONTEXT_KEEP_RECENT_MESSAGES, &summary_coverage)
+            .await
+        {
+            apply_compression_outcome(&state, &session_id, &mut summary_coverage, &outcome);
+            log_event(
+                &state,
+                "INFO",
+                format!(
+                    "model switch compressed the history: session_id={}, {} -> {}, summary_covers={} message(s)",
+                    session_id,
+                    pinned_model.as_deref().unwrap_or(""),
+                    active_model,
+                    outcome.covered_messages
+                ),
+            );
+            turn.emit_token(format!(
+                "\n\n[System] Model switched to {active_model} — the earlier conversation was \
+                 summarized so the new model starts from a compact context (the provider caches \
+                 prompts per model, so the raw history would have been re-read in full).\n\n"
+            ));
+        }
+    }
+    // Freeze the model of this conversation (the first turn records it too), so
+    // the next turn can tell a switch from a continuation.
+    if pinned_model.as_deref() != Some(active_model.as_str()) {
+        if let Ok(db) = state.db.lock() {
+            if let Err(err) = db::set_session_model(&db, &session_id, &active_model) {
+                log_event(
+                    &state,
+                    "WARN",
+                    format!("could not record the conversation model: session_id={session_id}, error={err}"),
+                );
+            }
+        }
+    }
+
     // The reactive (context-overflow) compression may retry the request once
     // per turn; the flag keeps that retry from looping. Same pattern for the
     // tool-pairing repair: a provider that rejects the message sequence over

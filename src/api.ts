@@ -650,6 +650,19 @@ export async function stopChatCompletion(sessionId: string): Promise<boolean> {
   return invoke("stop_chat_completion", { sessionId });
 }
 
+/**
+ * The model a conversation is pinned to — the one its first turn froze, or
+ * `null` when it never sent one.
+ *
+ * Used to restore a conversation reopened after a restart: the picker's value is
+ * per-window state, so without the recorded model the conversation would answer
+ * with the global default and read as a mid-session switch (which the pin rule
+ * forbids and the un-pinned rule compacts for).
+ */
+export async function getSessionModel(sessionId: string): Promise<string | null> {
+  return invoke("get_session_model", { sessionId });
+}
+
 /** One running turn of this window — the History panel's "running" badge. */
 export interface ActiveTurnInfo {
   session_id: string;

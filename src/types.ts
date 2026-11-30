@@ -480,6 +480,14 @@ export interface AppConfig {
    */
   enhanced_figures?: boolean;
   /**
+   * Lock each conversation to the model of its first turn: the composer's picker
+   * greys out once the conversation has a reply, and the backend refuses a turn
+   * sent with another model. Off means a switch is allowed but always comes with
+   * a history compression, because the provider caches prompts per model and a
+   * switch otherwise re-reads the whole transcript cold. Defaults to off.
+   */
+  pin_model?: boolean;
+  /**
    * Prefix the newest user message with a ≤200-character, confidence-ranked
    * hint of the memories matching it. The hint is request-only — the stored
    * message keeps the user's own text. Defaults to on; off means the model

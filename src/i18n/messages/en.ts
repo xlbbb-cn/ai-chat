@@ -236,6 +236,8 @@ const en = {
         reasoningHigh: "High",
         modelSettingsLocked:
             "This conversation's turn is still running — its model and thinking depth stay as they are until it ends.",
+        modelPinned:
+            "Model pinned for this conversation (Settings → Advanced): it keeps the model of its first reply, because the provider caches prompts per model and a switch would re-read the whole transcript. Start a new conversation, or turn the pin off.",
         send: "Send",
         stop: "Stop",
         contextUsage: "Context usage: {percent}%",
@@ -572,6 +574,9 @@ const en = {
             enhancedFigures: "Enhanced drawing",
             enhancedFiguresHint:
                 "Let the assistant draw Mermaid, SVG and HTML figures, saved to figures/.",
+            pinModel: "Pin model per conversation",
+            pinModelHint:
+                "Lock each conversation to the model of its first reply: the picker greys out. A switch re-reads the whole transcript under the new model; unpinned switches are kept but summarize the history first.",
             memoryHint: "Memory hint on user input",
             memoryHintHint:
                 "Add keyword-matched memory titles (under 200 chars) to the newest message.",

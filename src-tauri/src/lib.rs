@@ -634,6 +634,19 @@ pub struct AppConfig {
     /// pastes itself.
     #[serde(default = "update::default_true")]
     pub enhanced_figures: bool,
+    /// Lock the model of a conversation once it has started (Settings →
+    /// Advanced, off by default). A mid-session switch is the one model change
+    /// the provider prefix cache cannot absorb — the new model starts with a
+    /// cold prefill of the whole transcript (measured here: 11 switches cost
+    /// 1.15M uncached tokens in 14 days). With this on the composer's picker
+    /// greys out after the first request, so the model is changed in Settings
+    /// (for new conversations) or by starting a new chat, and `chat_completion`
+    /// refuses a turn that still arrives with another model. With it off a
+    /// switch is honoured, but only together with a history compression, so the
+    /// new model starts from a summary instead of the raw transcript
+    /// (see `llm_complete::engine`).
+    #[serde(default)]
+    pub pin_model: bool,
     /// Prefix the newest user message with a ≤200-character, confidence-ranked
     /// hint of the memories matching it (Settings → Advanced, on by default).
     /// The hint is request-only: it never enters the stored history, and off
@@ -780,6 +793,7 @@ impl Default for AppConfig {
             plugins_enabled: false,
             background_tools: true,
             enhanced_figures: true,
+            pin_model: false,
             memory_hint: true,
             main_agent_max_rounds: turn_guard::DEFAULT_MAIN_AGENT_MAX_ROUNDS,
             main_agent_max_tool_calls: turn_guard::DEFAULT_MAIN_AGENT_MAX_TOOL_CALLS,
@@ -2427,6 +2441,7 @@ pub fn run() {
             ipc::config::fetch_model_metadata,
             // Chat turn: start/stop, injection, confirmations, todos, background.
             ipc::chat::chat_completion,
+            ipc::chat::get_session_model,
             ipc::chat::stop_chat_completion,
             ipc::chat::list_active_turns,
             ipc::chat::get_turn_snapshot,

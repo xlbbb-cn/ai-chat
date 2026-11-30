@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, laz
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, setWindowVibrancy, savePastedFile, importWorkspacePaths, showNotifyCard, todoAskReply, getPendingTodoAsk, getPendingConfirm, readChatBackground, listActiveTurns, getTurnSnapshot, loadSessionMessages } from "./api";
+import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, setWindowVibrancy, savePastedFile, importWorkspacePaths, showNotifyCard, todoAskReply, getPendingTodoAsk, getPendingConfirm, readChatBackground, listActiveTurns, getTurnSnapshot, loadSessionMessages } from "./api";
 import { recordsToMessages } from "./historyRows";
 import { pickTurnSettings, type TurnSettings } from "./turnSettings";
 
@@ -707,6 +707,12 @@ export default function App() {
    * state stays on screen while the face naps.
    */
   const [selfEvolutionMode, setSelfEvolutionMode] = useState(false);
+  /**
+   * Settings → Advanced → Pin model. With it on the conversation's model is
+   * frozen by its first turn, so the picker locks instead of offering a switch
+   * that would re-read the whole transcript cold under the new model.
+   */
+  const [pinModel, setPinModel] = useState(false);
   const [dreamState, setDreamState] = useState<"idle" | "running">("idle");
   const [dreamGlyphs, setDreamGlyphs] = useState<string[]>(() => makeDreamGlyphs());
   /** Live phase/round/tool count shown instead of the idle greeting. */
@@ -1213,6 +1219,7 @@ export default function App() {
     setReasoningEfforts(cfg.model_reasoning_effort ?? {});
     setActiveToolCount((cfg.selected_tools ?? []).length);
     setSelfEvolutionMode(cfg.self_evolution_mode ?? false);
+    setPinModel(cfg.pin_model ?? false);
     // A result bubble belongs to the workspace/config it was produced in; a
     // reload, backup import or workspace switch must not carry it over.
     setDreamResult(null);
@@ -2342,6 +2349,39 @@ export default function App() {
     if (!target.model) return;
     setSelectedModel((prev) => (prev === target.model ? prev : target.model));
   }, [sessionId, runningSessions]);
+
+  // ── Multi-session: the model a restored conversation was started with ────
+  // After a restart nothing in this window knows it — the picker is per-window
+  // state and `turnSettings.ts` records live in memory — so it would fall back
+  // to the global default and the backend would read the very next turn as a
+  // mid-session switch (refused under the pin, compensated by a compression
+  // without it). Unpinned this is consulted only while the window has no pick of
+  // its own, because a model chosen here is newer than the recorded one and stays
+  // authoritative — it is exactly the switch the backend compacts for. Pinned,
+  // the recorded model always wins, since the next request would refuse anything
+  // else.
+  useEffect(() => {
+    // With the pin on the recorded model wins outright: a pick this window made
+    // before the pin existed would only be refused by the next request, so the
+    // picker is corrected to the model the conversation actually runs on.
+    if (sessionSettingsRef.current.has(sessionId) && !pinModel) return;
+    let cancelled = false;
+    void getSessionModel(sessionId)
+      .then((model) => {
+        if (cancelled || !model) return;
+        sessionSettingsRef.current.set(sessionId, {
+          model,
+          effort: sessionSettingsRef.current.get(sessionId)?.effort ?? "",
+        });
+        setSelectedModel((prev) => (prev === model ? prev : model));
+      })
+      .catch(() => {
+        // A missing answer only means the conversation keeps the global model.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, pinModel]);
 
   /**
    * Answer the pending approval. The backend matches the request id to its one
@@ -4578,6 +4618,15 @@ export default function App() {
   const visibleDriver = driversRef.current.get(sessionId);
   const driverVisible = !!visibleDriver && !visibleDriver.isSettled();
   const composerBusy = streaming || driverVisible;
+  /**
+   * Settings → Advanced → Pin model. Once the conversation has a reply its model
+   * is frozen, so the picker greys out instead of offering a switch the provider
+   * prefix cache cannot absorb (the new model would re-read the whole transcript
+   * cold). A conversation with no reply is still free to choose — that pick is
+   * exactly what gets frozen, and `chat_completion` repeats the rule in the
+   * backend so a retry or an old client cannot get around it.
+   */
+  const modelPinned = pinModel && messages.some((m) => m.role === "assistant");
 
   // ── The turn gate: one blocking surface, routed per conversation ─────────
   // A pending ask belongs to the conversation whose turn it blocks, so only
@@ -5524,6 +5573,7 @@ export default function App() {
                 setModelMetadata(cfg.model_metadata ?? {});
                 setReasoningEfforts(cfg.model_reasoning_effort ?? {});
                 setSelfEvolutionMode(cfg.self_evolution_mode ?? false);
+                setPinModel(cfg.pin_model ?? false);
                 themeRef.current = cfg.theme ?? "auto";
                 paletteRef.current = cfg.palette ?? "default";
                 notifyWhenHiddenRef.current = cfg.notify_when_hidden ?? true;
@@ -6206,11 +6256,18 @@ export default function App() {
                 }
                 value={selectedModel}
                 metadata={modelMetadata}
-                title={composerBusy ? t("app.modelSettingsLocked") : undefined}
+                title={
+                  composerBusy
+                    ? t("app.modelSettingsLocked")
+                    : modelPinned
+                      ? t("app.modelPinned")
+                      : undefined
+                }
                 // `composerBusy` covers a background turn too: it already runs
                 // with its own model, so letting this look editable would be a
-                // promise the request cannot keep.
-                disabled={composerBusy || backupExporting}
+                // promise the request cannot keep. `modelPinned` is the same
+                // promise for a conversation whose model the pin has frozen.
+                disabled={composerBusy || backupExporting || modelPinned}
                 onChange={handleModelChange}
               />
               {reasoningSupported && (

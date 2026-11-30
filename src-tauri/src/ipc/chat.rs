@@ -38,6 +38,25 @@ pub(crate) async fn chat_completion(
     .await
 }
 
+/// The model a conversation is pinned to — the one its first request froze
+/// (`session_meta.model`), or `null` for a conversation that never sent one.
+///
+/// A restored session has no other way to learn its own model: the composer's
+/// pick is per-window state, so without this a conversation reopened after a
+/// restart would answer with the global default and look — to the pin rule in
+/// `run_chat_turn` — like a mid-session switch.
+#[tauri::command]
+pub(crate) fn get_session_model(
+    session_id: String,
+    state: State<'_, AppState>,
+) -> Option<String> {
+    state
+        .db
+        .lock()
+        .ok()
+        .and_then(|db| crate::db::get_session_model(&db, &session_id))
+}
+
 #[tauri::command]
 pub(crate) fn stop_chat_completion(
     app: AppHandle,

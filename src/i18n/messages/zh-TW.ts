@@ -203,6 +203,8 @@ const zhTW: Messages = {
         reasoningMedium: "中",
         reasoningHigh: "高",
         modelSettingsLocked: "該工作階段的這一輪仍在執行，模型與思考深度在結束前不會改變",
+        modelPinned:
+            "已為該工作階段釘選模型（設定 → 進階）：它沿用首次回覆所用的模型，因為服務商依模型快取提示詞，換模型會重讀整段記錄。請新建工作階段，或關閉釘選。",
         send: "送出",
         stop: "停止",
         contextUsage: "上下文用量：{percent}%",
@@ -515,6 +517,9 @@ const zhTW: Messages = {
             enhancedFigures: "增強畫圖",
             enhancedFiguresHint:
                 "讓助理畫圖：Mermaid、SVG 與 HTML 圖，儲存到 figures/。",
+            pinModel: "依工作階段釘選模型",
+            pinModelHint:
+                "將每個工作階段鎖定在其首次回覆的模型上：選擇器變灰。換模型會讓新模型重讀整段記錄；未釘選時仍可切換，但會先壓縮歷史。",
             memoryHint: "在使用者輸入上附帶記憶提示",
             memoryHintHint:
                 "在最新訊息前加上關鍵字相符的記憶標題（200 字元內）。",

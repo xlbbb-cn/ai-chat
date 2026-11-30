@@ -1214,6 +1214,23 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                 <label className="settings-checkbox">
                   <input
                     type="checkbox"
+                    checked={config.pin_model ?? false}
+                    onChange={(e) =>
+                      setConfig((prev) => ({
+                        ...prev,
+                        pin_model: e.target.checked,
+                      }))
+                    }
+                  />
+                  <div className="settings-checkbox-copy">
+                    <span>{t("settings.advanced.pinModel")}</span>
+                    <small>{t("settings.advanced.pinModelHint")}</small>
+                  </div>
+                </label>
+
+                <label className="settings-checkbox">
+                  <input
+                    type="checkbox"
                     checked={config.memory_hint ?? true}
                     onChange={(e) =>
                       setConfig((prev) => ({
