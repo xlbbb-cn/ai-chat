@@ -47,7 +47,10 @@ interface TurnGateProps {
  * about becomes readable while the turn stays blocked. Clicking the strip or
  * pressing Escape brings the card back; the form is never unmounted, so typed
  * answers survive. Clicks behind the transparent scrim are still swallowed —
- * the transcript is readable and scrollable, not operable.
+ * the transcript is readable and scrollable, not operable. Scrolling is the
+ * one thing folded state owes the user: a wheel anywhere on the chat area
+ * drives the transcript's scroller, and the arrow / page keys do the same
+ * from the layer's own focus.
  *
  * Geometry: the layer starts below the toolbar (`--panel-header-h`) rather
  * than covering it, so the History button that leads to the waiting
@@ -149,6 +152,32 @@ export function TurnGate({
     return () => area.removeEventListener("click", swallow, true);
   }, [collapsed]);
 
+  // Folded, the transcript is what the user came to read, so the whole chat
+  // area drives its scroller: a wheel over the strip, the gutters or the
+  // composer bar is forwarded there instead of dying on whatever element the
+  // pointer happens to sit on. A wheel already over the transcript — or over a
+  // field that scrolls itself — is left to the browser.
+  useEffect(() => {
+    if (!collapsed) return;
+    const area = layerRef.current?.parentElement;
+    const scroller = area?.querySelector<HTMLElement>(".messages");
+    if (!area || !scroller) return;
+    const onWheel = (event: WheelEvent) => {
+      const target = event.target as Element | null;
+      if (target?.closest(".messages, textarea, input, select")) return;
+      const unit =
+        event.deltaMode === 1
+          ? 16
+          : event.deltaMode === 2
+            ? scroller.clientHeight
+            : 1;
+      event.preventDefault();
+      scroller.scrollTop += event.deltaY * unit;
+    };
+    area.addEventListener("wheel", onWheel, { passive: false });
+    return () => area.removeEventListener("wheel", onWheel);
+  }, [collapsed]);
+
   // Tab cycles inside the card: everything behind the scrim is unreachable
   // while the turn is blocked.
   const trapTab = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -173,6 +202,35 @@ export function TurnGate({
     }
   };
 
+  // The layer keeps the focus while the sheet is folded, so the keys that
+  // normally scroll a pane have to be aimed at the transcript by hand.
+  const scrollKeys = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!collapsed || event.target !== layerRef.current) return;
+    const scroller = layerRef.current?.parentElement?.querySelector<HTMLElement>(
+      ".messages"
+    );
+    if (!scroller) return;
+    if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      scroller.scrollTop = event.key === "Home" ? 0 : scroller.scrollHeight;
+      return;
+    }
+    const page = Math.max(80, scroller.clientHeight - 60);
+    const step =
+      event.key === "PageDown" || event.key === " "
+        ? page
+        : event.key === "PageUp"
+          ? -page
+          : event.key === "ArrowDown"
+            ? 56
+            : event.key === "ArrowUp"
+              ? -56
+              : 0;
+    if (!step) return;
+    event.preventDefault();
+    scroller.scrollTop += step;
+  };
+
   const headIcon = kind === "confirm" ? faTriangleExclamation : faListCheck;
 
   return (
@@ -182,7 +240,10 @@ export function TurnGate({
       role="presentation"
       data-collapsed={collapsed ? "true" : "false"}
       tabIndex={-1}
-      onKeyDown={trapTab}
+      onKeyDown={(event) => {
+        trapTab(event);
+        scrollKeys(event);
+      }}
       // The chat area's own click handler closes the sidebar; a click on the
       // gate is not a click on the transcript.
       onClick={(event) => event.stopPropagation()}

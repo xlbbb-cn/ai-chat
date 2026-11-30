@@ -890,9 +890,13 @@ same card in the same layer. `TurnGate` owns the frame; `ConfirmGate` and
   scrim goes to `opacity: 0` without its frost. The card is never unmounted, so
   typed answers survive. Clicking the strip, or `Esc`, restores it.
   Collapsed, the layer and scrim take `pointer-events: none` and the card
-  `visibility: hidden` — the transcript scrolls with the wheel and leaves the
-  Tab cycle — while a capture-phase `click` swallow on `.chat-area` keeps it
-  non-operable: a blocked turn is read, not driven. One variable,
+  `visibility: hidden`, which leaves the Tab cycle; a capture-phase `click`
+  swallow on `.chat-area` keeps the transcript non-operable: a blocked turn is
+  read, not driven. Reading is the one thing the folded state owes the user, so
+  scrolling is guaranteed rather than inherited — a wheel anywhere on the chat
+  area (the strip, the gutters, the composer bar) is forwarded to `.messages`,
+  and the arrow / page / home / end keys do the same from the layer's own
+  focus. One variable,
   `--gate-sheet` (0 → 1), holds the whole resting state and every animated
   property keys off it; there is no drag gesture, so a press is never half-way
   between the two states.
