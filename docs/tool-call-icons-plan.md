@@ -107,7 +107,7 @@ MCP 名字是**每个服务器生成的**（`mcp_<hash>_<tool>`），所以顺�
 
 避开语义色是本表的硬约束：danger `8°`、warning `40°`、success `138°`、accent `222°`，上表的色相各自离它们 ≥ 25°。
 
-**这组值已经量过**（`./.data/scripts/kind-ink-check.py`，WCAG + OKLab ΔE，卡片底 `--c-card-tool` 取三个调色板的合成值：亮 `#EEF3FA`/`#F1EEDF`/`#E7F5EC`，暗 `#212731`/`#312C23`/`#362E33`）：
+**这组值已经量过**（`scripts/kind-ink-check.py`，WCAG + OKLab ΔE，卡片底 `--c-card-tool` 取三个调色板的合成值：亮 `#EEF3FA`/`#F1EEDF`/`#E7F5EC`，暗 `#212731`/`#312C23`/`#362E33`）：
 
 | 主题 | 六个类别色互相比 | 最差对比度（三种卡片底） | 离最近的语义色 |
 |---|---|---|---|
@@ -319,7 +319,7 @@ border, a label, a button or an empty-state ornament.
 every hue left for it collided, and reusing `--c-card-tool-rule` put it at ΔE
 0.022 from that palette's own card rule.
 
-Measured with `./.data/scripts/kind-ink-check.py`: minimum contrast `4.14:1`
+Measured with `scripts/kind-ink-check.py`: minimum contrast `4.14:1`
 against the three palettes' tool-card fills, minimum pairwise OKLab ΔE `0.070`
 (a new kind hue that lands below 3:1 or ΔE 0.06 means it must join an existing
 hue and be told apart by its glyph instead).
@@ -339,7 +339,7 @@ comment with the measured ratio.
 
 ### 6.1 色相/对比度：已量过一次，新增类别必须重量
 
-脚本已经写好：`./.data/scripts/kind-ink-check.py`（工作区脚本库，不入库）。它直接解析 `src/App.css` 的 token 块（连 `rgba` 也按各调色板的 `--c-bg` 合成），对每个 `--c-kind-*` 与三种卡片底（`--c-card-tool` × default/cream/macaron）算 WCAG 对比度，并对同主题的墨色两两算 OKLab ΔE；不达标时退出码 1，可以直接当提交前的闸门。§2.2 的值就是它解出来的。
+脚本已经入库：`scripts/kind-ink-check.py`（`python scripts/kind-ink-check.py`，默认读 `src/App.css`）。它直接解析 token 块（连 `rgba` 也按各调色板的 `--c-bg` 合成），对每个 `--c-kind-*` 与三种卡片底（`--c-card-tool` × default/cream/macaron）算 WCAG 对比度，并对同主题的墨色两两算 OKLab ΔE；不达标时退出码 1，可以直接当提交前的闸门。§2.2 的值就是它解出来的。
 
 判据：**对比度 ≥ 3:1**（非文本图形阈值）；**同主题内 ΔE ≥ 0.06**（12px 下可分辨的经验值）。任何一条不达标 → 调亮/暗值，仍不达标 → 按 §2.6 退化。
 
@@ -412,7 +412,7 @@ cargo test  --manifest-path src-tauri/Cargo.toml       # 事件序列化、batch
 | 类型 | `npx tsc --noEmit` | 通过 |
 | 构建 | `npx vite build` | 通过 |
 | Rust | `cargo test`（src-tauri） | 全绿（顺手修了 `outcome.rs` 里写死 `pwsh` 的平台断言） |
-| 颜色 | `python ./.data/scripts/kind-ink-check.py src/App.css` | `result: ok`（对比度 ≥ 4.14:1，类别色 ΔE ≥ 0.070，离状态色 ≥ 0.062） |
+| 颜色 | `python scripts/kind-ink-check.py src/App.css` | `result: ok`（对比度 ≥ 4.14:1，类别色 ΔE ≥ 0.070，离状态色 ≥ 0.062） |
 | 布局/状态 | Playwright + 常驻 harness（`.data/harness/tool-group.html`，3 调色板 × 亮暗 + 320px 窄列共 7 个面板） | 逐行量过：网格无重叠、无溢出、行高不变、字形 12.5×10 且与文字居中差 0.4px；八个状态各自的标记与动画符合 §2.3 表；**并在此抓到 §2.2 的调色板撞色** |
 
 **仍未做**：真机 webview（Tauri）里跑一轮真实对话——Playwright 用的是 Chromium + Vite，

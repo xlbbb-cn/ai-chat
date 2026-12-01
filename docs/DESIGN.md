@@ -445,7 +445,7 @@ mapping and the numbers live in `docs/tool-call-icons-plan.md` §2.2.
 
 Rules for a new kind:
 
-- Run `kind-ink-check.py` (`./.data/scripts/`, takes `src/App.css`) **before**
+- Run `python scripts/kind-ink-check.py` (`src/App.css` by default) **before**
   adding a value. It composites `--c-card-tool` over `--c-bg` for all six
   theme × palette combinations and fails when a kind ink drops under 3:1
   contrast, two kind inks land under OKLab ΔE 0.06, or a kind ink lands under
