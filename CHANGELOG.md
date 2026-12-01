@@ -9,6 +9,63 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.10.6](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.10.6) — 2026-12-01
+
+### 新增
+
+- **window,notify**: 关闭 release 版本 webview 自带的右键菜单 ([`20b6855`](https://github.com/xlbbb-cn/ai-chat/commit/20b6855caf38d9336bae0f790da0a40e10193558))
+  - Windows 源头：新增 `src-tauri/src/webview_menu.rs`，`with_webview` 取 `PlatformWebview::controller()`，再 `CoreWebView2().Settings().SetAreDefaultContextMenusEnabled (false)`。设置对象管整个 webview，因此滚动条、元素间隙这些根本不触发 DOM `contextmenu` 的位置也一并盖住；tauri 2.11 没有透传 wry 的 `with_default_context_menus`，只能在窗口建好后调 COM。闸门用运行时 `cfg!(debug_assertions)` 而非 `#[cfg(not(debug_assertions))]`：`cargo check` 永远是 debug profile，编译期裁掉的 COM 调用在下一次 release 构建之前都不会被类型检查。 调用点三个，只关主窗口会让通知卡成为包里唯一的浏览器表面：`run()` setup 的 main 窗口、`notify::ensure_notify_window`、`ipc::plugins_config::manager_window`。
+  - 依赖：`webview2-com = "0.38"` 只进 Windows 目标段。版本必须跟着 wry 链接的那个走 （当前 0.38.2）——它的 COM 接口是直接穿过 `PlatformWebview` 交过来的，版本对不上 是类型错误而不是静默降级。该包 wry 已带进锁文件，`Cargo.lock` 只多一行依赖声明， 没有引入新包。
+  - 其余平台兜底：新增 `src/utils/contextMenu.ts`，`import.meta.env.PROD` 时在 capture 阶段 `preventDefault`，由 `main.tsx` / `notify.tsx` / `plugin-manager.tsx` 三个入口 副作用引入。macOS/Linux 靠它；Windows 上 WebView2 Runtime 低于 1.0.0.9 没有该设置、 COM 调用失败（`let _ =` 有意吞掉）时也靠它。`tauri dev` 是 vite dev 模式，不触发。
+  - 文档：`docs/agents/modules.md` 目录表登记 `src/webview_menu.rs`； `docs/agents/workflow.md` gotcha 记下 release 版同时没有右键菜单、没有 console、 没有日志，新增窗口入口必须引入该 guard，`webview2-com` 要跟 wry 同步。
+
+### 修复
+
+- **turn,storage**: keep a turn's transcript when the webview cannot ([`bf5c272`](https://github.com/xlbbb-cn/ai-chat/commit/bf5c2725fad562026a62e712b7133c437de80a27))
+  - 转录由后端兜底：`history` 新增 `turn_id` 列与唯一索引 `(session_id, turn_id, role)` （SQLite 里 NULL 互不相同，旧行与用户行不受影响）。`end_turn_cleanup` 开头与 `TurnEndGuard::finish` 都用 `LlmTurn::snapshot()` 的 content / reasoning / tool calls / injections / usage（`TurnUsageMeta` 同形）写成该回合的终态行，写入是 `ON CONFLICT DO NOTHING`；前端 `save_history` 带同一个 `turn_id` 时改成 `DO UPDATE` 覆盖它。两种顺序都安全：前端那条更全、必定赢，后端那条只在 webview 死掉时留下。落库点 前移到 cleanup 开头（serve 校验可能轮询数秒，原来被推到最后），`finish` 的那次是 panic /unwind 兜底且幂等。顺带修了 upsert 命中 UPDATE 时 `last_insert_rowid()` 不变、会把错误 的 id 交给前端去删的坑（改为按键回查）。
+  - 启动不再因为坏库直接 abort：`open_db` 拆成 `Connection::open` + `init_schema`，打不开就 退回内存转录库并记一条写明文件名与原因的 ERROR，与 `reopen_workspace_db` 的处理对齐。 崩溃残留的 hot journal（进程被 job object 强杀就是这个现场）、只读或写满的 `.data`、 第二实例持锁，都不再让应用根本打不开。
+  - 压缩不再和写入抢整库锁：手动压缩与删后自动压缩都补上 `turns.any()` 闸门，检查放进 `spawn_blocking` 闭包内部（排队等锁那段时间也可能起新回合），拒绝时走监视器已有的失败 提示，前端零改动。
+  - 存储层收口：开 WAL（`journal_mode=WAL` 故意非致命，网络盘会退回 delete 模式）；三套 `busy_timeout` 魔数收敛成 `BUSY_TIMEOUT`（应用连接 + 压缩重写）与文档化的 `PURGE_BUSY_TIMEOUT`（退出清理，慢退出比跳过更糟）；开 `foreign_keys`（今天没有 FK， 为将来第一条 `REFERENCES` 生效）；`init_schema` 末尾新增 `verify_schema()`，用 `PRAGMA table_info` 核对代码会写的每一列。
+  - 上面那一步立刻抓出一个真 bug：`api_requests` 的四个 `ALTER` 跑在它自己的 `CREATE TABLE` 之前，全新数据库上必然 "no such table"，而 `reasoning_content` / `cached_tokens` 又不在 CREATE 的列清单里 —— 于是新装环境的每一次 `INSERT INTO api_requests` 都静默失败（监视器没有请求、token 统计全是 0，且没有一行 日志）。现改为两列进 CREATE、ALTER 移到 CREATE 之后，并给那两处 `let _ =` 加上带原因的 WARN（先放锁再拿 logger 锁）。
+  - 锁中毒不再级联：新增 `db::lock_db`（`unwrap_or_else(|p| p.into_inner())`），收编 19 处 `state.db.lock().unwrap()`。一次 panic 不再让此后每条历史命令都 panic，与 `LlmTurn` 早已 使用的 `lock().ok()` 风格对齐；`match state.db.lock()` / `if let Ok(db)` 那些故意不动， 它们已把中毒降级成「本次跳过」。
+  - fork / delete 守卫：`fork_session` 整段进事务并 commit，源会话在流式中拒绝、目标会话已有 行拒绝（invoke 重放不再把转录复制两遍）；`delete_message` 先查行属哪个会话，再按 `id AND session_id` 删。新增 `TurnRegistry::streaming()`（已注册且未 announced）而不是 复用 `is_active`：`chat-done` 是在回合内部发的，注册表项要到清理之后才摘，用 `is_active` 会让重试按钮在清理窗口里直接失效。
+  - 附件 GC 加 600 s 宽限期：`save_history` 先写 payload 文件再 INSERT，GC 先 SELECT 引用集 再删未引用文件，SELECT 落在「文件已写、行未提交」的缝隙里会把刚写的图当孤儿删掉；mtime 读不到一律按「年轻」处理（留一个文件只花磁盘，删一个被引用的花一张图）。
+  - 流式解码改字节缓冲：新增 `take_sse_lines(&mut Vec<u8>)`，只在遇到 `\n` 时切行 —— 换行 不可能是 UTF-8 续字节，等 newline 就等于每行都是完整 UTF-8，根本不需要猜字符边界；只有 真正被截断的尾部仍走宽松解码，一个跨块汉字不会再变成两个 U+FFFD 落库。
+  - prompt 尾缓存失效补齐 3 处（`purge_session_rows` / `prune_old_logs` / `prune_orphan_session_rows`）：删了行却不清 `PROMPT_TAILS`，下一次写链到已删的 `prompt_base` 会让监视器静默残缺、且无日志。删会话、跑保留策略、切工作区都会命中。
+  - 外部化不再依赖「转义形式 == 解码形式」：改用 `json_literal()`（`serde_json::to_string` 生成的字面量）做替换，含引号或反斜杠的 payload 不再静默留在行内；仍是文本替换，因为整段 重序列化会改变键序与空格 —— 而那就是发给 provider 的消息正文，prompt cache 会因此失效。 restore 顺带加了路径穿越防护。
+  - 日志写入离开 async worker：`log_request_round` 拆成「把请求快照 move 进 `spawn_blocking`」与 `write_request_round(&AppState, …)`，回合自己的记账不再占住 tokio worker 并排在 UI 命令前面，流式循环也不为它等待；闭包里用 `try_state`，回合结束后立刻 退出应用不会变成一次 panic。
+  - 小修：superseded 分支补 `shutdown_mcp`（该池是本回合私有、与 session 无关，原来只少了那 条 MCP 日志）；删摘要失败改为带原因的 WARN（原本是读路径里一个 `let _ =`，且埋的位子让 「摘要为什么每回合都不见」几乎不可诊断）；拒绝切模型的文案不再可能打出「pinned to 」 空模型。订正上一轮的一处误判：`update_session_meta` 本来就有 `INSERT OR IGNORE` + UPDATE， 不是「只有 UPDATE、影响 0 行仍返回 Ok」。
+  - 文档：`docs/agents/modules.md` 记下三条约定（回合终态行由后端写、前端 upsert 覆盖； `streaming` / `is_active` / `any` 三个谓词的分工；日志写入走 blocking 池，回合终态行是 刻意例外）；`docs/wiki/{en,zh}/…/monitoring-and-logs.md` 各补一句「有对话在跑时压缩会 拒绝执行」。
+
+### 重构
+
+- **turn,storage**: break up run_chat_turn, stream_llm_request and db.rs ([`d8a03e2`](https://github.com/xlbbb-cn/ai-chat/commit/d8a03e2c22a908c01352da5f9e94937808f33805))
+  - 九个取消点原来各自摊开 `cancelled_result(&content, &reasoning_content, prompt_tokens, completion_tokens, cached_tokens, meter.timing)` 六行，现在累加器收进 `RoundAccumulator`， 每个点一句 `acc.cancelled()`（`retry_is_safe` / `into_result` 也在里面）。
+  - 等待响应头 → `send_with_cancel`（`SendOutcome`: Response / Stopped / Failed）；非 2xx 的 错误体 → `read_error_body`（`None` = 还在读的时候用户按了 Stop）；响应体 → `read_stream_body`（`StreamBody`: Ended / Dropped / Broken / Stopped），SSE 循环、跨块字节 缓冲、retryable 断流的判定一起搬进去，控制流用枚举表达而不是 `break`/`return` 穿透外层。
+  - 单行解析 `apply_sse_line`（`LineAction`）：原来循环和「没有换行结尾的尾部」各有一份同样的 `data:` 剥离 + `[DONE]` + JSON 解析，两份要手工保持一致；现在一份。
+  - 三处 `emit_errors` 的 `chat-error` 发射 → `emit_request_error`。
+  - `deliver_injections`：请求边界投递用户插话（含 `chat-injected` 事件与进度快照记账）。
+  - `deliver_background_results`：后台工具结果的请求边界投递。
+  - `announce_budget_stop`：预算耗尽的公告 + 尾部 `user` 指令（`tool_choice:"none"` 那一轮）。
+  - `continue_truncated_round`（`TruncationStep`）：`finish_reason:"length"` 的续写与续写预算。
+  - `db/mod.rs` 450 行：连接打开（WAL、busy_timeout、`lock_db`）、`init_schema` / `verify_schema`。
+  - `db/history.rs` 1610：转录行与 `turn_id`、附件 payload、会话、meta、摘要、搜索。
+  - `db/logs.rs` 1506：交互日志的 payload 打包、prompt 链、压缩与保留策略。
+  - `db/monitor.rs` 444：监视器面板读的东西（交互查询、会话统计）。
+  - `db/tests.rs` 2104：整个测试模块搬出生产文件（原来同在一个 6092 行的文件里）。
+  - 每个子模块 `use super::*`，`mod.rs` 用 `pub(crate) use history::*` 等原样重导出，所以全仓 `crate::db::…` 的调用点一个都没改；跨模块使用的私有 helper 按需放宽成 `pub(super)` （由编译器的 "cannot find in this scope" 逐条点出，不是手工猜的）。
+
+### 杂项
+
+- bump version to 3.10.6 ([`d9be5dc`](https://github.com/xlbbb-cn/ai-chat/commit/d9be5dca3d88ee3a8a12daaef403592f87e72b43))
+- **icons**: 分离 macOS 留白，其余平台贴满画布 ([`2f022e3`](https://github.com/xlbbb-cn/ai-chat/commit/2f022e387e79f8f758d5931d8318fd6fcd84b886))
+  - macOS 网格：新增 `DEFAULT_PAD_MAC = 0.12` 与 `--pad-mac`，只作用于 `icon.icns`（1024 画布内缩 ≈ 100px，与系统图标等大）；`--pad` 默认回到 0，只管 PNG / ICO / Store / favicon。
+  - 主流程：`load_master` 只做裁方与圆角，不再加边距，改为产出一份 `logo` 派生通用母版与 `mac_master` 两份再分别渲染。
+  - 打印：输出行的 `✔` 换成 ASCII，GBK 控制台不再因为 UnicodeEncodeError 让脚本以退出码 1 结束（文件此前已写完）。
+  - 重新生成：icns 的 1024/512 块内容分别内缩 9.67% / 9.18%，`icon.png`、`128x128*.png` 的 alpha 边界仍为 0。
+
+**完整对比**：[v3.10.5...v3.10.6](https://github.com/xlbbb-cn/ai-chat/compare/v3.10.5...v3.10.6)
+
 ## [v3.10.5](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.10.5) — 2026-12-01
 
 ### 新增
