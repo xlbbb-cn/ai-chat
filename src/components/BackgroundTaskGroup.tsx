@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { FontAwesomeIcon, faChevronDown, faChevronUp, faSpinner, faXmark } from "../icons";
+import { FontAwesomeIcon, faChevronDown, faChevronUp, faXmark } from "../icons";
 import { listServeProcesses, stopServeProcess } from "../api";
 import type { BackgroundTaskState, ServeProcessInfo } from "../types";
 import { useI18n } from "../i18n";
+import { toolKind, toolKindLabelKey } from "../toolKinds";
 import { formatUptime } from "../utils/time";
 import "./BackgroundTaskGroup.css";
 
@@ -163,11 +164,20 @@ export function BackgroundTaskGroup({ tasks, waiting, onCancelTask }: Props) {
                                 {t("backgroundGroup.tasks")}
                             </div>
                             <ul className="background-group-list">
-                                {runningTasks.map((task) => (
+                                {runningTasks.map((task) => {
+                                    // The task runs one tool: the row wears that
+                                    // tool's kind glyph, so "a shell is running
+                                    // in the background" reads without the label.
+                                    const kind = toolKind(task.tool);
+                                    return (
                                     <li key={task.id} className="background-entry">
                                         <div className="background-entry-row">
-                                            <span className="background-entry-icon running" aria-hidden="true">
-                                                <FontAwesomeIcon icon={faSpinner} spin />
+                                            <span
+                                                className={`background-entry-kind tool-kind--${kind.kind}`}
+                                                title={t(toolKindLabelKey(kind.kind))}
+                                                aria-hidden="true"
+                                            >
+                                                <FontAwesomeIcon icon={kind.icon} />
                                             </span>
                                             <span className="background-entry-name" title={task.label}>
                                                 {task.label}
@@ -194,7 +204,8 @@ export function BackgroundTaskGroup({ tasks, waiting, onCancelTask }: Props) {
                                             <div className="background-entry-preview">{task.preview}</div>
                                         )}
                                     </li>
-                                ))}
+                                    );
+                                })}
                             </ul>
                         </div>
                     )}

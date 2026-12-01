@@ -9,7 +9,7 @@ import {
 } from "../api";
 import type { AgentBusMessage, AgentMissionSnapshot, DeliverableBatch, DeliverableFile } from "../types";
 import { useI18n, type Locale, type MessageKey, type TranslateVars } from "../i18n";
-import { FontAwesomeIcon, faSpinner, faXmark } from "../icons";
+import { FontAwesomeIcon, faRobot, faSpinner, faXmark } from "../icons";
 import "./AgentMissionPanel.css";
 
 interface Props {
@@ -224,7 +224,15 @@ export function AgentMissionPanel({ sessionId, onClose }: Props) {
                                         <span className={`mission-monitor-status mission-${rawStatus(mission)}`}>
                                             {statusLabel(mission, t)}
                                         </span>
-                                        <span className="mission-monitor-agent">{mission.agent_name}</span>
+                                        <span className="mission-monitor-agent">
+                                            <span
+                                                className="mission-monitor-agent-kind tool-kind--agent"
+                                                aria-hidden="true"
+                                            >
+                                                <FontAwesomeIcon icon={faRobot} />
+                                            </span>
+                                            {mission.agent_name}
+                                        </span>
                                     </div>
                                     <div className="mission-monitor-title">{mission.root_task_description}</div>
                                     <div className="mission-monitor-meta">

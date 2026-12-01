@@ -253,6 +253,19 @@
     color: var(--c-muted);
 }
 
+/* A mission is run by a sub-agent: the row wears the same `agent` kind mark a
+   task row wears in the transcript (`.tool-kind--agent`). */
+.mission-monitor-agent {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.mission-monitor-agent-kind {
+    font-size: 10px;
+    line-height: 1;
+}
+
 .mission-monitor-title,
 .mission-task-name {
     color: var(--c-text);

@@ -127,6 +127,25 @@
      needs legible ink, so the state colour gets a darker twin. */
   --c-warning-text: #8A5A00;
 
+  /* Tool-kind hues — the second functional family after the semantic states
+     (see "Tool-kind hues" in docs/DESIGN.md). A tool row's leading glyph says
+     *what ran*; six hues cover nine kinds, and the glyph carries the rest.
+     Declared here and in the dark block only: a functional hue may not change
+     meaning with the palette. Measured against all three palettes' tool-card
+     fills with `./.data/scripts/kind-ink-check.py` — minimum contrast 4.1:1,
+     minimum pairwise OKLab ΔE 0.099. Re-run it before adding or moving a hue:
+     a seventh one lands at ΔE 0.04, which is one colour at 12px. */
+  --c-kind-read: #254CBA;
+  --c-kind-write: #931A77;
+  --c-kind-search: #0B7F7F;
+  --c-kind-exec: #6D540A;
+  --c-kind-knowledge: #6A34AB;
+  --c-kind-plan: #0C6944;
+  /* Tool-kind hues, not a palette hue: a palette never re-hues a category.
+     `agent` is its own token instead of `--c-accent-text` because macaron's
+     accent is pink and landed on `write` (measured: ΔE 0.021). */
+  --c-kind-agent: #2F62D8;
+
   /* Window controls — the traffic lights are the one chrome element that is
      not neutral: the three dots *are* the affordance, so their hues come from
      the macOS platform instead of the palette, and no theme / palette / glass
@@ -356,6 +375,16 @@
   --c-warning: #E0A33C;
   --c-warning-soft: rgba(224, 163, 60, 0.14);
   --c-warning-text: var(--c-warning);
+
+  /* Tool-kind hues, dark: the same six hues lifted to pastel ink so they read
+     on the card washes. Meaning is fixed in both themes — see the light block. */
+  --c-kind-read: #A9C4FC;
+  --c-kind-write: #F8A5DD;
+  --c-kind-search: #25C2C2;
+  --c-kind-exec: #E4C062;
+  --c-kind-knowledge: #B699EB;
+  --c-kind-plan: #78DCA9;
+  --c-kind-agent: #86A8F7;
 
   /* Transcript card tints — dark: low-alpha washes over the canvas, with the
      rules lifted so a title still reads on the tinted surface. */
@@ -1924,7 +1953,7 @@ html[data-chat-bg] .messages {
 /* Idle face — a round face with two tall blinking eyes (no mouth or other
    features) sitting still above the empty state; the only idle motion is the
    blink. Pure CSS/SVG: no image asset, token colours only (currentColor →
-   --c-muted face, eyes → --c-bg), no shadow. The old shuttle / hop / gaze
+   the state ink below, eyes → --c-bg), no shadow. The old shuttle / hop / gaze
    layers are kept in the markup but have no animation, so the face never
    travels, tilts or squashes; prefers-reduced-motion also stops the blink.
 
@@ -1938,6 +1967,42 @@ html[data-chat-bg] .messages {
   justify-content: center;
   height: 48px;
   color: var(--c-muted);
+  /* The head is `fill: currentColor`, so its colour IS this state ink — a
+     state change is a colour change, and nothing moves. */
+  transition: color var(--t-dur) var(--t-ease);
+}
+
+/* ── Face states ────────────────────────────────────────────────────────────
+   The face means something different in each state, and until now it looked
+   the same in all of them: a clickable face and a decorative one were both
+   muted, so nothing on the empty screen said "this is the action".
+
+   - no modifier: self-evolution mode is off — the face is decoration, and
+     `--c-muted` is right. Nothing can be done with it.
+   - `--actionable`: the face is the one action of an otherwise empty view, so
+     it takes the accent **as ink** (the token table sanctions
+     `--c-accent-text` for an icon; this is not a decorative wash).
+   - hover / keyboard focus: the same ink one step deeper — `--c-text` mixed
+     into it, i.e. more contrast in either theme. A token *swap* would not do:
+     the default palette ships `--c-accent-text` as `var(--c-accent)`, so the
+     two are one value there and the hover step would be a no-op.
+   - `--sleeping`: a pass is running, so the face carries the live ink every
+     other in-flight marker uses (`--c-success`). It is still a button (a
+     double-click stops the pass) but the pass, not the affordance, is what it
+     has to say — hence the compound selectors beating the hover rule. */
+.rabbit-hop--actionable {
+  color: var(--c-accent-text);
+}
+
+.rabbit-hop--actionable:hover,
+.rabbit-hop--actionable:focus-within {
+  color: color-mix(in srgb, var(--c-accent-text) 80%, var(--c-text));
+}
+
+.rabbit-hop.rabbit-hop--sleeping,
+.rabbit-hop.rabbit-hop--sleeping:hover,
+.rabbit-hop.rabbit-hop--sleeping:focus-within {
+  color: var(--c-success);
 }
 
 .rabbit-hop-runner {

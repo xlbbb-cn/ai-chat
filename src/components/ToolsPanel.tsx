@@ -3,6 +3,7 @@ import { getConfig, saveConfig } from "../api";
 import type { AppConfig, AutoAcceptKind, ConfirmKind } from "../types";
 import { useI18n, type MessageKey } from "../i18n";
 import { FontAwesomeIcon, faAnglesLeft, faChevronDown, faChevronUp } from "../icons";
+import { toolKind, toolKindLabelKey } from "../toolKinds";
 import "./ToolsPanel.css";
 
 interface Props {
@@ -243,6 +244,9 @@ export function ToolsPanel({ onClose, onToolsChange }: Props) {
                 {AVAILABLE_TOOLS.map(tool => {
                     const locked = isLockedTool(tool.id);
                     const enabled = selectedTools.includes(tool.id);
+                    // The row wears the same kind glyph — and therefore the same
+                    // hue — as a call of that tool in the transcript.
+                    const kind = toolKind(tool.id);
                     return (
                         <div
                             key={tool.id}
@@ -268,6 +272,13 @@ export function ToolsPanel({ onClose, onToolsChange }: Props) {
                             </label>
                             <div className="tool-info">
                                 <div className="tool-title">
+                                    <span
+                                        className={`tool-item-kind tool-kind--${kind.kind}`}
+                                        title={t(toolKindLabelKey(kind.kind))}
+                                        aria-hidden="true"
+                                    >
+                                        <FontAwesomeIcon icon={kind.icon} />
+                                    </span>
                                     <span
                                         className="tool-name"
                                         onClick={() => toggleTool(tool.id)}

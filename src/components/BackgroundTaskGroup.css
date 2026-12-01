@@ -164,16 +164,16 @@
     white-space: nowrap;
 }
 
-.background-entry-icon {
+/* The task's kind glyph: the same six hues, and the same meaning, as a tool
+   row in the transcript (`.tool-kind--*`, see docs/DESIGN.md). */
+.background-entry-kind {
     flex-shrink: 0;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
+    width: 14px;
     font-size: 11px;
-    color: var(--c-muted);
-}
-
-.background-entry-icon.running {
-    color: var(--c-accent-text);
+    line-height: 1;
 }
 
 .background-serve-dot {

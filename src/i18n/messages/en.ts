@@ -410,8 +410,17 @@ const en = {
             one: "{count} step: {done} completed, {skipped} skipped",
             other: "{count} steps: {done} completed, {skipped} skipped",
         },
+        completedWithBlocked: {
+            one: "{count} step: {done} completed, {blocked} not executed",
+            other: "{count} steps: {done} completed, {blocked} not executed",
+        },
+        completedWithCancelled: {
+            one: "{count} step: {done} completed, {cancelled} cancelled",
+            other: "{count} steps: {done} completed, {cancelled} cancelled",
+        },
         steps: { one: "{count} step", other: "{count} steps" },
-        running: "{running} running · {done} completed",
+        running: "{active} in progress · {done} completed",
+        waitingApproval: "{count} waiting for approval",
         thinkingLive: "Thinking · {count} chars · {seconds}s",
         waitingOutput: "Waiting for output · {seconds}s",
         confirmTitle: "Allow this shell command?",
@@ -429,6 +438,30 @@ const en = {
         output: {
             show: "Show output",
             showError: "Show error",
+        },
+        /* What a row's leading glyph means: the kind of work, never its state. */
+        kind: {
+            read: "File read",
+            write: "File write",
+            search: "Search",
+            exec: "Shell",
+            knowledge: "Knowledge",
+            plan: "Plan",
+            agent: "Sub-agent",
+            external: "External",
+            other: "Tool",
+        },
+        /* The trailing mark: how far the call got, or why it stopped. */
+        state: {
+            queued: "Queued",
+            waiting: "Waiting for approval",
+            blocked: "Not executed",
+            cancelled: "Cancelled",
+        },
+        /* Why a blocked call never ran; a backend code picks the line. */
+        blocked: {
+            disabled: "not executed — the tool is disabled for this session",
+            budget: "not executed — this turn's tool budget is spent",
         },
     },
 

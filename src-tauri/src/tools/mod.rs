@@ -132,6 +132,7 @@ pub(crate) fn emit_tool_call_done(
     session_id: Option<&str>,
     call_id: &str,
     name: &str,
+    action: Option<&str>,
     ok: bool,
     outcome: &outcome::ToolOutcome,
 ) {
@@ -143,9 +144,113 @@ pub(crate) fn emit_tool_call_done(
             "call_id": call_id,
             "phase": "done",
             "ok": ok,
+            "tool": name,
+            "action": action,
             "text": format!("*{name}*"),
             "outcome": &outcome,
         }),
+    );
+}
+
+/// Emits one lifecycle line for a call's own row (`queued`, `start`).
+///
+/// Every line carries the tool name and its action (and, for opening lines, the
+/// same `tool · arguments` label the row was created with) so the frontend can
+/// paint the kind glyph and keep the description stable across phases.
+fn emit_tool_call_row(
+    app: &AppHandle,
+    session_id: &str,
+    call_id: &str,
+    name: &str,
+    action: Option<&str>,
+    label: &str,
+    phase: &str,
+) {
+    let _ = app.emit(
+        crate::events::TOOL_CALL,
+        crate::events::ToolCall {
+            session_id: session_id.to_string(),
+            call_id: Some(call_id.to_string()),
+            phase: Some(phase.to_string()),
+            ok: None,
+            outcome: None,
+            tool: Some(name.to_string()),
+            action: action.map(str::to_string),
+            blocked: None,
+            blocked_reason: None,
+            text: format!("*{label}*"),
+        },
+    );
+}
+
+/// Opens the row of a call that is about to run — as `queued`, not `running`.
+///
+/// A round's calls are all known before the first one starts, and a barrier
+/// call (`use_skill`, a mutating `file_actions`, `memory`, `todos`, a timer)
+/// can wait behind its concurrent siblings for seconds. Opening the row as
+/// `running` claimed work that had not begun; [`emit_tool_call_start`] is what
+/// turns it green when its segment actually runs.
+///
+/// The caller must skip a background-routed call and `call_subagent`: both own
+/// a different row, and neither is ever settled through `tool-call`, so a row
+/// opened here would sit "queued" for the rest of the turn.
+pub(crate) fn emit_tool_call_open(
+    app: &AppHandle,
+    session_id: &str,
+    call_id: &str,
+    name: &str,
+    action: Option<&str>,
+    label: &str,
+) {
+    emit_tool_call_row(app, session_id, call_id, name, action, label, "queued");
+}
+
+/// The call's segment is starting: `queued` (or a confirmation's `waiting`)
+/// becomes `running`, and the row's clock starts from here.
+///
+/// Carries the label again so a row that never saw its opener — a webview that
+/// reloaded mid-round and rebuilt the group from the turn snapshot — gets its
+/// description from this line instead of appearing as a bare tool name.
+pub(crate) fn emit_tool_call_start(
+    app: &AppHandle,
+    session_id: &str,
+    call_id: &str,
+    name: &str,
+    action: Option<&str>,
+    label: &str,
+) {
+    emit_tool_call_row(app, session_id, call_id, name, action, label, "start");
+}
+
+/// A call the guard or the turn's tool budget refused.
+///
+/// It creates *and* settles the row in one event (it never reports progress),
+/// and it is not a failure: `ok: false` keeps a reader that does not know
+/// `blocked` on the "not done" side, while `blocked` + `blocked_reason` are
+/// what let the UI say "not executed" in the warning hue instead of red.
+pub(crate) fn emit_tool_call_blocked(
+    app: &AppHandle,
+    session_id: &str,
+    call_id: &str,
+    name: &str,
+    action: Option<&str>,
+    label: &str,
+    reason: &str,
+) {
+    let _ = app.emit(
+        crate::events::TOOL_CALL,
+        crate::events::ToolCall {
+            session_id: session_id.to_string(),
+            call_id: Some(call_id.to_string()),
+            phase: Some("done".to_string()),
+            ok: Some(false),
+            outcome: None,
+            tool: Some(name.to_string()),
+            action: action.map(str::to_string),
+            blocked: Some(true),
+            blocked_reason: Some(reason.to_string()),
+            text: format!("*{label}*"),
+        },
     );
 }
 

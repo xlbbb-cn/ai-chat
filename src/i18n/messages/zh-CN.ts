@@ -361,8 +361,11 @@ const zhCN: Messages = {
         completed: "已完成 {count} 次工具调用",
         completedWithErrors: "{count} 个步骤：{done} 个成功，{errors} 个失败",
         completedWithSkipped: "{count} 个步骤：{done} 个成功，{skipped} 个跳过",
+        completedWithBlocked: "{count} 个步骤：{done} 个成功，{blocked} 个未执行",
+        completedWithCancelled: "{count} 个步骤：{done} 个成功，{cancelled} 个已取消",
         steps: "{count} 个步骤",
-        running: "{running} 个进行中 · {done} 个已完成",
+        running: "{active} 个进行中 · {done} 个已完成",
+        waitingApproval: "{count} 个等待确认",
         thinkingLive: "思考中 · {count} 字 · {seconds} 秒",
         waitingOutput: "等待输出 · {seconds} 秒",
         confirmTitle: "允许执行此 Shell 命令？",
@@ -377,6 +380,30 @@ const zhCN: Messages = {
         output: {
             show: "查看输出",
             showError: "查看错误",
+        },
+        /* 行首图标说的是"干了什么"，不是"跑到哪一步"。 */
+        kind: {
+            read: "读文件",
+            write: "写文件",
+            search: "搜索",
+            exec: "终端",
+            knowledge: "知识库",
+            plan: "计划",
+            agent: "子代理",
+            external: "外部",
+            other: "工具",
+        },
+        /* 行尾标记：走到哪一步，或为什么停下。 */
+        state: {
+            queued: "排队中",
+            waiting: "等待确认",
+            blocked: "未执行",
+            cancelled: "已取消",
+        },
+        /* 被拦下的原因，由后端的 code 挑选。 */
+        blocked: {
+            disabled: "未执行 —— 该工具在本会话中已被禁用",
+            budget: "未执行 —— 本轮工具调用额度已用完",
         },
     },
 

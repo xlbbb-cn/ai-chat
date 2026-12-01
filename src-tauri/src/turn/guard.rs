@@ -268,6 +268,19 @@ tell the user what is blocking you."
     }
 }
 
+/// Why a call never ran, as a code the UI words itself.
+///
+/// The notices above are written for the *model*; a transcript row needs a
+/// short, translatable reason instead. The check lives next to the messages
+/// that produce it, so a caller never matches on the wording from elsewhere.
+pub fn blocked_reason_code(notice: &str) -> &'static str {
+    if notice.starts_with("Error: TOOL DISABLED") {
+        "disabled"
+    } else {
+        "budget"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

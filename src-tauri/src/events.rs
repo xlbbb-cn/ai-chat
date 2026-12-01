@@ -174,6 +174,29 @@ pub struct ToolCall {
     /// to report yet. See `tools::outcome`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outcome: Option<serde_json::Value>,
+    /// The tool this line belongs to (`run_shell`, `file_actions`, …).
+    ///
+    /// `text` is a human-readable label (`*file_actions · read src/a.ts*`), so
+    /// the name is not recoverable from it without parsing prose. The row needs
+    /// it *before* the call runs, to pick the kind glyph and its hue (see
+    /// `src/toolKinds.ts`) — a name only known at settlement would leave every
+    /// running row grey.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    /// `file_actions`' action (`read`, `patch`, …). The same tool is a read or
+    /// a write depending on it, and those two carry different kind hues.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    /// The call never ran: the guard or the turn's tool budget refused it. A
+    /// blocked call is not a failure — the row says "not executed" in the
+    /// warning hue instead of claiming the tool broke.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<bool>,
+    /// Why it never ran, as a code the UI words itself: `"disabled"` (tool
+    /// disabled for this session) or `"budget"` (the turn's tool budget is
+    /// spent). Only sent with `blocked`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked_reason: Option<String>,
     pub text: String,
 }
 
@@ -513,12 +536,61 @@ mod tests {
             phase: None,
             ok: None,
             outcome: None,
+            tool: None,
+            action: None,
+            blocked: None,
+            blocked_reason: None,
             text: "done".into(),
         };
         assert_eq!(
             serde_json::to_value(legacy).unwrap(),
             json!({ "session_id": "s", "text": "done" })
         );
+    }
+
+    /// A queued row carries the tool name and, for `file_actions`, its action:
+    /// that pair is what picks the kind glyph before the call runs.
+    #[test]
+    fn tool_call_carries_the_tool_and_action_a_row_needs() {
+        let queued = ToolCall {
+            session_id: "s".into(),
+            call_id: Some("c".into()),
+            phase: Some("queued".into()),
+            ok: None,
+            outcome: None,
+            tool: Some("file_actions".into()),
+            action: Some("read".into()),
+            blocked: None,
+            blocked_reason: None,
+            text: "*file_actions · read src/a.ts*".into(),
+        };
+        let value = serde_json::to_value(queued).unwrap();
+        assert_eq!(value["tool"], json!("file_actions"));
+        assert_eq!(value["action"], json!("read"));
+        assert!(value.get("blocked").is_none());
+        assert!(value.get("blocked_reason").is_none());
+    }
+
+    /// A blocked call travels as a settled non-failure: `ok: false` keeps old
+    /// readers on the "not done" side, `blocked` is what stops the UI from
+    /// calling it a failure.
+    #[test]
+    fn blocked_tool_call_is_settled_and_labelled() {
+        let blocked = ToolCall {
+            session_id: "s".into(),
+            call_id: Some("c".into()),
+            phase: Some("done".into()),
+            ok: Some(false),
+            outcome: None,
+            tool: Some("run_shell".into()),
+            action: None,
+            blocked: Some(true),
+            blocked_reason: Some("budget".into()),
+            text: "*run_shell · ls*".into(),
+        };
+        let value = serde_json::to_value(blocked).unwrap();
+        assert_eq!(value["blocked"], json!(true));
+        assert_eq!(value["blocked_reason"], json!("budget"));
     }
 
     /// The toolbar restores the depth a turn runs with from this payload, so it

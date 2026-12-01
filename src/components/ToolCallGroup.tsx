@@ -1,7 +1,8 @@
-import type { Message, ToolCallEntry } from "../types";
+import type { Message, ToolCallEntry, ToolCallStatus } from "../types";
 import { useEffect, useState } from "react";
 import { useI18n, type MessageKey, type TranslateVars } from "../i18n";
-import { FontAwesomeIcon, faChevronRight } from "../icons";
+import { FontAwesomeIcon, faBan, faChevronRight, faTriangleExclamation } from "../icons";
+import { isActiveStatus, toolKind, toolKindLabelKey, type ToolKind } from "../toolKinds";
 import { formatBytes } from "../utils/format";
 import "./ToolCallGroup.css";
 
@@ -14,14 +15,61 @@ interface Props {
 }
 
 /**
- * Per-status light, rendered inside a fixed-width slot: a red dot for a
- * failure, a pulsing green dot while the task runs, and nothing at all for a
- * finished step — success is the quiet default. Skipped keeps a dim neutral dot
- * (the task never ran, which is not a failure).
+ * Trailing mark: how far the call got, or why it stopped short.
+ *
+ * Dots describe the process (queued, waiting, running, skipped) and nothing at
+ * all is drawn for `done` — success stays the quiet default. A glyph states a
+ * reason instead (`blocked`, `cancelled`): those rows must not be mistaken for
+ * a failure, which is the red dot and is kept for a call that really broke.
  */
-function StatusLight({ status }: { status: ToolCallEntry["status"] }) {
+function StatusMark({ status, t }: { status: ToolCallStatus; t: Translate }) {
   if (status === "done") return null;
+  if (status === "blocked" || status === "cancelled") {
+    return (
+      <span
+        className={`tool-call-state tool-call-state--${status}`}
+        title={t(`toolGroup.state.${status}`)}
+      >
+        <FontAwesomeIcon icon={status === "blocked" ? faTriangleExclamation : faBan} />
+      </span>
+    );
+  }
   return <span className={`tool-call-light tool-call-light--${status}`} aria-hidden="true" />;
+}
+
+/**
+ * Leading mark: what kind of work this step was, as a glyph in its own hue.
+ *
+ * Nine kinds share six hues (a hue groups the family, the glyph names the
+ * tool), so the colour is a scan aid and the glyph carries the precision. The
+ * kind name in the row's first text slot repeats it in words — colour alone is
+ * never the only carrier of meaning.
+ */
+function KindMark({ entry, t }: { entry: ToolCallEntry; t: Translate }) {
+  const { kind, icon } = toolKind(entry.tool, entry.action, entry.kind);
+  return (
+    <span
+      className={`tool-call-entry-kind tool-kind--${kind}`}
+      title={t(toolKindLabelKey(kind))}
+      aria-hidden="true"
+    >
+      <FontAwesomeIcon icon={icon} />
+    </span>
+  );
+}
+
+/**
+ * The row's `[name]` slot.
+ *
+ * An ordinary tool row is named by its kind: the backend leaves the raw tool
+ * name in a reloaded snapshot's `agent_name` and the frontend used to write
+ * "Tool" there, so the same row read differently before and after a reload.
+ * A sub-agent / planner row keeps its own name (and its `#1` ordering).
+ */
+function RowLabel({ entry, t }: { entry: ToolCallEntry; t: Translate }) {
+  if (entry.kind === "agent" || entry.kind === "planner") return <AgentLabel entry={entry} />;
+  const { kind } = toolKind(entry.tool, entry.action, entry.kind);
+  return <>{t(toolKindLabelKey(kind))}</>;
 }
 
 /**
@@ -100,7 +148,9 @@ export function ToolCallGroup({ message, onCancelBackground }: Props) {
   const [open, setOpen] = useState(false);
   // One-second tick while anything runs: "waiting 12s" / "thinking · 320 chars"
   // must keep counting even when the backend sends no tokens for a minute.
-  const hasRunning = entries.some((entry) => entry.status === "running");
+  // Queued and waiting calls tick too: the elapsed time of a call stuck behind
+  // its siblings (or behind an approval) is exactly what a reader watches.
+  const hasRunning = entries.some((entry) => isActiveStatus(entry.status));
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!hasRunning) return;
@@ -109,12 +159,23 @@ export function ToolCallGroup({ message, onCancelBackground }: Props) {
     return () => window.clearInterval(id);
   }, [hasRunning]);
   if (entries.length === 0) return null;
-  const runningEntry = entries.find((e) => e.status === "running");
+  const runningEntry = entries.find((e) => isActiveStatus(e.status));
   const isRunning = runningEntry !== undefined;
   const doneCount = entries.filter((e) => e.status === "done").length;
-  const runningCount = entries.filter((e) => e.status === "running").length;
+  const activeCount = entries.filter((e) => isActiveStatus(e.status)).length;
+  const waitingCount = entries.filter((e) => e.status === "waiting").length;
   const errorCount = entries.filter((e) => e.status === "error").length;
+  const blockedCount = entries.filter((e) => e.status === "blocked").length;
+  const cancelledCount = entries.filter((e) => e.status === "cancelled").length;
   const skippedCount = entries.filter((e) => e.status === "skipped").length;
+  // The kinds this group touched, deduplicated and in the order they first
+  // appeared: the collapsed card then says "read, search, shell" without a
+  // click, which is the whole point of giving a kind a colour.
+  const kindStrip: ToolKind[] = [];
+  for (const entry of entries) {
+    const { kind, icon } = toolKind(entry.tool, entry.action, entry.kind);
+    if (!kindStrip.some((item) => item.kind === kind)) kindStrip.push({ kind, icon });
+  }
   /**
    * Row 3 text for one entry.
    *
@@ -125,6 +186,9 @@ export function ToolCallGroup({ message, onCancelBackground }: Props) {
    * live signals the row looks frozen while the model is actually working.
    */
   const detailFor = (entry: ToolCallEntry): string => {
+    // An approval is a state of its own: the row is not working, it is stuck on
+    // a decision, and saying so is the only way the card explains a silence.
+    if (entry.status === "waiting") return t("toolGroup.state.waiting");
     if (entry.status === "running") {
       if (entry.thinking && entry.thinking.chars > 0) {
         return t("toolGroup.thinkingLive", {
@@ -154,35 +218,65 @@ export function ToolCallGroup({ message, onCancelBackground }: Props) {
   // A running sub-agent always wins: with parallel tasks the first running row
   // would otherwise hide the task that actually has progress to show.
   const previewEntry =
-    entries.find((e) => e.status === "running" && e.kind === "agent") ??
+    entries.find((e) => isActiveStatus(e.status) && e.kind === "agent") ??
     runningEntry ??
     entries[entries.length - 1];
   // The collapsed card reports the outcome too (`✓ lines 40–80 · 0.8s`): the
   // row that just finished is the one the user is waiting to hear about, and
   // opening the group to check it would defeat the preview.
-  const previewResult =
-    previewEntry.status === "running" ? "" : metricsFor(previewEntry, t);
+  const previewResult = isActiveStatus(previewEntry.status) ? "" : metricsFor(previewEntry, t);
+  const previewKind = toolKind(previewEntry.tool, previewEntry.action, previewEntry.kind);
   const previewSub = [detailFor(previewEntry), previewResult].filter(Boolean).join(" · ");
   const previewSubClass = previewSub
     ? "tool-call-preview-row tool-call-preview-sub"
     : "tool-call-preview-row tool-call-preview-sub tool-call-preview-sub--empty";
 
-  // Row 1 of the collapsed state. A running group must say so — reporting
-  // "completed" while a task is still working was half of the frozen-row bug.
-  // Failures dominate otherwise, then skipped steps (they explain a report that
-  // is smaller than the plan).
+  // Row 1 of the collapsed state. A group with work in flight must say so —
+  // reporting "completed" while a task is still working was half of the
+  // frozen-row bug. After that failures dominate, then the two ways a call can
+  // end without failing (refused, cancelled), then skipped steps (they explain
+  // a report smaller than the plan).
   const titleLabel =
-    runningCount > 0
+    activeCount > 0
       ? t("toolGroup.running", {
-          running: runningCount,
+          active: activeCount,
           done: doneCount,
           count: entries.length,
         })
       : errorCount > 0
         ? t("toolGroup.completedWithErrors", { count: entries.length, done: doneCount, errors: errorCount })
-        : skippedCount > 0
-          ? t("toolGroup.completedWithSkipped", { count: entries.length, done: doneCount, skipped: skippedCount })
-          : t("toolGroup.completed", { count: doneCount });
+        : blockedCount > 0
+          ? t("toolGroup.completedWithBlocked", {
+              count: entries.length,
+              done: doneCount,
+              blocked: blockedCount,
+            })
+          : cancelledCount > 0
+            ? t("toolGroup.completedWithCancelled", {
+                count: entries.length,
+                done: doneCount,
+                cancelled: cancelledCount,
+              })
+            : skippedCount > 0
+              ? t("toolGroup.completedWithSkipped", {
+                  count: entries.length,
+                  done: doneCount,
+                  skipped: skippedCount,
+                })
+              : t("toolGroup.completed", { count: doneCount });
+
+  // A pending approval disappears inside "N in progress": the dialog may even
+  // belong to another conversation (a background turn keeps its badge), so the
+  // title says outright what the group is waiting on.
+  const titleText =
+    waitingCount > 0
+      ? `${titleLabel} · ${t("toolGroup.waitingApproval", { count: waitingCount })}`
+      : titleLabel;
+
+  // Only four kind glyphs fit before the count: past that the strip becomes
+  // confetti, and "+n" says the rest without pretending to name them.
+  const kindStripShown = kindStrip.slice(0, 4);
+  const kindStripMore = kindStrip.length - kindStripShown.length;
 
   return (
     <div className={`tool-call-group${isRunning ? " tool-call-group--running" : ""}`}>
@@ -193,7 +287,22 @@ export function ToolCallGroup({ message, onCancelBackground }: Props) {
       >
         <summary className="tool-call-group-summary">
           <span className="tool-call-group-head">
-            <span className="tool-call-group-label">{titleLabel}</span>
+            <span className="tool-call-group-label">{titleText}</span>
+            {/* The group's kinds at a glance: four glyphs, each in its own hue,
+                then a "+n" for the rest. Collapsed only — open, every row
+                already carries its own. */}
+            {!open && (
+              <span className="tool-call-group-kinds" aria-hidden="true">
+                {kindStripShown.map((item) => (
+                  <span key={item.kind} className={`tool-call-group-kind tool-kind--${item.kind}`}>
+                    <FontAwesomeIcon icon={item.icon} />
+                  </span>
+                ))}
+                {kindStripMore > 0 && (
+                  <span className="tool-call-group-kinds-more">+{kindStripMore}</span>
+                )}
+              </span>
+            )}
             <span className="tool-call-group-count">{t("toolGroup.steps", { count: entries.length })}</span>
             <span className="tool-call-group-chevron">
               <FontAwesomeIcon icon={faChevronRight} />
@@ -203,15 +312,18 @@ export function ToolCallGroup({ message, onCancelBackground }: Props) {
             <span className="tool-call-group-preview" aria-hidden="true">
               <span className="tool-call-preview-line">
                 <span className="tool-call-preview-row tool-call-preview-main">
+                  <span className={`tool-call-preview-kind tool-kind--${previewKind.kind}`}>
+                    <FontAwesomeIcon icon={previewKind.icon} />
+                  </span>
                   <span className="tool-call-preview-name" title={previewEntry.task_id}>
-                    [<AgentLabel entry={previewEntry} />]
+                    [<RowLabel entry={previewEntry} t={t} />]
                   </span>
                   <span className="tool-call-preview-desc">{previewEntry.description}</span>
                 </span>
                 {/* Outside the masked text row so the fade does not dim the
                     status light; sits at the right edge like the expanded rows. */}
                 <span className="tool-call-preview-icon">
-                  <StatusLight status={previewEntry.status} />
+                  <StatusMark status={previewEntry.status} t={t} />
                 </span>
               </span>
               {/* The row simply re-renders on a content swap — no transition. */}
@@ -225,9 +337,10 @@ export function ToolCallGroup({ message, onCancelBackground }: Props) {
               key={entry.task_id}
               className={`tool-call-entry tool-call-entry--${entry.status}`}
             >
-              <span className="tool-call-entry-icon"><StatusLight status={entry.status} /></span>
+              <KindMark entry={entry} t={t} />
+              <span className="tool-call-entry-icon"><StatusMark status={entry.status} t={t} /></span>
               <span className="tool-call-entry-name" title={entry.task_id}>
-                <AgentLabel entry={entry} />
+                <RowLabel entry={entry} t={t} />
               </span>
               <span className="tool-call-entry-desc">{entry.description}</span>
               {/* Row 2 is either the reason a call failed or what it was

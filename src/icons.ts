@@ -18,11 +18,13 @@ export type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
 
 export {
     faAnglesLeft,
+    faBan,
     faBolt,
     faBookOpen,
     faBoxArchive,
     faBoxOpen,
     faBrain,
+    faCalculator,
     faCaretDown,
     faCheck,
     faChevronDown,
@@ -58,6 +60,7 @@ export {
     faSpinner,
     faStar,
     faStopwatch,
+    faTerminal,
     faTrash,
     faTriangleExclamation,
     faVolumeHigh,

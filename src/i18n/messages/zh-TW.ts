@@ -361,8 +361,11 @@ const zhTW: Messages = {
         completed: "已完成 {count} 次工具呼叫",
         completedWithErrors: "{count} 個步驟：{done} 個成功，{errors} 個失敗",
         completedWithSkipped: "{count} 個步驟：{done} 個成功，{skipped} 個跳過",
+        completedWithBlocked: "{count} 個步驟：{done} 個成功，{blocked} 個未執行",
+        completedWithCancelled: "{count} 個步驟：{done} 個成功，{cancelled} 個已取消",
         steps: "{count} 個步驟",
-        running: "{running} 個進行中 · {done} 個已完成",
+        running: "{active} 個進行中 · {done} 個已完成",
+        waitingApproval: "{count} 個等待確認",
         thinkingLive: "思考中 · {count} 字 · {seconds} 秒",
         waitingOutput: "等待輸出 · {seconds} 秒",
         confirmTitle: "允許執行此 Shell 命令？",
@@ -377,6 +380,30 @@ const zhTW: Messages = {
         output: {
             show: "檢視輸出",
             showError: "檢視錯誤",
+        },
+        /* 行首圖示說的是「做了什麼」，不是「跑到哪一步」。 */
+        kind: {
+            read: "讀檔",
+            write: "寫檔",
+            search: "搜尋",
+            exec: "終端機",
+            knowledge: "知識庫",
+            plan: "計畫",
+            agent: "子代理",
+            external: "外部",
+            other: "工具",
+        },
+        /* 行尾標記：走到哪一步，或為什麼停下。 */
+        state: {
+            queued: "排隊中",
+            waiting: "等待確認",
+            blocked: "未執行",
+            cancelled: "已取消",
+        },
+        /* 被攔下的原因，由後端的 code 挑選。 */
+        blocked: {
+            disabled: "未執行 —— 該工具在工作階段中已停用",
+            budget: "未執行 —— 本輪工具呼叫額度已用完",
         },
     },
 

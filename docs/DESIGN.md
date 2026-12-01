@@ -20,6 +20,10 @@ motion curve. Everything below is written against this codebase — the tokens i
 2. **One accent colour.** Electric Blue (`--c-accent`) marks the primary action of
    a view. Never use it decoratively and never add a second chromatic accent.
    A palette may re-hue it, but it stays the only accent of that view.
+   There are exactly two sanctioned exceptions, both **functional** and both
+   confined to a mark: the semantic state hues (`--c-danger` / `--c-success` /
+   `--c-warning`) and the tool-kind hues (`--c-kind-*`, see *Tool-kind hues*).
+   Neither may fill a surface, tint a row or paint a label.
 3. **No elevation.** `--shadow-*` resolve to `none`. Layering is z-index, opacity
    and the frosted `--glass-backdrop` surface — nothing else. There are exactly **two** exceptions and neither lifts a surface:
    the functional scroll-edge shade (`--shadow-scroll-top` /
@@ -393,7 +397,8 @@ Rules that follow:
 | `--c-warning` / `--c-warning-soft` | `#B07500` / `rgba(176,117,0,.10)` | `#E0A33C` / `rgba(224,163,60,.14)` | Warnings, elevated risk |
 
 Semantic colours are functional (status, risk level, attachment kind) and are the
-only sanctioned exception to "one accent". Never use them decoratively.
+first of the two sanctioned exceptions to "one accent". Never use them
+decoratively.
 
 > **Split rule:** a rule that paints an accent **fill** uses `--c-accent`; a rule
 > that paints an accent **line or label** uses `--c-accent-text`. Mixing them up
@@ -402,6 +407,56 @@ only sanctioned exception to "one accent". Never use them decoratively.
 > **The same split applies to success:** a green **dot, rule or fill** uses
 > `--c-success`; a green **label** uses `--c-success-text`. The History panel's
 > running badge (`.history-running-badge`) is the reference case.
+
+#### Tool-kind hues — `--c-kind-*`
+
+A transcript tool row answers two questions on two channels: the **glyph on the
+left** says *what ran*, the **mark on the right** says *how it ended*. The mark
+keeps the semantic tokens above; the glyph takes a kind hue. A kind hue is
+functional in exactly the sense the semantic set is — it encodes a category, not
+decoration — and it is confined to that glyph (`.tool-kind--*`, 10–12px): it
+never fills a row, tints a surface, or paints a label or a line.
+
+| Token | Light | Dark | Kind |
+|---|---|---|---|
+| `--c-kind-read` | `#254CBA` | `#A9C4FC` | Reading: `file_actions read` / `list` / `diff` |
+| `--c-kind-write` | `#931A77` | `#F8A5DD` | Mutating: `file_actions write` / `patch` / `delete` / `move` / `mkdir` |
+| `--c-kind-search` | `#0B7F7F` | `#25C2C2` | Looking something up: `file_actions search` |
+| `--c-kind-exec` | `#6D540A` | `#E4C062` | Processes: `run_shell`, `serve`, `background_task` |
+| `--c-kind-knowledge` | `#6A34AB` | `#B699EB` | The assistant's own stores: `memory`, `experience`, `use_skill`, `skill_read` |
+| `--c-kind-plan` | `#0C6944` | `#78DCA9` | Its own bookkeeping: `todos`, `timer_*`, `calculator` |
+| `--c-kind-agent` | `#2F62D8` | `#86A8F7` | Work handed to someone else: `call_subagent`, the task tools, the planner |
+
+`external` — MCP / plugin, work done outside the workspace — keeps a glyph and a
+label of its own but no hue: it is a sub-family of `exec` (both leave the app's
+own state) and shares that ink. An unknown tool falls back to `--c-muted`.
+
+`agent` is a token of its own rather than the obvious reuse of `--c-accent-text`,
+because a palette may re-hue the accent: macaron's is 玫瑰粉 `#D6346B`, which
+lands on `--c-kind-write` at ΔE 0.021 — the sub-agent row would have read as a
+file write. A category colour must not move with the palette.
+
+**Nine kinds, seven hues.** The hue groups the family, the glyph names the tool,
+and that is a measured limit rather than a preference: eight independent hues on
+these card fills put the closest pair at OKLab ΔE 0.04, which is one colour at
+12px. The tightest pair in use is `agent` vs `read` at 0.073 — visible only as
+different glyphs, which is why a kind mark must never be the only signal. The
+mapping and the numbers live in `docs/tool-call-icons-plan.md` §2.2.
+
+Rules for a new kind:
+
+- Run `kind-ink-check.py` (`./.data/scripts/`, takes `src/App.css`) **before**
+  adding a value. It composites `--c-card-tool` over `--c-bg` for all six
+  theme × palette combinations and fails when a kind ink drops under 3:1
+  contrast, two kind inks land under OKLab ΔE 0.06, or a kind ink lands under
+  0.05 of a status ink (`--c-danger` / `--c-warning` / `--c-success` /
+  `--c-muted` / `--c-card-tool-rule`).
+- Declare the values in `:root` and `[data-theme="dark"]` **only**. A palette
+  never re-hues a kind: these seven were measured against all three palettes' card
+  fills (worst case 4.14:1 light, 5.47:1 dark), so an override would be a
+  regression, not a fix.
+- A kind mark is never the only signal. The row's status mark and its words carry
+  the outcome, so a reader who cannot separate two hues still gets both facts.
 
 **The desktop notification card's title** (`.notify-card-title`, the `notify`
 window) carries one of four semantic kinds: `done` stays plain `--c-text`,
@@ -1002,7 +1057,8 @@ motion is the eye blink.
 - **Idle:** hovering or focusing shows a 12px speech bubble — `--c-surface`,
   1px `--c-border-i`, 4px radius and a rotated 8px square tail pointing at the
   face — "点击让我小憩一下", fading in on `--t-dur` / `--t-ease` (opacity only,
-  no movement). The face stays still and keeps blinking.
+  no movement). The face stays still, keeps blinking, and wears the actionable
+  ink (see *State ink* below).
 - **Running (the `rabbit-hop--sleeping` modifier):** the face stays in place,
   the stillness becomes a slow `scale` breathing loop and each eye squashes to
   `scaleY(0.12)` — a closed line. The hint bubble moves above the nap bubble
@@ -1036,8 +1092,20 @@ motion is the eye blink.
 - **Done / stopped / error:** the terminal event removes the bubble and
   restores the idle blinking face. An error also surfaces through the normal
   `ChatNotice` warning. Nothing is added to the transcript.
-- **Tokens only:** face `--c-muted`, eyes `--c-bg`, bubble/hint `--c-surface`
-  with `--c-border-i`; no accent, no literal hex, no elevation.
+- **State ink:** the head is one `fill: currentColor`, so a state is one
+  `color` on `.rabbit-hop` and nothing else moves — only the colour transitions,
+  on `--t-dur` / `--t-ease`. Four states, four inks:
+
+| State | Ink | Why |
+|---|---|---|
+| decoration (`self_evolution_mode` off) | `--c-muted` | nothing can be done with the face, so it carries no meaning |
+| actionable (`--actionable`) | `--c-accent-text` | the face is the one action of an otherwise empty view, taken as *ink* (the token table sanctions the accent for an icon) |
+| hover / keyboard focus | `color-mix(in srgb, var(--c-accent-text) 80%, var(--c-text))` | the same ink one step deeper: mixing toward `--c-text` raises contrast in either theme, where a token swap would be a no-op — the default palette ships `--c-accent-text` as `var(--c-accent)` |
+| a pass is running (`--sleeping`) | `--c-success` | the live ink every other in-flight marker uses; it wins over the hover step because while a pass runs, the pass — not the affordance — is what the face has to say |
+
+- **Tokens only:** eyes `--c-bg`, bubble/hint `--c-surface` with
+  `--c-border-i`; no literal hex, no elevation, and the accent appears as *ink*
+  on the actionable face only — never as a fill, a wash or a glow.
 - **`prefers-reduced-motion: reduce`:** every loop stops — the face is still and
   breathing-less, eyes stay closed, the ticker is static and the `z`s are
   visible at their offset positions.

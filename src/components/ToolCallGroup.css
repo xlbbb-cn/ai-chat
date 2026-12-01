@@ -131,8 +131,29 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    width: 6px;
-    height: 6px;
+    width: 12px;
+    height: 12px;
+}
+
+/* The group's kinds, collapsed: one glyph per distinct kind, then a "+n". */
+.tool-call-group-kinds {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+.tool-call-group-kind {
+    display: inline-flex;
+    align-items: center;
+    font-size: 11px;
+    line-height: 1;
+}
+
+.tool-call-group-kinds-more {
+    font-size: 10px;
+    color: var(--c-muted);
+    font-variant-numeric: tabular-nums;
 }
 
 /* ── Status light ──────────────────────────────────────────────────────
@@ -164,6 +185,41 @@
     opacity: 0.45;
 }
 
+/* A call that has not started yet: an empty ring, the opposite of the running
+   dot's fill. A barrier call sits here while its concurrent siblings work. */
+.tool-call-light--queued {
+    background: transparent;
+    border: 1px solid var(--c-border-i);
+}
+
+/* Waiting for the user's approval: the same hollow ring in the warning hue,
+   breathing at a slower beat than the running dot so the two are told apart
+   without reading the row. */
+.tool-call-light--waiting {
+    background: transparent;
+    border: 1px solid var(--c-warning);
+    animation: tool-call-light-pulse 2.4s ease-in-out infinite;
+}
+
+/* A glyph instead of a dot states *why* a row stopped without succeeding:
+   refused by the guard (warning) or cancelled with the turn (muted). Neither is
+   a failure, so neither gets the red dot. */
+.tool-call-state {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    line-height: 1;
+}
+
+.tool-call-state--blocked {
+    color: var(--c-warning);
+}
+
+.tool-call-state--cancelled {
+    color: var(--c-muted);
+}
+
 @keyframes tool-call-light-pulse {
     0%,
     100% {
@@ -176,13 +232,25 @@
 
 /* The breathing dot is decoration; hold it steady when motion is unwanted. */
 @media (prefers-reduced-motion: reduce) {
-    .tool-call-light--running {
+    .tool-call-light--running,
+    .tool-call-light--waiting {
         animation: none;
     }
 }
 
 .tool-call-preview-name {
     flex-shrink: 0;
+}
+
+/* The kind glyph in the collapsed preview: 10px, in its own hue, before the
+   `[kind]` name — the smallest place the "what did this turn touch" question
+   gets answered. */
+.tool-call-preview-kind {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    font-size: 10px;
+    line-height: 1;
 }
 
 /* Sub-agent appearance number (`#1 · Name`); muted like the rest of the row. */
@@ -216,8 +284,8 @@
 
 .tool-call-entry {
     display: grid;
-    grid-template-columns: auto 1fr 16px auto;
-    /* 1 name + description, 2 summary / error, 3 outcome metrics,
+    grid-template-columns: 13px auto 1fr 16px auto;
+    /* 1 kind glyph + name + description, 2 summary / error, 3 outcome metrics,
        4 mission-bus counts, 5 expandable output head. */
     grid-template-rows: auto auto auto auto auto;
     column-gap: 6px;
@@ -228,6 +296,68 @@
     line-height: 1.4;
 }
 
+/* Leading kind glyph: what kind of work this step was, in its own hue. Sits in
+   a fixed 13px column so the descriptions of every row stay on one vertical
+   line — a column of aligned hues is what makes the kind readable at a glance. */
+.tool-call-entry-kind {
+    grid-row: 1;
+    grid-column: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 13px;
+    height: 14px;
+    margin-top: 1px;
+    font-size: 10px;
+    line-height: 1;
+}
+
+/* ── Tool-kind hues ────────────────────────────────────────────────────
+   Functional colour: the hue groups the family, the glyph names the tool. See
+   "Tool-kind hues" in docs/DESIGN.md — an icon's ink only, never a fill, a
+   border, a word or a button.
+
+   `external` (MCP, plugins) has a glyph and a label of its own but no hue: it
+   is a sub-family of `exec` — both leave the app's own state — and every hue
+   left over for it collided. The real reuse it had was worse: `--c-card-tool-rule`
+   matched it to ΔE 0.022 on that palette's own card rule, so the glyph vanished
+   into the 2px rule beside it. */
+.tool-kind--read {
+    color: var(--c-kind-read);
+}
+
+.tool-kind--write {
+    color: var(--c-kind-write);
+}
+
+.tool-kind--search {
+    color: var(--c-kind-search);
+}
+
+.tool-kind--exec {
+    color: var(--c-kind-exec);
+}
+
+.tool-kind--knowledge {
+    color: var(--c-kind-knowledge);
+}
+
+.tool-kind--plan {
+    color: var(--c-kind-plan);
+}
+
+.tool-kind--agent {
+    color: var(--c-kind-agent);
+}
+
+.tool-kind--external {
+    color: var(--c-kind-exec);
+}
+
+.tool-kind--other {
+    color: var(--c-muted);
+}
+
 .tool-call-entry+.tool-call-entry {
     border-top: 1px solid var(--ts-cloud, var(--c-border));
 }
@@ -236,26 +366,26 @@
    row without a light (success) aligned with its sibling rows. */
 .tool-call-entry-icon {
     grid-row: 1;
-    grid-column: 3;
+    grid-column: 4;
     justify-self: end;
     align-self: center;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 6px;
-    height: 6px;
+    width: 12px;
+    height: 14px;
 }
 
 .tool-call-entry-name {
     grid-row: 1;
-    grid-column: 1;
+    grid-column: 2;
     color: var(--c-muted);
     white-space: nowrap;
 }
 
 .tool-call-entry-desc {
     grid-row: 1;
-    grid-column: 2;
+    grid-column: 3;
     color: var(--c-text);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -353,7 +483,7 @@
    local. */
 .tool-call-entry-cancel {
     grid-row: 1;
-    grid-column: 4;
+    grid-column: 5;
     align-self: center;
     min-height: 22px;
     padding: 1px 8px;

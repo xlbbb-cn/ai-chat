@@ -110,6 +110,18 @@
     min-width: 0;
 }
 
+/* The tool's kind glyph — the same six hues as a transcript tool row
+   (`.tool-kind--*`, see docs/DESIGN.md). */
+.tool-item-kind {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    font-size: 12px;
+    line-height: 1;
+}
+
 .tool-fold-btn {
     flex-shrink: 0;
     display: inline-flex;

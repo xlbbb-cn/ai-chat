@@ -534,7 +534,13 @@ mod tests {
         // A multi-line shell script collapses, and markup characters the label
         // parser would read as syntax are dropped.
         let label = call_label("run_shell", &json!({ "code": "echo *hi*\nrm -rf build" }));
-        assert_eq!(label, "run_shell · pwsh: echo hi");
+        // The prefix is whichever shell this build runs (`RUN_SHELL_TYPE` is
+        // `pwsh` on Windows, `bash` elsewhere), so the expectation comes from
+        // the same constant instead of naming one platform.
+        assert_eq!(
+            label,
+            format!("run_shell · {}: echo hi", crate::tools::RUN_SHELL_TYPE)
+        );
         assert!(!label.contains('\n'));
     }
 

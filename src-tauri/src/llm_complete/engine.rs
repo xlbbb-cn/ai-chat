@@ -1412,6 +1412,14 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
         /// the row shows its parameters even when the tool reports no progress
         /// of its own, and reused as the snapshot row's description.
         label: String,
+        /// `file_actions`' action (`read`, `patch`, …). The row's kind glyph
+        /// comes from `(name, action)`: the same tool is a read or a write
+        /// depending on it, and those two carry different hues.
+        action: Option<String>,
+        /// Whether this call opened a transcript row of its own. A
+        /// background-routed call and a sub-agent own a different row, so
+        /// neither may be touched by a `tool-call` line — including `start`.
+        has_row: bool,
     }
 
     let mut planned: Vec<PlannedCall> = Vec::with_capacity(sr.tool_calls.len());
@@ -1432,25 +1440,23 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
             },
         };
         let label = tools::outcome::call_label(name, &parsed);
+        // The row's kind glyph is chosen from this pair before the call runs.
+        let action = parsed.get("action").and_then(Value::as_str).map(str::to_string);
+        let mut has_row = false;
         if let Some(notice) = &blocked {
-            let reason = if notice.starts_with("Error: TOOL DISABLED") {
-                "disabled for this session"
-            } else {
-                "turn tool budget spent"
-            };
+            let reason = turn_guard::blocked_reason_code(notice);
             // One event creates and settles the row: a blocked call never
-            // reports progress, and a running row left behind would sit
-            // there until the answer starts streaming.
-            let _ = app.emit(
-                crate::events::TOOL_CALL,
-                crate::events::ToolCall {
-                    session_id: session_id.to_string(),
-                    call_id: Some(id.clone()),
-                    phase: Some("done".to_string()),
-                    ok: Some(false),
-                    outcome: None,
-                    text: format!("*{name}* — not executed ({reason})"),
-                },
+            // reports progress, and an open row left behind would sit there
+            // until the answer starts streaming. It is not a failure — the tool
+            // never got the chance to fail.
+            tools::emit_tool_call_blocked(
+                &app,
+                &session_id,
+                id.as_str(),
+                name,
+                action.as_deref(),
+                &label,
+                reason,
             );
             log_app_event(
                 state,
@@ -1470,18 +1476,20 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
             // Two kinds of call are skipped: a background-routed call owns the
             // background panel's row, and a sub-agent owns its task row — their
             // settlement never comes through `tool-call`, so a row opened here
-            // would sit "running" for the rest of the turn.
+            // would sit "queued" for the rest of the turn.
             let backgrounded = config.background_tools
                 && background_requested(&parsed)
                 && name != "call_subagent";
             if !backgrounded && name != "call_subagent" {
-                tools::emit_tool_progress(
+                tools::emit_tool_call_open(
                     &app,
-                    None,
-                    Some(session_id),
-                    Some(id.as_str()),
-                    format!("*{label}*"),
+                    &session_id,
+                    id.as_str(),
+                    name,
+                    action.as_deref(),
+                    &label,
                 );
+                has_row = true;
             }
         }
 
@@ -1497,6 +1505,8 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
             blocked,
             concurrent,
             label,
+            action,
+            has_row,
         });
     }
 
@@ -1543,6 +1553,24 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
             .collect();
         if runnable.is_empty() {
             continue;
+        }
+
+        // Queued → running, for the whole segment before its calls start: a
+        // barrier that sat behind its concurrent siblings stops saying
+        // "queued" exactly when it becomes its turn, and the row's timer
+        // starts from the moment the tool really began.
+        for &index in &runnable {
+            let call = &planned[index];
+            if call.has_row {
+                tools::emit_tool_call_start(
+                    &app,
+                    &session_id,
+                    call.id.as_str(),
+                    &call.name,
+                    call.action.as_deref(),
+                    &call.label,
+                );
+            }
         }
 
         // One call at a time: a barrier, a single-call segment, or a user
@@ -1697,6 +1725,7 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
                     Some(&session_id),
                     &call.id,
                     &call.name,
+                    call.action.as_deref(),
                     !failed,
                     &outcome,
                 );
@@ -1708,15 +1737,32 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
         // `tool-call` events; sub-agent / background calls own their own rows
         // and are skipped here for the same reason as above.
         if !backgrounded && call.name != "call_subagent" {
+            let blocked_reason = call.blocked.as_deref().map(turn_guard::blocked_reason_code);
             let mut row = json!({
                 "task_id": &call.id,
                 "agent_name": &call.name,
                 "kind": "tool",
+                "tool": &call.name,
                 "description": &call.label,
-                "status": if settled_ok { "done" } else { "error" },
+                // A refused call is `blocked`, not a failure: the turn's
+                // failure count never included it either.
+                "status": if blocked_reason.is_some() {
+                    "blocked"
+                } else if settled_ok {
+                    "done"
+                } else {
+                    "error"
+                },
                 "summary": crate::util::truncate_with_trailing_ellipsis(&result, 400),
                 "outcome": &outcome,
             });
+            if let Some(action) = &call.action {
+                row["action"] = json!(action);
+            }
+            if let Some(reason) = blocked_reason {
+                row["blocked"] = json!(true);
+                row["blocked_reason"] = json!(reason);
+            }
             if let Some(error) = &outcome.error {
                 row["error"] = json!(error);
             }

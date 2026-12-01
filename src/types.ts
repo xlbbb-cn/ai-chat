@@ -1,3 +1,23 @@
+/**
+ * How a tool row ended, or how far it got.
+ *
+ * `queued` and `waiting` are steps of their own, not shades of `running`: a
+ * round's calls are known before the first one starts (a barrier can wait
+ * seconds behind its concurrent siblings), and a call waiting for the user's
+ * approval is stuck on a decision, not working. `blocked` is not `error`
+ * either — the guard refused to run the tool, so nothing was attempted and the
+ * turn's failure count never saw it.
+ */
+export type ToolCallStatus =
+  | "queued"
+  | "waiting"
+  | "running"
+  | "done"
+  | "error"
+  | "blocked"
+  | "cancelled"
+  | "skipped";
+
 export interface ToolCallEntry {
   task_id: string;
   agent_name: string;
@@ -14,7 +34,17 @@ export interface ToolCallEntry {
    */
   kind?: "agent" | "planner" | "tool";
   description: string;
-  status: "running" | "done" | "error" | "skipped";
+  status: ToolCallStatus;
+  /**
+   * The tool this row is about (`run_shell`, `file_actions`, …) and, for
+   * `file_actions`, its action. Sent by the backend with every lifecycle event
+   * so the row can draw its kind glyph before the call runs; absent on rows
+   * persisted before the field existed, which fall back to the neutral glyph.
+   */
+  tool?: string;
+  action?: string;
+  /** Why a `blocked` row never ran: `disabled` or `budget`. */
+  blocked_reason?: string;
   summary?: string;
   error?: string;
   /** Epoch ms when the row was created; drives the live elapsed timer. */

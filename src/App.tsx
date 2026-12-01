@@ -8,6 +8,7 @@ import { pickTurnSettings, type TurnSettings } from "./turnSettings";
 
 import { ChatMessageBoundary } from "./components/ChatMessageBoundary";
 import { stripControlMarkers, stripTrailingControlMarkers } from "./turnMarkers";
+import { isActiveStatus, settleInFlight } from "./toolKinds";
 import { BackgroundTurnDriver } from "./backgroundTurns";
 import { ConfirmGate } from "./components/ConfirmGate";
 import { TodoAskPanel } from "./components/TodoAskPanel";
@@ -39,6 +40,7 @@ import type {
   ChatInjection,
   ToolCallEntry,
   ToolCallOutcome,
+  ToolCallStatus,
   MessageContent,
   ModelMetadata,
   Palette,
@@ -1331,6 +1333,32 @@ export default function App() {
   }, []);
 
   /**
+   * Mark one visible tool row's state, leaving everything else on it alone.
+   *
+   * Used by the approval gate: a call that is waiting for the user is neither
+   * running nor stuck, and the row has to say so on its own.
+   */
+  const markToolCallStatus = useCallback(
+    (callId: string, status: ToolCallStatus, onlyFrom?: ToolCallStatus) => {
+      const target = currentToolCallsRef.current.find((tc) => tc.task_id === callId);
+      if (!target || (onlyFrom && target.status !== onlyFrom)) return;
+      currentToolCallsRef.current = currentToolCallsRef.current.map((tc) =>
+        tc.task_id === callId ? { ...tc, status } : tc
+      );
+      updateActiveAssistantToolCalls(currentToolCallsRef.current);
+    },
+    [updateActiveAssistantToolCalls]
+  );
+
+  /**
+   * `request_id → call_id` of the approvals this window is waiting on.
+   *
+   * `confirm-closed` only carries the request: the row that has to stop saying
+   * "waiting for approval" is found through this map.
+   */
+  const confirmCallIdsRef = useRef(new Map<string, string>());
+
+  /**
    * Apply the buffered sub-agent stream to the task rows.
    *
    * The 400 ms timer keeps a fast stream from re-rendering the transcript per
@@ -2243,6 +2271,15 @@ export default function App() {
         (payload.session_id ?? sessionIdRef.current) !== sessionIdRef.current
       );
       setPendingConfirm(payload);
+      // The call that is asking is blocked on this card, not busy: say
+      // "waiting for approval" on its row. Only this conversation's rows live
+      // in `currentToolCallsRef`, so a card belonging to a background driver
+      // is left to that driver's own rows.
+      const callId = payload.call_id ?? undefined;
+      if (callId && (payload.session_id ?? sessionIdRef.current) === sessionIdRef.current) {
+        confirmCallIdsRef.current.set(payload.request_id, callId);
+        markToolCallStatus(callId, "waiting");
+      }
     });
     return () => {
       unlisten.then((fn) => fn());
@@ -2287,6 +2324,15 @@ export default function App() {
       setPendingConfirm((current) =>
         current?.request_id === e.payload.request_id ? null : current,
       );
+      // The wait is over: the call runs now, or it was refused (a refusal
+      // arrives as a failed `done`, which settles the row by itself). Only a
+      // row that is still `waiting` goes back to running, so a `done` that
+      // overtook this event cannot be undone.
+      const callId = confirmCallIdsRef.current.get(e.payload.request_id);
+      if (callId) {
+        confirmCallIdsRef.current.delete(e.payload.request_id);
+        markToolCallStatus(callId, "running", "waiting");
+      }
     });
     getPendingTodoAsk()
       .then((pending) => {
@@ -2929,12 +2975,23 @@ export default function App() {
         session_id?: string | null;
         /** `tool_call.id` of the call this line belongs to. */
         call_id?: string | null;
-        /** `progress` updates that call's row, `done` settles it. */
-        phase?: "progress" | "done";
-        /** Only on `done`: false marks the row as failed. */
+        /**
+         * `queued` opens the call's row, `start` marks its segment running,
+         * `progress` updates it, `done` settles it.
+         */
+        phase?: "queued" | "start" | "progress" | "done";
+        /** Only on `done`: false marks the row as failed (or blocked). */
         ok?: boolean;
         /** Only on `done`: what the call produced (see `tools/outcome.rs`). */
         outcome?: ToolCallOutcome | null;
+        /** The tool this line belongs to (`run_shell`, `file_actions`, …). */
+        tool?: string | null;
+        /** `file_actions`' action (`read`, `patch`, …) — picks the kind glyph. */
+        action?: string | null;
+        /** The guard or the turn's budget refused the call: not run, not failed. */
+        blocked?: boolean | null;
+        /** Why it was refused: `disabled` or `budget`. */
+        blocked_reason?: string | null;
         text: string;
       }>("tool-call", (e) => {
         // Route by session: a winding-down turn's tool step must not settle
@@ -2959,6 +3016,8 @@ export default function App() {
         const detail = codeMatch ? codeMatch[1].trim() : undefined;
 
         const callId = e.payload.call_id ?? undefined;
+        const tool = e.payload.tool ?? undefined;
+        const action = e.payload.action ?? undefined;
         if (callId) {
           // A call-scoped event belongs to exactly one row. With a parallel
           // round several rows are open at once, so "settle every running
@@ -2968,7 +3027,22 @@ export default function App() {
           const phase = e.payload.phase;
           const existing = currentToolCallsRef.current.some((tc) => tc.task_id === callId);
           if (phase === "done") {
-            const status = e.payload.ok === false ? ("error" as const) : ("done" as const);
+            // A refused call is not a failure: it never ran, so it must not
+            // land in the failure count or wear the red dot. The backend sends
+            // a reason code, the sentence is written here.
+            const blockedReason = e.payload.blocked
+              ? e.payload.blocked_reason === "budget"
+                ? ("budget" as const)
+                : ("disabled" as const)
+              : undefined;
+            const status: ToolCallStatus = blockedReason
+              ? "blocked"
+              : e.payload.ok === false
+                ? "error"
+                : "done";
+            const blockedNote = blockedReason
+              ? t(`toolGroup.blocked.${blockedReason}`)
+              : undefined;
             // The backend measured the result when it settled; without it a
             // failed call was only ever a red dot, because the tool's output
             // never reaches this side of the bridge.
@@ -2980,9 +3054,12 @@ export default function App() {
                     ? {
                         ...tc,
                         status,
+                        tool: tool ?? tc.tool,
+                        action: action ?? tc.action,
+                        blocked_reason: blockedReason ?? tc.blocked_reason,
                         outcome: outcome ?? tc.outcome,
                         error: failure ?? tc.error,
-                        summary: tc.summary ?? detail,
+                        summary: blockedNote ?? tc.summary ?? detail,
                       }
                     : tc
                 )
@@ -2994,19 +3071,57 @@ export default function App() {
                     kind: "tool" as const,
                     description: label,
                     status,
-                    summary: detail,
+                    summary: blockedNote ?? detail,
                     outcome,
                     error: failure,
+                    tool,
+                    action,
+                    blocked_reason: blockedReason,
                   },
                 ];
-          } else {
+          } else if (phase === "queued") {
+            // The row exists from the moment the round is planned — as
+            // `queued`, because a barrier call waits behind its concurrent
+            // siblings and claiming it "runs" would be a lie the reader can
+            // see. No clock yet: `start` starts it.
             currentToolCallsRef.current = existing
               ? currentToolCallsRef.current.map((tc) =>
                   tc.task_id === callId
                     ? {
                         ...tc,
                         description: label || tc.description,
-                        summary: detail ?? tc.summary,
+                        tool: tool ?? tc.tool,
+                        action: action ?? tc.action,
+                      }
+                    : tc
+                )
+              : [
+                  ...currentToolCallsRef.current,
+                  {
+                    task_id: callId,
+                    agent_name: t("app.agents.tool"),
+                    kind: "tool" as const,
+                    description: label,
+                    status: "queued" as const,
+                    summary: detail,
+                    tool,
+                    action,
+                  },
+                ];
+          } else if (phase === "start") {
+            // Its segment is running (or an approval released it): this is what
+            // turns the row green, and the clock starts here so the elapsed
+            // figure is the time the tool took, not the time it waited.
+            currentToolCallsRef.current = existing
+              ? currentToolCallsRef.current.map((tc) =>
+                  tc.task_id === callId
+                    ? {
+                        ...tc,
+                        status: "running" as const,
+                        description: label || tc.description,
+                        tool: tool ?? tc.tool,
+                        action: action ?? tc.action,
+                        started_at: tc.started_at ?? Date.now(),
                       }
                     : tc
                 )
@@ -3020,12 +3135,46 @@ export default function App() {
                     status: "running" as const,
                     summary: detail,
                     started_at: Date.now(),
+                    tool,
+                    action,
+                  },
+                ];
+          } else {
+            // `progress` — the tool's own line of output.
+            currentToolCallsRef.current = existing
+              ? currentToolCallsRef.current.map((tc) =>
+                  tc.task_id === callId
+                    ? {
+                        ...tc,
+                        description: label || tc.description,
+                        summary: detail ?? tc.summary,
+                        tool: tool ?? tc.tool,
+                        action: action ?? tc.action,
+                        // A tool that reports its own output is running: this
+                        // covers a `start` that raced the line.
+                        status: tc.status === "queued" ? ("running" as const) : tc.status,
+                        started_at: tc.started_at ?? Date.now(),
+                      }
+                    : tc
+                )
+              : [
+                  ...currentToolCallsRef.current,
+                  {
+                    task_id: callId,
+                    agent_name: t("app.agents.tool"),
+                    kind: "tool" as const,
+                    description: label,
+                    status: "running" as const,
+                    summary: detail,
+                    started_at: Date.now(),
+                    tool,
+                    action,
                   },
                 ];
           }
           updateActiveAssistantToolCalls(currentToolCallsRef.current);
           hasRunningToolCallRef.current = currentToolCallsRef.current.some(
-            (tc) => tc.status === "running" && tc.kind !== "agent" && tc.kind !== "planner"
+            (tc) => isActiveStatus(tc.status) && tc.kind !== "agent" && tc.kind !== "planner"
           );
           return;
         }
@@ -3046,7 +3195,7 @@ export default function App() {
             // next main tool call is what showed a green checkmark while a task
             // was still running. Call-scoped events never reach this path, so a
             // parallel round cannot close a sibling's row.
-            tc.status === "running" && tc.kind !== "agent" && tc.kind !== "planner"
+            isActiveStatus(tc.status) && tc.kind !== "agent" && tc.kind !== "planner"
               ? { ...tc, status: "done" as const }
               : tc
           ),
@@ -3156,8 +3305,8 @@ export default function App() {
           };
           currentToolCallsRef.current = [
             ...currentToolCallsRef.current.map((tc) =>
-              tc.status === "running" && tc.kind !== "agent" && tc.kind !== "planner"
-                ? { ...tc, status: "done" as const }
+              isActiveStatus(tc.status) && tc.kind !== "agent" && tc.kind !== "planner"
+                ? settleInFlight(tc, "done")
                 : tc
             ),
             entry,
@@ -3209,16 +3358,23 @@ export default function App() {
           else next.push(task);
           return next;
         });
-
+        // The row's kind glyph comes from the tool the task runs (`run_shell`,
+        // or a `file_actions` action routed into the background by
+        // `background_task`), and `cancelled` is a state of its own: a task the
+        // user stopped is not a task that completed.
         const status: ToolCallEntry["status"] =
           task.status === "running"
             ? "running"
             : task.status === "failed"
               ? "error"
-              : "done";
+              : task.status === "cancelled"
+                ? "cancelled"
+                : "done";
         const entry: ToolCallEntry = {
           task_id: task.id,
           agent_name: t("app.background.toolName"),
+          kind: "tool",
+          tool: task.tool,
           description: task.label,
           status,
           summary: task.preview,
@@ -3736,10 +3892,10 @@ export default function App() {
                 // The answer starting means the main agent's own step is
                 // done. A sub-agent row / planner row keeps its own status
                 // until its terminal event arrives.
-                e.status === "running" &&
+                isActiveStatus(e.status) &&
                 e.kind !== "agent" &&
                 e.kind !== "planner"
-                  ? { ...e, status: "done" as const }
+                  ? settleInFlight(e, "done")
                   : e
               )
               : m.tool_calls;
@@ -3794,17 +3950,10 @@ export default function App() {
         // finished reply and the stored row must show the same figures.
         const turnUsage = settleTurnStats();
         // Settle the still-running steps before persisting: the transcript
-        // must never carry a "running" entry into the history (it would spin
-        // forever once the chat is reloaded). A sub-agent row that was still
-        // running when the turn ended was torn down by the backend, so it is
-        // neutral ("skipped") — never a success checkmark.
-        const finalToolCalls = currentToolCallsRef.current.map((e) => {
-          if (e.status !== "running") return e;
-          if (e.kind === "agent") {
-            return { ...e, status: "skipped" as const, thinking: undefined };
-          }
-          return { ...e, status: "done" as const };
-        });
+        // must never carry a live entry into the history (it would spin, or sit
+        // "queued", forever once the chat is reloaded) — `settleInFlight` says
+        // what each state becomes.
+        const finalToolCalls = currentToolCallsRef.current.map((e) => settleInFlight(e, "done"));
         // Control markers never reach the transcript or the persisted row
         // (belt and braces — `onToken` already drops the trailing form).
         accumulatedContent = stripControlMarkers(accumulatedContent);
@@ -3866,18 +4015,9 @@ export default function App() {
         const turnUsage = settleTurnStats();
         // A step that was still running when the turn failed never completed:
         // settle it so the group does not keep a spinner spinning forever.
-        const settledToolCalls = currentToolCallsRef.current.map((e) => {
-          if (e.status !== "running") return e;
-          // A task killed by a failing turn is not itself a failed task.
-          if (e.kind === "agent") {
-            return {
-              ...e,
-              status: "skipped" as const,
-              thinking: undefined,
-            };
-          }
-          return { ...e, status: "error" as const };
-        });
+        // A task killed by a failing turn is not itself a failed task, and a
+        // step that never started is not a failure either (see `settleInFlight`).
+        const settledToolCalls = currentToolCallsRef.current.map((e) => settleInFlight(e, "error"));
         // The transcript holds no failure row any more, so a turn that can
         // still be pushed forward offers "continue" from the notice.
         // Control markers are signals; never persist them or seed the
@@ -4198,10 +4338,10 @@ export default function App() {
                 // The answer starting means the main agent's own step is
                 // done. A sub-agent row / planner row keeps its own status
                 // until its terminal event arrives.
-                e.status === "running" &&
+                isActiveStatus(e.status) &&
                 e.kind !== "agent" &&
                 e.kind !== "planner"
-                  ? { ...e, status: "done" as const }
+                  ? settleInFlight(e, "done")
                   : e
               )
               : m.tool_calls;
@@ -4255,13 +4395,9 @@ export default function App() {
         // Close the turn's statistics before persisting: the footer under the
         // finished reply and the stored row must show the same figures.
         const turnUsage = settleTurnStats();
-        const finalToolCalls = currentToolCallsRef.current.map((e) => {
-          if (e.status !== "running") return e;
-          if (e.kind === "agent") {
-            return { ...e, status: "skipped" as const, thinking: undefined };
-          }
-          return { ...e, status: "done" as const };
-        });
+        // A continuation settles its own turn's steps the same way the first
+        // turn does: live rows never reach the persisted transcript.
+        const finalToolCalls = currentToolCallsRef.current.map((e) => settleInFlight(e, "done"));
         // Control markers never reach the transcript or the persisted row
         // (belt and braces — `onToken` already drops the trailing form).
         accumulatedContent = stripControlMarkers(accumulatedContent);
@@ -4321,18 +4457,10 @@ export default function App() {
         // A failed turn still ran for some time and spent tokens; keep the
         // figures on the row instead of dropping them.
         const turnUsage = settleTurnStats();
-        const settledToolCalls = currentToolCallsRef.current.map((e) => {
-          if (e.status !== "running") return e;
-          // A task killed by a failing turn is not itself a failed task.
-          if (e.kind === "agent") {
-            return {
-              ...e,
-              status: "skipped" as const,
-              thinking: undefined,
-            };
-          }
-          return { ...e, status: "error" as const };
-        });
+        // A task killed by a failing turn is not itself a failed task, and a
+        // step that never started is not a failure either (see
+        // `settleInFlight`).
+        const settledToolCalls = currentToolCallsRef.current.map((e) => settleInFlight(e, "error"));
         // Same as the first-turn handler: the failure is reported through the
         // notice, and the notice carries the resume action when there is
         // anything left to resume.
@@ -4737,20 +4865,12 @@ export default function App() {
     setPendingAsk((current) =>
       current && (current.session_id ?? sessionId) === sessionId ? null : current,
     );
-    const settledToolCalls = currentToolCallsRef.current.map((e) => {
-      if (e.status !== "running") return e;
-      // A sub-agent torn down by Stop was cancelled, not completed and not a
-      // failure of its own: settle it neutrally so the row cannot keep spinning
-      // or show a success checkmark.
-      if (e.kind === "agent") {
-        return {
-          ...e,
-          status: "skipped" as const,
-          thinking: undefined,
-        };
-      }
-      return { ...e, status: "error" as const };
-    });
+    // A stopped turn cancels what it was doing — it is not a failure, and the
+    // row must not keep spinning: `cancelled` says the user ended it, and a
+    // step that never started stays `skipped` (see `settleInFlight`).
+    const settledToolCalls = currentToolCallsRef.current.map((e) =>
+      settleInFlight(e, "cancelled"),
+    );
     // The turn is over: sub-agents were torn down by the backend and their
     // `agent-task-done` events arrive after the listeners are gone, so settle
     // the per-agent spinners and drop the in-turn progress rows here.
@@ -5932,7 +6052,9 @@ export default function App() {
             <div className="empty-state">
               <AmbientField />
               <div
-                className={`rabbit-hop${selfEvolutionMode && dreamState === "running" ? " rabbit-hop--sleeping" : ""}`}
+                className={`rabbit-hop${selfEvolutionMode ? " rabbit-hop--actionable" : ""}${
+                  selfEvolutionMode && dreamState === "running" ? " rabbit-hop--sleeping" : ""
+                }`}
                 aria-hidden={selfEvolutionMode ? undefined : true}
               >
                 {/* Visual affordance only, and idle-only: during a nap the

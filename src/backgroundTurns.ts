@@ -33,6 +33,7 @@ import type {
   TurnUsageMeta,
 } from "./types";
 import { stripControlMarkers, stripTrailingControlMarkers } from "./turnMarkers";
+import { isActiveStatus, settleInFlight } from "./toolKinds";
 
 export interface TurnStats {
   started_at: number;
@@ -88,6 +89,10 @@ export class BackgroundTurnDriver {
   private pendingInjections: ChatInjection[] = [];
   private stats: TurnStats | null = null;
   private hasRunningTool = false;
+  /** `request_id → call_id` of this turn's open approvals: `confirm-closed`
+   *  carries only the request, and the row that stops saying "waiting" is found
+   *  through this map. */
+  private confirmCallIds = new Map<string, string>();
   /** A terminal event that arrived before `arm` — kept, never dropped. */
   private pendingTerminal: { status: "done" | "error" | "stopped"; err?: string } | null = null;
   /** When this driver last consumed an event of its turn (0 = never). */
@@ -245,8 +250,12 @@ export class BackgroundTurnDriver {
       listen<{
         session_id?: string | null;
         call_id?: string | null;
-        phase?: "progress" | "done";
+        phase?: "queued" | "start" | "progress" | "done";
         ok?: boolean;
+        tool?: string | null;
+        action?: string | null;
+        blocked?: boolean | null;
+        blocked_reason?: string | null;
         text: string;
       }>("tool-call", (e) => {
         if (!guard() || !forSession(e.payload)) return;
@@ -320,12 +329,25 @@ export class BackgroundTurnDriver {
       listen<ConfirmRequest>("confirm-required", (e) => {
         if (!this.armed || this.settled) return;
         if (e.payload.session_id && e.payload.session_id !== this.sessionId) return;
+        // The calling row is blocked on this card, not busy.
+        const waitingCall = e.payload.call_id ?? undefined;
+        if (waitingCall) {
+          this.confirmCallIds.set(e.payload.request_id, waitingCall);
+          this.markToolStatus(waitingCall, "waiting");
+        }
         this.host.onConfirm(this.sessionId, e.payload);
         this.host.notifyBlocked(
           this.host.translate("app.notify.confirmTitle"),
           e.payload.reason || e.payload.code.split("\n")[0] || "",
           "confirm"
         );
+      }),
+      listen<{ request_id: string }>("confirm-closed", (e) => {
+        if (!this.armed || this.settled) return;
+        const callId = this.confirmCallIds.get(e.payload.request_id);
+        if (!callId) return;
+        this.confirmCallIds.delete(e.payload.request_id);
+        this.markToolStatus(callId, "running", "waiting");
       }),
     ]);
     this.unlisteners = un;
@@ -343,7 +365,7 @@ export class BackgroundTurnDriver {
     this.pendingInjections = seed.pendingInjections;
     this.stats = seed.stats;
     this.hasRunningTool = this.toolCalls.some(
-      (tc) => tc.status === "running" && tc.kind !== "agent" && tc.kind !== "planner"
+      (tc) => isActiveStatus(tc.status) && tc.kind !== "agent" && tc.kind !== "planner"
     );
     this.armed = true;
     this.emit();
@@ -461,9 +483,28 @@ export class BackgroundTurnDriver {
   private setToolCalls(next: ToolCallEntry[]): void {
     this.toolCalls = next;
     this.hasRunningTool = next.some(
-      (tc) => tc.status === "running" && tc.kind !== "agent" && tc.kind !== "planner"
+      (tc) => isActiveStatus(tc.status) && tc.kind !== "agent" && tc.kind !== "planner"
     );
     this.patchAssistant({ tool_calls: next });
+  }
+
+  /**
+   * Mark one row's state without disturbing the rest of it.
+   *
+   * `onlyFrom` is the guard the approval gate needs: a `done` for a refused
+   * call can overtake `confirm-closed`, and reverting a settled row to running
+   * would undo it.
+   */
+  private markToolStatus(
+    callId: string,
+    status: ToolCallEntry["status"],
+    onlyFrom?: ToolCallEntry["status"],
+  ): void {
+    const target = this.toolCalls.find((tc) => tc.task_id === callId);
+    if (!target || (onlyFrom && target.status !== onlyFrom)) return;
+    this.setToolCalls(
+      this.toolCalls.map((tc) => (tc.task_id === callId ? { ...tc, status } : tc))
+    );
   }
 
   private onToken(token: string): void {
@@ -471,8 +512,8 @@ export class BackgroundTurnDriver {
     let toolCalls = this.toolCalls;
     if (this.hasRunningTool) {
       toolCalls = toolCalls.map((e) =>
-        e.status === "running" && e.kind !== "agent" && e.kind !== "planner"
-          ? { ...e, status: "done" as const }
+        isActiveStatus(e.status) && e.kind !== "agent" && e.kind !== "planner"
+          ? settleInFlight(e, "done")
           : e
       );
       this.hasRunningTool = false;
@@ -499,8 +540,12 @@ export class BackgroundTurnDriver {
 
   private onToolCall(payload: {
     call_id?: string | null;
-    phase?: "progress" | "done";
+    phase?: "queued" | "start" | "progress" | "done";
     ok?: boolean;
+    tool?: string | null;
+    action?: string | null;
+    blocked?: boolean | null;
+    blocked_reason?: string | null;
     text: string;
   }): void {
     const text = payload.text ?? "";
@@ -520,29 +565,107 @@ export class BackgroundTurnDriver {
 
     if (callId) {
       const existing = this.toolCalls.some((tc) => tc.task_id === callId);
+      const tool = payload.tool ?? undefined;
+      const action = payload.action ?? undefined;
+      // A blocked call never ran: the reason replaces its metrics, and the
+      // wording comes from the frontend (the backend sends a code).
+      const blockedNote =
+        payload.blocked === true
+          ? this.host.translate(
+              payload.blocked_reason === "budget"
+                ? "toolGroup.blocked.budget"
+                : "toolGroup.blocked.disabled",
+            )
+          : undefined;
       if (payload.phase === "done") {
-        const status = payload.ok === false ? ("error" as const) : ("done" as const);
-        this.setToolCalls(
-          existing
-            ? this.toolCalls.map((tc) =>
-                tc.task_id === callId ? { ...tc, status, summary: tc.summary ?? detail } : tc
-              )
-            : [
-                ...this.toolCalls,
-                { task_id: callId, agent_name: toolName, kind: "tool", description: label, status, summary: detail },
-              ]
-        );
-      } else {
+        const status: ToolCallEntry["status"] =
+          payload.blocked === true ? "blocked" : payload.ok === false ? "error" : "done";
         this.setToolCalls(
           existing
             ? this.toolCalls.map((tc) =>
                 tc.task_id === callId
-                  ? { ...tc, description: label || tc.description, summary: detail ?? tc.summary }
+                  ? {
+                      ...tc,
+                      status,
+                      tool: tool ?? tc.tool,
+                      action: action ?? tc.action,
+                      summary: blockedNote ?? tc.summary ?? detail,
+                    }
                   : tc
               )
             : [
                 ...this.toolCalls,
-                { task_id: callId, agent_name: toolName, kind: "tool", description: label, status: "running", summary: detail, started_at: Date.now() },
+                {
+                  task_id: callId,
+                  agent_name: toolName,
+                  kind: "tool" as const,
+                  tool,
+                  action,
+                  description: label,
+                  status,
+                  summary: blockedNote ?? detail,
+                },
+              ]
+        );
+      } else if (payload.phase === "queued") {
+        // The call exists but has not started: open its row so the round's
+        // shape is visible, and say so instead of pretending it is running.
+        this.setToolCalls(
+          existing
+            ? this.toolCalls.map((tc) =>
+                tc.task_id === callId
+                  ? {
+                      ...tc,
+                      tool: tool ?? tc.tool,
+                      action: action ?? tc.action,
+                      description: label || tc.description,
+                    }
+                  : tc
+              )
+            : [
+                ...this.toolCalls,
+                {
+                  task_id: callId,
+                  agent_name: toolName,
+                  kind: "tool" as const,
+                  tool,
+                  action,
+                  description: label,
+                  status: "queued" as const,
+                },
+              ]
+        );
+      } else {
+        // `start` and `progress` both mean "running now"; the clock starts at
+        // `start`, not when the round opened the row.
+        this.setToolCalls(
+          existing
+            ? this.toolCalls.map((tc) =>
+                tc.task_id === callId
+                  ? {
+                      ...tc,
+                      tool: tool ?? tc.tool,
+                      action: action ?? tc.action,
+                      description: label || tc.description,
+                      summary: detail ?? tc.summary,
+                      status: isActiveStatus(tc.status) ? ("running" as const) : tc.status,
+                      started_at: tc.started_at ?? Date.now(),
+                    }
+                  : tc
+              )
+            : [
+                ...this.toolCalls,
+                {
+                  task_id: callId,
+                  agent_name: toolName,
+                  kind: "tool" as const,
+                  tool,
+                  action,
+                  description: label,
+                  status: "running" as const,
+                  summary: detail,
+                  started_at: Date.now(),
+                },
               ]
         );
       }
@@ -559,8 +682,8 @@ export class BackgroundTurnDriver {
     };
     this.setToolCalls([
       ...this.toolCalls.map((tc) =>
-        tc.status === "running" && tc.kind !== "agent" && tc.kind !== "planner"
-          ? { ...tc, status: "done" as const }
+        isActiveStatus(tc.status) && tc.kind !== "agent" && tc.kind !== "planner"
+          ? settleInFlight(tc, "done")
           : tc
       ),
       entry,
@@ -589,8 +712,8 @@ export class BackgroundTurnDriver {
     }
     this.setToolCalls([
       ...this.toolCalls.map((tc) =>
-        tc.status === "running" && tc.kind !== "agent" && tc.kind !== "planner"
-          ? { ...tc, status: "done" as const }
+        isActiveStatus(tc.status) && tc.kind !== "agent" && tc.kind !== "planner"
+          ? settleInFlight(tc, "done")
           : tc
       ),
       { task_id: crypto.randomUUID(), agent_name: toolName, kind: "tool", description, status: "running", skill_name: skillName },
@@ -667,15 +790,12 @@ export class BackgroundTurnDriver {
 
     const turnUsage = this.settleTurnStats();
     const isError = status === "error";
-    const finalToolCalls = this.toolCalls.map((e) => {
-      if (e.status !== "running") return e;
-      if (e.kind === "agent") {
-        return { ...e, status: "skipped" as const, thinking: undefined };
-      }
-      return isError
-        ? { ...e, status: "error" as const }
-        : { ...e, status: "done" as const };
-    });
+    // The same rules as the foreground (`settleInFlight`): a stopped turn
+    // cancels what it was doing, a step that never started stays skipped, and a
+    // sub-agent torn down by Stop is not a failed sub-agent.
+    const finalToolCalls = this.toolCalls.map((e) =>
+      settleInFlight(e, isError ? "error" : status === "stopped" ? "cancelled" : "done")
+    );
     this.content = stripControlMarkers(this.content);
     if (status === "stopped") {
       const suffix = "\n\n" + this.host.translate("app.generationStopped");
