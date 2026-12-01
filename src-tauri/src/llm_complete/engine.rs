@@ -1790,6 +1790,271 @@ pub(crate) fn drop_tool_round(messages: &mut Vec<Value>, focus: Option<usize>) -
 /// from `chat_completion` so the command wrapper can run turn-end cleanup on
 /// every exit path (final answer, upstream error, or Stop pressed) while
 /// holding the shared sleep lock.
+/// Deliver the output of background tool calls at a request boundary.
+///
+/// A background tool call returned a placeholder immediately (the protocol has
+/// no slot for a late `tool` message). Its real output is delivered here, at a
+/// request boundary, as a `user` message — and announced with `chat-injected`
+/// so the UI stores it on the assistant row and replays it in later turns
+/// exactly like a mid-turn injection.
+fn deliver_background_results(
+    app: &AppHandle,
+    state: &AppState,
+    turn: &crate::turn::LlmTurn,
+    session_id: &str,
+    all_messages: &mut Vec<Value>,
+) {
+    let background_results = state.background_tasks.take_deliverable(session_id);
+    if background_results.is_empty() {
+        return;
+    }
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0);
+    let mut items = Vec::with_capacity(background_results.len());
+    for delivery in &background_results {
+        let text = format_background_delivery(delivery);
+        all_messages.push(json!({
+            "role": "user",
+            "content": text.clone(),
+        }));
+        items.push(crate::events::ChatInjectedItem {
+            id: delivery.id.clone(),
+            text,
+            created_at_ms: now_ms,
+            kind: Some("background_result".to_string()),
+        });
+    }
+    log_app_event(
+        state,
+        "INFO",
+        format!(
+            "background results delivered: session_id={}, count={}",
+            session_id,
+            background_results.len()
+        ),
+    );
+    for item in &items {
+        turn.record_injection(json!({
+            "id": item.id,
+            "text": item.text,
+            "created_at_ms": item.created_at_ms,
+            "kind": item.kind,
+        }));
+    }
+    let _ = app.emit(
+        crate::events::CHAT_INJECTED,
+        crate::events::ChatInjected {
+            session_id: session_id.to_string(),
+            items,
+        },
+    );
+}
+
+/// Deliver the user's mid-turn messages at a request boundary.
+///
+/// The user can append new information while the assistant is working (external
+/// state changed, a wrong path, a new constraint). A request boundary is the
+/// only safe place: an `assistant` message carrying `tool_calls` must stay
+/// adjacent to its `tool` results, so the injected text goes AFTER the whole
+/// round, right before the next request.
+///
+/// A turn whose last request was the final answer never reaches another
+/// boundary — those items stay in the inbox, the window closes with the turn,
+/// and the UI sends the text as a normal next-turn message.
+fn deliver_injections(
+    app: &AppHandle,
+    state: &AppState,
+    turn: &crate::turn::LlmTurn,
+    session_id: &str,
+    all_messages: &mut Vec<Value>,
+) {
+    let injections = turn.drain_injections();
+    if injections.is_empty() {
+        return;
+    }
+    for item in &injections {
+        all_messages.push(json!({
+            "role": "user",
+            "content": format!("{}\n\n{}", MID_TURN_INJECTION_PREFIX, item.text),
+        }));
+    }
+    log_app_event(
+        state,
+        "INFO",
+        format!(
+            "mid-turn injection delivered: session_id={}, count={}",
+            session_id,
+            injections.len()
+        ),
+    );
+    // Only now is the text actually part of a request. The UI keeps showing an
+    // item as "queued" until this event lands, so anything that never reached a
+    // request is re-sent as a normal turn instead of vanishing.
+    //
+    // `session_id` lets the UI route the event: a turn that outlives the
+    // conversation it started in (a foreground tool still running after Stop, a
+    // confirmation timeout) must not announce its deliveries inside another
+    // chat.
+    let _ = app.emit(
+        crate::events::CHAT_INJECTED,
+        crate::events::ChatInjected {
+            session_id: session_id.to_string(),
+            items: injections
+                .iter()
+                .map(|item| crate::events::ChatInjectedItem {
+                    id: item.id.clone(),
+                    text: item.text.clone(),
+                    created_at_ms: item.created_at_ms,
+                    kind: None,
+                })
+                .collect(),
+        },
+    );
+    // The live snapshot keeps the same deliveries: a re-attaching webview
+    // stores them on the assistant row when the turn settles.
+    for item in &injections {
+        turn.record_injection(json!({
+            "id": item.id,
+            "text": item.text,
+            "created_at_ms": item.created_at_ms,
+        }));
+    }
+}
+
+/// Tell the user and the model that this turn's budget is spent.
+///
+/// The turn does not die mid-flight: the next request goes out with
+/// `tool_choice: "none"`, so the model answers from what it already collected.
+fn announce_budget_stop(
+    app: &AppHandle,
+    state: &AppState,
+    turn: &crate::turn::LlmTurn,
+    session_id: &str,
+    stop: turn_guard::BudgetStop,
+    all_messages: &mut Vec<Value>,
+) {
+    let (rounds, tool_calls) = turn.budget_snapshot();
+    let reason = if stop == turn_guard::BudgetStop::ToolCalls {
+        "the tool-call limit was reached"
+    } else {
+        "the round limit was reached"
+    };
+    log_app_event(
+        state,
+        "WARN",
+        format!(
+            "turn budget exhausted: session_id={}, reason={}, rounds={}, tool_calls={}",
+            session_id,
+            stop.as_str(),
+            rounds,
+            tool_calls
+        ),
+    );
+    let _ = app.emit(
+        crate::events::CHAT_NOTICE,
+        crate::events::ChatNotice::BudgetExhausted {
+            session_id: session_id.to_string(),
+            reason: stop.as_str().to_string(),
+            rounds,
+            tool_calls,
+        },
+    );
+    // Appended at the tail as a `user` message: the prompt prefix stays
+    // byte-identical (only new tokens are uncached), and no strict chat template
+    // has to accept a `system` turn appearing after `tool` results.
+    all_messages.push(json!({
+        "role": "user",
+        "content": format!(
+            "{CONTEXT_BUDGET_MARKER}\nThe tool budget for this turn is spent \
+({rounds} request(s), {tool_calls} tool call(s); {reason}). Do not call any tool. Answer now with \
+the best final answer you can give from the material already collected, and state plainly what is \
+still missing."
+        ),
+    }));
+}
+
+/// What the output-truncation branch wants the round loop to do.
+enum TruncationStep {
+    /// The model was asked to continue: go straight back to the top.
+    Continue,
+    /// The continuation budget is spent: end the turn with the truncated text
+    /// the final-answer branch already holds.
+    Finish,
+}
+
+/// Handle `finish_reason: "length"`.
+///
+/// The provider cut the response at the output token cap — with thinking models
+/// that cap includes the reasoning, so the answer can be empty or cut
+/// mid-sentence, and streamed tool-call arguments can be truncated. Ending the
+/// turn here silently delivered half an answer; a bounded continuation lets the
+/// model pick up where it stopped. Truncated tool calls are never executed (see
+/// `tool_round`); the model regenerates them.
+fn continue_truncated_round(
+    state: &AppState,
+    turn: &crate::turn::LlmTurn,
+    session_id: &str,
+    sr: &StreamResult,
+    all_messages: &mut Vec<Value>,
+    length_continues: &mut u32,
+) -> TruncationStep {
+    if *length_continues >= MAX_LENGTH_CONTINUES {
+        turn.emit_token(
+            "\n\n[System] Output hit the token limit again — ending the turn with the truncated answer.\n\n"
+                .to_string(),
+        );
+        log_app_event(
+            state,
+            "WARN",
+            format!(
+                "output truncated by max_tokens, continuation budget spent: session_id={session_id}"
+            ),
+        );
+        return TruncationStep::Finish;
+    }
+    *length_continues += 1;
+    if !sr.content.is_empty() {
+        let mut assistant_msg = json!({
+            "role": "assistant",
+            "content": sr.content,
+        });
+        if !sr.reasoning_content.is_empty() {
+            assistant_msg["reasoning_content"] = json!(sr.reasoning_content);
+        }
+        all_messages.push(assistant_msg);
+    }
+    all_messages.push(json!({
+        "role": "user",
+        "content": format!(
+            "{CONTEXT_LENGTH_MARKER}\nThe previous response was cut off by the output token limit \
+(finish_reason \"length\"{}). Continue from exactly where it stopped — do not repeat what is already written.",
+            if sr.tool_calls.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "; {} truncated tool call(s) were discarded and must be re-issued completely",
+                    sr.tool_calls.len()
+                )
+            }
+        ),
+    }));
+    turn.emit_token(format!(
+        "\n\n[System] Output hit the token limit (continuation {length_continues}/{MAX_LENGTH_CONTINUES}) — continuing.\n\n"
+    ));
+    log_app_event(
+        state,
+        "WARN",
+        format!(
+            "output truncated by max_tokens, continuing: session_id={}, continuation={length_continues}, content_chars={}",
+            session_id,
+            sr.content.chars().count()
+        ),
+    );
+    TruncationStep::Continue
+}
+
 pub(crate) async fn run_chat_turn(
     app: AppHandle,
     messages: Vec<ChatMessage>,
@@ -2193,118 +2458,14 @@ pub(crate) async fn run_chat_turn(
         sanitize_tool_pairs_strict(&mut all_messages);
 
         // ── Mid-turn injections ──────────────────────────────────────────────
-        // The user can append new information while the assistant is working
-        // (external state changed, a wrong path, a new constraint). A request
-        // boundary is the only safe place: an `assistant` message carrying
-        // `tool_calls` must stay adjacent to its `tool` results, so the injected
-        // text goes AFTER the whole round, right before the next request.
-        //
-        // A turn whose last request was the final answer never reaches another
-        // boundary — those items stay in the inbox, the window closes with the
-        // turn, and the UI sends the text as a normal next-turn message.
-        let injections = turn.drain_injections();
-        if !injections.is_empty() {
-            for item in &injections {
-                all_messages.push(json!({
-                    "role": "user",
-                    "content": format!("{}\n\n{}", MID_TURN_INJECTION_PREFIX, item.text),
-                }));
-            }
-            log_event(
-                &state,
-                "INFO",
-                format!(
-                    "mid-turn injection delivered: session_id={}, count={}",
-                    session_id,
-                    injections.len()
-                ),
-            );
-            // Only now is the text actually part of a request. The UI keeps
-            // showing an item as "queued" until this event lands, so anything
-            // that never reached a request is re-sent as a normal turn instead
-            // of vanishing.
-            //
-            // `session_id` lets the UI route the event: a turn that outlives
-            // the conversation it started in (a foreground tool still running
-            // after Stop, a confirmation timeout) must not announce its
-            // deliveries inside another chat.
-            let _ = app.emit(
-                crate::events::CHAT_INJECTED,
-                crate::events::ChatInjected {
-                    session_id: session_id.clone(),
-                    items: injections
-                        .iter()
-                        .map(|item| crate::events::ChatInjectedItem {
-                            id: item.id.clone(),
-                            text: item.text.clone(),
-                            created_at_ms: item.created_at_ms,
-                            kind: None,
-                        })
-                        .collect(),
-                },
-            );
-            // The live snapshot keeps the same deliveries: a re-attaching
-            // webview stores them on the assistant row when the turn settles.
-            for item in &injections {
-                turn.record_injection(json!({
-                    "id": item.id,
-                    "text": item.text,
-                    "created_at_ms": item.created_at_ms,
-                }));
-            }
-        }
+        // The only safe place for new user text is a request boundary: see
+        // `deliver_injections`.
+        deliver_injections(&app, &state, &turn, &session_id, &mut all_messages);
 
         // ── Background task results ──────────────────────────────────────────
-        // A background tool call returned a placeholder immediately (the
-        // protocol has no slot for a late `tool` message). Its real output is
-        // delivered here, at a request boundary, as a `user` message — and
-        // announced with `chat-injected` so the UI stores it on the assistant
-        // row and replays it in later turns exactly like a mid-turn injection.
-        let background_results = state.background_tasks.take_deliverable(&session_id);
-        if !background_results.is_empty() {
-            let now_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_millis() as i64)
-                .unwrap_or(0);
-            let mut items = Vec::with_capacity(background_results.len());
-            for delivery in &background_results {
-                let text = format_background_delivery(delivery);
-                all_messages.push(json!({
-                    "role": "user",
-                    "content": text.clone(),
-                }));
-                items.push(crate::events::ChatInjectedItem {
-                    id: delivery.id.clone(),
-                    text,
-                    created_at_ms: now_ms,
-                    kind: Some("background_result".to_string()),
-                });
-            }
-            log_event(
-                &state,
-                "INFO",
-                format!(
-                    "background results delivered: session_id={}, count={}",
-                    session_id,
-                    background_results.len()
-                ),
-            );
-            for item in &items {
-                turn.record_injection(json!({
-                    "id": item.id,
-                    "text": item.text,
-                    "created_at_ms": item.created_at_ms,
-                    "kind": item.kind,
-                }));
-            }
-            let _ = app.emit(
-                crate::events::CHAT_INJECTED,
-                crate::events::ChatInjected {
-                    session_id: session_id.clone(),
-                    items,
-                },
-            );
-        }
+        // Late output arrives at a request boundary as a `user` message: see
+        // `deliver_background_results`.
+        deliver_background_results(&app, &state, &turn, &session_id, &mut all_messages);
 
         // ── Turn budget ──────────────────────────────────────────────────────
         // Count the request that is about to be sent. When the round or
@@ -2317,45 +2478,7 @@ pub(crate) async fn run_chat_turn(
         if let Some(stop) = budget_stop {
             if !wrap_up {
                 wrap_up = true;
-                let (rounds, tool_calls) = turn.budget_snapshot();
-                let reason = if stop == turn_guard::BudgetStop::ToolCalls {
-                    "the tool-call limit was reached"
-                } else {
-                    "the round limit was reached"
-                };
-                log_event(
-                    &state,
-                    "WARN",
-                    format!(
-                        "turn budget exhausted: session_id={}, reason={}, rounds={}, tool_calls={}",
-                        session_id,
-                        stop.as_str(),
-                        rounds,
-                        tool_calls
-                    ),
-                );
-                let _ = app.emit(
-                    crate::events::CHAT_NOTICE,
-                    crate::events::ChatNotice::BudgetExhausted {
-                        session_id: session_id.clone(),
-                        reason: stop.as_str().to_string(),
-                        rounds,
-                        tool_calls,
-                    },
-                );
-                // Appended at the tail as a `user` message: the prompt prefix
-                // stays byte-identical (only new tokens are uncached), and no
-                // strict chat template has to accept a `system` turn appearing
-                // after `tool` results.
-                all_messages.push(json!({
-                    "role": "user",
-                    "content": format!(
-                        "{CONTEXT_BUDGET_MARKER}\nThe tool budget for this turn is spent \
-({rounds} request(s), {tool_calls} tool call(s); {reason}). Do not call any tool. Answer now with \
-the best final answer you can give from the material already collected, and state plainly what is \
-still missing."
-                    ),
-                }));
+                announce_budget_stop(&app, &state, &turn, &session_id, stop, &mut all_messages);
             }
         }
 
@@ -2659,58 +2782,11 @@ still missing."
         // model pick up where it stopped. Truncated tool calls are never
         // executed (see `tool_round`); the model regenerates them.
         if sr.finish_reason == "length" {
-            if length_continues < MAX_LENGTH_CONTINUES {
-                length_continues += 1;
-                if !sr.content.is_empty() {
-                    let mut assistant_msg = json!({
-                        "role": "assistant",
-                        "content": sr.content,
-                    });
-                    if !sr.reasoning_content.is_empty() {
-                        assistant_msg["reasoning_content"] = json!(sr.reasoning_content);
-                    }
-                    all_messages.push(assistant_msg);
-                }
-                all_messages.push(json!({
-                    "role": "user",
-                    "content": format!(
-                        "{CONTEXT_LENGTH_MARKER}\nThe previous response was cut off by the output token limit \
-(finish_reason \"length\"{}). Continue from exactly where it stopped — do not repeat what is already written.",
-                        if sr.tool_calls.is_empty() {
-                            String::new()
-                        } else {
-                            format!(
-                                "; {} truncated tool call(s) were discarded and must be re-issued completely",
-                                sr.tool_calls.len()
-                            )
-                        }
-                    ),
-                }));
-                turn.emit_token(format!(
-                        "\n\n[System] Output hit the token limit (continuation {length_continues}/{MAX_LENGTH_CONTINUES}) — continuing.\n\n"
-                    ));
-                log_event(
-                    &state,
-                    "WARN",
-                    format!(
-                        "output truncated by max_tokens, continuing: session_id={}, continuation={length_continues}, content_chars={}",
-                        session_id,
-                        sr.content.chars().count()
-                    ),
-                );
+            if let TruncationStep::Continue =
+                continue_truncated_round(&state, &turn, &session_id, &sr, &mut all_messages, &mut length_continues)
+            {
                 continue;
             }
-            turn.emit_token("\n\n[System] Output hit the token limit again — ending the turn with the truncated answer.\n\n"
-                    .to_string());
-            log_event(
-                &state,
-                "WARN",
-                format!(
-                    "output truncated by max_tokens, continuation budget spent: session_id={session_id}"
-                ),
-            );
-            // Fall through: the final-answer branch ends the turn with what
-            // the model managed to produce.
         }
 
         // After compression, the previous response was generated against the

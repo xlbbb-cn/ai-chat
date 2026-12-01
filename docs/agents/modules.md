@@ -167,7 +167,14 @@ src-tauri/
     src/lib.rs             #   the three-feed parsers + merge + normalize + `ensure_usable`
     src/bin/build-catalog.rs  # CI entry: download → merge → write model_metadata.json
   src/agents.rs            # sub-agents, orchestration, missions
-  src/db.rs                # SQLite: history, API monitor, interaction log
+  src/db/                  # SQLite, split by concern (paths stay `crate::db::…`):
+    mod.rs                 #   connection open (WAL, busy timeout, lock), schema + its verifier
+    history.rs             #   transcript rows + their turn ids, attachment payloads, sessions,
+                           #     session meta, summaries, search
+    logs.rs                #   interaction log: payload packing, the prompt chain, compaction
+                           #     and retention (the `api_requests` table lives with it)
+    monitor.rs             #   what the Monitor panel reads: interaction queries, session stats
+    tests.rs               #   the storage test module (`#[cfg(test)] mod tests;`)
   src/logger.rs            # file + println AppLogger
   src/webview_menu.rs      # release-only: the webview's own context menu off
                            #   (WebView2 settings on Windows, page guard elsewhere)

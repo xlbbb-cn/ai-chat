@@ -1271,8 +1271,294 @@ fn take_sse_lines(buffer: &mut Vec<u8>) -> Vec<String> {
     lines
 }
 
+/// One attempt's accumulators.
+///
+/// Every cancellation point in a round returns the same partial result, and the
+/// old code spelled its six arguments out at nine sites: the control flow was
+/// all there, but it read as bookkeeping. `acc.cancelled()` says it once.
+struct RoundAccumulator {
+    finish_reason: String,
+    tool_calls: Vec<(String, String, String)>,
+    content: String,
+    reasoning_content: String,
+    prompt_tokens: u32,
+    completion_tokens: u32,
+    cached_tokens: Option<u32>,
+    got_tool_calls: bool,
+    meter: StreamMeter,
+}
+
+impl RoundAccumulator {
+    fn new() -> Self {
+        Self {
+            finish_reason: String::new(),
+            tool_calls: Vec::new(),
+            content: String::new(),
+            reasoning_content: String::new(),
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            cached_tokens: None,
+            got_tool_calls: false,
+            // Started before the request goes out, so the first delta's latency
+            // includes the upstream round trip (that wait is what "thinking
+            // time" feels like to the user).
+            meter: StreamMeter::new(),
+        }
+    }
+
+    /// The partial round a Stop hands back.
+    fn cancelled(&self) -> Result<StreamResult, String> {
+        Ok(cancelled_result(
+            &self.content,
+            &self.reasoning_content,
+            self.prompt_tokens,
+            self.completion_tokens,
+            self.cached_tokens,
+            self.meter.timing,
+        ))
+    }
+
+    /// Nothing usable arrived in this attempt, so a retry can replace it whole.
+    fn retry_is_safe(&self) -> bool {
+        self.content.is_empty() && self.tool_calls.is_empty()
+    }
+
+    /// The finished round, with the two normalisations that guard the *next*
+    /// request's tool pairing.
+    fn into_result(mut self) -> StreamResult {
+        ensure_tool_call_ids(&mut self.tool_calls);
+        StreamResult {
+            finish_reason: self.finish_reason,
+            tool_calls: self.tool_calls,
+            content: self.content,
+            reasoning_content: self.reasoning_content,
+            prompt_tokens: self.prompt_tokens,
+            completion_tokens: self.completion_tokens,
+            cached_tokens: self.cached_tokens,
+            timing: self.meter.timing,
+        }
+    }
+}
+
+/// What waiting for the response headers produced.
+enum SendOutcome {
+    Response(reqwest::Response),
+    /// The user stopped the turn while the request was in flight.
+    Stopped,
+    /// The transport failed, stringified the way the retry rules expect.
+    Failed(String),
+}
+
+/// Wait for the response headers, keeping Stop observable.
+///
+/// A request queued behind a busy slot (llama.cpp `-np 1`, a full relay) sends
+/// nothing at all until the slot frees, and a plain `await` here ignored Stop
+/// until it did — then started the generation anyway. Polling the send future
+/// keeps the flag observable; dropping it closes the socket.
+async fn send_with_cancel(
+    request: reqwest::RequestBuilder,
+    cancelled: &AtomicBool,
+) -> SendOutcome {
+    let send = request.send();
+    tokio::pin!(send);
+    loop {
+        if cancelled.load(Ordering::SeqCst) {
+            return SendOutcome::Stopped;
+        }
+        match tokio::time::timeout(CANCEL_POLL_INTERVAL, &mut send).await {
+            // Sliced out: back to the top, which re-reads the flag.
+            Err(_elapsed) => continue,
+            Ok(Ok(res)) => return SendOutcome::Response(res),
+            Ok(Err(err)) => return SendOutcome::Failed(err.to_string()),
+        }
+    }
+}
+
+/// Read a non-success response body in slices, so an upstream that stalls
+/// mid-error-body cannot hold the turn (and the socket) past a Stop.
+/// `None` means the user stopped while the body was still arriving.
+async fn read_error_body(res: reqwest::Response, cancelled: &AtomicBool) -> Option<String> {
+    let mut bytes = Vec::new();
+    let mut stream = res.bytes_stream();
+    loop {
+        if cancelled.load(Ordering::SeqCst) {
+            return None;
+        }
+        match poll_chunk(&mut stream).await {
+            ChunkPoll::Idle => continue,
+            ChunkPoll::End => break,
+            ChunkPoll::Item(Ok(chunk)) => bytes.extend_from_slice(&chunk),
+            ChunkPoll::Item(Err(_)) => break,
+        }
+    }
+    Some(String::from_utf8_lossy(&bytes).to_string())
+}
+
+/// What one SSE line asked the stream loop to do.
+enum LineAction {
+    /// Empty, a comment, or an unparsable payload: nothing to fold in.
+    Ignored,
+    /// A chunk was folded into the accumulators.
+    Applied,
+    /// The `[DONE]` sentinel: the body is complete.
+    Done,
+}
+
+/// Fold one SSE line into `acc`.
+///
+/// Shared by the chunk loop and the unterminated tail, which used to carry two
+/// copies of this parse that had to be kept in step by hand.
+fn apply_sse_line(
+    app: &AppHandle,
+    line: &str,
+    opts: &StreamOptions<'_>,
+    acc: &mut RoundAccumulator,
+) -> LineAction {
+    let line = line.trim();
+    if line.is_empty() {
+        return LineAction::Ignored;
+    }
+    // SSE payloads tolerate a missing space after the colon; some relays send
+    // `data:[DONE]` / `data:{...}` without one, and the old exact `data: ` match
+    // silently dropped those lines.
+    let Some(payload) = line.strip_prefix("data:").map(str::trim_start) else {
+        return LineAction::Ignored;
+    };
+    if payload == "[DONE]" {
+        return LineAction::Done;
+    }
+    if payload.is_empty() {
+        return LineAction::Ignored;
+    }
+    let Ok(parsed) = serde_json::from_str::<Value>(payload) else {
+        return LineAction::Ignored;
+    };
+    process_stream_chunk(
+        app,
+        &parsed,
+        opts,
+        &mut acc.finish_reason,
+        &mut acc.tool_calls,
+        &mut acc.content,
+        &mut acc.reasoning_content,
+        &mut acc.prompt_tokens,
+        &mut acc.completion_tokens,
+        &mut acc.cached_tokens,
+        &mut acc.got_tool_calls,
+        &mut acc.meter,
+    );
+    LineAction::Applied
+}
+
+/// What the body of a streamed response produced.
+enum StreamBody {
+    /// The upstream stopped sending.
+    Ended { saw_done: bool },
+    /// The connection dropped and the retry rules allow another attempt.
+    Dropped(String),
+    /// The connection dropped and must not be retried: the turn fails here.
+    Broken(String),
+    /// The user stopped the turn mid-stream.
+    Stopped,
+}
+
+/// Consume the response body into `acc`, keeping Stop observable throughout.
+async fn read_stream_body(
+    app: &AppHandle,
+    res: reqwest::Response,
+    opts: &StreamOptions<'_>,
+    cancelled: &AtomicBool,
+    attempt: usize,
+    acc: &mut RoundAccumulator,
+) -> StreamBody {
+    let mut saw_done = false;
+    let mut dropped: Option<String> = None;
+    let mut stream = res.bytes_stream();
+    let mut buffer: Vec<u8> = Vec::new();
+
+    'stream: loop {
+        if cancelled.load(Ordering::SeqCst) {
+            return StreamBody::Stopped;
+        }
+        // Sliced wait instead of `stream.next().await`: `ChunkPoll::Idle` loops
+        // back to the check above, which returns the partial round, drops the
+        // body and lets the OS close the socket — so a Stop reaches the
+        // upstream even while it streams nothing.
+        let chunk = match poll_chunk(&mut stream).await {
+            ChunkPoll::Idle => continue,
+            ChunkPoll::End => break,
+            ChunkPoll::Item(chunk) => chunk,
+        };
+        let bytes = match chunk {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                let err = err.to_string();
+                // A connection that drops mid-stream is retried even when
+                // tokens already arrived: the `chat-retry` event carries
+                // exactly what this attempt streamed, so a UI appending
+                // tokens live can drop that tail before the retry
+                // re-streams the response. Sub-agent task rows have no
+                // clear event yet, so they keep the fail-fast path when
+                // something was already streamed.
+                let can_retry = is_retryable_network_error(&err)
+                    && attempt < STREAM_MAX_RETRIES
+                    && (opts.task_id.is_none() || acc.retry_is_safe());
+                if !can_retry {
+                    return StreamBody::Broken(err);
+                }
+                dropped = Some(err);
+                break 'stream;
+            }
+        };
+        buffer.extend_from_slice(&bytes);
+
+        for line in take_sse_lines(&mut buffer) {
+            if cancelled.load(Ordering::SeqCst) {
+                return StreamBody::Stopped;
+            }
+            if matches!(apply_sse_line(app, &line, opts, acc), LineAction::Done) {
+                saw_done = true;
+                break 'stream;
+            }
+        }
+    }
+
+    // A stream that ends without a final newline still owes one last line.
+    // Only this tail is decoded leniently: here a cut really did land
+    // mid-character and there is nothing left to wait for.
+    let trailing = String::from_utf8_lossy(&buffer);
+    if matches!(apply_sse_line(app, &trailing, opts, acc), LineAction::Done) {
+        saw_done = true;
+    }
+
+    match dropped {
+        Some(err) => StreamBody::Dropped(err),
+        None => StreamBody::Ended { saw_done },
+    }
+}
+
+/// Report a request failure the turn could not retry away.
+fn emit_request_error(app: &AppHandle, opts: &StreamOptions<'_>, err: &str) {
+    if !opts.emit_errors {
+        return;
+    }
+    let _ = app.emit(
+        crate::events::CHAT_ERROR,
+        crate::events::ChatError {
+            turn_id: opts.turn_id.map(str::to_string),
+            error: err.to_string(),
+        },
+    );
+}
+
 /// Stream one completion request according to `opts`.
 /// Returns StreamResult with finish_reason, accumulated tool_calls, content, and token counts.
+///
+/// The shape is one attempt per loop turn: send, read the error body, stream the
+/// body, then decide whether this round is an answer, a retry or a failure. Each
+/// of those steps is a function of its own, because every one of them can be
+/// interrupted by Stop and that logic is easier to trust when it sits next to
+/// the wait it guards.
 pub async fn stream_llm_request(
     app: &AppHandle,
     client: &Client,
@@ -1292,20 +1578,7 @@ pub async fn stream_llm_request(
     let mut last_err: Option<String> = None;
 
     for attempt in 1..=STREAM_MAX_RETRIES {
-        // Started before the request goes out, so the first delta's latency
-        // includes the upstream round trip (that wait is what "thinking time"
-        // feels like to the user).
-        let mut meter = StreamMeter::new();
-        // Round accumulators, declared out here so every cancellation point —
-        // including the one that fires while the response headers are still
-        // pending — can return the partial round.
-        let mut finish_reason = String::new();
-        let mut tool_calls: Vec<(String, String, String)> = Vec::new();
-        let mut content = String::new();
-        let mut reasoning_content = String::new();
-        let mut prompt_tokens: u32 = 0;
-        let mut completion_tokens: u32 = 0;
-        let mut cached_tokens: Option<u32> = None;
+        let mut acc = RoundAccumulator::new();
         let mut request = client
             .post(url)
             .header(reqwest::header::ACCEPT, "text/event-stream");
@@ -1313,92 +1586,34 @@ pub async fn stream_llm_request(
             request = request.bearer_auth(api_key);
         }
         request = apply_request_headers(request, opts.headers);
-        // Waiting for the response headers is a silent window too: a request
-        // queued behind a busy slot (llama.cpp `-np 1`, a full relay) sends
-        // nothing at all until the slot frees, and a plain `await` here ignored
-        // Stop until it did — then started the generation anyway. Polling the
-        // send future keeps the flag observable; dropping it closes the socket.
-        let send = request.json(&req_body).send();
-        tokio::pin!(send);
-        let send_result = loop {
-            if cancelled.load(Ordering::SeqCst) {
-                return Ok(cancelled_result(
-                    &content,
-                    &reasoning_content,
-                    prompt_tokens,
-                    completion_tokens,
-                    cached_tokens,
-                    meter.timing,
-                ));
-            }
-            match tokio::time::timeout(CANCEL_POLL_INTERVAL, &mut send).await {
-                // Sliced out: back to the top, which re-reads the flag.
-                Err(_elapsed) => continue,
-                Ok(res) => break res.map_err(|e| e.to_string()),
-            }
-        };
-        let res = match send_result {
-            Ok(res) => res,
-            Err(err) => {
+
+        let res = match send_with_cancel(request.json(&req_body), cancelled).await {
+            SendOutcome::Stopped => return acc.cancelled(),
+            SendOutcome::Response(res) => res,
+            SendOutcome::Failed(err) => {
                 let retryable = is_retryable_network_error(&err) && attempt < STREAM_MAX_RETRIES;
                 last_err = Some(err.clone());
-                if retryable {
-                    // A stop during the wait must not be turned into a retry.
-                    if cancelled.load(Ordering::SeqCst) {
-                        return Ok(cancelled_result(
-                            &content,
-                            &reasoning_content,
-                            prompt_tokens,
-                            completion_tokens,
-                            cached_tokens,
-                            meter.timing,
-                        ));
-                    }
-                    if cancellable_sleep(Duration::from_millis(retry_backoff_ms(attempt)), cancelled).await
-                    {
-                        return Ok(cancelled_result(
-                            &content,
-                            &reasoning_content,
-                            prompt_tokens,
-                            completion_tokens,
-                            cached_tokens,
-                            meter.timing,
-                        ));
-                    }
-                    continue;
+                if !retryable {
+                    return Err(err);
                 }
-                return Err(err);
+                // A stop during the wait must not be turned into a retry.
+                if cancelled.load(Ordering::SeqCst) {
+                    return acc.cancelled();
+                }
+                if cancellable_sleep(Duration::from_millis(retry_backoff_ms(attempt)), cancelled)
+                    .await
+                {
+                    return acc.cancelled();
+                }
+                continue;
             }
         };
 
         if !res.status().is_success() {
             let status = res.status();
             let retry_after = parse_retry_after_header(res.headers());
-            // The error body is read in slices for the same reason the response
-            // is: an upstream that stalls mid-error-body must not hold the turn
-            // (and the socket) past a Stop.
-            let err_body = {
-                let mut bytes = Vec::new();
-                let mut stream = res.bytes_stream();
-                loop {
-                    if cancelled.load(Ordering::SeqCst) {
-                        return Ok(cancelled_result(
-                            &content,
-                            &reasoning_content,
-                            prompt_tokens,
-                            completion_tokens,
-                            cached_tokens,
-                            meter.timing,
-                        ));
-                    }
-                    match poll_chunk(&mut stream).await {
-                        ChunkPoll::Idle => continue,
-                        ChunkPoll::End => break,
-                        ChunkPoll::Item(Ok(chunk)) => bytes.extend_from_slice(&chunk),
-                        ChunkPoll::Item(Err(_)) => break,
-                    }
-                }
-                String::from_utf8_lossy(&bytes).to_string()
+            let Some(err_body) = read_error_body(res, cancelled).await else {
+                return acc.cancelled();
             };
             let err = extract_upstream_error_message(&err_body);
             let retryable = (is_retryable_http_error_body(&err_body) || is_retryable_status(status))
@@ -1408,14 +1623,7 @@ pub async fn stream_llm_request(
                 // Same guard as the network-error branch: the status was read
                 // for nothing when the user already stopped the turn.
                 if cancelled.load(Ordering::SeqCst) {
-                    return Ok(cancelled_result(
-                        &content,
-                        &reasoning_content,
-                        prompt_tokens,
-                        completion_tokens,
-                        cached_tokens,
-                        meter.timing,
-                    ));
+                    return acc.cancelled();
                 }
                 if cancellable_sleep(
                     retry_after.unwrap_or_else(|| Duration::from_millis(retry_backoff_ms(attempt))),
@@ -1423,188 +1631,37 @@ pub async fn stream_llm_request(
                 )
                 .await
                 {
-                    return Ok(cancelled_result(
-                        &content,
-                        &reasoning_content,
-                        prompt_tokens,
-                        completion_tokens,
-                        cached_tokens,
-                        meter.timing,
-                    ));
+                    return acc.cancelled();
                 }
                 continue;
             }
-            if opts.emit_errors {
-                let _ = app.emit(
-                    crate::events::CHAT_ERROR,
-                    crate::events::ChatError {
-                        turn_id: opts.turn_id.map(str::to_string),
-                        error: err.clone(),
-                    },
-                );
-            }
+            emit_request_error(app, &opts, &err);
             return Err(err);
         }
 
-        let mut got_tool_calls = false;
-        let mut saw_done = false;
-        let mut stream_error: Option<String> = None;
-
-        let mut stream = res.bytes_stream();
-        let mut buffer: Vec<u8> = Vec::new();
-
-        'stream_loop: loop {
-            if cancelled.load(Ordering::SeqCst) {
-                return Ok(cancelled_result(
-                    &content,
-                    &reasoning_content,
-                    prompt_tokens,
-                    completion_tokens,
-                    cached_tokens,
-                    meter.timing,
-                ));
-            }
-            // Sliced wait instead of `stream.next().await`: `ChunkPoll::Idle`
-            // loops back to the check above, which returns the partial round,
-            // drops the body and lets the OS close the socket — so a Stop
-            // reaches the upstream even while it streams nothing.
-            let chunk = match poll_chunk(&mut stream).await {
-                ChunkPoll::Idle => continue,
-                ChunkPoll::End => break 'stream_loop,
-                ChunkPoll::Item(chunk) => chunk,
+        let (saw_done, dropped) =
+            match read_stream_body(app, res, &opts, cancelled, attempt, &mut acc).await {
+                StreamBody::Stopped => return acc.cancelled(),
+                StreamBody::Broken(err) => return Err(err),
+                StreamBody::Dropped(err) => (false, Some(err)),
+                StreamBody::Ended { saw_done } => (saw_done, None),
             };
-            let bytes = match chunk {
-                Ok(bytes) => bytes,
-                Err(err) => {
-                    let err = err.to_string();
-                    // A connection that drops mid-stream is retried even when
-                    // tokens already arrived: the `chat-retry` event carries
-                    // exactly what this attempt streamed, so a UI appending
-                    // tokens live can drop that tail before the retry
-                    // re-streams the response. Sub-agent task rows have no
-                    // clear event yet, so they keep the fail-fast path when
-                    // something was already streamed.
-                    let can_retry = is_retryable_network_error(&err)
-                        && attempt < STREAM_MAX_RETRIES
-                        && (opts.task_id.is_none()
-                            || (content.is_empty() && tool_calls.is_empty()));
-                    if can_retry {
-                        stream_error = Some(err);
-                        break 'stream_loop;
-                    }
-                    return Err(err);
-                }
-            };
-            buffer.extend_from_slice(&bytes);
 
-            for line in take_sse_lines(&mut buffer) {
-
-                if cancelled.load(Ordering::SeqCst) {
-                    return Ok(cancelled_result(
-                        &content,
-                        &reasoning_content,
-                        prompt_tokens,
-                        completion_tokens,
-                        cached_tokens,
-                        meter.timing,
-                    ));
-                }
-                let line = line.trim();
-                if line.is_empty() {
-                    continue;
-                }
-                // SSE payloads tolerate a missing space after the colon; some
-                // relays send `data:[DONE]` / `data:{...}` without one, and the
-                // old exact `data: ` match silently dropped those lines.
-                let Some(payload) = line.strip_prefix("data:").map(str::trim_start) else {
-                    continue;
-                };
-                if payload == "[DONE]" {
-                    saw_done = true;
-                    break 'stream_loop;
-                }
-                if payload.is_empty() {
-                    continue;
-                }
-                let Ok(parsed) = serde_json::from_str::<Value>(payload) else {
-                    continue;
-                };
-                process_stream_chunk(
-                    app,
-                    &parsed,
-                    &opts,
-                    &mut finish_reason,
-                    &mut tool_calls,
-                    &mut content,
-                    &mut reasoning_content,
-                    &mut prompt_tokens,
-                    &mut completion_tokens,
-                    &mut cached_tokens,
-                    &mut got_tool_calls,
-                    &mut meter,
-                );
-            }
-        }
-
-        // A stream that ends without a final newline still owes one last line.
-        // Only this tail is decoded leniently: here a cut really did land
-        // mid-character and there is nothing left to wait for.
-        let trailing_line = String::from_utf8_lossy(&buffer);
-        let trailing_line = trailing_line.trim();
-        if !trailing_line.is_empty() {
-            if let Some(payload) = trailing_line.strip_prefix("data:").map(str::trim_start) {
-                if payload == "[DONE]" {
-                    saw_done = true;
-                } else if !payload.is_empty() {
-                    if let Ok(parsed) = serde_json::from_str::<Value>(payload) {
-                        process_stream_chunk(
-                            app,
-                            &parsed,
-                            &opts,
-                            &mut finish_reason,
-                            &mut tool_calls,
-                            &mut content,
-                            &mut reasoning_content,
-                            &mut prompt_tokens,
-                            &mut completion_tokens,
-                            &mut cached_tokens,
-                            &mut got_tool_calls,
-                            &mut meter,
-                        );
-                    }
-                }
-            }
-        }
-
-        if let Some(err) = stream_error {
+        if let Some(err) = dropped {
             // The return below closes the socket; a stopped turn must not reopen
             // it as a retry (this is the window where a `timed out` read was
             // re-sent as a whole new request after Stop).
             if cancelled.load(Ordering::SeqCst) {
-                return Ok(cancelled_result(
-                    &content,
-                    &reasoning_content,
-                    prompt_tokens,
-                    completion_tokens,
-                    cached_tokens,
-                    meter.timing,
-                ));
+                return acc.cancelled();
             }
-            // Announce AFTER the trailing-line processing above, so the
-            // payload covers everything this attempt streamed (a chunk
+            // Announce AFTER the body loop has folded in its trailing line, so
+            // the payload covers everything this attempt streamed (a chunk
             // boundary can split the error from a complete final line).
-            announce_stream_retry(app, &opts, &content, &reasoning_content);
+            announce_stream_retry(app, &opts, &acc.content, &acc.reasoning_content);
             last_err = Some(err);
             if cancellable_sleep(Duration::from_millis(retry_backoff_ms(attempt)), cancelled).await
             {
-                return Ok(cancelled_result(
-                    &content,
-                    &reasoning_content,
-                    prompt_tokens,
-                    completion_tokens,
-                    cached_tokens,
-                    meter.timing,
-                ));
+                return acc.cancelled();
             }
             continue;
         }
@@ -1615,52 +1672,30 @@ pub async fn stream_llm_request(
         // a clean EOF is indistinguishable from a complete body). Ending the
         // turn there silently truncated the reply, so treat it as an error:
         // retryable when nothing usable arrived, a visible failure otherwise.
-        if finish_reason.is_empty() && !saw_done {
+        if acc.finish_reason.is_empty() && !saw_done {
             // An upstream that ends the stream because the client went away is
             // a stop, not a truncation: retrying here would re-ask the model.
             if cancelled.load(Ordering::SeqCst) {
-                return Ok(cancelled_result(
-                    &content,
-                    &reasoning_content,
-                    prompt_tokens,
-                    completion_tokens,
-                    cached_tokens,
-                    meter.timing,
-                ));
+                return acc.cancelled();
             }
             let err = format!(
                 "stream closed without finish_reason/[DONE] (received {} chars, {} tool call(s))",
-                content.chars().count(),
-                tool_calls.len()
+                acc.content.chars().count(),
+                acc.tool_calls.len()
             );
-            let can_retry = attempt < STREAM_MAX_RETRIES
-                && (opts.task_id.is_none()
-                    || (content.is_empty() && tool_calls.is_empty()));
+            let can_retry =
+                attempt < STREAM_MAX_RETRIES && (opts.task_id.is_none() || acc.retry_is_safe());
             last_err = Some(err.clone());
             if can_retry {
-                announce_stream_retry(app, &opts, &content, &reasoning_content);
-                if cancellable_sleep(Duration::from_millis(retry_backoff_ms(attempt)), cancelled).await
+                announce_stream_retry(app, &opts, &acc.content, &acc.reasoning_content);
+                if cancellable_sleep(Duration::from_millis(retry_backoff_ms(attempt)), cancelled)
+                    .await
                 {
-                    return Ok(cancelled_result(
-                        &content,
-                        &reasoning_content,
-                        prompt_tokens,
-                        completion_tokens,
-                        cached_tokens,
-                        meter.timing,
-                    ));
+                    return acc.cancelled();
                 }
                 continue;
             }
-            if opts.emit_errors {
-                let _ = app.emit(
-                    crate::events::CHAT_ERROR,
-                    crate::events::ChatError {
-                        turn_id: opts.turn_id.map(str::to_string),
-                        error: err.clone(),
-                    },
-                );
-            }
+            emit_request_error(app, &opts, &err);
             return Err(err);
         }
 
@@ -1670,73 +1705,39 @@ pub async fn stream_llm_request(
         // after a mission report is injected). Nothing usable arrived, so this
         // is not an answer — retry while attempts remain, then fail loudly
         // instead of letting the turn end on an empty reply.
-        if is_empty_completion(&content, &tool_calls) {
+        if is_empty_completion(&acc.content, &acc.tool_calls) {
             if cancelled.load(Ordering::SeqCst) {
-                return Ok(cancelled_result(
-                    &content,
-                    &reasoning_content,
-                    prompt_tokens,
-                    completion_tokens,
-                    cached_tokens,
-                    meter.timing,
-                ));
+                return acc.cancelled();
             }
             let err = format!(
                 "empty completion: no content and no tool call (finish_reason: {}, {} reasoning char(s))",
-                if finish_reason.is_empty() {
+                if acc.finish_reason.is_empty() {
                     "(none)"
                 } else {
-                    finish_reason.as_str()
+                    acc.finish_reason.as_str()
                 },
-                reasoning_content.chars().count()
+                acc.reasoning_content.chars().count()
             );
             last_err = Some(err.clone());
             if attempt < STREAM_MAX_RETRIES {
-                announce_stream_retry(app, &opts, &content, &reasoning_content);
-                if cancellable_sleep(Duration::from_millis(retry_backoff_ms(attempt)), cancelled).await
+                announce_stream_retry(app, &opts, &acc.content, &acc.reasoning_content);
+                if cancellable_sleep(Duration::from_millis(retry_backoff_ms(attempt)), cancelled)
+                    .await
                 {
-                    return Ok(cancelled_result(
-                        &content,
-                        &reasoning_content,
-                        prompt_tokens,
-                        completion_tokens,
-                        cached_tokens,
-                        meter.timing,
-                    ));
+                    return acc.cancelled();
                 }
                 continue;
             }
-            if opts.emit_errors {
-                let _ = app.emit(
-                    crate::events::CHAT_ERROR,
-                    crate::events::ChatError {
-                        turn_id: opts.turn_id.map(str::to_string),
-                        error: err.clone(),
-                    },
-                );
-            }
+            emit_request_error(app, &opts, &err);
             return Err(err);
         }
 
         // Sub-agent mode: clear tool_calls if the LLM never signalled tool use
-        if !got_tool_calls && opts.task_id.is_some() {
-            tool_calls.clear();
+        if !acc.got_tool_calls && opts.task_id.is_some() {
+            acc.tool_calls.clear();
         }
 
-        // Providers that stream tool calls without ids must still get a valid
-        // round back on the next request; see `ensure_tool_call_ids`.
-        ensure_tool_call_ids(&mut tool_calls);
-
-        return Ok(StreamResult {
-            finish_reason,
-            tool_calls,
-            content,
-            reasoning_content,
-            prompt_tokens,
-            completion_tokens,
-            cached_tokens,
-            timing: meter.timing,
-        });
+        return Ok(acc.into_result());
     }
 
     Err(last_err.unwrap_or_else(|| "stream request failed after retries".to_string()))
