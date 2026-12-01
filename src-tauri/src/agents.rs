@@ -664,7 +664,7 @@ pub(crate) fn list_agent_missions(
         .map(|agent| (agent.id, agent.name))
         .collect::<std::collections::HashMap<_, _>>();
 
-    let db = state.db.lock().unwrap();
+    let db = crate::db::lock_db(&state);
     let rows: Vec<MissionRow> = {
         let mut stmt = db
             .prepare(

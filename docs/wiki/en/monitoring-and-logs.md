@@ -39,7 +39,7 @@ Top controls:
 
 - **Auto-refresh**: every 2 seconds;
 - **Clear logs**: delete **all** rows from `api_requests` and `interaction_log` (not filtered by session); chat history is untouched;
-- **Compact database**: apply the retention window, cut oversized log rows down to the payload budget, move the transcript's inline image payloads into `.data/attachments/`, then `VACUUM` to reclaim disk space;
+- **Compact database**: apply the retention window, cut oversized log rows down to the payload budget, move the transcript's inline image payloads into `.data/attachments/`, then `VACUUM` to reclaim disk space. It refuses while a conversation is still running: the rewrite locks the whole file for seconds, while a running turn's transcript is written by the interface only *after* the turn ends — that write would lose the lock and the turn with it;
 - **Compact after deleting a chat**: with this on, deleting one session does the same thing automatically (this switch moved here from Settings → Debug).
 
 ### What is logged

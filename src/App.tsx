@@ -3830,6 +3830,7 @@ export default function App() {
           undefined,
           undefined,
           turnUsage,
+          currentTurnIdRef.current ?? undefined,
         )
           .then((dbId) => {
             setMessages((prev) =>
@@ -3926,6 +3927,7 @@ export default function App() {
             err,
             "error",
             turnUsage,
+            currentTurnIdRef.current ?? undefined,
           )
             .then((dbId) => {
               setMessages((prev) =>
@@ -4285,6 +4287,7 @@ export default function App() {
           undefined,
           undefined,
           turnUsage,
+          currentTurnIdRef.current ?? undefined,
         )
           .then((dbId) => {
             setMessages((prev) =>
@@ -4379,6 +4382,7 @@ export default function App() {
             err,
             "error",
             turnUsage,
+            currentTurnIdRef.current ?? undefined,
           )
             .then((dbId) => {
               setMessages((prev) =>
@@ -4812,6 +4816,7 @@ export default function App() {
           undefined,
           "stopped",
           turnUsage,
+          currentTurnIdRef.current ?? undefined,
         )
           .then((dbId) => {
             setMessages((prev) =>

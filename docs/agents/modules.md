@@ -54,10 +54,23 @@ This is enforced by the skills/tools layer. Don't add code that lets a skill esc
 
 ### Turn identity — Stop, superseded turns, resumed plans
 
+- **`is_active` and `streaming` answer different questions, and the transcript commands need the second one.** `TurnRegistry::is_active` stays true until the registry entry goes, which is only after `end_turn_cleanup` — yet `chat-done` was already emitted from inside the turn, so both the turn's transcript write and a retry legitimately happen while `is_active` still holds. `TurnRegistry::streaming` is true only for a registered turn whose end has **not** been announced, i.e. tokens can still arrive; that is what `delete_message`, `delete_messages_after` and `fork_session` refuse, because rolling a transcript back under a live stream simply brings the deleted rows straight back. Whole-file rewrites are the opposite case: `startup_maintenance` and `compact_database` gate on `turns.any()`, since there the danger is a *pending* write losing the lock to a `VACUUM`, and a pending write outlives the announcement.
 - **Every `chat-*` payload names the turn it belongs to.** `chat-token` / `chat-reasoning-token` / `chat-retry` / `chat-error` / `chat-done` carry `{ turn_id, … }`, where `turn_id` is the id the frontend minted in `chatCompletion` (`api.ts`, `newTurnId`) and passed to `chat_completion`. `api.ts` drops any payload that is not tagged with its own id. A stopped turn keeps emitting for seconds while its foreground tool returns, its sub-agents tear down and a background hold expires; before this, its `chat-done` closed the *next* turn's transcript (empty bubble, then nothing). New emitters must tag — an untagged `chat-*` payload is invisible to the UI.
 - **`stream.rs` carries the id as `StreamOptions::turn_id`; the turn base emits through `turn.emit_token` / `turn.emit_done` / `turn.emit_error`.** Sub-agent, planner, summarizer and maintenance requests pass `turn_id: None`: their events are their own (`agent-task-*`, `agent-planner-*`, `evolution-maintenance-*`), never chat events.
 - **Turn-end cleanup belongs to the turn that ended.** `end_turn_cleanup(app, turn)` skips all of it (background-task shutdown, `background-waiting: 0`, serve teardown, private MCP pool shutdown) when `TurnRegistry::superseded` already says a newer turn owns that session: the user pressed Stop and sent the next message before this one finished unwinding, and those tasks belong to the new turn. `chat_completion` publishes the base (`AppState::begin_turn`) before any side effect and removes it from the registry only after cleanup, so the window id is what cleanup and the removal key on.
 - **Stop clears the plan; with the tool disabled it only settles it.** `stop_chat_completion` asks `todos_tool_enabled` whether `effective_tools()` offers `todo_list` (or the legacy `todo`). Enabled: `todos::archive_on_stop` rotates the active list — the abandoned plan stays on disk under the session's `lists/` directory — and emits `todo-state` with `type: "todo_list_changed"` and the fresh empty summary, which empties the panel, and leaves both the next prompt block and the goal loop with nothing to resume. A list with no live item (nothing `pending`/`in_progress`) is not rotated, so repeated Stops create no empty files. Disabled: `todos::settle_interrupted` keeps the list for a later re-enable and only puts every `in_progress` item back to `pending` (`type: "todo_state"`), because nothing is running and the next turn must not resume an item that looks busy. The transcript panel is gated on the same id (`App.tsx::isTodoToolSelected` → `ChatMessage` → `TodoList`), so a disabled tool never shows a plan it cannot advance.
+
+- **The turn's terminal transcript row is written by the backend, and the webview's write is an upsert over it.** `TurnEndGuard::finish` (`turn/lifecycle.rs`) calls `db::save_turn_transcript` with `LlmTurn::snapshot()` — content, reasoning, tool calls, injections and a `TurnUsageMeta`-shaped `usage_meta` — under the `turn_id` the webview minted, which `history` now indexes uniquely per `(session_id, turn_id, role)`. Until this existed the webview was the only writer, so everything between the last token and its `saveHistory` invoke was unrecoverable: a reload, a crash or a `process_guard` kill in that window lost the whole turn with nothing on disk to say it had run. The two writers are deliberately asymmetric — the backend inserts with `ON CONFLICT DO NOTHING` (it must never clobber a row the UI already stored, with its settled tool rows and stripped control markers) and `saveHistory` upserts with `DO UPDATE` — which makes the result independent of who lands first. `TurnEnding` (set by `emit_done` / `emit_error`, both one-way) decides the row's `status`, and a turn that produced neither text nor a tool call writes nothing. The user row carries no `turn_id`: the id is minted inside `chatCompletion`, after that write.
+
+- **A round's log rows are written off the async worker.** `log_request_round`
+  hands the two `INSERT`s (`api_requests`, `interaction_log`) to
+  `spawn_blocking`: they go through the one connection the UI commands share,
+  and doing them on the streaming worker let a turn's own bookkeeping sit in a
+  `busy_timeout` wait with a user command queued behind it. Nothing reads them
+  back inside the turn, so the write is fire-and-forget. The turn-end transcript
+  row is the deliberate exception — it is a single `INSERT` on the path that
+  ends the turn, it has to land before the process can die, and handing it to
+  the blocking pool would queue it behind whatever is there.
 
 ## Project layout
 
@@ -112,7 +125,8 @@ src-tauri/
     registry.rs           #   TurnRegistry (session → base, concurrency, supersede)
     guard.rs              #   TurnBudget / ToolFailureGuard (ex turn_guard.rs)
     commands.rs           #   stop / inject / list_active_turns / get_turn_snapshot
-    lifecycle.rs          #   turn-end teardown (background tasks, serve, MCP pool)
+    lifecycle.rs          #   turn-end teardown (background tasks, serve, MCP pool,
+                          #     terminal transcript row)
   src/agents.rs           # sub-agent types, runtime config, missions, orchestration
   src/agents/
     mission_tools.rs       #   mission-ledger tools (add/update/list/accomplish)

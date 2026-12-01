@@ -396,7 +396,9 @@ fn reopen_workspace_db(state: &AppState, workspace_dir: &PathBuf) -> Result<(), 
             .unwrap()
             .log("WARN", &format!("Orphan session sweep failed: {err}")),
     }
-    *state.db.lock().unwrap() = db;
+    // Swapping the connection in is exactly where a poisoned lock would strand
+    // the workspace switch, and the fresh connection is the point either way.
+    *db::lock_db(state) = db;
     Ok(())
 }
 
@@ -2100,7 +2102,23 @@ pub fn run() {
             // panel or self-evolution); skill listing tolerates its absence.
 
             let db_path = workspace::db_path(&workspace_dir);
-            let db = db::open_db(&db_path).expect("failed to open workspace database");
+            // An unusable database used to abort startup here. A corrupt page
+            // (the job-object kill at exit can leave a hot journal), a
+            // read-only or full `.data` directory, or a second instance
+            // holding the file must not make the app unopenable with no
+            // explanation — `reopen_workspace_db` already reports this same
+            // failure instead of panicking, so fall back to an in-memory
+            // transcript and record why once there is a logger to record it in.
+            let (db, db_fallback) = match db::open_db(&db_path) {
+                Ok(db) => (db, None),
+                Err(err) => (
+                    db::open_memory_db().expect("an in-memory database always opens"),
+                    Some(format!(
+                        "Workspace database '{}' is unusable ({err}); this session's history and logs stay in memory only",
+                        db_path.display()
+                    )),
+                ),
+            };
 
             let app_logger = AppLogger::new(
                 cfg!(debug_assertions),
@@ -2112,6 +2130,9 @@ pub fn run() {
                 "INFO",
                 &format!("Logger initialized (startup {}ms)", startup_elapsed_ms()),
             );
+            if let Some(message) = &db_fallback {
+                app_logger.log("ERROR", message);
+            }
             if let Some(language) = adopted_language.as_deref() {
                 app_logger.log(
                     "INFO",

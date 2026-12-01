@@ -3593,7 +3593,7 @@ pub(super) async fn handle_memory_tool(
                     .collect();
 
                 // ── DB history search across past sessions ──
-                let db_guard = state.db.lock().unwrap();
+                let db_guard = crate::db::lock_db(&state);
                 let history_matches =
                     db::search_history_messages(&db_guard, session_id, &query, 20);
                 let summary_matches =

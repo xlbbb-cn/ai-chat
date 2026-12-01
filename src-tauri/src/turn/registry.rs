@@ -138,6 +138,21 @@ impl TurnRegistry {
             .unwrap_or(false)
     }
 
+    /// Whether the session has a turn that is still producing output: a
+    /// registered turn whose end has not been announced to the webview yet.
+    ///
+    /// [`Self::is_active`] cannot answer this. `chat-done` is emitted from inside
+    /// the turn, and the entry here only goes away afterwards, once
+    /// [`super::end_turn_cleanup`] and the guard's `finish` have run. Editing or
+    /// retrying a transcript during that cleanup window is legitimate — the model
+    /// is finished and the interface is writing the row — while doing it while
+    /// tokens are still arriving is not, so those callers ask here.
+    pub fn streaming(&self, session_id: &str) -> bool {
+        self.get(session_id)
+            .map(|turn| !turn.announced())
+            .unwrap_or(false)
+    }
+
     pub fn any(&self) -> bool {
         self.inner
             .lock()

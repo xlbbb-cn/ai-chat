@@ -299,6 +299,7 @@ pub(crate) fn message_id_map(messages: &[Value]) -> String {
     out
 }
 
+#[derive(Clone)]
 pub struct StreamResult {
     pub finish_reason: String,
     pub tool_calls: Vec<(String, String, String)>,
@@ -1244,6 +1245,32 @@ async fn cancellable_sleep(duration: Duration, cancelled: &AtomicBool) -> bool {
     }
 }
 
+/// Split the complete SSE lines off a byte buffer, leaving the partial tail in
+/// it for the next chunk.
+///
+/// Bytes, not `String`, with the split happening here and nowhere else: a
+/// network chunk can end inside a multi-byte character, and decoding each chunk
+/// on its own turned a 汉字 straddling one into two U+FFFD in the middle of the
+/// answer — text the turn then stores as-is. A `\n` can never be part of a
+/// multi-byte sequence (continuation bytes are >= 0x80), so once a line's
+/// newline has arrived the line is whole and no character boundary has to be
+/// guessed at.
+fn take_sse_lines(buffer: &mut Vec<u8>) -> Vec<String> {
+    let mut lines = Vec::new();
+    while let Some(idx) = buffer.iter().position(|&byte| byte == b'\n') {
+        let raw: Vec<u8> = buffer.drain(..=idx).collect();
+        lines.push(
+            String::from_utf8(raw).unwrap_or_else(|err| {
+                // A server that sends invalid UTF-8 inside a complete line
+                // still yields a line, exactly as before: only a *split*
+                // character is repaired by waiting for its tail.
+                String::from_utf8_lossy(err.as_bytes()).into_owned()
+            }),
+        );
+    }
+    lines
+}
+
 /// Stream one completion request according to `opts`.
 /// Returns StreamResult with finish_reason, accumulated tool_calls, content, and token counts.
 pub async fn stream_llm_request(
@@ -1424,7 +1451,7 @@ pub async fn stream_llm_request(
         let mut stream_error: Option<String> = None;
 
         let mut stream = res.bytes_stream();
-        let mut buffer = String::new();
+        let mut buffer: Vec<u8> = Vec::new();
 
         'stream_loop: loop {
             if cancelled.load(Ordering::SeqCst) {
@@ -1468,11 +1495,9 @@ pub async fn stream_llm_request(
                     return Err(err);
                 }
             };
-            buffer.push_str(&String::from_utf8_lossy(&bytes));
+            buffer.extend_from_slice(&bytes);
 
-            while let Some(idx) = buffer.find('\n') {
-                let line = buffer[..idx].to_string();
-                buffer.drain(..=idx);
+            for line in take_sse_lines(&mut buffer) {
 
                 if cancelled.load(Ordering::SeqCst) {
                     return Ok(cancelled_result(
@@ -1521,7 +1546,11 @@ pub async fn stream_llm_request(
             }
         }
 
-        let trailing_line = buffer.trim();
+        // A stream that ends without a final newline still owes one last line.
+        // Only this tail is decoded leniently: here a cut really did land
+        // mid-character and there is nothing left to wait for.
+        let trailing_line = String::from_utf8_lossy(&buffer);
+        let trailing_line = trailing_line.trim();
         if !trailing_line.is_empty() {
             if let Some(payload) = trailing_line.strip_prefix("data:").map(str::trim_start) {
                 if payload == "[DONE]" {
@@ -1785,6 +1814,61 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::time::Instant;
+
+    /// The answer arrives as bytes and the network chooses where a chunk ends,
+    /// not the text: a 3-byte 汉字 straddling two chunks used to decode as two
+    /// U+FFFD in the middle of the reply, which the turn then stored that way.
+    /// Splitting a *byte* buffer on `\n` cannot hit this, because a newline is
+    /// never part of a multi-byte character.
+    #[test]
+    fn sse_lines_survive_a_split_multibyte_character() {
+        let payload = "data: {\"content\":\"你好世界\"}\n".repeat(3);
+        let bytes = payload.as_bytes();
+
+        // Every possible cut, including the ones that land inside each
+        // character of every line.
+        for split in 0..=bytes.len() {
+            let mut buffer: Vec<u8> = Vec::new();
+            buffer.extend_from_slice(&bytes[..split]);
+            let mut lines = take_sse_lines(&mut buffer);
+            buffer.extend_from_slice(&bytes[split..]);
+            lines.extend(take_sse_lines(&mut buffer));
+
+            assert!(buffer.is_empty(), "cut at {split} left a line behind");
+            assert_eq!(lines.len(), 3, "cut at {split} lost a line");
+            for line in &lines {
+                let payload = line
+                    .trim()
+                    .strip_prefix("data:")
+                    .unwrap_or_else(|| panic!("cut at {split}: no data prefix in {line:?}"))
+                    .trim_start();
+                let value: Value = serde_json::from_str(payload)
+                    .unwrap_or_else(|err| panic!("cut at {split} broke the JSON: {err}"));
+                assert_eq!(value["content"], "你好世界", "cut at {split} mangled it");
+            }
+        }
+    }
+
+    /// A line whose newline has not arrived stays in the buffer, so the caller
+    /// can decode a genuinely truncated tail separately.
+    #[test]
+    fn sse_lines_hold_a_partial_line_back() {
+        let mut buffer: Vec<u8> = Vec::new();
+        buffer.extend_from_slice(b"data: {\"content\":\"one\"}\ndata: {\"con");
+        let lines = take_sse_lines(&mut buffer);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].trim(), "data: {\"content\":\"one\"}");
+        assert_eq!(String::from_utf8(buffer).unwrap(), "data: {\"con");
+    }
+
+    /// `\r\n` endings still arrive whole; the carriage return is removed by the
+    /// `trim` the loop already does.
+    #[test]
+    fn sse_lines_keep_crlf_for_the_existing_trim() {
+        let mut buffer: Vec<u8> = Vec::new();
+        buffer.extend_from_slice(b"data: {\"content\":\"a\"}\r\n");
+        assert_eq!(take_sse_lines(&mut buffer)[0].trim(), "data: {\"content\":\"a\"}");
+    }
 
     /// The depth a turn runs with is resolved per model first, then from the
     /// legacy global switch, then left to the provider. A turn freezes this in

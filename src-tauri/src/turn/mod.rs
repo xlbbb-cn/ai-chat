@@ -45,8 +45,26 @@ pub use registry::{
     MAX_CONCURRENT_TURNS,
 };
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
+
+/// How a turn ended — the same one-way transition that sets `announced`, kept
+/// separately because the transcript the backend stores on the way out has to
+/// know *which* terminal event left (an answer and a failure store different
+/// rows).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TurnEnding {
+    /// The turn never announced an end: still running, or unwound.
+    Unannounced,
+    /// A terminal `chat-done`: the turn answered.
+    Answered,
+    /// A terminal `chat-error`, or an invoke rejection the frontend settles on.
+    Failed,
+}
+
+const ENDING_UNANNOUNCED: u8 = 0;
+const ENDING_ANSWERED: u8 = 1;
+const ENDING_FAILED: u8 = 2;
 
 use tauri::{AppHandle, Emitter};
 
@@ -81,6 +99,8 @@ pub struct LlmTurn {
     /// without announcing leaves the foreground waiting for an event that can
     /// never arrive, and nothing else would ever clear its streaming state.
     announced: AtomicBool,
+    /// See [`TurnEnding`].
+    ending: AtomicU8,
     /// Private MCP stdio pool: this turn's server processes are never shared
     /// with another turn (or with the panel's warmup pool). Spawned lazily on
     /// the first `tools/list` / `tools/call`, killed at turn-end cleanup;
@@ -147,6 +167,7 @@ impl LlmTurn {
             }),
             budget: Mutex::new(budget),
             announced: AtomicBool::new(false),
+            ending: AtomicU8::new(ENDING_UNANNOUNCED),
             mcp: tokio::sync::Mutex::new(crate::mcp::McpSession::new()),
         }
     }
@@ -255,6 +276,7 @@ impl LlmTurn {
     pub fn emit_done(&self) {
         self.close_inbox();
         self.announced.store(true, Ordering::SeqCst);
+        self.ending.store(ENDING_ANSWERED, Ordering::SeqCst);
         let _ = self.app.emit(
             events::CHAT_DONE,
             events::ChatTurn {
@@ -268,6 +290,7 @@ impl LlmTurn {
     pub fn emit_error(&self, error: &str) {
         self.close_inbox();
         self.announced.store(true, Ordering::SeqCst);
+        self.ending.store(ENDING_FAILED, Ordering::SeqCst);
         let _ = self.app.emit(
             events::CHAT_ERROR,
             events::ChatError {
@@ -283,12 +306,31 @@ impl LlmTurn {
         self.announced.load(Ordering::SeqCst)
     }
 
+    /// How this turn ended. See [`TurnEnding`].
+    pub fn ending(&self) -> TurnEnding {
+        match self.ending.load(Ordering::SeqCst) {
+            ENDING_ANSWERED => TurnEnding::Answered,
+            ENDING_FAILED => TurnEnding::Failed,
+            _ => TurnEnding::Unannounced,
+        }
+    }
+
     /// Record that the frontend was told this turn ended through another
     /// channel — the rejected `chat_completion` invoke — so the end-of-turn
     /// backstop does not report a second failure for a turn the user already
     /// saw fail.
     pub fn mark_announced(&self) {
         self.announced.store(true, Ordering::SeqCst);
+        // The rejection is a failure — but a turn with `announced` set and no
+        // ending would store its partial answer as a completed row, so this only
+        // fills in an ending that is still absent: a turn that announced its own
+        // terminal event has already been settled on that one.
+        let _ = self.ending.compare_exchange(
+            ENDING_UNANNOUNCED,
+            ENDING_FAILED,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        );
     }
 
     // ── Budget ──────────────────────────────────────────────────────────────

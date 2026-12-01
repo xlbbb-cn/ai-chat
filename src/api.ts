@@ -1069,6 +1069,13 @@ export async function saveHistory(
   status?: string,
   /** Turn duration / token totals / cache hit, stored as JSON. */
   usageMeta?: TurnUsageMeta,
+  /**
+   * Turn this row belongs to. The backend stores the turn's terminal row
+   * itself when the turn ends; passing the id makes this write an upsert over
+   * that row instead of a second copy of the same reply. Omitted for a user
+   * message, which is stored before its turn id exists.
+   */
+  turnId?: string,
 ): Promise<number> {
   // Serialise the attachments array as JSON so it can be stored in a
   // single TEXT column. Pass `null` (not `undefined`) when absent so the
@@ -1093,6 +1100,7 @@ export async function saveHistory(
     error: error ?? null,
     status: status ?? null,
     usageMeta: usageMeta ? JSON.stringify(usageMeta) : null,
+    turnId: turnId ?? null,
   });
 }
 

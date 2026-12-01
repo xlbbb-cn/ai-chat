@@ -22,6 +22,10 @@ pub(crate) fn save_history(
     error: Option<String>,
     status: Option<String>,
     usage_meta: Option<String>,
+    // The turn this row belongs to (absent for a user message, which is stored
+    // before its turn id is minted). Carrying it makes the write an upsert over
+    // the provisional row the backend stored when the turn ended.
+    turn_id: Option<String>,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<i64, String> {
     crate::db::save_history(
@@ -35,6 +39,7 @@ pub(crate) fn save_history(
         error,
         status,
         usage_meta,
+        turn_id,
         state,
     )
 }
@@ -116,9 +121,10 @@ pub(crate) fn clear_logs(state: tauri::State<'_, crate::AppState>) -> Result<usi
 
 #[tauri::command]
 pub(crate) async fn compact_database(
+    app: tauri::AppHandle,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<CompactResult, String> {
-    crate::db::compact_database(state).await
+    crate::db::compact_database(app, state).await
 }
 
 #[tauri::command]

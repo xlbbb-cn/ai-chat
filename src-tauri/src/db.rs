@@ -12,9 +12,59 @@ use tauri::Manager;
 /// upgrades in place and a fresh one is created empty.
 pub fn open_db(path: &Path) -> rusqlite::Result<Connection> {
     let db = Connection::open(path)?;
-    // A second window can be pointed at this workspace by hand; wait for its
-    // write lock instead of failing immediately with `SQLITE_BUSY`.
-    db.busy_timeout(std::time::Duration::from_secs(5))?;
+    init_schema(&db)?;
+    Ok(db)
+}
+
+/// A database with the same schema that lives only in memory.
+///
+/// The fallback for a workspace whose `chat.db` cannot be opened or brought up
+/// to the current schema: a corrupt page left by a hard kill, a read-only or
+/// full data directory. Every command needs a connection, so an unusable file
+/// must cost this session's transcript instead of the whole program — the
+/// caller logs which one it got.
+pub fn open_memory_db() -> rusqlite::Result<Connection> {
+    let db = Connection::open_in_memory()?;
+    init_schema(&db)?;
+    Ok(db)
+}
+
+/// How long a connection waits for another writer before reporting
+/// `SQLITE_BUSY`.
+///
+/// Deliberately one value for every writer: the app's own connection, the
+/// compaction rewrite and the quit-time purge. Three different numbers meant
+/// the maintenance path could sit on the file for 30 seconds while the
+/// transcript writer gave up after 5 — precisely the window in which a turn's
+/// row was lost for good. Readers are unaffected: WAL lets them read the last
+/// committed snapshot instead of queueing behind a writer.
+const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The pragmas and schema every `chat.db` carries, however the connection was
+/// opened. Split out so the in-memory fallback above cannot drift from it.
+fn init_schema(db: &Connection) -> rusqlite::Result<()> {
+    db.busy_timeout(BUSY_TIMEOUT)?;
+    // Referential integrity is per connection and off by default. Nothing here
+    // declares a foreign key yet — a conversation is a group key
+    // (`session_id`), not a parent row — so this is a no-op today; it is on so
+    // that the first `REFERENCES` anyone adds is enforced instead of silently
+    // ignored.
+    let _ = db.execute_batch("PRAGMA foreign_keys=ON;");
+    // Write-ahead logging, so a reader never blocks the transcript writer.
+    //
+    // The app keeps one connection behind a `Mutex`, but the maintenance paths
+    // (`compact_logs_at`, the quit-time purge) open a second one on the same
+    // file, and in the default rollback-journal mode a writer also freezes
+    // every reader — which is the History panel and the Monitor going quiet in
+    // the middle of a turn. WAL lifts exactly that.
+    //
+    // Deliberately not fatal: a directory that cannot provide the shared-memory
+    // file (a network share, some sandboxed paths) keeps the old journal mode,
+    // which is slower but correct. The `-wal` / `-shm` sidecars live and die
+    // with the connection, and both backup paths are safe with them: export
+    // takes a consistent `VACUUM INTO` snapshot, and restore never writes
+    // `chat.db` at all.
+    let _ = db.execute_batch("PRAGMA journal_mode=WAL;");
     db.execute("CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, timestamp DATETIME DEFAULT CURRENT_TIMESTAMP)", [])?;
     let _ = db.execute("ALTER TABLE history ADD COLUMN tool_calls TEXT", []);
     let _ = db.execute("ALTER TABLE history ADD COLUMN reasoning_content TEXT", []);
@@ -42,31 +92,28 @@ pub fn open_db(path: &Path) -> rusqlite::Result<Connection> {
     // ever saves bytes.
     let _ = db.execute("ALTER TABLE history ADD COLUMN tool_calls_packed BLOB", []);
     let _ = db.execute("ALTER TABLE history ADD COLUMN reasoning_packed BLOB", []);
+    // The chat turn a row belongs to: the id the webview minted for it and
+    // echoes on every `chat-*` event. It is what lets the backend write the
+    // turn's terminal row itself and the webview's own write become an upsert
+    // over that row instead of a second copy (see [`save_history`]).
+    let _ = db.execute("ALTER TABLE history ADD COLUMN turn_id TEXT", []);
+    // One row per role per turn. NULLs are distinct in a SQLite unique index,
+    // so every legacy row — and every user row, which carries no turn id —
+    // stays free of the constraint.
+    db.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_history_turn \
+         ON history (session_id, turn_id, role)",
+        [],
+    )?;
     // The sidebar lists sessions and loads one session at a time, both
     // filtered by `session_id`.
     db.execute(
         "CREATE INDEX IF NOT EXISTS idx_history_session_id ON history (session_id, id)",
         [],
     )?;
-    let _ = db.execute("ALTER TABLE api_requests ADD COLUMN reasoning_content TEXT", []);
-    // Prompt-cache metrics (Phase 0): `cached_tokens` stays NULL when the
-    // provider does not report caching, so a reported zero-hit request differs
-    // from "no cache feedback" in every metric surface.
-    let _ = db.execute(
-        "ALTER TABLE api_requests ADD COLUMN cached_tokens INTEGER",
-        [],
-    );
-    // Streamed phase timings (see `StreamTiming` in `llm_complete.rs`).
-    // `reasoning_ms` stays NULL when the model answered without streaming
-    // reasoning, so "thought for 0 ms" never stands in for "does not think".
-    let _ = db.execute(
-        "ALTER TABLE api_requests ADD COLUMN reasoning_ms INTEGER",
-        [],
-    );
-    let _ = db.execute(
-        "ALTER TABLE api_requests ADD COLUMN first_token_ms INTEGER",
-        [],
-    );
+    // Columns of `api_requests` are added after its `CREATE TABLE` below, not
+    // here: an `ALTER` that runs before the table exists fails with "no such
+    // table" on a fresh database, and the column then never exists at all.
     // Session meta: per-session title / favorite / archived flags.
     // Kept in a separate table so history rows stay append-only.
     db.execute(
@@ -127,8 +174,10 @@ pub fn open_db(path: &Path) -> rusqlite::Result<Connection> {
             response_content TEXT, \
             tool_calls TEXT, \
             finish_reason TEXT, \
+            reasoning_content TEXT, \
             prompt_tokens INTEGER DEFAULT 0, \
             completion_tokens INTEGER DEFAULT 0, \
+            cached_tokens INTEGER, \
             reasoning_ms INTEGER, \
             first_token_ms INTEGER, \
             duration_ms INTEGER DEFAULT 0, \
@@ -136,6 +185,29 @@ pub fn open_db(path: &Path) -> rusqlite::Result<Connection> {
         )",
         [],
     )?;
+    // Upgrade columns, for a database created before they existed. They live
+    // here — after the `CREATE TABLE`, never before it — and the fresh-database
+    // column list above carries them too, so both paths converge on the schema
+    // `verify_schema` checks.
+    let _ = db.execute("ALTER TABLE api_requests ADD COLUMN reasoning_content TEXT", []);
+    // Prompt-cache metrics (Phase 0): `cached_tokens` stays NULL when the
+    // provider does not report caching, so a reported zero-hit request differs
+    // from "no cache feedback" in every metric surface.
+    let _ = db.execute(
+        "ALTER TABLE api_requests ADD COLUMN cached_tokens INTEGER",
+        [],
+    );
+    // Streamed phase timings (see `StreamTiming` in `llm_complete.rs`).
+    // `reasoning_ms` stays NULL when the model answered without streaming
+    // reasoning, so "thought for 0 ms" never stands in for "does not think".
+    let _ = db.execute(
+        "ALTER TABLE api_requests ADD COLUMN reasoning_ms INTEGER",
+        [],
+    );
+    let _ = db.execute(
+        "ALTER TABLE api_requests ADD COLUMN first_token_ms INTEGER",
+        [],
+    );
     db.execute(
         "CREATE TABLE IF NOT EXISTS interaction_log (\
             id INTEGER PRIMARY KEY AUTOINCREMENT, \
@@ -249,7 +321,102 @@ pub fn open_db(path: &Path) -> rusqlite::Result<Connection> {
          ON agent_tasks (mission_id, status)",
         [],
     )?;
-    Ok(db)
+    verify_schema(db)?;
+    Ok(())
+}
+
+/// Every column the statements in this module rely on, per table.
+///
+/// The `ALTER TABLE … ADD COLUMN` lines above are all `let _ = …` on purpose:
+/// re-running one on an upgraded database fails with "duplicate column name",
+/// which is the normal outcome, not an error. The cost of that tolerance is
+/// that a *real* failure (read-only file, full disk, a locked page) looked
+/// exactly the same, and the database then opened "successfully" while every
+/// later `INSERT` failed with `no such column`. Checking the result once here
+/// turns that into an error at open time, which the caller reports and falls
+/// back from.
+fn verify_schema(db: &Connection) -> rusqlite::Result<()> {
+    const REQUIRED: &[(&str, &[&str])] = &[
+        (
+            "history",
+            &[
+                "session_id",
+                "role",
+                "content",
+                "tool_calls",
+                "reasoning_content",
+                "attachments",
+                "injections",
+                "error",
+                "status",
+                "usage_meta",
+                "tool_calls_packed",
+                "reasoning_packed",
+                "turn_id",
+            ],
+        ),
+        (
+            "api_requests",
+            &[
+                "reasoning_content",
+                "cached_tokens",
+                "reasoning_ms",
+                "first_token_ms",
+            ],
+        ),
+        (
+            "interaction_log",
+            &["prompt_base", "input_packed", "output_packed"],
+        ),
+        ("session_summaries", &["boundary_text"]),
+        ("agent_missions", &["help_notes", "bus_id"]),
+    ];
+
+    for (table, columns) in REQUIRED {
+        let mut stmt = db.prepare(&format!("PRAGMA table_info({table})"))?;
+        let present: std::collections::HashSet<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .filter_map(Result::ok)
+            .collect();
+        for column in *columns {
+            if !present.contains(*column) {
+                return Err(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(1),
+                    Some(format!(
+                        "schema is incomplete: {table}.{column} is missing (the migration that adds it failed)"
+                    )),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Lock the shared connection, recovering a poisoned mutex instead of panicking.
+///
+/// One `Mutex<Connection>` serves every history command, so a panic while some
+/// command held it poisoned the lock and every command after that panicked on
+/// its own `.unwrap()` — one crash left the History panel dead until restart,
+/// with nothing in the log to say why, and the webview shows only a failed
+/// promise.
+///
+/// Recovering is the right trade here rather than a louder panic: a
+/// `Connection` survives an unwind intact because an unfinished statement never
+/// commits, and every multi-statement write in this module runs inside a
+/// `Transaction` whose `Drop` rolls it back. The one case that could still
+/// leave an open transaction is a panic between a hand-written `BEGIN` and its
+/// `COMMIT`; no path here is written that way (`rusqlite::Connection::transaction`
+/// is used instead), and SQLite discards a leftover transaction as soon as the
+/// next one starts.
+///
+/// The `match state.db.lock()` / `if let Ok(db)` call sites are left alone on
+/// purpose: they already treat a poisoned lock as "skip this maintenance",
+/// which is correct for work that can wait for the next launch.
+pub fn lock_db(state: &crate::AppState) -> std::sync::MutexGuard<'_, Connection> {
+    state
+        .db
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[derive(Serialize)]
@@ -352,13 +519,26 @@ fn collect_json_strings(value: &serde_json::Value, out: &mut Vec<String>) {
     }
 }
 
+/// The exact bytes `value` occupies inside a JSON row, quotes included.
+///
+/// The substitutions below stay textual, and that is the point: a row has to
+/// come back byte for byte, because it is message content the provider has
+/// already seen. Re-serialising the whole container would reorder its keys and
+/// respace it, and the prompt cache is keyed on those exact bytes. What the
+/// literal form fixes is the *payload* side: `"…{payload}…"` only matched while
+/// the escaped form of a payload equalled its decoded form, so a `data:` URL
+/// holding a quote or a backslash silently stayed inline — a row far larger
+/// than it should be, with no error anywhere.
+fn json_literal(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| format!("\"{value}\""))
+}
+
 /// Move every image-sized `data:` string of one JSON payload into the store and
 /// return the rewritten payload.
 ///
 /// A payload that is not JSON, or whose file cannot be written, comes back
-/// untouched: a missing image is worse than a large row. The rewrite is a
-/// textual replacement of the exact JSON string literal, so every other byte of
-/// the row (key order, spacing) survives.
+/// untouched: a missing image is worse than a large row. Every other byte of the
+/// row survives (see [`json_literal`]).
 fn externalize_json(store: &std::path::Path, json: &str) -> String {
     if !json.contains("data:") {
         return json.to_string();
@@ -381,8 +561,8 @@ fn externalize_json(store: &std::path::Path, json: &str) -> String {
             continue;
         }
         out = out.replace(
-            &format!("\"{payload}\""),
-            &format!("\"{ATTACHMENT_SCHEME}{name}\""),
+            &json_literal(&payload),
+            &json_literal(&format!("{ATTACHMENT_SCHEME}{name}")),
         );
     }
     out
@@ -401,12 +581,17 @@ fn restore_json(store: &std::path::Path, json: &str) -> String {
     }
     let mut out = json.to_string();
     for name in names {
+        // A name is a fingerprint, never a path: refuse one that would walk out
+        // of the store (a hand-edited row must not read something else).
+        if name.contains(['/', '\\', ':']) {
+            continue;
+        }
         let Ok(payload) = std::fs::read_to_string(store.join(&name)) else {
             continue;
         };
         out = out.replace(
-            &format!("\"{ATTACHMENT_SCHEME}{name}\""),
-            &format!("\"{}\"", payload.trim_end()),
+            &json_literal(&format!("{ATTACHMENT_SCHEME}{name}")),
+            &json_literal(payload.trim_end()),
         );
     }
     out
@@ -434,6 +619,23 @@ fn restore_records(conn: &Connection, mut rows: Vec<HistoryRecord>) -> Vec<Histo
 /// `content` or `attachments` payload; the scan is a `LIKE` over the history
 /// table and runs once per launch, off the UI thread.
 pub fn gc_attachments(conn: &Connection) -> usize {
+    gc_attachments_older_than(conn, ATTACHMENT_GC_MIN_AGE)
+}
+
+/// A payload file younger than this is never collected.
+///
+/// `save_history` writes the payload file *before* inserting the row that
+/// references it, and the reference set below comes from a `SELECT` that can
+/// land inside that gap — a file judged orphaned here may be one the transcript
+/// is about to point at, and deleting it is permanent: `restore_json` skips a
+/// payload whose file is gone, so the user loses that image on every later
+/// turn. Milliseconds wide within this process, wider across two windows on one
+/// workspace; a young file simply waits for the next launch.
+const ATTACHMENT_GC_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// [`gc_attachments`] with the grace period as an argument, so a test can
+/// collect a file it wrote a moment ago.
+fn gc_attachments_older_than(conn: &Connection, min_age: std::time::Duration) -> usize {
     let Some(store) = attachment_store(conn) else {
         return 0;
     };
@@ -455,16 +657,124 @@ pub fn gc_attachments(conn: &Connection) -> usize {
         }
     }
     let mut removed = 0;
+    let now = std::time::SystemTime::now();
     for entry in entries.filter_map(Result::ok) {
         let name = entry.file_name().to_string_lossy().into_owned();
         if referenced.contains(&name) {
             continue;
+        }
+        // An unreadable mtime counts as young: keeping a file costs disk,
+        // deleting a referenced one costs an image.
+        let age = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok());
+        match age {
+            Some(age) if age >= min_age => {}
+            _ => continue,
         }
         if std::fs::remove_file(entry.path()).is_ok() {
             removed += 1;
         }
     }
     removed
+}
+
+/// One `history` row, already reduced to the columns it is stored in.
+struct HistoryRow<'a> {
+    session_id: &'a str,
+    /// The turn this row belongs to. `None` outside a turn — a user message is
+    /// written before its turn id exists — and NULL is distinct in the unique
+    /// index, so such a row always appends.
+    turn_id: Option<&'a str>,
+    role: &'a str,
+    content: &'a str,
+    tool_calls: Option<&'a str>,
+    tool_calls_packed: Option<&'a [u8]>,
+    reasoning_content: Option<&'a str>,
+    reasoning_packed: Option<&'a [u8]>,
+    attachments: Option<&'a str>,
+    injections: Option<&'a str>,
+    error: Option<&'a str>,
+    status: Option<&'a str>,
+    usage_meta: Option<&'a str>,
+}
+
+/// What an insert does when the turn already has a row of this role.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TurnConflict {
+    /// No turn id: every write appends, exactly as before.
+    Append,
+    /// The backend's own terminal write of a turn. It must never clobber a row
+    /// the webview stored: that one carries what the UI actually rendered.
+    KeepExisting,
+    /// The webview's write of a turn: it replaces the backend's provisional row.
+    Overwrite,
+}
+
+fn insert_history_row(
+    db: &Connection,
+    row: &HistoryRow<'_>,
+    conflict: TurnConflict,
+) -> rusqlite::Result<(i64, bool)> {
+    const COLUMNS: &str = "session_id, turn_id, role, content, tool_calls, \
+        reasoning_content, attachments, injections, error, status, usage_meta, \
+        tool_calls_packed, reasoning_packed";
+    let upsert = match conflict {
+        TurnConflict::Append => "",
+        TurnConflict::KeepExisting => " ON CONFLICT (session_id, turn_id, role) DO NOTHING",
+        TurnConflict::Overwrite => {
+            " ON CONFLICT (session_id, turn_id, role) DO UPDATE SET \
+                content = excluded.content, \
+                tool_calls = excluded.tool_calls, \
+                tool_calls_packed = excluded.tool_calls_packed, \
+                reasoning_content = excluded.reasoning_content, \
+                reasoning_packed = excluded.reasoning_packed, \
+                attachments = excluded.attachments, \
+                injections = excluded.injections, \
+                error = excluded.error, \
+                status = excluded.status, \
+                usage_meta = excluded.usage_meta"
+        }
+    };
+    db.execute(
+        &format!(
+            "INSERT INTO history ({COLUMNS}) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13){upsert}"
+        ),
+        rusqlite::params![
+            row.session_id,
+            row.turn_id,
+            row.role,
+            row.content,
+            row.tool_calls,
+            row.reasoning_content,
+            row.attachments,
+            row.injections,
+            row.error,
+            row.status,
+            row.usage_meta,
+            row.tool_calls_packed,
+            row.reasoning_packed,
+        ],
+    )?;
+    // Whether the statement actually wrote: `DO NOTHING` leaves the row it
+    // collided with untouched, which is how the backend's safety-net write
+    // knows it has nothing new to say.
+    let written = db.changes() > 0;
+    // An upsert that updated leaves `last_insert_rowid()` pointing at whatever
+    // this connection inserted before, so a keyed write reads its id back by
+    // key instead — the caller stores that id and later deletes by it.
+    if conflict == TurnConflict::Append || row.turn_id.is_none() {
+        return Ok((db.last_insert_rowid(), written));
+    }
+    let id = db.query_row(
+        "SELECT id FROM history WHERE session_id = ?1 AND turn_id = ?2 AND role = ?3",
+        rusqlite::params![row.session_id, row.turn_id, row.role],
+        |row| row.get(0),
+    )?;
+    Ok((id, written))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -479,9 +789,12 @@ pub(crate) fn save_history(
     error: Option<String>,
     status: Option<String>,
     usage_meta: Option<String>,
+    // The turn this row belongs to. Absent for a user message, which is stored
+    // before its turn id exists; see `insert_history_row`.
+    turn_id: Option<String>,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<i64, String> {
-    let db = state.db.lock().unwrap();
+    let db = lock_db(&state);
     // Images live in the payload store, not in the row (see the section above).
     let (content, attachments) = match attachment_store(&db) {
         Some(store) => (
@@ -494,13 +807,92 @@ pub(crate) fn save_history(
     // deflating them loses nothing (`unpack_optional` puts them back verbatim).
     let (tool_calls, tool_calls_packed) = packed_optional(tool_calls.as_deref());
     let (reasoning_content, reasoning_packed) = packed_optional(reasoning_content.as_deref());
-    db.execute(
-        "INSERT INTO history (session_id, role, content, tool_calls, reasoning_content, attachments, injections, error, status, usage_meta, tool_calls_packed, reasoning_packed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-        rusqlite::params![session_id, role, content, tool_calls, reasoning_content, attachments, injections, error, status, usage_meta, tool_calls_packed, reasoning_packed],
+    // A turn-carrying row is the webview's own account of that turn: it wins
+    // over the provisional row the backend wrote when the turn ended.
+    let conflict = match turn_id.as_deref() {
+        Some(_) => TurnConflict::Overwrite,
+        None => TurnConflict::Append,
+    };
+    insert_history_row(
+        &db,
+        &HistoryRow {
+            session_id: &session_id,
+            turn_id: turn_id.as_deref(),
+            role: &role,
+            content: &content,
+            tool_calls: tool_calls.as_deref(),
+            tool_calls_packed: tool_calls_packed.as_deref(),
+            reasoning_content: reasoning_content.as_deref(),
+            reasoning_packed: reasoning_packed.as_deref(),
+            attachments: attachments.as_deref(),
+            injections: injections.as_deref(),
+            error: error.as_deref(),
+            status: status.as_deref(),
+            usage_meta: usage_meta.as_deref(),
+        },
+        conflict,
     )
-    .map_err(|e| e.to_string())?;
-    let id = db.last_insert_rowid();
-    Ok(id)
+    .map(|(id, _)| id)
+    .map_err(|e| e.to_string())
+}
+
+/// Persist the terminal assistant row of a turn the backend itself ran.
+///
+/// The webview was the only writer of a transcript: a turn streamed its answer
+/// and the frontend stored it once the terminal event arrived. Everything
+/// between the last token and that write was therefore unrecoverable — a
+/// reload, a crash or the process being killed in that window lost the whole
+/// turn, with nothing on disk to say it had ever happened.
+///
+/// This writes the turn's row where the turn ends, from what the turn itself
+/// accumulated ([`crate::turn::LlmTurn::snapshot`]), keyed by the `turn_id` the
+/// webview minted and echoes on every event. The webview's own write of the
+/// same turn then overwrites it with the exact row it renders, so a live turn
+/// still stores what the UI shows and a dead one keeps what the backend saw.
+///
+/// `Ok(None)` means there was nothing worth keeping — a turn that produced
+/// neither text nor a tool call. `Ok(Some(false))` means the turn already had a
+/// row (the webview got there first, or this runs twice on the same turn),
+/// which is the normal outcome on a healthy turn.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn save_turn_transcript(
+    state: &crate::AppState,
+    session_id: &str,
+    turn_id: &str,
+    content: &str,
+    tool_calls: Option<&str>,
+    reasoning_content: Option<&str>,
+    injections: Option<&str>,
+    status: Option<&str>,
+    usage_meta: Option<&str>,
+) -> Result<Option<bool>, String> {
+    if content.trim().is_empty() && tool_calls.is_none() {
+        return Ok(None);
+    }
+    let db = lock_db(state);
+    let (tool_calls, tool_calls_packed) = packed_optional(tool_calls);
+    let (reasoning_content, reasoning_packed) = packed_optional(reasoning_content);
+    insert_history_row(
+        &db,
+        &HistoryRow {
+            session_id,
+            turn_id: Some(turn_id),
+            role: "assistant",
+            content,
+            tool_calls: tool_calls.as_deref(),
+            tool_calls_packed: tool_calls_packed.as_deref(),
+            reasoning_content: reasoning_content.as_deref(),
+            reasoning_packed: reasoning_packed.as_deref(),
+            attachments: None,
+            injections,
+            error: None,
+            status,
+            usage_meta,
+        },
+        TurnConflict::KeepExisting,
+    )
+    .map(|(_, written)| Some(written))
+    .map_err(|e| e.to_string())
 }
 
 /// One row of the history sidebar: everything the session list needs, without
@@ -665,7 +1057,7 @@ pub(crate) fn list_history_sessions(
     keyword: Option<String>,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<Vec<HistorySessionSummary>, String> {
-    let db = state.db.lock().unwrap();
+    let db = lock_db(&state);
     query_history_sessions(&db, keyword.as_deref()).map_err(|e| e.to_string())
 }
 
@@ -674,7 +1066,7 @@ pub(crate) fn load_session_messages(
     session_id: String,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<Vec<HistoryRecord>, String> {
-    let db = state.db.lock().unwrap();
+    let db = lock_db(&state);
     query_session_messages(&db, &session_id).map_err(|e| e.to_string())
 }
 
@@ -765,6 +1157,10 @@ pub fn purge_session_rows(db: &mut Connection, session_id: &str) -> Result<Purge
         .map_err(|e| e.to_string())?;
 
     tx.commit().map_err(|e| e.to_string())?;
+    // The remembered prompt tails of this session now point at rows that no
+    // longer exist. Keep them and the next round chains onto a deleted row,
+    // which a reader silently degrades to showing only the fragment.
+    forget_prompt_tails();
     Ok(counts)
 }
 
@@ -783,7 +1179,7 @@ pub(crate) fn delete_history(
         );
     }
     let counts = {
-        let mut db = state.db.lock().unwrap();
+        let mut db = lock_db(&state);
         purge_session_rows(&mut db, &session_id)?
     };
     state.logger.lock().unwrap().log(
@@ -847,7 +1243,7 @@ pub(crate) fn delete_history(
     // `compact_logs_at` opens its own connection and rewrites on a blocking
     // thread, so this command returns at once and the chat keeps working.
     if state.config.lock().unwrap().vacuum_after_session_delete {
-        let reclaimable = reclaimable_bytes(&state.db.lock().unwrap());
+        let reclaimable = reclaimable_bytes(&lock_db(&state));
         if reclaimable < MIN_AUTO_VACUUM_BYTES {
             state.logger.lock().unwrap().log(
                 "INFO",
@@ -868,6 +1264,19 @@ pub(crate) fn delete_history(
             let handle = app.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || {
                 let state = handle.state::<crate::AppState>();
+                // The deleted session's own turn was refused above, but this
+                // rewrite locks the whole file: another conversation that is
+                // still streaming would lose its one and only transcript write
+                // to it, because the webview persists a turn after it ends.
+                // Skipping costs the free pages until a later compaction;
+                // running would cost a turn.
+                if state.turns.any() {
+                    state.logger.lock().unwrap().log(
+                        "INFO",
+                        "Skipped the post-delete compaction: a conversation is running",
+                    );
+                    return;
+                }
                 match compact_logs_at(&path, days, cap_kb, payload_days) {
                     Ok(result) => state.logger.lock().unwrap().log(
                         "INFO",
@@ -889,16 +1298,51 @@ pub(crate) fn delete_history(
 }
 
 /// Delete a single message by its database id.
+///
+/// The id names no session, so the row is read first. That makes the delete
+/// reachable only inside the conversation it belongs to (a stray id cannot
+/// reach another one), and lets it be refused while that conversation is still
+/// answering: a running turn writes its own row when it ends, so dropping a
+/// message underneath it leaves the stored transcript disagreeing with what the
+/// model was actually sent.
 pub(crate) fn delete_message(
     message_id: i64,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<(), String> {
-    let db = state.db.lock().unwrap();
-    db.execute(
-        "DELETE FROM history WHERE id = ?1",
-        rusqlite::params![message_id],
-    )
-    .map_err(|e| e.to_string())?;
+    let db = lock_db(&state);
+    let session_id: Option<String> = db
+        .query_row(
+            "SELECT session_id FROM history WHERE id = ?1",
+            rusqlite::params![message_id],
+            |row| row.get(0),
+        )
+        .ok()
+        .flatten();
+    if session_id
+        .as_deref()
+        .is_some_and(|session| state.turns.streaming(session))
+    {
+        return Err(
+            "This conversation is still answering. Stop it before deleting one of its messages."
+                .to_string(),
+        );
+    }
+    // Scoped by the session just read: a row that moved in the meantime is then
+    // simply not found, rather than deleted out of another conversation.
+    match &session_id {
+        Some(session) => db
+            .execute(
+                "DELETE FROM history WHERE id = ?1 AND session_id = ?2",
+                rusqlite::params![message_id, session],
+            )
+            .map_err(|e| e.to_string())?,
+        None => db
+            .execute(
+                "DELETE FROM history WHERE id = ?1",
+                rusqlite::params![message_id],
+            )
+            .map_err(|e| e.to_string())?,
+    };
     Ok(())
 }
 
@@ -926,23 +1370,59 @@ pub(crate) fn delete_messages_after(
     after_message_id: i64,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<usize, String> {
-    let db = state.db.lock().unwrap();
+    // A retry rolls the transcript back to before the attempt that produced it,
+    // so the attempt has to be over: while tokens are still arriving the turn
+    // writes its own row when it ends and the rows deleted here come straight
+    // back. Retrying a turn that has announced its end stays allowed — that is
+    // the normal case, and its row is already on disk.
+    if state.turns.streaming(&session_id) {
+        return Err(
+            "This conversation is still answering. Stop it before retrying.".to_string(),
+        );
+    }
+    let db = lock_db(&state);
     delete_history_after(&db, &session_id, after_message_id)
 }
 
 /// Fork a session: copy all messages up to and including `up_to_message_id`
 /// from `source_session_id` into a new session `new_session_id`.
 /// Returns the number of messages copied.
+///
+/// Refused while the source is still answering (the copy would be of a
+/// transcript that is about to grow) and into a session that already has rows
+/// (a retried invoke would otherwise double the whole conversation). The copy
+/// is one transaction, so a failure halfway leaves no half-fork behind — the
+/// same rule [`purge_session_rows`] follows.
 pub(crate) fn fork_session(
     source_session_id: String,
     new_session_id: String,
     up_to_message_id: i64,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<i64, String> {
-    let db = state.db.lock().unwrap();
+    if state.turns.streaming(&source_session_id) {
+        return Err(
+            "This conversation is still answering. Wait for it to finish before forking it."
+                .to_string(),
+        );
+    }
+    let mut db = lock_db(&state);
+    let already_there: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM history WHERE session_id = ?1",
+            rusqlite::params![new_session_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if already_there > 0 {
+        return Err(format!(
+            "The target conversation already holds {already_there} message(s); a fork only copies into an empty one."
+        ));
+    }
+
+    let tx = db.transaction().map_err(|e| e.to_string())?;
 
     // Find the position (id) of the cutoff message in the source session
-    let cutoff_id: i64 = db
+    let cutoff_id: i64 = tx
         .query_row(
             "SELECT id FROM history WHERE id = ?1 AND session_id = ?2",
             rusqlite::params![up_to_message_id, source_session_id],
@@ -953,7 +1433,7 @@ pub(crate) fn fork_session(
     // Copy all messages from the source session up to and including the cutoff.
     // The deflated columns travel with the row: a fork that copied only the
     // readable head would lose the text behind it.
-    let mut stmt = db
+    let mut stmt = tx
         .prepare(
             "SELECT role, content, tool_calls, reasoning_content, attachments, injections, error, status, usage_meta, tool_calls_packed, reasoning_packed FROM history \
              WHERE session_id = ?1 AND id <= ?2 ORDER BY id ASC",
@@ -991,6 +1471,9 @@ pub(crate) fn fork_session(
         .map_err(|e| e.to_string())?
         .filter_map(Result::ok)
         .collect();
+    // The read statement borrows the transaction that `commit` below consumes,
+    // so it has to go first — the rows are all collected by now.
+    drop(stmt);
 
     let count = messages.len() as i64;
     for (
@@ -1007,7 +1490,7 @@ pub(crate) fn fork_session(
         reasoning_packed,
     ) in messages
     {
-        db.execute(
+        tx.execute(
             "INSERT INTO history (session_id, role, content, tool_calls, reasoning_content, attachments, injections, error, status, usage_meta, tool_calls_packed, reasoning_packed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             rusqlite::params![new_session_id, role, content, tool_calls, reasoning_content, attachments, injections, error, status, usage_meta, tool_calls_packed, reasoning_packed],
         )
@@ -1016,12 +1499,14 @@ pub(crate) fn fork_session(
 
     // A fork is a copy of the conversation, so it inherits the roles embedded
     // at its first send and keeps answering in the same voice.
-    copy_embedded_roles(&db, &source_session_id, &new_session_id)?;
+    copy_embedded_roles(&tx, &source_session_id, &new_session_id)?;
     // Same for the pinned model: the fork continues the transcript, so it
     // continues on the model that transcript was built for — otherwise its next
     // turn looks like a mid-session switch and pays a cold re-prefill.
-    copy_session_model(&db, &source_session_id, &new_session_id)?;
+    copy_session_model(&tx, &source_session_id, &new_session_id)?;
 
+    // The whole copy lands or none of it does; see the function doc.
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(count)
 }
 
@@ -1148,7 +1633,7 @@ pub fn copy_session_model(db: &Connection, from: &str, to: &str) -> Result<(), S
 pub(crate) fn list_session_meta(
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<Vec<SessionMeta>, String> {
-    let db = state.db.lock().unwrap();
+    let db = lock_db(&state);
     let mut stmt = db
         .prepare("SELECT session_id, title, favorite, archived FROM session_meta")
         .map_err(|e| e.to_string())?;
@@ -1176,7 +1661,7 @@ pub(crate) fn update_session_meta(
     archived: Option<bool>,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<(), String> {
-    let db = state.db.lock().unwrap();
+    let db = lock_db(&state);
 
     // Ensure the row exists first (INSERT OR IGNORE keeps existing values).
     db.execute(
@@ -1412,6 +1897,11 @@ pub fn prune_old_logs(db: &rusqlite::Connection, days: i64) -> Result<usize, Str
             )
             .map_err(|e| e.to_string())?;
     }
+    if removed > 0 {
+        // Same reason as in `purge_session_rows`: a tail remembered for a
+        // dropped row is a chain that no longer resolves.
+        forget_prompt_tails();
+    }
     Ok(removed)
 }
 
@@ -1613,6 +2103,9 @@ pub fn prune_orphan_session_rows(
         )
         .map_err(|e| e.to_string())?;
 
+    if removed > 0 {
+        forget_prompt_tails();
+    }
     Ok(removed)
 }
 
@@ -2222,8 +2715,9 @@ pub fn compact_logs_at(
     payload_days: i64,
 ) -> Result<CompactResult, String> {
     let conn = Connection::open(path).map_err(|e| e.to_string())?;
-    // Wait for the app's connection instead of failing with SQLITE_BUSY.
-    conn.busy_timeout(std::time::Duration::from_secs(30))
+    // Same wait as the app's own connection: the rewrite and a transcript write
+    // must not be able to starve each other (see `BUSY_TIMEOUT`).
+    conn.busy_timeout(BUSY_TIMEOUT)
         .map_err(|e| e.to_string())?;
     // This path opens the file directly, so it brings an old database up to the
     // current shape itself instead of relying on `open_db` having run first.
@@ -2269,7 +2763,7 @@ pub fn compact_logs_at(
 /// Delete every log row. The space is only reclaimed by a later `VACUUM`
 /// ([`compact_database`]).
 pub(crate) fn clear_logs(state: tauri::State<'_, crate::AppState>) -> Result<usize, String> {
-    let db = state.db.lock().unwrap();
+    let db = lock_db(&state);
     let mut removed = 0usize;
     for table in ["api_requests", "interaction_log"] {
         removed += db
@@ -2284,7 +2778,11 @@ pub(crate) fn clear_logs(state: tauri::State<'_, crate::AppState>) -> Result<usi
 /// Prune expired logs, bring every stored payload down to the budget and
 /// compact the database file. Both knobs come from the user's settings
 /// (`log_retention_days`, `log_payload_max_kb`).
+///
+/// Refuses while any conversation runs; see the check inside for why a rewrite
+/// and a turn cannot share this window.
 pub(crate) async fn compact_database(
+    app: tauri::AppHandle,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<CompactResult, String> {
     let db_path = state.db_path();
@@ -2297,6 +2795,20 @@ pub(crate) async fn compact_database(
         )
     };
     tauri::async_runtime::spawn_blocking(move || {
+        // Checked here rather than in the command, so the queue wait for a
+        // blocking slot cannot itself let a turn start first: `compact_logs_at`
+        // needs the whole file for its `VACUUM` (seconds on a 1 GB+ database),
+        // while the app's own connection stops waiting after 5 seconds. The
+        // transcript of a turn is written by the webview through that
+        // connection once, with no retry — a write that loses this race is
+        // gone for good. `startup_maintenance` defers for the same reason.
+        let state = app.state::<crate::AppState>();
+        if state.turns.any() {
+            return Err(
+                "A conversation is still running. Wait for it to finish (or stop it) and compact again — the rewrite locks the whole database, and a running turn's transcript write would be lost."
+                    .to_string(),
+            );
+        }
         compact_logs_at(&db_path, days, cap_kb, payload_days)
     })
         .await
@@ -3197,7 +3709,7 @@ pub(crate) fn get_interaction(
     id: i64,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<InteractionLogDetail, String> {
-    let db = state.db.lock().unwrap();
+    let db = lock_db(&state);
     interaction_detail(&db, id)
 }
 
@@ -3418,7 +3930,7 @@ pub(crate) fn get_session_stats(
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<SessionStats, String> {
     let (mut stats, model) = {
-        let db = state.db.lock().unwrap();
+        let db = lock_db(&state);
         let model: String = db
             .query_row(
                 "SELECT COALESCE(model,'') FROM api_requests WHERE session_id = ?1 \
@@ -5114,7 +5626,16 @@ mod tests {
                 "the reader restores the data URL"
             );
 
-            assert_eq!(gc_attachments(&conn), 1, "only the orphan goes away");
+            assert_eq!(
+                gc_attachments_older_than(&conn, std::time::Duration::from_secs(600)),
+                0,
+                "a payload written moments ago is spared: its row may not exist yet"
+            );
+            assert_eq!(
+                gc_attachments_older_than(&conn, std::time::Duration::ZERO),
+                1,
+                "only the orphan goes away"
+            );
             assert!(
                 store.join("orphan.dataurl").exists() == false,
                 "the unreferenced file is gone"
@@ -5364,5 +5885,208 @@ mod tests {
         assert!(row.input_preview.chars().all(|c| c == '工'), "no split character");
         assert_eq!(row.action_name, "read_file");
         assert_eq!(row.duration_ms, 12);
+    }
+
+    /// The startup fallback for an unusable `chat.db` must still carry every
+    /// table the commands write, or "the app opens" would just be a different
+    /// kind of broken.
+    #[test]
+    fn the_in_memory_fallback_carries_the_same_schema() {
+        let db = open_memory_db().unwrap();
+        db.execute(
+            "INSERT INTO history (session_id, role, content) VALUES ('s', 'user', 'hi')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(query_session_messages(&db, "s").unwrap().len(), 1);
+        for table in [
+            "session_meta",
+            "session_summaries",
+            "api_requests",
+            "interaction_log",
+        ] {
+            let probe = format!("SELECT COUNT(*) FROM {table}");
+            let count: i64 = db.query_row(&probe, [], |row| row.get(0)).unwrap();
+            assert_eq!(count, 0, "{table} exists and starts empty");
+        }
+    }
+
+    /// The whole point of the pragma is that a second connection can read while
+    /// a writer holds the file, so a silently ineffective `journal_mode` buys
+    /// nothing. Asserting the mode it reports catches exactly that; a machine
+    /// where WAL is genuinely unavailable (a network share) falls back and this
+    /// test says so in its own failure message.
+    #[test]
+    fn a_file_database_runs_in_write_ahead_logging() {
+        let dir = std::env::temp_dir().join(format!(
+            "chat-journal-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("chat.db");
+        let mode = {
+            let db = open_db(&path).unwrap();
+            db.query_row("PRAGMA journal_mode", [], |row| row.get::<_, String>(0))
+                .unwrap()
+        };
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            mode.to_lowercase(),
+            "wal",
+            "`PRAGMA journal_mode=WAL` did not take effect on a local directory"
+        );
+    }
+
+    /// A row of one turn, as the backend and then the webview write it.
+    fn turn_row<'a>(
+        turn_id: Option<&'a str>,
+        content: &'a str,
+        status: Option<&'a str>,
+    ) -> HistoryRow<'a> {
+        HistoryRow {
+            session_id: "s",
+            turn_id,
+            role: "assistant",
+            content,
+            tool_calls: None,
+            tool_calls_packed: None,
+            reasoning_content: None,
+            reasoning_packed: None,
+            attachments: None,
+            injections: None,
+            error: None,
+            status,
+            usage_meta: None,
+        }
+    }
+
+    fn history_state(conn: &Connection) -> (i64, String) {
+        conn.query_row("SELECT COUNT(*), COALESCE(MAX(content), '') FROM history", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap()
+    }
+
+    /// The whole point of the turn id: a turn that ends is stored once, even
+    /// though two writers store it. The backend writes the terminal row when the
+    /// turn ends; the webview then writes the same turn with what it renders.
+    #[test]
+    fn a_turn_is_one_row_however_many_writers_store_it() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+
+        // The backend's provisional row (partial text, so it is visibly not the
+        // final one).
+        let (provisional, inserted) = insert_history_row(
+            &conn,
+            &turn_row(Some("turn-1"), "half an ans", Some("error")),
+            TurnConflict::KeepExisting,
+        )
+        .unwrap();
+        assert!(inserted, "the backend's write is the first row of this turn");
+        // The webview's write of the same turn: richer, and it must win.
+        let (stored, replaced) = insert_history_row(
+            &conn,
+            &turn_row(Some("turn-1"), "the whole answer", None),
+            TurnConflict::Overwrite,
+        )
+        .unwrap();
+        assert!(replaced, "the webview's write updates that row in place");
+
+        assert_eq!(provisional, stored, "both writes name the same row");
+        assert_eq!(history_state(&conn), (1, "the whole answer".to_string()));
+        // The row keeps the id a caller already handed to the UI for deleting.
+        let (content, status): (String, Option<String>) = conn
+            .query_row("SELECT content, status FROM history WHERE id = ?1", [stored], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(content, "the whole answer");
+        assert_eq!(status, None, "a completed turn clears the failure marker");
+    }
+
+    /// The backend's write is the safety net, never the authority: a turn the
+    /// webview already stored keeps the webview's row.
+    #[test]
+    fn the_backend_never_overwrites_the_webviews_row() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        insert_history_row(
+            &conn,
+            &turn_row(Some("turn-2"), "what the UI shows", None),
+            TurnConflict::Overwrite,
+        )
+        .unwrap();
+        let (_, replaced) = insert_history_row(
+            &conn,
+            &turn_row(Some("turn-2"), "what the backend saw", None),
+            TurnConflict::KeepExisting,
+        )
+        .unwrap();
+        assert!(!replaced, "a `DO NOTHING` collision writes nothing");
+        assert_eq!(history_state(&conn), (1, "what the UI shows".to_string()));
+    }
+
+    /// Every legacy row, and every user message, has no turn id — and must keep
+    /// appending, including a second row of the same role in the same session.
+    #[test]
+    fn rows_without_a_turn_id_still_append() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        for content in ["first", "second"] {
+            insert_history_row(&conn, &turn_row(None, content, None), TurnConflict::Append).unwrap();
+        }
+        let rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM history", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(rows, 2, "NULL turn ids are distinct in the unique index");
+    }
+
+    /// The lazily added columns are `let _ =` on purpose, so the one thing that
+    /// can catch a migration that never ran is this check. Without it the
+    /// database opens "successfully" and every later insert fails with
+    /// `no such column`.
+    #[test]
+    fn an_incomplete_schema_is_reported_at_open_time() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute("CREATE TABLE history (id INTEGER PRIMARY KEY)", []).unwrap();
+        let err = verify_schema(&conn).unwrap_err().to_string();
+        assert!(
+            err.contains("history.session_id"),
+            "the error must name the missing column: {err}"
+        );
+    }
+
+    /// A payload whose JSON form is escaped (`"` and `\`) is externalised too;
+    /// the old textual `"{payload}"` search only matched payloads that needed no
+    /// escaping, and silently left the rest inline.
+    #[test]
+    fn a_payload_that_needs_escaping_is_externalised_and_rounded_trips() {
+        let dir = std::env::temp_dir().join(format!(
+            "chat-attachment-escape-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let store = dir.join("attachments");
+        // A data URL with the two characters JSON has to escape at both ends.
+        let payload = format!("data:text/plain,\"{}\"", "x\\y".repeat(1000));
+        let content = format!(r#"[{{"type":"text","text":{}}}]"#, json_literal(&payload));
+
+        let stored = externalize_json(&store, &content);
+        assert!(
+            !stored.contains("data:text/plain"),
+            "the payload must leave the row: {stored}"
+        );
+        assert!(serde_json::from_str::<serde_json::Value>(&stored).is_ok());
+        assert_eq!(restore_json(&store, &stored), content, "round trip is exact");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

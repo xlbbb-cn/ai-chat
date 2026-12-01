@@ -714,7 +714,9 @@ export class BackgroundTurnDriver {
         deliveredInjections.length > 0 ? JSON.stringify(deliveredInjections) : undefined,
         isError ? err : undefined,
         isError ? "error" : status === "stopped" ? "stopped" : undefined,
-        turnUsage
+        turnUsage,
+        // The backend stored this turn's row when it ended; this one replaces it.
+        this.turnId
       )
         .then((dbId) => {
           this.messages = this.messages.map((m) =>

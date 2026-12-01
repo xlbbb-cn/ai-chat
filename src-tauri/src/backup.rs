@@ -171,7 +171,7 @@ fn backup_chat_db(state: &AppState) -> Result<PathBuf, String> {
         .with_file_name(format!("chat-export-{}.db", Uuid::new_v4()));
     let escaped_path = escape_sql_string(&backup_path.to_string_lossy());
 
-    let db = state.db.lock().unwrap();
+    let db = crate::db::lock_db(&state);
     db.execute_batch(&format!("VACUUM INTO '{}';", escaped_path))
         .map_err(|e| e.to_string())?;
 

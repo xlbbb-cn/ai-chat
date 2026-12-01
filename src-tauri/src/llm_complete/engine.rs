@@ -551,12 +551,21 @@ fn build_initial_messages(
                 if valid {
                     summary_block = Some(saved);
                 } else {
-                    let _ = db::delete_session_summary(&db_guard, &session_id);
+                    // The summary cannot be applied, so dropping it is correct.
+                    // A delete that fails leaves it in place — the next turn
+                    // discards it again, and knowing that from the log is the
+                    // difference between "the compressor keeps losing its work"
+                    // and a one-line mystery.
+                    let (level, discard) = match db::delete_session_summary(&db_guard, &session_id)
+                    {
+                        Ok(()) => ("INFO", String::new()),
+                        Err(err) => ("WARN", format!(", discard failed: {err}")),
+                    };
                     if let Ok(logger) = state.logger.lock() {
                         logger.log(
-                            "INFO",
+                            level,
                             &format!(
-                                "stale session summary discarded (history boundary mismatch): session_id={session_id}"
+                                "stale session summary discarded (history boundary mismatch): session_id={session_id}{discard}"
                             ),
                         );
                     }
@@ -1059,11 +1068,46 @@ fn prompt_digest(snapshot: &Value, body: &str) -> Value {
 
 /// Record one streamed request in the API monitor and the interaction log.
 ///
+/// The two writes share the one connection every other command goes through,
+/// so they run on a blocking thread rather than the async worker: a turn's own
+/// bookkeeping used to be able to sit in a `busy_timeout` wait with a UI
+/// command queued behind it, and the streaming loop paid that delay in
+/// wall-clock time between two rounds. Nothing waits for the log to land.
+fn log_request_round(
+    app: &AppHandle,
+    session_id: &str,
+    active_model: &str,
+    request_snapshot: Value,
+    result: Result<StreamResult, String>,
+    duration_ms: i64,
+) {
+    let app = app.clone();
+    let session_id = session_id.to_string();
+    let active_model = active_model.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        // The app can be gone by the time this runs — a quit right after the
+        // turn's last round must not turn a metric into a panic.
+        let Some(state) = app.try_state::<AppState>() else {
+            return;
+        };
+        write_request_round(
+            &state,
+            &session_id,
+            &active_model,
+            &request_snapshot,
+            &result,
+            duration_ms,
+        );
+    });
+}
+
+/// The blocking half of [`log_request_round`].
+///
 /// Metrics only: the full prompt is stored (capped) in
 /// `interaction_log.input_data`, and writing a second copy doubled the database
 /// size. Side effects are logging only — the loop state is untouched.
-fn log_request_round(
-    state: &State<'_, AppState>,
+fn write_request_round(
+    state: &AppState,
     session_id: &str,
     active_model: &str,
     request_snapshot: &Value,
@@ -1088,29 +1132,31 @@ fn log_request_round(
                 )
                 .unwrap_or_default()
             };
-            let db = state.db.lock().unwrap();
+            let db = crate::db::lock_db(&state);
             // `request_body` is deliberately not written: the full prompt is
             // already recorded once in `interaction_log.input_data`, and
             // storing a second copy doubled the database size
             // (~92 KiB per request). This table keeps the metrics.
-            let _ = db.execute(
-                "INSERT INTO api_requests (session_id, model, response_content, reasoning_content, tool_calls, finish_reason, prompt_tokens, completion_tokens, cached_tokens, reasoning_ms, first_token_ms, duration_ms) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-                rusqlite::params![
-                    session_id,
-                    active_model,
-                    sr.content,
-                    sr.reasoning_content,
-                    tool_calls_json,
-                    sr.finish_reason,
-                    sr.prompt_tokens,
-                    sr.completion_tokens,
-                    sr.cached_tokens.map(i64::from),
-                    sr.timing.reasoning_ms.map(i64::from),
-                    sr.timing.first_token_ms.map(i64::from),
-                    duration_ms,
-                ],
-            );
+            let api_row_error = db
+                .execute(
+                    "INSERT INTO api_requests (session_id, model, response_content, reasoning_content, tool_calls, finish_reason, prompt_tokens, completion_tokens, cached_tokens, reasoning_ms, first_token_ms, duration_ms) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                    rusqlite::params![
+                        session_id,
+                        active_model,
+                        sr.content,
+                        sr.reasoning_content,
+                        tool_calls_json,
+                        sr.finish_reason,
+                        sr.prompt_tokens,
+                        sr.completion_tokens,
+                        sr.cached_tokens.map(i64::from),
+                        sr.timing.reasoning_ms.map(i64::from),
+                        sr.timing.first_token_ms.map(i64::from),
+                        duration_ms,
+                    ],
+                )
+                .err();
             // Log to interaction_log table
             let request_body_display = request_snapshot.to_string();
             let response_display = sr.content.clone();
@@ -1160,8 +1206,22 @@ fn log_request_round(
                 usage_metadata,
             );
             drop(db);
-            log_event(
-                &state,
+            if let Some(err) = api_row_error {
+                // This insert used to be `let _ =`: a database whose
+                // `api_requests` table lacked a column kept every round out of
+                // the Monitor without a word. `init_schema` verifies the
+                // columns at open now, so what is left here is the honest
+                // failure (disk full, lock) and it is worth a line.
+                log_app_event(
+                    state,
+                    "WARN",
+                    format!(
+                        "api_requests row not stored: session_id={session_id}, error={err}"
+                    ),
+                );
+            }
+            log_app_event(
+                state,
                 "INFO",
                 format!(
                     "chat_completion request succeeded: session_id={}, finish_reason={}, duration_ms={}",
@@ -1172,12 +1232,14 @@ fn log_request_round(
         Err(err) => {
             // Log failed request (metrics only — see the success branch for
             // why the prompt body is not duplicated here).
-            let db = state.db.lock().unwrap();
-            let _ = db.execute(
-                "INSERT INTO api_requests (session_id, model, finish_reason, duration_ms, error) \
-                 VALUES (?1, ?2, 'error', ?3, ?4)",
-                rusqlite::params![session_id, active_model, duration_ms, err,],
-            );
+            let db = crate::db::lock_db(&state);
+            let api_row_error = db
+                .execute(
+                    "INSERT INTO api_requests (session_id, model, finish_reason, duration_ms, error) \
+                     VALUES (?1, ?2, 'error', ?3, ?4)",
+                    rusqlite::params![session_id, active_model, duration_ms, err,],
+                )
+                .err();
             // Log to interaction_log table
             let request_body_display = request_snapshot.to_string();
             let prompt_metadata =
@@ -1196,8 +1258,17 @@ fn log_request_round(
                 Some(prompt_metadata),
             );
             drop(db);
-            log_event(
-                &state,
+            if let Some(err) = api_row_error {
+                log_app_event(
+                    state,
+                    "WARN",
+                    format!(
+                        "api_requests failure row not stored: session_id={session_id}, error={err}"
+                    ),
+                );
+            }
+            log_app_event(
+                state,
                 "ERROR",
                 format!(
                     "chat_completion request failed: session_id={}, duration_ms={}, {}, error={}",
@@ -1922,12 +1993,14 @@ pub(crate) async fn run_chat_turn(
         // turn simply records the model it started with.
         && messages.iter().any(|m| m.role == "assistant");
     if switched_model && config.pin_model {
-        return Err(format!(
-            "This conversation is pinned to {} (Settings → Advanced → Pin model). Turn the pin \
-             off, or start a new conversation, to switch to {}.",
-            pinned_model.unwrap_or_default(),
-            active_model
-        ));
+        // `switched_model` proves the pin exists; binding it here keeps the
+        // message from ever printing an empty model name.
+        if let Some(pinned) = pinned_model.as_deref() {
+            return Err(format!(
+                "This conversation is pinned to {pinned} (Settings → Advanced → Pin model). Turn \
+                 the pin off, or start a new conversation, to switch to {active_model}."
+            ));
+        }
     }
     if switched_model {
         // `None` = nothing to compress (a history too short to compact), which is
@@ -2395,11 +2468,11 @@ still missing."
         let duration_ms = started_at.elapsed().as_millis() as i64;
 
         log_request_round(
-            &state,
+            &app,
             &session_id,
             &active_model,
-            &request_snapshot,
-            &result,
+            request_snapshot,
+            result.clone(),
             duration_ms,
         );
         let sr = match result {

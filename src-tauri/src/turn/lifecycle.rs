@@ -6,6 +6,10 @@
 //! down its background tasks and kills its private MCP pool. Serve verification
 //! runs in a blocking thread — it polls for up to a few seconds in the
 //! pathological case, which must not stall the async runtime.
+//!
+//! Before the base disappears it also stores the turn's terminal assistant row.
+//! That row is usually redundant — the webview writes the same turn from the
+//! terminal event — and it is the only copy when the webview never got to.
 
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -24,11 +28,95 @@ fn log(state: &AppState, level: &str, message: String) {
     let _ = state.logger.lock().map(|logger| logger.log(level, &message));
 }
 
+/// Store this turn's terminal assistant row before the turn base disappears.
+///
+/// The webview writes the row it renders once the terminal event reaches it.
+/// This is the row that exists when that never happens: a reload, a crash, or
+/// the process being killed after the last token. It is keyed by `turn_id`, so
+/// the webview's own write later *replaces* it instead of adding a second copy
+/// of the same reply (see [`crate::db::save_turn_transcript`]).
+fn persist_transcript(state: &AppState, turn: &LlmTurn) {
+    let snapshot = turn.snapshot();
+    // A turn that produced no text and no tool call has nothing to keep: a Stop
+    // during planning, a refusal before the first request.
+    if snapshot.content.trim().is_empty() && snapshot.tool_calls.is_empty() {
+        return;
+    }
+    let tool_calls = (!snapshot.tool_calls.is_empty())
+        .then(|| serde_json::to_string(&snapshot.tool_calls).ok())
+        .flatten();
+    let injections = (!snapshot.injections.is_empty())
+        .then(|| serde_json::to_string(&snapshot.injections).ok())
+        .flatten();
+    let usage = snapshot.usage;
+    // Only when the provider reported usage: a row must not invent "0 tokens"
+    // for an endpoint that says nothing, exactly like the frontend's own
+    // `settleTurnStats`.
+    let usage_meta = (usage.prompt_tokens + usage.completion_tokens > 0).then(|| {
+        let mut meta = serde_json::json!({
+            "duration_ms": (super::now_ms() - turn.started_at_ms).max(0),
+            "prompt_tokens": usage.prompt_tokens,
+            "completion_tokens": usage.completion_tokens,
+            "total_tokens": usage.prompt_tokens + usage.completion_tokens,
+        });
+        if usage.cache_reported && usage.prompt_tokens > 0 {
+            meta["cached_tokens"] = serde_json::json!(usage.cached_tokens);
+            meta["hit_ratio"] = serde_json::json!(
+                (usage.cached_tokens as f64 / usage.prompt_tokens as f64).clamp(0.0, 1.0)
+            );
+        }
+        meta.to_string()
+    });
+    let status = match turn.ending() {
+        super::TurnEnding::Answered => None,
+        // `Failed`, and `Unannounced` — the unwind path, where the guard emits
+        // its failure right after this. Either way the row is a partial one.
+        _ => Some("error"),
+    };
+    let reasoning = (!snapshot.reasoning.is_empty()).then_some(snapshot.reasoning.as_str());
+    match crate::db::save_turn_transcript(
+        state,
+        &turn.session_id,
+        &turn.turn_id,
+        &snapshot.content,
+        tool_calls.as_deref(),
+        reasoning,
+        injections.as_deref(),
+        status,
+        usage_meta.as_deref(),
+    ) {
+        // `Some(false)` is the healthy case: the webview stored this turn
+        // before the row got here, and the row it stored is the one kept.
+        Ok(Some(true)) => log(
+            state,
+            "INFO",
+            format!(
+                "turn transcript stored by the backend: session_id={}, turn_id={}",
+                turn.session_id, turn.turn_id
+            ),
+        ),
+        Ok(Some(false)) | Ok(None) => {}
+        Err(err) => log(
+            state,
+            "WARN",
+            format!(
+                "could not store the turn transcript: session_id={}, error={err}",
+                turn.session_id
+            ),
+        ),
+    }
+}
+
 /// Tear down everything turn-scoped that the [`LlmTurn`] base owns or drives.
 /// Silent when nothing existed.
 pub(crate) async fn end_turn_cleanup(app: &AppHandle, turn: &LlmTurn) {
     let session_id = turn.session_id.as_str();
     let window_id = turn.window_id;
+    // First, and before anything that can take seconds (serve verification
+    // polls): the turn's own account of what it produced. `TurnEndGuard::finish`
+    // calls this again on the unwind path, where cleanup never ran — the write
+    // is idempotent, so the second call is silent.
+    persist_transcript(&app.state::<AppState>(), turn);
     // The user may press Stop and send the next message before this turn has
     // finished unwinding. That newer turn owns the session by then, and its
     // background tasks and waiting chip belong to it — tearing them down here
@@ -42,6 +130,11 @@ pub(crate) async fn end_turn_cleanup(app: &AppHandle, turn: &LlmTurn) {
             "INFO",
             format!("turn ended (session {session_id}): a newer turn owns it now, leaving its state alone"),
         );
+        // Except the MCP pool: it is this turn's own private process pool, not
+        // session state, so the newer turn cannot be using it. `McpSession::Drop`
+        // would kill it eventually; stopping it here is the explicit path and
+        // leaves a log line saying the processes are gone.
+        turn.shutdown_mcp(&app.state::<AppState>()).await;
         return;
     }
 
@@ -151,6 +244,10 @@ impl TurnEndGuard {
             return;
         }
         self.finished = true;
+        // Before the base is unpublished and long before the webview may have
+        // written anything: the turn's own account of what it produced. Safe on
+        // both paths — an explicit `finish` and the `Drop` backstop.
+        persist_transcript(&self.app.state::<AppState>(), &self.turn);
         self.app
             .state::<AppState>()
             .turns
