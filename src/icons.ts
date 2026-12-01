@@ -42,6 +42,7 @@ export {
     faFileArrowDown,
     faFileLines,
     faFilePen,
+    faFolder,
     faFolderOpen,
     faGear,
     faImages,

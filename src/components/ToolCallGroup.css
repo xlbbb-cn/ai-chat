@@ -95,6 +95,10 @@
     gap: 2px;
     min-width: 0;
     pointer-events: none;
+    /* Row 3 starts on the `[kind]` text's left edge, not on the card's: the
+       fixed 13px kind slot plus the row's own 5px gap. The two preview lines
+       then read as one column instead of two staggered ones. */
+    --preview-indent: calc(13px + 5px);
 }
 
 /* Collapsed main line: the text tail keeps its fade mask, the status glyph
@@ -248,7 +252,13 @@
 .tool-call-preview-kind {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     flex-shrink: 0;
+    /* A fixed slot, the same 13px the expanded rows give their kind glyph.
+       Icons do not share an aspect ratio (the folder is 512×512, the open
+       folder 640×512), so without a slot the `[kind]` text would start on a
+       different x in every row and row 3 could not line up with it. */
+    width: 13px;
     font-size: 10px;
     line-height: 1;
 }
@@ -265,6 +275,8 @@
 }
 
 .tool-call-preview-sub {
+    /* One column with the `[kind]` line above it — see `--preview-indent`. */
+    padding-left: var(--preview-indent, 0);
     color: var(--ts-silver, var(--c-muted));
     opacity: 0.55;
 }

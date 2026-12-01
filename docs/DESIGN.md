@@ -25,10 +25,15 @@ motion curve. Everything below is written against this codebase — the tokens i
    `--c-warning`) and the tool-kind hues (`--c-kind-*`, see *Tool-kind hues*).
    Neither may fill a surface, tint a row or paint a label.
 3. **No elevation.** `--shadow-*` resolve to `none`. Layering is z-index, opacity
-   and the frosted `--glass-backdrop` surface — nothing else. There are exactly **two** exceptions and neither lifts a surface:
+   and the frosted `--glass-backdrop` surface — nothing else. There are exactly **three** exceptions and none of them lifts a surface:
    the functional scroll-edge shade (`--shadow-scroll-top` /
    `--shadow-scroll-bottom`): it never lifts a surface, it only says “the
    transcript continues past this bar”, and it is toggled by scroll position. The other is the specular inner edge (`--glass-edge`): a 1px highlight along the **window's** top edge that casts nothing outward; a band tucked under another band gets none, because there it reads as a stray rule. A drop shadow, a glow or a second ring is still a bug.
+   The third is the menu shade (`--shadow-menu`, `--c-menu-shade`): a titlebar
+   popup hangs off the frosted bar and ends in mid air over the transcript, so
+   its lower edge is the only edge the hairlines do not draw — the shade states
+   that edge and nothing more (same hand as `--shadow-side`, no glow, no ring).
+   Only `.titlebar-menu` may use it.
 4. **4px radius on interactive elements.** No pills, no large radii, no circles
    (except the deliberate dot/spinner indicators).
 5. **One motion curve.** `--t-dur` + `--t-ease` for every state change. Colour and
@@ -457,6 +462,13 @@ Rules for a new kind:
   regression, not a fix.
 - A kind mark is never the only signal. The row's status mark and its words carry
   the outcome, so a reader who cannot separate two hues still gets both facts.
+- A kind glyph holds a fixed slot, never its natural width: 13px in a transcript
+  row, 14px in the Tools panel, plus the row's own gap. The icons do not share an
+  aspect ratio (the folder is 512×512, the open folder 640×512), so the slot is
+  what puts the text beside a glyph on one x — and it is what lets the collapsed
+  tool card's dimmed third line be indented by exactly slot + gap, so its two
+  preview lines start on the same left edge (`.tool-call-group-preview` →
+  `--preview-indent`).
 
 **The desktop notification card's title** (`.notify-card-title`, the `notify`
 window) carries one of four semantic kinds: `done` stays plain `--c-text`,
@@ -1684,10 +1696,11 @@ every other surface — no shadow, one hairline, one accent.
 | Window buttons | Windows/Linux: 34×28, 4px radius, `--c-muted` glyph at 12px; hover `--c-hover` + `--c-text`; active `--c-active`. macOS: traffic lights — 12px dots on an 8px gap, `50%` radius (the shape, not a radius token), colours fixed by the platform in `--c-traffic-close` / `--c-traffic-minimize` / `--c-traffic-maximize` with a `--c-traffic-edge` hairline; a dot carries no hover fill, no ring and no size change — `:active` is `brightness(.88)` |
 | Window button glyphs, macOS | The native drawing inside the dot in `--c-traffic-glyph`: `×`, `−`, and the green dot's two solid triangles. Invisible until `.titlebar-lights:hover` or `:focus-visible` |
 | Close button | Windows/Linux only: destructive variant — hover is `--c-danger-soft` fill + `--c-danger` glyph. On macOS the red dot *is* the close button |
-| App menu (`⋯`) | `--c-surface`, 1px `--c-border-i`, 4px radius, no shadow; rows 32px, 13px/400, hover `--c-hover` |
-| Workspace indicator | 12px `--c-muted`, ellipsized; 1px `--c-danger` underline at a 2px offset marks the active workspace |
-| Workspace indicator, control | 22px tall, `0 6px` padding, 4px radius; hover / open / focus is a colour change only — `--c-hover` fill, `--c-text` label, no ring, no size change; the underline stays (it marks, it does not interact). 55% opacity for an inert row |
-| Workspace switcher popup | The app menu's frame and rows (32px, 13px), anchored left under the indicator; `min-width: 260px`, `max-width: min(480px, calc(100vw - 96px))`, `max-height` with the native bar hidden (it is a menu, not a panel list). A row is the **whole** folder name — the name is the identity and never truncates — then the 11px `--c-muted` parent path, which is the only part allowed to ellipsize, plus an 11px note: `--c-muted` for the current workspace, `--c-warning` for a folder that is gone. Choosing a row closes every sidebar before the swap, so no panel repaints against the workspace being replaced |
+| App menu (`⋯`) | `--c-surface`, 1px `--c-border-i`, 4px radius, `--shadow-menu` (the one exception to *No elevation*: a popup ends in mid air, so its lower edge is stated rather than drawn); rows 32px, 13px/400, hover `--c-hover` |
+| Workspace indicator | An 11px solid folder glyph in the same ink, then the folder name in 12px `--c-muted`, on a 5px gap; 1px `--c-danger` underline at a 2px offset marks the active workspace. The glyph says *what* the name is (a directory, not a document or a session) — it is a mark, not a button, so it carries no ink of its own, no fill and no second colour. The name is the only elastic part: it is the whole identity of the window, so the glyph never truncates and the underline runs under the words only (`.titlebar-workspace-name` owns both) |
+| Workspace indicator, control | 22px tall, `0 6px` padding, 4px radius; hover / open / focus is a colour change only — `--c-hover` fill, `--c-text` label **and** glyph (the glyph inherits `currentColor`, so one transition covers both), no ring, no size change; the underline stays (it marks, it does not interact). 55% opacity for an inert row |
+| Workspace switcher popup | The app menu's frame, shade and rows (32px, 13px), anchored left under the indicator; `min-width: 260px`, `max-width: min(480px, calc(100vw - 96px))`, `max-height: calc(100vh * 2 / 3)` — two thirds of the window and then it scrolls, so a long history can never swallow the conversation it was opened over — with the native bar hidden (it is a menu, not a panel list). A row is the **whole** folder name — the name is the identity and never truncates — then the 11px `--c-muted` parent path, which is the only part allowed to ellipsize, plus an 11px note: `--c-muted` for the current workspace, `--c-warning` for a folder that is gone. Choosing a row closes every sidebar before the swap, so no panel repaints against the workspace being replaced |
+| Workspace switcher motion | **Opening:** the list drops into place — `translateY(-8px)` → `0` with opacity, on the system curve (`--t-dur` / `--t-ease`), origin `top center`. **Closing:** the same 8px upward over 140 ms (`titlebar-menu-out`), so choosing a row is a fold instead of a snap; `TitleBar` keeps the element mounted for exactly that long (`CLOSE_MS`) and marks it `is-closing` — inert (no click, no focus target) while it folds. A second click on the indicator unmounts it at once rather than waiting. The app menu keeps the same frame and shade but no motion: its rows open dialogs, which replace the popup anyway. Still and instant under `prefers-reduced-motion` |
 | Workspace row, remove action | 24px trailing icon button, the same hover-reveal pattern as `.history-action-btn`: invisible and out of the pointer's way until the row is hovered or focused within, then `--c-hover` fill and a `--c-danger` glyph on its own hover. Shown only on non-current rows while idle — the active workspace cannot be removed and is never offered. It removes the **list entry only**: no confirmation, no filesystem change, no data deletion; the folder can be added back with the picker |
 | Placement | Windows/Linux: minimize / maximize / close on the right; macOS: close / minimize / maximize on the left |
 

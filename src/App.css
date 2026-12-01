@@ -179,10 +179,11 @@
   --shadow-lg: none;
   --shadow-panel: none;
 
-  /* Functional scroll-edge shade — the one sanctioned shadow in the system.
-     It never lifts a surface; it marks that the transcript continues past the
-     toolbar (top) or the input area (bottom). Geometry is shared, the colour
-     is the only part the dark block overrides. */
+  /* Functional scroll-edge shade — one of the three sanctioned shadows
+     (docs/DESIGN.md → No elevation). It never lifts a surface; it marks that
+     the transcript continues past the toolbar (top) or the input area
+     (bottom). Geometry is shared, the colour is the only part the dark block
+     overrides. */
   --c-scroll-shade: rgba(0, 0, 0, 0.18);
   --shadow-scroll-top: 0 12px 18px -12px var(--c-scroll-shade);
   --shadow-scroll-bottom: 0 -12px 18px -12px var(--c-scroll-shade);
@@ -192,6 +193,13 @@
      above the transcript, never enough to look lifted off the window. */
   --c-panel-shade: rgba(0, 0, 0, 0.05);
   --shadow-side: 10px 0 30px var(--c-panel-shade);
+
+  /* Menu edge — the titlebar popups hang off the frosted bar and end in mid
+     air over the transcript with no frame below them, so they draw their own
+     edge. Same hand as `--shadow-side`: a shade that separates two surfaces,
+     never a lift, never a glow. */
+  --c-menu-shade: rgba(0, 0, 0, 0.14);
+  --shadow-menu: 0 10px 24px -10px var(--c-menu-shade);
 
   /* Radii — 4px on interactive elements and nothing else. `--r-pill` is
      kept as an alias so the few pill-shaped chips square off with the rest.
@@ -405,6 +413,7 @@
   /* A black shade on a Carbon Dark canvas needs a firmer hand to read at all. */
   --c-scroll-shade: rgba(0, 0, 0, 0.55);
   --c-panel-shade: rgba(0, 0, 0, 0.32);
+  --c-menu-shade: rgba(0, 0, 0, 0.45);
 
   /* A lit top edge barely shows on a dark fill; it only has to break the
      silhouette, not shine. */
@@ -1009,7 +1018,9 @@ body {
 }
 
 .titlebar-workspace {
-  display: block;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
@@ -1018,22 +1029,43 @@ body {
   border: none;
   border-radius: 4px;
   background: transparent;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   font-family: inherit;
   font-size: 12px;
   line-height: 1.4;
   color: var(--c-muted);
-  text-align: left;
   cursor: pointer;
+  transition: color var(--t-dur) var(--t-ease),
+    background-color var(--t-dur) var(--t-ease);
+}
+
+/* The folder glyph names what the label cannot — a directory, not a document
+   or a session. It inherits the control's ink (`--c-muted` at rest,
+   `--c-text` on hover), so the one colour change still covers the whole
+   control; 11px keeps it a marker rather than a letter, and `flex: 0 0 auto`
+   keeps it whole while the name gives up the space. */
+.titlebar-workspace-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  line-height: 1;
+}
+
+/* The folder name is the only elastic part of the control: it carries the
+   ellipsis and the red hairline that marks the active workspace. Both move to
+   this span with the glyph beside it, so the underline stays under the words
+   and never runs under the icon. */
+.titlebar-workspace-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-decoration: underline;
   text-decoration-color: var(--c-danger);
   text-decoration-thickness: 1px;
   text-decoration-skip-ink: none;
   text-underline-offset: 2px;
-  transition: color var(--t-dur) var(--t-ease),
-    background-color var(--t-dur) var(--t-ease);
 }
 
 /* Focus is a colour change here too (no ring anywhere in the chrome). */
@@ -1209,6 +1241,9 @@ body {
   border: 1px solid var(--c-border-i);
   border-radius: 4px;
   z-index: 2001;
+  /* A titlebar popup ends in mid air over the transcript with no frame below
+     it, so it draws its own edge — the one menu shade in the chrome. */
+  box-shadow: var(--shadow-menu);
 }
 
 .titlebar-menu-item {
@@ -1252,15 +1287,65 @@ body {
      ceiling keeps a long parent path from stretching the popup to the edge of
      a narrow window. */
   max-width: min(480px, calc(100vw - 96px));
-  max-height: min(320px, 60vh);
+  /* Two thirds of the window at most, then the list scrolls: the popup may be
+     long, but it must never swallow the conversation it was opened over. */
+  max-height: calc(100vh * 2 / 3);
   overflow-y: auto;
   /* A menu is not the transcript: it caps its height and hides the native bar
      (docs/DESIGN.md → Scrollbars). */
   scrollbar-width: none;
+  /* Opening: the list drops the 8px it was hiding behind the bar and lands
+     (`titlebar-menu-in`); closing: the same 8px upward, the fold the switcher
+     plays when a row is chosen. Both are the one system curve. */
+  transform-origin: top center;
+  animation: titlebar-menu-in var(--t-dur) var(--t-ease);
 }
 
 .titlebar-workspace-menu::-webkit-scrollbar {
   display: none;
+}
+
+/* Folding away. `TitleBar` keeps the element mounted for exactly
+   `CLOSE_MS` (140 ms) after a close request — the animation's own duration —
+   and marks it inert meanwhile: a row that is about to disappear must not
+   take a click or a focus. `forwards` holds the last frame if the unmount
+   lands a frame late. */
+.titlebar-workspace-menu.is-closing {
+  animation: titlebar-menu-out 140ms var(--t-ease) forwards;
+  pointer-events: none;
+}
+
+@keyframes titlebar-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes titlebar-menu-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
+/* The fold is decoration; a reader who asked for stillness gets the list
+   instantly (and `CLOSE_MS` is short enough that the unmount is not felt). */
+@media (prefers-reduced-motion: reduce) {
+  .titlebar-workspace-menu,
+  .titlebar-workspace-menu.is-closing {
+    animation: none;
+  }
 }
 
 /* Each history row is a switch button plus (optionally) a trailing remove

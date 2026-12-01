@@ -10,6 +10,7 @@ import {
     FontAwesomeIcon,
     faBolt,
     faEllipsis,
+    faFolder,
     faTrash,
     faWindowMaximize,
     faWindowMinimize,
@@ -49,6 +50,11 @@ const APP_WINDOW =
 /** macOS puts the controls on the left, Windows/Linux on the right. */
 const IS_MAC = navigator.userAgent.includes("Mac");
 
+/** How long the workspace popup takes to fold up (`titlebar-menu-out` in
+ *  `App.css`). The element stays mounted for exactly this long after a close
+ *  request, so the collapse is seen instead of a snap. */
+const CLOSE_MS = 140;
+
 /** `…/workspaces/acme` → `acme`; falls back to the full path. */
 function workspaceLabel(dir: string): string {
     return dir.split(/[\\/]/).filter(Boolean).pop() || dir;
@@ -87,6 +93,9 @@ export function TitleBar({
     const [menuOpen, setMenuOpen] = useState(false);
     const [workspace, setWorkspace] = useState("");
     const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
+    /** The popup is folding away: still mounted so the collapse can be seen,
+     *  already inert (its rows must not take a click or a focus target). */
+    const [workspaceMenuClosing, setWorkspaceMenuClosing] = useState(false);
     const [workspaceEntries, setWorkspaceEntries] = useState<WorkspaceHistoryEntry[]>([]);
     /** A shadow window works on a temporary config copy (`instance.rs`), so
      *  its workspace switch is window-local and the switcher says so. */
@@ -95,6 +104,8 @@ export function TitleBar({
     const triggerRef = useRef<HTMLButtonElement>(null);
     const workspaceMenuRef = useRef<HTMLDivElement>(null);
     const workspaceTriggerRef = useRef<HTMLButtonElement>(null);
+    /** Pending unmount of the collapsing popup (`CLOSE_MS`). */
+    const workspaceCloseTimer = useRef<number | null>(null);
     // The maximize glyph must follow the real window state — it also changes
     // when the user double-clicks the drag region or uses the OS shortcut.
     useEffect(() => {
@@ -152,9 +163,40 @@ export function TitleBar({
         if (refocus) triggerRef.current?.focus();
     }, []);
 
+    /**
+     * The popup folds up before it unmounts (`App.css` → `titlebar-menu-out`),
+     * so closing is the visible reverse of opening instead of a snap. The
+     * element stays mounted for exactly that long; `CLOSE_MS` is the one number
+     * the CSS and this file share, and it is 0-length under
+     * `prefers-reduced-motion` (the animation is off, the timer still ends it).
+     */
     const closeWorkspaceMenu = useCallback((refocus = false) => {
-        setWorkspaceMenuOpen(false);
+        // The keyboard leaves *before* the rows go away, or focus falls back to
+        // the body and the trigger loses the trail.
         if (refocus) workspaceTriggerRef.current?.focus();
+        setWorkspaceMenuClosing(true);
+        if (workspaceCloseTimer.current !== null) return;
+        workspaceCloseTimer.current = window.setTimeout(() => {
+            workspaceCloseTimer.current = null;
+            setWorkspaceMenuClosing(false);
+            setWorkspaceMenuOpen(false);
+        }, CLOSE_MS);
+    }, []);
+
+    /** Abandon a pending collapse (the popup is re-opened or unmounted). */
+    const cancelWorkspaceClose = useCallback(() => {
+        if (workspaceCloseTimer.current === null) return;
+        window.clearTimeout(workspaceCloseTimer.current);
+        workspaceCloseTimer.current = null;
+        setWorkspaceMenuClosing(false);
+    }, []);
+
+    useEffect(() => {
+        return () => {
+            if (workspaceCloseTimer.current !== null) {
+                window.clearTimeout(workspaceCloseTimer.current);
+            }
+        };
     }, []);
 
     /**
@@ -168,26 +210,35 @@ export function TitleBar({
      *  the list since the last time the popup was shown. */
     const toggleWorkspaceMenu = useCallback(() => {
         if (workspaceMenuOpen) {
-            setWorkspaceMenuOpen(false);
+            // A second click during the fold means "gone now", not "wait for
+            // the animation": the popup unmounts at once.
+            if (workspaceMenuClosing) {
+                cancelWorkspaceClose();
+                setWorkspaceMenuOpen(false);
+                return;
+            }
+            closeWorkspaceMenu();
             return;
         }
         setWorkspaceMenuOpen(true);
         getWorkspaceHistory()
             .then(setWorkspaceEntries)
             .catch(() => setWorkspaceEntries([]));
-    }, [workspaceMenuOpen]);
+    }, [workspaceMenuOpen, workspaceMenuClosing, closeWorkspaceMenu, cancelWorkspaceClose]);
 
     // Keyboard path: opening lands on the current row, so Tab / Enter work
     // without a mouse and Escape hands focus back to the indicator.
     useEffect(() => {
-        if (!workspaceMenuOpen) return;
+        // A folding popup is inert: focusing a row that is about to disappear
+        // would drop focus to the body.
+        if (!workspaceMenuOpen || workspaceMenuClosing) return;
         const items = workspaceMenuRef.current?.querySelectorAll<HTMLButtonElement>(
             ".titlebar-menu-item:not(:disabled)"
         );
         if (!items || items.length === 0) return;
         const all = Array.from(items);
         (all.find((item) => item.classList.contains("is-current")) ?? all[0]).focus();
-    }, [workspaceMenuOpen]);
+    }, [workspaceMenuOpen, workspaceMenuClosing]);
 
     // Dismiss on outside click / Escape while open (same pattern as ModelSelect).
     useEffect(() => {
@@ -211,10 +262,10 @@ export function TitleBar({
 
     // The workspace popup dismisses the same way as the app menu.
     useEffect(() => {
-        if (!workspaceMenuOpen) return;
+        if (!workspaceMenuOpen || workspaceMenuClosing) return;
         const onPointerDown = (event: PointerEvent) => {
             if (workspaceMenuRef.current?.contains(event.target as Node)) return;
-            setWorkspaceMenuOpen(false);
+            closeWorkspaceMenu();
         };
         const onKeyDown = (event: KeyboardEvent) => {
             if (event.key !== "Escape") return;
@@ -227,7 +278,7 @@ export function TitleBar({
             document.removeEventListener("pointerdown", onPointerDown, true);
             document.removeEventListener("keydown", onKeyDown, true);
         };
-    }, [workspaceMenuOpen, closeWorkspaceMenu]);
+    }, [workspaceMenuOpen, workspaceMenuClosing, closeWorkspaceMenu]);
 
     /** Run a menu action, closing the popup first and surfacing failures. */
     const run = useCallback(
@@ -250,7 +301,9 @@ export function TitleBar({
      * `workspace-changed` refreshes everything else in the window.
      */
     const switchWorkspace = async (dir: string | null) => {
-        closeWorkspaceMenu();
+        // The chosen row is about to fold away: hand focus back to the
+        // indicator, or it would fall to the body when the row unmounts.
+        closeWorkspaceMenu(true);
         onBeforeWorkspaceSwitch?.();
         try {
             setWorkspace(await setWorkspaceDir(dir));
@@ -262,7 +315,7 @@ export function TitleBar({
 
     /** "Choose another folder…" — the same native picker Settings uses. */
     const pickWorkspace = async () => {
-        closeWorkspaceMenu();
+        closeWorkspaceMenu(true);
         try {
             const selected = await openDialog({
                 directory: true,
@@ -426,20 +479,30 @@ export function TitleBar({
                         <button
                             ref={workspaceTriggerRef}
                             type="button"
-                            className={`titlebar-workspace ${workspaceMenuOpen ? "is-open" : ""}`}
+                            className={`titlebar-workspace ${workspaceMenuOpen && !workspaceMenuClosing ? "is-open" : ""}`}
                             title={workspace}
                             aria-label={t("app.workspaceSwitchAria", {
                                 workspace: workspaceLabel(workspace),
                             })}
                             aria-haspopup="menu"
-                            aria-expanded={workspaceMenuOpen}
+                            aria-expanded={workspaceMenuOpen && !workspaceMenuClosing}
                             onClick={toggleWorkspaceMenu}
                         >
-                            {workspaceLabel(workspace)}
+                            {/* The glyph says what the name cannot: this is a
+                               directory, not a document or a session. It rides
+                               the control's own ink (`--c-muted` at rest,
+                               `--c-text` on hover), so the single colour change
+                               still covers the whole control. */}
+                            <span className="titlebar-workspace-icon" aria-hidden="true">
+                                <FontAwesomeIcon icon={faFolder} />
+                            </span>
+                            <span className="titlebar-workspace-name">
+                                {workspaceLabel(workspace)}
+                            </span>
                         </button>
                         {workspaceMenuOpen && (
                             <div
-                                className="titlebar-menu titlebar-workspace-menu"
+                                className={`titlebar-menu titlebar-workspace-menu${workspaceMenuClosing ? " is-closing" : ""}`}
                                 role="menu"
                                 aria-label={t("app.workspaceSwitch")}
                             >
