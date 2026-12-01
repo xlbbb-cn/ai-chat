@@ -155,6 +155,8 @@ src-tauri/
   src/agents.rs            # sub-agents, orchestration, missions
   src/db.rs                # SQLite: history, API monitor, interaction log
   src/logger.rs            # file + println AppLogger
+  src/webview_menu.rs      # release-only: the webview's own context menu off
+                           #   (WebView2 settings on Windows, page guard elsewhere)
   src/html_pdf.rs          # exports → PDF: headless Chromium (Edge/Chrome),
                            #   private profile per run, polls the file for %%EOF
   capabilities/default.json

@@ -23,6 +23,8 @@ import { getConfig } from "./api";
 import type { AppConfig } from "./types";
 import "./App.css";
 import noticeImage from "./assets/notice1.png";
+// Release builds only: the card must not offer a browser context menu.
+import "./utils/contextMenu";
 
 /** Payload of the backend's `notify-show` event. */
 interface NotifyPayload {

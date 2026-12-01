@@ -20,6 +20,8 @@ import type { AppConfig } from "./types";
 import { I18nProvider, isLocale } from "./i18n";
 import { PluginManagerPanel } from "./components/PluginManagerPanel";
 import "./App.css";
+// Release builds only: the panel must not offer a browser context menu.
+import "./utils/contextMenu";
 
 /**
  * Paint a startup failure into the page.

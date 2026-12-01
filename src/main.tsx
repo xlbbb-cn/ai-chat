@@ -2,6 +2,9 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { I18nProvider } from "./i18n";
+// Release builds only: suppresses the webview's own browser context menu
+// (`src/utils/contextMenu.ts`; Windows is switched off in Rust instead).
+import "./utils/contextMenu";
 
 // Startup timing anchor: everything before this line (HTML parse, module
 // fetch) is excluded. The deltas between this and the `[startup]` marks in

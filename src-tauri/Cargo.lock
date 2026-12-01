@@ -3916,6 +3916,7 @@ dependencies = [
  "tiktoken-rs",
  "tokio",
  "uuid",
+ "webview2-com",
  "window-vibrancy 0.8.1",
  "windows-sys 0.59.0",
  "zbus",

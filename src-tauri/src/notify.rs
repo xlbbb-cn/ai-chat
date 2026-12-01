@@ -110,7 +110,7 @@ pub fn ensure_notify_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     #[cfg(not(target_os = "macos"))]
     let builder = builder.transparent(true);
 
-    builder
+    let window = builder
         .resizable(false)
         .maximizable(false)
         .minimizable(false)
@@ -118,7 +118,12 @@ pub fn ensure_notify_window(app: &AppHandle) -> Result<WebviewWindow, String> {
         .focused(false)
         .always_on_top(true)
         .build()
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    // Release only (see `webview_menu`): a toast whose right-click offered
+    // "Reload", "Save as…" and "Inspect" would be the last browser surface left
+    // in the app.
+    crate::webview_menu::disable_default_context_menu(&window);
+    Ok(window)
 }
 
 /// Show the notification card with `title` / `body`.

@@ -157,6 +157,10 @@ fn manager_window(app: &tauri::AppHandle) -> Result<(tauri::WebviewWindow, bool)
             err.to_string()
         })?;
 
+    // Release only (see `webview_menu`): the panel is a document the user only
+    // reads, so a right-click offering "Reload" / "Inspect" is noise.
+    crate::webview_menu::disable_default_context_menu(&window);
+
     trace(&format!(
         "created url={:?}",
         window.url().map(|url| url.to_string())

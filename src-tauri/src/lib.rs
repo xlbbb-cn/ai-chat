@@ -54,6 +54,7 @@ mod update;
 // historical `crate::turn_guard` path stays valid for every caller.
 pub(crate) use turn::guard as turn_guard;
 mod util;
+mod webview_menu;
 mod workspace;
 mod workspace_files;
 
@@ -2268,6 +2269,14 @@ pub fn run() {
                         "document.documentElement.dataset.vibrancy = '{kind}'"
                     ));
                 }
+            }
+
+            // Right-click: WebView2's own menu is a browser surface — reload,
+            // save the page, Inspect — and has no place in a shipped build.
+            // Release only (see `webview_menu`); `tauri dev` keeps it, because
+            // Inspect is the only way into a running page.
+            if let Some(win) = app.get_webview_window("main") {
+                webview_menu::disable_default_context_menu(&win);
             }
 
             // Warmup: auto-start all enabled stdio MCP servers

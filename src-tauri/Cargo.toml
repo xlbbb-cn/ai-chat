@@ -68,6 +68,11 @@ windows-sys = { version = "0.59", features = ["Win32_Globalization", "Win32_Stor
 # is behind the window, and App.css tints it. `apply_mica` only exists on
 # Windows 11, so `apply_window_backdrop` in lib.rs falls back to Acrylic.
 window-vibrancy = "0.8"
+# Release builds turn WebView2's own right-click menu off (`webview_menu.rs`).
+# The version has to track the one wry links against (0.38.x today): its COM
+# interfaces are handed straight across to `PlatformWebview::controller`, so a
+# bump that wry did not take is a type error rather than a silent no-op.
+webview2-com = "0.38"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Real vibrancy view behind the notification card (`notify.rs`): the main
