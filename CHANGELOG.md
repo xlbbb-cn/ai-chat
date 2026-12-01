@@ -9,6 +9,33 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.10.5](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.10.5) — 2026-12-01
+
+### 新增
+
+- **monitor,storage**: 子代理流量进监视器，交互日志按增量与压缩落盘 ([`386fb73`](https://github.com/xlbbb-cn/ai-chat/commit/386fb73335fbf9c995abfbb0694fb68da4fbbfc9))
+  - 预览跟随开关：`tools::outcome::for_transcript` 在 `log_interactions` 关闭时丢掉 `history.tool_calls[].outcome.preview`（结果头部 ≤ 12 行 / 800 字）， `agents::planning::result_excerpt` 与后台任务快照同样降级；指标、耗时与失败首行 照旧保留，由参数构成的标签不动。三语提示与 DESIGN/wiki 改写为事实。
+  - 子代理流量：新增 `db::save_agent_tool_log`，复用主对话的交互类型 （tool_output/tool_error/mcp_response/mcp_call），`session_id` 为父会话、`actor` 为 `agent:<名字>`、metadata 带 mission/task；`run_llm_agent_body` 结算每个已执行调用时 写入，被 tool-guard 拦下的调用不写。会话报告的工具计数与排行因此覆盖派单。
+  - prompt 链化：`interaction_log` 新增 `prompt_base`，同会话每轮只存相对上一轮 prompt 的增量，链深 24 轮封顶或前缀变化时重新落锚；`db::prompt_text` 沿链回溯拼回，详情 再按预算截断。老行 `prompt_base` 为 NULL 自带整段，`chain_prompt_rows` 在启动维护里 改写（幂等、只减不增）。
+  - 载荷 deflate：新增 `input_packed`/`output_packed`，明文列保留 300 字可读开头，整段 文本 raw deflate 进 BLOB（`flate2`，≥ 2 KiB 且确有收益才压）；`db::unpack_payload` 是唯一需要知道 blob 的地方，旧版本读到的仍是可读文本。
+  - 载荷窗口：`prune_log_payloads` 原先只在 `compact_logs_at` 里执行（受体积门槛与 「有回合在跑就跳过」门控），过期文本可能数月不清；改为 `startup_maintenance` 每次 启动无条件执行（分批 UPDATE、不做 VACUUM），门槛判定仍用清理前测得的 prunable。
+  - 设置页：日志区块新增「日志正文保留天数」输入（`log_payload_retention_days`， 默认 14），三语补 `payloadRetention` / `payloadRetentionHint`（zh-TW 一并补齐）。
+  - 转写 deflate：`history` 新增 `reasoning_packed`/`tool_calls_packed`。转写只压缩不 截断（它就是对话本身），`history_record_from_row` 解压后才给 UI，`fork_session` 连 blob 一起复制，`pack_history_payloads` 负责既有行且幂等。
+  - 测试：补门控、子代理行形状、链化与回溯、压缩往返、载荷窗口连 blob 一起清、转写 无损等用例；测试用的 `BUDGET_LOCK` 改为忽略中毒（`db::budget_guard`），一个失败不再 连锁拖垮其余用例。
+- **settings,todos**: 交互记录开关决定监视器可见性，Stop 归档当前计划 ([`e350324`](https://github.com/xlbbb-cn/ai-chat/commit/e350324559f9265222126696ff04cda8191efab7))
+  - 交互记录：`AppConfig.log_interactions`（默认关）经 `db::set_log_interactions` 门控 `save_interaction_log`，关闭时不写 interaction_log 行，而 api_requests 仍按轮 记录回复正文与用量，会话统计因此不受影响；启动时与每次写配置都会同步该开关。
+  - 设置页：开关改为整行可点的 `settings-checkbox` 并移到日志区块，交互监视器行只在 记录开启时渲染，关闭时已打开的监视器对话框一并收起，三语补 `interactionMonitorOff`。
+  - 退出清理：`purge_interaction_logs_at` 改为 `purge_orphaned_logs_at`，只删 `session_id` 已无 history 行的日志，有历史的会话整段保留（重开后监视器统计仍在）， busy_timeout 收窄到 5 s，退出不再做 VACUUM。
+  - 启动维护：`should_startup_vacuum` 改为空闲页 ≥ 32 MB 即重写（payload 预算为 0 也 重写），只有兜底分支才看 256 MB 体积；退出清出的空页交给下次启动的后台线程， 并复用既有的 `reclaimable_bytes` 而不是另写一份 freelist 统计。
+  - 计划归档：Stop 时当前计划仍有未完成项则 `todos::archive_on_stop` 轮转出新的空计划， 旧列表留在 `lists/` 下；前端按 `isTodoToolSelected` 决定是否渲染计划面板， `todo_list_changed` 事件携带新计划的 summary。
+  - 文档：DESIGN.md 补 Interaction monitor 契约与退出清理范围，agents/modules.md 记录 计划面板的可见性来源。
+
+### 杂项
+
+- bump version to 3.10.5 ([`dd19b75`](https://github.com/xlbbb-cn/ai-chat/commit/dd19b7591e5283e8c63aa27f6e891bc1e3106bc1))
+
+**完整对比**：[v3.10.4...v3.10.5](https://github.com/xlbbb-cn/ai-chat/compare/v3.10.4...v3.10.5)
+
 ## [v3.10.4](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.10.4) — 2026-11-30
 
 ### 新增
