@@ -128,7 +128,14 @@ impl BackgroundTask {
             status: self.status,
             started_at_ms: self.started_at_ms,
             elapsed_ms: self.elapsed_ms(),
-            preview: self.result.as_deref().and_then(preview_of),
+            // The snapshot's preview also lands on the transcript row, so it is
+            // result text and follows the interaction-recording switch; the
+            // delivery below still carries the whole result to the model.
+            preview: if crate::db::log_interactions() {
+                self.result.as_deref().and_then(preview_of)
+            } else {
+                None
+            },
         }
     }
 
@@ -488,6 +495,32 @@ mod tests {
         assert_eq!(first[0].text, "hello");
         assert!(registry.take_deliverable("s1").is_empty());
         assert_eq!(registry.unsettled("s1"), 0);
+    }
+
+    /// The snapshot's preview is result text that ends up on the transcript
+    /// row, so it follows the interaction-recording switch; the delivery still
+    /// carries the whole result to the model either way.
+    #[test]
+    fn snapshot_preview_follows_the_recording_switch() {
+        let _guard = crate::db::budget_guard();
+        let registry = BackgroundRegistry::new();
+        let (id, _) = registry.insert("s1", "run_shell", "echo hi");
+        crate::db::set_log_interactions(true);
+        let recorded = registry
+            .finish(&id, BgStatus::Done, Some("hi there\nsecond line".to_string()))
+            .unwrap();
+        assert_eq!(recorded.preview.as_deref(), Some("hi there"));
+        registry.take_deliverable("s1");
+
+        let (id, _) = registry.insert("s1", "run_shell", "echo hi");
+        crate::db::set_log_interactions(false);
+        let quiet = registry
+            .finish(&id, BgStatus::Done, Some("hi there".to_string()))
+            .unwrap();
+        assert_eq!(quiet.preview, None);
+        let delivered = registry.take_deliverable("s1");
+        assert_eq!(delivered.len(), 1, "the model still gets the result");
+        assert_eq!(delivered[0].text, "hi there");
     }
 
     #[tokio::test]

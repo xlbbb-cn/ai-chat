@@ -146,11 +146,12 @@ where
 
         let app_state = app_for_task.state::<AppState>();
         // Mirror the foreground path into the interaction log so the Monitor
-        // panel shows background tool calls too.
-        if let Ok(db) = app_state.db.lock() {
+        // panel shows background tool calls too. No-op (and no lock) while
+        // recording is off.
+        with_interaction_db(&app_state, |db| {
             let is_error = status == tools::background::BgStatus::Failed;
             log_interaction(
-                &db,
+                db,
                 &session_for_task,
                 if is_error {
                     "tool_error"
@@ -165,7 +166,7 @@ where
                 elapsed_ms,
                 None,
             );
-        }
+        });
 
         if let Some(snapshot) =
             app_state

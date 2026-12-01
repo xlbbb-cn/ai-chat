@@ -44,6 +44,11 @@ memchr = "2"
 chrono = "0.4"
 # Base64 payloads for `@file` mentions of image/binary files (composer popup).
 base64 = "0.22"
+# Log payloads are deflated (`db::packed_columns`): `interaction_log` is text —
+# prompts, tool output — and shrinks ~2.4x, which is the one lever that makes
+# `chat.db` smaller without dropping a byte. The crate is already in the tree
+# through `zip`, with the pure-Rust `miniz_oxide` backend.
+flate2 = "1"
 # `@paper.pdf#2` mentions: the PDF page range is rendered to Markdown in-process
 # by this crate (a library, not a CLI — see its README) and then inlined into
 # the prompt as text.

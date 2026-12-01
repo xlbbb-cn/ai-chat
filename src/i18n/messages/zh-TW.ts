@@ -551,6 +551,11 @@ const zhTW: Messages = {
             retention: "日誌保留天數",
             retentionHint:
                 "啟動時與壓縮資料庫時刪除更早的日誌。0 = 永久保留。",
+            payloadRetention: "日誌正文保留天數",
+            payloadRetentionHint:
+                "超過這個天數後，日誌列仍保留類型、工具名、耗時、token 和記錄下來的原始大小，"
+                + "只丟掉 prompt/輸出正文——監視器的計數和排行依舊準確。要小於上面的"
+                + "「日誌保留天數」才會騰出空間。0 = 正文永久保留。",
             monitors: "監視器",
             monitorsHint: "每一列開啟唯讀對話框；執行中的回合在結束後可讀。",
             interactionMonitor: "互動監視器",
@@ -558,7 +563,9 @@ const zhTW: Messages = {
             logInteractions: "記錄互動",
             logInteractionsHint:
                 "把每輪 API 請求、工具輸出和 MCP 通訊寫入資料庫供監視器檢視。"
-                + "關閉後不寫這些列，但每輪的回覆與用量仍記入 api_requests。"
+                + "子代理任務的工具/MCP 呼叫也記在這裡（actor 為 agent:<名字>）。"
+                + "關閉後不寫這些列，但每輪的回覆與用量仍記入 api_requests，"
+                  + "對話裡的工具列只留指標和錯誤列、不留輸出預覽。"
                   + "結束時只清掉已刪除會話的日誌，重新開啟的會話仍能看到統計。",
             agentMissions: "代理任務監視器",
             evolutionMemory: "自我演化記憶",

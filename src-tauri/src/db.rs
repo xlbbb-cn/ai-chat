@@ -36,6 +36,12 @@ pub fn open_db(path: &Path) -> rusqlite::Result<Connection> {
     // the row (not recomputed from `api_requests`) so the transcript can show
     // it after a reload, including turns whose requests were pruned.
     let _ = db.execute("ALTER TABLE history ADD COLUMN usage_meta TEXT", []);
+    // Deflated transcript fields (see `packed_columns`): the text column keeps a
+    // readable head, the whole value lives in the blob beside it. Nothing is
+    // truncated here — a transcript is the conversation itself — so this only
+    // ever saves bytes.
+    let _ = db.execute("ALTER TABLE history ADD COLUMN tool_calls_packed BLOB", []);
+    let _ = db.execute("ALTER TABLE history ADD COLUMN reasoning_packed BLOB", []);
     // The sidebar lists sessions and loads one session at a time, both
     // filtered by `session_id`.
     db.execute(
@@ -142,10 +148,24 @@ pub fn open_db(path: &Path) -> rusqlite::Result<Connection> {
             output_data TEXT, \
             error_message TEXT, \
             duration_ms INTEGER DEFAULT 0, \
-            metadata TEXT\
+            metadata TEXT, \
+            prompt_base INTEGER, \
+            input_packed BLOB, \
+            output_packed BLOB\
         )",
         [],
     )?;
+    // Lazy column add for databases written before prompts were stored as an
+    // increment over the round before them: a NULL `prompt_base` means the row
+    // carries its whole (capped) prompt itself, which is exactly how every row
+    // of an older version reads, so an existing `chat.db` keeps working as it
+    // is and is tightened by `chain_prompt_rows` on the next maintenance pass.
+    let _ = db.execute("ALTER TABLE interaction_log ADD COLUMN prompt_base INTEGER", []);
+    // Same for the deflated payload (`packed_columns`): the plain text column
+    // keeps a readable head, so a row without a blob — every row an older
+    // version wrote — keeps reading exactly as it always did.
+    let _ = db.execute("ALTER TABLE interaction_log ADD COLUMN input_packed BLOB", []);
+    let _ = db.execute("ALTER TABLE interaction_log ADD COLUMN output_packed BLOB", []);
     // Both log tables are filtered by `session_id` (Monitor list, session
     // report) and by `timestamp` (the retention prune that runs on every
     // launch). Without these indexes every one of those queries is a full
@@ -470,9 +490,13 @@ pub(crate) fn save_history(
         ),
         None => (content, attachments),
     };
+    // A reasoning block or a tool-call list is what makes an assistant row big;
+    // deflating them loses nothing (`unpack_optional` puts them back verbatim).
+    let (tool_calls, tool_calls_packed) = packed_optional(tool_calls.as_deref());
+    let (reasoning_content, reasoning_packed) = packed_optional(reasoning_content.as_deref());
     db.execute(
-        "INSERT INTO history (session_id, role, content, tool_calls, reasoning_content, attachments, injections, error, status, usage_meta) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        rusqlite::params![session_id, role, content, tool_calls, reasoning_content, attachments, injections, error, status, usage_meta],
+        "INSERT INTO history (session_id, role, content, tool_calls, reasoning_content, attachments, injections, error, status, usage_meta, tool_calls_packed, reasoning_packed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        rusqlite::params![session_id, role, content, tool_calls, reasoning_content, attachments, injections, error, status, usage_meta, tool_calls_packed, reasoning_packed],
     )
     .map_err(|e| e.to_string())?;
     let id = db.last_insert_rowid();
@@ -582,7 +606,7 @@ pub(crate) fn query_session_messages(
     session_id: &str,
 ) -> rusqlite::Result<Vec<HistoryRecord>> {
     let mut stmt = conn.prepare(
-        "SELECT id, session_id, role, content, COALESCE(timestamp, ''), tool_calls, reasoning_content, attachments, injections, error, status, usage_meta \
+        "SELECT id, session_id, role, content, COALESCE(timestamp, ''), tool_calls, reasoning_content, attachments, injections, error, status, usage_meta, tool_calls_packed, reasoning_packed \
          FROM history WHERE session_id = ?1 ORDER BY id ASC",
     )?;
 
@@ -603,7 +627,7 @@ pub(crate) fn query_recent_session_messages(
     limit: usize,
 ) -> rusqlite::Result<Vec<HistoryRecord>> {
     let mut stmt = conn.prepare(
-        "SELECT id, session_id, role, content, COALESCE(timestamp, ''), tool_calls, reasoning_content, attachments, injections, error, status, usage_meta \
+        "SELECT id, session_id, role, content, COALESCE(timestamp, ''), tool_calls, reasoning_content, attachments, injections, error, status, usage_meta, tool_calls_packed, reasoning_packed \
          FROM history WHERE session_id = ?1 ORDER BY id DESC LIMIT ?2",
     )?;
 
@@ -625,8 +649,8 @@ fn history_record_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryR
         role: row.get(2)?,
         content: row.get(3)?,
         timestamp: row.get(4)?,
-        tool_calls: row.get(5)?,
-        reasoning_content: row.get(6)?,
+        tool_calls: unpack_optional(row.get(5)?, row.get(12)?),
+        reasoning_content: unpack_optional(row.get(6)?, row.get(13)?),
         attachments: row.get(7)?,
         injections: row.get(8)?,
         error: row.get(9)?,
@@ -833,17 +857,18 @@ pub(crate) fn delete_history(
             );
         } else {
             let path = state.db_path();
-            let (days, cap_kb) = {
+            let (days, cap_kb, payload_days) = {
                 let config = state.config.lock().unwrap();
                 (
                     config.log_retention_days as i64,
                     config.log_payload_max_kb,
+                    config.log_payload_retention_days as i64,
                 )
             };
             let handle = app.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || {
                 let state = handle.state::<crate::AppState>();
-                match compact_logs_at(&path, days, cap_kb) {
+                match compact_logs_at(&path, days, cap_kb, payload_days) {
                     Ok(result) => state.logger.lock().unwrap().log(
                         "INFO",
                         &format!(
@@ -925,10 +950,12 @@ pub(crate) fn fork_session(
         )
         .map_err(|e| e.to_string())?;
 
-    // Copy all messages from the source session up to and including the cutoff
+    // Copy all messages from the source session up to and including the cutoff.
+    // The deflated columns travel with the row: a fork that copied only the
+    // readable head would lose the text behind it.
     let mut stmt = db
         .prepare(
-            "SELECT role, content, tool_calls, reasoning_content, attachments, injections, error, status, usage_meta FROM history \
+            "SELECT role, content, tool_calls, reasoning_content, attachments, injections, error, status, usage_meta, tool_calls_packed, reasoning_packed FROM history \
              WHERE session_id = ?1 AND id <= ?2 ORDER BY id ASC",
         )
         .map_err(|e| e.to_string())?;
@@ -943,6 +970,8 @@ pub(crate) fn fork_session(
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<Vec<u8>>,
+        Option<Vec<u8>>,
     )> = stmt
         .query_map(rusqlite::params![source_session_id, cutoff_id], |row| {
             Ok((
@@ -955,6 +984,8 @@ pub(crate) fn fork_session(
                 row.get(6)?,
                 row.get(7)?,
                 row.get(8)?,
+                row.get(9)?,
+                row.get(10)?,
             ))
         })
         .map_err(|e| e.to_string())?
@@ -962,10 +993,23 @@ pub(crate) fn fork_session(
         .collect();
 
     let count = messages.len() as i64;
-    for (role, content, tool_calls, reasoning_content, attachments, injections, error, status, usage_meta) in messages {
+    for (
+        role,
+        content,
+        tool_calls,
+        reasoning_content,
+        attachments,
+        injections,
+        error,
+        status,
+        usage_meta,
+        tool_calls_packed,
+        reasoning_packed,
+    ) in messages
+    {
         db.execute(
-            "INSERT INTO history (session_id, role, content, tool_calls, reasoning_content, attachments, injections, error, status, usage_meta) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            rusqlite::params![new_session_id, role, content, tool_calls, reasoning_content, attachments, injections, error, status, usage_meta],
+            "INSERT INTO history (session_id, role, content, tool_calls, reasoning_content, attachments, injections, error, status, usage_meta, tool_calls_packed, reasoning_packed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            rusqlite::params![new_session_id, role, content, tool_calls, reasoning_content, attachments, injections, error, status, usage_meta, tool_calls_packed, reasoning_packed],
         )
         .map_err(|e| e.to_string())?;
     }
@@ -1336,6 +1380,20 @@ pub fn default_log_retention_days() -> u32 {
     DEFAULT_LOG_RETENTION_DAYS as u32
 }
 
+/// Default window for keeping the *text* of a log row.
+///
+/// A row is what the Monitor's numbers are made of (type, actor, tool name,
+/// duration, token counts, the real size and fingerprint in `metadata`); its
+/// payload is only what a human reads when a round looks wrong. Two weeks of
+/// text covers that, while the row itself lives on for the full retention
+/// window — so the session report stays exact either way.
+pub const DEFAULT_LOG_PAYLOAD_RETENTION_DAYS: i64 = 14;
+
+/// Serde default for `AppConfig::log_payload_retention_days`.
+pub fn default_log_payload_retention_days() -> u32 {
+    DEFAULT_LOG_PAYLOAD_RETENTION_DAYS as u32
+}
+
 /// Delete log rows older than `days`. Returns the number of removed rows.
 pub fn prune_old_logs(db: &rusqlite::Connection, days: i64) -> Result<usize, String> {
     if days <= 0 {
@@ -1355,6 +1413,137 @@ pub fn prune_old_logs(db: &rusqlite::Connection, days: i64) -> Result<usize, Str
             .map_err(|e| e.to_string())?;
     }
     Ok(removed)
+}
+
+/// Drop the *text* of log rows older than `days`, keeping the rows.
+///
+/// This is the knob that actually bounds a long-lived database: a round stores
+/// its prompt, its output and its tool traffic, and text is nearly all of the
+/// file. Past the window the row keeps what the Monitor's numbers are made of —
+/// interaction type, actor, tool name, duration, timestamp, and the real size
+/// plus fingerprint the write path put in `metadata` — and loses only what a
+/// human would read. Counts, token totals and the tool ranking therefore stay
+/// exact for the whole retention window while the bytes go early.
+///
+/// A pruned row also drops its `prompt_base` (it has nothing left to continue),
+/// and a round that pointed at it is detached, so a surviving row never claims
+/// to continue a payload that no longer exists. Returns the row count.
+pub fn prune_log_payloads(db: &rusqlite::Connection, days: i64) -> Result<usize, String> {
+    if days <= 0 {
+        return Ok(0);
+    }
+    let cutoff = format!("-{days} days");
+    let rows: Vec<(i64, String)> = {
+        let mut stmt = db
+            .prepare(
+                "SELECT id, COALESCE(metadata,'{}') FROM interaction_log \
+                 WHERE timestamp IS NOT NULL AND timestamp < datetime('now', ?1) \
+                 AND (length(COALESCE(input_data,'')) > 0 \
+                      OR length(COALESCE(output_data,'')) > 0 \
+                      OR input_packed IS NOT NULL OR output_packed IS NOT NULL \
+                      OR COALESCE(prompt_base,0) <> 0)",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(rusqlite::params![cutoff], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        rows.filter_map(Result::ok).collect()
+    };
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    db.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS pruned_payloads (id INTEGER PRIMARY KEY); \
+         DELETE FROM pruned_payloads",
+    )
+    .map_err(|e| e.to_string())?;
+
+    let mut pruned = 0usize;
+    for chunk in rows.chunks(SHRINK_BATCH) {
+        let own_transaction = db.is_autocommit();
+        if own_transaction {
+            db.execute_batch("BEGIN IMMEDIATE")
+                .map_err(|e| e.to_string())?;
+        }
+        let mut outcome: Result<(), String> = Ok(());
+        for (id, metadata) in chunk {
+            let metadata = pruned_metadata(metadata);
+            if let Err(err) = db.execute(
+                "UPDATE interaction_log SET input_data = '', output_data = '', \
+                 input_packed = NULL, output_packed = NULL, \
+                 prompt_base = NULL, metadata = ?1 WHERE id = ?2",
+                rusqlite::params![metadata, id],
+            ) {
+                outcome = Err(err.to_string());
+                break;
+            }
+            if let Err(err) = db.execute(
+                "INSERT OR IGNORE INTO pruned_payloads (id) VALUES (?1)",
+                rusqlite::params![id],
+            ) {
+                outcome = Err(err.to_string());
+                break;
+            }
+            pruned += 1;
+        }
+        if own_transaction {
+            match &outcome {
+                Ok(()) => db.execute_batch("COMMIT").map_err(|e| e.to_string())?,
+                Err(_) => {
+                    let _ = db.execute_batch("ROLLBACK");
+                }
+            }
+        }
+        outcome?;
+    }
+
+    db.execute(
+        "UPDATE interaction_log SET prompt_base = NULL \
+         WHERE prompt_base IN (SELECT id FROM pruned_payloads)",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
+    let _ = db.execute_batch("DROP TABLE IF EXISTS pruned_payloads");
+    // The write path remembers the last prompt of a conversation; pruning may
+    // have emptied exactly that row.
+    forget_prompt_tails();
+    Ok(pruned)
+}
+
+/// Characters of log text that [`prune_log_payloads`] would drop right now.
+///
+/// Feeds the launch decision instead of guessing from the file size: a small
+/// database can hold a lot of expired text and a large one can be all fresh.
+/// `length()` on TEXT counts characters, so this under-estimates the bytes —
+/// fine for a threshold.
+pub fn prunable_payload_bytes(db: &rusqlite::Connection, days: i64) -> i64 {
+    if days <= 0 {
+        return 0;
+    }
+    let cutoff = format!("-{days} days");
+    db.query_row(
+        "SELECT COALESCE(SUM(length(COALESCE(input_data,'')) + length(COALESCE(output_data,''))), 0) \
+         FROM interaction_log WHERE timestamp IS NOT NULL AND timestamp < datetime('now', ?1)",
+        rusqlite::params![cutoff],
+        |row| row.get(0),
+    )
+    .unwrap_or(0)
+}
+
+/// Mark a row whose text was pruned. The `payload` block the write path left in
+/// `metadata` (real character count + fingerprint) is kept, so the Monitor can
+/// still say how large a round was after its text is gone.
+fn pruned_metadata(metadata: &str) -> String {
+    let mut root = serde_json::from_str::<serde_json::Value>(metadata)
+        .ok()
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let Some(map) = root.as_object_mut() {
+        map.insert("payload_pruned".to_string(), serde_json::json!(true));
+    }
+    root.to_string()
 }
 
 /// Minimum age before a row whose session is gone counts as garbage: a turn
@@ -1458,10 +1647,20 @@ const MIN_AUTO_VACUUM_BYTES: i64 = 32 * 1024 * 1024;
 pub struct CompactResult {
     /// Log rows dropped by the retention policy during this run.
     pub rows_pruned: usize,
+    /// Log rows that kept their row but lost their text, because the payload
+    /// window is shorter than the retention window.
+    pub rows_payload_pruned: usize,
     /// Retention window that was applied (`0` = pruning disabled).
     pub retention_days: i64,
     /// Log rows whose payload was rewritten down to the budget.
     pub rows_shrunk: usize,
+    /// Prompt rows rewritten to keep only what the round before them did not
+    /// already hold.
+    pub rows_shared: usize,
+    /// Log rows whose payload moved into a deflated blob.
+    pub rows_packed: usize,
+    /// Transcript rows whose reasoning block or tool-call list was deflated.
+    pub rows_history_packed: usize,
     /// History rows whose attachment payload moved into the store.
     pub rows_externalised: usize,
     pub bytes_before: i64,
@@ -1477,14 +1676,35 @@ const SHRINK_BATCH: usize = 200;
 /// `Ok(false)` when the row already fits (nothing to do).
 fn shrink_log_row(db: &rusqlite::Connection, id: i64, cap_kb: u32) -> Result<bool, String> {
     let cap_bytes = cap_kb as usize * 1024;
-    let (input, output, metadata): (String, String, String) = db
+    let (input_head, input_packed, output_head, output_packed, metadata): (
+        String,
+        Option<Vec<u8>>,
+        String,
+        Option<Vec<u8>>,
+        String,
+    ) = db
         .query_row(
-            "SELECT input_data, output_data, COALESCE(metadata, '{}') \
+            "SELECT COALESCE(input_data,''), input_packed, COALESCE(output_data,''), \
+             output_packed, COALESCE(metadata, '{}') \
              FROM interaction_log WHERE id = ?1",
             rusqlite::params![id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
         )
         .map_err(|e| e.to_string())?;
+    // The budget is measured against the text, not against the blob: a packed
+    // row is inflated before it can be cut. The rewrite stores plain text, so
+    // `pack_log_payloads` — which runs right after this pass — deflates whatever
+    // is left, and the two counts stay separate.
+    let input = unpack_payload(Some(input_head), input_packed);
+    let output = unpack_payload(Some(output_head), output_packed);
     let input_cut = cap_payload(&input, cap_bytes);
     let output_cut = cap_payload(&output, cap_bytes);
     if input_cut.is_none() && output_cut.is_none() {
@@ -1499,8 +1719,8 @@ fn shrink_log_row(db: &rusqlite::Connection, id: i64, cap_kb: u32) -> Result<boo
         output_cut.is_some(),
     );
     db.execute(
-        "UPDATE interaction_log SET input_data = ?1, output_data = ?2, metadata = ?3 \
-         WHERE id = ?4",
+        "UPDATE interaction_log SET input_data = ?1, input_packed = NULL, \
+         output_data = ?2, output_packed = NULL, metadata = ?3 WHERE id = ?4",
         rusqlite::params![
             input_cut.as_deref().unwrap_or(&input),
             output_cut.as_deref().unwrap_or(&output),
@@ -1570,6 +1790,196 @@ pub fn shrink_log_payloads(db: &rusqlite::Connection, cap_kb: u32) -> Result<usi
         outcome?;
     }
     Ok(shrunk)
+}
+
+/// Deflate the payloads already sitting in `interaction_log`.
+///
+/// The write path packs new rows; this brings the rows written before it to the
+/// same shape, so an existing `chat.db` shrinks without losing a byte: the plain
+/// column keeps a readable head and the whole payload moves into the blob beside
+/// it. The budget is applied first, so `log_payload_max_kb` still means what it
+/// says. A row that already carries a blob is left alone, so a second run is a
+/// no-op, and batches keep the write lock from being held for long.
+pub fn pack_log_payloads(db: &rusqlite::Connection, cap_kb: u32) -> Result<usize, String> {
+    let cap_bytes = if cap_kb == 0 {
+        0
+    } else {
+        cap_kb as usize * 1024
+    };
+    let ids: Vec<i64> = {
+        let mut stmt = db
+            .prepare(
+                "SELECT id FROM interaction_log \
+                 WHERE input_packed IS NULL AND output_packed IS NULL \
+                 AND (length(input_data) >= ?1 OR length(output_data) >= ?1)",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(rusqlite::params![PACK_MIN_BYTES as i64], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(|e| e.to_string())?;
+        rows.filter_map(Result::ok).collect()
+    };
+
+    let mut packed_rows = 0usize;
+    for chunk in ids.chunks(SHRINK_BATCH) {
+        let own_transaction = db.is_autocommit();
+        if own_transaction {
+            db.execute_batch("BEGIN IMMEDIATE")
+                .map_err(|e| e.to_string())?;
+        }
+        let mut outcome: Result<(), String> = Ok(());
+        for id in chunk {
+            match pack_log_row(db, *id, cap_bytes) {
+                Ok(true) => packed_rows += 1,
+                Ok(false) => {}
+                Err(err) => {
+                    outcome = Err(err);
+                    break;
+                }
+            }
+        }
+        if own_transaction {
+            if outcome.is_ok() {
+                if let Err(err) = db.execute_batch("COMMIT") {
+                    outcome = Err(err.to_string());
+                }
+            } else {
+                let _ = db.execute_batch("ROLLBACK");
+            }
+        }
+        outcome?;
+    }
+    Ok(packed_rows)
+}
+
+/// Pack one log row; `false` when there is nothing to gain.
+fn pack_log_row(db: &Connection, id: i64, cap_bytes: usize) -> Result<bool, String> {
+    let (input, output): (String, String) = db
+        .query_row(
+            "SELECT COALESCE(input_data,''), COALESCE(output_data,'') \
+             FROM interaction_log WHERE id = ?1",
+            rusqlite::params![id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    let input = cap_payload(&input, cap_bytes).unwrap_or(input);
+    let output = cap_payload(&output, cap_bytes).unwrap_or(output);
+    let (input_head, input_packed) = packed_columns(&input);
+    let (output_head, output_packed) = packed_columns(&output);
+    if input_packed.is_none() && output_packed.is_none() {
+        return Ok(false);
+    }
+    db.execute(
+        "UPDATE interaction_log SET input_data = ?1, input_packed = ?2, \
+         output_data = ?3, output_packed = ?4 WHERE id = ?5",
+        rusqlite::params![input_head, input_packed, output_head, output_packed, id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Deflate the transcript payloads that are still plain text.
+/// Whether `table` has a column named `column`. The maintenance passes run
+/// against files that `open_db` has not necessarily shaped yet.
+fn has_column(db: &rusqlite::Connection, table: &str, column: &str) -> bool {
+    db.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
+        rusqlite::params![table, column],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|count| count > 0)
+    .unwrap_or(false)
+}
+
+/// Deflate the transcript payloads that are still plain text.
+///
+/// A reasoning block or a tool-call list is what makes a `history` row big, and
+/// both are text — deflate shrinks them about 2.5x and loses nothing (a
+/// transcript is the conversation itself, so unlike the log it is never
+/// truncated). Same shape as the log: the column keeps a readable head, the whole
+/// value moves into the blob beside it, and `history_record_from_row` inflates it
+/// again, so the prompt the frontend rebuilds from the transcript stays byte for
+/// byte the same. Idempotent: a row that already carries a blob is left alone.
+pub fn pack_history_payloads(
+    db: &rusqlite::Connection,
+    min_bytes: usize,
+) -> Result<usize, String> {
+    // A database that never went through `open_db` (a test fixture, or a file
+    // from a version that had no transcript columns at all) has nothing to pack.
+    if !has_column(db, "history", "tool_calls") || !has_column(db, "history", "reasoning_content") {
+        return Ok(0);
+    }
+    let ids: Vec<i64> = {
+        let mut stmt = db
+            .prepare(
+                "SELECT id FROM history \
+                 WHERE (tool_calls_packed IS NULL AND length(COALESCE(tool_calls,'')) >= ?1) \
+                    OR (reasoning_packed IS NULL AND length(COALESCE(reasoning_content,'')) >= ?1)",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(rusqlite::params![min_bytes as i64], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(|e| e.to_string())?;
+        rows.filter_map(Result::ok).collect()
+    };
+
+    let mut packed_rows = 0usize;
+    for chunk in ids.chunks(SHRINK_BATCH) {
+        let own_transaction = db.is_autocommit();
+        if own_transaction {
+            db.execute_batch("BEGIN IMMEDIATE")
+                .map_err(|e| e.to_string())?;
+        }
+        let mut outcome: Result<(), String> = Ok(());
+        for id in chunk {
+            match pack_history_row(db, *id) {
+                Ok(true) => packed_rows += 1,
+                Ok(false) => {}
+                Err(err) => {
+                    outcome = Err(err);
+                    break;
+                }
+            }
+        }
+        if own_transaction {
+            if outcome.is_ok() {
+                if let Err(err) = db.execute_batch("COMMIT") {
+                    outcome = Err(err.to_string());
+                }
+            } else {
+                let _ = db.execute_batch("ROLLBACK");
+            }
+        }
+        outcome?;
+    }
+    Ok(packed_rows)
+}
+
+/// Pack one transcript row; `false` when there is nothing to gain.
+fn pack_history_row(db: &Connection, id: i64) -> Result<bool, String> {
+    let (tool_calls, reasoning): (Option<String>, Option<String>) = db
+        .query_row(
+            "SELECT tool_calls, reasoning_content FROM history WHERE id = ?1",
+            rusqlite::params![id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|e| e.to_string())?;
+    let (tool_head, tool_packed) = packed_optional(tool_calls.as_deref());
+    let (reason_head, reason_packed) = packed_optional(reasoning.as_deref());
+    if tool_packed.is_none() && reason_packed.is_none() {
+        return Ok(false);
+    }
+    db.execute(
+        "UPDATE history SET tool_calls = ?1, tool_calls_packed = ?2, \
+         reasoning_content = ?3, reasoning_packed = ?4 WHERE id = ?5",
+        rusqlite::params![tool_head, tool_packed, reason_head, reason_packed, id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(true)
 }
 
 /// Move the inline payloads of rows written before the store existed.
@@ -1673,8 +2083,18 @@ const STARTUP_VACUUM_MIN_RECLAIM_BYTES: i64 = 32 * 1024 * 1024;
 ///
 /// `cap_kb == 0` keeps full payloads, so the size branch has nothing to shrink
 /// into — but free pages still deserve the rewrite.
-fn should_startup_vacuum(size_bytes: i64, free_bytes: i64, cap_kb: u32) -> bool {
-    free_bytes >= STARTUP_VACUUM_MIN_RECLAIM_BYTES
+///
+/// `prunable_bytes` is the text [`prune_log_payloads`] would drop: a database
+/// under the size threshold can still hold months of expired payload, and that
+/// is space the rewrite gets back without deleting a single row.
+fn should_startup_vacuum(
+    size_bytes: i64,
+    free_bytes: i64,
+    cap_kb: u32,
+    prunable_bytes: i64,
+) -> bool {
+    prunable_bytes >= MIN_AUTO_VACUUM_BYTES
+        || free_bytes >= STARTUP_VACUUM_MIN_RECLAIM_BYTES
         || (cap_kb > 0 && size_bytes >= STARTUP_MAINTENANCE_MIN_BYTES)
 }
 
@@ -1692,12 +2112,13 @@ fn should_startup_vacuum(size_bytes: i64, free_bytes: i64, cap_kb: u32) -> bool 
 /// needs compaction.
 pub fn startup_maintenance(app: tauri::AppHandle) {
     let state = app.state::<crate::AppState>();
-    let (db_path, days, cap_kb) = {
+    let (db_path, days, cap_kb, payload_days) = {
         let config = state.config.lock().unwrap();
         (
             state.db_path(),
             config.log_retention_days as i64,
             config.log_payload_max_kb,
+            config.log_payload_retention_days as i64,
         )
     };
     drop(state);
@@ -1715,11 +2136,41 @@ pub fn startup_maintenance(app: tauri::AppHandle) {
                 );
             }
         }
-        let (size, reclaimable) = match state.db.lock() {
-            Ok(db) => (db_size_bytes(&db), reclaimable_bytes(&db)),
+        let (size, reclaimable, prunable) = match state.db.lock() {
+            Ok(db) => (
+                db_size_bytes(&db),
+                reclaimable_bytes(&db),
+                prunable_payload_bytes(&db, payload_days),
+            ),
             Err(_) => return,
         };
-        if !should_startup_vacuum(size, reclaimable, cap_kb) {
+        // The payload window is a policy, not part of the compaction. It used
+        // to run only inside `compact_logs_at`, so a database below the
+        // compaction threshold — or one whose launch kept finding a running
+        // turn — never honoured `log_payload_retention_days` at all. The purge
+        // is a bounded rewrite with no VACUUM, so it runs on every launch; the
+        // space itself comes back with the next compaction.
+        // `prunable` was measured before it, so the threshold check below still
+        // sees what is about to be dropped.
+        let purged = match state.db.lock() {
+            Ok(db) => prune_log_payloads(&db, payload_days),
+            Err(_) => Ok(0),
+        };
+        match purged {
+            Ok(0) => {}
+            Ok(removed) => state.logger.lock().unwrap().log(
+                "INFO",
+                &format!(
+                    "Log payload retention: dropped the text of {removed} row(s) older than {payload_days} day(s)"
+                ),
+            ),
+            Err(err) => state
+                .logger
+                .lock()
+                .unwrap()
+                .log("WARN", &format!("Log payload retention failed: {err}")),
+        }
+        if !should_startup_vacuum(size, reclaimable, cap_kb, prunable) {
             return;
         }
         if state.turns.any() {
@@ -1729,12 +2180,16 @@ pub fn startup_maintenance(app: tauri::AppHandle) {
             );
             return;
         }
-        match compact_logs_at(&db_path, days, cap_kb) {
+        match compact_logs_at(&db_path, days, cap_kb, payload_days) {
             Ok(result) => state.logger.lock().unwrap().log(
                 "INFO",
                 &format!(
-                    "Log maintenance: rewrote {} oversized log row(s), moved {} attachment payload(s) out of the transcript, compacted {} → {} bytes",
+                    "Log maintenance: dropped the text of {} expired log row(s), rewrote {} oversized row(s), chained {} prompt row(s), deflated {} log payload row(s) and {} transcript payload row(s), moved {} attachment payload(s) out of the transcript, compacted {} → {} bytes",
+                    result.rows_payload_pruned,
                     result.rows_shrunk,
+                    result.rows_shared,
+                    result.rows_packed,
+                    result.rows_history_packed,
                     result.rows_externalised,
                     result.bytes_before,
                     result.bytes_after
@@ -1755,22 +2210,43 @@ pub fn startup_maintenance(app: tauri::AppHandle) {
 /// 1 GB+ `VACUUM` takes seconds and must not freeze the UI; the app's own
 /// connection is left untouched.
 ///
-/// Three payload sources are brought down before the rewrite: log rows past the
-/// retention window are pruned, oversized log payloads are cut to the budget,
+/// Four payload sources are brought down before the rewrite: log rows past the
+/// retention window are pruned, expired payload *text* is dropped while the
+/// rows stay ([`prune_log_payloads`]), oversized payloads are cut to the budget,
 /// and inline image payloads already in the transcript move into the attachment
 /// store.
 pub fn compact_logs_at(
     path: &std::path::Path,
     days: i64,
     cap_kb: u32,
+    payload_days: i64,
 ) -> Result<CompactResult, String> {
     let conn = Connection::open(path).map_err(|e| e.to_string())?;
     // Wait for the app's connection instead of failing with SQLITE_BUSY.
     conn.busy_timeout(std::time::Duration::from_secs(30))
         .map_err(|e| e.to_string())?;
+    // This path opens the file directly, so it brings an old database up to the
+    // current shape itself instead of relying on `open_db` having run first.
+    let _ = conn.execute("ALTER TABLE interaction_log ADD COLUMN prompt_base INTEGER", []);
+    let _ = conn.execute("ALTER TABLE interaction_log ADD COLUMN input_packed BLOB", []);
+    let _ = conn.execute("ALTER TABLE interaction_log ADD COLUMN output_packed BLOB", []);
+    let _ = conn.execute("ALTER TABLE history ADD COLUMN tool_calls_packed BLOB", []);
+    let _ = conn.execute("ALTER TABLE history ADD COLUMN reasoning_packed BLOB", []);
 
     let rows_pruned = prune_old_logs(&conn, days)?;
+    // Expired text goes before the chaining pass, so a row that is about to
+    // lose its text is never chained first.
+    let rows_payload_pruned = prune_log_payloads(&conn, payload_days)?;
+    // Before the budget rewrite: the chaining pass works on each prompt as it
+    // stands, and a row it shortens is then already inside the budget.
+    let rows_shared = chain_prompt_rows(&conn, cap_kb)?;
     let rows_shrunk = shrink_log_payloads(&conn, cap_kb)?;
+    // Deflate what the two passes left behind: the plain text is what the
+    // budget is measured against, so packing comes last.
+    let rows_packed = pack_log_payloads(&conn, cap_kb)?;
+    // The transcript too, but losslessly: `history` is the conversation, so it
+    // is never cut to the budget, only deflated.
+    let rows_history_packed = pack_history_payloads(&conn, PACK_MIN_BYTES)?;
     let rows_externalised = externalize_history_payloads(&conn)?;
     let bytes_before = db_size_bytes(&conn);
     conn.execute("VACUUM", []).map_err(|e| e.to_string())?;
@@ -1778,6 +2254,10 @@ pub fn compact_logs_at(
 
     Ok(CompactResult {
         rows_pruned,
+        rows_payload_pruned,
+        rows_shared,
+        rows_packed,
+        rows_history_packed,
         rows_shrunk,
         rows_externalised,
         retention_days: days,
@@ -1796,6 +2276,8 @@ pub(crate) fn clear_logs(state: tauri::State<'_, crate::AppState>) -> Result<usi
             .execute(&format!("DELETE FROM {table}"), [])
             .map_err(|e| e.to_string())?;
     }
+    // The tails the write path remembers point at rows that no longer exist.
+    forget_prompt_tails();
     Ok(removed)
 }
 
@@ -1806,14 +2288,17 @@ pub(crate) async fn compact_database(
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<CompactResult, String> {
     let db_path = state.db_path();
-    let (days, cap_kb) = {
+    let (days, cap_kb, payload_days) = {
         let config = state.config.lock().unwrap();
         (
             config.log_retention_days as i64,
             config.log_payload_max_kb,
+            config.log_payload_retention_days as i64,
         )
     };
-    tauri::async_runtime::spawn_blocking(move || compact_logs_at(&db_path, days, cap_kb))
+    tauri::async_runtime::spawn_blocking(move || {
+        compact_logs_at(&db_path, days, cap_kb, payload_days)
+    })
         .await
         .map_err(|e| e.to_string())?
 }
@@ -2085,6 +2570,386 @@ fn payload_metadata(
     root.to_string()
 }
 
+// ─── Deflated payloads ───────────────────────────────────────────────────────
+
+/// Below this size a payload is stored as it is: a deflate header plus a head
+/// costs more than deflating it would save.
+const PACK_MIN_BYTES: usize = 2048;
+
+/// Characters of a packed payload that stay in the plain text column.
+///
+/// The column keeps a head, so the Monitor list (`substr(input_data,1,150)`),
+/// the prompt chain's fallback and an *older version of the app* all read
+/// something meaningful without knowing that a blob exists.
+const PACK_HEAD_CHARS: usize = 300;
+
+fn take_chars(text: &str, n: usize) -> String {
+    text.chars().take(n).collect()
+}
+
+/// Deflate one payload. `None` when deflating would not pay for itself.
+fn pack_payload(text: &str) -> Option<Vec<u8>> {
+    use std::io::Write;
+    let mut encoder =
+        flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::new(6));
+    encoder.write_all(text.as_bytes()).ok()?;
+    let packed = encoder.finish().ok()?;
+    // The head stays inline, so its bytes are part of the cost.
+    (packed.len() + PACK_HEAD_CHARS * 3 / 4 < text.len()).then_some(packed)
+}
+
+/// The `(column text, blob)` pair a payload is stored as: the whole text while
+/// it is small, a readable head plus the deflated rest once it is not.
+fn packed_columns(text: &str) -> (String, Option<Vec<u8>>) {
+    if text.len() < PACK_MIN_BYTES {
+        return (text.to_string(), None);
+    }
+    match pack_payload(text) {
+        Some(packed) => (take_chars(text, PACK_HEAD_CHARS), Some(packed)),
+        None => (text.to_string(), None),
+    }
+}
+
+/// `(column text, blob)` for an optional transcript field: `None` stays `None`,
+/// so a row that never had a reasoning block keeps its NULL.
+fn packed_optional(value: Option<&str>) -> (Option<String>, Option<Vec<u8>>) {
+    match value {
+        Some(text) => {
+            let (head, packed) = packed_columns(text);
+            (Some(head), packed)
+        }
+        None => (None, None),
+    }
+}
+
+/// The text of an optional transcript field, with its blob inflated.
+fn unpack_optional(head: Option<String>, packed: Option<Vec<u8>>) -> Option<String> {
+    head.map(|head| unpack_payload(Some(head), packed))
+}
+
+/// The text a stored payload stands for: the blob when the row has one, the
+/// plain column otherwise.
+fn unpack_payload(head: Option<String>, packed: Option<Vec<u8>>) -> String {
+    let head = head.unwrap_or_default();
+    let Some(packed) = packed else {
+        return head;
+    };
+    use std::io::Read;
+    let mut text = String::new();
+    match flate2::read::DeflateDecoder::new(packed.as_slice()).read_to_string(&mut text) {
+        Ok(_) => text,
+        // A damaged blob must not hide the row: the head is still readable.
+        Err(_) => head,
+    }
+}
+
+// ─── Prompt rows: a round stores only what the one before it did not ─────────
+
+/// Interaction types whose `input_data` is the prompt of a round.
+fn is_prompt_row(interaction_type: &str) -> bool {
+    matches!(interaction_type, "llm_api" | "llm_error")
+}
+
+/// Number of leading characters two prompts have in common.
+fn shared_prefix_chars(left: &str, right: &str) -> usize {
+    left.chars()
+        .zip(right.chars())
+        .take_while(|(a, b)| a == b)
+        .count()
+}
+
+/// Longest chain a reader walks before it stops and shows what it has.
+const PROMPT_CHAIN_MAX: usize = 24;
+
+/// Shortest shared prefix that makes a round worth storing as an increment.
+const PROMPT_CHAIN_MIN_CHARS: usize = 2048;
+
+/// `(row id, prompt, depth)` of the newest prompt row of a conversation.
+///
+/// The prompt of the previous round is what an increment is measured against,
+/// so it is kept in memory: the alternative is walking the chain back to its
+/// anchor on every write. A miss rebuilds it from the log, so a restart costs
+/// one walk instead of a second copy of anything.
+static PROMPT_TAILS: std::sync::Mutex<Vec<(String, i64, String, usize)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Conversations whose tail is remembered. Dropping the oldest costs one walk
+/// on the next round, never correctness.
+const PROMPT_TAIL_SESSIONS: usize = 4;
+
+fn cached_tail(session_id: &str) -> Option<(i64, String, usize)> {
+    let cache = PROMPT_TAILS.lock().ok()?;
+    cache
+        .iter()
+        .find(|entry| entry.0 == session_id)
+        .map(|entry| (entry.1, entry.2.clone(), entry.3))
+}
+
+fn remember_tail(session_id: &str, row_id: i64, prompt: &str, depth: usize) {
+    let Ok(mut cache) = PROMPT_TAILS.lock() else {
+        return;
+    };
+    if let Some(slot) = cache.iter_mut().find(|entry| entry.0 == session_id) {
+        *slot = (session_id.to_string(), row_id, prompt.to_string(), depth);
+        return;
+    }
+    if cache.len() >= PROMPT_TAIL_SESSIONS {
+        cache.remove(0);
+    }
+    cache.push((session_id.to_string(), row_id, prompt.to_string(), depth));
+}
+
+/// Forget every remembered tail: the rows they point at are gone or rewritten.
+fn forget_prompt_tails() {
+    if let Ok(mut cache) = PROMPT_TAILS.lock() {
+        cache.clear();
+    }
+}
+
+/// The prompt a stored row stands for: its own fragment on top of whatever the
+/// row it continues holds, all the way down to an anchor.
+fn resolve_prompt(db: &rusqlite::Connection, id: i64) -> Option<(String, usize)> {
+    let (mut text, mut base) = prompt_row_text(db, id)?;
+    let mut hops = 0;
+    while base != 0 && hops < PROMPT_CHAIN_MAX {
+        let (fragment, next) = prompt_row_text(db, base)?;
+        text = format!("{fragment}{text}");
+        base = next;
+        hops += 1;
+    }
+    Some((text, hops))
+}
+
+/// `(fragment, prompt_base)` of one row, with the deflated payload unpacked.
+fn prompt_row_text(db: &rusqlite::Connection, id: i64) -> Option<(String, i64)> {
+    let (head, packed, base): (String, Option<Vec<u8>>, i64) = db
+        .query_row(
+            "SELECT COALESCE(input_data,''), input_packed, COALESCE(prompt_base,0) \
+             FROM interaction_log WHERE id = ?1",
+            rusqlite::params![id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .ok()?;
+    Some((unpack_payload(Some(head), packed), base))
+}
+
+/// `(row id, prompt, depth)` of the newest prompt row of a conversation.
+fn chain_tail(db: &rusqlite::Connection, session_id: &str) -> Option<(i64, String, usize)> {
+    if let Some(hit) = cached_tail(session_id) {
+        return Some(hit);
+    }
+    let id: i64 = db
+        .query_row(
+            "SELECT id FROM interaction_log WHERE session_id = ?1 \
+             AND interaction_type IN ('llm_api','llm_error') ORDER BY id DESC LIMIT 1",
+            rusqlite::params![session_id],
+            |row| row.get(0),
+        )
+        .ok()?;
+    let (text, hops) = resolve_prompt(db, id)?;
+    Some((id, text, hops))
+}
+
+/// What one prompt row stores: the part of this round's prompt the chain does
+/// not already hold, the row it continues, and the depth to carry on from.
+///
+/// `None` means self-contained — the row keeps the capped prompt itself, which
+/// is also what every row written before `prompt_base` existed does.
+fn prompt_fragment(
+    db: &rusqlite::Connection,
+    session_id: &str,
+    interaction_type: &str,
+    input: &str,
+) -> (String, Option<i64>, usize) {
+    if !is_prompt_row(interaction_type) {
+        return (input.to_string(), None, 0);
+    }
+    let Some((prev_id, prev, depth)) = chain_tail(db, session_id) else {
+        return (input.to_string(), None, 0);
+    };
+    if depth >= PROMPT_CHAIN_MAX {
+        return (input.to_string(), None, 0);
+    }
+    let shared = shared_prefix_chars(&prev, input);
+    if shared < PROMPT_CHAIN_MIN_CHARS {
+        // The prefix changed (a skill block, a new summary, a re-rendered
+        // system prompt), or this round does not continue the last one.
+        return (input.to_string(), None, 0);
+    }
+    let fragment: String = input.chars().skip(shared).collect();
+    (fragment, Some(prev_id), depth + 1)
+}
+
+/// How many characters of the anchor the first shared-head version put in front
+/// of a row. Only rows written by it carry the marker; the chain needs none.
+fn head_marker(metadata: &str) -> Option<u64> {
+    serde_json::from_str::<serde_json::Value>(metadata)
+        .ok()
+        .and_then(|value| value.get("prompt_head").and_then(serde_json::Value::as_u64))
+}
+
+/// The prompt a row stands for, with the chain put back together.
+fn prompt_text(db: &rusqlite::Connection, part: &str, base: i64, metadata: &str) -> String {
+    if base == 0 {
+        return part.to_string();
+    }
+    // Rows written by the first shared-head version keep only their head in the
+    // anchor; the marker says how many characters of it belong in front.
+    if let Some(head_chars) = head_marker(metadata) {
+        let head = prompt_row_text(db, base)
+            .map(|(text, _)| take_chars(&text, head_chars as usize))
+            .unwrap_or_default();
+        let text = format!("{head}{part}");
+        return cap_payload(&text, log_payload_max_bytes()).unwrap_or(text);
+    }
+    match resolve_prompt(db, base) {
+        Some((text, _)) => {
+            let text = format!("{text}{part}");
+            cap_payload(&text, log_payload_max_bytes()).unwrap_or(text)
+        }
+        // The rest of the chain was pruned with its conversation: the row's own
+        // fragment is still readable.
+        None => part.to_string(),
+    }
+}
+
+/// Drop the marker the first shared-head version wrote; the chain needs none.
+fn strip_head_marker(metadata: &str) -> String {
+    let Ok(mut root) = serde_json::from_str::<serde_json::Value>(metadata) else {
+        return metadata.to_string();
+    };
+    let Some(map) = root.as_object_mut() else {
+        return metadata.to_string();
+    };
+    if map.remove("prompt_head").is_none() {
+        return metadata.to_string();
+    }
+    root.to_string()
+}
+
+/// Re-encode the prompt rows already on disk into increments.
+///
+/// Rows written before `prompt_base` existed carry their whole prompt; this
+/// pass walks each conversation in order, resolves what every round actually
+/// held, and rewrites the rounds whose prompt the one before already covers, so
+/// an existing `chat.db` gets the same saving as new data. Every text is
+/// resolved before the first row is touched — a fragment reads the rows below
+/// it — and the pass is committed per conversation, so an interrupted run keeps
+/// what it already wrote.
+pub fn chain_prompt_rows(db: &rusqlite::Connection, cap_kb: u32) -> Result<usize, String> {
+    if cap_kb == 0 {
+        return Ok(0);
+    }
+    let cap_bytes = cap_kb as usize * 1024;
+    let sessions: Vec<String> = {
+        let mut stmt = db
+            .prepare(
+                "SELECT DISTINCT session_id FROM interaction_log \
+                 WHERE interaction_type IN ('llm_api','llm_error')",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        rows.filter_map(Result::ok).collect()
+    };
+
+    let mut rewritten = 0usize;
+    for session_id in sessions {
+        let rows: Vec<(i64, String, i64, String, Option<Vec<u8>>)> = {
+            let mut stmt = db
+                .prepare(
+                    "SELECT id, COALESCE(input_data,''), COALESCE(prompt_base,0), \
+                     COALESCE(metadata,'{}'), input_packed FROM interaction_log \
+                     WHERE session_id = ?1 AND interaction_type IN ('llm_api','llm_error') \
+                     ORDER BY id",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(rusqlite::params![session_id], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            rows.filter_map(Result::ok).collect()
+        };
+        let texts: Vec<String> = rows
+            .iter()
+            .map(|(_, part, base, metadata, packed)| {
+                let part = unpack_payload(Some(part.clone()), packed.clone());
+                prompt_text(db, &part, *base, metadata)
+            })
+            .collect();
+
+        let own_transaction = db.is_autocommit();
+        if own_transaction {
+            db.execute_batch("BEGIN IMMEDIATE")
+                .map_err(|e| e.to_string())?;
+        }
+        let mut outcome: Result<(), String> = Ok(());
+        let mut prev: Option<(i64, String, usize)> = None;
+        for ((id, stored, base, metadata, stored_packed), text) in rows.iter().zip(texts) {
+            let (fragment, next_base, depth) = match &prev {
+                Some((prev_id, prev_text, prev_depth)) if *prev_depth < PROMPT_CHAIN_MAX => {
+                    let shared = shared_prefix_chars(prev_text, &text);
+                    if shared >= PROMPT_CHAIN_MIN_CHARS {
+                        let rest: String = text.chars().skip(shared).collect();
+                        let kept = cap_payload(&rest, cap_bytes).unwrap_or(rest);
+                        (kept, Some(*prev_id), prev_depth + 1)
+                    } else {
+                        // A new chain: the anchor keeps its prompt, and the
+                        // budget pass right after this one cuts it if it is
+                        // over.
+                        (text.clone(), None, 0)
+                    }
+                }
+                _ => (text.clone(), None, 0),
+            };
+            let base_now = next_base.unwrap_or(0);
+            // Compare against what the row really holds — the blob unpacked —
+            // so an unchanged row is left alone whether it is packed or plain.
+            let current = unpack_payload(Some(stored.clone()), stored_packed.clone());
+            if current != fragment || *base != base_now {
+                let metadata = strip_head_marker(metadata);
+                // The chain pass writes plain text; `pack_log_payloads` runs
+                // right after it in the maintenance pass and deflates what is
+                // left, so the two counts stay separate and meaningful.
+                if let Err(err) = db.execute(
+                    "UPDATE interaction_log SET input_data = ?1, prompt_base = ?2, \
+                     metadata = ?3, input_packed = NULL WHERE id = ?4",
+                    rusqlite::params![fragment, next_base, metadata, id],
+                ) {
+                    outcome = Err(err.to_string());
+                    break;
+                }
+                rewritten += 1;
+            }
+            prev = Some((*id, text, depth));
+        }
+        if own_transaction {
+            match outcome {
+                Ok(()) => db
+                    .execute_batch("COMMIT")
+                    .map_err(|e| e.to_string())?,
+                Err(err) => {
+                    let _ = db.execute_batch("ROLLBACK");
+                    return Err(err);
+                }
+            }
+        } else {
+            outcome?;
+        }
+    }
+    // The rows the cached tails point at may have been rewritten.
+    forget_prompt_tails();
+    Ok(rewritten)
+}
+
 pub fn save_interaction_log(
     db: &rusqlite::Connection,
     session_id: &str,
@@ -2101,8 +2966,18 @@ pub fn save_interaction_log(
         return Ok(());
     }
     let cap_bytes = log_payload_max_bytes();
-    let input_cut = cap_payload(input_data, cap_bytes);
+    // A prompt row keeps only what this round added to the conversation; every
+    // other payload is stored whole, capped on its own.
+    let (fragment, prompt_base, depth) =
+        prompt_fragment(db, session_id, interaction_type, input_data);
+    let input_cut = cap_payload(&fragment, cap_bytes);
+    let stored_input = input_cut.as_deref().unwrap_or(&fragment);
     let output_cut = cap_payload(output_data, cap_bytes);
+    let stored_output = output_cut.as_deref().unwrap_or(output_data);
+    // Big payloads move into a blob next to the row; the text column keeps a
+    // readable head (see `packed_columns`).
+    let (input_head, input_packed) = packed_columns(stored_input);
+    let (output_head, output_packed) = packed_columns(stored_output);
     let metadata = payload_metadata(
         metadata.unwrap_or("{}"),
         log_payload_max_kb(),
@@ -2113,22 +2988,89 @@ pub fn save_interaction_log(
     );
     db.execute(
         "INSERT INTO interaction_log (session_id, interaction_type, actor, action_name, \
-         input_data, output_data, error_message, duration_ms, metadata) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+         input_data, output_data, error_message, duration_ms, metadata, prompt_base, \
+         input_packed, output_packed) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         rusqlite::params![
             session_id,
             interaction_type,
             actor,
             action_name,
-            input_cut.as_deref().unwrap_or(input_data),
-            output_cut.as_deref().unwrap_or(output_data),
+            input_head,
+            output_head,
             error_message.unwrap_or(""),
             duration_ms,
-            metadata
+            metadata,
+            prompt_base,
+            input_packed,
+            output_packed
         ],
     )
     .map_err(|e| e.to_string())?;
+    if is_prompt_row(interaction_type) {
+        remember_tail(session_id, db.last_insert_rowid(), input_data, depth);
+    }
     Ok(())
+}
+
+/// One sub-agent tool/MCP call as it goes into the interaction log.
+pub struct AgentToolLog<'a> {
+    /// The *parent* conversation: the Monitor is opened on a chat, and a
+    /// mission's work belongs to the chat that asked for it.
+    pub session_id: &'a str,
+    pub agent_name: &'a str,
+    pub mission_id: &'a str,
+    pub task_id: &'a str,
+    pub tool: &'a str,
+    pub input: &'a str,
+    pub output: &'a str,
+    pub failed: bool,
+    /// The call went to an MCP server, so its row is `mcp_response` /
+    /// `mcp_call` instead of `tool_output` / `tool_error`.
+    pub is_mcp: bool,
+    pub duration_ms: i64,
+}
+
+/// Interaction type of one sub-agent call, in the vocabulary of the main chat's
+/// dispatch path (see `TOOL_INTERACTION_TYPES`): `mcp_response` is the success
+/// row of an MCP call and `mcp_call` its failure row.
+fn agent_tool_interaction_type(is_mcp: bool, failed: bool) -> &'static str {
+    match (is_mcp, failed) {
+        (true, false) => "mcp_response",
+        (true, true) => "mcp_call",
+        (false, false) => "tool_output",
+        (false, true) => "tool_error",
+    }
+}
+
+/// Record one sub-agent tool/MCP call in the interaction log.
+///
+/// A mission's calls never pass through the main chat's dispatch path, so
+/// without this the Monitor lists only main-chat tools while a mission's work
+/// stays invisible — even with recording on. The row reuses the same types, so
+/// the session report's tool count, failure count and ranking include missions;
+/// `actor` is `agent:<name>` so the list still says who ran the call.
+pub fn save_agent_tool_log(db: &Connection, call: &AgentToolLog<'_>) {
+    let interaction_type = agent_tool_interaction_type(call.is_mcp, call.failed);
+    let actor = format!("agent:{}", call.agent_name);
+    let metadata = serde_json::json!({
+        "agent": call.agent_name,
+        "mission_id": call.mission_id,
+        "task_id": call.task_id,
+    })
+    .to_string();
+    let _ = save_interaction_log(
+        db,
+        call.session_id,
+        interaction_type,
+        &actor,
+        call.tool,
+        call.input,
+        call.output,
+        call.failed.then_some(call.output),
+        call.duration_ms,
+        Some(&metadata),
+    );
 }
 
 /// Preview width of a list row. The Monitor shows one clamped line per side;
@@ -2201,37 +3143,62 @@ pub(crate) fn list_interactions(
     query_interactions(&db, &session_id)
 }
 
-pub(crate) fn get_interaction(
+/// One row of the Monitor's detail pane, with the shared prompt head put back
+/// in front of the part the row itself stores.
+pub(crate) fn interaction_detail(
+    db: &rusqlite::Connection,
     id: i64,
-    state: tauri::State<'_, crate::AppState>,
 ) -> Result<InteractionLogDetail, String> {
-    let db = state.db.lock().unwrap();
     let mut stmt = db
         .prepare(
             "SELECT id, COALESCE(session_id,''), COALESCE(interaction_type,''), \
              COALESCE(timestamp,''), COALESCE(actor,''), COALESCE(action_name,''), \
              COALESCE(input_data,''), COALESCE(output_data,''), \
-             COALESCE(error_message,''), COALESCE(duration_ms,0), COALESCE(metadata,'{}') \
+             COALESCE(error_message,''), COALESCE(duration_ms,0), COALESCE(metadata,'{}'), \
+             COALESCE(prompt_base,0), input_packed, output_packed \
              FROM interaction_log WHERE id = ?1",
         )
         .map_err(|e| e.to_string())?;
 
-    stmt.query_row(rusqlite::params![id], |row| {
-        Ok(InteractionLogDetail {
-            id: row.get(0)?,
-            session_id: row.get(1)?,
-            interaction_type: row.get(2)?,
-            timestamp: row.get(3)?,
-            actor: row.get(4)?,
-            action_name: row.get(5)?,
-            input_data: row.get(6)?,
-            output_data: row.get(7)?,
-            error_message: row.get(8)?,
-            duration_ms: row.get(9)?,
-            metadata: row.get(10)?,
+    let (mut detail, base, input_packed, output_packed): (
+        InteractionLogDetail,
+        i64,
+        Option<Vec<u8>>,
+        Option<Vec<u8>>,
+    ) = stmt
+        .query_row(rusqlite::params![id], |row| {
+            Ok((
+                InteractionLogDetail {
+                    id: row.get(0)?,
+                    session_id: row.get(1)?,
+                    interaction_type: row.get(2)?,
+                    timestamp: row.get(3)?,
+                    actor: row.get(4)?,
+                    action_name: row.get(5)?,
+                    input_data: row.get(6)?,
+                    output_data: row.get(7)?,
+                    error_message: row.get(8)?,
+                    duration_ms: row.get(9)?,
+                    metadata: row.get(10)?,
+                },
+                row.get(11)?,
+                row.get(12)?,
+                row.get(13)?,
+            ))
         })
-    })
-    .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    detail.input_data = unpack_payload(Some(detail.input_data), input_packed);
+    detail.output_data = unpack_payload(Some(detail.output_data), output_packed);
+    detail.input_data = prompt_text(db, &detail.input_data, base, &detail.metadata);
+    Ok(detail)
+}
+
+pub(crate) fn get_interaction(
+    id: i64,
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<InteractionLogDetail, String> {
+    let db = state.db.lock().unwrap();
+    interaction_detail(&db, id)
 }
 
 // ─── Session report (Monitor → bottom strip) ─────────────────────────────────
@@ -2487,6 +3454,23 @@ pub(crate) fn get_session_stats(
     Ok(stats)
 }
 
+/// The payload budget and the recording gate are process-global (the real call
+/// sites have no config handle), so every test that changes one serialises on
+/// this lock — including the ones outside this module that assert on what a
+/// transcript row keeps.
+#[cfg(test)]
+pub(crate) static BUDGET_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Wait for [`BUDGET_LOCK`] without dying when an earlier test panicked while
+/// holding it: that failure is reported once, by the test that caused it,
+/// instead of poisoning every test that runs after it.
+#[cfg(test)]
+pub(crate) fn budget_guard() -> std::sync::MutexGuard<'static, ()> {
+    BUDGET_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2506,7 +3490,9 @@ mod tests {
                 injections TEXT, \
                 error TEXT, \
                 status TEXT, \
-                usage_meta TEXT\
+                usage_meta TEXT, \
+                tool_calls_packed BLOB, \
+                reasoning_packed BLOB\
             )",
             [],
         )
@@ -3007,10 +3993,6 @@ mod tests {
         );
     }
 
-    /// The payload budget is process-global (the real call sites have no config
-    /// handle), so the tests that change it serialise here.
-    static BUDGET_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     /// A log table with the columns `save_interaction_log` writes.
     fn test_conn_with_log() -> Connection {
         let conn = test_conn();
@@ -3018,12 +4000,570 @@ mod tests {
             "CREATE TABLE interaction_log (\
                 id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, interaction_type TEXT, \
                 actor TEXT, action_name TEXT, input_data TEXT, output_data TEXT, \
-                error_message TEXT, duration_ms INTEGER, metadata TEXT, \
+                error_message TEXT, duration_ms INTEGER, metadata TEXT, prompt_base INTEGER, \
+                input_packed BLOB, output_packed BLOB, \
                 timestamp DATETIME DEFAULT CURRENT_TIMESTAMP)",
             [],
         )
         .unwrap();
         conn
+    }
+
+    /// The prompt a log row really holds, with its deflated payload unpacked.
+    fn stored_text(conn: &Connection, id: i64) -> String {
+        let (head, packed): (String, Option<Vec<u8>>) = conn
+            .query_row(
+                "SELECT COALESCE(input_data,''), input_packed FROM interaction_log \
+                 WHERE id = ?1",
+                rusqlite::params![id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        unpack_payload(Some(head), packed)
+    }
+
+    /// A reasoning block and a tool-call list are deflated into the blob beside
+    /// the row, and the transcript reader hands back exactly what was stored.
+    #[test]
+    fn transcript_payloads_are_deflated_and_read_back_verbatim() {
+        let conn = test_conn();
+        let reasoning = "thinking about the file layout\n".repeat(800);
+        let tool_calls = format!("[{}]", r#"{"name":"read_file"}"#.repeat(400));
+        conn.execute(
+            "INSERT INTO history (session_id, role, content, tool_calls, reasoning_content) \
+             VALUES ('chat-deflate', 'assistant', 'done', ?1, ?2)",
+            rusqlite::params![tool_calls, reasoning],
+        )
+        .unwrap();
+
+        assert_eq!(pack_history_payloads(&conn, PACK_MIN_BYTES).unwrap(), 1);
+        assert_eq!(
+            pack_history_payloads(&conn, PACK_MIN_BYTES).unwrap(),
+            0,
+            "a second run is a no-op"
+        );
+
+        let (head, packed): (String, Option<Vec<u8>>) = conn
+            .query_row(
+                "SELECT reasoning_content, reasoning_packed FROM history \
+                 WHERE session_id = 'chat-deflate'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert!(packed.is_some(), "the reasoning block is deflated");
+        assert!(head.chars().count() <= PACK_HEAD_CHARS);
+        assert!(
+            head.len() < reasoning.len(),
+            "the column keeps a head, not the text"
+        );
+
+        let messages = query_session_messages(&conn, "chat-deflate").unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(
+            messages[0].reasoning_content.as_deref(),
+            Some(reasoning.as_str()),
+            "the reader inflates the blob back to the exact text"
+        );
+        assert_eq!(messages[0].tool_calls.as_deref(), Some(tool_calls.as_str()));
+    }
+
+    /// A field that was never set stays NULL, and an empty one is not worth a
+    /// blob.
+    #[test]
+    fn an_empty_transcript_field_stays_plain() {
+        assert_eq!(packed_optional(None), (None, None));
+        let (head, packed) = packed_optional(Some(""));
+        assert_eq!(head.as_deref(), Some(""));
+        assert!(packed.is_none());
+    }
+
+    /// A round appends to the round before it, so only the appended text is
+    /// stored; the detail view still returns the whole prompt.
+    #[test]
+    fn prompt_rounds_store_only_their_increment() {
+        let _guard = budget_guard();
+        let conn = test_conn_with_log();
+        set_log_interactions(true);
+        set_log_payload_max_kb(DEFAULT_LOG_PAYLOAD_MAX_KB);
+        forget_prompt_tails();
+
+        let head = "S".repeat(20_000);
+        let first = format!("{head}round one");
+        let second = format!("{first} and round two");
+        let third = format!("{second} and round three");
+        for text in [&first, &second, &third] {
+            save_interaction_log(
+                &conn,
+                "chat-share",
+                "llm_api",
+                "model",
+                "chat_completion",
+                text,
+                "",
+                None,
+                1,
+                None,
+            )
+            .unwrap();
+        }
+
+        let rows: Vec<(i64, String, i64)> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, input_data, COALESCE(prompt_base,0) FROM interaction_log \
+                     ORDER BY id",
+                )
+                .unwrap();
+            let rows = stmt
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+
+        assert_eq!(
+            stored_text(&conn, rows[0].0),
+            first,
+            "the first round is the anchor, deflated"
+        );
+        assert_eq!(rows[0].2, 0);
+        assert_eq!(rows[1].1, " and round two", "only the new text is stored");
+        assert_eq!(rows[1].2, rows[0].0, "the second round continues the first");
+        assert_eq!(rows[2].1, " and round three");
+        assert_eq!(rows[2].2, rows[1].0, "the chain grows by one row per round");
+        assert_eq!(
+            interaction_detail(&conn, rows[2].0).unwrap().input_data,
+            third,
+            "the reader walks the chain back to the anchor"
+        );
+        set_log_interactions(false);
+    }
+
+    /// A big payload moves into a blob: the text column keeps a readable head,
+    /// the deflated rest lives beside the row, and the detail view returns the
+    /// whole text again.
+    #[test]
+    fn big_payloads_are_stored_deflated() {
+        let _guard = budget_guard();
+        let conn = test_conn_with_log();
+        set_log_interactions(true);
+        set_log_payload_max_kb(DEFAULT_LOG_PAYLOAD_MAX_KB);
+
+        // Under the 32 KiB budget, so the payload reaches the reader whole; well
+        // over `PACK_MIN_BYTES`, so it is deflated.
+        let body = "the model saw this line\n".repeat(800);
+        save_interaction_log(
+            &conn,
+            "chat-pack",
+            "tool_output",
+            "tool_executor",
+            "read_file",
+            "{\"path\":\"a.txt\"}",
+            &body,
+            None,
+            5,
+            None,
+        )
+        .unwrap();
+
+        let (head, packed, out_head, out_packed): (
+            String,
+            Option<Vec<u8>>,
+            String,
+            Option<Vec<u8>>,
+        ) = conn
+            .query_row(
+                "SELECT COALESCE(input_data,''), input_packed, COALESCE(output_data,''), \
+                 output_packed FROM interaction_log WHERE session_id = 'chat-pack'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert!(packed.is_none(), "the small argument payload stays plain");
+        assert!(out_packed.is_some(), "the tool output is deflated");
+        assert!(out_head.chars().count() <= PACK_HEAD_CHARS);
+        assert!(
+            out_head.len() < body.len(),
+            "the column keeps a head, not the payload"
+        );
+        assert_eq!(head, "{\"path\":\"a.txt\"}");
+
+        let id: i64 = conn
+            .query_row(
+                "SELECT id FROM interaction_log WHERE session_id = 'chat-pack'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            interaction_detail(&conn, id).unwrap().output_data,
+            body,
+            "the reader unpacks the blob"
+        );
+        set_log_interactions(false);
+    }
+
+    /// The maintenance pass deflates what is already on disk, and a second run
+    /// has nothing left to do.
+    #[test]
+    fn pack_log_payloads_rewrites_rows_already_on_disk() {
+        let conn = test_conn_with_log();
+        let body = "x".repeat(8_000);
+        conn.execute(
+            "INSERT INTO interaction_log \
+             (session_id, interaction_type, actor, action_name, input_data, output_data, metadata) \
+             VALUES ('old-pack', 'llm_api', 'model', 'chat_completion', ?1, '', '{}')",
+            rusqlite::params![body],
+        )
+        .unwrap();
+        assert_eq!(pack_log_payloads(&conn, 0).unwrap(), 1);
+        let id: i64 = conn
+            .query_row("SELECT MAX(id) FROM interaction_log", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(stored_text(&conn, id), body, "nothing is lost");
+        assert_eq!(
+            pack_log_payloads(&conn, 0).unwrap(),
+            0,
+            "a row that already has its blob is left alone"
+        );
+    }
+
+    /// The payload window drops the blob as well: a deflated payload is part of
+    /// the text, not a copy that outlives the prune.
+    #[test]
+    fn payload_pruning_drops_the_blob_too() {
+        let conn = test_conn_with_log();
+        let body = "y".repeat(8_000);
+        conn.execute(
+            "INSERT INTO interaction_log \
+             (session_id, interaction_type, actor, action_name, input_data, output_data, \
+             metadata, timestamp) \
+             VALUES ('old-prune', 'tool_output', 'tool_executor', 'read_file', '', ?1, '{}', \
+             datetime('now','-40 days'))",
+            rusqlite::params![body],
+        )
+        .unwrap();
+        assert_eq!(pack_log_payloads(&conn, 0).unwrap(), 1);
+        let id: i64 = conn
+            .query_row("SELECT MAX(id) FROM interaction_log", [], |row| row.get(0))
+            .unwrap();
+        let packed: Option<Vec<u8>> = conn
+            .query_row(
+                "SELECT output_packed FROM interaction_log WHERE id = ?1",
+                rusqlite::params![id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(packed.is_some(), "the row is packed before the prune");
+
+        assert_eq!(prune_log_payloads(&conn, 30).unwrap(), 1);
+        let (packed, head): (Option<Vec<u8>>, String) = conn
+            .query_row(
+                "SELECT output_packed, COALESCE(output_data,'') FROM interaction_log \
+                 WHERE id = ?1",
+                rusqlite::params![id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert!(packed.is_none(), "the blob goes with the text");
+        assert!(head.is_empty());
+    }
+
+    /// Expired rows keep everything the Monitor counts and lose only the text:
+    /// the row, its type, actor and duration stay, and the size + fingerprint
+    /// the write path recorded in `metadata` survive the pruning.
+    #[test]
+    fn payload_pruning_keeps_the_row_and_its_numbers() {
+        let _guard = budget_guard();
+        let conn = test_conn_with_log();
+        set_log_interactions(true);
+        set_log_payload_max_kb(DEFAULT_LOG_PAYLOAD_MAX_KB);
+        forget_prompt_tails();
+
+        let prompt = format!("PROMPT-{}", "p".repeat(16 * 1024));
+        save_interaction_log(
+            &conn,
+            "chat-old",
+            "llm_api",
+            "model",
+            "chat_completion",
+            &prompt,
+            "ANSWER",
+            None,
+            1234,
+            Some(r#"{"round":7}"#),
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE interaction_log SET timestamp = datetime('now', '-20 days')",
+            [],
+        )
+        .unwrap();
+
+        assert!(
+            prunable_payload_bytes(&conn, 14) > 0,
+            "the text counts as droppable"
+        );
+        assert_eq!(prune_log_payloads(&conn, 14).unwrap(), 1);
+
+        let (input, output, actor, duration, metadata): (String, String, String, i64, String) = conn
+            .query_row(
+                "SELECT input_data, output_data, actor, duration_ms, metadata FROM interaction_log",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(input, "", "the prompt text is gone");
+        assert_eq!(output, "", "the response text is gone");
+        assert_eq!(actor, "model", "the row is still the row");
+        assert_eq!(duration, 1234);
+        let metadata: serde_json::Value = serde_json::from_str(&metadata).unwrap();
+        assert_eq!(metadata["payload_pruned"], serde_json::json!(true));
+        assert_eq!(
+            metadata["round"],
+            serde_json::json!(7),
+            "the row's own metadata survives"
+        );
+        assert_eq!(
+            metadata["payload"]["input_chars"],
+            serde_json::json!(prompt.chars().count()),
+            "how big the round was is still readable"
+        );
+
+        assert_eq!(prunable_payload_bytes(&conn, 14), 0, "nothing left to drop");
+        assert_eq!(
+            prune_log_payloads(&conn, 0).unwrap(),
+            0,
+            "0 keeps the text for as long as the row lives"
+        );
+        set_log_interactions(false);
+    }
+
+    /// Pruning an anchor detaches the round that continued it, so a surviving
+    /// row never claims to continue text that is gone.
+    #[test]
+    fn pruning_an_anchor_detaches_the_round_after_it() {
+        let _guard = budget_guard();
+        let conn = test_conn_with_log();
+        set_log_interactions(true);
+        set_log_payload_max_kb(DEFAULT_LOG_PAYLOAD_MAX_KB);
+        forget_prompt_tails();
+
+        let head = "S".repeat(4_000);
+        let first = format!("{head}round one");
+        let second = format!("{first} and round two");
+        for text in [&first, &second] {
+            save_interaction_log(
+                &conn,
+                "chat-detach",
+                "llm_api",
+                "model",
+                "chat_completion",
+                text,
+                "",
+                None,
+                1,
+                None,
+            )
+            .unwrap();
+        }
+        let ids: Vec<i64> = {
+            let mut stmt = conn
+                .prepare("SELECT id FROM interaction_log ORDER BY id")
+                .unwrap();
+            let rows = stmt.query_map([], |row| row.get(0)).unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+        let (first_id, second_id) = (ids[0], ids[1]);
+        assert_ne!(
+            conn.query_row(
+                "SELECT COALESCE(prompt_base,0) FROM interaction_log WHERE id = ?1",
+                rusqlite::params![second_id],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0,
+            "the second round continues the first"
+        );
+
+        // Only the first round is old enough to lose its text.
+        conn.execute(
+            "UPDATE interaction_log SET timestamp = datetime('now', '-20 days') WHERE id = ?1",
+            rusqlite::params![first_id],
+        )
+        .unwrap();
+        assert_eq!(prune_log_payloads(&conn, 14).unwrap(), 1);
+
+        let (base, part): (i64, String) = conn
+            .query_row(
+                "SELECT COALESCE(prompt_base,0), input_data FROM interaction_log WHERE id = ?1",
+                rusqlite::params![second_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(base, 0, "it stops pointing at an emptied anchor");
+        assert_eq!(part, " and round two");
+        assert_eq!(
+            interaction_detail(&conn, second_id).unwrap().input_data,
+            " and round two",
+            "the surviving round still reads back what it kept"
+        );
+        set_log_interactions(false);
+    }
+
+    /// The chain is bounded: past `PROMPT_CHAIN_MAX` a round anchors again, so
+    /// reading a row never walks further than that.
+    #[test]
+    fn the_chain_anchors_again_past_the_limit() {
+        let _guard = budget_guard();
+        let conn = test_conn_with_log();
+        set_log_interactions(true);
+        set_log_payload_max_kb(DEFAULT_LOG_PAYLOAD_MAX_KB);
+        forget_prompt_tails();
+
+        let mut text = "H".repeat(4_000);
+        for round in 0..PROMPT_CHAIN_MAX + 2 {
+            text.push_str(&format!("\nround {round}"));
+            save_interaction_log(
+                &conn,
+                "chat-deep",
+                "llm_api",
+                "model",
+                "chat_completion",
+                &text,
+                "",
+                None,
+                1,
+                None,
+            )
+            .unwrap();
+        }
+
+        let bases: Vec<i64> = {
+            let mut stmt = conn
+                .prepare("SELECT COALESCE(prompt_base,0) FROM interaction_log ORDER BY id")
+                .unwrap();
+            let rows = stmt.query_map([], |row| row.get(0)).unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+        assert_eq!(bases[0], 0, "the first round anchors");
+        assert_ne!(bases[PROMPT_CHAIN_MAX], 0, "the chain reaches the limit");
+        assert_eq!(
+            bases[PROMPT_CHAIN_MAX + 1],
+            0,
+            "the round past the limit anchors again"
+        );
+        let last: i64 = conn
+            .query_row("SELECT MAX(id) FROM interaction_log", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert!(interaction_detail(&conn, last)
+            .unwrap()
+            .input_data
+            .starts_with('H'));
+        set_log_interactions(false);
+    }
+
+    /// A changed prefix (a skill block, a new summary) starts a new anchor
+    /// instead of appending to a head that no longer matches.
+    #[test]
+    fn changed_prompt_head_starts_a_new_anchor() {
+        let _guard = budget_guard();
+        let conn = test_conn_with_log();
+        set_log_interactions(true);
+        set_log_payload_max_kb(DEFAULT_LOG_PAYLOAD_MAX_KB);
+        forget_prompt_tails();
+
+        let a = format!("{}round one", "A".repeat(20_000));
+        let b = format!("{}round two", "B".repeat(20_000));
+        for text in [&a, &b] {
+            save_interaction_log(
+                &conn,
+                "chat-head-change",
+                "llm_api",
+                "model",
+                "chat_completion",
+                text,
+                "",
+                None,
+                1,
+                None,
+            )
+            .unwrap();
+        }
+        let (base, id): (i64, i64) = conn
+            .query_row(
+                "SELECT COALESCE(prompt_base,0), id FROM interaction_log \
+                 ORDER BY id DESC LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(base, 0);
+        assert_eq!(
+            stored_text(&conn, id),
+            b,
+            "a changed prefix is a new anchor, and its blob unpacks to it"
+        );
+        assert_eq!(interaction_detail(&conn, id).unwrap().input_data, b);
+        set_log_interactions(false);
+    }
+
+    /// Rows written before `prompt_base` existed carry their own prompt and
+    /// must keep reading back unchanged.
+    #[test]
+    fn rows_without_a_base_read_back_unchanged() {
+        let _guard = budget_guard();
+        let conn = test_conn_with_log();
+        forget_prompt_tails();
+        conn.execute(
+            "INSERT INTO interaction_log (session_id, interaction_type, input_data, output_data) \
+             VALUES ('legacy','llm_api','legacy prompt','answer')",
+            [],
+        )
+        .unwrap();
+        let detail = interaction_detail(&conn, 1).unwrap();
+        assert_eq!(detail.input_data, "legacy prompt");
+        assert_eq!(detail.output_data, "answer");
+    }
+
+    /// The maintenance pass gives old rows the same saving: the second round of
+    /// a stored conversation keeps only what it added, and reading it back still
+    /// yields what was written.
+    #[test]
+    fn chain_prompt_rows_rewrites_rows_already_on_disk() {
+        let _guard = budget_guard();
+        let conn = test_conn_with_log();
+        forget_prompt_tails();
+        let head = "H".repeat(20_000);
+        let first = format!("{head}round one");
+        let second = format!("{first} and round two");
+        for text in [&first, &second] {
+            conn.execute(
+                "INSERT INTO interaction_log (session_id, interaction_type, input_data, output_data) \
+                 VALUES ('old-chat','llm_api',?1,'')",
+                rusqlite::params![text],
+            )
+            .unwrap();
+        }
+
+        assert_eq!(chain_prompt_rows(&conn, DEFAULT_LOG_PAYLOAD_MAX_KB).unwrap(), 1);
+        assert_eq!(
+            chain_prompt_rows(&conn, DEFAULT_LOG_PAYLOAD_MAX_KB).unwrap(),
+            0,
+            "a second pass has nothing left to do"
+        );
+        assert_eq!(interaction_detail(&conn, 2).unwrap().input_data, second);
+        assert_eq!(interaction_detail(&conn, 1).unwrap().input_data, first);
     }
 
     fn stored_log_row(conn: &Connection) -> (String, String, String) {
@@ -3036,13 +4576,87 @@ mod tests {
         .unwrap()
     }
 
+    /// A mission's calls land in the same table as the main chat's, under the
+    /// parent session and with the agent in `actor`: that is what makes the
+    /// Monitor list them and the session report count them.
+    #[test]
+    fn agent_tool_log_reuses_the_dispatch_vocabulary() {
+        let _guard = budget_guard();
+        let conn = test_conn_with_log();
+        set_log_interactions(true);
+        set_log_payload_max_kb(DEFAULT_LOG_PAYLOAD_MAX_KB);
+        let base = AgentToolLog {
+            session_id: "chat-1",
+            agent_name: "researcher",
+            mission_id: "m-1",
+            task_id: "t-1",
+            tool: "file_actions",
+            input: r#"{"action":"read","path":"a.rs"}"#,
+            output: "line one\nline two",
+            failed: false,
+            is_mcp: false,
+            duration_ms: 12,
+        };
+        save_agent_tool_log(&conn, &base);
+        save_agent_tool_log(
+            &conn,
+            &AgentToolLog {
+                tool: "srv__search",
+                output: "Error: boom",
+                failed: true,
+                is_mcp: true,
+                ..base
+            },
+        );
+
+        let rows: Vec<(String, String, String, String, String, String)> = conn
+            .prepare(
+                "SELECT session_id, interaction_type, actor, action_name, \
+                 COALESCE(error_message,''), COALESCE(metadata,'{}') \
+                 FROM interaction_log ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            })
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+
+        assert_eq!(rows.len(), 2);
+        // A successful tool call keeps no error text, and the actor names the
+        // mission's agent while the session stays the parent conversation.
+        assert_eq!(rows[0].0, "chat-1");
+        assert_eq!(rows[0].1, "tool_output");
+        assert_eq!(rows[0].2, "agent:researcher");
+        assert_eq!(rows[0].3, "file_actions");
+        assert_eq!(rows[0].4, "");
+        // An MCP failure is `mcp_call` — the same type the main chat writes, so
+        // `TOOL_FAILURE_TYPES` counts it.
+        assert_eq!(rows[1].1, "mcp_call");
+        assert_eq!(rows[1].3, "srv__search");
+        assert_eq!(rows[1].4, "Error: boom");
+        assert!(rows[1].5.contains("\"mission_id\":\"m-1\""), "{}", rows[1].5);
+        assert!(rows[1].5.contains("\"task_id\":\"t-1\""), "{}", rows[1].5);
+
+        set_log_interactions(false);
+    }
+
     /// One `llm_api` row holds a whole prompt. The budget keeps its head and
     /// tail and moves the real size + fingerprint into the metadata, so a
     /// capped row stays explainable instead of looking like a cut request.
     #[test]
     fn save_interaction_log_caps_the_payload_but_keeps_its_fingerprint() {
-        let _guard = BUDGET_LOCK.lock().unwrap();
+        let _guard = budget_guard();
         let conn = test_conn_with_log();
+        forget_prompt_tails();
         let body = format!("HEAD-{}-TAIL", "x".repeat(8 * 1024));
         set_log_interactions(true);
 
@@ -3093,7 +4707,7 @@ mod tests {
     /// touch `interaction_log` at all; with it on the row must land unchanged.
     #[test]
     fn interaction_log_gate_stops_writes_and_resumes_them() {
-        let _guard = BUDGET_LOCK.lock().unwrap();
+        let _guard = budget_guard();
         let previous = log_interactions();
         let conn = test_conn_with_log();
 
@@ -3146,24 +4760,32 @@ mod tests {
         // Pruning and payload shrinking only move pages onto the free list, so
         // "size is big" and "there are free pages" are the two reasons to rewrite.
         assert!(
-            !should_startup_vacuum(0, 0, 32),
+            !should_startup_vacuum(0, 0, 32, 0),
             "a small file with no free pages is not worth copying"
         );
         assert!(
-            !should_startup_vacuum(STARTUP_MAINTENANCE_MIN_BYTES, 0, 0),
+            !should_startup_vacuum(STARTUP_MAINTENANCE_MIN_BYTES, 0, 0, 0),
             "an unlimited budget means there is nothing to shrink either"
         );
         assert!(
-            should_startup_vacuum(STARTUP_MAINTENANCE_MIN_BYTES, 0, 32),
+            should_startup_vacuum(STARTUP_MAINTENANCE_MIN_BYTES, 0, 32, 0),
             "a large file is worth compacting"
         );
         assert!(
-            should_startup_vacuum(0, STARTUP_VACUUM_MIN_RECLAIM_BYTES, 32),
+            should_startup_vacuum(0, STARTUP_VACUUM_MIN_RECLAIM_BYTES, 32, 0),
             "free pages are worth giving back"
         );
         assert!(
-            should_startup_vacuum(0, STARTUP_VACUUM_MIN_RECLAIM_BYTES, 0),
+            should_startup_vacuum(0, STARTUP_VACUUM_MIN_RECLAIM_BYTES, 0, 0),
             "free pages are worth giving back even with an unlimited budget"
+        );
+        assert!(
+            should_startup_vacuum(0, 0, 0, MIN_AUTO_VACUUM_BYTES),
+            "expired payload text is worth rewriting the file for"
+        );
+        assert!(
+            !should_startup_vacuum(0, 0, 32, MIN_AUTO_VACUUM_BYTES - 1),
+            "a few expired rows are not"
         );
     }
 
@@ -3238,8 +4860,9 @@ mod tests {
     /// cap must not add a byte to the common (small) row.
     #[test]
     fn save_interaction_log_keeps_small_payloads_verbatim() {
-        let _guard = BUDGET_LOCK.lock().unwrap();
+        let _guard = budget_guard();
         let conn = test_conn_with_log();
+        forget_prompt_tails();
         set_log_interactions(true);
         save_interaction_log(
             &conn,
@@ -3265,8 +4888,9 @@ mod tests {
     /// payload goes away (and a second run has nothing left to do).
     #[test]
     fn shrink_log_payloads_rewrites_oversized_rows_only() {
-        let _guard = BUDGET_LOCK.lock().unwrap();
+        let _guard = budget_guard();
         let conn = test_conn_with_log();
+        forget_prompt_tails();
         let big = format!("HEAD{}-TAIL", "y".repeat(64 * 1024));
         conn.execute(
             "INSERT INTO interaction_log \
@@ -3371,8 +4995,21 @@ mod tests {
             .unwrap();
         }
 
-        let result = compact_logs_at(&path, 0, 1).unwrap();
-        assert_eq!(result.rows_shrunk, 2);
+        // A 32 KiB budget: the anchor is cut to it and then deflated, which is
+        // exactly the order `compact_logs_at` runs its passes in.
+        let result = compact_logs_at(&path, 0, 32, 0).unwrap();
+        assert_eq!(
+            result.rows_shared, 1,
+            "the second round keeps only what it added"
+        );
+        assert_eq!(
+            result.rows_shrunk, 1,
+            "the anchor is the one row the budget still has to cut"
+        );
+        assert_eq!(
+            result.rows_packed, 1,
+            "and that row's payload moves into a deflated blob"
+        );
         assert_eq!(result.rows_externalised, 1);
         let store = dir.join("attachments");
         assert!(
@@ -3461,7 +5098,7 @@ mod tests {
                     id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, role TEXT, content TEXT, \
                     timestamp DATETIME DEFAULT CURRENT_TIMESTAMP, tool_calls TEXT, \
                     reasoning_content TEXT, attachments TEXT, injections TEXT, error TEXT, \
-                    status TEXT, usage_meta TEXT)",
+                    status TEXT, usage_meta TEXT, tool_calls_packed BLOB, reasoning_packed BLOB)",
                 [],
             )
             .unwrap();

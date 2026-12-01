@@ -609,6 +609,12 @@ const en = {
             retention: "Log retention (days)",
             retentionHint:
                 "Delete logs older than this at startup and on Compact DB. 0 = keep forever.",
+            payloadRetention: "Payload text kept (days)",
+            payloadRetentionHint:
+                "Past this window a log row keeps its type, tool, duration, tokens "
+                + "and recorded size, and loses only the prompt/output text — the "
+                  + "monitor's counts and ranking stay exact. Must be shorter than the "
+                  + "retention above to free anything. 0 = keep the text forever.",
             monitors: "Monitors",
             monitorsHint: "Each row opens a read-only dialog; a running turn shows after it ends.",
             interactionMonitor: "Interaction monitor",
@@ -616,10 +622,13 @@ const en = {
             logInteractions: "Record interactions",
             logInteractionsHint:
                 "Save API rounds, tool output and MCP traffic for the monitor. "
+                + "Mission (sub-agent) tool and MCP calls are logged too, with "
+                  + "`agent:<name>` as the actor. "
                 + "Off = no such rows are written, while the per-round response "
-                  + "and usage still go to `api_requests`. On quit only the log of a "
-                  + "deleted conversation is dropped, so reopening one keeps its "
-                  + "monitor stats.",
+                  + "and usage still go to `api_requests`, and a tool row keeps its "
+                  + "metrics and its error line but no output preview. On quit only the "
+                  + "log of a deleted conversation is dropped, so reopening one keeps "
+                  + "its monitor stats.",
             agentMissions: "Agent missions monitor",
             evolutionMemory: "Evolution memory",
             experiences: "Experience packages",

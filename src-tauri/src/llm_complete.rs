@@ -15,6 +15,19 @@ fn log_event(state: &State<'_, AppState>, level: &str, message: String) {
     }
 }
 
+/// Locks the DB and hands the connection to `f` only while interaction recording
+/// is on. `save_interaction_log` drops the row anyway when it is off, so taking
+/// the single writer connection for a no-op would only serialize the turn's own
+/// history writes against it.
+fn with_interaction_db(state: &AppState, f: impl FnOnce(&rusqlite::Connection)) {
+    if !db::log_interactions() {
+        return;
+    }
+    if let Ok(db) = state.db.lock() {
+        f(&db);
+    }
+}
+
 /// Union of the `loaded_skills` recorded across the conversation history, in
 /// first-seen order (deterministic, so the injected prompt prefix stays stable
 /// across turns). The UI records these names explicitly per message; nothing

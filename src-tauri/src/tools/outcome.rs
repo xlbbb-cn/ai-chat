@@ -1,10 +1,10 @@
 // What one tool call produced, in the shape the transcript row shows.
 //
-// The result string itself never leaves the turn: it is the model's context
-// (up to 8000 characters, see `truncate_tool_output`) and a transcript row must
-// not carry it. What a reader needs instead is a handful of numbers plus a
-// clipped head — how many lines came back, which range was read, the exit code,
-// and the line that says why a call failed.
+// The complete result never leaves the turn: it is the model's context (up to
+// 8000 characters, see `truncate_tool_output`) and a transcript row must not
+// carry it. What a reader gets instead is a handful of numbers plus a clipped
+// head — how many lines came back, which range was read, the exit code, and the
+// line that says why a call failed.
 //
 // `measure` is the one place a result becomes those numbers. Every tool goes
 // through it, so a tool added tomorrow shows its line count, its duration and
@@ -147,6 +147,19 @@ pub(crate) fn measure(tool: &str, args: &Value, result: &str, duration_ms: u64) 
         outcome.files = None;
         outcome.added = None;
         outcome.removed = None;
+    }
+    outcome
+}
+
+/// The outcome as it goes to the transcript row.
+///
+/// The preview is the head of the *result*, and a transcript row is written to
+/// `history` — so with interaction recording off the row keeps its numbers, its
+/// duration and the line that explains a failure, but no excerpt of what came
+/// back. `measure` itself stays pure; only this hand-off consults the switch.
+pub(crate) fn for_transcript(mut outcome: ToolOutcome) -> ToolOutcome {
+    if !crate::db::log_interactions() {
+        outcome.preview = None;
     }
     outcome
 }
@@ -375,6 +388,30 @@ fn sanitize(text: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The preview is result text and the row it lands on is stored in
+    /// `history`, so it follows the interaction-recording switch. The numbers,
+    /// the duration and the error line survive either way — a failure still
+    /// says why it failed with recording off.
+    #[test]
+    fn transcript_outcome_keeps_output_text_only_while_recording() {
+        let _guard = crate::db::budget_guard();
+        let raw = "alpha\nbeta";
+        crate::db::set_log_interactions(true);
+        let recorded = for_transcript(measure("run_shell", &json!({}), raw, 7));
+        assert_eq!(recorded.preview.as_deref(), Some(raw));
+
+        crate::db::set_log_interactions(false);
+        let quiet = for_transcript(measure("run_shell", &json!({}), raw, 7));
+        assert_eq!(quiet.preview, None);
+        assert_eq!(quiet.lines, Some(2));
+        assert_eq!(quiet.bytes, Some(raw.len() as u64));
+        assert_eq!(quiet.duration_ms, 7);
+
+        let failed = for_transcript(measure("run_shell", &json!({}), "Error: boom", 3));
+        assert_eq!(failed.preview, None);
+        assert_eq!(failed.error.as_deref(), Some("Error: boom"));
+    }
 
     #[test]
     fn read_range_is_measured_from_the_arguments() {

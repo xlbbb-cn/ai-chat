@@ -551,6 +551,11 @@ const zhCN: Messages = {
             retention: "日志保留天数",
             retentionHint:
                 "启动时和压缩数据库时删除更早的日志。0 = 永久保留。",
+            payloadRetention: "日志正文保留天数",
+            payloadRetentionHint:
+                "超过这个天数后，日志行仍保留类型、工具名、耗时、token 和记录下来的原始大小，"
+                + "只丢掉 prompt/输出正文——监视器的计数和排行依旧准确。要小于上面的"
+                + "「日志保留天数」才会腾出空间。0 = 正文永久保留。",
             monitors: "监视器",
             monitorsHint: "每行打开只读对话框；运行中的回合在结束后可读。",
             interactionMonitor: "交互监视器",
@@ -558,7 +563,9 @@ const zhCN: Messages = {
             logInteractions: "记录交互",
             logInteractionsHint:
                 "把每轮 API 请求、工具输出和 MCP 通信写入数据库供监视器查看。"
-                + "关闭后不写这些行，但每轮的回复与用量仍记入 api_requests。"
+                + "子代理任务的工具/MCP 调用也记在这里（actor 为 agent:<名字>）。"
+                + "关闭后不写这些行，但每轮的回复与用量仍记入 api_requests，"
+                  + "对话里的工具行只留指标和错误行、不留输出预览。"
                   + "退出时只清掉已删除会话的日志，重新打开的会话仍能看到统计。",
             agentMissions: "智能体任务监视器",
             evolutionMemory: "自进化记忆",

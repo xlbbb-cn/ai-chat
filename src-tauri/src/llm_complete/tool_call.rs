@@ -204,9 +204,9 @@ pub(crate) async fn run_tool_call(
         let duration_ms = start_time.elapsed().as_millis() as i64;
         return match &mcp_result {
             Ok(result) => {
-                if let Ok(db) = state.db.lock() {
+                with_interaction_db(state, |db| {
                     log_interaction(
-                        &db,
+                        db,
                         session_id,
                         "mcp_response",
                         &mcp_server.name,
@@ -217,13 +217,13 @@ pub(crate) async fn run_tool_call(
                         duration_ms,
                         None,
                     );
-                }
+                });
                 result.clone()
             }
             Err(e) => {
-                if let Ok(db) = state.db.lock() {
+                with_interaction_db(state, |db| {
                     log_interaction(
-                        &db,
+                        db,
                         session_id,
                         "mcp_call",
                         &mcp_server.name,
@@ -234,7 +234,7 @@ pub(crate) async fn run_tool_call(
                         duration_ms,
                         None,
                     );
-                }
+                });
                 format!("MCP tool error: {e}")
             }
         };
@@ -268,11 +268,12 @@ pub(crate) async fn run_tool_call(
     };
     let duration_ms = start_time.elapsed().as_millis() as i64;
 
-    // Log tool execution
-    if let Ok(db) = state.db.lock() {
+    // Log tool execution. With recording off this neither writes a row nor
+    // takes the writer connection.
+    with_interaction_db(state, |db| {
         let is_error = turn_guard::tool_output_is_error(&tool_result);
         log_interaction(
-            &db,
+            db,
             session_id,
             if is_error { "tool_error" } else { "tool_output" },
             "tool_executor",
@@ -288,7 +289,7 @@ pub(crate) async fn run_tool_call(
             duration_ms,
             None,
         );
-    }
+    });
     tool_result
 }
 

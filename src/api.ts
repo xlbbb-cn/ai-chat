@@ -1364,8 +1364,19 @@ export async function onPluginBus(
 export interface CompactDbResult {
   /** Expired log rows dropped by the retention policy during this run. */
   rows_pruned: number;
+  /**
+   * Log rows that kept their row but lost their text, because
+   * `log_payload_retention_days` is shorter than `log_retention_days`.
+   */
+  rows_payload_pruned: number;
   /** Log rows whose payload was rewritten down to `log_payload_max_kb`. */
   rows_shrunk: number;
+  /** Prompt rows rewritten to keep only what the round before them lacked. */
+  rows_shared: number;
+  /** Log rows whose payload moved into a deflated blob beside the row. */
+  rows_packed: number;
+  /** Transcript rows whose reasoning block or tool-call list was deflated. */
+  rows_history_packed: number;
   /** Retention window (days) that was applied; `0` = pruning disabled. */
   retention_days: number;
   bytes_before: number;

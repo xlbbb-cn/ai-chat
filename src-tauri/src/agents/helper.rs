@@ -1357,10 +1357,28 @@ pub(crate) async fn run_llm_agent_body(
                         &task.id,
                         "done",
                         &call.name,
-                        Some(preview_text(&result, 160)),
+                        result_excerpt(&result),
                         Some(call.started.elapsed().as_millis()),
                         Some(!failed),
                     );
+                    // A mission's calls never pass the main chat's dispatch
+                    // path, so without this row the Monitor shows nothing of
+                    // what a sub-agent did. A blocked call never ran.
+                    if call.blocked.is_none() {
+                        record_agent_interaction(
+                            app,
+                            session_id,
+                            &agent.name,
+                            &mission_id,
+                            &task.id,
+                            &call.name,
+                            &call.args,
+                            &result,
+                            failed,
+                            mcp_tool_map.contains_key(call.name.as_str()),
+                            call.started.elapsed().as_millis() as i64,
+                        );
+                    }
                     log_agent_event(
                         app,
                         if failed { "WARN" } else { "INFO" },
@@ -1392,6 +1410,50 @@ pub(crate) async fn run_llm_agent_body(
         tool_calls_count,
         total_tokens,
     )
+}
+
+/// Record one sub-agent tool/MCP call in the interaction log.
+///
+/// The row belongs to the parent conversation (the session the Monitor is
+/// opened on), names the mission's agent in `actor`, and reuses the main chat's
+/// interaction types — see `db::save_agent_tool_log`. Recording off means no row
+/// and no writer connection, exactly like the main chat's own tool rows.
+#[allow(clippy::too_many_arguments)]
+fn record_agent_interaction(
+    app: &AppHandle,
+    session_id: &str,
+    agent_name: &str,
+    mission_id: &str,
+    task_id: &str,
+    tool: &str,
+    args: &str,
+    result: &str,
+    failed: bool,
+    is_mcp: bool,
+    duration_ms: i64,
+) {
+    if !crate::db::log_interactions() {
+        return;
+    }
+    let state = app.state::<AppState>();
+    let Ok(db) = state.db.lock() else {
+        return;
+    };
+    crate::db::save_agent_tool_log(
+        &db,
+        &crate::db::AgentToolLog {
+            session_id,
+            agent_name,
+            mission_id,
+            task_id,
+            tool,
+            input: args,
+            output: result,
+            failed,
+            is_mcp,
+            duration_ms,
+        },
+    );
 }
 
 /// Last non-empty assistant text in the working memory. Used when the planner

@@ -600,6 +600,14 @@ export interface AppConfig {
    */
   log_retention_days?: number;
   /**
+   * How long the *text* of a log row is kept, in days. Past this window the row
+   * stays — type, actor, tool name, duration, timestamp and the real size +
+   * fingerprint in its metadata — and only `input_data` / `output_data` are
+   * dropped, so the monitor's counts, token totals and tool ranking stay exact
+   * while the bytes go early. 0 keeps the text for as long as the row lives.
+   */
+  log_payload_retention_days?: number;
+  /**
    * Per-payload budget (KiB) for one row of the log tables: the head and the
    * tail of a payload are kept, the middle is cut and marked, and the payload's
    * real size + fingerprint move into the row's metadata.

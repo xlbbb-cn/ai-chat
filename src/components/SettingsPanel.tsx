@@ -1446,6 +1446,30 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                 </small>
               </label>
 
+              <label className="settings-field-row settings-field-row-stacked">
+                <span className="settings-field-label">
+                  {t("settings.debug.payloadRetention")}
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={3650}
+                  step={1}
+                  value={config.log_payload_retention_days ?? 14}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setConfig((prev) => ({
+                      ...prev,
+                      log_payload_retention_days:
+                        v === "" ? 14 : Math.max(0, Math.floor(Number(v)) || 0),
+                    }));
+                  }}
+                />
+                <small className="settings-field-hint">
+                  {t("settings.debug.payloadRetentionHint")}
+                </small>
+              </label>
+
               <div className="settings-divider" />
 
               {/* Sits with the other "what gets written" knobs: it decides

@@ -1388,14 +1388,80 @@ used to be was the last hardcoded surface in the system.
 - **Recording is opt-in, and the row follows it.** `AppConfig.log_interactions`
   (Settings → Debug, off by default) gates `save_interaction_log`
   (`db::LOG_INTERACTIONS`): with it off no `interaction_log` row is written at
-  all, while `api_requests` still is, so the dialog would open on an empty list.
-  The row is therefore not listed while recording is off, and the section says
-  why in one line instead of offering a button onto an empty table. Everything
-  recorded belongs to *one* conversation: on quit (`purge_orphaned_logs_at`)
-  only the rows whose session has no `history` left are dropped, so deleting a
-  conversation empties the log while reopening one keeps its token/context
-  stats. The rewrite those deletes make worthwhile is deferred to the next
-  launch's maintenance, never paid for on the way out.
+  all, while `api_requests` still is. The switch also governs the *output text*
+  a transcript row would keep: `outcome::for_transcript` drops
+  `history.tool_calls[].outcome.preview` (the ≤ 800-character head of the
+  result), `planning::result_excerpt` drops a sub-agent's activity excerpt and
+  `BackgroundTask::snapshot` drops a background task's one-line preview — off
+  means a row keeps its numbers, its duration and the line that explains a
+  failure, but nothing the tool returned. Call labels built from the *arguments*
+  stay either way — they are the row's one-line identity, and the full arguments
+  live in `api_requests.tool_calls` regardless. The dialog would open on an
+  empty list, so it is not listed while recording is off, and the
+  section says why in one line instead of offering a button onto an empty
+  table. Everything recorded belongs to *one* conversation: on quit
+  (`purge_orphaned_logs_at`) only the rows whose session has no `history` left
+  are dropped, so deleting a conversation empties the log while reopening one
+  keeps its token/context stats. The rewrite those deletes make worthwhile is
+  deferred to the next launch's maintenance, never paid for on the way out.
+
+- **A mission's calls are logged too, under the parent session.** A sub-agent's
+  tools (`tools::execute_tool`) and its MCP calls (`AgentMcpSession`) never pass
+  the main chat's dispatch path, so `agents::helper` records them itself
+  (`db::save_agent_tool_log`): same table, same interaction types
+  (`tool_output` / `tool_error` / `mcp_response` / `mcp_call`) so the session
+  report's tool count, failure count and ranking include them, `actor` =
+  `agent:<name>`, and metadata carrying `mission_id` / `task_id`. A blocked call
+  never ran and gets no row.
+
+- **A round stores only what it added, not the whole prompt again.** A round
+  appends to the round before it — system prompt and history are byte identical
+  from one round to the next, which is exactly why a provider's prefix cache can
+  hit — so `db::prompt_fragment` measures this round's prompt against the
+  previous one and stores just the increment, with
+  `interaction_log.prompt_base` pointing at the row it continues;
+  `db::prompt_text` walks the chain back to its anchor, so the detail view still
+  shows the full prompt, and the Monitor list shows the increment. A chain stops
+  after `PROMPT_CHAIN_MAX` (24) rounds and the next row anchors again, so a
+  reader never walks further; a changed prefix (a skill block, a new summary)
+  anchors immediately instead of appending to text that no longer matches.
+  Nothing is lost and nothing about the request changes (the prompt is still
+  rebuilt from `history` every round). Rows written before the column existed
+  carry their own prompt (`prompt_base` NULL) and read back unchanged;
+  `db::chain_prompt_rows` rewrites them into the same shape during the startup
+  maintenance pass, which is what lets **Compact database** shrink an existing
+  `chat.db` — on a 12k-round log the duplicated prompt text was 79% of the file.
+
+- **A big payload is deflated next to the row.** `db::packed_columns` keeps the
+  first 300 characters in `input_data` / `output_data` — that head is what the
+  list preview (`substr(input_data,1,150)`), the chain fallback and an *older
+  version of the app* read — and moves the whole text into `input_packed` /
+  `output_packed` as raw deflate. `db::unpack_payload` is the only reader that
+  needs to know. Rows below 2 KiB are left alone (a deflate header plus a head
+  would cost more than it saves), and `pack_log_payloads` does the same to rows
+  written before the columns existed. Measured on a 516 MB `chat.db`: chain +
+  shrink + pack took `interaction_log` from 430 MB of payload to 64 MB and the
+  file to 166 MB, with no column dropped.
+
+- **The transcript is deflated too, but never cut.** `history.reasoning_content`
+  and `history.tool_calls` are what make an assistant row big, so
+  `db::pack_history_payloads` deflates them into `reasoning_packed` /
+  `tool_calls_packed`, leaving the same readable head in the column. A
+  transcript *is* the conversation, so unlike the log it is never truncated to
+  the budget — only compressed — and `history_record_from_row` inflates it before
+  the UI (and therefore before the request the UI rebuilds) sees it.
+  `fork_session` copies the blobs together with the row, so a fork of a packed
+  conversation keeps every character.
+
+- **The payload window runs on every launch, not only inside a compaction.**
+  `log_payload_retention_days` (default 14) used to be applied only by
+  `compact_logs_at`, which is gated by the file size and skipped while a turn is
+  running — so a database could keep expired prompt text for months. The purge
+  itself is a bounded rewrite with no `VACUUM`, so `db::startup_maintenance` now
+  runs it unconditionally, before the threshold check; the freed space comes
+  back with the next compaction. Together the passes took the same `chat.db`
+  from 516 MB to 112 MB.
+
 - **Panes (2/3 of the height).** List column `35%` / `min-width: 260px` with a
   1px right hairline; the detail pane fills the rest. Rows: hover `--c-hover`,
   selected `--c-accent-soft` plus a 2px `--c-accent-text` left border.

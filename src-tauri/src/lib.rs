@@ -737,16 +737,20 @@ pub struct AppConfig {
     /// Chat history is never pruned.
     #[serde(default = "db::default_log_retention_days")]
     pub log_retention_days: u32,
+    /// How long the *text* of a log row is kept, in days. Past this window the
+    /// row stays — type, actor, tool name, duration, timestamp and the real
+    /// size + fingerprint in `metadata` — and only `input_data` / `output_data`
+    /// are dropped, so the Monitor's counts, token totals and tool ranking stay
+    /// exact while the bytes go early. Must be shorter than
+    /// `log_retention_days` to have any effect; `0` keeps the text for as long
+    /// as the row lives.
+    #[serde(default = "db::default_log_payload_retention_days")]
+    pub log_payload_retention_days: u32,
     /// Per-payload budget (KiB) for one row of the log tables: the head and the
     /// tail of `input_data` / `output_data` are kept, the middle is cut and
     /// marked, and the payload's real size + fingerprint move into the row's
     /// metadata.
     ///
-    /// One `llm_api` row holds the *whole* prompt of its round, which is what
-    /// inflates `chat.db`: a 10 674-round history measured 4.3 GB — 94 % of the
-    /// file — while the transcript itself was 45 MB. The prompt is rebuilt from
-    /// `history` and never read back from this table, so the cap costs no
-    /// reasoning quality. `0` keeps full payloads (the pre-budget behaviour).
     #[serde(default = "db::default_log_payload_max_kb")]
     pub log_payload_max_kb: u32,
     /// Record API rounds, tool output and MCP traffic into `interaction_log`.
@@ -827,6 +831,7 @@ impl Default for AppConfig {
             check_updates_on_startup: true,
             include_prerelease_updates: false,
             log_retention_days: db::default_log_retention_days(),
+            log_payload_retention_days: db::default_log_payload_retention_days(),
             log_payload_max_kb: db::default_log_payload_max_kb(),
             log_interactions: db::default_log_interactions(),
             vacuum_after_session_delete: false,

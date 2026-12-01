@@ -199,6 +199,19 @@ pub(crate) fn preview_text(text: &str, limit: usize) -> String {
     out
 }
 
+/// Excerpt of a finished tool's *result* for its task row.
+///
+/// The activity line is persisted with the transcript entry, so it is result
+/// text and follows the interaction-recording switch: with recording off the
+/// row keeps the tool name and its duration but no excerpt of what came back.
+/// The excerpt of the *arguments* (`start` phase) is the row's label and stays.
+pub(crate) fn result_excerpt(text: &str) -> Option<String> {
+    if !crate::db::log_interactions() {
+        return None;
+    }
+    Some(preview_text(text, 160))
+}
+
 /// Joins a capability list for the selector catalogue. Only the first few
 /// entries matter for routing; the rest would be pure prompt weight.
 pub(crate) fn compact_list(items: &[String]) -> String {
@@ -1426,4 +1439,21 @@ fn most_capable_agent(agents: &[SubAgent]) -> Option<&SubAgent> {
             agent.allowed_tools.len() + agent.allowed_skills.len(),
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A task row is stored with the transcript, so the result excerpt follows
+    /// the interaction-recording switch while the arguments label does not.
+    #[test]
+    fn result_excerpt_follows_the_recording_switch() {
+        let _guard = crate::db::budget_guard();
+        crate::db::set_log_interactions(true);
+        assert_eq!(result_excerpt("line one\nline two").as_deref(), Some("line one\nline two"));
+
+        crate::db::set_log_interactions(false);
+        assert_eq!(result_excerpt("line one\nline two"), None);
+    }
 }

@@ -64,9 +64,20 @@ Top controls:
 - **Compact database** applies the policy again and runs `VACUUM`;
 - **chat history `history` is never pruned automatically**.
 
+`log_payload_retention_days` (default 14, `0` keeps the text forever) is a
+second, shorter window and it works on *text* only: past it a row keeps its
+counts, token totals, duration, tool name and the fingerprint of its payload in
+`metadata`, while `input_data` / `output_data` and the deflated copy beside them
+are emptied. That purge runs on **every** launch — it is a bounded rewrite, not
+a `VACUUM` — so a database that never reaches the compaction threshold, or one
+whose launch keeps finding a running turn, still honours the window; the freed
+space comes back with the next **Compact database**.
+
 ### Payload budget
 
-`log_payload_max_kb` in `config.json` (default 32, `0` disables it) caps **one** log payload: the head (3/4) and the tail (1/4) are kept, the middle is replaced by a one-line note, and the real character count plus a fingerprint move into that row's `metadata.payload`. Every `llm_api` row stores the whole prompt of its round, so the longer the conversation the bigger each row — this is what decides the size of `chat.db`. The request is rebuilt from `history` and never reads this table, so the cap costs review detail, not reasoning quality. The monitor detail view says when a payload was capped.
+`log_payload_max_kb` in `config.json` (default 32, `0` disables it) caps **one** log payload: the head (3/4) and the tail (1/4) are kept, the middle is replaced by a one-line note, and the real character count plus a fingerprint move into that row's `metadata.payload`. The monitor detail view says when a payload was capped.
+
+A prompt row does **not** keep its whole prompt. A round appends to the round before it — the system prompt and the history are byte identical from one round to the next, which is exactly why a provider's prefix cache can hit — so a row stores only the text the previous round's prompt did not already have, with `interaction_log.prompt_base` pointing at that previous row. The detail view walks the chain back to its anchor and puts the prompt together, so a row still reads as the full prompt; the Monitor list shows the increment the round added. That removes most of the table's bytes: the duplication grows with every round, the unique part does not. A chain stops after 24 rounds and the next row becomes a new anchor, so reading never walks further, and a changed prefix (a skill block, a new summary) starts a new chain instead of appending to text that no longer matches. Rows written by an earlier version keep their whole prompt (`prompt_base` is NULL) and read back unchanged; the startup maintenance pass rewrites them into the same shape, so **Compact database** shrinks an existing `chat.db` too, and the following `VACUUM` returns the space. The request itself is rebuilt from `history` and never reads this table, so neither the budget nor the chain changes what the model sees or what the provider caches. A row whose payload is still large after that is also deflated: `input_data` / `output_data` keep a readable head (which is what the Monitor list previews), the whole text moves into `input_packed` / `output_packed` beside the row, and the detail view inflates it again. Measured on a 516 MB `chat.db`, the two passes took `interaction_log` from 430 MB of payload to 64 MB and the file to 166 MB. It stays compatible in both directions: a row without a blob (everything an older version wrote) reads exactly as it always did, and a reader that does not know the blob still shows the head instead of failing. The transcript gets the same treatment without the budget: `history.reasoning_content` and `history.tool_calls` are what make an assistant row big, so `pack_history_payloads` deflates them into `reasoning_packed` / `tool_calls_packed` and leaves a readable head in the column. A transcript *is* the conversation, so unlike the log it is never truncated - only compressed - and `history_record_from_row` inflates it before the UI sees it, which means the request the UI rebuilds is unchanged. Measured on the same `chat.db`, the three passes plus the payload window took it from 516 MB to 112 MB.
 
 
 ### Privacy
@@ -167,7 +178,7 @@ Notes:
 | --- | --- |
 | Monitor is empty | No interactions in this session, or logs were cleared |
 | Disk usage did not shrink after clearing | Deleting rows does not shrink the file; run **Compact database** (or tick "Compact after deleting a chat" in the monitor so a session delete does it) |
-| The file is still large | Check `log_payload_max_kb`: `llm_api` used to store the whole prompt each round, so the longer the conversation the bigger every row |
+| The file is still large | Check `log_payload_max_kb` (it decides how much of each round is kept); a round only adds what it appended, big payloads are deflated, and **Compact database** rewrites rows written by older versions |
 | Compaction is slow | `VACUUM` on a large database takes time; do not click repeatedly |
 | Release build has no `app-<date>.log` | By design; use the Interaction Monitor and MCP logs |
 | Logs contain secrets | Request bodies include prompts and tool results; clean before exporting/sharing |

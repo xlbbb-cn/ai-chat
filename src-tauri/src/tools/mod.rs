@@ -124,7 +124,9 @@ pub(crate) fn emit_tool_progress<'a>(
 /// `outcome` is what the call produced (see [`outcome::measure`]). It travels
 /// with the settlement because the result string itself never leaves the turn:
 /// the row's line count, exit code, error line and output preview all come from
-/// here, and nothing else in the UI can compute them.
+/// here, and nothing else in the UI can compute them. The preview is result
+/// text, so `outcome::for_transcript` drops it while interaction recording is
+/// off — the row then keeps everything except what the tool returned.
 pub(crate) fn emit_tool_call_done(
     app: &AppHandle,
     session_id: Option<&str>,
@@ -133,6 +135,7 @@ pub(crate) fn emit_tool_call_done(
     ok: bool,
     outcome: &outcome::ToolOutcome,
 ) {
+    let outcome = outcome::for_transcript(outcome.clone());
     let _ = app.emit(
         crate::events::TOOL_CALL,
         json!({
@@ -141,7 +144,7 @@ pub(crate) fn emit_tool_call_done(
             "phase": "done",
             "ok": ok,
             "text": format!("*{name}*"),
-            "outcome": outcome,
+            "outcome": &outcome,
         }),
     );
 }
