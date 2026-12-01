@@ -12,12 +12,14 @@ icon.icns 由脚本按 ICNS 容器格式直接封装（PNG 压缩块，macOS 10.
     python generate_ico.py --outdir build/icons     # 输出到其它目录（默认脚本所在目录）
     python generate_ico.py --no-round               # 保留直角（不裁圆角）
     python generate_ico.py --trim                   # 先裁掉四周空白，再统一留 12% 透明边距
-    python generate_ico.py --pad 0                  # 不留白，图案贴满画布
+    python generate_ico.py --pad 0.1                # 非 macOS 图标也留白（默认 0 = 贴满画布）
+    python generate_ico.py --pad-mac 0              # macOS 图标不留白（默认 0.12）
     python generate_ico.py --sharpen                # 小尺寸下采样后轻微锐化
     python generate_ico.py --skip-web               # 不生成 public/favicon.*
 
-默认会留出 12% 的透明边距（≈ 画布 9.7%），与 macOS 系统图标网格一致，
-使 Dock / Finder 中本应用图标与其它应用一样大；需要贴满画布时用 --pad 0。
+留白按平台分开：macOS 的 icon.icns 默认留 12%（相对内容边长，≈ 画布 9.7%），
+与 Apple 图标网格一致，使 Dock / Finder 中本应用图标与其它应用一样大；
+Windows / Linux / Web（PNG / ICO / Store / favicon）默认 0，图案贴满画布。
 
 生成产物：
     <src-tauri/icons>/  32x32.png  128x128.png  128x128@2x.png  icon.png (1024)
@@ -57,7 +59,8 @@ DEFAULT_RADIUS = 0.20       # 圆角半径占边长的比例（0 = 直角）
 # 四周透明留白比例，单位为“内容边长”的比例（0 = 贴满画布）。
 # Apple 的 macOS 图标网格：1024 画布内放置 824 的圆角方形，每边留白 100px（≈ 画布 9.77%）；
 # 换算成本脚本“相对内容边长”的口径约为 0.121，取 0.12 即与系统自带图标等大。
-DEFAULT_PAD = 0.12
+DEFAULT_PAD = 0            # Windows / Linux / Web 图标：贴满画布
+DEFAULT_PAD_MAC = 0.12     # macOS 图标（icon.icns）：按 Apple 图标网格留白
 
 # 主图标 PNG：文件名 -> 像素尺寸
 PNG_TARGETS = {
@@ -176,7 +179,7 @@ def render(master: Image.Image, size: int, sharpen: bool = False) -> Image.Image
 
 
 def load_master(path: Path, *, trim: bool, radius: float, pad: float) -> Image.Image:
-    """读取源图并归一化为正方形 RGBA 母版（可选裁剪 / 圆角 / 边距）。"""
+    """读取源图并归一化为正方形 RGBA 母版（可选裁剪 / 圆角；边距由调用方按平台追加）。"""
     with Image.open(path) as raw:
         img = raw.convert("RGBA")  # convert 会强制加载像素，之后关闭文件句柄是安全的
 
@@ -193,7 +196,7 @@ def load_master(path: Path, *, trim: bool, radius: float, pad: float) -> Image.I
 
     if radius > 0:
         img = round_corners(img, radius)
-    return add_padding(img, pad)
+    return img
 
 
 # --------------------------------------------------------------------- 导出
@@ -244,7 +247,14 @@ def main(argv: list[str] | None = None) -> int:
         "--pad",
         type=float,
         default=DEFAULT_PAD,
-        help="四周透明留白比例（相对内容边长），0 表示贴满画布",
+        help="非 macOS 图标（PNG / ICO / Store / favicon）的四周透明留白比例，0 表示贴满画布",
+    )
+    parser.add_argument(
+        "--pad-mac",
+        type=float,
+        default=DEFAULT_PAD_MAC,
+        help="macOS 图标（icon.icns）的四周透明留白比例，按 Apple 图标网格即 0.12",
+        metavar="PAD_MAC",
     )
     parser.add_argument("--sharpen", action="store_true", help="小尺寸下采样后轻微锐化")
     parser.add_argument("--skip-web", action="store_true", help="不生成 public/favicon.*")
@@ -252,7 +262,9 @@ def main(argv: list[str] | None = None) -> int:
 
     source = pick_source(args.source)
     radius = 0.0 if args.no_round else args.radius
-    master = load_master(source, trim=args.trim, radius=radius, pad=args.pad)
+    logo = load_master(source, trim=args.trim, radius=radius, pad=0)
+    master = add_padding(logo, args.pad)          # PNG / ICO / Store / favicon
+    mac_master = add_padding(logo, args.pad_mac)  # icon.icns
 
     outdir: Path = args.outdir
     outdir.mkdir(parents=True, exist_ok=True)
@@ -260,7 +272,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"源图：{display(source)}  {source.stat().st_size / 1024:.1f} KB")
     print(
         f"母版：{MASTER_SIZE}x{MASTER_SIZE} RGBA   圆角 {radius:.0%}   "
-        f"裁剪 {'开' if args.trim else '关'}   边距 {args.pad:.0%}   锐化 {'开' if args.sharpen else '关'}"
+        f"裁剪 {'开' if args.trim else '关'}   "
+        f"边距 通用 {args.pad:.0%} / macOS {args.pad_mac:.0%}   "
+        f"锐化 {'开' if args.sharpen else '关'}"
     )
 
     written: list[Path] = []
@@ -276,7 +290,7 @@ def main(argv: list[str] | None = None) -> int:
     written.append(ico)
 
     icns = outdir / "icon.icns"
-    save_icns(master, icns)
+    save_icns(mac_master, icns)
     written.append(icns)
 
     if not args.skip_web:
@@ -290,7 +304,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"跳过 favicon：目录不存在 {PUBLIC_DIR}")
 
     for path in written:
-        print(f"  ✔ {display(path):<42} {path.stat().st_size / 1024:>8.1f} KB")
+        # 避免在 GBK 等非 UTF-8 控制台上因对勾字符崩溃
+        print(f"  ok {display(path):<42} {path.stat().st_size / 1024:>8.1f} KB")
     print(f"完成：共生成 {len(written)} 个文件")
     return 0
 
