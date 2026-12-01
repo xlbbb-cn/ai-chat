@@ -554,6 +554,12 @@ const zhCN: Messages = {
             monitors: "监视器",
             monitorsHint: "每行打开只读对话框；运行中的回合在结束后可读。",
             interactionMonitor: "交互监视器",
+            interactionMonitorOff: "开启「记录交互」后才会显示交互监视器。",
+            logInteractions: "记录交互",
+            logInteractionsHint:
+                "把每轮 API 请求、工具输出和 MCP 通信写入数据库供监视器查看。"
+                + "关闭后不写这些行，但每轮的回复与用量仍记入 api_requests。"
+                  + "退出时只清掉已删除会话的日志，重新打开的会话仍能看到统计。",
             agentMissions: "智能体任务监视器",
             evolutionMemory: "自进化记忆",
             experiences: "全局经验包",

@@ -118,6 +118,19 @@ let startupReported = false;
 /** The silent update probe waits this long after mount before it fires. */
 const STARTUP_UPDATE_PROBE_DELAY_MS = 5000;
 
+/**
+ * Whether `selected_tools` offers the todo tool.
+ *
+ * The tools panel stores the id as `todo_list`; the backend also accepts the
+ * legacy `todo` alias (`tools/schema.rs`), so both spellings count. The id set
+ * decides whether the transcript draws the todo panel at all: with the tool off
+ * no turn can touch the list, so showing it would mirror a plan nobody can
+ * advance.
+ */
+function isTodoToolSelected(tools: string[] | undefined): boolean {
+  return (tools ?? []).some((id) => id === "todo_list" || id === "todo");
+}
+
 function reportStartupTiming(): void {
   if (startupReported) return;
   startupReported = true;
@@ -911,6 +924,8 @@ export default function App() {
   /** Thinking depth per model (`reasoning_effort`); absent = provider default. */
   const [reasoningEfforts, setReasoningEfforts] = useState<Record<string, string>>({});
   const [activeToolCount, setActiveToolCount] = useState(0);
+  /** Todo panel gate — see `isTodoToolSelected`; config loads after first paint. */
+  const [todosToolEnabled, setTodosToolEnabled] = useState(true);
   const [activeMcpCount, setActiveMcpCount] = useState(0);
   const [activeAgentCount, setActiveAgentCount] = useState(0);
   const [useAgentsEnabled, setUseAgentsEnabled] = useState(false);
@@ -1218,6 +1233,7 @@ export default function App() {
     setModelMetadata(cfg.model_metadata ?? {});
     setReasoningEfforts(cfg.model_reasoning_effort ?? {});
     setActiveToolCount((cfg.selected_tools ?? []).length);
+    setTodosToolEnabled(isTodoToolSelected(cfg.selected_tools));
     setSelfEvolutionMode(cfg.self_evolution_mode ?? false);
     setPinModel(cfg.pin_model ?? false);
     // A result bubble belongs to the workspace/config it was produced in; a
@@ -5570,6 +5586,7 @@ export default function App() {
                 // A "Fetch Models From API" in Settings refreshes the capability
                 // metadata (and with it the badges in the input row).
                 setActiveToolCount((cfg.selected_tools ?? []).length);
+                setTodosToolEnabled(isTodoToolSelected(cfg.selected_tools));
                 setModelMetadata(cfg.model_metadata ?? {});
                 setReasoningEfforts(cfg.model_reasoning_effort ?? {});
                 setSelfEvolutionMode(cfg.self_evolution_mode ?? false);
@@ -5635,9 +5652,10 @@ export default function App() {
             {sidebar === "tools" && (
               <ToolsPanel
                 onClose={closeSidebar}
-                onToolsChange={(tools) =>
-                  setActiveToolCount(tools.length)
-                }
+                onToolsChange={(tools) => {
+                  setActiveToolCount(tools.length);
+                  setTodosToolEnabled(isTodoToolSelected(tools));
+                }}
               />
             )}
             {sidebar === "mcp" && (
@@ -6038,6 +6056,7 @@ export default function App() {
                   }
                   sessionId={sessionId}
                   todoActive={m.role === "assistant" && m.id === todoMessageId}
+                  todosEnabled={todosToolEnabled}
                   skillNames={knownSkillNames}
                   agentTokens={knownAgentTokens}
                 />

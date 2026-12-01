@@ -554,6 +554,12 @@ const zhTW: Messages = {
             monitors: "監視器",
             monitorsHint: "每一列開啟唯讀對話框；執行中的回合在結束後可讀。",
             interactionMonitor: "互動監視器",
+            interactionMonitorOff: "開啟「記錄互動」後才會顯示互動監視器。",
+            logInteractions: "記錄互動",
+            logInteractionsHint:
+                "把每輪 API 請求、工具輸出和 MCP 通訊寫入資料庫供監視器檢視。"
+                + "關閉後不寫這些列，但每輪的回覆與用量仍記入 api_requests。"
+                  + "結束時只清掉已刪除會話的日誌，重新開啟的會話仍能看到統計。",
             agentMissions: "代理任務監視器",
             evolutionMemory: "自我演化記憶",
             experiences: "全域經驗包",

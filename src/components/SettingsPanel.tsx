@@ -459,6 +459,39 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
   }
 
   /**
+   * "Record interactions" decides whether API rounds, tool output and MCP
+   * traffic reach `interaction_log` at all. Like the language picker it
+   * persists on toggle: the gate is process-global on the Rust side, so it
+   * has to be pushed the moment it changes instead of waiting for "Save
+   * Changes". The form copy is updated too, so a later save cannot roll
+   * the choice back.
+   */
+  async function handleLogInteractionsChange(next: boolean) {
+    const optimistic: AppConfig = { ...config, log_interactions: next };
+    setConfig(optimistic);
+    // The monitor's row disappears with the switch, so an open dialog must not
+    // outlive the setting that gave it anything to read.
+    if (!next) setShowMonitor(false);
+    try {
+      const persisted = await getConfig();
+      const normalized: AppConfig = {
+        ...optimistic,
+        // Owned by the titlebar switcher / tools panel - never roll those back.
+        workspace_dir: persisted.workspace_dir,
+        chat_background: persisted.chat_background ?? null,
+        selected_tools: persisted.selected_tools ?? [],
+        conversation_id_header: normalizeConversationHeader(config.conversation_id_header),
+        custom_headers: normalizeCustomHeaders(config.custom_headers),
+      };
+      await saveConfig(normalized);
+      setConfig(normalized);
+      onConfigSaved?.(normalized);
+    } catch (e) {
+      console.error("Failed to persist the interaction-recording preference", e);
+    }
+  }
+
+  /**
    * Pick a photo and copy it into `<app_data>/backgrounds/` right away.
    *
    * The background is a preference, not a staged form field: the backend
@@ -1415,26 +1448,50 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
 
               <div className="settings-divider" />
 
+              {/* Sits with the other "what gets written" knobs: it decides
+                  whether the Monitor has anything to show at all. */}
+              <label className="settings-checkbox">
+                <input
+                  type="checkbox"
+                  checked={!!config.log_interactions}
+                  onChange={(event) => void handleLogInteractionsChange(event.target.checked)}
+                />
+                <div className="settings-checkbox-copy">
+                  <span>{t("settings.debug.logInteractions")}</span>
+                  <small>{t("settings.debug.logInteractionsHint")}</small>
+                </div>
+              </label>
+
+              <div className="settings-divider" />
+
               <div className="settings-field-row settings-field-row-stacked">
                 <span className="settings-field-label">{t("settings.debug.monitors")}</span>
                 <small className="settings-field-hint">{t("settings.debug.monitorsHint")}</small>
               </div>
 
+              {/* With recording off the monitor has nothing to read, so its row
+                  is not offered; the hint below says why instead of leaving a
+                  button that opens an empty table. */}
+              {sessionId && config.log_interactions && (
+                <div className="settings-field-row">
+                  <span className="settings-field-label">{t("settings.debug.interactionMonitor")}</span>
+                  <button type="button" className="settings-btn" onClick={() => setShowMonitor(true)}>
+                    {t("settings.debug.launchMonitor")}
+                  </button>
+                </div>
+              )}
+              {sessionId && !config.log_interactions && (
+                <small className="settings-field-hint">
+                  {t("settings.debug.interactionMonitorOff")}
+                </small>
+              )}
               {sessionId && (
-                <>
-                  <div className="settings-field-row">
-                    <span className="settings-field-label">{t("settings.debug.interactionMonitor")}</span>
-                    <button type="button" className="settings-btn" onClick={() => setShowMonitor(true)}>
-                      {t("settings.debug.launchMonitor")}
-                    </button>
-                  </div>
-                  <div className="settings-field-row">
-                    <span className="settings-field-label">{t("settings.debug.agentMissions")}</span>
-                    <button type="button" className="settings-btn" onClick={() => setShowAgentMonitor(true)}>
-                      {t("settings.debug.launchMonitor")}
-                    </button>
-                  </div>
-                </>
+                <div className="settings-field-row">
+                  <span className="settings-field-label">{t("settings.debug.agentMissions")}</span>
+                  <button type="button" className="settings-btn" onClick={() => setShowAgentMonitor(true)}>
+                    {t("settings.debug.launchMonitor")}
+                  </button>
+                </div>
               )}
               {config.self_evolution_mode && (
                 <div className="settings-field-row">

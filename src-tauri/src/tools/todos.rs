@@ -426,10 +426,10 @@ pub fn clear_completed(app: &AppHandle, session_id: &str) -> Result<TodoListSumm
 
 /// Put the plan back into a resumable state after the user pressed Stop.
 ///
-/// Nothing is running any more, so an `in_progress` item is a lie: the next
-/// turn — and the goal loop, which resumes an unfinished list — would believe
-/// work was still underway and resume against a state nobody is working on.
-/// Every interrupted item goes back to `pending`.
+/// This is the Stop path taken while the `todos` tool is disabled: the list is
+/// kept for a later re-enable, but nothing is running any more, so an
+/// `in_progress` item is a lie that the next turn would resume against. Every
+/// interrupted item goes back to `pending`.
 ///
 /// `None` means there was no active list or nothing to settle, so the caller
 /// only publishes a change that actually happened.
@@ -439,28 +439,78 @@ pub fn settle_interrupted(
 ) -> Result<Option<TodoListSummary>, String> {
     let workspace = workspace_path(app)?;
     lock_session(session_id, || {
-        let Some(list_id) = find_active_list_id(&workspace, session_id)? else {
-            return Ok(None);
-        };
-        let mut list = load_list(&workspace, session_id, &list_id)?;
-        let now = now_iso();
-        let mut settled = false;
-        for todo in list.todos.iter_mut() {
-            if todo.status == TodoStatus::InProgress.as_str() {
-                todo.status = TodoStatus::Pending.as_str().to_string();
-                todo.updated_at = now.clone();
-                todo.completed_at = None;
-                settled = true;
-            }
-        }
-        if !settled {
-            return Ok(None);
-        }
-        list.updated_at = now;
-        let list = apply_counts(list);
-        save_list(&workspace, &list)?;
-        Ok(Some(list))
+        settle_interrupted_locked(&workspace, session_id)
     })
+}
+
+fn settle_interrupted_locked(
+    workspace: &Path,
+    session_id: &str,
+) -> Result<Option<TodoListSummary>, String> {
+    let Some(list_id) = find_active_list_id(workspace, session_id)? else {
+        return Ok(None);
+    };
+    let mut list = load_list(workspace, session_id, &list_id)?;
+    let now = now_iso();
+    let mut settled = false;
+    for todo in list.todos.iter_mut() {
+        if todo.status == TodoStatus::InProgress.as_str() {
+            todo.status = TodoStatus::Pending.as_str().to_string();
+            todo.updated_at = now.clone();
+            todo.completed_at = None;
+            settled = true;
+        }
+    }
+    if !settled {
+        return Ok(None);
+    }
+    list.updated_at = now;
+    let list = apply_counts(list);
+    save_list(workspace, &list)?;
+    Ok(Some(list))
+}
+
+/// Clear the plan after Stop while the `todos` tool is enabled.
+///
+/// Stop means nobody continues that plan, so the current list must stop being
+/// active: otherwise the UI panel keeps showing work nobody is doing, the next
+/// turn's prompt block still injects the plan, and the goal loop resumes an
+/// unfinished list the user just abandoned. The list is archived — it stays on
+/// disk under the session's `lists/` directory with its items intact — and a
+/// fresh empty one becomes active, which hides the panel (an empty list
+/// renders nothing) and leaves both the prompt block and the goal loop with
+/// nothing to resume.
+///
+/// `None` means there was no active list, or nothing in it was still waiting
+/// or running: rotating an empty or already finished list would only pile up
+/// empty files on every additional Stop.
+pub fn archive_on_stop(
+    app: &AppHandle,
+    session_id: &str,
+) -> Result<Option<TodoListSummary>, String> {
+    let workspace = workspace_path(app)?;
+    lock_session(session_id, || archive_on_stop_locked(&workspace, session_id))
+}
+
+fn archive_on_stop_locked(
+    workspace: &Path,
+    session_id: &str,
+) -> Result<Option<TodoListSummary>, String> {
+    let Some(list_id) = find_active_list_id(workspace, session_id)? else {
+        return Ok(None);
+    };
+    let list = load_list(workspace, session_id, &list_id)?;
+    // Completed and cancelled items are history, not work in progress; only a
+    // live item makes the plan worth clearing. Read the statuses instead of the
+    // stored counts so a hand-edited list cannot make the check lie.
+    let unfinished = list.todos.iter().any(|todo| {
+        todo.status == TodoStatus::Pending.as_str()
+            || todo.status == TodoStatus::InProgress.as_str()
+    });
+    if !unfinished {
+        return Ok(None);
+    }
+    rotate_active_list_locked(workspace, session_id, None).map(Some)
 }
 
 // ─── Q&A (the `ask` action) ──────────────────────────────────────────────────
@@ -1476,6 +1526,107 @@ mod tests {
             find_active_list_id(&workspace, "fresh-session").unwrap(),
             Some(another.list_id.clone())
         );
+        let _ = fs::remove_dir_all(&workspace);
+    }
+
+    // ─── Stop clears the plan ────────────────────────────────────────────────
+
+    #[test]
+    fn archive_on_stop_archives_an_unfinished_plan() {
+        let workspace = make_temp_workspace("stop-archive");
+        let session = "sess-stop";
+        let old = sample_list(
+            "old-list",
+            session,
+            vec![
+                sample_record("old-list", session, "pending"),
+                sample_record("old-list", session, "in_progress"),
+                sample_record("old-list", session, "completed"),
+            ],
+        );
+        save_list(&workspace, &old).unwrap();
+        set_active_list_id(&workspace, session, "old-list").unwrap();
+
+        let fresh = archive_on_stop_locked(&workspace, session).unwrap().unwrap();
+        // The panel hides on an empty list, so the fresh one must carry nothing.
+        assert!(fresh.todos.is_empty());
+        assert_ne!(fresh.list_id, "old-list");
+        assert_eq!(
+            find_active_list_id(&workspace, session).unwrap(),
+            Some(fresh.list_id.clone())
+        );
+        // The abandoned plan stays on disk with every item intact.
+        let archived = load_list(&workspace, session, "old-list").unwrap();
+        assert_eq!(archived.todos.len(), 3);
+        assert_eq!(archived.in_progress, 1);
+        // Nothing to resume: the next turn injects no todo block, and the goal
+        // loop — which needs a pending or running item — finds no work.
+        let active = load_list(&workspace, session, &fresh.list_id).unwrap();
+        assert!(render_list_block(&active).is_none());
+
+        // A second Stop finds only the empty list: no rotation, no new file.
+        assert!(archive_on_stop_locked(&workspace, session).unwrap().is_none());
+        assert_eq!(
+            find_active_list_id(&workspace, session).unwrap(),
+            Some(fresh.list_id)
+        );
+        let _ = fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn archive_on_stop_ignores_finished_and_missing_lists() {
+        let workspace = make_temp_workspace("stop-noop");
+        let session = "sess-idle";
+
+        // No list at all.
+        assert!(archive_on_stop_locked(&workspace, session).unwrap().is_none());
+
+        // Nothing pending or running: completed + cancelled items are history.
+        let done = sample_list(
+            "done-list",
+            session,
+            vec![
+                sample_record("done-list", session, "completed"),
+                sample_record("done-list", session, "cancelled"),
+            ],
+        );
+        save_list(&workspace, &done).unwrap();
+        set_active_list_id(&workspace, session, "done-list").unwrap();
+        assert!(archive_on_stop_locked(&workspace, session).unwrap().is_none());
+        assert_eq!(
+            find_active_list_id(&workspace, session).unwrap(),
+            Some("done-list".to_string())
+        );
+        let _ = fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn settle_interrupted_returns_running_items_to_pending() {
+        let workspace = make_temp_workspace("stop-settle");
+        let session = "sess-settle";
+        let running = sample_list(
+            "settle-list",
+            session,
+            vec![
+                sample_record("settle-list", session, "in_progress"),
+                sample_record("settle-list", session, "pending"),
+            ],
+        );
+        save_list(&workspace, &running).unwrap();
+        set_active_list_id(&workspace, session, "settle-list").unwrap();
+
+        let settled = settle_interrupted_locked(&workspace, session)
+            .unwrap()
+            .unwrap();
+        assert_eq!(settled.in_progress, 0);
+        assert_eq!(settled.pending, 2);
+        // The list is the same one, not a rotation: the tool is disabled.
+        assert_eq!(settled.list_id, "settle-list");
+
+        // Nothing left running → no event worth publishing.
+        assert!(settle_interrupted_locked(&workspace, session)
+            .unwrap()
+            .is_none());
         let _ = fs::remove_dir_all(&workspace);
     }
 

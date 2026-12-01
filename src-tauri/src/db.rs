@@ -1,7 +1,7 @@
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use tauri::Manager;
 
 /// Open the workspace database and bring its schema up to date.
@@ -1659,6 +1659,25 @@ fn externalize_history_row(
 /// background. A database that follows the budget sits far below this.
 const STARTUP_MAINTENANCE_MIN_BYTES: i64 = 256 * 1024 * 1024;
 
+/// Free-page bytes worth rewriting the whole file for.
+const STARTUP_VACUUM_MIN_RECLAIM_BYTES: i64 = 32 * 1024 * 1024;
+
+/// Whether a launch is worth rewriting the whole database file.
+///
+/// A `VACUUM` copies the entire database, so it should run only when there is
+/// real space to give back: free pages worth the rewrite ([`reclaimable_bytes`]
+/// — left by pruning, by a deleted conversation or by the quit-time purge), or
+/// a file already large enough for the payload budget to shrink it. Otherwise
+/// the rewrite costs seconds and returns nothing (measured at 5.2 s for a
+/// 525 MB file, reclaiming 0 bytes).
+///
+/// `cap_kb == 0` keeps full payloads, so the size branch has nothing to shrink
+/// into — but free pages still deserve the rewrite.
+fn should_startup_vacuum(size_bytes: i64, free_bytes: i64, cap_kb: u32) -> bool {
+    free_bytes >= STARTUP_VACUUM_MIN_RECLAIM_BYTES
+        || (cap_kb > 0 && size_bytes >= STARTUP_MAINTENANCE_MIN_BYTES)
+}
+
 /// Reclaim what an over-long log left behind, once per launch.
 ///
 /// Two things inflate `chat.db`: rows past the retention window (pruned at
@@ -1696,11 +1715,11 @@ pub fn startup_maintenance(app: tauri::AppHandle) {
                 );
             }
         }
-        let size = match state.db.lock() {
-            Ok(db) => db_size_bytes(&db),
+        let (size, reclaimable) = match state.db.lock() {
+            Ok(db) => (db_size_bytes(&db), reclaimable_bytes(&db)),
             Err(_) => return,
         };
-        if cap_kb == 0 || size < STARTUP_MAINTENANCE_MIN_BYTES {
+        if !should_startup_vacuum(size, reclaimable, cap_kb) {
             return;
         }
         if state.turns.any() {
@@ -1799,6 +1818,66 @@ pub(crate) async fn compact_database(
         .map_err(|e| e.to_string())?
 }
 
+/// What the last exit-time purge removed.
+#[derive(Clone, Copy, Default)]
+pub struct PurgeOutcome {
+    pub removed_interactions: usize,
+    pub removed_api_requests: usize,
+    /// Free pages the `DELETE` left behind, which the next launch rewrites away.
+    pub freed_bytes: i64,
+}
+
+/// How long the quit-time purge waits for the app's own connection.
+///
+/// The other maintenance paths can afford 30 seconds of waiting; this one runs
+/// while the process is going down, so a turn that is still writing must not
+/// hold the quit for that long — a purge that gives up only leaves rows for the
+/// next launch.
+const PURGE_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Drop the logged interactions of conversations that no longer exist.
+///
+/// Interaction data is a debugging aid rather than user data — backups leave it
+/// out and nothing but the monitor reads it back — but it is still *this*
+/// conversation's data: what must survive a restart is the history the user can
+/// reopen. So the purge deletes only the rows whose `session_id` has no
+/// `history` row any more, which empties a deleted conversation completely
+/// while a conversation that is resumed keeps its token/context stats.
+///
+/// The file itself is not rewritten here: [`startup_maintenance`] does that on
+/// its own connection and blocking thread once the free pages are worth it, so
+/// a quit never waits seconds for a `VACUUM`.
+pub fn purge_orphaned_logs_at(path: &Path) -> Result<PurgeOutcome, String> {
+    let mut db = Connection::open(path).map_err(|e| e.to_string())?;
+    db.busy_timeout(PURGE_BUSY_TIMEOUT)
+        .map_err(|e| e.to_string())?;
+    let free_before = reclaimable_bytes(&db);
+    let (removed_interactions, removed_api_requests) = {
+        let tx = db.transaction().map_err(|e| e.to_string())?;
+        let interactions = tx
+            .execute(
+                "DELETE FROM interaction_log WHERE NOT EXISTS \
+                 (SELECT 1 FROM history WHERE history.session_id = interaction_log.session_id)",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+        let api_requests = tx
+            .execute(
+                "DELETE FROM api_requests WHERE NOT EXISTS \
+                 (SELECT 1 FROM history WHERE history.session_id = api_requests.session_id)",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        (interactions, api_requests)
+    };
+    Ok(PurgeOutcome {
+        removed_interactions,
+        removed_api_requests,
+        freed_bytes: (reclaimable_bytes(&db) - free_before).max(0),
+    })
+}
+
 // ─── Interaction Log Monitor ──────────────────────────────────────────────────
 
 #[derive(Serialize)]
@@ -1871,6 +1950,33 @@ pub fn log_payload_max_kb() -> u32 {
 
 fn log_payload_max_bytes() -> usize {
     log_payload_max_kb() as usize * 1024
+}
+
+/// Interaction log recording gate, pushed in from `AppConfig::log_interactions` at
+/// startup and on every config write. Off by default: one `interaction_log` row keeps
+/// the whole prompt of the round it belongs to, which is what inflates `chat.db`, and
+/// nothing but the interaction monitor reads it back. Session history and the
+/// `api_requests` row of each round — response text plus usage counters — keep being
+/// written either way, so switching this off narrows what is stored, it does not
+/// make the turn's own data disappear.
+static LOG_INTERACTIONS: AtomicBool = AtomicBool::new(DEFAULT_LOG_INTERACTIONS);
+
+/// Serde default for `AppConfig::log_interactions`: recording is opt-in.
+pub const DEFAULT_LOG_INTERACTIONS: bool = false;
+
+/// Serde default for `AppConfig::log_interactions`.
+pub fn default_log_interactions() -> bool {
+    DEFAULT_LOG_INTERACTIONS
+}
+
+/// Turn interaction-log recording on or off for the whole process.
+pub fn set_log_interactions(enabled: bool) {
+    LOG_INTERACTIONS.store(enabled, Ordering::Relaxed);
+}
+
+/// Whether interaction rounds are being recorded.
+pub fn log_interactions() -> bool {
+    LOG_INTERACTIONS.load(Ordering::Relaxed)
 }
 
 /// Text dropped in place of a cut middle. Plain text, not JSON, on purpose: the
@@ -1991,6 +2097,9 @@ pub fn save_interaction_log(
     duration_ms: i64,
     metadata: Option<&str>,
 ) -> Result<(), String> {
+    if !log_interactions() {
+        return Ok(());
+    }
     let cap_bytes = log_payload_max_bytes();
     let input_cut = cap_payload(input_data, cap_bytes);
     let output_cut = cap_payload(output_data, cap_bytes);
@@ -2935,6 +3044,7 @@ mod tests {
         let _guard = BUDGET_LOCK.lock().unwrap();
         let conn = test_conn_with_log();
         let body = format!("HEAD-{}-TAIL", "x".repeat(8 * 1024));
+        set_log_interactions(true);
 
         set_log_payload_max_kb(1);
         save_interaction_log(
@@ -2978,12 +3088,159 @@ mod tests {
         );
     }
 
+    /// "Record interactions" is opt-in because one row carries the whole
+    /// prompt of the round it belongs to. With it off the write path must not
+    /// touch `interaction_log` at all; with it on the row must land unchanged.
+    #[test]
+    fn interaction_log_gate_stops_writes_and_resumes_them() {
+        let _guard = BUDGET_LOCK.lock().unwrap();
+        let previous = log_interactions();
+        let conn = test_conn_with_log();
+
+        set_log_interactions(false);
+        save_interaction_log(
+            &conn,
+            "s",
+            "llm_api",
+            "m",
+            "chat_completion",
+            "off",
+            "",
+            None,
+            1,
+            None,
+        )
+        .unwrap();
+        let stored: i64 = conn
+            .query_row("SELECT COUNT(*) FROM interaction_log", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(stored, 0, "recording is off: no row is written");
+
+        set_log_interactions(true);
+        save_interaction_log(
+            &conn,
+            "s",
+            "llm_api",
+            "m",
+            "chat_completion",
+            "on",
+            "",
+            None,
+            1,
+            None,
+        )
+        .unwrap();
+        let stored: i64 = conn
+            .query_row("SELECT COUNT(*) FROM interaction_log", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(stored, 1, "recording is on: the row is written");
+
+        set_log_interactions(previous);
+    }
+
+    /// A `VACUUM` copies the whole file, so it must be skipped when there is
+    /// nothing to give back: a 525 MB database that already follows the budget
+    /// measured 5.2 s of rewrite for 0 bytes reclaimed.
+    #[test]
+    fn startup_vacuum_needs_something_to_reclaim() {
+        // Pruning and payload shrinking only move pages onto the free list, so
+        // "size is big" and "there are free pages" are the two reasons to rewrite.
+        assert!(
+            !should_startup_vacuum(0, 0, 32),
+            "a small file with no free pages is not worth copying"
+        );
+        assert!(
+            !should_startup_vacuum(STARTUP_MAINTENANCE_MIN_BYTES, 0, 0),
+            "an unlimited budget means there is nothing to shrink either"
+        );
+        assert!(
+            should_startup_vacuum(STARTUP_MAINTENANCE_MIN_BYTES, 0, 32),
+            "a large file is worth compacting"
+        );
+        assert!(
+            should_startup_vacuum(0, STARTUP_VACUUM_MIN_RECLAIM_BYTES, 32),
+            "free pages are worth giving back"
+        );
+        assert!(
+            should_startup_vacuum(0, STARTUP_VACUUM_MIN_RECLAIM_BYTES, 0),
+            "free pages are worth giving back even with an unlimited budget"
+        );
+    }
+
+    /// The quit-time purge drops the log rows of a conversation that no longer
+    /// has history, and keeps the ones a restart can still open — those carry
+    /// the token/context stats the monitor shows.
+    #[test]
+    fn quit_purge_keeps_live_conversations_and_drops_deleted_ones() {
+        let dir = std::env::temp_dir().join(format!(
+            "chat-purge-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("chat.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            for table in ["history", "interaction_log", "api_requests"] {
+                conn.execute(
+                    &format!("CREATE TABLE {table} (id INTEGER PRIMARY KEY, session_id TEXT)"),
+                    [],
+                )
+                .unwrap();
+            }
+            // `live` still has history; `gone` was deleted, and one row never
+            // had a session at all.
+            conn.execute("INSERT INTO history (session_id) VALUES ('live')", [])
+                .unwrap();
+            conn.execute(
+                "INSERT INTO interaction_log (session_id) \
+                 VALUES ('live'), ('gone'), ('gone'), (NULL)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO api_requests (session_id) \
+                 VALUES ('live'), ('live'), ('gone')",
+                [],
+            )
+            .unwrap();
+        }
+
+        let outcome = purge_orphaned_logs_at(&path).unwrap();
+        assert_eq!(
+            outcome.removed_interactions, 3,
+            "two rows of the deleted conversation and the session-less one"
+        );
+        assert_eq!(outcome.removed_api_requests, 1);
+
+        let conn = Connection::open(&path).unwrap();
+        let kept: i64 = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM interaction_log) \
+                 + (SELECT COUNT(*) FROM api_requests)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, 3, "the live conversation keeps every row it wrote");
+        let history: i64 = conn
+            .query_row("SELECT COUNT(*) FROM history", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(history, 1, "history itself is never touched");
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A payload inside the budget is stored verbatim, metadata included: the
     /// cap must not add a byte to the common (small) row.
     #[test]
     fn save_interaction_log_keeps_small_payloads_verbatim() {
         let _guard = BUDGET_LOCK.lock().unwrap();
         let conn = test_conn_with_log();
+        set_log_interactions(true);
         save_interaction_log(
             &conn,
             "s",

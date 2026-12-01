@@ -22,6 +22,12 @@ interface TodoListProps {
      * same list again under each historic reply.
      */
     active?: boolean;
+    /**
+     * Whether the `todos` tool is enabled in config. With the tool off nothing
+     * can advance the list, so the panel stays hidden rather than mirroring a
+     * plan nobody is working on.
+     */
+    todosEnabled?: boolean;
 }
 
 function statusIcon(status: string) {
@@ -93,14 +99,14 @@ function eventSessionId(event: TodoStateEvent): string | undefined {
     return event.summary?.session_id ?? event.todo?.session_id ?? event.session_id;
 }
 
-export function TodoList({ sessionId, active = false }: TodoListProps) {
+export function TodoList({ sessionId, active = false, todosEnabled = true }: TodoListProps) {
     const [todoList, setTodoList] = useState<TodoListSummary | null>(null);
     const [open, setOpen] = useState(false);
     // Bumped on every event: an in-flight initial fetch must not overwrite a
     // snapshot that arrived while it was running.
     const eventSeq = useRef(0);
 
-    const enabled = active && Boolean(sessionId);
+    const enabled = active && Boolean(sessionId) && todosEnabled;
 
     // Mount fetches the session's active list. The panel belongs to one
     // assistant message and has no state of its own, so without this a plan

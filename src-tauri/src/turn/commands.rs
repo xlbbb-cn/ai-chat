@@ -61,16 +61,35 @@ pub(crate) fn stop_chat_completion(
             );
         });
     }
-    // The plan is not running any more: whatever the turn had marked
-    // `in_progress` goes back to `pending`, so the next turn (and the goal
-    // loop that resumes an unfinished list) does not believe work is still
-    // underway.
-    match tools::todos::settle_interrupted(&app, &session_id) {
+    // The plan is not running any more. While the `todos` tool is enabled the
+    // unfinished list is archived and a fresh empty one activated, so the panel
+    // hides, the next prompt carries no todo block and the goal loop has
+    // nothing to resume. With the tool disabled the list is left for a later
+    // re-enable; only the `in_progress` item, which would otherwise claim that
+    // work is still underway, goes back to `pending`.
+    let todos_enabled = todos_tool_enabled(&state);
+    let plan_update = if todos_enabled {
+        tools::todos::archive_on_stop(&app, &session_id)
+    } else {
+        tools::todos::settle_interrupted(&app, &session_id)
+    };
+    match plan_update {
         Ok(Some(summary)) => {
+            let _ = state.logger.lock().map(|logger| {
+                logger.log(
+                    "INFO",
+                    &format!(
+                        "Stop pressed: {} todo plan of session {session_id}",
+                        if todos_enabled { "archived the" } else { "settled the" }
+                    ),
+                );
+            });
             let _ = app.emit(
                 events::TODO_STATE,
                 serde_json::json!({
-                    "type": "todo_state",
+                    // `TodoList.tsx` treats a summary in `todo_list_changed` as
+                    // the new active list (here: empty, which hides the panel).
+                    "type": if todos_enabled { "todo_list_changed" } else { "todo_state" },
                     "list_id": summary.list_id,
                     "session_id": summary.session_id,
                     "summary": &summary,
@@ -83,13 +102,32 @@ pub(crate) fn stop_chat_completion(
                 logger.log(
                     "WARN",
                     &format!(
-                        "Stop pressed: could not settle the todo list of session {session_id}: {err}"
+                        "Stop pressed: could not update the todo list of session {session_id}: {err}"
                     ),
                 );
             });
         }
     }
     found
+}
+
+/// Whether the `todos` tool is offered to the model in this configuration.
+///
+/// The tools panel stores the id as `todo_list`, while `tools/schema.rs` also
+/// accepts the legacy `todo` alias; checking both keeps the Stop behaviour in
+/// step with what the model is actually given. A poisoned config lock counts as
+/// disabled, which keeps the conservative settle path.
+fn todos_tool_enabled(state: &AppState) -> bool {
+    state
+        .config
+        .lock()
+        .map(|config| {
+            config
+                .effective_tools()
+                .iter()
+                .any(|tool| tool == "todo_list" || tool == "todo")
+        })
+        .unwrap_or(false)
 }
 
 /// Push a message into the turn that is currently running for this session,

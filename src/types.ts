@@ -612,6 +612,16 @@ export interface AppConfig {
    */
   log_payload_max_kb?: number;
   /**
+   * Record API rounds, tool output and MCP traffic into `interaction_log`.
+   *
+   * Off by default: one row keeps the whole prompt of the round it belongs
+   * to, which is what inflates `chat.db`, and only the interaction monitor
+   * reads it back. Session history and the `api_requests` row of each round
+   * (response text + usage counters) keep being written either way, so this
+   * switch narrows what is stored instead of blanking the turn's own data.
+   */
+  log_interactions?: boolean;
+  /**
    * Rewrite the database file after a chat session is deleted, so its disk
    * space comes back at once instead of at the next "Compact DB". Off by
    * default: the rewrite takes seconds on a large file.

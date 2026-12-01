@@ -435,13 +435,18 @@ pub(crate) fn apply_config(
     // A changed failure limit must also release tools that were disabled under
     // the old value: raising the limit is how a user un-breaks a session
     // without restarting the app.
-    let (previous_failure_limit, log_payload_max_kb) = {
+    let (previous_failure_limit, log_payload_max_kb, log_interactions) = {
         let mut current = state.config.lock().unwrap();
         let previous = current.tool_failure_limit;
         *current = config;
-        (previous, current.log_payload_max_kb)
+        (
+            previous,
+            current.log_payload_max_kb,
+            current.log_interactions,
+        )
     };
     db::set_log_payload_max_kb(log_payload_max_kb);
+    db::set_log_interactions(log_interactions);
     let failure_limit_changed =
         previous_failure_limit != state.config.lock().unwrap().tool_failure_limit;
     if failure_limit_changed {
@@ -744,6 +749,15 @@ pub struct AppConfig {
     /// reasoning quality. `0` keeps full payloads (the pre-budget behaviour).
     #[serde(default = "db::default_log_payload_max_kb")]
     pub log_payload_max_kb: u32,
+    /// Record API rounds, tool output and MCP traffic into `interaction_log`.
+    ///
+    /// Off by default: one row keeps the whole prompt of the round, which is what
+    /// inflates `chat.db`, and only the interaction monitor reads it back. Session
+    /// history and the `api_requests` row of each round (response text + usage) keep
+    /// being written either way, so this switch narrows what is stored rather than
+    /// blanking the turn's own data.
+    #[serde(default = "db::default_log_interactions")]
+    pub log_interactions: bool,
     /// Rewrite the database file (`VACUUM`) after a chat session is deleted,
     /// so the rows just removed hand their disk space back right away instead
     /// of at the next "Compact DB".
@@ -814,6 +828,7 @@ impl Default for AppConfig {
             include_prerelease_updates: false,
             log_retention_days: db::default_log_retention_days(),
             log_payload_max_kb: db::default_log_payload_max_kb(),
+            log_interactions: db::default_log_interactions(),
             vacuum_after_session_delete: false,
             single_instance: true,
             notify_when_hidden: true,
@@ -2169,6 +2184,7 @@ pub fn run() {
             // config handle), so it is pushed in before the first request can
             // be logged.
             db::set_log_payload_max_kb(config.log_payload_max_kb);
+            db::set_log_interactions(config.log_interactions);
 
             app.manage(AppState {
                 config: Mutex::new(config),
@@ -2563,6 +2579,34 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 process_guard::kill_all();
                 if let Some(state) = app_handle.try_state::<AppState>() {
+                    // Interaction data is a debugging aid, not user data:
+                    // backups leave it out and only the monitor reads it
+                    // back. What goes is the log of a conversation that no
+                    // longer has history; a conversation the user can reopen
+                    // keeps its rows (and its monitor stats). The file rewrite
+                    // is left to the next launch, so a quit never waits for a
+                    // `VACUUM`.
+                    match db::purge_orphaned_logs_at(&state.db_path()) {
+                        Ok(purged) => {
+                            if purged.removed_interactions > 0 || purged.removed_api_requests > 0 {
+                                state.logger.lock().unwrap().log(
+                                    "INFO",
+                                    &format!(
+                                        "Log purge: removed {} interaction(s) and {} API row(s) of deleted conversations, {:.2} MB to reclaim at the next launch",
+                                        purged.removed_interactions,
+                                        purged.removed_api_requests,
+                                        purged.freed_bytes as f64 / 1_048_576.0
+                                    ),
+                                );
+                            }
+                        }
+                        Err(e) => {
+                            state.logger.lock().unwrap().log(
+                                "WARN",
+                                &format!("Log purge failed: {e}"),
+                            );
+                        }
+                    }
                     if let Some(warning) = state.instance.shutdown() {
                         state
                             .logger

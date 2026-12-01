@@ -612,6 +612,14 @@ const en = {
             monitors: "Monitors",
             monitorsHint: "Each row opens a read-only dialog; a running turn shows after it ends.",
             interactionMonitor: "Interaction monitor",
+            interactionMonitorOff: "The interaction monitor appears once recording is on.",
+            logInteractions: "Record interactions",
+            logInteractionsHint:
+                "Save API rounds, tool output and MCP traffic for the monitor. "
+                + "Off = no such rows are written, while the per-round response "
+                  + "and usage still go to `api_requests`. On quit only the log of a "
+                  + "deleted conversation is dropped, so reopening one keeps its "
+                  + "monitor stats.",
             agentMissions: "Agent missions monitor",
             evolutionMemory: "Evolution memory",
             experiences: "Experience packages",

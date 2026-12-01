@@ -1385,6 +1385,17 @@ dialog recipe — `--glass-backdrop` header with one hairline, `--c-surface` con
 4px radius, no elevation — and it carries **no literal colour**: the dark box it
 used to be was the last hardcoded surface in the system.
 
+- **Recording is opt-in, and the row follows it.** `AppConfig.log_interactions`
+  (Settings → Debug, off by default) gates `save_interaction_log`
+  (`db::LOG_INTERACTIONS`): with it off no `interaction_log` row is written at
+  all, while `api_requests` still is, so the dialog would open on an empty list.
+  The row is therefore not listed while recording is off, and the section says
+  why in one line instead of offering a button onto an empty table. Everything
+  recorded belongs to *one* conversation: on quit (`purge_orphaned_logs_at`)
+  only the rows whose session has no `history` left are dropped, so deleting a
+  conversation empties the log while reopening one keeps its token/context
+  stats. The rewrite those deletes make worthwhile is deferred to the next
+  launch's maintenance, never paid for on the way out.
 - **Panes (2/3 of the height).** List column `35%` / `min-width: 260px` with a
   1px right hairline; the detail pane fills the rest. Rows: hover `--c-hover`,
   selected `--c-accent-soft` plus a 2px `--c-accent-text` left border.

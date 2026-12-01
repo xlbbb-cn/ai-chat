@@ -340,6 +340,12 @@ interface Props {
    * assistant message gets it, so the list is drawn once per session.
    */
   todoActive?: boolean;
+  /**
+   * Whether the `todos` tool is enabled in config. With the tool off no turn
+   * can advance the list, so the panel stays hidden instead of mirroring a
+   * plan nobody is working on.
+   */
+  todosEnabled?: boolean;
 }
 
 /**
@@ -868,7 +874,7 @@ function writingTailHost(content: HTMLElement): HTMLElement {
   return host;
 }
 
-function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelete, onFork, dbId, onCancelBackground, backgroundTasks, backgroundWaiting, skillNames, agentTokens, sessionId, todoActive }: Props) {
+function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelete, onFork, dbId, onCancelBackground, backgroundTasks, backgroundWaiting, skillNames, agentTokens, sessionId, todoActive, todosEnabled = true }: Props) {
   const { t, locale } = useI18n();
   const isUser = message.role === "user";
   const isAssistant = message.role === "assistant";
@@ -1343,7 +1349,9 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
             onCancelTask={onCancelBackground}
           />
         )}
-        {isAssistant && <TodoList sessionId={sessionId} active={todoActive} />}
+        {isAssistant && (
+          <TodoList sessionId={sessionId} active={todoActive} todosEnabled={todosEnabled} />
+        )}
 
         <div
           className="message-content"
