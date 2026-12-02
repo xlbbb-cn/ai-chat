@@ -2,7 +2,8 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, laz
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, setWindowVibrancy, savePastedFile, importWorkspacePaths, showNotifyCard, todoAskReply, getPendingTodoAsk, getPendingConfirm, readChatBackground, listActiveTurns, getTurnSnapshot, loadSessionMessages } from "./api";
+import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, setWindowVibrancy, savePastedFile, importWorkspacePaths, showNotifyCard, todoAskReply, getPendingTodoAsk, getPendingConfirm, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages } from "./api";
+import type { SessionActivityView } from "./api";
 import { recordsToMessages } from "./historyRows";
 import { pickTurnSettings, type TurnSettings } from "./turnSettings";
 
@@ -26,7 +27,6 @@ import { AmbientField } from "./components/AmbientField";
 import { FileMentionPopup } from "./components/FileMentionPopup";
 import { SlashMentionPopup } from "./components/SlashMentionPopup";
 import { AgentMentionPopup } from "./components/AgentMentionPopup";
-import { HomeHub } from "./components/HomeHub";
 import type {
   AppConfig,
   Message,
@@ -1008,6 +1008,9 @@ export default function App() {
    *  at a fixed width without disturbing the live field (which keeps its CSS
    *  height transition intact). */
   const measureRef = useRef<HTMLTextAreaElement>(null);
+  /** The empty-state face. Only written imperatively (two CSS custom
+   *  properties) by the pointer-follow effect, never re-rendered. */
+  const hopFaceRef = useRef<HTMLDivElement>(null);
   /**
    * The draft as it exists *now*, keyed by session: a paste or a drop resolves
    * its insertion point from an event callback, which may run before React has
@@ -1133,6 +1136,14 @@ export default function App() {
       }
     >
   >({});
+  /**
+   * What each conversation is doing to the shared workspace, keyed by session
+   * id — the History panel's file badges. Polled rather than pushed: a write
+   * guard lasts milliseconds (there is no event to subscribe to) and
+   * `turn-state` says nothing about files, so a borrowed snapshot is the only
+   * truthful source. Empty means "nothing observed", never "nothing running".
+   */
+  const [sessionActivity, setSessionActivity] = useState<Record<string, SessionActivityView>>({});
   /**
    * `streaming` as a ref, for the driver bookkeeping callbacks: they must not
    * re-create themselves (and re-subscribe every listener) each time a turn
@@ -2037,6 +2048,32 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [streaming, reconcileTurns]);
 
+  // Peer presence: what the OTHER conversations are doing to this workspace's
+  // files. There is no event to subscribe to — a write guard lives for
+  // milliseconds and `turn-state` carries nothing about paths — so the History
+  // panel polls for it while it is open, the one place a badge is read. The
+  // interval is slow on purpose: a peer's file work is a minutes-scale fact,
+  // and this must cost nothing when nobody is looking.
+  useEffect(() => {
+    if (sidebar !== "history") return;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const rows = await listSessionActivity(sessionIdRef.current);
+        if (cancelled) return;
+        setSessionActivity(Object.fromEntries(rows.map((row) => [row.session_id, row])));
+      } catch (error) {
+        console.error(error);
+      }
+    };
+    void load();
+    const id = window.setInterval(() => void load(), 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [sidebar]);
+
   // Context menu is now allowed so users can right-click to copy/paste.
 
   useEffect(() => {
@@ -2230,6 +2267,79 @@ export default function App() {
       if (swapTimer !== undefined) window.clearTimeout(swapTimer);
     };
   }, [messages.length, dreamState, dreamResult]);
+
+  // The empty-state face watches the pointer. The eye pair slides a little way
+  // toward the cursor and then stops at its own limit, so it reads as a glance
+  // and the eyes never leave the head. Written as two CSS custom properties —
+  // SVG user units, viewBox 64 — rather than state: the pointer fires far too
+  // often to re-render the tree, and CSS owns the interpolation.
+  useEffect(() => {
+    if (messages.length !== 0 || dreamState === "running") return;
+    // A decorative motion: with reduced motion on, the eyes simply stay put.
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const host = hopFaceRef.current;
+    if (!host) return;
+
+    /** Distance from the face at which the glance reaches its limit. */
+    const RANGE = 84;
+    /** Hard clamp, in SVG user units: inside the head ellipse at any angle. */
+    const MAX_X = 5.2;
+    const MAX_Y = 2.8;
+    let frame = 0;
+    let pointerX = 0;
+    let pointerY = 0;
+
+    const place = (x: number, y: number) => {
+      host.style.setProperty("--hop-eye-x", `${x.toFixed(2)}px`);
+      host.style.setProperty("--hop-eye-y", `${y.toFixed(2)}px`);
+    };
+
+    const flush = () => {
+      frame = 0;
+      const rect = host.getBoundingClientRect();
+      const dx = pointerX - (rect.left + rect.width / 2);
+      const dy = pointerY - (rect.top + rect.height / 2);
+      const distance = Math.hypot(dx, dy);
+      if (distance < 1) {
+        place(0, 0);
+        return;
+      }
+      const reach = Math.min(1, distance / RANGE);
+      place((dx / distance) * reach * MAX_X, (dy / distance) * reach * MAX_Y);
+    };
+
+    const onPointerMove = (event: PointerEvent) => {
+      pointerX = event.clientX;
+      pointerY = event.clientY;
+      if (!frame) frame = window.requestAnimationFrame(flush);
+    };
+
+    const reset = () => {
+      if (frame) {
+        window.cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      place(0, 0);
+    };
+
+    /** Leaving the window (no `relatedTarget`) rather than the face: the eyes
+     *  go back to centre instead of freezing at the last edge they reached. */
+    const onPointerOut = (event: PointerEvent) => {
+      if (!event.relatedTarget) reset();
+    };
+
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    window.addEventListener("pointerout", onPointerOut, { passive: true });
+    window.addEventListener("blur", reset);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerout", onPointerOut);
+      window.removeEventListener("blur", reset);
+      if (frame) window.cancelAnimationFrame(frame);
+      host.style.removeProperty("--hop-eye-x");
+      host.style.removeProperty("--hop-eye-y");
+    };
+  }, [messages.length, dreamState]);
 
   useEffect(() => {
     const unlisteners: Promise<() => void>[] = [];
@@ -5433,22 +5543,6 @@ export default function App() {
     [input, syncAgentMentionFromInput, syncMentionFromInput, syncSlashFromInput],
   );
 
-  /**
-   * Drop a starter prompt into the composer and leave the caret at its end.
-   *
-   * Never sends: a card states an intent, and the turn it would start is the
-   * user's to start. It also stays inside the single-line layout — the field
-   * grows and re-measures on its own once the text wraps.
-   */
-  const applyHubPrompt = useCallback((prompt: string) => {
-    setInput(prompt);
-    requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      el?.focus();
-      el?.setSelectionRange(prompt.length, prompt.length);
-    });
-  }, []);
-
   // ─── Files pasted / dropped onto the composer ─────────────────────────────
 
   /**
@@ -5861,6 +5955,7 @@ export default function App() {
                 refreshKey={historyRefreshKey}
                 runningSessions={runningSessions}
                 waitingSessions={waitingSessions}
+                activity={sessionActivity}
                 onDeletedSession={(sid) => {
                   // The open conversation was deleted and nothing is left to
                   // switch to: start a fresh one, otherwise the next message
@@ -6126,6 +6221,7 @@ export default function App() {
             <div className="empty-state">
               <AmbientField />
               <div
+                ref={hopFaceRef}
                 className={`rabbit-hop${selfEvolutionMode ? " rabbit-hop--actionable" : ""}${
                   selfEvolutionMode && dreamState === "running" ? " rabbit-hop--sleeping" : ""
                 }`}
@@ -6213,12 +6309,9 @@ export default function App() {
               ) : null}
               {/* The rotating tip keeps its place directly under the face —
                   it is the face's caption, and its reserved two-line height is
-                  what stops a rewrap from moving the head. The starters come
-                  after it: they are the only part of the empty screen that
-                  says what this workspace can really do, and reading them
-                  second keeps the entry point a single line of text. They stay
-                  mounted while a maintenance pass runs, so the block keeps its
-                  height and the nap's bubble keeps its tail against the face. */}
+                  what stops a rewrap from moving the head. It stays mounted
+                  while a maintenance pass runs, so the block keeps its height
+                  and the nap's bubble keeps its tail against the face. */}
               {dreamState !== "running" && !(dreamResult && selfEvolutionMode) && (
                 <div
                   className={`empty-tip${tipPhase === "out" ? " empty-tip--out" : ""}`}
@@ -6227,11 +6320,6 @@ export default function App() {
                   {t(EMPTY_TIP_KEYS[tipIndex])}
                 </div>
               )}
-              <HomeHub
-                selfEvolution={selfEvolutionMode}
-                mcpCount={activeMcpCount}
-                onPick={applyHubPrompt}
-              />
             </div>
           )}
           {/* One Suspense for the whole transcript: `ChatMessage` and

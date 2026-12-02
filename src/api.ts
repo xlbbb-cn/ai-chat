@@ -719,6 +719,49 @@ export async function listActiveTurns(): Promise<ActiveTurnInfo[]> {
   return invoke("list_active_turns");
 }
 
+/** One file another conversation holds (or touched a moment ago). */
+export interface FileTouchView {
+  path: string;
+  /** The `file_actions` verb that touched it — `read`, `write`, `patch`, … */
+  action: string;
+  at_ms: number;
+  /** Held right now: the write guard is inside this path. */
+  in_flight: boolean;
+}
+
+/**
+ * What one conversation of this workspace is doing right now.
+ *
+ * Observable facts only — the running turn, the paths it holds or touched, and
+ * its background / timer / todo load. Another session's messages are never
+ * part of this: a peer is visible through the shared workspace, not by reading
+ * its transcript.
+ */
+export interface SessionActivityView {
+  session_id: string;
+  title: string;
+  running: boolean;
+  phase?: string | null;
+  model?: string | null;
+  started_at_ms?: number | null;
+  editing: FileTouchView[];
+  recent_files: FileTouchView[];
+  background_tasks: number;
+  pending_timers: number;
+  todo_completed: number;
+  todo_total: number;
+  updated_at_ms: number;
+}
+
+/**
+ * Every conversation with recent activity, running ones first. `viewer` is
+ * this window's session id, so the caller can mark "you" instead of showing a
+ * session its own badge.
+ */
+export async function listSessionActivity(viewer?: string): Promise<SessionActivityView[]> {
+  return invoke("list_session_activity", { viewer });
+}
+
 export async function getTurnSnapshot(sessionId: string): Promise<TurnSnapshot | null> {
   return invoke("get_turn_snapshot", { sessionId });
 }

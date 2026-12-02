@@ -413,6 +413,9 @@ pub async fn execute_tool(
                 .await
         }
         "calculator" => calculator::handle(&args),
+        // Cross-session observation: the file guard publishes into the shared
+        // activity feed, this reads it back.
+        "session_activity" => session_activity::handle(app, &args, session_id),
         "skill_read" => skill_read::handle(&ctx, &args).await,
         "run_shell" => return run_shell::handle(&ctx, &args).await,
         // `run_cmd` was merged into `run_shell`. A call replayed from an older

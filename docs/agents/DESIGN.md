@@ -718,6 +718,7 @@ grammar as a strip at that row's left end. Focus tint moves from the textarea
 to the frame (`:focus-within`). No new tokens, no elevation; the mention popups
 keep anchoring above the row in both states.
 
+
 #### Composer trigger strip (`.composer-tool`)
 
 The expanded composer's second line starts with `@` file, `/` skill and
@@ -950,6 +951,7 @@ wear one; everything settled or blocked stays a dot or a glyph:
 | `BackgroundTaskGroup` header | 14px | `ripple` | `--c-success` |
 | `BackgroundTaskGroup` serve row | 12px | `breathe` — a long-lived process is steady work, not a burst | `--c-success` |
 | Empty state, evolution maintenance | 22px | `thinking` | `--c-accent` (no state of its own) |
+| Composer lead, `.composer-status` | 14px | `breathe` | `--c-accent` |
 
 The tool card is the exception, and it is deliberate: its rows carry a
 *traffic light*, one 6px lamp per state — green blinking while the call works
@@ -1343,8 +1345,7 @@ skills and MCP servers, sub-agents, the script library, model and thinking-depth
 controls, `@` file mentions, figure cards, workspace switching, the nap face,
 timers / background tasks and backup export.
 There is no separate "Start a conversation" headline or hint line in this idle
-state — the face, one caption line and the two starters below it are the whole
-screen.
+state — the face and its one caption line below it are the whole screen.
 
 - **Surface:** transparent — no surface, radius, outline, tail, shadow or
   accent; `min(420px, calc(100vw - 48px))` wide, centred directly below the
@@ -1369,32 +1370,6 @@ screen.
 - **i18n:** every tip is an `app.tip.*` message in en / zh-CN / zh-TW; the key
   list lives beside `DREAM_PHASE_KEYS` in `App.tsx`. Adding a tip means adding
   its string to all three catalogues and one key to that list.
-
-#### Empty-state starters (`components/HomeHub.tsx`)
-
-Two cards sit **below** the tip, not above it: the tip is the face's caption
-and has to stay the first line under the head, and the starters are a menu —
-the last thing read, and the only part of the empty screen that says what this
-workspace can actually do. Never more than two; a wall of suggestions turns the
-first screen into a chooser.
-
-- **What is offered:** the first card is always "explore the workspace". The
-  second is the first capability this installation can honour — self-evolution
-  on → distil a skill, otherwise a connected MCP node → cross-environment,
-  otherwise a timer. A card that would resolve to nothing is never rendered.
-- **Surface:** 1px `--c-border-i`, 4px radius, `--c-surface` fill, 9px 12px
-  padding, one 12px `--c-muted` glyph, a 13px/500 `--c-text` title and a 12px
-  `--c-muted` description. No elevation and no fill change: hover moves
-  `border-color` to `--c-muted` (and the glyph to `--c-text`), focus draws a 1px
-  `--c-accent-text` outline at a 1px offset. Never `transform`.
-- **Layout:** `min(560px, calc(100vw - 48px))` wide, two equal columns, 8px gap;
-  one column below 560px.
-- **Behaviour:** a card only **pre-fills** the composer and leaves the caret at
-  the end (`applyHubPrompt` in `App.tsx`). It never sends — the turn is the
-  user's to start. Cards stay mounted while a maintenance pass runs, so the
-  block keeps its height and the nap bubble keeps its tail against the face.
-- **i18n:** four keys per card (`app.hub.<id>Title` / `Desc` / `Prompt`, plus
-  the id in the component's table) in all three catalogues.
 
 ### Chat transcript
 

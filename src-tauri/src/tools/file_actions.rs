@@ -43,6 +43,34 @@ fn head_preview(path: &Path, max_lines: usize) -> String {
     }
 }
 
+/// Explain a refused write with the conversation it collided with.
+///
+/// The stale-write guard knows only "another conversation"; the shared
+/// activity feed knows which one wrote the path last. Naming it turns a dead
+/// end into something the model can act on (and tell the user about).
+fn explain_stale(
+    app: &AppHandle,
+    session_id: Option<&str>,
+    path: &Path,
+    reason: String,
+) -> String {
+    if !reason.contains("STALE WRITE") {
+        return reason;
+    }
+    let state = app.state::<crate::AppState>();
+    let Some((writer, at_ms)) = state.session_activity.last_write(path) else {
+        return reason;
+    };
+    if Some(writer.as_str()) == session_id {
+        return reason;
+    }
+    format!(
+        "{reason}\nThe other conversation is {} — its last write to this path was {} ago.",
+        super::session_activity::describe_session(app, &writer),
+        super::session_activity::human_age(at_ms)
+    )
+}
+
 /// True when `path` lies inside the workspace scratch root (`.data/tmp`).
 fn is_scratch_path(workspace_dir: &Path, path: &Path) -> bool {
     let root = crate::workspace::tmp_root(workspace_dir);
@@ -248,8 +276,14 @@ pub(super) async fn handle_file_actions(
                     // conversations writing the same file are serialised, and
                     // the second one is refused unless it re-read the file
                     // after the first one's change.
+                    super::session_activity::announce_peer_edit(
+                        app,
+                        session_id,
+                        "write",
+                        std::slice::from_ref(&p),
+                    );
                     match locks
-                        .with_write_guard(session_id, std::slice::from_ref(&p), || {
+                        .with_write_guard_labeled(session_id, "write", std::slice::from_ref(&p), || {
                             let backup = match backup_protected_path(&p, backup_root) {
                                 Ok(backup) => backup,
                                 Err(e) => return format!("Error: {}", e),
@@ -291,7 +325,7 @@ pub(super) async fn handle_file_actions(
                                 result
                             }
                         }
-                        Err(reason) => reason,
+                        Err(reason) => explain_stale(app, session_id, &p, reason),
                     }
                 }
                 Err(e) => format_file_action_error(e),
@@ -450,8 +484,15 @@ pub(super) async fn handle_file_actions(
                             // deadlock); the move is refused when another
                             // conversation changed either path since this
                             // session last read it.
+                            let guard_paths = [src.clone(), dst.clone()];
+                            super::session_activity::announce_peer_edit(
+                                app,
+                                session_id,
+                                "move",
+                                &guard_paths,
+                            );
                             match locks
-                                .with_write_guard(session_id, &[src.clone(), dst.clone()], || {
+                                .with_write_guard_labeled(session_id, "move", &guard_paths, || {
                                     let backup = match backup_protected_path(&src, backup_root) {
                                         Ok(backup) => backup,
                                         Err(e) => return format!("Error: {}", e),
@@ -500,7 +541,7 @@ pub(super) async fn handle_file_actions(
                                     locks.forget(&src);
                                     result
                                 }
-                                Err(reason) => reason,
+                                Err(reason) => explain_stale(app, session_id, &src, reason),
                             }
                         }
                         Err(e) => format_file_action_error(e),
@@ -551,8 +592,14 @@ pub(super) async fn handle_file_actions(
                     // Backup + apply run inside the path lock: the patch is
                     // refused when another conversation changed the file
                     // after this session last read it.
+                    super::session_activity::announce_peer_edit(
+                        app,
+                        session_id,
+                        "patch",
+                        std::slice::from_ref(&p),
+                    );
                     match locks
-                        .with_write_guard(session_id, std::slice::from_ref(&p), || {
+                        .with_write_guard_labeled(session_id, "patch", std::slice::from_ref(&p), || {
                             let backup = match backup_protected_path(&p, backup_root) {
                                 Ok(backup) => backup,
                                 Err(e) => return format!("Error: {}", e),
@@ -604,7 +651,7 @@ pub(super) async fn handle_file_actions(
                             );
                             result
                         }
-                        Err(reason) => reason,
+                        Err(reason) => explain_stale(app, session_id, &p, reason),
                     }
                 }
                 Err(e) => format_file_action_error(e),
@@ -707,8 +754,14 @@ pub(super) async fn handle_file_actions(
                     ) {
                         return format_file_action_error(e);
                     }
+                    super::session_activity::announce_peer_edit(
+                        app,
+                        session_id,
+                        "delete",
+                        std::slice::from_ref(&p),
+                    );
                     match locks
-                        .with_write_guard(session_id, std::slice::from_ref(&p), || {
+                        .with_write_guard_labeled(session_id, "delete", std::slice::from_ref(&p), || {
                             let backup = match backup_protected_path(&p, backup_root) {
                                 Ok(backup) => backup,
                                 Err(e) => return format!("Error: {}", e),
@@ -743,7 +796,7 @@ pub(super) async fn handle_file_actions(
                             locks.forget(&p);
                             result
                         }
-                        Err(reason) => reason,
+                        Err(reason) => explain_stale(app, session_id, &p, reason),
                     }
                 }
                 Err(e) => format_file_action_error(e),

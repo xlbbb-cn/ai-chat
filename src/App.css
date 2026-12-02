@@ -2192,10 +2192,15 @@ button.rabbit-hop-bunny:focus-visible {
   fill: var(--c-bg);
 }
 
-/* The eyes group stays centred; only each eye's blink animates. */
+/* The eye pair follows the pointer as one — both eyes must look the same way —
+   by translating the group in SVG user units. The pointer effect writes
+   `--hop-eye-x/y` already clamped, so the value can only ever be a glance: the
+   eyes stay inside the head. Both fall back to 0 (centred) with no pointer. */
 .rabbit-hop .rabbit-hop-eyes {
   transform-box: fill-box;
   transform-origin: 50% 50%;
+  transform: translate(var(--hop-eye-x, 0px), var(--hop-eye-y, 0px));
+  transition: transform 120ms var(--t-ease);
 }
 
 /* Each eye is a tall ellipse; blink squashes it around its own centre. */
@@ -2752,6 +2757,38 @@ button.rabbit-hop-bunny:focus-visible {
     border-color var(--t-dur) var(--t-ease);
 }
 
+/* The turn's status light: a breathing lattice inside the field's left inset.
+   The seat is the single-line field's own box (`min-height` 34px, top-anchored),
+   so an expanded composer keeps the light on the first line beside the caret
+   instead of floating it into the middle of a tall block; `left` tracks the
+   frame — the row's 1px border at rest, its 6px padding when expanded. The
+   lattice is positioned, never laid out, and the inset it sits in is reserved
+   on the field (`padding-left`), so a turn boundary can light it or settle it
+   without re-wrapping the line the user is typing into. */
+.composer-status {
+  position: absolute;
+  top: 0;
+  left: 9px;
+  display: flex;
+  align-items: center;
+  width: 14px;
+  height: 34px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-dur) var(--t-ease),
+    top var(--t-dur) var(--t-ease),
+    left var(--t-dur) var(--t-ease);
+}
+
+.input-row.composer-multiline .composer-status {
+  top: 6px;
+  left: 14px;
+}
+
+.composer-status.live {
+  opacity: 1;
+}
+
 /* The picker / thinking-depth / send controls travel as one group, so the
    expanded composer can drop the whole strip to its own bottom row instead of
    leaving the buttons stranded beside a tall textarea. */
@@ -2861,6 +2898,10 @@ button.rabbit-hop-bunny:focus-visible {
   .input-row,
   .chat-input {
     transition: border-color var(--t-dur) var(--t-ease);
+  }
+
+  .composer-status {
+    transition: none;
   }
 }
 

@@ -413,6 +413,39 @@ pub fn get_all_tools(
         }));
     }
 
+    // Cross-session awareness: what the other conversations of this workspace
+    // are doing right now (files held, recently touched, and the newest write
+    // events). Read-only by design — another session's transcript is never
+    // exposed, only observable facts about shared files.
+    if selected_tools.iter().any(|t| t == "session_activity") {
+        tools.push(json!({
+            "type": "function",
+            "function": {
+                "name": "session_activity",
+                "description": "Observe what OTHER conversations in this workspace are doing. Several chat sessions can run at once and they share this workspace's files: 'list' shows every session with activity (running phase, files held right now, recently touched paths, background task / timer / todo counts), 'check' answers for one path (who holds it now, who wrote it last and when, who read it recently, and whether the file changed on disk outside file_actions — i.e. through run_shell). Call 'check' with a path before a large or blind edit of a shared file; a write refused with STALE WRITE means another conversation changed it after you last read it. 'recent' lists the newest cross-session write events. Only observable facts are returned — never another conversation's messages.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "action": {
+                            "type": "string",
+                            "enum": ["list", "check", "recent"],
+                            "description": "list every session with activity / check one path / list the newest write events."
+                        },
+                        "path": {
+                            "type": "string",
+                            "description": "Workspace-relative or absolute path ('check' only)."
+                        },
+                        "limit": {
+                            "type": "number",
+                            "description": "How many events 'recent' returns (1-100, default 20)."
+                        }
+                    },
+                    "required": ["action"]
+                }
+            }
+        }));
+    }
+
     if selected_tools.iter().any(|t| t == "timer") {
         tools.push(json!({
             "type": "function",

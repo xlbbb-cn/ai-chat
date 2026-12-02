@@ -22,11 +22,18 @@
 //! through here — they are the user's free-form escape hatch by design. The
 //! registry is in-memory only and clears on restart, so a session that
 //! outlives the app starts clean.
+//!
+//! Both defences also report what they are doing to the shared
+//! [`SessionActivityRegistry`](super::session_activity::SessionActivityRegistry),
+//! which is how the *other* conversations can see a path is being edited
+//! instead of only learning it from a refused write.
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+
+use super::session_activity::SessionActivityRegistry;
 
 /// Who wrote a path last, and when (monotonic clock).
 struct PathRecord {
@@ -43,16 +50,23 @@ pub struct FileLockRegistry {
     /// `(session, path)` → last read instant. Pruned by writes and deletes;
     /// entries are small and bounded by sessions × paths actually touched.
     reads: Mutex<HashMap<(String, PathBuf), Instant>>,
+    /// Shared cross-session feed. `None` in unit tests and for a registry
+    /// built without an `AppState`; every hook is then a no-op.
+    activity: Option<Arc<SessionActivityRegistry>>,
 }
 
 /// Stable key for a path: components instead of the raw spelling, so `a/b`,
 /// `a//b` and `./a/b` share one entry. Paths that reach here already resolved
 /// through `resolve_input_path` (absolute, workspace-contained); the
 /// components pass is just the last normalisation step.
-fn lock_key(path: &Path) -> PathBuf {
+pub(crate) fn normalize_path(path: &Path) -> PathBuf {
     path.components()
         .filter(|c| !matches!(c, Component::CurDir))
         .collect()
+}
+
+fn lock_key(path: &Path) -> PathBuf {
+    normalize_path(path)
 }
 
 /// Session key used when the caller has no chat session (a panel-driven call,
@@ -62,6 +76,15 @@ fn lock_key(path: &Path) -> PathBuf {
 const ANONYMOUS_SESSION: &str = "(no session)";
 
 impl FileLockRegistry {
+    /// A registry that publishes its locks and reads to `activity`, so the
+    /// other conversations can observe what this one is editing.
+    pub fn with_activity(activity: Arc<SessionActivityRegistry>) -> Self {
+        Self {
+            activity: Some(activity),
+            ..Default::default()
+        }
+    }
+
     /// Record that `session` read `path` (a successful read / list / diff).
     pub fn record_read(&self, session: Option<&str>, path: &Path) {
         let session = session.unwrap_or(ANONYMOUS_SESSION);
@@ -70,6 +93,9 @@ impl FileLockRegistry {
         }
         if let Ok(mut reads) = self.reads.lock() {
             reads.insert((session.to_string(), lock_key(path)), Instant::now());
+        }
+        if let Some(activity) = &self.activity {
+            activity.record_read(Some(session), path);
         }
     }
 
@@ -116,6 +142,35 @@ impl FileLockRegistry {
     /// layer uses) did NOT touch the file, so no new "last write" is
     /// published for it.
     pub async fn with_write_guard(
+        &self,
+        session: Option<&str>,
+        paths: &[PathBuf],
+        f: impl FnOnce() -> String,
+    ) -> Result<String, String> {
+        self.with_write_guard_labeled(session, "write", paths, f).await
+    }
+
+    /// Same guard, carrying the `file_actions` verb (`patch` / `delete` /
+    /// `move`) into the shared activity feed, so a peer sees *what* is being
+    /// done to the path and not just that it is busy.
+    pub async fn with_write_guard_labeled(
+        &self,
+        session: Option<&str>,
+        action: &str,
+        paths: &[PathBuf],
+        f: impl FnOnce() -> String,
+    ) -> Result<String, String> {
+        if let Some(activity) = &self.activity {
+            activity.begin_write(session, action, paths);
+        }
+        let result = self.guarded(session, paths, f).await;
+        if let Some(activity) = &self.activity {
+            activity.end_write(session, action, paths, result.is_ok());
+        }
+        result
+    }
+
+    async fn guarded(
         &self,
         session: Option<&str>,
         paths: &[PathBuf],

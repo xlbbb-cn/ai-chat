@@ -1,6 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { listHistorySessions, loadSessionMessages, deleteHistory, listSessionMeta, updateSessionMeta } from "../api";
-import type { HistorySessionSummary, SessionMeta } from "../api";
+import type { HistorySessionSummary, SessionActivityView, SessionMeta } from "../api";
 import { recordsToMessages, parseStoredContent } from "../historyRows";
 import type { Message } from "../types";
 import { useI18n, type Locale, type MessageKey } from "../i18n";
@@ -52,6 +52,13 @@ interface Props {
    */
   waitingSessions?: Record<string, "confirm" | "ask">;
   /**
+   * What each conversation is doing to the shared workspace right now — the
+   * files it holds and the ones it touched a moment ago. Keyed by session id;
+   * a session without activity simply has no entry, so the badge is never a
+   * claim about a conversation that has not run.
+   */
+  activity?: Record<string, SessionActivityView>;
+  /**
    * Called after a delete when the list has no session left to switch to. The
    * deleted rows are gone from SQLite, so the transcript on screen can never be
    * saved again without re-creating that session id (and with it a chat that
@@ -75,6 +82,20 @@ const DEPTH_LABELS = {
 } as const satisfies Record<string, MessageKey>;
 
 const DAY_MS = 86_400_000;
+
+/** Last path segment, for a badge that must stay one line wide. */
+function baseName(path: string): string {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts.length > 0 ? parts[parts.length - 1] : path;
+}
+
+/**
+ * The file a row should name, if any: the one held right now, or the one this
+ * conversation touched in the last two minutes. A longer-ago touch is history,
+ * not a claim about what the conversation is doing, and a badge that never
+ * expires would keep naming a file nobody is near.
+ */
+const PEER_FILE_WINDOW_MS = 120_000;
 
 function startOfDay(date: Date): number {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
@@ -133,6 +154,7 @@ export function HistoryPanel({
   refreshKey = 0,
   runningSessions,
   waitingSessions,
+  activity,
   onDeletedSession,
   onClose,
 }: Props) {
@@ -558,6 +580,18 @@ export function HistoryPanel({
             const runningDepth = depthKey
               ? t(depthKey)
               : runningEntry?.effort || t("app.reasoningDefault");
+            // What this conversation is doing to the shared workspace. A held
+            // file always shows (it is happening right now); a merely recent
+            // one shows only for another session — on the current row it would
+            // echo what the user is already watching.
+            const activityEntry = activity?.[sid];
+            const heldFile = activityEntry?.editing[0];
+            const recentFile = activityEntry?.recent_files[0];
+            const peerFile =
+              heldFile ??
+              (!isCurrent && recentFile && nowMs - recentFile.at_ms < PEER_FILE_WINDOW_MS
+                ? recentFile
+                : undefined);
             return (
               <div
                 key={sid}
@@ -634,9 +668,29 @@ export function HistoryPanel({
                 </div>
                 <div className="history-footer">
                   <span className="history-meta">
-                    {isLoading ? t("history.loading") : t("history.messageCount", { count: summary.message_count })}
+                    {/* The file badge takes this slot: at a 320px sidebar the
+                        footer cannot hold the count, the file, the running
+                        badge and the timestamp legibly, and on a row that is
+                        touching a shared file the live fact is worth more than
+                        the row's size. The count is back the moment the badge
+                        is gone (see `peerFile`). */}
+                    {isLoading
+                      ? t("history.loading")
+                      : peerFile
+                        ? ""
+                        : t("history.messageCount", { count: summary.message_count })}
                     {isArchived ? t("history.archived") : ""}
                   </span>
+                  {peerFile && (
+                    <span
+                      className="history-file-badge"
+                      // The full path is the tooltip: the badge itself must
+                      // stay narrow enough for a sidebar row.
+                      title={peerFile.path}
+                    >
+                      {baseName(peerFile.path)}
+                    </span>
+                  )}
                   {!waitingKind && isRunning && (
                     <span
                       className="history-running-badge"

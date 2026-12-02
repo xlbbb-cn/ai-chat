@@ -26,6 +26,7 @@ mod risk;
 mod schema;
 mod search;
 pub(crate) mod scripts;
+pub(crate) mod session_activity;
 pub(crate) mod serve;
 pub(crate) mod timer;
 pub(crate) mod todos;

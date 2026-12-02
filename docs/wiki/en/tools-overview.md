@@ -5,6 +5,7 @@ Tools are the "what can the model do to the local world" switches. All built-in 
 | Panel name | Config id | Tool(s) seen by the model | Purpose | Tutorial |
 | --- | --- | --- | --- | --- |
 | File Actions | `file_actions` | `file_actions` | Read/write/search/patch/rename/delete files inside the workspace (including `.data`) | [Files and Commands](Files-and-Commands) |
+| Session Activity | `session_activity` | `session_activity` | Read-only: what the other conversations of this workspace are doing to its files | [Sessions and History](Sessions-and-History) |
 | Run Script | `run_shell` | `run_shell` | Run a PowerShell/Bash script or a `./.data/scripts` library script, including background serve | [Files and Commands](Files-and-Commands) |
 | Calculator | `calculator` | `calculator` | Evaluate expressions: arithmetic, powers, parentheses, factorial, bitwise, functions and constants | — |
 | Memory | `memory` | `memory` | Four scopes: session / user / repo / evolution | [Memory, Todos and Timers](Memory-Todos-and-Timers) |
@@ -23,6 +24,16 @@ The executing tools have deliberately different boundaries:
 | `run_shell` | Anywhere: the script starts in the workspace but may `cd` out and run anything. Its shell is fixed at build time and its schema carries the host OS; `.data/scripts`, the app-data `bin` and the 3.13 venv are on its `PATH`. | Risk assessment L0–L6, confirmation for L0–L3, syntax gate, process-tree kill at the end of the turn |
 
 See [Files and Commands](Files-and-Commands) and [Security and Boundaries](Security-and-Boundaries).
+
+## Several conversations at once
+
+Chat sessions run in parallel and share this workspace's files, so two of them can reach the same file. Three things make that visible instead of surprising:
+
+- **Turn on Session Activity** and the model gains `session_activity`: `list` names every conversation with activity (running phase, files held right now, recently touched paths, background / timer / todo load), `check` answers for one path (who holds it, who wrote it last and when, who read it recently, and whether the file changed on disk outside `file_actions` — that is, through a script), and `recent` lists the newest cross-session write events.
+- **A refusal names its peer.** Writing a file that another conversation changed after your last read is still refused with `STALE WRITE`, but the message now says which conversation wrote it and how long ago. Re-read the file, then re-apply your change.
+- **The History panel shows the file.** While a conversation is editing a file — or touched one in the last two minutes — its row carries the file name, with the full path in the tooltip.
+
+Only observable facts cross over: paths, verbs, timestamps and each conversation's own turn / todo / background load. Another conversation's messages are never exposed. A script (`run_shell`) writes files in ways no tool can see, so the feed records tracked edits rather than watching the filesystem, and it starts empty when the app starts.
 
 ## Background tool tasks
 

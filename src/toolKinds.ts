@@ -98,6 +98,9 @@ const OTHER_KIND: ToolKind = { kind: "other", icon: faCircle };
  */
 const TOOL_KINDS: Record<string, ToolKind> = {
   file_actions: FILE_ACTIONS_DEFAULT,
+  // Observation, not mutation: the peer feed is one more way to read the
+  // workspace, so it wears the read hue and keeps the search glass.
+  session_activity: { kind: "read", icon: faMagnifyingGlass },
   run_shell: { kind: "exec", icon: faTerminal },
   serve: { kind: "exec", icon: faTerminal },
   background_task: { kind: "exec", icon: faTerminal },

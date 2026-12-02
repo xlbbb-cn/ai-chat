@@ -61,6 +61,12 @@ While a reply streams you can **switch conversations freely or start a new chat*
 
 Every turn-scoped event carries the `session_id` that emitted it and the frontend drops a payload addressed to another session, so parallel replies never bleed into each other.
 
+### Two conversations, one file
+
+Parallel conversations share this workspace, so they can reach the same file. Writes are serialised per path, and a write to a file another conversation changed *after* your conversation last read it is refused with `STALE WRITE` — naming the conversation that wrote it, so the answer is "re-read and re-apply", not a dead end.
+
+Perception is opt-in and one-directional: with the **Session Activity** tool on, a conversation can ask what the others are doing (`list`, `check` a path, `recent`) and learns it from observable facts only — paths, verbs, timestamps, and each session's own turn / todo / background load. Another conversation's messages are never exposed. While a conversation is editing a file, its history row also carries the file name. See [Tools Overview](Tools-Overview#several-conversations-at-once).
+
 ## Message-level actions
 
 ### Retry

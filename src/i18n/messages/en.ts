@@ -227,24 +227,6 @@ const en = {
             placeholder:
                 "The assistant is working — type an update to add it mid-turn (Enter to add)",
         },
-        hub: {
-            workspaceTitle: "Explore the workspace",
-            workspaceDesc: "Map the architecture and dependencies, then name the weak spots.",
-            workspacePrompt:
-                "Survey this workspace's architecture and dependencies, point out the performance bottlenecks or bugs you find, and say how you would fix them.",
-            evolveTitle: "Distil a skill",
-            evolveDesc: "Turn what we just finished into a reusable skill.",
-            evolvePrompt:
-                "Take the workflow we just completed and distil it into a reusable skill: write it under .data/skills in the workspace skill format, and state what should trigger it.",
-            mcpTitle: "Reach across environments",
-            mcpDesc: "Drive the connected MCP nodes on local and remote hosts.",
-            mcpPrompt:
-                "Use the connected MCP nodes to check the local and remote environments, investigate anything that looks wrong, and report what needs fixing.",
-            timersTitle: "Put it on a timer",
-            timersDesc: "Hand a long job to the background and stop waiting on it.",
-            timersPrompt:
-                "Set up a background check that runs every 30 minutes, diagnoses whatever it finds, and reports back to me.",
-        },
         selectModel: "Select model",
         modelFilterPlaceholder: "Filter models…",
         modelFilterEmpty: "No matching models",
@@ -813,6 +795,11 @@ const en = {
             fileActions: {
                 name: "File Actions",
                 description: "Read and edit workspace files",
+            },
+            sessionActivity: {
+                name: "Session Activity",
+                description:
+                    "See what other conversations of this workspace are doing",
             },
             runShell: {
                 name: "Run Shell",

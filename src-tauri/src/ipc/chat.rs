@@ -71,6 +71,19 @@ pub(crate) fn list_active_turns(state: State<'_, AppState>) -> Vec<crate::turn::
     crate::turn::commands::list_active_turns(state)
 }
 
+/// What every conversation of this workspace is doing right now: the running
+/// turn, the files it holds, the ones it touched a moment ago, and its
+/// background / timer / todo load. Shared by the History panel and the chat
+/// header; `viewer` marks which row is this window's session.
+#[tauri::command]
+pub(crate) fn list_session_activity(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    viewer: Option<String>,
+) -> Vec<crate::tools::session_activity::SessionActivityView> {
+    crate::tools::session_activity::snapshot(&app, &state, viewer.as_deref())
+}
+
 #[tauri::command]
 pub(crate) fn get_turn_snapshot(
     session_id: String,

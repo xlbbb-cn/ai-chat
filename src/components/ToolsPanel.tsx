@@ -19,6 +19,11 @@ const AVAILABLE_TOOLS: { id: string; nameKey: MessageKey; descriptionKey: Messag
         descriptionKey: "tools.items.fileActions.description",
     },
     {
+        id: "session_activity",
+        nameKey: "tools.items.sessionActivity.name",
+        descriptionKey: "tools.items.sessionActivity.description",
+    },
+    {
         id: "run_shell",
         nameKey: "tools.items.runShell.name",
         descriptionKey: "tools.items.runShell.description",

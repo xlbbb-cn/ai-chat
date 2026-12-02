@@ -421,6 +421,37 @@
   font-weight: 400;
 }
 
+/* The file another conversation is working on. Provenance, not status: it
+   says what the row is touching in the shared workspace, so it rides the
+   neutral fill and the muted ink instead of a state tone (running is green,
+   waiting is warning/accent — a fourth hue would claim a fourth state).
+   Truncated hard: a deep path must not push the counter and timestamp out of
+   a sidebar row, and the full path stays in the tooltip. */
+.history-file-badge {
+  /* Shrinkable: the footer already carries the message count, the running
+     badge and the timestamp, so in a narrow sidebar the file name is the one
+     that must give way (its full path is in the tooltip). */
+  flex-shrink: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 132px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--c-surface-2);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: normal;
+  color: var(--c-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* The name is a path's last segment, not a label: keep the glyph out so the
+     20 px it would take go to the characters that identify the file. */
+  text-align: left;
+}
+
 /* A conversation whose turn is blocked on the user. Same geometry as the
    running badge (the two are one state column), but waiting wins: a blocked
    turn is not progressing, so it shows the blocker, not a ticking counter.

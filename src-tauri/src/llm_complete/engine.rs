@@ -435,6 +435,30 @@ fn build_prompt_bundle(
     // appends the scratch-vs-deliverable reminder only when the target is the
     // swept `.data/tmp` area, and the `file_actions` schema carries the rule.
 
+    // ── Cross-session awareness ─────────────────────────────────────────────
+    // The tool only pays off if the model knows it exists and when to ask. The
+    // session id is included because several sessions share one workspace and
+    // the model otherwise cannot tell which entry in `list` is itself.
+    // Same list the tool schema is built from (`get_all_tools` below), so the
+    // guidance and the tool can never disagree about whether it is offered.
+    if config.effective_tools().iter().any(|t| t == "session_activity") {
+        let sessions_guidance = format!(
+            "\
+        SESSIONS: this workspace can run several conversations at once and they share its files. \
+        Your session id is `{session_id}`. `session_activity` reports what the others are doing — \
+        `list` (running phase, files held right now, recently touched paths, background/timer/todo \
+        counts), `check` with a path (who holds it, who wrote it last and when, who read it, and \
+        whether the file changed on disk outside `file_actions`), `recent` (newest write events). \
+        Ask `check` before a large or blind edit of a shared file. A `STALE WRITE` refusal means \
+        another conversation changed the file after you last read it: re-read, then re-apply your \
+        change."
+        );
+        if !system_content.is_empty() {
+            system_content.push_str("\n\n");
+        }
+        system_content.push_str(&sessions_guidance);
+    }
+
     // ── Embedded sub-agent roles (`+agent` in the composer) ─────────────────
     // A snapshot written when the session's first message was sent. It is
     // appended at the END of the stable system prefix, so it stays

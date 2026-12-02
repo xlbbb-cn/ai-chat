@@ -1120,6 +1120,11 @@ pub struct AppState {
     /// a file after this session last read it → the write is refused with a
     /// re-read instruction). In-memory, cleared on restart.
     pub file_locks: tools::file_locks::FileLockRegistry,
+    /// Shared cross-session activity feed: which conversation holds which
+    /// path right now, what was touched recently, and a bounded ring of write
+    /// events. The `file_actions` guard feeds it, the `session_activity` tool
+    /// and the History panel read it. In-memory, cleared on restart.
+    pub session_activity: std::sync::Arc<tools::session_activity::SessionActivityRegistry>,
     /// Turn-scoped background tool tasks (`run_in_background: true`). Their
     /// finished results are injected into the conversation at the next request
     /// boundary; the whole session is torn down when the turn ends.
@@ -2213,6 +2218,12 @@ pub fn run() {
             db::set_log_payload_max_kb(config.log_payload_max_kb);
             db::set_log_interactions(config.log_interactions);
 
+            // One observation feed shared by every session of this workspace:
+            // the `file_actions` guard publishes into it, the
+            // `session_activity` tool and the History panel read from it.
+            let session_activity =
+                std::sync::Arc::new(tools::session_activity::SessionActivityRegistry::default());
+
             app.manage(AppState {
                 config: Mutex::new(config),
                 config_path,
@@ -2242,7 +2253,10 @@ pub fn run() {
                 // bus and the instance pools start empty and are filled on
                 // demand (first call / `plugin` action "start").
                 plugins: plugins::PluginHost::new(Some(app.handle().clone())),
-                file_locks: Default::default(),
+                file_locks: tools::file_locks::FileLockRegistry::with_activity(
+                    session_activity.clone(),
+                ),
+                session_activity,
                 background_tasks: Default::default(),
                 session_memories: Mutex::new(Default::default()),
                 tool_guard: Default::default(),
@@ -2495,6 +2509,7 @@ pub fn run() {
             ipc::chat::get_session_model,
             ipc::chat::stop_chat_completion,
             ipc::chat::list_active_turns,
+            ipc::chat::list_session_activity,
             ipc::chat::get_turn_snapshot,
             ipc::chat::inject_user_message,
             ipc::chat::confirm_command,
