@@ -380,7 +380,9 @@ fn build_prompt_bundle(
         MEMORY: the `memory` tool is persistent memory, not scratch space. When you reach a \
         definitive, accurate conclusion (a resolved question, confirmed root cause, decided \
         approach, verified fact), `memory add` it before ending your turn — a short descriptive \
-        `key`, the conclusion in `content`. {hint_sentence}"
+        `key`, the conclusion in `content`. What the person tells you about how they want to be \
+        spoken to, an agreement you two settle on, a shared detail worth keeping, belongs in the \
+        `user` scope: read it back instead of guessing what they like. {hint_sentence}"
         );
         if !system_content.is_empty() {
             system_content.push_str("\n\n");
@@ -475,6 +477,20 @@ fn build_prompt_bundle(
             system_content.push_str("\n\n");
         }
         system_content.push_str(&embedded_block);
+    }
+
+    // ── Voice (human tone) ──────────────────────────────────────────────────
+    // Appended last, for two reasons: instructions closest to the conversation
+    // carry the most weight, and the block renders from config only, so it
+    // never breaks the byte-identical system prefix the provider cache needs.
+    // Off → not a single byte is pushed, which keeps the request equal to a
+    // build without the feature.
+    let voice = crate::prompt::voice_block(&config.voice, config.language.as_deref());
+    if !voice.is_empty() {
+        if !system_content.is_empty() {
+            system_content.push_str("\n\n");
+        }
+        system_content.push_str(&voice);
     }
 
     PromptBundle {
@@ -679,6 +695,18 @@ fn build_initial_messages(
     // whole history stay byte-identical, so a turn that only changed the picks
     // or the wording of the request still hits the provider's prefix cache.
     let mut turn_notes: Vec<String> = Vec::new();
+    // The clock, first: what time it is decides how the same sentence should
+    // land, and the voice layer cannot say "go to sleep" without it. It lives
+    // in this tail rather than the system prompt because it changes every
+    // minute — see `prompt::clock_note`.
+    let clock = crate::prompt::clock_note(
+        &config.voice,
+        config.language.as_deref(),
+        chrono::Local::now(),
+    );
+    if !clock.is_empty() {
+        turn_notes.push(clock);
+    }
     let newest_user_text = last_user_text(messages);
     if newest_user_text.contains("{tool:")
         || newest_user_text.contains("{mcp:")

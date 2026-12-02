@@ -404,6 +404,14 @@
   margin-bottom: 0;
 }
 
+/* One reply sent as several messages (`src/bubbles.ts`): the model ends a
+   bubble with a line of its own and the transcript starts a new block. The gap
+   is deliberately wider than a paragraph break — that difference is the whole
+   point of the split, and it must not read as one wall with holes in it. */
+.message-content .reply-bubble + .reply-bubble {
+  margin-top: 14px;
+}
+
 .message-content ul,
 .message-content ol {
   margin-top: 0;

@@ -415,6 +415,9 @@ pub(crate) fn apply_config(
     config.enforce_self_evolution_tools();
     config.normalize_turn_limits();
     config.normalize_removed_palette();
+    // Tier / mood ids this build has no words for fall back here, so the
+    // prompt renderer never has to guess.
+    config.voice.normalize();
 
     // The workspace history lives in the persisted config, so the resolved
     // path must be recorded *before* the file is written. Resolving it here
@@ -575,6 +578,79 @@ impl Default for ModelSettings {
     }
 }
 
+/// The human-tone layer ("voice"): a short block of style rules appended to the
+/// end of the system prompt, plus the transcript-side typing cadence.
+///
+/// It changes *how* the assistant says something, never *what* is true: the
+/// block itself carries the exception for code, commands and risky operations.
+/// Rendered from config only, so the system prompt stays byte-identical
+/// between turns (prompt-cache friendly); `enabled = false` pushes nothing at
+/// all, which keeps a turn byte-identical to a build without the feature.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VoiceConfig {
+    #[serde(default = "update::default_true")]
+    pub enabled: bool,
+    /// How much warmth the rules allow: `restrained`, `natural` (default) or
+    /// `warm`. Stored as a string so an old config cannot fail to parse; an
+    /// unknown value renders the `natural` tier.
+    #[serde(default)]
+    pub intensity: String,
+    /// What the assistant calls the user (`你`, a name…). Empty = no rule.
+    #[serde(default)]
+    pub address_as: String,
+    /// Current mood preset: `calm`, `warm`, `cheerful`, `low`, `focused`.
+    /// Empty or unknown = no mood line at all.
+    #[serde(default)]
+    pub mood: String,
+    /// Open the conversation unprompted once the chat has gone quiet — an
+    /// unfinished plan, a long silence, a late hour. Read only while `enabled`
+    /// is on; the timing rules (quiet hours, daily budget, decay after two
+    /// ignored lines) live in `src/initiative.ts` because they are decisions
+    /// about the screen, not about the prompt.
+    #[serde(default = "update::default_true")]
+    pub proactive: bool,
+}
+
+impl Default for VoiceConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            intensity: "natural".into(),
+            address_as: String::new(),
+            mood: String::new(),
+            proactive: true,
+        }
+    }
+}
+
+impl VoiceConfig {
+    /// The tier index the prompt renderer understands: `0` restrained,
+    /// `1` natural, `2` warm.
+    pub fn tier(&self) -> u8 {
+        match self.intensity.trim().to_ascii_lowercase().as_str() {
+            "restrained" => 0,
+            "warm" => 2,
+            _ => 1,
+        }
+    }
+
+    /// Drop values this build does not implement, so a hand-edited config or a
+    /// restored backup cannot render a tier / mood the prompt has no words for.
+    fn normalize(&mut self) {
+        let intensity = self.intensity.trim().to_ascii_lowercase();
+        self.intensity = match intensity.as_str() {
+            "restrained" | "natural" | "warm" => intensity,
+            _ => "natural".into(),
+        };
+        let mood = self.mood.trim().to_ascii_lowercase();
+        self.mood = match mood.as_str() {
+            "calm" | "warm" | "cheerful" | "low" | "focused" => mood,
+            _ => String::new(),
+        };
+        self.address_as = self.address_as.trim().to_string();
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub api_base_url: String,
@@ -618,6 +694,12 @@ pub struct AppConfig {
     pub model_reasoning_effort: HashMap<String, String>,
     #[serde(default)]
     pub system_message: String,
+    /// Human-tone layer ("voice", Settings → System). Appended to the END of
+    /// the system prompt: it renders from config only, so the byte-identical
+    /// prefix every turn needs survives, and instructions closest to the
+    /// conversation carry the most weight.
+    #[serde(default)]
+    pub voice: VoiceConfig,
     #[serde(default)]
     pub selected_tools: Vec<String>,
     #[serde(default)]
@@ -809,6 +891,7 @@ impl Default for AppConfig {
             model_metadata: HashMap::new(),
             model_reasoning_effort: HashMap::new(),
             system_message: String::new(),
+            voice: VoiceConfig::default(),
             selected_tools: vec![],
             self_evolution_mode: false,
             plugins_enabled: false,
@@ -1228,6 +1311,7 @@ pub(crate) fn get_config(state: State<'_, AppState>) -> AppConfig {
     config.enforce_self_evolution_tools();
     // A value written by an older build must not reach the UI either.
     config.normalize_removed_palette();
+    config.voice.normalize();
     config
 }
 
@@ -2038,6 +2122,7 @@ pub fn run() {
             // write below persists the cleaned value.
             let removed_palette = config.palette.as_deref() == Some("sakura");
             config.normalize_removed_palette();
+            config.voice.normalize();
 
             // Resolve the active workspace first: the database, memory, todo
             // lists and skills all live in its hidden `.data` directory, so the
@@ -2685,6 +2770,53 @@ mod tests {
         let off: SingleInstanceProbe =
             serde_json::from_str(r#"{"single_instance":false}"#).expect("the switch parses");
         assert!(!off.single_instance);
+    }
+
+    /// The voice layer is on by default, so an existing config.json (which has
+    /// no `voice` key at all) keeps working and simply gains the block.
+    #[test]
+    fn voice_defaults_on_for_a_config_that_predates_it() {
+        let legacy: AppConfig = serde_json::from_str(
+            r#"{"api_base_url":"http://localhost/v1","api_key":"","model":"m"}"#,
+        )
+        .expect("a config without `voice` still parses");
+        assert!(legacy.voice.enabled);
+        assert_eq!(legacy.voice.intensity, "natural");
+        assert_eq!(legacy.voice.tier(), 1);
+
+        // A partial `voice` object fills only what it names.
+        let partial: AppConfig = serde_json::from_str(
+            r#"{"api_base_url":"http://localhost/v1","api_key":"","model":"m",
+                "voice":{"intensity":"warm"}}"#,
+        )
+        .expect("a partial voice block parses");
+        assert!(partial.voice.enabled);
+        assert_eq!(partial.voice.tier(), 2);
+    }
+
+    /// Values this build has no words for are dropped instead of rendered:
+    /// a hand-edited config cannot ask the prompt for a tier or mood that does
+    /// not exist.
+    #[test]
+    fn voice_normalize_rejects_unknown_tier_and_mood() {
+        let mut voice = VoiceConfig {
+            enabled: true,
+            intensity: "  WARM ".into(),
+            address_as: "  阿伦  ".into(),
+            mood: "grumpy".into(),
+            proactive: true,
+        };
+        voice.normalize();
+        assert_eq!(voice.intensity, "warm");
+        assert_eq!(voice.tier(), 2);
+        assert_eq!(voice.address_as, "阿伦");
+        assert_eq!(voice.mood, "", "an unknown mood renders no mood line");
+
+        voice.intensity = "loud".into();
+        voice.mood = "Cheerful".into();
+        voice.normalize();
+        assert_eq!(voice.intensity, "natural");
+        assert_eq!(voice.mood, "cheerful");
     }
 
     /// Self-evolution mode owns `file_actions` and `memory`: the assistant

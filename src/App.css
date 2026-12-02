@@ -1905,6 +1905,44 @@ body {
   flex-shrink: 0;
 }
 
+/* The offer to pick a conversation back up (`components/ResumeStrip.tsx`).
+   Nothing was said, so nothing is written into the transcript: one hairline row
+   above the composer, no fill, no elevation — a sentence and two words, using
+   the same toolbar button as the timer banner beside it. */
+.resume-strip {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--c-border);
+}
+
+.resume-strip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--c-muted);
+}
+
+.resume-strip-actions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* The strip is a compact zone, so its buttons are shorter than a toolbar's and
+   quieter than a primary action. */
+.resume-strip-btn {
+  min-height: 24px;
+  padding: 2px 8px;
+  color: var(--c-body);
+  font-size: 12.5px;
+}
+
 /* Messages — the gallery floor. Text sits directly on the surface and is
    separated by whitespace, not by containers. The fill is the one thing that
    changes between worlds: normally it is the palette canvas — colour first,

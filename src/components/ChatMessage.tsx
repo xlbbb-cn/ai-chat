@@ -32,6 +32,7 @@ import {
   type DiagramSpec,
 } from "../utils/mermaidDiagrams";
 import { mentionDisplayName } from "../composerFiles";
+import { splitBubbles } from "../bubbles";
 // `t` (module-level) is used by the markdown-it renderer rules, which run
 // outside the React tree; the hook keeps the component re-rendering on change.
 import { takeGenerationStopped, t as text, useI18n } from "../i18n";
@@ -945,15 +946,25 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
     if (!isAssistant) {
       return { html: renderPlainText(streamedMainContent), figures: [], diagrams: [] };
     }
-    const extracted = extractFigures(streamedMainContent, { streaming: replyStreaming });
-    // Mermaid runs second: an ordinary fence survives `extractFigures` verbatim,
-    // so both kinds of drawing can share one reply.
-    const diagrams = extractDiagrams(extracted.markdown, { streaming: replyStreaming });
-    return {
-      html: renderMarkdown(md, diagrams.markdown),
-      figures: extracted.figures,
-      diagrams: diagrams.diagrams,
-    };
+    // One reply, several bubbles (`src/bubbles.ts`): a person sends a line, then
+    // another. Each block runs the whole figure → diagram → markdown pipeline on
+    // its own, and the wrapper div is the only markup this file adds — the
+    // stylesheet spaces two consecutive bubbles. A reply without the marker
+    // yields exactly one block, so the ordinary case is unchanged.
+    const figures: FigureSpec[] = [];
+    const diagrams: DiagramSpec[] = [];
+    const html = splitBubbles(streamedMainContent)
+      .map((block) => {
+        const extracted = extractFigures(block, { streaming: replyStreaming });
+        // Mermaid runs second: an ordinary fence survives `extractFigures`
+        // verbatim, so both kinds of drawing can share one reply.
+        const drawn = extractDiagrams(extracted.markdown, { streaming: replyStreaming });
+        figures.push(...extracted.figures);
+        diagrams.push(...drawn.diagrams);
+        return `<div class="reply-bubble">${renderMarkdown(md, drawn.markdown)}</div>`;
+      })
+      .join("");
+    return { html, figures, diagrams };
     // `katexReady` re-renders math that fell back to raw text while the module
     // was still loading.
   }, [streamedMainContent, replyStreaming, isAssistant, katexReady]);

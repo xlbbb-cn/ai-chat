@@ -1,6 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { compactAttachmentsForDb } from "./attachments";
+import { isPacingEnabled, TokenPacer } from "./pacing";
 import type {
   AppConfig,
   Attachment,
@@ -998,7 +999,19 @@ export async function chatCompletion(
   const cleanup = () => {
     unlisteners.forEach((fn) => fn());
     unlisteners.length = 0;
+    // A turn that closes here is over: whatever the pacer still holds must not
+    // reach the transcript after the row was saved. `finish` flushes first, so
+    // this normally finds an empty buffer; the Stop path is the one that
+    // really drops text, and dropping is what Stop means.
+    pacer?.discard();
   };
+
+  // Human typing rhythm — the second half of the one "Humanization" switch
+  // (`voice.enabled`, Settings → System). The provider hands the whole reply
+  // over in one burst and a burst is what a machine does; the pacer releases it
+  // in small jittered chunks with a hesitation behind the full stop. Reasoning
+  // tokens stay unpaced — that block renders as thinking, not as speech.
+  const pacer = isPacingEnabled() ? new TokenPacer(callbacks.onToken) : null;
 
   // `chat_completion` can both emit `chat-error` and reject the invoke promise
   // (the same failure travels through both paths). Callbacks must run once per
@@ -1007,19 +1020,38 @@ export async function chatCompletion(
   const finish = (error?: string) => {
     if (settled) return;
     settled = true;
-    if (error === undefined) {
-      callbacks.onDone();
-    } else {
+    if (error !== undefined) {
+      // A failure must not wait for the cadence: the next attempt and the
+      // persisted row both need the received text *now*.
+      pacer?.flush();
       callbacks.onError(error);
+      cleanup();
+      return;
     }
-    cleanup();
+    // A normal completion still has a tail in the buffer — a provider hands
+    // over 400 characters in half a second, and no human cadence shows that
+    // fast. `drain` reveals the rest at an accelerated, bounded rate and calls
+    // `onDone` when the last character is on screen, so `onDone` still sees the
+    // whole reply (it persists the accumulator) and the transcript never gets
+    // the second half pasted in one block. Stop during that window drops the
+    // rest exactly like a stop mid-stream.
+    const done = () => {
+      callbacks.onDone();
+      cleanup();
+    };
+    if (pacer) {
+      pacer.drain(done);
+    } else {
+      done();
+    }
   };
 
   const unToken = await listen<{ turn_id?: string; text: string }>(
     "chat-token",
     (e) => {
       if (!mine(e.payload)) return;
-      callbacks.onToken(e.payload.text);
+      if (pacer) pacer.push(e.payload.text);
+      else callbacks.onToken(e.payload.text);
     },
   );
   const unReasoning = await listen<{ turn_id?: string; text: string }>(
@@ -1035,6 +1067,11 @@ export async function chatCompletion(
     reasoning: string;
   }>("chat-retry", (e) => {
     if (!mine(e.payload)) return;
+    // Release the buffered tokens of the dead attempt first: `onRetry` drops
+    // the attempt's exact tail from the accumulator, and a character still
+    // sitting in the pacer would make that suffix miss — the retry's text
+    // would then be appended after a fragment of the failed one.
+    pacer?.flush();
     callbacks.onRetry?.(e.payload);
   });
   const unDone = await listen<{ turn_id?: string }>("chat-done", (e) => {

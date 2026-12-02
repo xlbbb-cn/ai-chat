@@ -492,6 +492,13 @@ export interface AppConfig {
    */
   ds_format?: boolean;
   system_message?: string;
+  /**
+   * Human-tone layer ("voice"): a short block of style rules appended to the
+   * END of the system prompt (so the cached prefix survives), plus the
+   * transcript-side typing cadence. Missing = the backend's own default, which
+   * is enabled / `natural` / paced.
+   */
+  voice?: VoiceConfig;
   selected_tools?: string[];
   self_evolution_mode?: boolean;
   /**
@@ -710,6 +717,34 @@ export interface ModelSettings {
   reasoning_effort?: string;
   max_complete_tokens?: number;
   max_tokens?: number;
+}
+
+/**
+ * Humanization layer ("voice"): one switch, two halves. The backend renders
+ * these values into a short block of style rules appended to the END of the
+ * system prompt (`prompt::voice_block`), and `enabled` also turns on the typing
+ * rhythm in `src/pacing.ts` — there is deliberately no second switch, because a
+ * sped-up reply and an unpaced one are the same tell.
+ *
+ * The values are ids, not free text, so a hand-edited `config.json` cannot ask
+ * the prompt for a tier it has no words for; the backend normalises unknown
+ * values instead of failing to parse.
+ */
+export interface VoiceConfig {
+  /** Off = not a single byte appended, no rule applied, no pacing. */
+  enabled?: boolean;
+  /** How much warmth the rules allow. */
+  intensity?: "restrained" | "natural" | "warm";
+  /** What the assistant calls the user; empty = no rule at all. */
+  address_as?: string;
+  /** Current mood preset; empty = no mood line. */
+  mood?: "" | "calm" | "warm" | "cheerful" | "low" | "focused";
+  /**
+   * Let the layer open the conversation on its own once the chat has gone
+   * quiet — an unfinished plan, a long silence, a late hour. Only read while
+   * `enabled` is on; the timing rules live in `src/initiative.ts`.
+   */
+  proactive?: boolean;
 }
 
 /**

@@ -130,6 +130,25 @@ const zhTW: Messages = {
             sleepLockHint: "有計時器或回合在等，系統會保持喚醒。",
         },
 
+        resume: {
+            planStale: "上次停在 {time} · 還有 {count} 件沒做完",
+            plan: "還有 {count} 件沒做完",
+            interrupted: "上一輪停在一半",
+            resume: "繼續",
+            dismiss: "先擱著",
+            prompt: "[接著做] 把沒做完的清單繼續下去：{titles}。從停下的地方往下走，一步一步來，不要把計畫從頭再講一遍。",
+            interruptedPrompt:
+                "[接著做] 上一輪跑到一半就停了。從斷掉的地方接著往下，不要從頭再來一遍。",
+        },
+
+        initiative: {
+            gapMinute: "{count} 分鐘",
+            gapHour: "{count} 小時",
+            gapDay: "{count} 天",
+            plan: "[主動開口] 已經 {gap} 沒有人說話了。清單上還留著：{titles}。\n這是你自己的沉默，不是使用者提的問題：用一兩句話開口，不總結對話，不說明你注意到了停頓，不需要答案就別加問號。",
+            silence: "[主動開口] 已經 {gap} 沒有人說話了，最後一句是你的。\n這是你自己的沉默，不是使用者提的問題：用一兩句話開口，不總結對話，不說明你注意到了停頓，不需要答案就別加問號。",
+        },
+
         background: {
             cancel: "取消任務",
             toolName: "背景",
@@ -142,7 +161,7 @@ const zhTW: Messages = {
             pathOnly: "路徑",
             pathOnlyHint: "不傳送內容，只把路徑交給助理，由它用工具讀取",
             rangeIgnored: "{name} 在此處無法切片，#N 已忽略——只傳送路徑。",
-            hint: "↑↓ 選擇 · Enter/Tab 插入 · #12-24 指定行 · #2 指定 PDF 頁 / 文件段 / 投影片 / 工作表 · Esc 關閉",
+            hint: "↑↓ 選擇 · #12-24 指定行 · #2 指定頁或段 · Esc 關閉",
             loading: "正在讀取工作區檔案…",
             noMatches: "目前模型下沒有符合“{query}”的檔案。",
             listFailed: "無法列出工作區檔案：{error}",
@@ -465,7 +484,7 @@ const zhTW: Messages = {
             glassSubtle: "輕",
             glassStandard: "標準",
             glassStrong: "強",
-  glassHint: "標題列、工具列與面板標頭的模糊強度；關閉則改為不透明。",
+            glassHint: "標題列、工具列與面板標頭的模糊強度；關閉則改為不透明。",
             language: "語言",
             languageHint: "立即生效，並儲存至設定檔中。",
             chatBackground: "聊天區背景",
@@ -527,6 +546,25 @@ const zhTW: Messages = {
             subtitle: "每次對話開始時送給模型的說明。",
             content: "內容",
             placeholder: "你是一個樂於助人的助理…",
+            voice: "擬人設置",
+            voiceHint:
+                "系統提示最後附加說話規則，並按人的節奏出字；程式碼仍精確，關掉則一字不加。",
+            voiceIntensity: "溫度",
+            voiceRestrained: "克制",
+            voiceNatural: "自然",
+            voiceWarm: "濃烈",
+            voiceAddress: "怎麼稱呼你",
+            voiceAddressPlaceholder: "你 / 名字，留空則不規定",
+            voiceMood: "心情",
+            voiceMoodNone: "不指定",
+            voiceMoodCalm: "平靜",
+            voiceMoodWarm: "溫和",
+            voiceMoodCheerful: "輕快",
+            voiceMoodLow: "有點累",
+            voiceMoodFocused: "專注",
+            voiceProactive: "主動搭話",
+            voiceProactiveHint:
+                "安靜久了或清單沒做完，它會先開口說一句；夜裡不打擾，每天兩條，連續沒人應就停。",
         },
 
         advanced: {
@@ -553,7 +591,7 @@ const zhTW: Messages = {
                 "讓助理畫圖：Mermaid、SVG 與 HTML 圖，儲存到 figures/。",
             pinModel: "依工作階段釘選模型",
             pinModelHint:
-                "將每個工作階段鎖定在其首次回覆的模型上：選擇器變灰。換模型會讓新模型重讀整段記錄；未釘選時仍可切換，但會先壓縮歷史。",
+                "把工作階段鎖在首次回覆的模型上，選擇器變灰；未鎖定時換模型會先壓縮歷史。",
             memoryHint: "在使用者輸入上附帶記憶提示",
             memoryHintHint:
                 "在最新訊息前加上關鍵字相符的記憶標題（200 字元內）。",
@@ -587,20 +625,14 @@ const zhTW: Messages = {
                 "啟動時與壓縮資料庫時刪除更早的日誌。0 = 永久保留。",
             payloadRetention: "日誌正文保留天數",
             payloadRetentionHint:
-                "超過這個天數後，日誌列仍保留類型、工具名、耗時、token 和記錄下來的原始大小，"
-                + "只丟掉 prompt/輸出正文——監視器的計數和排行依舊準確。要小於上面的"
-                + "「日誌保留天數」才會騰出空間。0 = 正文永久保留。",
+                "超過天數後只留指標，丟掉 prompt 與輸出正文；須小於上面的保留天數。",
             monitors: "監視器",
             monitorsHint: "每一列開啟唯讀對話框；執行中的回合在結束後可讀。",
             interactionMonitor: "互動監視器",
             interactionMonitorOff: "開啟「記錄互動」後才會顯示互動監視器。",
             logInteractions: "記錄互動",
             logInteractionsHint:
-                "把每輪 API 請求、工具輸出和 MCP 通訊寫入資料庫供監視器檢視。"
-                + "子代理任務的工具/MCP 呼叫也記在這裡（actor 為 agent:<名字>）。"
-                + "關閉後不寫這些列，但每輪的回覆與用量仍記入 api_requests，"
-                  + "對話裡的工具列只留指標和錯誤列、不留輸出預覽。"
-                  + "結束時只清掉已刪除會話的日誌，重新開啟的會話仍能看到統計。",
+                "把每輪請求、工具輸出和 MCP 通訊寫進資料庫供監視器檢視；關閉則不寫這些列。",
             agentMissions: "代理任務監視器",
             evolutionMemory: "自我演化記憶",
             experiences: "全域經驗包",
@@ -943,8 +975,7 @@ const zhTW: Messages = {
         cloudTokenHint: "以 `Authorization: Bearer <token>` 送出。",
         cloudHeaders: "附加標頭 —— 每行一個 KEY=VALUE",
         cloudBodyTemplate: "請求主體範本（JSON）",
-        cloudBodyTemplateHint:
-            "POST 的 JSON 主體；{prompt}、{agent_name}、{cwd} 與圖片欄位會自動填入。",
+        cloudBodyTemplateHint: "JSON 主體；可用 {prompt}、{agent_name}、{cwd} 與圖片欄位。",
         cloudResultPath: "結果路徑",
         cloudResultPathHint:
             "回應中存放文字的路徑。",
@@ -1052,8 +1083,7 @@ const zhTW: Messages = {
             "刪除超過保留期的日誌？聊天記錄會保留。",
         compacting2: "正在壓縮…可能需要幾秒鐘",
         vacuumAfterDelete: "刪除會話後壓縮",
-        vacuumAfterDeleteHint:
-            "刪會話只釋放列、不縮小檔案。開啟後，只要騰出 32 MB 以上就在背景重寫檔案；執行中不影響使用，但需要與資料庫等量的空閒磁碟。",
+        vacuumAfterDeleteHint: "刪會話不縮小檔案；騰出 32 MB 後在背景重寫，需等量空閒磁碟。",
         interactions: "互動記錄（{count}）",
         cacheChip: "快取 {percent}%",
         thinkingChip: "思考 {duration}",

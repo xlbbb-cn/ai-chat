@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, laz
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, setWindowVibrancy, savePastedFile, importWorkspacePaths, showNotifyCard, todoAskReply, getPendingTodoAsk, getPendingConfirm, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages } from "./api";
+import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, setWindowVibrancy, savePastedFile, importWorkspacePaths, showNotifyCard, todoAskReply, getPendingTodoAsk, getPendingConfirm, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, getActiveTodoList } from "./api";
 import type { SessionActivityView } from "./api";
 import { recordsToMessages } from "./historyRows";
 import { pickTurnSettings, type TurnSettings } from "./turnSettings";
@@ -11,6 +11,20 @@ import { ChatMessageBoundary } from "./components/ChatMessageBoundary";
 import { stripControlMarkers, stripTrailingControlMarkers } from "./turnMarkers";
 import { isActiveStatus, settleInFlight } from "./toolKinds";
 import { BackgroundTurnDriver } from "./backgroundTurns";
+import { configurePacing } from "./pacing";
+import {
+  INITIATIVE_RULES,
+  decide,
+  humanGap,
+  loadInitiativeState,
+  noteSpoke,
+  noteUserSpoke,
+  saveInitiativeState,
+  type InitiativeDecision,
+  type InitiativeInput,
+  type InitiativeState,
+} from "./initiative";
+import { ResumeStrip } from "./components/ResumeStrip";
 import { ConfirmGate } from "./components/ConfirmGate";
 import { TodoAskPanel } from "./components/TodoAskPanel";
 import { Dropdown } from "./components/Dropdown";
@@ -57,6 +71,7 @@ import type {
   WorkspaceFileEntry,
   TodoAskRequest,
   TodoAskAnswer,
+  TodoListSummary,
   ConfirmRequest,
 } from "./types";
 import { convertibleUnit, extensionOf } from "./attachments";
@@ -984,6 +999,28 @@ export default function App() {
   const [backgroundTasks, setBackgroundTasks] = useState<BackgroundTaskState[]>([]);
   /** >0 while the backend is holding the turn open for background results. */
   const [backgroundWaiting, setBackgroundWaiting] = useState(0);
+  /**
+   * The human-tone layer, mirrored from the config: `enabled` is the master
+   * switch and `proactive` lets it open a quiet chat on its own. Kept in state
+   * (not only in a ref) because the resume strip renders or disappears with it.
+   */
+  const [voiceLayer, setVoiceLayer] = useState<{ enabled: boolean; proactive: boolean }>({
+    enabled: true,
+    proactive: true,
+  });
+  /** Unfinished plan of the visible conversation (null = no active list). */
+  const [activeTodo, setActiveTodo] = useState<TodoListSummary | null>(null);
+  /** When the visible conversation last changed, per the backend. */
+  const [lastActivityMs, setLastActivityMs] = useState<number | null>(null);
+  /** `sessionId:list.updated_at` the user already pushed aside. */
+  const [resumeDismissed, setResumeDismissed] = useState<string | null>(null);
+  /** Pacing counters of the proactive layer, loaded once from localStorage. */
+  const [initiativeState, setInitiativeState] = useState<InitiativeState>(() =>
+    loadInitiativeState(),
+  );
+  /** Authoritative copy of `initiativeState` for callbacks registered once
+   *  (`sendMessage` must clear the streak without depending on the state). */
+  const initiativeStateRef = useRef<InitiativeState>(initiativeState);
   /** Transcript scroll container; its position decides whether the view
    *  follows incoming content or stays where the user left it. */
   const messagesRef = useRef<HTMLDivElement>(null);
@@ -2614,6 +2651,14 @@ export default function App() {
         notifyWhenHiddenRef.current = cfg.notify_when_hidden ?? true;
         applyTheme(cfg.theme, cfg.palette);
         applyGlassEffect(cfg.glass_effect);
+        // Voice → typing rhythm. Read before the first turn of the session, so
+        // a reply never arrives at provider speed just because the config was
+        // still loading.
+        configurePacing(cfg.voice?.enabled ?? true);
+        setVoiceLayer({
+          enabled: cfg.voice?.enabled ?? true,
+          proactive: cfg.voice?.proactive ?? true,
+        });
       })
       .catch(console.error);
     // The skill selection is workspace-scoped, so it is loaded from the
@@ -3562,6 +3607,58 @@ export default function App() {
     setBackgroundWaiting(0);
   }, [streaming]);
 
+  // ── The plan, and how long this conversation has been quiet ────────────────
+  // One read per (session, turn end): the resume strip above the composer and
+  // the proactive layer need the same list, and the panel inside the message
+  // that created it keeps its own copy.
+  useEffect(() => {
+    if (!sessionId) {
+      setActiveTodo(null);
+      return;
+    }
+    // A turn may still be writing the list, so a read now would be stale.
+    if (streaming) return;
+    let cancelled = false;
+    getActiveTodoList(sessionId)
+      .then((list) => {
+        if (!cancelled) setActiveTodo(list);
+      })
+      .catch(() => {
+        if (!cancelled) setActiveTodo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, streaming]);
+
+  // When this conversation last changed, from the backend: opening an old chat
+  // must read as "we left off at 23:41", not as "we are here now".
+  useEffect(() => {
+    if (!sessionId) {
+      setLastActivityMs(null);
+      return;
+    }
+    let cancelled = false;
+    listSessionActivity(sessionId)
+      .then((rows) => {
+        if (cancelled) return;
+        const mine = rows.find((row) => row.session_id === sessionId);
+        if (mine) setLastActivityMs(mine.updated_at_ms);
+      })
+      .catch(() => {
+        // A failed probe leaves the previous value: the strip then shows the
+        // plan without a time, which is still true.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId]);
+
+  // A turn starting or ending is this conversation's newest activity.
+  useEffect(() => {
+    setLastActivityMs(Date.now());
+  }, [streaming]);
+
   // Delay timers: initial list, live updates, and the resume hook.
   useEffect(() => {
     listTimers()
@@ -3817,6 +3914,15 @@ export default function App() {
     const autoResume = overrideText !== undefined;
     const rawText = (overrideText ?? input).trim();
     if (!rawText || streaming) return;
+
+    // An automatic resume (a timer, the proactive layer) is not the user
+    // answering, so only a typed or pasted message ends the ignore streak.
+    if (!autoResume) {
+      const answered = noteUserSpoke(initiativeStateRef.current, Date.now());
+      initiativeStateRef.current = answered;
+      saveInitiativeState(answered);
+      setInitiativeState(answered);
+    }
 
     // The conversation is starting, so a maintenance report bubble has done
     // its job; it must not reappear over a later empty chat.
@@ -5750,6 +5856,130 @@ export default function App() {
         })
       : t("app.contextUsage", { percent: usagePercent });
 
+  /**
+   * Unfinished titles of the active list, in list order — and only while that
+   * list belongs to the conversation on screen. The fetch resolves a moment
+   * after a session switch, and a count from the previous chat must never be
+   * shown (or handed to the proactive chain as material) under the new one.
+   */
+  const resumePending = useMemo(
+    () =>
+      activeTodo && activeTodo.session_id === sessionId
+        ? activeTodo.todos
+            .filter((todo) => todo.status === "pending" || todo.status === "in_progress")
+            .map((todo) => todo.title)
+        : [],
+    [activeTodo, sessionId],
+  );
+
+  // ── Speaking first (the proactive half of the voice layer) ─────────────────
+  // The chain (`src/initiative.ts`) is asked once a minute and answers either
+  // with a veto reason or with a decision to speak. Both the probe and the
+  // action are re-assigned on every render and reached through a ref, so the
+  // interval never reads a turn / gate / composer state from a stale closure —
+  // which, for this feature, is the difference between "quiet" and "interrupts
+  // you mid-sentence".
+  const initiativeProbeRef = useRef<(() => InitiativeInput | null) | null>(null);
+  const initiativeSpeakRef = useRef<
+    | ((
+        probe: InitiativeInput,
+        decision: Extract<InitiativeDecision, { speak: true }>,
+      ) => void)
+    | null
+  >(null);
+  initiativeStateRef.current = initiativeState;
+  initiativeProbeRef.current = () => {
+    if (!sessionId) return null;
+    const tail = messages[messages.length - 1];
+    return {
+      nowMs: Date.now(),
+      enabled: voiceLayer.enabled,
+      proactive: voiceLayer.proactive,
+      streaming,
+      // A turn in another conversation means the user is busy elsewhere.
+      backgroundTurn: driversRef.current.size > 0,
+      gateOpen: gateKind !== null,
+      composing: input.trim().length > 0,
+      visible: document.visibilityState === "visible",
+      sessionId,
+      lastActivityMs,
+      lastRole: tail?.role ?? null,
+      pendingTodos: resumePending,
+      state: initiativeState,
+    };
+  };
+  initiativeSpeakRef.current = (probe, decision) => {
+    const gap = humanGap(decision.gapMs);
+    const gapText =
+      gap.unit === "minute"
+        ? t("app.initiative.gapMinute", { count: gap.value })
+        : gap.unit === "hour"
+          ? t("app.initiative.gapHour", { count: gap.value })
+          : t("app.initiative.gapDay", { count: gap.value });
+    const text =
+      decision.material === "plan"
+        ? t("app.initiative.plan", {
+            gap: gapText,
+            titles: probe.pendingTodos.slice(0, 3).join(" · "),
+          })
+        : t("app.initiative.silence", { gap: gapText });
+    const next = noteSpoke(probe);
+    initiativeStateRef.current = next;
+    saveInitiativeState(next);
+    setInitiativeState(next);
+    // The line itself comes from an ordinary turn whose user message is the
+    // kickoff — the same path a fired timer takes. History, pacing, the voice
+    // block and the tool loop then behave exactly as they do for a typed
+    // prompt, and no second write path into the transcript has to exist.
+    if (probe.sessionId) {
+      setPendingAutoPrompts((prev) => [
+        ...prev,
+        { text, session_id: probe.sessionId as string },
+      ]);
+    }
+  };
+  useEffect(() => {
+    if (!voiceLayer.enabled || !voiceLayer.proactive) return;
+    const id = window.setInterval(() => {
+      const probe = initiativeProbeRef.current?.();
+      if (!probe) return;
+      const decision = decide(probe);
+      if (!decision.speak) return;
+      initiativeSpeakRef.current?.(probe, decision);
+    }, INITIATIVE_RULES.tickMs);
+    return () => window.clearInterval(id);
+  }, [voiceLayer.enabled, voiceLayer.proactive]);
+
+  // ── The resume strip ───────────────────────────────────────────────────────
+  // What is left of the plan, and when this conversation stopped moving. The
+  // key is what the dismissal is remembered against: a list that changes (a new
+  // `updated_at`) is a different offer, so it comes back once.
+  const newestMessage = messages[messages.length - 1];
+  const resumeInterrupted =
+    newestMessage?.role === "assistant" &&
+    (newestMessage.status === "stopped" || newestMessage.status === "error");
+  const resumeKey =
+    activeTodo && activeTodo.session_id === sessionId
+      ? `${activeTodo.session_id}:${activeTodo.updated_at}`
+      : resumeInterrupted
+        ? `${sessionId}:interrupted`
+        : null;
+  const handleResume = useCallback(() => {
+    if (!sessionId) return;
+    const titles = resumePending.slice(0, 5).join(" · ");
+    setPendingAutoPrompts((prev) => [
+      ...prev,
+      {
+        text:
+          resumePending.length > 0 && titles
+            ? t("app.resume.prompt", { titles })
+            : t("app.resume.interruptedPrompt"),
+        session_id: sessionId,
+      },
+    ]);
+    setResumeDismissed(resumeKey);
+  }, [sessionId, resumePending, resumeKey, t]);
+
   return (
     <div className="app-layout">
       <TitleBar
@@ -5881,6 +6111,13 @@ export default function App() {
                 notifyWhenHiddenRef.current = cfg.notify_when_hidden ?? true;
                 applyTheme(cfg.theme, cfg.palette);
                 applyGlassEffect(cfg.glass_effect);
+                // Settings changed the voice layer: the next reply follows the
+                // new rhythm without a restart.
+                configurePacing(cfg.voice?.enabled ?? true);
+                setVoiceLayer({
+                  enabled: cfg.voice?.enabled ?? true,
+                  proactive: cfg.voice?.proactive ?? true,
+                });
                 if (isLocale(cfg.language)) setLocale(cfg.language);
               }}
             />
@@ -6369,6 +6606,18 @@ export default function App() {
 
         {/* Input */}
         <div className="input-area" ref={inputAreaRef} style={{ position: "relative", flexDirection: "column", alignItems: "stretch" }}>
+          {/* The unfinished plan, and the offer to pick it back up: nothing was
+              said, so nothing is written into the transcript. Only while the
+              turn is idle, and only while the voice layer is on. */}
+          {voiceLayer.enabled && !streaming && resumeKey !== null && resumeDismissed !== resumeKey && (
+            <ResumeStrip
+              pending={resumePending}
+              atMs={lastActivityMs}
+              interrupted={resumeInterrupted}
+              onResume={handleResume}
+              onDismiss={() => setResumeDismissed(resumeKey)}
+            />
+          )}
           {timers.length > 0 && (
             <div className="timer-bar" role="status" aria-live="polite">
               <span className="timer-bar-title">

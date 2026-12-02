@@ -154,6 +154,26 @@ const en = {
                 "Keeps the machine awake while a timer or a turn is pending.",
         },
 
+        resume: {
+            planStale: "Left off at {time} · {count} unfinished",
+            plan: "{count} unfinished",
+            interrupted: "The last turn stopped halfway",
+            resume: "Continue",
+            dismiss: "Leave it",
+            prompt: "[Resume] Pick the unfinished list back up: {titles}. Continue from where it stopped, one step at a time, and do not re-explain the plan from the start.",
+            interruptedPrompt:
+                "[Resume] The last turn stopped halfway. Continue from where it broke off — do not start over.",
+        },
+
+        initiative: {
+            gapMinute: "{count} minutes",
+            gapHour: "{count} hours",
+            gapDay: "{count} days",
+            plan: "[Proactive check-in] Nobody has spoken for {gap}. Still open on the list: {titles}.\nThis is your own silence, not a request: one short line, no summary, no remark about the pause, no question mark unless you need an answer.",
+            silence:
+                "[Proactive check-in] Nobody has spoken for {gap}, and the last line was yours.\nThis is your own silence, not a request: one short line, no summary, no remark about the pause, no question mark unless you need an answer.",
+        },
+
         background: {
             cancel: "Cancel task",
             toolName: "Background",
@@ -162,14 +182,13 @@ const en = {
         fileMention: {
             title: "Insert file reference",
             converts: "text",
-            convertsHint:
-                "Converted to Markdown before sending — #2 quotes a PDF page, a paragraph, a slide or a sheet",
+            convertsHint: "Sent as Markdown — #2 quotes one page, paragraph, slide or sheet",
             pathOnly: "path",
             pathOnlyHint:
                 "Content is not sent — the assistant gets the path and can read the file with a tool",
             rangeIgnored:
                 "{name} cannot be sliced here — the range was ignored and only the path is sent",
-            hint: "↑↓ choose · Enter/Tab insert · #12-24 for lines · #2 for a PDF page, a paragraph, a slide or a sheet · Esc close",
+            hint: "↑↓ choose · #12-24 picks lines · #2 picks a page or paragraph · Esc closes",
             loading: "Loading workspace files…",
             noMatches: "No file matches “{query}” for this model.",
             listFailed: "Could not list workspace files: {error}",
@@ -524,7 +543,7 @@ const en = {
             glassSubtle: "Subtle",
             glassStandard: "Standard",
             glassStrong: "Strong",
-  glassHint: "Blur the titlebar, toolbar and panel headers; off makes them opaque.",
+            glassHint: "Blur the titlebar, toolbar and panel headers; off makes them opaque.",
             language: "Language",
             languageHint: "Applies immediately and is stored in your configuration.",
             chatBackground: "Chat background",
@@ -587,6 +606,25 @@ const en = {
             subtitle: "Instructions sent at the start of every conversation.",
             content: "Content",
             placeholder: "You are a helpful assistant…",
+            voice: "Humanization",
+            voiceHint:
+                "Adds style rules and a human typing pace; code stays exact. Off adds nothing.",
+            voiceIntensity: "Warmth",
+            voiceRestrained: "Restrained",
+            voiceNatural: "Natural",
+            voiceWarm: "Warm",
+            voiceAddress: "Calls you",
+            voiceAddressPlaceholder: "a name — blank for none",
+            voiceMood: "Mood",
+            voiceMoodNone: "None",
+            voiceMoodCalm: "Calm",
+            voiceMoodWarm: "Close",
+            voiceMoodCheerful: "Cheerful",
+            voiceMoodLow: "Tired",
+            voiceMoodFocused: "Focused",
+            voiceProactive: "Speaks first",
+            voiceProactiveHint:
+                "Speaks first after a long quiet or with work left: silent 23–08, twice a day.",
         },
 
         advanced: {
@@ -617,7 +655,7 @@ const en = {
                 "Let the assistant draw Mermaid, SVG and HTML figures, saved to figures/.",
             pinModel: "Pin model per conversation",
             pinModelHint:
-                "Lock each conversation to the model of its first reply: the picker greys out. A switch re-reads the whole transcript under the new model; unpinned switches are kept but summarize the history first.",
+                "Lock to the first model, greying the picker; unpinned switching summarizes first.",
             memoryHint: "Memory hint on user input",
             memoryHintHint:
                 "Add keyword-matched memory titles (under 200 chars) to the newest message.",
@@ -652,24 +690,14 @@ const en = {
                 "Delete logs older than this at startup and on Compact DB. 0 = keep forever.",
             payloadRetention: "Payload text kept (days)",
             payloadRetentionHint:
-                "Past this window a log row keeps its type, tool, duration, tokens "
-                + "and recorded size, and loses only the prompt/output text — the "
-                  + "monitor's counts and ranking stay exact. Must be shorter than the "
-                  + "retention above to free anything. 0 = keep the text forever.",
+                "Past this a row keeps metrics, losing prompt and output text; must be shorter.",
             monitors: "Monitors",
             monitorsHint: "Each row opens a read-only dialog; a running turn shows after it ends.",
             interactionMonitor: "Interaction monitor",
             interactionMonitorOff: "The interaction monitor appears once recording is on.",
             logInteractions: "Record interactions",
             logInteractionsHint:
-                "Save API rounds, tool output and MCP traffic for the monitor. "
-                + "Mission (sub-agent) tool and MCP calls are logged too, with "
-                  + "`agent:<name>` as the actor. "
-                + "Off = no such rows are written, while the per-round response "
-                  + "and usage still go to `api_requests`, and a tool row keeps its "
-                  + "metrics and its error line but no output preview. On quit only the "
-                  + "log of a deleted conversation is dropped, so reopening one keeps "
-                  + "its monitor stats.",
+                "Write rounds, tool output and MCP traffic for the monitors; off skips them.",
             agentMissions: "Agent missions monitor",
             evolutionMemory: "Evolution memory",
             experiences: "Experience packages",
@@ -784,10 +812,9 @@ const en = {
         builtIn: "Built-In Tool Set",
         autoAccept: "AutoAccept Mode",
         parallelTools: "Parallel tool calls",
-        parallelToolsHint:
-            "Independent calls of one round run at the same time. Writes, memory, todos and timers stay sequential.",
+        parallelToolsHint: "Independent calls run together; writes, memory and timers stay in order.",
         parallelCount: "Calls at once",
-        parallelCountHint: "How many independent calls of one round may run at once (1–8). 1 is strictly sequential.",
+        parallelCountHint: "How many independent calls may run at once (1–8). 1 is strictly sequential.",
         lockedBadge: "Required",
         lockedBySelfEvolution:
             "Required by self-evolution mode — it cannot be switched off.",
@@ -1141,8 +1168,7 @@ const en = {
             "Delete logs older than the retention window? Chat history is kept.",
         compacting2: "Compacting… this can take a few seconds",
         vacuumAfterDelete: "Compact after deleting a chat",
-        vacuumAfterDeleteHint:
-            "Deleting a conversation frees rows, not disk. With this on the file is rewritten afterwards (in the background) once at least 32 MB became free; the rewrite needs free space equal to the database size.",
+        vacuumAfterDeleteHint: "Deleting a chat frees rows, not disk; past 32 MB it rewrites in the background.",
         interactions: "Interactions ({count})",
         cacheChip: "Cache {percent}%",
         thinkingChip: "thought {duration}",

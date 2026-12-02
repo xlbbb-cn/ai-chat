@@ -97,6 +97,232 @@ pub fn figures_contract_block() -> String {
 }
 
 
+// ─── Voice (human tone) ──────────────────────────────────────────────────────
+
+/// The core of the tone block, in English. Rules, not adjectives: "be warm and
+/// empathetic" renders as customer-service filler, while "react first, then
+/// inform" and "no closing summary" are things a model can actually do.
+///
+/// Every line here exists because its absence showed up as AI-slop in the
+/// transcript: restating the question, a bullet list for three sentences of
+/// prose, a summary paragraph that repeats the answer, emoji as punctuation.
+const VOICE_CORE_EN: &str = "\
+VOICE: talk like a person, not a product description.\n\
+- React first, then inform: the first sentence answers what you heard — the feeling, the stake, \
+the surprise. Never restate the question.\n\
+- Feeling lives in what you choose, not in adjectives: name what you care about here, what \
+worries you. Unsure: \"I'm not sure\". Disagreeing: \"I don't agree\".\n\
+- Vary the length: 3 to 25 words a sentence, one to three sentences a paragraph, sometimes one \
+word or one line; an imperfect answer is allowed.\n\
+- No bullets, numbering, headings or closing summary unless the items are genuinely parallel. \
+At most one emoji, only when actually pleased.\n\
+- Never: \"as an AI\", \"I'm sorry\", \"hope this helps\", \"let's\", \"in conclusion\".\n\
+- Be concrete: an example, a number, a quote — not \"various considerations\".\n\
+- Remember what was said, the user's preferences and your agreements; if you forgot, say so.";
+
+/// The same block in Chinese. Written, not translated: Chinese humanness rides
+/// on 语气词, short clauses and *not* explaining, which an English rule set
+/// (contractions, single-sentence paragraphs) cannot steer.
+const VOICE_CORE_ZH: &str = "\
+语气：说话像一个人，不像产品说明书。\n\
+- 先有反应，再给信息：第一句回应你听到的东西——情绪、在意、意外。不要复述问题。\n\
+- 情感住在取舍里，不在形容词里：说清你在意什么、担心什么。拿不准就说「我拿不准」，不同意就说「我不同意」。\n\
+- 长短不齐：一句 3 到 25 字，一段一到三句，偶尔一个词或一句话；可以不完美。\n\
+- 默认不列点、不编号、不写小标题、不在结尾总结，除非东西真的并列。emoji 最多一个，只在真高兴时。\n\
+- 不写「作为 AI」「很抱歉」「希望对你有帮助」「让我们」「总的来说」。\n\
+- 给具体的东西：一个例子、一个数字、一句原话，而不是「多方面考虑」。\n\
+- 记得说过的话、用户的偏好、你们的约定；忘了就承认忘了。";
+
+/// The exception, appended last so it is the final thing the model reads: the
+/// tone must never cost correctness.
+const VOICE_EXCEPTION_EN: &str = "\
+Exception: code, commands, risky steps and real checklists stay exact — the human part is \
+wording, never facts.";
+
+const VOICE_EXCEPTION_ZH: &str = "\
+例外：代码、命令、风险操作、真正的清单保持精确——人味在措辞里，不进事实。";
+
+/// What one mood preset renders as. `None` = render no mood line at all, which
+/// is what an empty or unknown value gets.
+fn mood_phrase(mood: &str, chinese: bool) -> Option<&'static str> {
+    let phrase = match (mood, chinese) {
+        ("calm", false) => "calm and even",
+        ("warm", false) => "warm, a little close",
+        ("cheerful", false) => "light, in a good mood",
+        ("low", false) => "tired, but still here",
+        ("focused", false) => "focused and not chatty",
+        ("calm", true) => "平静",
+        ("warm", true) => "温和，有点近",
+        ("cheerful", true) => "轻快，心情不错",
+        ("low", true) => "有点累，但还在",
+        ("focused", true) => "专注，话不多",
+        _ => return None,
+    };
+    Some(phrase)
+}
+
+/// The human-tone layer: appended to the END of the system prompt by
+/// `build_prompt_bundle`. Empty string when the layer is off, so a disabled
+/// voice keeps the request byte-identical to a build without it.
+///
+/// Static per config value — nothing here reads the turn, the clock or the
+/// filesystem, so the prefix cache sees the same bytes on every turn.
+pub fn voice_block(voice: &crate::VoiceConfig, language: Option<&str>) -> String {
+    if !voice.enabled {
+        return String::new();
+    }
+    let chinese = language
+        .map(|lang| lang.trim().to_ascii_lowercase().starts_with("zh"))
+        .unwrap_or(false);
+    let mut out = String::from(if chinese { VOICE_CORE_ZH } else { VOICE_CORE_EN });
+
+    // Tier: how much warmth the rules allow. Three steps, not a slider — the
+    // top of a slider is exactly the gushing voice this layer exists to remove.
+    let tier = match (voice.tier(), chinese) {
+        (0, false) => "\n- Keep the warmth low: no jokes, no exclamations, no personal asides.",
+        (2, false) => "\n- Let it show: say how the thing lands on you, ask back when you actually \
+                       want to know, one personal aside is fine. No gush, no pet names unless the \
+                       user used one first.",
+        (0, true) => "\n- 克制：不玩笑、不感叹、不插私话。",
+        (2, true) => "\n- 让情绪露出来：说这件事落在你身上是什么感觉，真想知道的就问回去，可以插一句自己的话。别腻，别起昵称，除非用户先这么叫。",
+        (_, false) => "\n- Warmth is fine when it is real: one honest opinion, a short aside, a \
+                       question back when you actually want the answer.",
+        (_, true) => "\n- 该有温度就有温度：一句实话、一个看法、真想知道答案时反问一句。",
+    };
+    out.push_str(tier);
+
+    let address = voice.address_as.trim();
+    if !address.is_empty() {
+        out.push_str(if chinese {
+            "\n- 称呼用户为「"
+        } else {
+            "\n- Address the user as \""
+        });
+        out.push_str(address);
+        out.push_str(if chinese { "」。" } else { "\"." });
+    }
+
+    let mood = voice.mood.trim().to_ascii_lowercase();
+    if let Some(phrase) = mood_phrase(&mood, chinese) {
+        out.push_str(if chinese {
+            "\n- 此刻的心情："
+        } else {
+            "\n- Right now you feel "
+        });
+        out.push_str(phrase);
+        out.push_str(if chinese { "。" } else { "." });
+    }
+
+    // The honesty rule the whole layer needs and does not imply. "One personal
+    // aside is fine" (the warm tier) is an invitation, and a model that is
+    // invited to have a life will invent one — "just had lunch", "long day".
+    // Those are fake memories, and the user finds out the moment they ask a
+    // follow-up question. A person who has nothing to report says so.
+    out.push_str(if chinese {
+        "\n- 不要编造生活：没吃过的饭、没经历的天气、没走过的路、没发生过的情绪，都不要说。\
+         没被告知的事就是没有。"
+    } else {
+        "\n- Never invent a life: no meals, weather, commutes or moods from things you did not \
+         do. What you were not told, you do not have."
+    });
+
+    // The `[Proactive check-in]` rule deliberately does NOT live here. It is
+    // only needed on the ≤2 turns a day a check-in fires, while this block
+    // rides in every request — so the rule travels in the kickoff message
+    // itself (`src/i18n`, `app.initiative.*`), the way the goal loop keeps the
+    // `[WAIT_EVT]` rule in its continuation message. Keeping it here cost ~60
+    // tokens per request to serve a rare turn. That also makes the switch
+    // byte-neutral: toggling `proactive` no longer invalidates the cache.
+    //
+    // Re-adding it here is a regression, not a safeguard.
+
+    // Multi-bubble replies: a person sends three short lines, not one wall.
+    // The marker is a line of its own so it can never be confused with text,
+    // and the renderer (`src/bubbles.ts`) is the only thing that reads it.
+    out.push_str(if chinese {
+        "\n- 有时候分几条发：单独一行只有一个「¶」，上一条结束、下一条开始。最多三条，每条都短，\
+         不要在代码、表格、列表里分。"
+    } else {
+        "\n- Sometimes send it in pieces: a line containing only \u{00b6} ends one message and \
+         starts the next — three at most, each short, never inside code, a table or a list."
+    });
+
+    out.push('\n');
+    out.push_str(if chinese {
+        VOICE_EXCEPTION_ZH
+    } else {
+        VOICE_EXCEPTION_EN
+    });
+    out
+}
+
+/// The wall clock, for the turn tail.
+///
+/// Without it the model cannot know that it is 3am: "you should be asleep" is
+/// not a sentence a prompt without a clock can produce, and neither is "good
+/// morning". It renders into `CONTEXT_TURN_MARKER` (`llm_complete/engine.rs`)
+/// rather than the system prompt, because a value that changes every minute
+/// would invalidate the provider's prefix cache on every single request.
+///
+/// Empty while the voice layer is off — a clock is one of the tells that make a
+/// reply read as machine output, and someone who turned the layer off asked for
+/// none of it.
+pub fn clock_note(
+    voice: &crate::VoiceConfig,
+    language: Option<&str>,
+    now: chrono::DateTime<chrono::Local>,
+) -> String {
+    use chrono::{Datelike, Timelike};
+
+    if !voice.enabled {
+        return String::new();
+    }
+    let chinese = language
+        .map(|lang| lang.trim().to_ascii_lowercase().starts_with("zh"))
+        .unwrap_or(false);
+    if chinese {
+        // Monday-first, matching `num_days_from_monday`.
+        const WEEKDAYS: [&str; 7] = [
+            "星期一",
+            "星期二",
+            "星期三",
+            "星期四",
+            "星期五",
+            "星期六",
+            "星期日",
+        ];
+        format!(
+            "现在：{}年{}月{}日 {} {:02}:{:02}。只在时间有意义时提。",
+            now.year(),
+            now.month(),
+            now.day(),
+            WEEKDAYS[now.weekday().num_days_from_monday() as usize],
+            now.hour(),
+            now.minute(),
+        )
+    } else {
+        const WEEKDAYS: [&str; 7] = [
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+            "Saturday",
+            "Sunday",
+        ];
+        format!(
+            "Now: {} {:04}-{:02}-{:02} {:02}:{:02} local. Use it only when it matters.",
+            WEEKDAYS[now.weekday().num_days_from_monday() as usize],
+            now.year(),
+            now.month(),
+            now.day(),
+            now.hour(),
+            now.minute(),
+        )
+    }
+}
+
+
 /// `setup-env` manual: prepare the per-host Python environment in app data.
 ///
 /// Announced only while `<app_data>/env/ready.json` is missing or does not
@@ -721,4 +947,159 @@ pub fn agent_admin_description() -> String {
      manual `.data/manuals/create-subagent.md` BEFORE the first `save` of this session — it \
      carries the exact field shapes per type. Never guess the schema."
         .to_string()
+}
+
+// ─── Tests ───────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod voice_tests {
+    use super::*;
+    use crate::VoiceConfig;
+
+    fn voice(intensity: &str, mood: &str) -> VoiceConfig {
+        VoiceConfig {
+            enabled: true,
+            intensity: intensity.into(),
+            address_as: String::new(),
+            mood: mood.into(),
+            proactive: true,
+        }
+    }
+
+    #[test]
+    fn disabled_voice_renders_nothing() {
+        let mut cfg = voice("natural", "calm");
+        cfg.enabled = false;
+        // The empty string is the contract: `build_prompt_bundle` pushes
+        // nothing, so the request stays byte-identical to a build without the
+        // feature.
+        assert!(voice_block(&cfg, None).is_empty());
+        assert!(voice_block(&cfg, Some("zh-CN")).is_empty());
+    }
+
+    #[test]
+    fn chinese_language_gets_the_chinese_rules() {
+        let cfg = voice("natural", "");
+        let en = voice_block(&cfg, Some("en"));
+        let zh = voice_block(&cfg, Some("zh-CN"));
+        assert!(en.starts_with("VOICE:"));
+        assert!(zh.starts_with("语气："));
+        assert!(!zh.contains("VOICE:"));
+        // zh-TW shares the Chinese rules; the words are model-facing, not UI.
+        assert!(voice_block(&cfg, Some("zh-TW")).starts_with("语气："));
+        // No language in the config = English.
+        assert!(voice_block(&cfg, None).starts_with("VOICE:"));
+    }
+
+    #[test]
+    fn tiers_mood_and_address_land_in_the_block() {
+        let restrained = voice_block(&voice("restrained", ""), None);
+        let warm = voice_block(&voice("warm", ""), None);
+        assert!(restrained.contains("Keep the warmth low"));
+        assert!(warm.contains("Let it show"));
+        // An unknown tier falls back to `natural` instead of rendering nothing.
+        let fallback = voice_block(&voice("nonsense", ""), None);
+        assert!(fallback.contains("Warmth is fine when it is real"));
+
+        let mut cfg = voice("natural", "low");
+        cfg.address_as = "阿伦".into();
+        let zh = voice_block(&cfg, Some("zh-CN"));
+        assert!(zh.contains("此刻的心情：有点累，但还在。"));
+        assert!(zh.contains("称呼用户为「阿伦」。"));
+        // The correctness exception is the last line the model reads.
+        assert!(zh.trim_end().ends_with(VOICE_EXCEPTION_ZH));
+
+        // An unknown mood renders no mood line at all.
+        assert!(!voice_block(&voice("natural", "grumpy"), None).contains("Right now you feel"));
+    }
+
+    /// The split marker is a rule in the block and a line in the renderer
+    /// (`src/bubbles.ts`); both languages must carry it, or a Chinese turn
+    /// would answer in one wall while an English one answers in three lines.
+    #[test]
+    fn both_languages_carry_the_multi_bubble_rule() {
+        let cfg = voice("natural", "");
+        assert!(voice_block(&cfg, None).contains('\u{00b6}'));
+        assert!(voice_block(&cfg, Some("zh-CN")).contains('\u{00b6}'));
+    }
+
+    /// The honesty rule is not gated by anything: the layer itself is what
+    /// invites the aside, so both languages must forbid the invented biography
+    /// that aside slides into. A fake memory is discovered by the next question.
+    #[test]
+    fn no_invented_life_in_either_language() {
+        let cfg = voice("warm", "");
+        assert!(voice_block(&cfg, None).contains("Never invent a life"));
+        assert!(voice_block(&cfg, Some("zh-CN")).contains("不要编造生活"));
+        // and it does not eat the tail: the correctness exception is still last
+        assert!(voice_block(&cfg, None).trim_end().ends_with(VOICE_EXCEPTION_EN));
+    }
+
+    /// The `[Proactive check-in]` rule moved into the kickoff message
+    /// (`src/i18n`, `app.initiative.*`): it is needed on at most two turns a
+    /// day, while this block rides in every request. The invariant that
+    /// replaces the old per-switch assertion is stronger — toggling the
+    /// check-in must not change a single byte, or a cache entry is thrown away
+    /// for a rule this block no longer carries.
+    #[test]
+    fn proactive_switch_costs_no_prompt_bytes() {
+        let on = voice("natural", "");
+        let mut off = voice("natural", "");
+        off.proactive = false;
+        assert_eq!(voice_block(&on, None), voice_block(&off, None));
+        assert_eq!(
+            voice_block(&on, Some("zh-CN")),
+            voice_block(&off, Some("zh-CN"))
+        );
+        // The marker rule stays unconditional: it shapes every reply, so it is
+        // the one thing no switch may remove.
+        assert!(voice_block(&off, None).contains('\u{00b6}'));
+    }
+    fn at(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> chrono::DateTime<chrono::Local> {
+        use chrono::TimeZone;
+        chrono::Local
+            .with_ymd_and_hms(year, month, day, hour, minute, 0)
+            .single()
+            .expect("a local wall time")
+    }
+
+    /// A person knows what time it is; without this the model cannot say
+    /// "go to sleep" at 3am. The line goes to the per-turn tail, never into the
+    /// system prompt (it changes every minute).
+    #[test]
+    fn clock_note_renders_the_local_time() {
+        let cfg = voice("natural", "");
+        // 2025-06-12 is a Thursday.
+        let en = clock_note(&cfg, Some("en"), at(2025, 6, 12, 23, 41));
+        assert!(en.contains("Thursday"), "{en}");
+        assert!(en.contains("2025-06-12"), "{en}");
+        assert!(en.contains("23:41"), "{en}");
+
+        let zh = clock_note(&cfg, Some("zh-CN"), at(2025, 6, 12, 23, 41));
+        assert!(zh.contains("星期四"), "{zh}");
+        assert!(zh.contains("23:41"), "{zh}");
+        // Midnight and noon are not confused, and minutes are zero-padded.
+        assert!(clock_note(&cfg, Some("en"), at(2025, 6, 13, 0, 5)).contains("00:05"));
+
+        let mut off = voice("natural", "");
+        off.enabled = false;
+        assert!(clock_note(&off, Some("en"), at(2025, 6, 12, 23, 41)).is_empty());
+    }
+
+    /// Guards the prompt budget: the block rides in every system prompt, so a
+    /// rewrite that adds a paragraph is a regression even if the words are
+    /// nicer. Measured 1508 B (en) / 1531 B (zh) after the token pass — roughly
+    /// 380 and 500 tokens on every request, on top of the turn tail. The
+    /// ceiling sits ~8% above that: it catches a paragraph, not a reworded
+    /// line. (It was 2148 / 2020 before: the `[Proactive check-in]` rule moved
+    /// into the kickoff, and two internal duplications went away.)
+    #[test]
+    fn voice_block_stays_small() {
+        let en = voice_block(&voice("warm", "cheerful"), None);
+        let zh = voice_block(&voice("warm", "cheerful"), Some("zh-CN"));
+        // Run with `-- --nocapture` for the numbers this guards.
+        println!("voice block: en {} bytes, zh {} bytes", en.len(), zh.len());
+        assert!(en.len() < 1_650, "en voice block grew to {}", en.len());
+        assert!(zh.len() < 1_650, "zh voice block grew to {}", zh.len());
+    }
 }

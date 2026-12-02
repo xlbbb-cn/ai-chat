@@ -130,6 +130,25 @@ const zhCN: Messages = {
             sleepLockHint: "有定时器或回合在等，系统会保持唤醒。",
         },
 
+        resume: {
+            planStale: "上次停在 {time} · 还有 {count} 件没做完",
+            plan: "还有 {count} 件没做完",
+            interrupted: "上一轮停在了半路",
+            resume: "继续",
+            dismiss: "先放着",
+            prompt: "[接着做] 把没做完的清单继续下去：{titles}。从停下的地方往下走，一步一步来，不要把计划从头再讲一遍。",
+            interruptedPrompt:
+                "[接着做] 上一轮跑到一半就停了。从断掉的地方接着往下，不要从头再来一遍。",
+        },
+
+        initiative: {
+            gapMinute: "{count} 分钟",
+            gapHour: "{count} 小时",
+            gapDay: "{count} 天",
+            plan: "[主动开口] 已经 {gap} 没人说话了。清单上还留着：{titles}。\n这是你自己的沉默，不是用户提的问题：用一两句话开口，不总结对话，不说明你注意到了停顿，不需要答案就别加问号。",
+            silence: "[主动开口] 已经 {gap} 没人说话了，最后一句是你的。\n这是你自己的沉默，不是用户提的问题：用一两句话开口，不总结对话，不说明你注意到了停顿，不需要答案就别加问号。",
+        },
+
         background: {
             cancel: "取消任务",
             toolName: "后台",
@@ -142,7 +161,7 @@ const zhCN: Messages = {
             pathOnly: "路径",
             pathOnlyHint: "不发送内容，只把路径交给助手，由它用工具读取",
             rangeIgnored: "{name} 在此处无法切片，#N 已忽略——只发送路径。",
-            hint: "↑↓ 选择 · Enter/Tab 插入 · #12-24 指定行 · #2 指定 PDF 页 / 文档段 / 幻灯片 / 工作表 · Esc 关闭",
+            hint: "↑↓ 选择 · #12-24 指定行 · #2 指定页或段 · Esc 关闭",
             loading: "正在读取工作区文件…",
             noMatches: "当前模型下没有匹配“{query}”的文件。",
             listFailed: "无法列出工作区文件：{error}",
@@ -465,7 +484,7 @@ const zhCN: Messages = {
             glassSubtle: "轻",
             glassStandard: "标准",
             glassStrong: "强",
-  glassHint: "标题栏、工具栏和面板头部的模糊强度；关闭则不透明。",
+            glassHint: "标题栏、工具栏和面板头部的模糊强度；关闭则不透明。",
             language: "语言",
             languageHint: "立即生效，并保存到配置中。",
             chatBackground: "聊天区背景",
@@ -527,6 +546,25 @@ const zhCN: Messages = {
             subtitle: "每次对话开始时发给模型的说明。",
             content: "内容",
             placeholder: "你是一个乐于助人的助手…",
+            voice: "拟人设置",
+            voiceHint:
+                "系统提示末尾追加说话规则，并按人的节奏出字；代码仍精确，关掉则一字不加。",
+            voiceIntensity: "温度",
+            voiceRestrained: "克制",
+            voiceNatural: "自然",
+            voiceWarm: "浓烈",
+            voiceAddress: "怎么称呼你",
+            voiceAddressPlaceholder: "你 / 名字，留空则不规定",
+            voiceMood: "心情",
+            voiceMoodNone: "不指定",
+            voiceMoodCalm: "平静",
+            voiceMoodWarm: "温和",
+            voiceMoodCheerful: "轻快",
+            voiceMoodLow: "有点累",
+            voiceMoodFocused: "专注",
+            voiceProactive: "主动搭话",
+            voiceProactiveHint:
+                "安静久了或清单没做完，它会先开口说一句；夜里不打扰，每天两条，连着没人应就停。",
         },
 
         advanced: {
@@ -553,7 +591,7 @@ const zhCN: Messages = {
                 "让助手画图：Mermaid、SVG 和 HTML 图，保存到 figures/。",
             pinModel: "按会话钉住模型",
             pinModelHint:
-                "把每个会话锁定在它首次回复的模型上：选择器变灰。换模型会让新模型重读整段记录；未钉住时仍可切换，但会先压缩历史。",
+                "把会话锁在首次回复的模型上，选择器变灰；未锁定时换模型会先压缩历史。",
             memoryHint: "在用户输入上附带记忆提示",
             memoryHintHint:
                 "在最新消息前加上关键词匹配的记忆标题（200 字符内）。",
@@ -587,20 +625,14 @@ const zhCN: Messages = {
                 "启动时和压缩数据库时删除更早的日志。0 = 永久保留。",
             payloadRetention: "日志正文保留天数",
             payloadRetentionHint:
-                "超过这个天数后，日志行仍保留类型、工具名、耗时、token 和记录下来的原始大小，"
-                + "只丢掉 prompt/输出正文——监视器的计数和排行依旧准确。要小于上面的"
-                + "「日志保留天数」才会腾出空间。0 = 正文永久保留。",
+                "超过天数后只留指标，丢掉 prompt 与输出正文；须小于上面的保留天数。",
             monitors: "监视器",
             monitorsHint: "每行打开只读对话框；运行中的回合在结束后可读。",
             interactionMonitor: "交互监视器",
             interactionMonitorOff: "开启「记录交互」后才会显示交互监视器。",
             logInteractions: "记录交互",
             logInteractionsHint:
-                "把每轮 API 请求、工具输出和 MCP 通信写入数据库供监视器查看。"
-                + "子代理任务的工具/MCP 调用也记在这里（actor 为 agent:<名字>）。"
-                + "关闭后不写这些行，但每轮的回复与用量仍记入 api_requests，"
-                  + "对话里的工具行只留指标和错误行、不留输出预览。"
-                  + "退出时只清掉已删除会话的日志，重新打开的会话仍能看到统计。",
+                "把每轮请求、工具输出和 MCP 通信写进库供监视器查看；关闭则不写这些行。",
             agentMissions: "智能体任务监视器",
             evolutionMemory: "自进化记忆",
             experiences: "全局经验包",
@@ -943,8 +975,7 @@ const zhCN: Messages = {
         cloudTokenHint: "以 `Authorization: Bearer <token>` 发送。",
         cloudHeaders: "附加请求头 —— 每行一个 KEY=VALUE",
         cloudBodyTemplate: "请求体模板（JSON）",
-        cloudBodyTemplateHint:
-            "POST 的 JSON 主体；{prompt}、{agent_name}、{cwd} 和图片字段会自动填入。",
+        cloudBodyTemplateHint: "JSON 主体；可用 {prompt}、{agent_name}、{cwd} 和图片字段。",
         cloudResultPath: "结果路径",
         cloudResultPathHint:
             "响应中存放文本的点路径。",
@@ -1052,8 +1083,7 @@ const zhCN: Messages = {
             "删除超过保留期的日志？聊天记录会保留。",
         compacting2: "正在压缩…可能需要几秒钟",
         vacuumAfterDelete: "删除会话后压缩",
-        vacuumAfterDeleteHint:
-            "删会话只释放行、不缩小文件。打开后，只要腾出 32 MB 以上就在后台重写文件；运行中不影响使用，但需要与数据库等量的空闲磁盘。",
+        vacuumAfterDeleteHint: "删会话不缩小文件；腾出 32 MB 后在后台重写，需等量空闲磁盘。",
         interactions: "交互记录（{count}）",
         cacheChip: "缓存 {percent}%",
         thinkingChip: "思考 {duration}",

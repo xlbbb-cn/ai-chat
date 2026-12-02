@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { clearChatBackground, fetchModels, fetchModelMetadata, getAppVersion, getConfig, isDebugBuild, saveConfig, setChatBackground, useDefaultChatBackground, openPluginManager } from "../api";
-import type { AppConfig, GlassEffect, ModelMetadata, ModelSettings, Palette, RequestHeader } from "../types";
+import type { AppConfig, GlassEffect, ModelMetadata, ModelSettings, Palette, RequestHeader, VoiceConfig } from "../types";
 import { LOCALE_LABELS, LOCALES, useI18n, type Locale, type MessageKey } from "../i18n";
 import { matchModelCatalog, isDeepSeekModel } from "../utils/modelMetadata";
 import { FontAwesomeIcon, faCaretDown, faCheck, faImages, faSpinner, faXmark } from "../icons";
@@ -57,6 +57,41 @@ const GLASS_LEVELS: { id: GlassEffect; labelKey: MessageKey }[] = [
   { id: "standard", labelKey: "settings.appearance.glassStandard" },
   { id: "strong", labelKey: "settings.appearance.glassStrong" },
 ];
+
+/**
+ * Voice warmth tiers (Settings → System). Three steps, not a 0–100 slider: the
+ * top of a slider is exactly the gushing voice this layer exists to remove.
+ */
+const VOICE_INTENSITIES: NonNullable<VoiceConfig["intensity"]>[] = [
+  "restrained",
+  "natural",
+  "warm",
+];
+
+const VOICE_INTENSITY_LABELS: Record<NonNullable<VoiceConfig["intensity"]>, MessageKey> = {
+  restrained: "settings.system.voiceRestrained",
+  natural: "settings.system.voiceNatural",
+  warm: "settings.system.voiceWarm",
+};
+
+/** Mood presets, and `""` = render no mood line at all. */
+const VOICE_MOODS: NonNullable<VoiceConfig["mood"]>[] = [
+  "",
+  "calm",
+  "warm",
+  "cheerful",
+  "low",
+  "focused",
+];
+
+const VOICE_MOOD_LABELS: Record<NonNullable<VoiceConfig["mood"]>, MessageKey> = {
+  "": "settings.system.voiceMoodNone",
+  calm: "settings.system.voiceMoodCalm",
+  warm: "settings.system.voiceMoodWarm",
+  cheerful: "settings.system.voiceMoodCheerful",
+  low: "settings.system.voiceMoodLow",
+  focused: "settings.system.voiceMoodFocused",
+};
 
 const defaultConfig: AppConfig = {
   api_base_url: "https://api.openai.com/v1",
@@ -183,6 +218,12 @@ function formatTokenCount(tokens: number): string {
 export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalettePreview, onGlassPreview, chatBackgroundUrl, chatBackgroundMissing, onChatBackgroundPreview, sessionId, turnActive = false }: Props) {
   const { t, locale, setLocale } = useI18n();
   const [config, setConfig] = useState<AppConfig>(defaultConfig);
+  // The voice block is a group of fields saved together; `config.voice` may be
+  // absent (an old `config.json`, the local default) and every read below
+  // falls back to the backend's own default, which is enabled / natural.
+  const voice = config.voice ?? {};
+  const patchVoice = (patch: Partial<VoiceConfig>) =>
+    setConfig((prev) => ({ ...prev, voice: { ...(prev.voice ?? {}), ...patch } }));
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [loadingModels, setLoadingModels] = useState(false);
@@ -1028,6 +1069,82 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                   placeholder={t("settings.system.placeholder")}
                 />
               </div>
+
+              <label className="settings-checkbox">
+                <input
+                  type="checkbox"
+                  checked={voice.enabled ?? true}
+                  onChange={(e) => patchVoice({ enabled: e.target.checked })}
+                />
+                <div className="settings-checkbox-copy">
+                  <span>{t("settings.system.voice")}</span>
+                  <small>{t("settings.system.voiceHint")}</small>
+                </div>
+              </label>
+
+              {(voice.enabled ?? true) && (
+                <>
+                  {/* The proactive half of the layer: it may open a quiet chat
+                      on its own. Nested under the master switch on purpose —
+                      "speak like a person" and "speak first" are separate
+                      decisions, and the second one is the one that can annoy. */}
+                  <label className="settings-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={voice.proactive ?? true}
+                      onChange={(e) => patchVoice({ proactive: e.target.checked })}
+                    />
+                    <div className="settings-checkbox-copy">
+                      <span>{t("settings.system.voiceProactive")}</span>
+                      <small>{t("settings.system.voiceProactiveHint")}</small>
+                    </div>
+                  </label>
+                  <div className="settings-field-grid settings-field-grid-3">
+                    <label className="settings-field-row settings-field-row-stacked">
+                      <span className="settings-field-label">
+                        {t("settings.system.voiceIntensity")}
+                      </span>
+                      <Dropdown
+                        label={t("settings.system.voiceIntensity")}
+                        compact
+                        value={voice.intensity ?? "natural"}
+                        onChange={(intensity) =>
+                          patchVoice({ intensity: intensity as VoiceConfig["intensity"] })
+                        }
+                        options={VOICE_INTENSITIES.map((id) => ({
+                          value: id,
+                          label: t(VOICE_INTENSITY_LABELS[id]),
+                        }))}
+                      />
+                    </label>
+
+                    <label className="settings-field-row settings-field-row-stacked">
+                      <span className="settings-field-label">{t("settings.system.voiceMood")}</span>
+                      <Dropdown
+                        label={t("settings.system.voiceMood")}
+                        compact
+                        value={voice.mood ?? ""}
+                        onChange={(mood) => patchVoice({ mood: mood as VoiceConfig["mood"] })}
+                        options={VOICE_MOODS.map((id) => ({
+                          value: id,
+                          label: t(VOICE_MOOD_LABELS[id]),
+                        }))}
+                      />
+                    </label>
+
+                    <label className="settings-field-row settings-field-row-stacked">
+                      <span className="settings-field-label">
+                        {t("settings.system.voiceAddress")}
+                      </span>
+                      <input
+                        value={voice.address_as ?? ""}
+                        onChange={(e) => patchVoice({ address_as: e.target.value })}
+                        placeholder={t("settings.system.voiceAddressPlaceholder")}
+                      />
+                    </label>
+                  </div>
+                </>
+              )}
             </div>
           </section>
 

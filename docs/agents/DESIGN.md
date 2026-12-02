@@ -1389,6 +1389,17 @@ This is the one place with a deliberate asymmetry:
 - **Assistant turn is transparent.** Its text sits directly on the canvas and is
   separated by whitespace — not boxed. This is the closest analogue to the
   product-copy-on-white discipline of the source language.
+- **One reply may arrive as several bubbles.** A person sends three short lines,
+  not one wall, so the voice layer lets the model end a bubble with a line
+  containing only `¶`. `splitBubbles` (`src/bubbles.ts`) cuts the reply there —
+  never inside a code fence, three blocks at most, the overflow merged back into
+  the last — and `ChatMessage` wraps each block in `.reply-bubble`, so the whole
+  reply is still one `innerHTML` write (the reveal, the figure slots and the PDF
+  clone are unchanged). The gap between two bubbles is **14px**: larger than a
+  paragraph break (0.5em), smaller than the space between two turns — that
+  difference is what makes them read as messages sent one after another instead
+  of paragraphs of one message. No card, no avatar, no timestamp appears with
+  them: the assistant stays transparent, and that stays true per bubble.
 - **User turn is the only card**: `--c-surface-2` fill, 4px radius,
   `padding: 10px 12px`, right-aligned, `max-width: 80%`.
 - Reasoning, tool-call groups, code blocks and tables use `--c-surface-2` with
@@ -1827,6 +1838,32 @@ read-through is invisible in the transcript apart from the stage word
 (`cached` instead of `reading`/`rendering`). `mention_cache.rs` owns that file
 format for both roads: one reader, one writer, one set of tests, because the two
 are supposed to behave the same to the user.
+
+### Resume strip — the unfinished plan
+
+The half of the voice layer that writes nothing into the transcript
+(`components/ResumeStrip.tsx`). When the last turn left a todo list unfinished,
+or was stopped halfway, one row appears above the composer — and only while the
+turn is idle:
+
+- **Hairline only**: `padding: 4px 12px`, `border-bottom: 1px --c-border`, no
+  fill, no elevation, no accent. The label is one line of 12.5px `--c-muted`,
+  elided with a single `text-overflow` ellipsis. It is a footnote to the
+  composer, not a card and not a status.
+- **Two words on the right**, `.toolbar-btn` at compact density
+  (`.resume-strip-btn`: `min-height: 24px`, `--c-body` text): `继续` queues a
+  resume prompt down the same `pendingAutoPrompts` road a timer takes, `先放着`
+  hides the row for *that exact list revision* — the dismissal key carries the
+  list's `updated_at`, so a list that changes comes back on its own and no stale
+  dismissal can hide a new plan.
+- **The copy is the age of the conversation**, because that is the whole
+  difference between the two reminders it serves: `上次停在 23:41 · 还有 2 件没做完`
+  when the last activity is old, `还有 2 件没做完` while it is recent, and
+  `上一轮停在了半路` when there is no list at all and the newest turn is stopped or
+  failed.
+- **Nothing animates and nothing is announced.** The row is not an alarm: the
+  user asked for it by leaving work open, so it earns a hairline and two words,
+  not a badge, a colour or a chime. It is drawn only while `voice.enabled`.
 
 ### The compact zone
 
