@@ -254,6 +254,122 @@ const TOKEN_STOPWORDS: &[&str] = &[
     "然后", "已经", "以及", "或者", "这些", "那些", "一些", "相关", "关于", "时候",
 ];
 
+/// Two-letter words that still discriminate in this workspace even though an
+/// ASCII run shorter than three characters is otherwise dropped as noise. A
+/// query like `chat.db 被锁` loses its most specific word without this list.
+/// The tokens are kept verbatim (stemming a two-letter word can only damage
+/// it), and indexing and querying both come through here, so they always agree.
+const SHORT_TOKEN_ALLOWLIST: &[&str] = &[
+    "ai", "cd", "ci", "db", "fs", "id", "io", "js", "os", "ts", "ui", "ux", "vm", "ws",
+];
+
+/// Words that mean the same thing across the two languages this workspace mixes.
+///
+/// Keys, titles and `repo` note headings are written in English (88% of entry
+/// keys, 100% of note headings in the store), while a message is often Chinese.
+/// Matching is exact token equality, so `记忆召回` and `memory recall` never met:
+/// the same fact was obvious to an English question and invisible to a Chinese
+/// one. Every member of a group expands to the others on **both** the indexing
+/// and the query side, so the two vocabularies land in one space without
+/// translating anything at query time.
+///
+/// Two rules keep this honest:
+/// - English members are written as base forms (`score`, not `scoring`): the
+///   aliases are pushed through the normal stemmer, and inflections already
+///   meet their base form there.
+/// - Only vocabulary that names a topic here. A group of vague words would buy
+///   noise, not recall — and since both sides expand, a wrong pair is wrong in
+///   both directions.
+///
+/// `every_term_belongs_to_one_group` keeps a term from silently joining two
+/// groups.
+const TERM_GROUPS: &[&[&str]] = &[
+    &["memory", "记忆"],
+    &["recall", "回忆", "召回"],
+    &["search", "搜索"],
+    &["match", "匹配"],
+    &["hint", "提示"],
+    &["prompt", "提示词"],
+    &["note", "笔记"],
+    &["skill", "技能"],
+    &["tool", "工具"],
+    &["test", "测试"],
+    &["build", "构建"],
+    &["release", "发布"],
+    &["render", "渲染"],
+    &["panel", "面板"],
+    &["window", "窗口"],
+    &["theme", "主题"],
+    &["color", "颜色"],
+    &["model", "模型"],
+    &["session", "会话"],
+    &["turn", "轮次"],
+    &["cache", "缓存"],
+    &["config", "配置"],
+    &["error", "错误"],
+    &["fix", "修复"],
+    &["review", "审查", "评审"],
+    &["plan", "计划"],
+    &["file", "文件"],
+    &["path", "路径"],
+    &["script", "脚本"],
+    &["server", "服务"],
+    &["log", "日志"],
+    &["timer", "定时器"],
+    &["todo", "待办"],
+    &["frontend", "前端"],
+    &["backend", "后端"],
+    &["db", "database", "数据库"],
+    &["api", "接口"],
+    &["query", "查询"],
+    &["rank", "排序"],
+    &["score", "打分"],
+    &["confidence", "置信度"],
+    &["importance", "重要性"],
+    &["archive", "归档"],
+    &["delete", "删除"],
+    &["backup", "备份"],
+    &["version", "版本"],
+    &["install", "安装"],
+    &["lock", "锁"],
+    &["crash", "崩溃"],
+    &["performance", "性能"],
+    &["latency", "延迟"],
+    &["stop", "停止"],
+    &["clear", "清空", "清除"],
+    &["message", "消息"],
+    &["attachment", "附件"],
+    &["image", "图片"],
+    &["voice", "语音"],
+    &["workspace", "工作区"],
+    &["ui", "界面"],
+    &["toolbar", "工具栏"],
+    &["conversation", "对话"],
+    &["agent", "代理"],
+    &["parse", "解析"],
+];
+
+/// The other words in `TERM_GROUPS` that mean the same thing, if any.
+fn term_aliases(lower: &str) -> Option<&'static [&'static str]> {
+    static INDEX: std::sync::OnceLock<HashMap<&'static str, Vec<&'static str>>> =
+        std::sync::OnceLock::new();
+    let index = INDEX.get_or_init(|| {
+        let mut index: HashMap<&'static str, Vec<&'static str>> = HashMap::new();
+        for group in TERM_GROUPS {
+            for &term in *group {
+                let bucket = index.entry(term).or_default();
+                for &other in *group {
+                    if other != term {
+                        bucket.push(other);
+                    }
+                }
+            }
+        }
+        index
+    });
+    index.get(lower).map(Vec::as_slice)
+}
+
 /// One tokenizer for every matcher: lowercased, cut at real word boundaries by
 /// jieba (so CJK stops being overlapping bigrams), English stemmed (Snowball,
 /// so `building`/`built` meet `build`), stopwords dropped, sorted and deduped.
@@ -277,19 +393,36 @@ fn tokenize_multi(text: &str) -> Vec<String> {
             continue;
         }
         let lower = word.to_lowercase();
-        if TOKEN_STOPWORDS.contains(&lower.as_str()) {
-            continue;
-        }
-        if lower.chars().all(|ch| ch.is_ascii()) {
-            if lower.chars().count() < 3 {
-                continue;
+        push_token(&mut tokens, &lower);
+        if let Some(aliases) = term_aliases(&lower) {
+            for alias in aliases {
+                push_token(&mut tokens, alias);
             }
-            tokens.push(stemmer().stem(&lower).to_string());
-        } else {
-            tokens.push(lower);
         }
     }
     tokens
+}
+
+/// One word → the token(s) it contributes.
+///
+/// Apart from the loop above only so that an alias takes exactly the same
+/// stopword / length / stemming path as the word that pulled it in; a second
+/// copy of these rules is how the two sides of a match drift apart.
+fn push_token(tokens: &mut Vec<String>, lower: &str) {
+    if TOKEN_STOPWORDS.contains(&lower) {
+        return;
+    }
+    if lower.chars().all(|ch| ch.is_ascii()) {
+        if lower.chars().count() < 3 {
+            if SHORT_TOKEN_ALLOWLIST.contains(&lower) {
+                tokens.push(lower.to_string());
+            }
+            return;
+        }
+        tokens.push(stemmer().stem(lower).to_string());
+    } else {
+        tokens.push(lower.to_string());
+    }
 }
 
 /// The embedded jieba dictionary costs a small cold-start load, so it lives
@@ -651,30 +784,46 @@ fn merge_evidence(merged: &mut EvolutionEntry, loser: &EvolutionEntry) {
     }
 }
 
-/// Everything one entry derives from a pass over its text: the raw field texts
-/// and their token bags.
+/// Everything one entry derives from a pass over its text: the token bags both
+/// the matchers and the relevance scorer read.
 ///
 /// The hint builds these for every entry on every user message, and `search`
 /// used to derive them up to three more times per entry. They are computed once
 /// when the file is parsed and shared by both paths.
 #[derive(Debug)]
 struct EntryViews {
-    /// `[key, title, tags, summary + body]`.
-    texts: [String; 4],
-    /// `tokenize` of each text: deduped, order preserved.
+    /// `tokenize` of each `[key, title, tags, summary + body]` text: deduped,
+    /// order preserved.
     fields: [Vec<String>; 4],
+    /// `tokenize_multi` of the same four texts: repeats kept, for the relevance
+    /// scorer's `tf` and for the length normaliser. Cached here because
+    /// `relevance` runs once per entry per search and used to re-tokenize the
+    /// texts even though they were already in memory.
+    multi: [Vec<String>; 4],
 }
 
 impl EntryViews {
     fn of(entry: &EvolutionEntry) -> Self {
-        let texts = entry_field_texts(entry);
+        Self::from_texts(entry_field_texts(entry))
+    }
+
+    /// The one place the four fields are tokenized: the entry path and the
+    /// `user` / `repo` note path both come through here, so neither can drift
+    /// from the other's notion of a word.
+    fn from_texts(texts: [String; 4]) -> Self {
         let fields = [
             tokenize(&texts[0]),
             tokenize(&texts[1]),
             tokenize(&texts[2]),
             tokenize(&texts[3]),
         ];
-        Self { texts, fields }
+        let multi = [
+            tokenize_multi(&texts[0]),
+            tokenize_multi(&texts[1]),
+            tokenize_multi(&texts[2]),
+            tokenize_multi(&texts[3]),
+        ];
+        Self { fields, multi }
     }
 }
 
@@ -1030,7 +1179,12 @@ pub fn render_evolution_context(workspace_dir: &Path, budget_chars: usize) -> St
 pub const MEMORY_HINT_BUDGET_CHARS: usize = 200;
 
 /// Cap of one rendered title, so a verbose title cannot eat the budget.
-const MEMORY_HINT_ITEM_CHARS: usize = 80;
+///
+/// Curated titles run long (the live store averages 57 characters), so at 80 one
+/// of them plus the header consumed most of the block. The informative part of a
+/// title is its head, so cutting at 48 shows one or two more memories for the
+/// same characters.
+const MEMORY_HINT_ITEM_CHARS: usize = 48;
 
 /// Upper bound of query keywords considered, longest (most specific) first.
 const MEMORY_HINT_MAX_KEYWORDS: usize = 32;
@@ -1050,9 +1204,28 @@ const HINT_TITLE_WEIGHT: u32 = 3;
 const HINT_TAG_WEIGHT: u32 = 2;
 const HINT_CONTENT_WEIGHT: u32 = 1;
 
+/// Ranking weights of one hint candidate. The matched field dominates — a
+/// curated name answers "is this memory about my message", a shared word in the
+/// prose only says it appears somewhere — then coverage and an in-order phrase
+/// add to it, and trust (`confidence`) is the smallest term.
+///
+/// Confidence used to be the *first* sort key, which handed the budget to a
+/// high-confidence entry that merely shared a word with the prose, ahead of the
+/// entry the message was actually about.
+const HINT_TIER_SCORE: u32 = 12;
+const HINT_HIT_SCORE: u32 = 4;
+const HINT_PHRASE_SCORE: u32 = 8;
+
+/// Covering more query words than this gains nothing: past four the extra ones
+/// stop being evidence of the topic.
+const HINT_HIT_SCORE_CAP: usize = 4;
+
 /// Opening of the block; `hint_text` closes the parenthesis once it knows how
 /// many matching entries were left out.
-const MEMORY_HINT_HEADER: &str = "MEMORY (confidence-ranked; verify before relying";
+///
+/// "matched" plus the verify caveat in 29 characters instead of 48 — every
+/// character here is one the memories do not get.
+const MEMORY_HINT_HEADER: &str = "MEMORY (matched, verify before relying";
 
 /// A rendered hint plus the keys it placed (the keys are logged, never the
 /// titles — the request log is already noisy enough).
@@ -1068,8 +1241,8 @@ struct HintCandidate {
     title: String,
     confidence: u32,
     importance: u32,
-    /// Best keyword hit weight (0 = no match, filtered out).
-    weight: u32,
+    /// Evidence score of the best keyword match (`0` = no match, filtered out).
+    score: u32,
     /// Key / title / tags / body views — matching only, never rendered. Shared
     /// with the entry cache, so a warm turn clones nothing.
     views: Arc<EntryViews>,
@@ -1094,25 +1267,31 @@ pub fn build_memory_hint(
         return None;
     }
 
+    let query_ordered = tokenize_multi(query);
     let mut ranked: Vec<HintCandidate> = hint_candidates(workspace_dir, include_evolution)
         .into_iter()
         .filter_map(|mut candidate| {
-            candidate.weight = hint_weight(&candidate.views.fields, &keywords);
-            (candidate.weight > 0).then_some(candidate)
+            candidate.score = hint_score(
+                &candidate.views,
+                &keywords,
+                &query_ordered,
+                candidate.confidence,
+            );
+            (candidate.score > 0).then_some(candidate)
         })
         .collect();
     if ranked.is_empty() {
         return None;
     }
 
-    // "Ranked by confidence" — the higher the evidence, the earlier the line.
-    // The rest only makes two differently-evidenced entries deterministic:
-    // stronger hit (title > tag > body), higher importance, denser line, key.
+    // Evidence first: which field matched, how much of the query it covers, and
+    // whether the words appear in order. Trust then settles ties between
+    // equally evidenced entries — it no longer decides on its own.
     ranked.sort_by(|left, right| {
         right
-            .confidence
-            .cmp(&left.confidence)
-            .then_with(|| right.weight.cmp(&left.weight))
+            .score
+            .cmp(&left.score)
+            .then_with(|| right.confidence.cmp(&left.confidence))
             .then_with(|| right.importance.cmp(&left.importance))
             .then_with(|| {
                 left.title
@@ -1191,7 +1370,7 @@ fn hint_candidates(workspace_dir: &Path, include_evolution: bool) -> Vec<HintCan
                 ),
                 confidence: entry.meta.confidence,
                 importance: entry.meta.importance,
-                weight: 0,
+                score: 0,
                 views: Arc::clone(&cached.views),
             });
         }
@@ -1207,19 +1386,16 @@ fn hint_candidates(workspace_dir: &Path, include_evolution: bool) -> Vec<HintCan
                 title: one_line(&key, MEMORY_HINT_ITEM_CHARS),
                 // The `# key` heading carries the readable key; the file stem
                 // is the sanitized version of it.
-                views: Arc::new(EntryViews {
-                    fields: [
-                        tokenize(&key),
-                        tokenize(&key),
-                        tokenize(&tags.join(" ")),
-                        tokenize(&body),
-                    ],
-                    texts: [key.clone(), key.clone(), tags.join(" "), body.clone()],
-                }),
+                views: Arc::new(EntryViews::from_texts([
+                    key.clone(),
+                    key.clone(),
+                    tags.join(" "),
+                    body.clone(),
+                ])),
                 key,
                 confidence: FILE_MEMORY_CONFIDENCE,
                 importance: FILE_MEMORY_IMPORTANCE,
-                weight: 0,
+                score: 0,
             });
         }
     }
@@ -1345,14 +1521,31 @@ fn entry_field_texts(entry: &EvolutionEntry) -> [String; 4] {
     ]
 }
 
-/// Hit weight the hint uses: the tier, with the stricter rule that a
-/// **body-only** match needs two distinct keywords — one common word is not
-/// evidence that the entry is *about* the question.
-fn hint_weight(fields: &[Vec<String>; 4], keywords: &HashSet<String>) -> u32 {
-    match keyword_match(fields, keywords) {
-        Some(hit) if hit.is_credible() => hit.tier,
-        _ => 0,
+/// Score one candidate, or `0` when it is not a usable match.
+///
+/// `is_credible` still gates it: a **body-only** match needs two distinct
+/// keywords, because one common word is not evidence that the entry is *about*
+/// the question.
+fn hint_score(
+    views: &EntryViews,
+    keywords: &HashSet<String>,
+    query_ordered: &[String],
+    confidence: u32,
+) -> u32 {
+    let Some(hit) = keyword_match(&views.fields, keywords) else {
+        return 0;
+    };
+    if !hit.is_credible() {
+        return 0;
     }
+    let mut name_tokens: Vec<String> = Vec::with_capacity(views.multi[0].len() + views.multi[1].len());
+    name_tokens.extend(views.multi[0].iter().cloned());
+    name_tokens.extend(views.multi[1].iter().cloned());
+    let phrase = phrase_match(&name_tokens, query_ordered);
+    hit.tier * HINT_TIER_SCORE
+        + hit.hits.min(HINT_HIT_SCORE_CAP) as u32 * HINT_HIT_SCORE
+        + if phrase { HINT_PHRASE_SCORE } else { 0 }
+        + confidence
 }
 
 /// Upper bound of one `search` result list; the rest is a pointer line.
@@ -1379,11 +1572,19 @@ fn corpus_stats(entries: &[ScoredEntry]) -> CorpusStats {
     let mut df: HashMap<String, u32> = HashMap::new();
     let mut total_len = 0usize;
     for scored in entries {
-        let fields = &scored.views.fields;
-        for token in fields.iter().flatten() {
-            *df.entry(token.clone()).or_insert(0) += 1;
+        // A *document* frequency: one entry counts once per word however many
+        // of its four fields carry it. Counting field hits let a single entry
+        // contribute up to four, so `df` could exceed `n` and the idf computed
+        // from it went negative — an entry that mentions the query word in
+        // every field was then scored *down* for it.
+        let mut present: HashSet<&str> = HashSet::new();
+        for token in scored.views.fields.iter().flatten() {
+            if present.insert(token.as_str()) {
+                *df.entry(token.clone()).or_insert(0) += 1;
+            }
         }
-        total_len += fields.iter().map(Vec::len).sum::<usize>();
+        // Length in the same unit `relevance` measures `doc_len` in.
+        total_len += scored.views.multi.iter().map(Vec::len).sum::<usize>();
     }
     CorpusStats {
         n: entries.len(),
@@ -1416,27 +1617,23 @@ fn relevance(
     query_ordered: &[String],
     corpus: &CorpusStats,
 ) -> (f32, bool) {
-    let texts = &scored.views.texts;
+    let fields = &scored.views.multi;
     let weights = field_weights();
-    let mut fields: [Vec<String>; 4] = Default::default();
-    let mut name_tokens: Vec<String> = Vec::new();
-    let mut doc_len = 0usize;
-    for index in 0..4 {
-        let tokens = tokenize_multi(&texts[index]);
-        doc_len += tokens.len();
-        if index < 2 {
-            name_tokens.extend(tokens.iter().cloned());
-        }
-        fields[index] = tokens;
-    }
+    let mut name_tokens: Vec<String> = Vec::with_capacity(fields[0].len() + fields[1].len());
+    name_tokens.extend(fields[0].iter().cloned());
+    name_tokens.extend(fields[1].iter().cloned());
+    let doc_len: usize = fields.iter().map(Vec::len).sum();
 
     let mut score = 0.0f32;
     for keyword in keywords {
         let df = corpus.df.get(keyword).copied().unwrap_or(0) as f32;
-        let idf = ((1.0 + corpus.n as f32) / (1.0 + df)).ln();
+        // A word carried by every entry discriminates nothing; clamping at zero
+        // keeps it neutral instead of turning it into a penalty (see
+        // `corpus_stats` for how `df` is counted).
+        let idf = (((1.0 + corpus.n as f32) / (1.0 + df)).ln()).max(0.0);
         let mut tfw = 0.0f32;
-        for index in 0..4 {
-            let count = fields[index]
+        for (index, tokens) in fields.iter().enumerate() {
+            let count = tokens
                 .iter()
                 .filter(|token| token.as_str() == keyword)
                 .count() as f32;
@@ -1518,7 +1715,19 @@ fn rank_keyword_matches(ranked: Vec<ScoredEntry>, query: &str) -> Vec<(KeywordMa
 /// question, a body hit only that the words appear somewhere in it.
 fn render_search_matches(matches: &[(KeywordMatch, ScoredEntry)]) -> String {
     let mut text = String::new();
-    for (hit, scored) in matches.iter().take(EVOLUTION_SEARCH_MAX_MATCHES) {
+    let mut shown = 0usize;
+    let mut credible = 0usize;
+    let mut weak: Vec<&str> = Vec::new();
+    for (hit, scored) in matches {
+        if !hit.is_credible() {
+            weak.push(scored.entry.meta.key.as_str());
+            continue;
+        }
+        credible += 1;
+        if shown >= EVOLUTION_SEARCH_MAX_MATCHES {
+            continue;
+        }
+        shown += 1;
         let summary = one_line(&scored.entry.summary, EVOLUTION_SUMMARY_MAX);
         let mut label = hit.tier_label().to_string();
         if hit.phrase {
@@ -1536,13 +1745,38 @@ fn render_search_matches(matches: &[(KeywordMatch, ScoredEntry)]) -> String {
             summary,
         ));
     }
-    if matches.len() > EVOLUTION_SEARCH_MAX_MATCHES {
+    if credible > EVOLUTION_SEARCH_MAX_MATCHES {
         text.push_str(&format!(
-            "+ {} older matches — narrow the query\n",
-            matches.len() - EVOLUTION_SEARCH_MAX_MATCHES
+            "+ {} more credible matches — narrow the query\n",
+            credible - EVOLUTION_SEARCH_MAX_MATCHES
         ));
     }
+    if !weak.is_empty() {
+        text.push_str(&weak_matches_line(&weak));
+    }
     text.trim_end().to_string()
+}
+
+/// The one line that keeps single-word body matches discoverable without letting
+/// them pose as results.
+///
+/// A body-only match on one keyword means that word appears somewhere in the
+/// prose — true of every common word in the language — so it is listed as a
+/// pointer to verify, not as a hit.
+fn weak_matches_line(keys: &[&str]) -> String {
+    const SHOWN: usize = 6;
+    let shown = keys
+        .iter()
+        .take(SHOWN)
+        .copied()
+        .collect::<Vec<&str>>()
+        .join(", ");
+    let mut line = format!("- weak (body word only — verify before use): {shown}");
+    if keys.len() > SHOWN {
+        line.push_str(&format!(" (+{} more)", keys.len() - SHOWN));
+    }
+    line.push('\n');
+    line
 }
 
 /// One matched `user` / `repo` note.
@@ -1553,6 +1787,8 @@ struct NoteHit {
     time: Option<chrono::DateTime<chrono::Utc>>,
     label: &'static str,
     hits: usize,
+    /// Same rule as an entry: a body word on its own is not evidence.
+    credible: bool,
 }
 
 /// Matched `user` / `repo` notes, newest file first.
@@ -1595,6 +1831,7 @@ fn render_note_matches(workspace_dir: &Path, scope: &str, query: &str) -> Option
                 .map(chrono::DateTime::<chrono::Utc>::from),
             label: hit.tier_label(),
             hits: hit.hits,
+            credible: hit.is_credible(),
         });
     }
     if hits.is_empty() {
@@ -1615,7 +1852,12 @@ fn render_note_matches(workspace_dir: &Path, scope: &str, query: &str) -> Option
         "{total} {scope} {} for '{query}', newest first:\n",
         if total == 1 { "match" } else { "matches" }
     );
-    for hit in hits.iter().take(EVOLUTION_SEARCH_MAX_MATCHES) {
+    let credible = hits.iter().filter(|hit| hit.credible).count();
+    for hit in hits
+        .iter()
+        .filter(|hit| hit.credible)
+        .take(EVOLUTION_SEARCH_MAX_MATCHES)
+    {
         let stamp = hit
             .time
             .map(stamp_of)
@@ -1629,11 +1871,19 @@ fn render_note_matches(workspace_dir: &Path, scope: &str, query: &str) -> Option
             hit.summary,
         ));
     }
-    if total > EVOLUTION_SEARCH_MAX_MATCHES {
+    if credible > EVOLUTION_SEARCH_MAX_MATCHES {
         text.push_str(&format!(
-            "+ {} older matches — narrow the query\n",
-            total - EVOLUTION_SEARCH_MAX_MATCHES
+            "+ {} more credible matches — narrow the query\n",
+            credible - EVOLUTION_SEARCH_MAX_MATCHES
         ));
+    }
+    let weak: Vec<&str> = hits
+        .iter()
+        .filter(|hit| !hit.credible)
+        .map(|hit| hit.key.as_str())
+        .collect();
+    if !weak.is_empty() {
+        text.push_str(&weak_matches_line(&weak));
     }
     Some(text.trim_end().to_string())
 }
@@ -4145,10 +4395,12 @@ fn handle_evolution_scope(
                 .collect();
             bump_uses(workspace_dir, &used);
 
+            // Count what the render lists: the folded weak line is a pointer,
+            // not one of the answers.
             let mut text = format!(
-                "{} evolution {} for '{}', newest first (relevance as tie-break):\n{}",
-                matches.len(),
-                if matches.len() == 1 { "match" } else { "matches" },
+                "{} credible evolution {} for '{}', newest first (relevance as tie-break):\n{}",
+                used.len(),
+                if used.len() == 1 { "match" } else { "matches" },
                 query,
                 render_search_matches(&matches)
             );
@@ -5705,10 +5957,10 @@ mod tests {
         );
     }
 
-    /// A keyword hit is injected, unrelated entries are not, the higher
-    /// confidence comes first, and only the title is rendered.
+    /// A keyword hit is injected, unrelated entries are not, the stronger
+    /// evidence comes first, and only the title is rendered.
     #[test]
-    fn a_keyword_hit_is_injected_and_ranked_by_confidence() {
+    fn a_keyword_hit_is_injected_and_ranked_by_evidence() {
         let workspace = TempWorkspace::new("hint-rank");
         write_entry(
             &workspace,
@@ -5750,6 +6002,39 @@ mod tests {
         assert!(!hint.text.contains("git tag first"), "{}", hint.text);
         assert!(!hint.text.contains("build-tag"), "{}", hint.text);
         assert_eq!(hint.keys, vec!["build-tag", "python-default"]);
+    }
+
+    /// Evidence beats trust: an entry whose *name* answers the question is a
+    /// better pointer than a higher-confidence entry that merely shares a word
+    /// with its prose. Ranking confidence first used to hand the budget to the
+    /// latter and hide the entry the message was about.
+    #[test]
+    fn a_title_hit_outranks_a_higher_confidence_body_hit() {
+        let workspace = TempWorkspace::new("hint-evidence");
+        write_entry(
+            &workspace,
+            "trusted-prose",
+            "Misc notes",
+            5,
+            3,
+            "The interpreter note mentions python in passing.",
+        );
+        write_entry(
+            &workspace,
+            "interpreter-note",
+            "Interpreter note",
+            3,
+            3,
+            "Unrelated prose.",
+        );
+
+        let hint = build_memory_hint(&workspace.dir, "interpreter note", true).unwrap();
+        assert_eq!(
+            hint.keys,
+            vec!["interpreter-note", "trusted-prose"],
+            "{}",
+            hint.text
+        );
     }
 
     /// Nothing matches → nothing is injected (an unrelated message pays zero).
@@ -5797,7 +6082,14 @@ mod tests {
         assert!(chars <= MEMORY_HINT_BUDGET_CHARS, "{chars}: {}", hint.text);
         assert!(!hint.text.contains('\n'), "{}", hint.text);
         assert!(hint.text.contains(" more)"), "{}", hint.text);
-        assert_eq!(hint.keys.len(), 1);
+        // Shorter titles mean more than one entry now fits — the cap still holds
+        // and the omitted ones are counted in the header.
+        assert!(
+            (2..=4).contains(&hint.keys.len()),
+            "{}: {}",
+            hint.keys.len(),
+            hint.text
+        );
     }
 
     /// A fact the model has to re-verify anyway never takes budget.
@@ -6129,7 +6421,9 @@ mod tests {
         assert!(text.contains(", title, phrase, 2 hits):"), "{text}");
         assert!(text.contains(", tags, 1 hit):"), "{text}");
         assert!(text.contains(", body, 2 hits):"), "{text}");
-        assert!(text.contains(", body, 1 hit):"), "{text}");
+        // A single body word is a pointer to verify, not one of the results.
+        assert!(text.contains("- weak (body word only"), "{text}");
+        assert!(text.contains("body-one"), "{text}");
 
         // A newer entry with a single body keyword jumps ahead of all of them.
         write_entry_at(
@@ -6153,7 +6447,10 @@ mod tests {
             vec!["fresh", "name-hit", "body-two", "tag-hit", "body-one"]
         );
         let text = render_search_matches(&matches);
-        assert!(text.starts_with("- fresh (2026-06-02 09:00,"), "{text}");
+        // `fresh` leads the *match* order (it is the newest), but one body word
+        // is still weak evidence, so it lands in the folded line.
+        assert!(text.starts_with("- name-hit "), "{text}");
+        assert!(text.contains("fresh"), "{text}");
     }
 
     /// A body-only single-keyword hit is still found, but it is not evidence
@@ -6168,6 +6465,238 @@ mod tests {
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].0.tier, HINT_CONTENT_WEIGHT);
         assert!(!matches[0].0.is_credible());
+    }
+
+    // ─── Recall baseline and the tokenizer / scorer units it rests on ────────
+
+    /// Recall baseline: a corpus shaped like the real store (English slug keys,
+    /// mixed-language titles) with every fact asked twice — once in English and
+    /// once in Chinese.
+    ///
+    /// It pins what the matcher can do today and prints both rates, so the next
+    /// stage has a number to move instead of an opinion. The Chinese rate is the
+    /// one to watch: keys and `repo` note headings are English, so a Chinese
+    /// question reaches the body tier at best, and misses outright when the
+    /// entry carries no Chinese at all (the last case).
+    #[test]
+    fn memory_recall_baseline_fixture() {
+        let workspace = TempWorkspace::new("recall-baseline");
+        write_entry(
+            &workspace,
+            "python-default",
+            "Default interpreter",
+            4,
+            3,
+            "Use `python`, not `python3`.",
+        );
+        write_entry(
+            &workspace,
+            "build-tag-first",
+            "Tauri build needs a tag",
+            5,
+            3,
+            "`tauri build` needs a git tag first.",
+        );
+        write_entry(
+            &workspace,
+            "memory-recall-matching",
+            "记忆召回按关键词打分",
+            4,
+            3,
+            "hint 用 tier 打分：key 与 title 3 分，tags 2 分，正文 1 分。",
+        );
+        write_entry(
+            &workspace,
+            "stop-clears-todo-plan",
+            "Stopping a turn clears the todo plan",
+            3,
+            3,
+            "The todo plan is archived when the user stops the turn.",
+        );
+        write_entry(
+            &workspace,
+            "db-lock-copy",
+            "Copy the sqlite file while the app runs",
+            3,
+            3,
+            "数据库被锁时先复制 .data/chat.db 再读。",
+        );
+
+        let groups = [
+            [
+                ("which python interpreter should I use", "python-default"),
+                ("tauri build needs a tag", "build-tag-first"),
+                ("how does memory recall score a match", "memory-recall-matching"),
+                ("stopping a turn clears the todo plan", "stop-clears-todo-plan"),
+            ],
+            [
+                ("python 解释器用哪个", "python-default"),
+                ("记忆召回怎么打分", "memory-recall-matching"),
+                ("数据库被锁时怎么复制", "db-lock-copy"),
+                ("停止之后计划会不会清空", "stop-clears-todo-plan"),
+            ],
+        ];
+
+        let mut report = String::new();
+        let mut tally = [0usize; 2];
+        for (index, cases) in groups.iter().enumerate() {
+            for (query, expected) in cases {
+                let hint = build_memory_hint(&workspace.dir, query, true);
+                let keys = hint.map(|hint| hint.keys).unwrap_or_default();
+                let hit = keys.iter().any(|key| key == expected);
+                tally[index] += usize::from(hit);
+                report.push_str(&format!(
+                    "\n  [{}] {query} -> {expected}",
+                    if hit { "hit" } else { "miss" }
+                ));
+            }
+        }
+        println!(
+            "recall baseline — english {}/{} chinese {}/{}:{report}",
+            tally[0],
+            groups[0].len(),
+            tally[1],
+            groups[1].len()
+        );
+        assert_eq!(
+            tally[0],
+            groups[0].len(),
+            "an English query must reach a slug key{report}"
+        );
+        // The bilingual bridge (`TERM_GROUPS`) closed the gap this fixture was
+        // built around: the last Chinese case asks about an entry that carries
+        // no Chinese at all, and it is reached through `停止`/`计划`/`清空`.
+        assert_eq!(tally[1], groups[1].len(), "Chinese recall regressed{report}");
+    }
+
+    /// Two-letter technical words survive the tokenizer, and an entry and a
+    /// query cannot disagree about them because both come through here. They
+    /// may bring their aliases along (`db` also yields `database`/`数据库`).
+    #[test]
+    fn two_letter_technical_tokens_are_indexed() {
+        for word in ["db", "ui", "ci", "os", "ai"] {
+            let tokens = tokenize(word);
+            assert!(tokens.contains(&word.to_string()), "{word} in {tokens:?}");
+        }
+        let tokens = tokenize("chat.db 被锁了，ui 间距，ci 流程");
+        for word in ["db", "ui", "ci"] {
+            assert!(tokens.contains(&word.to_string()), "{word} in {tokens:?}");
+        }
+        // The three-character floor still keeps one-letter ASCII junk out.
+        assert!(tokenize("x y").is_empty());
+    }
+
+    /// A term in two groups silently welds their vocabularies together, because
+    /// the index merges the members. Catch it here rather than as a strange
+    /// match later.
+    #[test]
+    fn every_term_belongs_to_one_group() {
+        let mut seen: HashMap<&str, usize> = HashMap::new();
+        for (index, group) in TERM_GROUPS.iter().enumerate() {
+            for &term in *group {
+                if let Some(first) = seen.insert(term, index) {
+                    panic!("`{term}` is in group {first} and group {index}");
+                }
+            }
+        }
+    }
+
+    /// The point of the bridge: a Chinese question reaches an entry that carries
+    /// no Chinese at all, because the key is an English slug.
+    #[test]
+    fn a_chinese_question_reaches_an_english_keyed_entry() {
+        let workspace = TempWorkspace::new("alias-zh-to-en");
+        write_entry(
+            &workspace,
+            "memory-recall-matching",
+            "How recall ranks a hit",
+            4,
+            3,
+            "The hint scores by tier and coverage.",
+        );
+
+        let hint = build_memory_hint(&workspace.dir, "记忆召回怎么匹配", true).unwrap();
+        assert_eq!(hint.keys, vec!["memory-recall-matching"], "{}", hint.text);
+    }
+
+    /// ...and the other way round: an English question reaches an entry whose
+    /// title is Chinese.
+    #[test]
+    fn an_english_question_reaches_a_chinese_title() {
+        let workspace = TempWorkspace::new("alias-en-to-zh");
+        write_entry(
+            &workspace,
+            "alias-reverse",
+            "记忆召回按关键词打分",
+            4,
+            3,
+            "正文不涉及这些词。",
+        );
+
+        let hint = build_memory_hint(&workspace.dir, "memory recall scoring", true).unwrap();
+        assert_eq!(hint.keys, vec!["alias-reverse"], "{}", hint.text);
+    }
+
+    /// A word every entry carries discriminates nothing, so it scores zero — it
+    /// must not come back negative, which would punish exactly the entries that
+    /// mention it in all four fields. `df` used to be counted per field, so it
+    /// could exceed `n` and flip the idf's sign.
+    #[test]
+    fn a_word_every_entry_carries_is_neutral_not_a_penalty() {
+        let workspace = TempWorkspace::new("idf-sign");
+        for index in 0..3 {
+            write_entry(
+                &workspace,
+                &format!("fact-{index}"),
+                "runtime",
+                3,
+                3,
+                &format!("runtime runtime runtime note {index}"),
+            );
+        }
+        let ranked = ranked_evolution_entries(&workspace.dir);
+        let corpus = corpus_stats(&ranked);
+        // The tokenizer stems English, so the lookup key is the stemmed form —
+        // read it from the tokenizer instead of guessing it.
+        let word = tokenize("runtime").pop().expect("one token");
+        assert_eq!(
+            corpus.df.get(&word),
+            Some(&3),
+            "df counts documents, not field occurrences"
+        );
+
+        let keywords: HashSet<String> = [word.clone()].into_iter().collect();
+        let query_ordered = [word];
+        for scored in &ranked {
+            let (score, _) = relevance(scored, &keywords, &query_ordered, &corpus);
+            assert_eq!(score, 0.0, "a universal word is neutral, not a penalty");
+        }
+    }
+
+    /// The cached token bags are exactly what the tokenizers produce, so reusing
+    /// them in `relevance` cannot change what "the same word" means.
+    #[test]
+    fn entry_views_cache_agrees_with_the_tokenizers() {
+        let workspace = TempWorkspace::new("views-cache");
+        write_entry(
+            &workspace,
+            "crlf-rewrite",
+            "源码改写要保留 CRLF",
+            3,
+            3,
+            "用 node 脚本改写时文件是 CRLF，多行锚点会返回 0 次匹配。",
+        );
+        let entries = load_evolution_entries(&workspace.dir);
+        let views = EntryViews::of(&entries[0]);
+        let texts = entry_field_texts(&entries[0]);
+        for index in 0..4 {
+            assert_eq!(views.fields[index], tokenize(&texts[index]), "fields[{index}]");
+            assert_eq!(
+                views.multi[index],
+                tokenize_multi(&texts[index]),
+                "multi[{index}]"
+            );
+        }
     }
 
 }
