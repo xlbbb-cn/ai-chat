@@ -9,6 +9,30 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.11.0](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.11.0) — 2026-12-02
+
+### 新增
+
+- **ui**: empty-chat starter cards, one append gesture, docs under docs/agents/ ([`de3fecb`](https://github.com/xlbbb-cn/ai-chat/commit/de3fecb4cad86f6b82f9b3e8898238a21a242188))
+  - 新增 src/components/HomeHub.tsx + HomeHub.css：两张起手卡，第二张按工作区能力挑选，点选只预填不发送
+  - App.tsx：appendComposer() 合并回车与主按钮的追加路径，主按钮第三态 canAppend；insertComposerTrigger() 让 @ / + 按钮只写字符并把光标与弹窗交给原有 sync 函数
+  - i18n 三份新增 app.hub.* 起手卡文案，以及附件 chip 的 toolFile / toolSkill / toolAgent 标签
+  - 文档：DESIGN.md → docs/agents/DESIGN.md（git mv，正文未改），AGENTS.md 文档地图与硬规则行、docs/agents 各正文、docs/site/assets/site.css 头注释、wiki en/zh 与 23 处代码注释同步指向新路径
+  - 删除 docs/ 下 8 份过期 plan/review 文档（figures-prompt-cache、memory-recall、model-judgment、prompt-optimization、prompt-sinking、session-model、tool-call-icons、tool-call-outcome），结论已落到代码与 docs/agents
+  - 校验：tsc --noEmit ✅ / vite build ✅
+- **memory**: cache note views and inherit follow-up context ([`6e5b168`](https://github.com/xlbbb-cn/ai-chat/commit/6e5b168c2f04dba1ec057314ac78467fd0e8c73b))
+- **transcript,ui**: 工具卡运行态恢复交通灯，展开箭头贴右居中 ([`9caadb3`](https://github.com/xlbbb-cn/ai-chat/commit/9caadb3f8d6885ee52f1b52c9b6b0f1e58539a03))
+
+### 修复
+
+- **memory**: evidence-ranked hints and a Chinese/English term bridge ([`4083d57`](https://github.com/xlbbb-cn/ai-chat/commit/4083d578659f0a2ef565d0feaedd6fc2f77bf3ed))
+
+### 杂项
+
+- bump version to 3.11.0 ([`cc58623`](https://github.com/xlbbb-cn/ai-chat/commit/cc5862352a369140789fa75b7c42c290212dac8e))
+
+**完整对比**：[v3.10.8...v3.11.0](https://github.com/xlbbb-cn/ai-chat/compare/v3.10.8...v3.11.0)
+
 ## [v3.10.8](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.10.8) — 2026-12-02
 
 ### 新增
