@@ -26,7 +26,11 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
-    padding: 6px 10px 6px 8px;
+    /* The right gutter holds the expander, which is pinned to the card's edge
+       and centred on the whole summary — it belongs to the card, not to the
+       title row, so nothing in the flow competes for that corner. */
+    padding: 6px 20px 6px 8px;
+    position: relative;
     cursor: pointer;
     user-select: none;
     list-style: none;
@@ -86,14 +90,20 @@
        are ignored on non-replaced inline boxes) and the SVG centres itself. */
     display: inline-flex;
     align-items: center;
-    flex-shrink: 0;
+    justify-content: center;
+    /* Pinned to the card's right edge and centred on the content it opens:
+       collapsed that is the three-row summary, open it is the title row. */
+    position: absolute;
+    top: 50%;
+    right: 5px;
+    transform: translateY(-50%);
     font-size: 11px;
     line-height: 1;
     color: var(--ts-pewter, var(--c-muted));
 }
 
 .tool-call-group-details[open] .tool-call-group-chevron {
-    transform: rotate(90deg);
+    transform: translateY(-50%) rotate(90deg);
 }
 
 /* Rows 2–3 — running tool preview. */
@@ -169,10 +179,10 @@
 }
 
 /* ── Status light ──────────────────────────────────────────────────────
-   Same dot indicator as the background group. A failure holds a red dot with a
-   glow, success renders nothing at all and a skipped step stays a dim neutral
-   dot. The running light is not a dot: it is a DotMatrix lattice, and it is
-   the only animation left in this card. */
+   A traffic light, one lamp per state: green blinking while the call works,
+   red while it broke, a dim neutral dot for a skipped step, a hollow ring for
+   a call that has not started or is waiting on a decision, and no light at all
+   for success. The green lamp is the only animation left in this card. */
 .tool-call-light {
     display: block;
     width: 6px;
@@ -181,17 +191,18 @@
     flex-shrink: 0;
 }
 
-/* The running light re-points the lattice's lit end at the success hue and
-   lets the renderer carry the motion — no dot, no pulse keyframe. Its box is
-   the lattice's box, which is why the slot grows to 12px for this one state. */
+/* The running lamp: the success hue, filled and blinking like an activity
+   light. A tool that is executing blinks at the base beat; a row whose model
+   is still reasoning blinks slower, so the two halves of a running call are
+   told apart without a word. */
 .tool-call-light--running {
-    --c-dot-lit: var(--c-success);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 12px;
-    height: 12px;
-    background: none;
+    background: var(--c-success);
+    box-shadow: 0 0 5px color-mix(in srgb, var(--c-success) 70%, transparent);
+    animation: tool-call-light-blink 1s linear infinite;
+}
+
+.tool-call-light--thinking {
+    animation-duration: 2.4s;
 }
 
 .tool-call-light--error {
@@ -249,11 +260,24 @@
     }
 }
 
-/* The breathing ring is decoration; hold it steady when motion is unwanted.
-   The running lattice is not listed: it paints one settled frame on its own
-   when the preference is set. */
+/* Hard on/off at the beat, like a real indicator: a ramp would read as a dot
+   that is merely dim, while an unlit lamp still has to look unlit, not gone. */
+@keyframes tool-call-light-blink {
+    0%,
+    55% {
+        opacity: 1;
+    }
+    56%,
+    100% {
+        opacity: 0.16;
+    }
+}
+
+/* A blink is decoration; hold every lamp steady when motion is unwanted — the
+   green one stays lit, so the hue still carries the state. */
 @media (prefers-reduced-motion: reduce) {
-    .tool-call-light--waiting {
+    .tool-call-light--waiting,
+    .tool-call-light--running {
         animation: none;
     }
 }
@@ -319,7 +343,9 @@
     column-gap: 6px;
     row-gap: 1px;
     align-items: start;
-    padding: 4px 10px 4px 8px;
+    /* The same right gutter as the summary, so an expanded row's light lands
+       on the same vertical line as the collapsed preview's light above it. */
+    padding: 4px 20px 4px 8px;
     font-size: 12px;
     line-height: 1.4;
 }

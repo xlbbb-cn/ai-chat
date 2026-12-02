@@ -887,10 +887,17 @@ wear one; everything settled or blocked stays a dot or a glyph:
 
 | Surface | Size | Pattern | Lit ink |
 |---|---|---|---|
-| `ToolCallGroup` status light, `running` | 12px, in the existing 12×14 slot (the row's text does not move) | `thinking` while the row has a live reasoning counter, `scan` once a tool is actually executing — the picture says which of the two phases the row is in | `--c-success`, re-pointed on the light's own class |
 | `BackgroundTaskGroup` header | 14px | `ripple` | `--c-success` |
 | `BackgroundTaskGroup` serve row | 12px | `breathe` — a long-lived process is steady work, not a burst | `--c-success` |
 | Empty state, evolution maintenance | 22px | `thinking` | `--c-accent` (no state of its own) |
+
+The tool card is the exception, and it is deliberate: its rows carry a
+*traffic light*, one 6px lamp per state — green blinking while the call works
+(fast once a tool executes, slow while the model is still reasoning), red for a
+failure, a dim dot for a skipped step, a hollow ring for queued or waiting, and
+no light for success. Five states share one 12px column, so each has to be a
+dot of the same size; a lattice in that column would read as a second status
+system instead of the same one in another state.
 
 **2. The card's kind mark, at the head of its title.** The reasoning card and
 the tool card each open with a lattice in the card's own rule colour, so it
@@ -912,10 +919,10 @@ separable dots, which is why a kind mark names a pattern and never a picture.
 
 That list is the whole scope. A lattice is not a loading spinner: `done`,
 `failed`, `queued`, `waiting`, `blocked` and `skipped` keep their documented
-marks, and no feature surface borrows the icon for decoration. Where a lattice
-replaces a pulse keyframe, the keyframe goes with it — the renderer owns the
-motion, so a `prefers-reduced-motion` or hidden-document stop is one behaviour
-rather than two.
+marks, and no feature surface borrows the icon for decoration. The renderer
+owns a lattice's motion, so a `prefers-reduced-motion` or hidden-document stop
+is one behaviour rather than two; a lamp that blinks instead keeps its own
+keyframe, which the same media query switches off.
 
 ### Overlays and popups
 

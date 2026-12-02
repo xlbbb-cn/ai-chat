@@ -16,17 +16,18 @@ interface Props {
 }
 
 /**
- * Trailing mark: how far the call got, or why it stopped short.
+ * Trailing mark: how far the call got, or why it stopped short — a traffic
+ * light, one lamp per state.
  *
  * Dots describe the process (queued, waiting, running, skipped) and nothing at
  * all is drawn for `done` — success stays the quiet default. A glyph states a
  * reason instead (`blocked`, `cancelled`): those rows must not be mistaken for
  * a failure, which is the red dot and is kept for a call that really broke.
  *
- * The running light is the one state that is *working*, so it is the one state
- * drawn as a lattice instead of a dot (see `DotMatrix`): a random flicker while
- * the model reasons, a band sweeping corner to corner while a tool executes.
- * The picture says which of the two phases the row is in, without a word.
+ * The running light is the green lamp, and it blinks because it is the one
+ * state that is still *working*: a fast blink while a tool executes, a slower
+ * one while the model is still reasoning behind the row. Inside a row it is
+ * the only moving ink, so "something is happening here" is one glance away.
  */
 function StatusMark({
   status,
@@ -50,14 +51,12 @@ function StatusMark({
   }
   if (status === "running") {
     return (
-      <span className="tool-call-light tool-call-light--running" aria-hidden="true">
-        <DotMatrix
-          size={12}
-          pattern={thinking ? "thinking" : "scan"}
-          density={0.62}
-          glow={0.85}
-        />
-      </span>
+      <span
+        className={`tool-call-light tool-call-light--running${
+          thinking ? " tool-call-light--thinking" : ""
+        }`}
+        aria-hidden="true"
+      />
     );
   }
   return <span className={`tool-call-light tool-call-light--${status}`} aria-hidden="true" />;
