@@ -398,6 +398,7 @@ const en = {
         title: "Figure {index}",
         diagramTitle: "Diagram {index}",
         drawing: "Drawing…",
+        rendering: "Rendering…",
         save: "Save PNG",
         saving: "Saving…",
         saved: "Saved · {path}",

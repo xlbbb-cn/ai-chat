@@ -26,6 +26,7 @@ import {
   type CarveView,
 } from "./carve3d";
 import { canvasToPngBase64, svgToPngBase64 } from "./figurePng";
+import { mountDotMatrix } from "./dotMatrixPainter";
 import { figureSlug, isLinkKind, type FigureSpec } from "./figures";
 import {
   FRAME_MESSAGE_TAG,
@@ -117,6 +118,11 @@ function destroyMessageHandles(messageId: string): void {
     if (!key.startsWith(prefix)) continue;
     releaseHandle(key, handle);
     handle.element.remove();
+  }
+  // Placeholder phases are keyed by slot, not by cache key: a reply that leaves
+  // the transcript takes its half-finished breaths with it.
+  for (const key of [...breathOrigins.keys()]) {
+    if (key.startsWith(prefix)) breathOrigins.delete(key);
   }
 }
 
@@ -370,22 +376,182 @@ function saveStatus(
 
 const noop = () => {};
 
-const unrenderable = (parts: CardParts): FigureHandle => ({
+/**
+ * A card with nothing to show — yet, or ever.
+ *
+ * `dispose` is for the placeholder: a pending card is rebuilt by the next
+ * streamed token, and a breathing canvas left behind would keep a frame loop
+ * alive for a card nobody can see.
+ */
+const unrenderable = (parts: CardParts, dispose?: () => void): FigureHandle => ({
   element: parts.figure,
   activate: noop,
   png: async () => {
     throw new Error("figure is not renderable");
   },
   save: async () => false,
+  dispose,
 });
 
-function buildSvgCard(spec: FigureSpec, index: number): FigureHandle {
+// ─── Placeholder ────────────────────────────────────────────────────────────
+
+/**
+ * The box a figure occupies before it is drawn.
+ *
+ * A card exists the moment its slot is mounted, but the drawing arrives later:
+ * the source is still streaming, or the renderer behind it (three.js, dagre,
+ * Mermaid, a sandboxed frame) has not been imported or has not run. What fills
+ * that gap is one breathing matrix and a line of text, in a box already as tall
+ * as the drawing — the transcript must not open a hole and then push the page
+ * down when the picture lands.
+ *
+ * Three timings decide whether it is seen at all. A `pending` source shows at
+ * once: that wait is the model's and lasts seconds, so there is nothing to
+ * debounce. A `loading` render gets a grace, because the second figure of a kind
+ * draws from an already-imported chunk and a 40 ms flash of "Rendering…" is
+ * worse than nothing. And once the dots are up they stay for a dwell and leave
+ * behind a fade, so the picture never appears to have blinked.
+ *
+ * The breath is keyed by *slot*, not by element: a pending card is rebuilt by
+ * every streamed token, and each rebuild would otherwise start the animation
+ * over — a breathing icon that never finishes an inhale.
+ */
+const PLACEHOLDER_DOTS = 26;
+/** `loading` only: a render faster than this should not announce itself. */
+const PLACEHOLDER_GRACE = 150;
+/** Once the dots are up they stay up this long, so a fast render cannot blink. */
+const PLACEHOLDER_DWELL = 240;
+/** Matches the fade in `ChatMessage.css`; the box leaves when it ends. */
+const PLACEHOLDER_FADE = 200;
+
+/** `messageId|f<index>` → performance-clock stamp of the slot's first wait. */
+const breathOrigins = new Map<string, number>();
+
+interface PlaceholderOptions {
+  /** Slot identity: a card rebuilt by the next token continues the same breath. */
+  slotKey: string;
+  /** Still streaming — the line says "drawing", not "rendering". */
+  pending?: boolean;
+  /** The viewport already holds the canvas or the frame: sit over it, do not size it. */
+  overlay?: boolean;
+}
+
+export interface FigurePlaceholder {
+  /** The drawing landed: hold for the dwell, then fade the dots out over it. */
+  settle: () => void;
+  /** Nothing will be drawn: take the box away now. */
+  stop: () => void;
+}
+
+/**
+ * Put the placeholder in `viewport` and return the two ways out of it.
+ *
+ * The box reserves its own height (see `ChatMessage.css`), so the card has its
+ * final size from the first frame; `overlay` is for a card whose viewport
+ * already has that size (a canvas, a frame) and only needs the dots on top.
+ */
+export function figurePlaceholder(
+  viewport: HTMLElement,
+  options: PlaceholderOptions,
+): FigurePlaceholder {
+  const box = document.createElement("div");
+  box.className = "chat-figure-placeholder";
+  box.dataset.state = "waiting";
+  if (options.overlay) box.dataset.overlay = "1";
+
+  const dots = document.createElement("canvas");
+  dots.className = "dot-matrix chat-figure-placeholder-dots";
+  dots.setAttribute("aria-hidden", "true");
+  // The size before the painter runs: an unstyled canvas is 300×150, and the
+  // box (and with it the whole card) would be that tall for a frame.
+  dots.style.width = `${PLACEHOLDER_DOTS}px`;
+  dots.style.height = `${PLACEHOLDER_DOTS}px`;
+
+  const line = document.createElement("span");
+  line.className = "chat-figure-placeholder-label";
+  line.textContent = text(options.pending ? "figure.drawing" : "figure.rendering");
+
+  box.append(dots, line);
+  viewport.append(box);
+
+  let paint: (() => void) | null = null;
+  let shownAt = 0;
+  let grace = 0;
+  let exit = 0;
+  let settled = false;
+  let stopped = false;
+
+  const showDots = (): void => {
+    if (stopped || paint || !box.isConnected) return;
+    const origin = breathOrigins.get(options.slotKey) ?? performance.now();
+    breathOrigins.set(options.slotKey, origin);
+    shownAt = performance.now();
+    box.dataset.state = "showing";
+    // The canvas is in the document by now, which is the moment the painter can
+    // read its inks: a detached node inherits no tokens.
+    paint = mountDotMatrix(dots, {
+      pattern: "breathe",
+      size: PLACEHOLDER_DOTS,
+      speed: 0.8,
+      glow: 0.8,
+      origin,
+    });
+  };
+
+  const drop = (): void => {
+    window.clearTimeout(grace);
+    window.clearTimeout(exit);
+    paint?.();
+    paint = null;
+    box.remove();
+  };
+
+  // A card is built detached and inserted by its mounter afterwards, so the
+  // dots wait for that insertion — the painter reads its inks through the
+  // element's ancestors. A microtask is the end of this task: one frame later
+  // at most, and never a visible wait.
+  if (options.pending) queueMicrotask(showDots);
+  else grace = window.setTimeout(showDots, PLACEHOLDER_GRACE);
+
+  const settle = (): void => {
+    if (settled || stopped) return;
+    settled = true;
+    // The drawing is here: this slot's next figure starts a fresh breath.
+    breathOrigins.delete(options.slotKey);
+    window.clearTimeout(grace);
+    if (!paint) {
+      // The render beat the grace, so nothing was ever shown to fade out.
+      drop();
+      return;
+    }
+    // Back over the drawing the caller has just put in the viewport: the dots
+    // leave on top of the picture instead of vanishing a frame early.
+    viewport.append(box);
+    box.dataset.overlay = "1";
+    void box.offsetHeight; // lay out at full opacity before the fade starts
+    exit = window.setTimeout(() => {
+      box.dataset.state = "done";
+      exit = window.setTimeout(drop, PLACEHOLDER_FADE);
+    }, Math.max(0, shownAt + PLACEHOLDER_DWELL - performance.now()));
+  };
+
+  const stop = (): void => {
+    if (stopped) return;
+    stopped = true;
+    // The origin stays: this slot may be rebuilt by the next streamed token.
+    drop();
+  };
+
+  return { settle, stop };
+}
+
+function buildSvgCard(spec: FigureSpec, index: number, slotKey: string): FigureHandle {
   const parts = buildCard(spec, index);
 
   if (spec.pending) {
     parts.figure.dataset.figureState = "pending";
-    parts.viewport.textContent = text("figure.drawing");
-    return unrenderable(parts);
+    const placeholder = figurePlaceholder(parts.viewport, { slotKey, pending: true });
+    return unrenderable(parts, placeholder.stop);
   }
 
   const markup = sanitizeSvg(spec.source);
@@ -420,13 +586,13 @@ function buildSvgCard(spec: FigureSpec, index: number): FigureHandle {
   return { element: parts.figure, activate: noop, png, save };
 }
 
-function buildCarveCard(spec: FigureSpec, index: number): FigureHandle {
+function buildCarveCard(spec: FigureSpec, index: number, slotKey: string): FigureHandle {
   const parts = buildCard(spec, index);
 
   if (spec.pending) {
     parts.figure.dataset.figureState = "pending";
-    parts.viewport.textContent = text("figure.drawing");
-    return unrenderable(parts);
+    const placeholder = figurePlaceholder(parts.viewport, { slotKey, pending: true });
+    return unrenderable(parts, placeholder.stop);
   }
 
   const scene: CarveScene | null = parseCarve(spec.source);
@@ -443,6 +609,9 @@ function buildCarveCard(spec: FigureSpec, index: number): FigureHandle {
   canvas.width = 640;
   canvas.height = 400;
   parts.viewport.replaceChildren(canvas);
+  // The canvas already holds the box (16:10), so the dots sit over its blank
+  // pixels instead of sizing anything; the first frame fades them out.
+  const placeholder = figurePlaceholder(parts.viewport, { slotKey, overlay: true });
 
   const home = defaultView(scene);
   const view: CarveView = { ...home };
@@ -479,12 +648,18 @@ function buildCarveCard(spec: FigureSpec, index: number): FigureHandle {
       ready = ok;
       drawnWidth = ok ? width : 0;
       parts.figure.dataset.figureState = ok ? "ready" : "error";
-      if (ok) parts.viewport.removeAttribute("title");
-      else parts.viewport.title = text("figure.webglUnavailable");
+      if (ok) {
+        parts.viewport.removeAttribute("title");
+        placeholder.settle();
+      } else {
+        parts.viewport.title = text("figure.webglUnavailable");
+        placeholder.stop();
+      }
     } catch (error) {
       if (disposed) return;
       ready = false;
       drawnWidth = 0;
+      placeholder.stop();
       showSource(parts, spec.source, String(error));
     } finally {
       busy = false;
@@ -573,6 +748,7 @@ function buildCarveCard(spec: FigureSpec, index: number): FigureHandle {
     dispose: () => {
       if (disposed) return;
       disposed = true;
+      placeholder.stop();
       if (frame !== 0) window.cancelAnimationFrame(frame);
       frame = 0;
       queued = false;
@@ -595,13 +771,13 @@ function buildCarveCard(spec: FigureSpec, index: number): FigureHandle {
  * mermaid behaviour). Colours are baked into the SVG, so a theme switch
  * re-renders rather than re-styles.
  */
-function buildFlowCard(spec: FigureSpec, index: number): FigureHandle {
+function buildFlowCard(spec: FigureSpec, index: number, slotKey: string): FigureHandle {
   const parts = buildCard(spec, index);
 
   if (spec.pending) {
     parts.figure.dataset.figureState = "pending";
-    parts.viewport.textContent = text("figure.drawing");
-    return unrenderable(parts);
+    const placeholder = figurePlaceholder(parts.viewport, { slotKey, pending: true });
+    return unrenderable(parts, placeholder.stop);
   }
 
   const parsed = parseFlow(spec.source);
@@ -631,6 +807,10 @@ function buildFlowCard(spec: FigureSpec, index: number): FigureHandle {
       return saved.path;
     });
 
+  // dagre is a lazy chunk, so the first flowchart of a session waits on the
+  // network; the box is held from now on (the card must not open a hole).
+  const placeholder = figurePlaceholder(parts.viewport, { slotKey });
+
   let busy = false;
   let queued = false;
   let disposed = false;
@@ -642,12 +822,16 @@ function buildFlowCard(spec: FigureSpec, index: number): FigureHandle {
       return;
     }
     busy = true;
+    // Undrawn until the layout resolves. A theme redraw keeps the finished
+    // chart on screen, so the card only says "loading" when it has nothing.
+    if (!parts.viewport.querySelector("svg")) parts.figure.dataset.figureState = "loading";
     void renderFlowSvg(parsed, resolveFlowPalette(parts.figure), caption)
       .then((svg) => {
         if (disposed) return;
         // A spec that parsed but did not lay out shows its source, like a
         // scene that parsed but drew nothing.
         if (!svg) {
+          placeholder.stop();
           showSource(parts, spec.source, "layout produced no svg");
           return;
         }
@@ -655,9 +839,12 @@ function buildFlowCard(spec: FigureSpec, index: number): FigureHandle {
         parts.viewport.replaceChildren(svg);
         fitFlowDiagram(svg, parts.viewport, parts.figure);
         parts.figure.dataset.figureState = "ready";
+        placeholder.settle();
       })
       .catch((error: unknown) => {
-        if (!disposed) showSource(parts, spec.source, String(error));
+        if (disposed) return;
+        placeholder.stop();
+        showSource(parts, spec.source, String(error));
       })
       .finally(() => {
         busy = false;
@@ -683,6 +870,7 @@ function buildFlowCard(spec: FigureSpec, index: number): FigureHandle {
     save,
     dispose: () => {
       disposed = true;
+      placeholder.stop();
       themeRedraws.delete(redraw);
     },
   };
@@ -873,11 +1061,12 @@ function buildHtmlCard(
   options: MountFiguresOptions,
 ): FigureHandle {
   const parts = buildCard(spec, index);
+  const slotKey = `${options.messageId}|f${index}`;
 
   if (spec.pending) {
     parts.figure.dataset.figureState = "pending";
-    parts.viewport.textContent = text("figure.drawing");
-    return unrenderable(parts);
+    const placeholder = figurePlaceholder(parts.viewport, { slotKey, pending: true });
+    return unrenderable(parts, placeholder.stop);
   }
 
   if (!spec.source.trim() || spec.source.length > MAX_HTML_SOURCE) {
@@ -910,6 +1099,8 @@ function buildHtmlCard(
   // the card is re-inserted (a move reloads the document without the fragment
   // navigating), so exactly one load is the document this card wrote.
   let loadCount = 0;
+  /** The dots over the frame's first box, until its document has loaded. */
+  let placeholder: FigurePlaceholder | null = null;
 
   // ── The gate ──
   const poster = document.createElement("div");
@@ -954,6 +1145,8 @@ function buildHtmlCard(
 
   /** Drop the frame and say why: the figure left the document it was given. */
   const closeFrame = (notice: string): void => {
+    placeholder?.stop();
+    placeholder = null;
     stopMessages?.();
     stopMessages = null;
     frame = null;
@@ -1015,12 +1208,16 @@ function buildHtmlCard(
       loadCount += 1;
       if (loadCount === 1) {
         parts.figure.dataset.figureState = "ready";
+        placeholder?.settle();
         return;
       }
       closeFrame(text("figure.navigatedAway"));
     });
 
     parts.viewport.replaceChildren(element);
+    // The frame paints nothing until its document loads and it already holds
+    // the box, so the dots sit over it.
+    placeholder = figurePlaceholder(parts.viewport, { slotKey, overlay: true });
   };
 
   poster.addEventListener("click", play);
@@ -1056,6 +1253,8 @@ function buildHtmlCard(
     dispose: () => {
       if (disposed) return;
       disposed = true;
+      placeholder?.stop();
+      placeholder = null;
       stopMessages?.();
       stopMessages = null;
       themeRedraws.delete(redraw);
@@ -1123,11 +1322,14 @@ export function mountFigures(
     live.add(key);
     let handle = cache.get(key);
     if (!handle) {
-      if (spec.kind === "carve") handle = buildCarveCard(spec, index);
+      // The slot's identity, not the card's: a placeholder keeps the same
+      // breath across the rebuild every streamed token causes.
+      const slotKey = `${options.messageId}|f${index}`;
+      if (spec.kind === "carve") handle = buildCarveCard(spec, index, slotKey);
       else if (spec.kind === "html-fig") handle = buildHtmlCard(spec, index, options);
-      else if (spec.kind === "flow") handle = buildFlowCard(spec, index);
+      else if (spec.kind === "flow") handle = buildFlowCard(spec, index, slotKey);
       else if (isLinkKind(spec.kind)) handle = buildLinkCard(spec, index);
-      else handle = buildSvgCard(spec, index);
+      else handle = buildSvgCard(spec, index, slotKey);
       cache.set(key, handle);
     }
     handles.set(handle.element, handle);

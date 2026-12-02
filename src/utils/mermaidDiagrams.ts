@@ -26,7 +26,13 @@
  */
 
 import { t as text } from "../i18n";
-import { showUnrenderable, watchTheme, readToken } from "./figureCard";
+import {
+  figurePlaceholder,
+  showUnrenderable,
+  watchTheme,
+  readToken,
+  type FigurePlaceholder,
+} from "./figureCard";
 import {
   INDENTED_CODE,
   fenceIsOpen,
@@ -392,7 +398,7 @@ function fitDiagram(svg: SVGSVGElement, viewport: HTMLElement): void {
   svg.style.maxWidth = "none";
 }
 
-function buildCard(spec: DiagramSpec, index: number): DiagramHandle {
+function buildCard(spec: DiagramSpec, index: number, slotKey: string): DiagramHandle {
   const figure = document.createElement("figure");
   // The frame, caption bar and state styles are the figure card's: a chart is a
   // chart whichever renderer drew it.
@@ -417,13 +423,14 @@ function buildCard(spec: DiagramSpec, index: number): DiagramHandle {
 
   if (spec.pending) {
     figure.dataset.figureState = "pending";
-    viewport.textContent = text("figure.drawing");
+    figurePlaceholder(viewport, { slotKey, pending: true });
     return handle;
   }
 
   // A diagram that cannot be drawn says so in one line and keeps its source a
   // click away, exactly like a figure (see `showUnrenderable`).
   const showSource = (reason: string) => {
+    placeholder?.stop();
     console.warn(`[figures] mermaid diagram not drawn (${reason})`, {
       title: spec.title,
       source: spec.source.slice(0, 400),
@@ -433,6 +440,8 @@ function buildCard(spec: DiagramSpec, index: number): DiagramHandle {
 
   let busy = false;
   let queued = false;
+  /** The box held while Mermaid renders; null once a diagram is on screen. */
+  let placeholder: FigurePlaceholder | null = null;
 
   function paint(): void {
     if (busy) {
@@ -444,7 +453,10 @@ function buildCard(spec: DiagramSpec, index: number): DiagramHandle {
     // is what removes the flicker a theme switch would otherwise cause.
     if (!viewport.querySelector("svg")) {
       figure.dataset.figureState = "loading";
-      viewport.textContent = text("figure.drawing");
+      // Mermaid is a lazy chunk: the first diagram of a session waits on the
+      // network, and the card holds its box meanwhile.
+      placeholder?.stop();
+      placeholder = figurePlaceholder(viewport, { slotKey });
     }
     void enqueue(() => renderSource(spec.source, readTheme(figure)))
       .then((markup) => {
@@ -459,6 +471,7 @@ function buildCard(spec: DiagramSpec, index: number): DiagramHandle {
         svg.setAttribute("aria-label", figure.getAttribute("aria-label") ?? "");
         fitDiagram(svg, viewport);
         figure.dataset.figureState = "ready";
+        placeholder?.settle();
       })
       .catch((error: unknown) => showSource(String(error)))
       .finally(() => {
@@ -544,7 +557,7 @@ export function mountDiagrams(
     let handle = cache.get(key);
     const fresh = !handle;
     if (!handle) {
-      handle = buildCard(spec, index);
+      handle = buildCard(spec, index, `${options.messageId}|m${index}`);
       cache.set(key, handle);
     }
     // Moving the cached card (instead of rebuilding it) keeps the rendered SVG

@@ -354,6 +354,7 @@ const zhTW: Messages = {
         title: "圖 {index}",
         diagramTitle: "圖表 {index}",
         drawing: "正在繪製…",
+        rendering: "正在算繪…",
         save: "儲存 PNG",
         saving: "儲存中…",
         saved: "已儲存 · {path}",

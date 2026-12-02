@@ -354,6 +354,7 @@ const zhCN: Messages = {
         title: "图 {index}",
         diagramTitle: "图表 {index}",
         drawing: "正在绘制…",
+        rendering: "正在渲染…",
         save: "保存 PNG",
         saving: "保存中…",
         saved: "已保存 · {path}",

@@ -1233,17 +1233,84 @@
 }
 
 /* Still streaming, WebGL missing, or a payload that failed to parse: the card
-   says which in one line instead of leaving a blank frame. */
+   says which in one line instead of leaving a blank frame. The two undrawn
+   states carry the placeholder below, which holds the drawing's height. */
 .chat-figure[data-figure-state="pending"] .chat-figure-viewport,
 .chat-figure[data-figure-state="loading"] .chat-figure-viewport,
 .chat-figure[data-figure-state="error"] .chat-figure-viewport {
-  padding: 18px 10px;
   font-size: 12px;
   color: var(--c-muted);
 }
 
 .chat-figure[data-figure-state="error"] .chat-figure-viewport {
+  padding: 18px 10px;
   color: var(--c-danger);
+}
+
+/* The box an undrawn figure occupies: a breathing matrix and a line of text,
+   at the height the drawing is expected to want. Reserving it is the point —
+   the card must not open a hole now and push the page down when the picture
+   lands. `data-state` walks `waiting` (held, nothing shown) → `showing` →
+   `done` (fading out over the drawing). */
+.chat-figure-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 112px;
+  transition: opacity 0.2s var(--ts-ease);
+}
+
+/* A dynamic figure's frame starts at 200px (`MIN_FRAME_HEIGHT + 80`), so a
+   figure that is still streaming can reserve the box it is about to need. */
+.chat-figure[data-figure-kind="html-fig"] .chat-figure-placeholder {
+  min-height: 200px;
+}
+
+/* The card already holds its box (a carve canvas, a frame): the dots only sit
+   over it, and never take a click meant for the drawing underneath. */
+.chat-figure .chat-figure-placeholder[data-overlay="1"] {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+/* The grace `figurePlaceholder` gives a render that may finish in a frame: the
+   box is held from the first commit, the dots are not drawn yet. */
+.chat-figure-placeholder[data-state="waiting"] > * {
+  visibility: hidden;
+}
+
+/* The fade the drawing arrives behind. */
+.chat-figure-placeholder[data-state="done"] {
+  opacity: 0;
+}
+
+.chat-figure-placeholder-dots {
+  display: block;
+}
+
+.chat-figure-placeholder-label {
+  font-size: 12px;
+  line-height: 1;
+  color: var(--c-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-figure-placeholder {
+    transition: none;
+  }
+}
+
+/* A printed page has no use for a figure that is still being drawn. */
+@media print {
+  .chat-figure-placeholder {
+    display: none;
+  }
 }
 
 /* An unrenderable figure keeps its markup visible, in the code surface. */

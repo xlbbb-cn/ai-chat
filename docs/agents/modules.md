@@ -83,11 +83,15 @@ src/                       # React 19 + TS frontend
                            # SkillsPanel, ToolsPanel, McpPanel, AgentsPanel,
                            # AgentMissionPanel, MonitorPanel,
                            # MarkdownPreview, TodoList, ToolCallGroup, Portal,
-                           # TitleBar, DotMatrix (9×9 particle icon — the
-                           # running / thinking / background status lights)
+                           # TitleBar, DotMatrix (the React seat over the
+                           # particle painter — running / thinking /
+                           # background status lights)
   utils/figures.ts         # figure extraction from a reply: `svg` / `carve` /
                            # `html-fig` fences + raw element tags → invisible
                            # slot tokens
+  utils/dotMatrixPainter.ts # the 9×9 lattice itself: masks, patterns, ink,
+                           # halo bleed, rAF loop — one renderer for the seats
+                           # and the undrawn-figure placeholder
   utils/figureCard.ts      # `.chat-figure` card (sanitised SVG, three.js
                            # canvas, sandboxed frame), save action, card cache
   utils/htmlFigure.ts      # `<html-fig>`: the sandboxed frame document (CSP,
