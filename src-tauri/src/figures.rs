@@ -298,14 +298,6 @@ pub fn prompt_block() -> String {
      Use only when motion/interaction is needed beyond `flow`; static charts use `svg`. \
      Runs in sandboxed frame with app tokens (`--c-bg/surface/surface-2/text/body/muted/border/border-i/accent/accent-soft/on-accent/success/warning/danger/code`), 13px body on `--c-surface`, respects `prefers-reduced-motion`. \
      Size by content (never `100vh`). Saved as `.html`.\n\
-     - `webbrowse` / `webfile` (hand a destination over): a fenced `webbrowse` block whose body is one \
-     `http(s)` URL renders a card that opens it in the user's browser; the URL may also sit on the fence \
-     line itself, and then the body is the caption. `webfile` does the same for one workspace-relative \
-     path: documents open in their own app, and anything that could run (`.exe`, `.bat`, `.ps1`…) is only \
-     shown in the folder. The user clicks the card — nothing opens by itself — so this is how you say \
-     \"here it is\" instead of pasting a bare link, and it is for a page or file the user asked for, not \
-     for citing a source. Never write a URL you have not seen. Example: ```webbrowse \
-     https://example.com/docs``` or `webfile figures/chart.png`.\n\
      - Fence line may include title and `#name` (used as filename), e.g. `svg Projectile` or `carve #orbit Orbit`.\n\
      - All figures have a save button: images -> `<workspace>/figures/*.png`, dynamic -> `<workspace>/figures/*.html`."
         .to_string()
@@ -397,13 +389,13 @@ mod tests {
         // as the cheap option too — otherwise a plain diagram becomes
         // hand-written SVG.
         assert!(block.contains("mermaid"));
-        assert!(block.contains("caption"));
         assert!(block.contains("flow"));
         assert!(block.contains("svg"));
         assert!(block.contains("carve"));
         assert!(block.contains("html-fig"));
-        assert!(block.contains("webbrowse"));
-        assert!(block.contains("webfile"));
+        // The link cards were cut: a URL belongs in plain code, so neither the
+        // inline contract nor this manual may teach a fence nothing uses.
+        assert!(!block.contains("webbrowse") && !block.contains("webfile"));
         assert!(block.contains("figures/"));
     }
 

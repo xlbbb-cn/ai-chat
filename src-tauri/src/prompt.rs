@@ -62,39 +62,25 @@ pub fn enhanced_figures_manual() -> String {
     )
 }
 
-/// The always-inline half of the drawing guidance: the rules a model gets wrong
-/// when it draws blind — 1,075 characters, ~265 tokens, instead of the manual's
-/// ~1,000. Measured, not estimated: `manuals::tests` pins the ceiling and the
-/// numbers below are what the constant actually renders to.
+/// The always-inline half of the drawing guidance: which fence to reach for,
+/// and the one fact that keeps the rest out of the prompt — everything except
+/// `mermaid` has a format that fails silently when it is wrong, so it has to be
+/// read before it is used. Measured, not estimated: `manuals::tests` pins the
+/// ceiling and the comment there records what this actually renders to.
 ///
-/// The manual stays the authority for field lists and shapes — the pointer line
-/// under this block sends the model there for the heavy cases. Inline only what
-/// *silently* fails: a hand-written `<svg>` where `mermaid` would do, hex
-/// colours and `<foreignObject>` (both stripped by the sanitizer, so the figure
-/// renders with holes), a `flow` / `carve` body that is prose instead of one
-/// JSON object (nothing renders at all), and a document-sized `html-fig`.
-/// Measured in this workspace: 5 of the 19 figures ever drawn were `<svg>`
-/// blocks containing a stripped element — and they came from the era when the
-/// full manual was inline, so length was never the problem; a short, imperative
-/// rule list is.
+/// This block used to carry the rules too: UI tokens and the stripped elements
+/// for `svg`, "one JSON object, not prose" for `flow` / `carve`, "never `100vh`"
+/// for `html-fig`. That was ~200 tokens in every request to save one manual read
+/// in the rare session that draws something other than a `mermaid` diagram. The
+/// rules moved to the manual, which is where the model now has to go anyway
+/// before it writes one of those fences.
 ///
 /// Static text, so the system prompt stays byte-identical between turns.
 pub fn figures_contract_block() -> String {
-    "FIGURES: you can draw; the transcript renders these fences.\n\
-     - `mermaid` is the default for any diagram (flow, sequence, class, state, ER, gantt, pie, \
-     mindmap, timeline). Hand-written `svg` only for shape control, 3D or motion.\n\
-     - `svg`: colours must be UI tokens (`var(--c-accent)`, `var(--c-*)`, `currentColor`), never \
-     hex or named. `<script>`, `<foreignObject>`, `<image>`, `<a>` and event handlers are \
-     STRIPPED — labels go in `<text>`, inside the shape.\n\
-     - `flow` / `carve`: one JSON object, not prose. \
-     `flow` = `{\"direction\",\"nodes\":[{\"id\",\"label\",\"shape\",\"tone\"}],\"edges\":[{\"from\",\"to\",\"label\"}]}`; \
-     `carve` = `{\"camera\",\"objects\":[{\"type\",\"size\",\"at\"}]}`. No coordinates, no self-loops.\n\
-     - `html-fig`: one self-contained fragment (`<style>`/`<script>` allowed), no external assets \
-     (network blocked), sized by content — never `100vh`.\n\
-     - `webbrowse` / `webfile`: one URL or workspace path in a fence becomes a click-to-open card; \
-     nothing opens by itself, and never write a URL you have not seen.\n\
-     Full syntax and shapes: read the drawing manual below before a 3D, animated or interactive \
-     figure."
+    "FIGURES: you can draw — the transcript renders these fenced blocks.\n\
+     - `mermaid` is the default for any diagram.\n\
+     - `svg`, `flow`, `carve` (3D) and `html-fig` (interactive) are available too, but each format \
+     fails silently when it is wrong: read the drawing manual below before using one."
         .to_string()
 }
 

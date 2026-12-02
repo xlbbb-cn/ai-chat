@@ -20,8 +20,7 @@ use crate::prompt;
 /// One manual the pointer block can announce. `key` is also the file stem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Manual {
-    /// Drawing with the enhanced figure blocks (`mermaid` / `svg` / `carve` / `flow` / `html-fig`),
-    /// plus the `webbrowse` / `webfile` link cards.
+    /// Drawing with the enhanced figure blocks (`mermaid` / `svg` / `carve` / `flow` / `html-fig`).
     EnhancedFigures,
     /// Authoring / editing workspace skills by hand.
     CreateSkill,
@@ -67,8 +66,8 @@ impl Manual {
                 // The fences and the rules that fail silently are already inline
                 // (`prompt::figures_contract_block`), so this manual is only
                 // worth a round-trip for the heavy shapes.
-                "complete draw syntax for `mermaid` / `flow` / `svg` / `carve` / `html-fig` and \
-                 the `webbrowse` / `webfile` cards — read before a 3D, animated or interactive figure",
+                "complete draw syntax for `mermaid` / `flow` / `svg` / `carve` / `html-fig` — \
+                 read before any figure that is not `mermaid`",
             ),
             Manual::CreateSkill => (
                 "Skill creation",
@@ -270,37 +269,42 @@ mod tests {
     }
 
     /// The drawing guidance is split by cost: a short contract inline in every
-    /// system prompt, the exhaustive reference lazy behind the pointer. Both
-    /// halves must keep standing on their own — the inline one because the
-    /// model may draw a plain figure without ever opening the manual, the
-    /// pointer because a session that never draws must not pay for the syntax.
+    /// system prompt (which fence is the default, and that the others have to be
+    /// read before use), the exhaustive reference lazy behind the pointer. The
+    /// inline half must stay short enough to be free and still send the model to
+    /// the manual; a session that never draws must not pay for the syntax.
     #[test]
     fn figures_guidance_is_split_between_inline_contract_and_manual() {
         let contract = prompt::figures_contract_block();
         // Byte-stable text, or the provider prefix cache is lost every turn.
         assert_eq!(contract, prompt::figures_contract_block());
-        for fence in ["`mermaid`", "`svg`", "`flow`", "`carve`", "`html-fig`", "`webbrowse`"] {
+        for fence in ["`mermaid`", "`svg`", "`flow`", "`carve`", "`html-fig`"] {
             assert!(contract.contains(fence), "contract must name {fence}");
         }
-        // The rules that fail silently, not the field lists.
-        assert!(contract.contains("STRIPPED") && contract.contains("var(--c-accent)"));
-        assert!(contract.contains("one JSON object"));
+        // The link cards are gone from every prompt surface: a URL is pasted as
+        // plain code, so nothing may teach the card fences.
+        assert!(!contract.contains("webbrowse") && !contract.contains("webfile"));
+        // The rules that fail silently live in the manual now, so the one thing
+        // the inline block must still do is send the model there.
+        assert!(contract.contains("read the drawing manual"));
         // A deliberate budget: the old inline block was ~3,700 characters, and
         // that volume is what the manual exists to avoid paying per request.
-        // Measured 1,094 after the token pass (was 1,248): ~265 tokens riding in
-        // every system prompt. The ceiling leaves 5% of room, so a reworded line
-        // fits and a new paragraph is a build failure — that is the point.
+        // Measured 287 characters / ~72 tokens after the default-and-pointer
+        // pass (it was 1,248, then 1,094 while it still carried the rules). The
+        // ceiling leaves ~10% of room, so a reworded line fits and a rule list
+        // creeping back is a build failure — that is the point.
         assert!(
-            contract.chars().count() < 1_150,
+            contract.chars().count() < 320,
             "the inline contract grew past its budget: {} chars",
             contract.chars().count()
         );
-        // The pointer defers to it instead of demanding a read for any figure.
         let (title, description) = Manual::EnhancedFigures.title_and_description();
         assert!(title == "Enhanced figures");
+        // The trigger is every fence except the default one now — a model that
+        // reads this only before "a 3D figure" would write raw `svg` blind.
         assert!(
-            description.contains("3D, animated or interactive"),
-            "the manual must stay the heavy-case reference: {description}"
+            description.contains("not `mermaid`"),
+            "the manual must say when it is required: {description}"
         );
         assert!(
             Manual::EnhancedFigures.body().contains(&crate::figures::prompt_block()),
