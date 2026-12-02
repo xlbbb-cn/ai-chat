@@ -1471,7 +1471,8 @@ used to be was the last hardcoded surface in the system.
   all, while `api_requests` still is. The switch also governs the *output text*
   a transcript row would keep: `outcome::for_transcript` drops
   `history.tool_calls[].outcome.preview` (the ≤ 800-character head of the
-  result), `planning::result_excerpt` drops a sub-agent's activity excerpt and
+  result) and `outcome.last_line` (the one line of output the row shows),
+  `planning::result_excerpt` drops a sub-agent's activity excerpt and
   `BackgroundTask::snapshot` drops a background task's one-line preview — off
   means a row keeps its numbers, its duration and the line that explains a
   failure, but nothing the tool returned. Call labels built from the *arguments*

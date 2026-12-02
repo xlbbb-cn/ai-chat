@@ -28,6 +28,9 @@ const ERROR_CHARS: usize = 200;
 /// Longest label the transcript keeps on one line.
 const LABEL_CHARS: usize = 120;
 
+/// Longest tail kept as the row's one line of result text.
+const LAST_LINE_CHARS: usize = 200;
+
 /// Structured outcome of one tool call, serialized into the `tool-call` event
 /// under `outcome` and stored on the entry as `outcome`.
 ///
@@ -41,6 +44,10 @@ pub(crate) struct ToolOutcome {
     /// First line of a failure, clipped. Present only when the call failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Last line of the result, clipped: the one line of output a row shows.
+    /// Absent when the result was empty; the head stays behind the expander.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_line: Option<String>,
     /// Process exit code (`run_shell`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
@@ -89,6 +96,7 @@ pub(crate) fn measure(tool: &str, args: &Value, result: &str, duration_ms: u64) 
         truncated: result.contains("...[truncated "),
         duration_ms,
         preview: preview_of(result),
+        last_line: last_line_of(result),
         ..ToolOutcome::default()
     };
 
@@ -160,6 +168,7 @@ pub(crate) fn measure(tool: &str, args: &Value, result: &str, duration_ms: u64) 
 pub(crate) fn for_transcript(mut outcome: ToolOutcome) -> ToolOutcome {
     if !crate::db::log_interactions() {
         outcome.preview = None;
+        outcome.last_line = None;
     }
     outcome
 }
@@ -276,6 +285,28 @@ fn preview_of(result: &str) -> Option<String> {
     }
     preview.push('…');
     Some(preview)
+}
+
+/// Tail of the result: the last line that says something.
+///
+/// This is the one line of output a transcript row shows — the head is what
+/// sits behind the expander, and the whole result never leaves the turn. A
+/// failed process ends with `Exit code: N` after the error text, and the row
+/// already carries that code as a number, so this picks the line above the
+/// trailer instead of repeating it.
+fn last_line_of(result: &str) -> Option<String> {
+    let lines: Vec<&str> = result
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let last = lines.last()?;
+    let picked = if last.starts_with("Exit code: ") {
+        lines.iter().rev().nth(1).copied().unwrap_or(*last)
+    } else {
+        *last
+    };
+    Some(clip(picked, LAST_LINE_CHARS))
 }
 
 /// Rows of a search result: `path:line:text`, one hit per line, plus the
@@ -404,6 +435,7 @@ mod tests {
         crate::db::set_log_interactions(false);
         let quiet = for_transcript(measure("run_shell", &json!({}), raw, 7));
         assert_eq!(quiet.preview, None);
+        assert_eq!(quiet.last_line, None);
         assert_eq!(quiet.lines, Some(2));
         assert_eq!(quiet.bytes, Some(raw.len() as u64));
         assert_eq!(quiet.duration_ms, 7);
@@ -411,6 +443,32 @@ mod tests {
         let failed = for_transcript(measure("run_shell", &json!({}), "Error: boom", 3));
         assert_eq!(failed.preview, None);
         assert_eq!(failed.error.as_deref(), Some("Error: boom"));
+    }
+
+    /// The row shows one line of output: the last one. A failure's trailer is
+    /// the exit code, which the row already shows as a number, so the line
+    /// above it is what a reader gets.
+    #[test]
+    fn the_last_line_is_the_tail_of_the_result() {
+        let outcome = measure("run_shell", &json!({}), "first\nsecond\n\nthird\n", 5);
+        assert_eq!(outcome.last_line.as_deref(), Some("third"));
+
+        let failed = measure(
+            "run_shell",
+            &json!({}),
+            "partial\nSTDERR:\nboom\nExit code: 1",
+            5,
+        );
+        assert_eq!(failed.last_line.as_deref(), Some("boom"));
+        assert_eq!(failed.exit_code, Some(1));
+
+        // Nothing came back: no line at all, not an empty string.
+        assert_eq!(measure("run_shell", &json!({}), "  \n\n", 5).last_line, None);
+        // A trailer on its own has no line above it to prefer.
+        assert_eq!(
+            measure("run_shell", &json!({}), "Exit code: 2", 5).last_line.as_deref(),
+            Some("Exit code: 2")
+        );
     }
 
     #[test]

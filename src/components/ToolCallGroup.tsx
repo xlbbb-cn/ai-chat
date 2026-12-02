@@ -142,6 +142,39 @@ function metricsFor(entry: ToolCallEntry, t: Translate): string {
   return parts.join(" · ");
 }
 
+/** Longest tail kept on one row, mirroring `LAST_LINE_CHARS` in `outcome.rs`. */
+const LAST_LINE_CHARS = 200;
+
+/** The last line of a multi-line text, clipped. */
+function lastLineOf(text: string): string {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return "";
+  let picked = lines[lines.length - 1];
+  // A failed process ends with its `Exit code: N` trailer, and that code is
+  // already a metric on this row — the line above says what broke.
+  if (/^Exit code: [0-9]+$/.test(picked) && lines.length > 1) {
+    picked = lines[lines.length - 2];
+  }
+  return picked.length > LAST_LINE_CHARS ? `${picked.slice(0, LAST_LINE_CHARS)}…` : picked;
+}
+
+/**
+ * The one line of a result this row shows: its last line, not its head.
+ *
+ * `outcome.last_line` is measured in Rust. Rows persisted before that field
+ * existed kept the whole result head in `summary`, so the tail is taken here
+ * as well — an old transcript then reads exactly like a new one.
+ */
+function resultLine(entry: ToolCallEntry): string {
+  const measured = (entry.outcome?.last_line ?? "").trim();
+  if (measured) return measured;
+  const summary = (entry.summary ?? "").trim();
+  return summary ? lastLineOf(summary) : "";
+}
+
 export function ToolCallGroup({ message, onCancelBackground }: Props) {
   const { t } = useI18n();
   const entries = message.tool_calls ?? [];
@@ -203,7 +236,12 @@ export function ToolCallGroup({ message, onCancelBackground }: Props) {
     // on row 1, and the reason it broke is what a reader needs.
     const failure = (entry.error ?? "").trim();
     if (failure) return failure;
-    const text = (entry.summary ?? "").trim();
+    // An ordinary tool row shows the last line of what the call returned — the
+    // result is the model's context, and its head was never the point. A
+    // sub-agent row keeps its accumulated output: that is its narration, not
+    // a tool result.
+    const text =
+      entry.kind === "agent" ? (entry.summary ?? "").trim() : resultLine(entry);
     if (text) return text;
     if (entry.status === "running" && entry.started_at) {
       return t("toolGroup.waitingOutput", {

@@ -105,6 +105,11 @@ export interface ToolCallOutcome {
   tool: string;
   /** First line of a failure, clipped. Present only when the call failed. */
   error?: string;
+  /**
+   * Last line of the result, clipped — the one line of output a row shows.
+   * Absent when the result was empty; the head is in `preview`.
+   */
+  last_line?: string;
   /** Process exit code (`run_shell`). */
   exit_code?: number;
   /** First/last line `file_actions read` returned (1-based, inclusive). */

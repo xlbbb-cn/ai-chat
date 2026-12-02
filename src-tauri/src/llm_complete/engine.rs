@@ -1753,9 +1753,14 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
                 } else {
                     "error"
                 },
-                "summary": crate::util::truncate_with_trailing_ellipsis(&result, 400),
                 "outcome": &outcome,
             });
+            // The row shows one line of the result, not its first 400
+            // characters: what the call printed last is the line a reader
+            // needs, and the head is in `outcome.preview` behind the expander.
+            if let Some(last) = &outcome.last_line {
+                row["summary"] = json!(last);
+            }
             if let Some(action) = &call.action {
                 row["action"] = json!(action);
             }
