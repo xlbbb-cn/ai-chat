@@ -34,6 +34,24 @@ pub(crate) fn set_model_context_length(
     crate::set_model_context_length(app, state, model, context_length)
 }
 
+/// Read the current workspace's personality file (`<workspace>/.data/soul.md`).
+///
+/// No arguments: the file belongs to whichever workspace is active, and a very
+/// long definition is still a single small string on the wire.
+#[tauri::command]
+pub(crate) fn read_soul(state: State<'_, AppState>) -> String {
+    let workspace = state.workspace_dir.lock().unwrap().clone();
+    crate::workspace::read_soul(&workspace)
+}
+
+/// Write the personality file; blank content deletes it. The Settings panel is
+/// the only writer — the model reaches the same file through `file_actions`.
+#[tauri::command]
+pub(crate) fn save_soul(state: State<'_, AppState>, content: String) -> Result<(), String> {
+    let workspace = state.workspace_dir.lock().unwrap().clone();
+    crate::workspace::write_soul(&workspace, &content)
+}
+
 #[tauri::command]
 pub(crate) async fn fetch_models(
     state: State<'_, AppState>,

@@ -19,6 +19,8 @@
 //!     mcp.conf                 self-built server roster (merged with the
 //!                              app-data mcp_servers.json)
 //!     skills.status            per-workspace skill enablement + metadata
+//!     soul.md                  the user's personality definition
+//!                              (Settings → System → 性格定义)
 //!     timers.json              pending "continue the task" timers
 //! ```
 //!
@@ -104,6 +106,44 @@ pub fn deliver_root(workspace_dir: &Path) -> PathBuf {
 /// references any more.
 pub fn attachments_root(workspace_dir: &Path) -> PathBuf {
     data_root(workspace_dir).join("attachments")
+}
+
+/// The user's personality definition (`<workspace>/.data/soul.md`).
+///
+/// A file, not a config field, for two reasons: it is long-form Markdown the
+/// user edits in the prompt editor (two columns, preview), and it belongs to
+/// the *workspace* — switching workspaces switches the character together with
+/// the memory and the skills. `build_prompt_bundle` reads it on every turn and
+/// appends it after the voice block; the bytes are stable until the file is
+/// edited, so the provider prefix cache is unaffected.
+pub fn soul_path(workspace_dir: &Path) -> PathBuf {
+    data_root(workspace_dir).join("soul.md")
+}
+
+/// Read the personality file. Missing, unreadable or non-UTF-8 content is the
+/// empty string — "no personality set" is a normal state, not an error worth
+/// failing a turn over.
+pub fn read_soul(workspace_dir: &Path) -> String {
+    std::fs::read_to_string(soul_path(workspace_dir)).unwrap_or_default()
+}
+
+/// Write the personality file. Blank content deletes it instead of leaving an
+/// empty file behind: an empty block and no block must stay the same state.
+pub fn write_soul(workspace_dir: &Path, content: &str) -> Result<(), String> {
+    let path = soul_path(workspace_dir);
+    if content.trim().is_empty() {
+        return match std::fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(format!("failed to remove '{}': {err}", path.display())),
+        };
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
+    }
+    std::fs::write(&path, content)
+        .map_err(|e| format!("failed to write '{}': {e}", path.display()))
 }
 
 /// Validate a session id that is about to become a directory name.
@@ -380,6 +420,36 @@ mod tests {
         assert_eq!(mcp_root(workspace), data.join("mcp"));
         assert_eq!(skills_status_path(workspace), data.join("skills.status"));
         assert_eq!(timers_path(workspace), data.join("timers.json"));
+        assert_eq!(soul_path(workspace), data.join("soul.md"));
+    }
+
+    /// The personality file has three states and they must stay distinct:
+    /// never written, written, and cleared again (cleared = deleted, so a
+    /// later turn cannot find an empty file and render an empty block).
+    #[test]
+    fn the_soul_file_round_trips_and_blanking_deletes_it() {
+        let root = std::env::temp_dir().join(format!(
+            "ai-chat-soul-{}",
+            std::process::id() as u64 * 31 + 7
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let workspace = root.join("ws");
+
+        // Nothing written yet.
+        assert_eq!(read_soul(&workspace), "");
+        assert!(!soul_path(&workspace).is_file());
+
+        write_soul(&workspace, "你是林小满。").unwrap();
+        assert!(soul_path(&workspace).is_file());
+        assert_eq!(read_soul(&workspace), "你是林小满。");
+
+        // Blank content removes the file instead of leaving it empty.
+        write_soul(&workspace, "   \n ").unwrap();
+        assert!(!soul_path(&workspace).is_file());
+        // and removing an absent file is not an error
+        write_soul(&workspace, "").unwrap();
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

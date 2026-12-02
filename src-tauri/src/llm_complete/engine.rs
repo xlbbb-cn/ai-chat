@@ -493,6 +493,28 @@ fn build_prompt_bundle(
         system_content.push_str(&voice);
     }
 
+    // ── Personality (`<workspace>/.data/soul.md`) ────────────────────────────
+    // The user's own definition of who this is, appended after everything else
+    // so the character is the last thing the model reads before the
+    // conversation. A file rather than a config field: it is long-form
+    // Markdown, and it belongs to the workspace, so switching workspaces
+    // switches the character with the memory and the skills.
+    //
+    // Gated on the same switch as the tone rules: the Settings field lives
+    // inside 「拟人设置」 and disappears with it, and a hidden block must not
+    // keep riding in every request. Byte-stable until the user edits the file,
+    // so the prefix cache still sees the same prefix on every turn.
+    if config.voice.enabled {
+        let soul_text = crate::workspace::read_soul(&workspace_dir_for_roots);
+        let soul = crate::prompt::soul_block(&soul_text, config.language.as_deref());
+        if !soul.is_empty() {
+            if !system_content.is_empty() {
+                system_content.push_str("\n\n");
+            }
+            system_content.push_str(&soul);
+        }
+    }
+
     PromptBundle {
         system_content,
         loaded_skills_content,

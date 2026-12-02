@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { clearChatBackground, fetchModels, fetchModelMetadata, getAppVersion, getConfig, isDebugBuild, saveConfig, setChatBackground, useDefaultChatBackground, openPluginManager } from "../api";
+import { clearChatBackground, fetchModels, fetchModelMetadata, getAppVersion, getConfig, isDebugBuild, openPluginManager, readSoul, saveConfig, saveSoul, setChatBackground, useDefaultChatBackground } from "../api";
 import type { AppConfig, GlassEffect, ModelMetadata, ModelSettings, Palette, RequestHeader, VoiceConfig } from "../types";
 import { LOCALE_LABELS, LOCALES, useI18n, type Locale, type MessageKey } from "../i18n";
 import { matchModelCatalog, isDeepSeekModel } from "../utils/modelMetadata";
@@ -232,9 +232,19 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
   const [metadataSummary, setMetadataSummary] = useState<{ matched: number; total: number } | null>(null);
   const [manualModel, setManualModel] = useState("");
   const [advancedOpen, setAdvancedOpen] = useState(true);
-  const [isMessageEditorOpen, setIsMessageEditorOpen] = useState(false);
-  const [messageDraft, setMessageDraft] = useState("");
-  const [messageSaving, setMessageSaving] = useState(false);
+  /**
+   * One prompt editor, two targets: the system message (a config field) and
+   * the personality file (`<workspace>/.data/soul.md`). They share the layout —
+   * a Markdown column plus a live preview — because a personality definition is
+   * prose of exactly the same shape, and a second editor would drift from it.
+   */
+  const [promptEditor, setPromptEditor] = useState<"system" | "soul" | null>(null);
+  const [promptDraft, setPromptDraft] = useState("");
+  const [promptSaving, setPromptSaving] = useState(false);
+  /** The personality definition, staged here and written by "Save Changes". */
+  const [soul, setSoul] = useState("");
+  /** What the file currently holds, so an untouched field is never rewritten. */
+  const soulSaved = useRef("");
   const [chatBackgroundBusy, setChatBackgroundBusy] = useState(false);
   const [chatBackgroundError, setChatBackgroundError] = useState<string | null>(null);
   const [showMonitor, setShowMonitor] = useState(false);
@@ -279,6 +289,19 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
       .then((cfg) => {
         const modelCatalog = mergeModels(cfg.model_catalog, [cfg.model]);
         setConfig({ ...cfg, model_catalog: modelCatalog, model_settings: cfg.model_settings ?? {} });
+      })
+      .catch(console.error);
+  }, []);
+
+  // The personality definition is a workspace file, not a config field, so it
+  // is read on its own. `soulSaved` remembers what is on disk, which is what
+  // keeps "Save Changes" from rewriting an untouched file (or recreating one
+  // the user deliberately emptied).
+  useEffect(() => {
+    readSoul()
+      .then((text) => {
+        setSoul(text);
+        soulSaved.current = text;
       })
       .catch(console.error);
   }, []);
@@ -419,6 +442,12 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
       };
       await saveConfig(normalized);
       setConfig(normalized);
+      // The personality file has its own writer: only an edited field is
+      // written, so opening Settings and saving cannot rewrite (or recreate) it.
+      if (soul !== soulSaved.current) {
+        await saveSoul(soul);
+        soulSaved.current = soul;
+      }
       setSaved(true);
       onConfigSaved?.(normalized);
       setTimeout(() => setSaved(false), 2000);
@@ -429,9 +458,9 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
     }
   }
 
-  function openMessageEditor() {
-    setMessageDraft(config.system_message ?? "");
-    setIsMessageEditorOpen(true);
+  function openPromptEditor(target: "system" | "soul") {
+    setPromptDraft(target === "soul" ? soul : config.system_message ?? "");
+    setPromptEditor(target);
   }
 
   /**
@@ -466,8 +495,8 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
     }
   }
 
-  function closeMessageEditor() {
-    setIsMessageEditorOpen(false);
+  function closePromptEditor() {
+    setPromptEditor(null);
   }
 
   /**
@@ -599,30 +628,44 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
     }
   }
 
-  async function applyMessageEditor() {
-    setMessageSaving(true);
+  /**
+   * The editor's "Done" persists immediately — like the row it mirrors. The
+   * system message is the one config field its editor always saved directly,
+   * and the personality definition is a workspace file rather than a form
+   * field, so neither can be left staged behind a discarded form.
+   */
+  async function applyPromptEditor() {
+    setPromptSaving(true);
     try {
-      const persisted = await getConfig();
-      const normalized: AppConfig = {
-        ...config,
-        // Owned by the titlebar switcher — never roll a switch back.
-        workspace_dir: persisted.workspace_dir,
-        chat_background: persisted.chat_background ?? null,
-        conversation_id_header: normalizeConversationHeader(config.conversation_id_header),
-        custom_headers: normalizeCustomHeaders(config.custom_headers),
-        system_message: messageDraft,
-        model_catalog: modelCatalog,
-      };
-      await saveConfig(normalized);
-      setConfig(normalized);
-      setSaved(true);
-      onConfigSaved?.(normalized);
-      setTimeout(() => setSaved(false), 2000);
-      setIsMessageEditorOpen(false);
+      if (promptEditor === "soul") {
+        await saveSoul(promptDraft);
+        setSoul(promptDraft);
+        soulSaved.current = promptDraft;
+        setSaved(true);
+        setTimeout(() => setSaved(false), 2000);
+      } else {
+        const persisted = await getConfig();
+        const normalized: AppConfig = {
+          ...config,
+          // Owned by the titlebar switcher — never roll a switch back.
+          workspace_dir: persisted.workspace_dir,
+          chat_background: persisted.chat_background ?? null,
+          conversation_id_header: normalizeConversationHeader(config.conversation_id_header),
+          custom_headers: normalizeCustomHeaders(config.custom_headers),
+          system_message: promptDraft,
+          model_catalog: modelCatalog,
+        };
+        await saveConfig(normalized);
+        setConfig(normalized);
+        setSaved(true);
+        onConfigSaved?.(normalized);
+        setTimeout(() => setSaved(false), 2000);
+      }
+      setPromptEditor(null);
     } catch (e) {
       console.error(e);
     } finally {
-      setMessageSaving(false);
+      setPromptSaving(false);
     }
   }
 
@@ -1058,7 +1101,7 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
               <div className="settings-field-row settings-field-row-stacked">
                 <div className="field-title-row">
                   <span className="settings-field-label">{t("settings.system.content")}</span>
-                  <button type="button" className="inline-edit-btn" onClick={openMessageEditor}>
+                  <button type="button" className="inline-edit-btn" onClick={() => openPromptEditor("system")}>
                     {t("common.edit")}
                   </button>
                 </div>
@@ -1099,7 +1142,7 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                       <small>{t("settings.system.voiceProactiveHint")}</small>
                     </div>
                   </label>
-                  <div className="settings-field-grid settings-field-grid-3">
+                  <div className="settings-field-grid">
                     <label className="settings-field-row settings-field-row-stacked">
                       <span className="settings-field-label">
                         {t("settings.system.voiceIntensity")}
@@ -1131,17 +1174,30 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                         }))}
                       />
                     </label>
+                  </div>
 
-                    <label className="settings-field-row settings-field-row-stacked">
-                      <span className="settings-field-label">
-                        {t("settings.system.voiceAddress")}
-                      </span>
-                      <input
-                        value={voice.address_as ?? ""}
-                        onChange={(e) => patchVoice({ address_as: e.target.value })}
-                        placeholder={t("settings.system.voiceAddressPlaceholder")}
-                      />
-                    </label>
+                  {/* The character itself. Long-form prose, so it gets the
+                      same two-column Markdown editor as the system message
+                      instead of a cramped inline field; the textarea is the
+                      staged copy, the editor writes the file. */}
+                  <div className="settings-field-row settings-field-row-stacked">
+                    <div className="field-title-row">
+                      <span className="settings-field-label">{t("settings.system.soul")}</span>
+                      <button
+                        type="button"
+                        className="inline-edit-btn"
+                        onClick={() => openPromptEditor("soul")}
+                      >
+                        {t("common.edit")}
+                      </button>
+                    </div>
+                    <textarea
+                      rows={4}
+                      value={soul}
+                      onChange={(e) => setSoul(e.target.value)}
+                      placeholder={t("settings.system.soulPlaceholder")}
+                    />
+                    <small className="settings-field-hint">{t("settings.system.soulHint")}</small>
                   </div>
                 </>
               )}
@@ -1726,18 +1782,23 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
         </div>
       </div>
 
-      {isMessageEditorOpen && (
+      {promptEditor && (
         <Portal>
-          <div className="prompt-editor-overlay" role="dialog" aria-modal="true" aria-label={t("settings.messageEditor.aria")}>
+          <div
+            className="prompt-editor-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t(promptEditor === "soul" ? "settings.soulEditor.aria" : "settings.messageEditor.aria")}
+          >
             <div className="prompt-editor-shell">
               <div className="prompt-editor-header">
-                <h3>{t("settings.messageEditor.title")}</h3>
+                <h3>{t(promptEditor === "soul" ? "settings.soulEditor.title" : "settings.messageEditor.title")}</h3>
                 <div className="prompt-editor-actions">
-                  <button type="button" className="settings-btn" onClick={closeMessageEditor} disabled={messageSaving}>
+                  <button type="button" className="settings-btn" onClick={closePromptEditor} disabled={promptSaving}>
                     {t("common.cancel")}
                   </button>
-                  <button type="button" className="settings-btn settings-btn-primary" onClick={applyMessageEditor} disabled={messageSaving}>
-                    {messageSaving ? t("common.saving") : t("common.done")}
+                  <button type="button" className="settings-btn settings-btn-primary" onClick={applyPromptEditor} disabled={promptSaving}>
+                    {promptSaving ? t("common.saving") : t("common.done")}
                   </button>
                 </div>
               </div>
@@ -1747,17 +1808,21 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                   <span>{t("app.markdownColumn")}</span>
                   <textarea
                     className="prompt-editor-textarea"
-                    value={messageDraft}
-                    onChange={(e) => setMessageDraft(e.target.value)}
-                    placeholder={t("settings.messageEditor.placeholder")}
+                    value={promptDraft}
+                    onChange={(e) => setPromptDraft(e.target.value)}
+                    placeholder={t(
+                      promptEditor === "soul"
+                        ? "settings.soulEditor.placeholder"
+                        : "settings.messageEditor.placeholder"
+                    )}
                   />
                 </div>
 
                 <div className="prompt-column">
                   <span>{t("app.previewColumn")}</span>
                   <div className="prompt-preview">
-                    {messageDraft.trim() ? (
-                      <MarkdownPreview content={messageDraft} />
+                    {promptDraft.trim() ? (
+                      <MarkdownPreview content={promptDraft} />
                     ) : (
                       <p className="prompt-preview-empty">{t("app.markdownPreviewEmpty")}</p>
                     )}

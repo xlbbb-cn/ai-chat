@@ -595,9 +595,6 @@ pub struct VoiceConfig {
     /// unknown value renders the `natural` tier.
     #[serde(default)]
     pub intensity: String,
-    /// What the assistant calls the user (`你`, a name…). Empty = no rule.
-    #[serde(default)]
-    pub address_as: String,
     /// Current mood preset: `calm`, `warm`, `cheerful`, `low`, `focused`.
     /// Empty or unknown = no mood line at all.
     #[serde(default)]
@@ -616,7 +613,6 @@ impl Default for VoiceConfig {
         Self {
             enabled: true,
             intensity: "natural".into(),
-            address_as: String::new(),
             mood: String::new(),
             proactive: true,
         }
@@ -647,7 +643,6 @@ impl VoiceConfig {
             "calm" | "warm" | "cheerful" | "low" | "focused" => mood,
             _ => String::new(),
         };
-        self.address_as = self.address_as.trim().to_string();
     }
 }
 
@@ -2586,6 +2581,8 @@ pub fn run() {
             // Configuration and model catalogue.
             ipc::config::get_config,
             ipc::config::save_config,
+            ipc::config::read_soul,
+            ipc::config::save_soul,
             ipc::config::set_model_context_length,
             ipc::config::fetch_models,
             ipc::config::fetch_model_metadata,
@@ -2802,14 +2799,12 @@ mod tests {
         let mut voice = VoiceConfig {
             enabled: true,
             intensity: "  WARM ".into(),
-            address_as: "  阿伦  ".into(),
             mood: "grumpy".into(),
             proactive: true,
         };
         voice.normalize();
         assert_eq!(voice.intensity, "warm");
         assert_eq!(voice.tier(), 2);
-        assert_eq!(voice.address_as, "阿伦");
         assert_eq!(voice.mood, "", "an unknown mood renders no mood line");
 
         voice.intensity = "loud".into();

@@ -553,8 +553,6 @@ const zhTW: Messages = {
             voiceRestrained: "克制",
             voiceNatural: "自然",
             voiceWarm: "濃烈",
-            voiceAddress: "怎麼稱呼你",
-            voiceAddressPlaceholder: "你 / 名字，留空則不規定",
             voiceMood: "心情",
             voiceMoodNone: "不指定",
             voiceMoodCalm: "平靜",
@@ -565,6 +563,10 @@ const zhTW: Messages = {
             voiceProactive: "主動搭話",
             voiceProactiveHint:
                 "安靜久了或清單沒做完，它會先開口說一句；夜裡不打擾，每天兩條，連續沒人應就停。",
+            soul: "性格定義",
+            soulPlaceholder: "她是誰：名字、年紀、做什麼、怎麼說話…可以用 Markdown。",
+            soulHint:
+                "跟隨擬人設置，開啟時附加在系統提示詞之後；每個工作區一份，存在 .data/soul.md，留空則一字不加。",
         },
 
         advanced: {
@@ -659,6 +661,12 @@ const zhTW: Messages = {
             aria: "編輯系統訊息",
             title: "系統訊息編輯器",
             placeholder: "使用 Markdown 撰寫系統訊息…",
+        },
+
+        soulEditor: {
+            aria: "編輯性格定義",
+            title: "性格定義編輯器",
+            placeholder: "用 Markdown 寫這個人：身分、經歷、說話的脾氣、在意什麼…",
         },
 
         agentMissionsMonitorAria: "代理任務監視器",

@@ -418,6 +418,20 @@ export async function saveConfig(config: AppConfig): Promise<void> {
 }
 
 /**
+ * The active workspace's personality definition
+ * (`<workspace>/.data/soul.md`). A workspace that never set one reads as the
+ * empty string.
+ */
+export async function readSoul(): Promise<string> {
+  return invoke("read_soul");
+}
+
+/** Write the personality definition; blank content deletes the file. */
+export async function saveSoul(content: string): Promise<void> {
+  return invoke("save_soul", { content });
+}
+
+/**
  * Store (or clear with `null`) the context window for one model id.
  *
  * Shared per model: every sub-agent that runs the model uses the same value.

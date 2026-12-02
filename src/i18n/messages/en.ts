@@ -613,8 +613,6 @@ const en = {
             voiceRestrained: "Restrained",
             voiceNatural: "Natural",
             voiceWarm: "Warm",
-            voiceAddress: "Calls you",
-            voiceAddressPlaceholder: "a name — blank for none",
             voiceMood: "Mood",
             voiceMoodNone: "None",
             voiceMoodCalm: "Calm",
@@ -625,6 +623,10 @@ const en = {
             voiceProactive: "Speaks first",
             voiceProactiveHint:
                 "Speaks first after a long quiet or with work left: silent 23–08, twice a day.",
+            soul: "Personality",
+            soulPlaceholder: "Who this is: name, age, what it does, how it talks… Markdown is fine.",
+            soulHint:
+                "Follows Humanization: appended after the system prompt while it is on. One per workspace, kept in .data/soul.md; blank sends nothing.",
         },
 
         advanced: {
@@ -726,6 +728,12 @@ const en = {
             aria: "Edit system message",
             title: "System Message Editor",
             placeholder: "Write your system message in Markdown...",
+        },
+
+        soulEditor: {
+            aria: "Edit personality",
+            title: "Personality Editor",
+            placeholder: "Write the person in Markdown: who they are, what they do, how they talk, what they care about...",
         },
 
         agentMissionsMonitorAria: "Agent missions monitor",

@@ -735,8 +735,6 @@ export interface VoiceConfig {
   enabled?: boolean;
   /** How much warmth the rules allow. */
   intensity?: "restrained" | "natural" | "warm";
-  /** What the assistant calls the user; empty = no rule at all. */
-  address_as?: string;
   /** Current mood preset; empty = no mood line. */
   mood?: "" | "calm" | "warm" | "cheerful" | "low" | "focused";
   /**

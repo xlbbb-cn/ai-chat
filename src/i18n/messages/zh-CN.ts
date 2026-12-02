@@ -553,8 +553,6 @@ const zhCN: Messages = {
             voiceRestrained: "克制",
             voiceNatural: "自然",
             voiceWarm: "浓烈",
-            voiceAddress: "怎么称呼你",
-            voiceAddressPlaceholder: "你 / 名字，留空则不规定",
             voiceMood: "心情",
             voiceMoodNone: "不指定",
             voiceMoodCalm: "平静",
@@ -565,6 +563,10 @@ const zhCN: Messages = {
             voiceProactive: "主动搭话",
             voiceProactiveHint:
                 "安静久了或清单没做完，它会先开口说一句；夜里不打扰，每天两条，连着没人应就停。",
+            soul: "性格定义",
+            soulPlaceholder: "她是谁：名字、年纪、做什么、怎么说话…可以用 Markdown。",
+            soulHint:
+                "跟随拟人设置，开启时追加在系统提示词之后；每个工作区一份，存在 .data/soul.md，留空则一字不加。",
         },
 
         advanced: {
@@ -659,6 +661,12 @@ const zhCN: Messages = {
             aria: "编辑系统消息",
             title: "系统消息编辑器",
             placeholder: "使用 Markdown 编写系统消息…",
+        },
+
+        soulEditor: {
+            aria: "编辑性格定义",
+            title: "性格定义编辑器",
+            placeholder: "用 Markdown 写这个人：身份、经历、说话的脾气、在意什么…",
         },
 
         agentMissionsMonitorAria: "智能体任务监视器",

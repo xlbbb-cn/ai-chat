@@ -17,6 +17,7 @@
 //! workspace/attachments/...  image payloads the transcript references
 //! workspace/mcp.conf      roster of those servers (merged with mcp_servers.json)
 //! workspace/skills.status workspace skill enablement + metadata
+//! workspace/soul.md       the personality definition (Settings → System)
 //! chat.db                 SQLite snapshot (VACUUM INTO)
 //! ```
 //!
@@ -287,6 +288,22 @@ fn export_backup(app: &AppHandle, backup_path: &Path) -> Result<(), String> {
         result?;
     }
 
+    // The user's own definition of the persona is workspace state too: a
+    // backup that restored the style rules but not the character would lose
+    // the longest piece of prose in the workspace.
+    let soul_path = crate::workspace::soul_path(&workspace_dir);
+    if soul_path.is_file() {
+        emit_backup_export_status(app, "Packing workspace/soul.md");
+        let result = (|| -> Result<(), String> {
+            zip.start_file("workspace/soul.md", zip_options())
+                .map_err(|e| e.to_string())?;
+            let mut soul_file = fs::File::open(&soul_path).map_err(|e| e.to_string())?;
+            std::io::copy(&mut soul_file, &mut zip).map_err(|e| e.to_string())?;
+            Ok(())
+        })();
+        result?;
+    }
+
     emit_backup_export_status(app, "Exporting chat.db (sending disabled during export)");
     let chat_db_backup = backup_chat_db(&state)?;
     let db_result = (|| -> Result<(), String> {
@@ -428,6 +445,22 @@ fn restore_workspace_dirs(
                 .unwrap()
                 .log("WARN", "Ignored an unreadable workspace/mcp.conf in the backup archive");
         }
+    }
+
+    // Personality definition: plain text, written through the same helper the
+    // Settings panel uses, so a blank entry deletes the file instead of leaving
+    // an empty one (an empty block and no block must stay one state).
+    if let Ok(mut soul_entry) = archive.by_name("workspace/soul.md") {
+        let mut contents = Vec::new();
+        soul_entry
+            .read_to_end(&mut contents)
+            .map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&contents).to_string();
+        crate::workspace::write_soul(&workspace_dir, &text)?;
+        state.logger.lock().unwrap().log(
+            "INFO",
+            "Restored workspace/soul.md from backup archive",
+        );
     }
 
     Ok(())

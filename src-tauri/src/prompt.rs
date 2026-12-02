@@ -179,17 +179,6 @@ pub fn voice_block(voice: &crate::VoiceConfig, language: Option<&str>) -> String
     };
     out.push_str(tier);
 
-    let address = voice.address_as.trim();
-    if !address.is_empty() {
-        out.push_str(if chinese {
-            "\n- 称呼用户为「"
-        } else {
-            "\n- Address the user as \""
-        });
-        out.push_str(address);
-        out.push_str(if chinese { "」。" } else { "\"." });
-    }
-
     let mood = voice.mood.trim().to_ascii_lowercase();
     if let Some(phrase) = mood_phrase(&mood, chinese) {
         out.push_str(if chinese {
@@ -240,6 +229,31 @@ pub fn voice_block(voice: &crate::VoiceConfig, language: Option<&str>) -> String
     } else {
         VOICE_EXCEPTION_EN
     });
+    out
+}
+
+/// The user's own personality definition (`<workspace>/.data/soul.md`),
+/// appended by `build_prompt_bundle` after the voice block — last, so the
+/// character sits closest to the conversation.
+///
+/// The words are the user's; the one-line header is ours, because an
+/// unlabelled block of prose reads like part of the previous section. Empty
+/// content renders the empty string: no header, no separator, no bytes. Static
+/// per file content, so it does not disturb the provider's prefix cache.
+pub fn soul_block(soul: &str, language: Option<&str>) -> String {
+    let soul = soul.trim();
+    if soul.is_empty() {
+        return String::new();
+    }
+    let chinese = language
+        .map(|lang| lang.trim().to_ascii_lowercase().starts_with("zh"))
+        .unwrap_or(false);
+    let mut out = String::from(if chinese {
+        "性格设定（由用户指定，照此扮演）：\n"
+    } else {
+        "PERSONALITY (set by the user — play this character):\n"
+    });
+    out.push_str(soul);
     out
 }
 
@@ -947,7 +961,6 @@ mod voice_tests {
         VoiceConfig {
             enabled: true,
             intensity: intensity.into(),
-            address_as: String::new(),
             mood: mood.into(),
             proactive: true,
         }
@@ -979,7 +992,7 @@ mod voice_tests {
     }
 
     #[test]
-    fn tiers_mood_and_address_land_in_the_block() {
+    fn tiers_and_mood_land_in_the_block() {
         let restrained = voice_block(&voice("restrained", ""), None);
         let warm = voice_block(&voice("warm", ""), None);
         assert!(restrained.contains("Keep the warmth low"));
@@ -988,11 +1001,9 @@ mod voice_tests {
         let fallback = voice_block(&voice("nonsense", ""), None);
         assert!(fallback.contains("Warmth is fine when it is real"));
 
-        let mut cfg = voice("natural", "low");
-        cfg.address_as = "阿伦".into();
+        let cfg = voice("natural", "low");
         let zh = voice_block(&cfg, Some("zh-CN"));
         assert!(zh.contains("此刻的心情：有点累，但还在。"));
-        assert!(zh.contains("称呼用户为「阿伦」。"));
         // The correctness exception is the last line the model reads.
         assert!(zh.trim_end().ends_with(VOICE_EXCEPTION_ZH));
 
@@ -1042,6 +1053,29 @@ mod voice_tests {
         // the one thing no switch may remove.
         assert!(voice_block(&off, None).contains('\u{00b6}'));
     }
+
+    /// The personality block is the user's words plus one header line, and an
+    /// unset file must cost zero bytes — the caller only pushes `\n\n` when
+    /// this returns something.
+    #[test]
+    fn soul_block_labels_the_users_words_and_stays_empty_when_unset() {
+        assert!(soul_block("", None).is_empty());
+        assert!(soul_block("  \n\t ", Some("zh-CN")).is_empty());
+
+        let en = soul_block("  You are Lin, 22, a florist.\n", Some("en"));
+        assert!(en.starts_with("PERSONALITY"), "{en:?}");
+        assert!(en.contains("\nYou are Lin, 22, a florist."), "{en:?}");
+        assert!(en.ends_with("florist."), "trailing space must be trimmed: {en:?}");
+
+        let zh = soul_block("你是林小满。", Some("zh-CN"));
+        assert!(zh.starts_with("性格设定"), "{zh:?}");
+        assert!(zh.ends_with("你是林小满。"), "{zh:?}");
+        // zh-TW shares the Chinese header: model-facing, not UI.
+        assert!(soul_block("你是林小满。", Some("zh-TW")).starts_with("性格设定"));
+        // No language in the config = English, like the voice block.
+        assert!(soul_block("x", None).starts_with("PERSONALITY"));
+    }
+
     fn at(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> chrono::DateTime<chrono::Local> {
         use chrono::TimeZone;
         chrono::Local
