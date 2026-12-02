@@ -9,6 +9,27 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.12.3](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.3) — 2026-12-02
+
+### 新增
+
+- **voice**: personality from workspace/.data/soul.md, drop the 称呼 field ([`1a61b45`](https://github.com/xlbbb-cn/ai-chat/commit/1a61b45f62ef44cddb3148d3b6e949181d49a927))
+  - 设置页在温度 / 心情下面加一行「性格定义」（文本域 + 编辑），弹窗复用系统 提示词那个双栏编辑器——同一个 `promptEditor` 状态带 `system` / `soul` 两个 目标，不再复制一份 overlay；
+  - 内容按工作区存 `.data/soul.md`（`workspace::soul_path`），新命令 `read_soul` / `save_soul`；`write_soul` 对空白内容直接删文件：空白与不存在 是同一种状态，都是一字节不加；
+  - `prompt::soul_block` 只加一行的标题，正文是用户原文，`build_prompt_bundle` 在 voice_block 之后追加——离对话最近的块权重最高，性格就该在最后；同一份 文件内容每轮字节相同，前缀缓存不抖；
+  - 跟 `voice.enabled` 同一个闸：拟人关掉时面板不显示这一行，提示词里也不留 一块看不见的性格。
+
+### 其它
+
+- **notify**: fit the card to its content, 348×112 → 348×82 ([`aa19074`](https://github.com/xlbbb-cn/ai-chat/commit/aa19074ce2284862b4c23d13c4d62fbf1c007708))
+  - 窗口与卡片改为 348×82，`notify.rs` 的 `CARD_HEIGHT` 同步；
+  - 插画换成 56px 方形框，radius 28 的圆形遮罩就是框本身，不再有上下透明带， 羽化 ≈2.4px；
+  - 标题 13px/17、正文 12px/1.5 截两行、标题与正文间距 3px：17 + 3 + 2×18 = 56， 与头像同高，因此一行体和两行体出来是同一张卡片，卡面永远铺满窗口；
+  - 左右内边距 12 → 14，给头像与文字之间的 12px 间距留出光学余量；
+  - `docs/agents/DESIGN.md` 新增「Desktop notification card」一节，把这条几何 契约写死：只改 CSS 不改 `CARD_HEIGHT` 就会露出窗口底色，反之则裁掉描边。
+
+**完整对比**：[v3.12.2...v3.12.3](https://github.com/xlbbb-cn/ai-chat/compare/v3.12.2...v3.12.3)
+
 ## [v3.12.2](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.2) — 2026-12-02
 
 ### 新增
