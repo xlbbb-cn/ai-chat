@@ -63,7 +63,9 @@ pub fn enhanced_figures_manual() -> String {
 }
 
 /// The always-inline half of the drawing guidance: the rules a model gets wrong
-/// when it draws blind, in ~190 tokens instead of the manual's ~1,000.
+/// when it draws blind — 1,075 characters, ~265 tokens, instead of the manual's
+/// ~1,000. Measured, not estimated: `manuals::tests` pins the ceiling and the
+/// numbers below are what the constant actually renders to.
 ///
 /// The manual stays the authority for field lists and shapes — the pointer line
 /// under this block sends the model there for the heavy cases. Inline only what
@@ -78,21 +80,21 @@ pub fn enhanced_figures_manual() -> String {
 ///
 /// Static text, so the system prompt stays byte-identical between turns.
 pub fn figures_contract_block() -> String {
-    "FIGURES: you can draw — the transcript renders these fences, and each has a save button.\n\
-     - `mermaid` is the default for a plain flow / sequence / class / state / ER / gantt / pie \
-     / mindmap / timeline diagram. Reach for hand-written `svg` only for shape control, 3D or motion.\n\
-     - `svg`: colours must be UI tokens (`var(--c-accent)`, `var(--c-text)`, `var(--c-muted)`, \
-     `currentColor`) — never hex or named colours. `<script>`, `<foreignObject>`, `<image>`, `<a>` \
-     and event handlers are STRIPPED, so put labels in `<text>` and keep them inside the shape.\n\
-     - `flow` and `carve`: the body is exactly one JSON object, not prose. \
+    "FIGURES: you can draw; the transcript renders these fences.\n\
+     - `mermaid` is the default for any diagram (flow, sequence, class, state, ER, gantt, pie, \
+     mindmap, timeline). Hand-written `svg` only for shape control, 3D or motion.\n\
+     - `svg`: colours must be UI tokens (`var(--c-accent)`, `var(--c-*)`, `currentColor`), never \
+     hex or named. `<script>`, `<foreignObject>`, `<image>`, `<a>` and event handlers are \
+     STRIPPED — labels go in `<text>`, inside the shape.\n\
+     - `flow` / `carve`: one JSON object, not prose. \
      `flow` = `{\"direction\",\"nodes\":[{\"id\",\"label\",\"shape\",\"tone\"}],\"edges\":[{\"from\",\"to\",\"label\"}]}`; \
      `carve` = `{\"camera\",\"objects\":[{\"type\",\"size\",\"at\"}]}`. No coordinates, no self-loops.\n\
-     - `html-fig`: a self-contained fragment (`<style>` / `<script>` allowed) with NO external \
-     assets — the network is blocked. Size it by content, never `100vh`.\n\
-     - `webbrowse` / `webfile`: a fence holding one URL or one workspace path renders a card the \
-     user clicks; nothing opens by itself, and never write a URL you have not seen.\n\
-     Full syntax, shape lists and options: read the drawing manual below before a 3D, animated or \
-     interactive figure."
+     - `html-fig`: one self-contained fragment (`<style>`/`<script>` allowed), no external assets \
+     (network blocked), sized by content — never `100vh`.\n\
+     - `webbrowse` / `webfile`: one URL or workspace path in a fence becomes a click-to-open card; \
+     nothing opens by itself, and never write a URL you have not seen.\n\
+     Full syntax and shapes: read the drawing manual below before a 3D, animated or interactive \
+     figure."
         .to_string()
 }
 

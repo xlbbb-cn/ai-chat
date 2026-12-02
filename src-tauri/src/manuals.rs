@@ -287,8 +287,11 @@ mod tests {
         assert!(contract.contains("one JSON object"));
         // A deliberate budget: the old inline block was ~3,700 characters, and
         // that volume is what the manual exists to avoid paying per request.
+        // Measured 1,094 after the token pass (was 1,248): ~265 tokens riding in
+        // every system prompt. The ceiling leaves 5% of room, so a reworded line
+        // fits and a new paragraph is a build failure — that is the point.
         assert!(
-            contract.chars().count() < 1_800,
+            contract.chars().count() < 1_150,
             "the inline contract grew past its budget: {} chars",
             contract.chars().count()
         );
