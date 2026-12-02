@@ -9,6 +9,35 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.12.0](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.0) — 2026-12-02
+
+### 新增
+
+- **tools,sessions**: 跨会话文件动态与对端编辑提醒 ([`488a667`](https://github.com/xlbbb-cn/ai-chat/commit/488a6675aaaf371baccc2059b74ad3cbf779ea9b))
+  - `tools/session_activity.rs`：`AppState::session_activity` 作为唯一动态源 —— `file_locks` 的 写守卫在每次 mutating `file_actions` 外发布 begin/end_write（带动词），每次成功读取记 record_read；新增 `session_activity` 工具（list / check / recent），`check` 用 mtime 与最后 一次受跟踪写入对账，并如实说明 `run_shell` 的写入不可见
+  - `announce_peer_edit`：向 10 分钟内动过同一路径、且仍有活动轮次的会话注入一行对端提醒， 按（接收方, 路径）限频，措辞是协作提醒而不是用户请求
+  - stale-write 拒绝时点名对端会话标题（`describe_session`），"另一个会话"变成可操作的标题
+  - History 面板每行文件徽标，仅面板打开时轮询（写守卫只存活几毫秒，没有事件可订阅）
+  - 移除首页 starter 卡片（`HomeHub`）及其 i18n 与样式；composer 前导加 14px breathe 状态点
+  - wiki 补 sessions-and-history / tools-overview（en + zh）；api.ts / toolKinds / ToolsPanel 接入新工具开关
+- **figures**: 未画完的图卡用 DotMatrix 呼吸占位并预留盒高 ([`dc19c4a`](https://github.com/xlbbb-cn/ai-chat/commit/dc19c4a2dd3270d1d0ee5c474428de578250ad24))
+  - 渲染器抽到 `src/utils/dotMatrixPainter.ts`（`mountDotMatrix(canvas, frame) → stop`， 支持 `origin` 续相位、canvas 脱离文档即自停）；`DotMatrix.tsx` 收敛为薄 React 座位， 导出面与 7 个在用座位的行为不变
+  - `figureCard` 新增 `figurePlaceholder`：pending 立刻呼吸，loading 先等 150 ms 宽限， 出现后至少停留 240 ms 再 200 ms 淡出；盒高预留 112 px（`html-fig` 200 px）
+  - 接入 svg / carve / flow / html-fig / mermaid 的全部未画完状态，flow 卡补上此前缺失的 loading 状态
+  - 新增 i18n `figure.rendering`（三语），DESIGN.md 与 modules.md 同步
+- **chat**: render the stopped-turn marker as a system note ([`7505ce8`](https://github.com/xlbbb-cn/ai-chat/commit/7505ce8052d4292c4bce996903d0fd64e7c7982e))
+  - i18n 新增 `takeGenerationStopped()`：跨 locale 剥离标记，`isGenerationStopped` 与 `stripGenerationStopped` 转调它，标记有哪些写法只有一处真源
+  - `ChatMessage` 先剥标记再解析 `[System]` 段落，两者共用同一张卡片；停止行排在 最后，因为它正是结束这一轮的那件事
+  - 空回复被停止时落库内容里没有标记，用 `message.status === "stopped"` 兜底
+  - 新增 `chat.stoppedNote` 文案（三种语言，卡片内不再带方括号）
+  - `.message-content:empty` 不再占 flex 列的一个 gap 槽：一个 token 都没产出的 一轮只剩卡片与操作行
+
+### 杂项
+
+- bump version to 3.12.0 ([`c507202`](https://github.com/xlbbb-cn/ai-chat/commit/c5072026db95f5fd058d521d7306da08c1ac3d50))
+
+**完整对比**：[v3.11.0...v3.12.0](https://github.com/xlbbb-cn/ai-chat/compare/v3.11.0...v3.12.0)
+
 ## [v3.11.0](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.11.0) — 2026-12-02
 
 ### 新增
