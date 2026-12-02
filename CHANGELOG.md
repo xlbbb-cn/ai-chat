@@ -9,6 +9,24 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.10.8](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.10.8) — 2026-12-02
+
+### 新增
+
+- **transcript,ui**: 状态指示换成点阵粒子，思考卡与工具卡带身份标记 ([`ca38e83`](https://github.com/xlbbb-cn/ai-chat/commit/ca38e83d4309a747216c53bffaaecf13bc4beeaa))
+  - 新增 `DotMatrix` 渲染器（9×9 粒子、图案引擎、遮罩画图、光晕泄露），几何与配色全在渲染器里，`DotMatrix.css` 只有盒子尺寸；`dot-matrix.html` + `src/dot-matrix.tsx` 是开发用预览页，不进构建产物
+  - 新增 `--c-dot-lit` / `--c-dot-dim` 两个 token，调用方在容器上改点 `--c-dot-lit` 就能换亮色，不必给组件加配色分支
+  - 状态灯接入四处「活」的位置：工具行 `running` 灯改成 12px 点阵，思考阶段走 `thinking`、真正执行走 `scan`，仍在原有的 12×14 槽内；后台任务组头 14px `ripple`、serve 行 12px `breathe`；自进化维护的空状态 22px `thinking`
+  - 思考正文卡与工具卡标题前各加一个身份点阵：思考卡 `thinking`、工具卡 `scan`，亮色取卡片自己的 rule 色而不是复用 accent；只在卡片 live 时运动，落定后画一帧静止且不启动循环，盒子常驻，避免回合结束时标题横向跳动
+  - 删掉 `background-group-pulse` 和 `tool-call-light` 的呼吸关键帧，动效统一归渲染器，`prefers-reduced-motion` 与窗口隐藏只剩一处实现
+  - `docs/DESIGN.md` 补「点阵用在哪里」两栏契约（实时状态 / 卡片身份标记）并写明清单即全部范围，同时把无投影规则从三条例外改成四条（粒子辉光）；`docs/agents/modules.md` 索引注明用途
+
+### 杂项
+
+- bump version to 3.10.8 ([`e7b1e5a`](https://github.com/xlbbb-cn/ai-chat/commit/e7b1e5a71194c83462480f4880e1ef741039c05e))
+
+**完整对比**：[v3.10.7...v3.10.8](https://github.com/xlbbb-cn/ai-chat/compare/v3.10.7...v3.10.8)
+
 ## [v3.10.7](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.10.7) — 2026-12-02
 
 ### 新增
