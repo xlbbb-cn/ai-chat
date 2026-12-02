@@ -9,6 +9,40 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.12.2](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.2) — 2026-12-02
+
+### 新增
+
+- **voice**: human voice layer, multi-bubble replies and a proactive half ([`8cf1266`](https://github.com/xlbbb-cn/ai-chat/commit/8cf126671b28ffd54198956575ab9bbb0959212b))
+  - 语气层：`prompt::voice_block` 在系统提示末尾追加说话规则（强度三档、称呼、 心情，以及一条诚实规则——不许编造没吃过的饭、没经历的天气这类线下生活）， 同时保证代码、命令、风险步骤和真正的清单保持精确结构；关掉后一个字节都不追加。
+  - 节奏层：`src/pacing.ts` 把流式文字按人的节奏放出来。`configurePacing` 由 `App.tsx` 在配置加载与保存时推进来，所以 `api.ts` 不必把布尔值穿过 `StreamCallbacks`。
+  - 时间感：`prompt::clock_note` 渲染本地时间与星期，挂在 `CONTEXT_TURN_MARKER` 的每轮尾部而不是系统提示——每分钟都会变的值放进系统提示，会把提供方的前缀 缓存按请求作废一次。
+  - 多气泡：模型用单独一行 `¶` 断开消息，`src/bubbles.ts` 是唯一的读者（围栏内 不切、最多三条、超出的合并回最后一条），`ChatMessage` 给每块包一层 `.reply-bubble`，整条回复仍只写一次 innerHTML，图片与图表插槽、逐字动画和 PDF 克隆都不受影响。标记随消息入库，回放不必再问模型一次。
+  - 主动半边：`src/initiative.ts` 的 `decide` 是纯函数否决链——开关 → 主动子开关 → 静默时段 23:00-08:00 → 本处或别处有回合在跑 → 确认/询问闸门开着 → 用户正在 打字 → 窗口不可见 → 最后一句是用户说的 → 空会话 → 45 分钟未动 → 连续两次 没人应 → 日预算两条 → 冷却（全局 90 分钟、同会话 4 小时）。每个分支都返回 原因字符串，模型从不被问"你想不想说话"。开口时通过 `pendingAutoPrompts` 排 一条 `[主动开口]` kickoff，走和定时器续跑完全相同的普通回合，因此历史、工具、 节奏与语气规则照常生效，也没有新增写库路径。节奏状态 （lastAt / day / countToday / ignored）放 `localStorage["ai-chat.initiative"]`， 与 locale 种子同属机器本地状态，用不着 Rust 状态文件。
+  - 只渲染不写库的那一半：`ResumeStrip` 在上一轮留下未完成清单或被中途停止时， 于输入框上方给一条 hairline 行（继续 / 先放着）。继续复用定时器那条队列， 先放着只对当前清单版本生效（键里带 `updated_at`），清单变了就自己回来。
+  - 设置页：拟人组新增「主动搭话」子开关，全部说明文案按单行重写；`SettingsPanel` 与 `types.ts` 同步 `voice.proactive`。i18n 三语同步，新增 `app.resume.*` 与 `app.initiative.*`。
+  - 文档：`modules.md` 补 Voice 段的时钟、多气泡、否决链、机器本地状态与诚实规则； `DESIGN.md` 补多气泡的 14px 间距理由与 Resume strip 的配方。
+
+### 性能
+
+- **prompt**: rewrite the voice rules to their shortest honest form ([`97ab5f3`](https://github.com/xlbbb-cn/ai-chat/commit/97ab5f3dd056a337f6e1b337ffe5e6c298fe3910))
+  - `talk like a person` → `sound like a person`；主句从 `React first, then inform: the first sentence…` 压成 `React first: the opening sentence…`；
+  - 长度规则改用数字区间 `3 to 25 words / 1 to 3 sentences`；
+  - 不列点与 emoji、诚实规则的两句、多气泡的赘语，各自并成一句；
+  - 例外句去掉重复的 `and`，语义不变。
+- **prompt**: make mermaid the only inline drawing default ([`062b977`](https://github.com/xlbbb-cn/ai-chat/commit/062b97760c424fe428ea7742e954a19292e1e8e4))
+  - 契约只剩两件事：`mermaid` 是任何图表的默认；`svg` / `flow` / `carve`(3D) / `html-fig`(交互) 也能画，但格式错了会静默失败，用之前必须读手册。
+  - 防错规则全部下沉到手册（本来就写在那里）：`svg` 只能用 UI token、`<script>` / `<foreignObject>` / `<image>` / `<a>` 与事件处理器会被剥离、`flow` / `carve` 必须是单个 JSON 对象、`html-fig` 不能 `100vh`。它们此前每轮都要付一次钱， 只为省掉极少作图会话里的一次手册阅读。
+  - 砍掉 `webbrowse` / `webfile`：契约与手册都不再教这两种围栏，链接写成普通代码。 卡片渲染器、`open_target.rs` IPC 与旧消息兼容保留，只是不再被提示到。
+  - 手册的触发条件从「3D / 动画 / 交互」改成「除 `mermaid` 以外的一切」， 否则模型只会在前一种情况下去读，写裸 svg 时仍然是盲写。
+- **prompt**: tighten the inline figures contract ([`fa554e0`](https://github.com/xlbbb-cn/ai-chat/commit/fa554e0da57fbdf449c1ca01445951e91e742a94))
+  - 去掉的全是不影响行为的东西：`and each has a save button`（保存按钮是 UI， 模型拿它没用）、`exactly` / `NO` / `put … and keep them` 这类重复强调、 以及三个重复列举的 UI token 例子（留 `var(--c-accent)`、`var(--c-*)`、 `currentColor`）。
+  - 保住的是会**静默失败**的规则：`mermaid` 是默认、手写 `svg` 会被剥离 `<script>`/`<foreignObject>`/`<image>`/`<a>` 和事件处理器、`flow` / `carve` 必须是单个 JSON 对象、`html-fig` 无外链且不能 `100vh`、`webbrowse` / `webfile` 不自作主张打开、以及指向手册的那一行。
+  - 守卫从 1,800 收紧到 1,150 字符（留 5%）：改一句措辞能过，加一段话编译失败。
+  - 函数注释里原来写的「~190 tokens」是估的，改成实测的字符数与 token 数。
+
+**完整对比**：[v3.12.0...v3.12.2](https://github.com/xlbbb-cn/ai-chat/compare/v3.12.0...v3.12.2)
+
 ## [v3.12.0](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.0) — 2026-12-02
 
 ### 新增
