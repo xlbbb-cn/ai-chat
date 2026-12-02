@@ -131,11 +131,36 @@ export function t(key: MessageKey, vars?: TranslateVars): string {
 }
 
 /**
+ * The marker a stopped reply ends with, in every locale it may have been
+ * written in: the user pressed Stop in whichever language was active then, and
+ * a stored turn is read back after the UI may already speak another one.
+ */
+function generationStoppedMarkers(): string[] {
+    return LOCALES.map((locale) => translate(locale, "app.generationStopped"));
+}
+
+/**
  * `true` when a streamed reply was cut short by the user. The marker is written
  * in the language active at the time, so every locale's wording is checked.
  */
 export function isGenerationStopped(content: string): boolean {
-    return LOCALES.some((locale) => content.includes(translate(locale, "app.generationStopped")));
+    return takeGenerationStopped(content).stopped;
+}
+
+/**
+ * Lift the UI-only "[Generation stopped]" marker off a reply body, so the
+ * transcript can show it as a note about the turn instead of model prose. The
+ * marker sits at the very end, but it is removed wherever it appears.
+ */
+export function takeGenerationStopped(content: string): { body: string; stopped: boolean } {
+    let body = content;
+    let stopped = false;
+    for (const marker of generationStoppedMarkers()) {
+        if (!body.includes(marker)) continue;
+        stopped = true;
+        body = body.split(marker).join("");
+    }
+    return { body: stopped ? body.replace(/\s+$/, "") : body, stopped };
 }
 
 /**
@@ -144,11 +169,7 @@ export function isGenerationStopped(content: string): boolean {
  * every wording is stripped.
  */
 export function stripGenerationStopped(content: string): string {
-    let stripped = content;
-    for (const locale of LOCALES) {
-        stripped = stripped.split(translate(locale, "app.generationStopped")).join("");
-    }
-    return stripped.replace(/\s+$/, "");
+    return takeGenerationStopped(content).body.replace(/\s+$/, "");
 }
 
 // ─── React bindings ──────────────────────────────────────────────────────────

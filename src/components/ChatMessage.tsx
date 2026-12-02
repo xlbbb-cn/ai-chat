@@ -34,7 +34,7 @@ import {
 import { mentionDisplayName } from "../composerFiles";
 // `t` (module-level) is used by the markdown-it renderer rules, which run
 // outside the React tree; the hook keeps the component re-rendering on change.
-import { t as text, useI18n } from "../i18n";
+import { takeGenerationStopped, t as text, useI18n } from "../i18n";
 import type { Locale, MessageKey, TranslateVars } from "../i18n";
 import type { ChatNoticeTone } from "./ChatNotice";
 import {
@@ -883,16 +883,25 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
 
   // Display text: collapse multimodal parts to their textual portion.
   const textContent = contentToText(message.content);
-  // `[System] …` paragraphs are the app's notes about this turn (context
-  // compression, output-token continuation, todo suspension), not model
-  // output. Lift them out of the reply so they render as one footnote card at
-  // the end of the turn instead of interrupting the prose. Only a reply is
-  // parsed: what the user typed stays literal.
-  const systemNoteSplit = useMemo(
-    () => (isAssistant ? splitSystemNotes(textContent) : null),
-    [isAssistant, textContent],
-  );
-  const systemNotes = systemNoteSplit?.notes ?? [];
+  // Notes *about* this turn rather than model output, lifted out of the reply
+  // so they render as one footnote card at the end of the turn instead of
+  // interrupting the prose:
+  //  - `[System] …` paragraphs the backend injected (context compression,
+  //    output-token continuation, todo suspension);
+  //  - the stop marker the app itself appends when the user presses Stop
+  //    (`App.tsx`, `backgroundTurns.ts`), which is UI-only and removed from the
+  //    model context on replay.
+  // Only a reply is parsed: what the user typed stays literal.
+  const noteSplit = useMemo(() => {
+    if (!isAssistant) return null;
+    const stopped = takeGenerationStopped(textContent);
+    const split = splitSystemNotes(stopped.body);
+    return { body: split.body, notes: split.notes, stopped: stopped.stopped };
+  }, [isAssistant, textContent]);
+  const systemNotes = noteSplit?.notes ?? [];
+  // A stopped turn with no text at all was persisted without the marker (there
+  // is no content to carry it), so the turn's own status is the second signal.
+  const turnStopped = isAssistant && (Boolean(noteSplit?.stopped) || message.status === "stopped");
   // An attachment is named, never listed: every file is already called by the
   // accent `@name` token in the body (`highlightFileMentions`), so a chip row
   // underneath only repeats it — and repeated the machine path before the
@@ -909,7 +918,7 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
   );
   const displayContent = isUser
     ? stripAttachedFileBlocks(textContent)
-    : systemNoteSplit?.body ?? textContent;
+    : noteSplit?.body ?? textContent;
   const embeddedThought = extractEmbeddedThoughtProcess(displayContent);
   const reasoningContent = message.reasoning_content ?? embeddedThought.reasoningContent;
   const mainContent = message.reasoning_content
@@ -1402,12 +1411,13 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
             }
           }}
         />
-        {/* Status notes the backend injected into this turn: one flat card at
-            the end of the reply, so compression / continuation / todo
-            suspension read as a footnote instead of breaking up the prose.
-            The card is a sibling (not part of `.message-content`), which also
-            keeps it out of the PDF export and out of the markdown pipeline. */}
-        {isAssistant && systemNotes.length > 0 && (
+        {/* Notes about this turn: one flat card at the end of the reply, so
+            compression / continuation / todo suspension and a stopped turn read
+            as a footnote instead of breaking up the prose. The stop line comes
+            last because it is what ended the turn. The card is a sibling (not
+            part of `.message-content`), which also keeps it out of the PDF
+            export and out of the markdown pipeline. */}
+        {isAssistant && (systemNotes.length > 0 || turnStopped) && (
           <div className="message-system-notes" role="note">
             <div className="message-system-notes-head">
               <FontAwesomeIcon icon={faCircleInfo} aria-hidden="true" />
@@ -1418,6 +1428,7 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
                 {note}
               </p>
             ))}
+            {turnStopped && <p className="message-system-note">{t("chat.stoppedNote")}</p>}
           </div>
         )}
         {/* Information the user pushed into this turn while it was running.

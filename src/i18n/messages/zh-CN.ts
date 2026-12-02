@@ -338,6 +338,7 @@ const zhCN: Messages = {
         forkTitle: "从这条消息创建分支会话",
         injected: "本轮内追加",
         systemNotes: "系统提示",
+        stoppedNote: "生成已停止",
         foldMore: "展开",
         foldLess: "收起",
         continue: "继续",

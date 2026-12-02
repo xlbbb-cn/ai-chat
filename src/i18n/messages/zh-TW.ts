@@ -338,6 +338,7 @@ const zhTW: Messages = {
         forkTitle: "從這則訊息建立分支工作階段",
         injected: "本輪內追加",
         systemNotes: "系統提示",
+        stoppedNote: "生成已停止",
         foldMore: "展開",
         foldLess: "收合",
         continue: "繼續",

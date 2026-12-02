@@ -382,6 +382,7 @@ const en = {
         forkTitle: "Fork conversation from this message",
         injected: "Added mid-turn",
         systemNotes: "System notes",
+        stoppedNote: "Generation stopped",
         foldMore: "Show more",
         foldLess: "Show less",
         continue: "Continue",

@@ -335,6 +335,13 @@
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* A turn with no body at all (a reply stopped before its first token) is just
+   its notes card and actions: an empty box would still claim a gap slot in the
+   flex column. The streaming pen is a child, so it keeps the box alive. */
+.message-content:empty {
+  display: none;
+}
+
 /* A user turn is shown exactly as typed — no markdown rules — so line breaks
    and runs of spaces survive verbatim. */
 .message-content .message-plain-text {
