@@ -92,6 +92,15 @@
   --c-ambient-node: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 24%, var(--c-muted)) 46%, transparent);
   --c-ambient-signal: color-mix(in srgb, var(--c-accent) 70%, transparent);
 
+  /* Dot-matrix icon inks (see DotMatrix.tsx). Two ends of one measurement: the
+     lit end is the accent, the dark end the ambient field's own cool grey,
+     thinned — so a lattice that is mostly off still reads as the same object as
+     a lattice that is mostly on, and no palette needs a block of its own. A
+     caller that means something else (done, failed) re-points `--c-dot-lit` at
+     that state's token; it never writes a colour of its own. */
+  --c-dot-lit: var(--c-accent);
+  --c-dot-dim: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 20%, var(--c-muted)) 34%, transparent);
+
   /* Accent — Electric Blue, primary calls to action only */
   --c-accent: #3E6AE1;
   --c-accent-hover: #3457C4;
@@ -366,6 +375,14 @@
   --c-ambient-ring: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 45%, var(--c-muted)) 42%, transparent);
   --c-ambient-node: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 20%, var(--c-muted)) 62%, transparent);
   --c-ambient-signal: color-mix(in srgb, var(--c-accent) 80%, transparent);
+  /* The lattice's dark end on Carbon Dark: an unlit dot has to read as a dot,
+     or the matrix looks like scattered sparks instead of a grid — but a filled
+     disc carries far more ink than the ambient field's 1px hairline, so it takes
+     less alpha than that field's node, not more. Lifted from the light theme's
+     34% only because a mid grey on near-black loses contrast faster than a mid
+     grey on white does. */
+  --c-dot-lit: var(--c-accent);
+  --c-dot-dim: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 22%, var(--c-muted)) 42%, transparent);
   /* A busier photo needs a denser veil over a dark canvas to keep 13px text
      at the same contrast as the plain theme. */
   --chat-bg-scrim: color-mix(in srgb, var(--c-bg) 92%, transparent);
@@ -1956,6 +1973,12 @@ html[data-chat-bg] .messages {
   flex-direction: column;
   align-items: center;
   font-variant-numeric: tabular-nums;
+}
+
+/* The thinking lattice above the status lines: a gap, nothing else — the icon
+   carries its own size and the lit end is the accent, as in every other state. */
+.empty-dream-spark {
+  margin-bottom: 6px;
 }
 
 /* Completed-pass result bubble, shown in the greeting's place. A clickable

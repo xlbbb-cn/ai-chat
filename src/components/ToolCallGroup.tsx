@@ -4,6 +4,7 @@ import { useI18n, type MessageKey, type TranslateVars } from "../i18n";
 import { FontAwesomeIcon, faBan, faChevronRight, faTriangleExclamation } from "../icons";
 import { isActiveStatus, toolKind, toolKindLabelKey, type ToolKind } from "../toolKinds";
 import { formatBytes } from "../utils/format";
+import { DotMatrix } from "./DotMatrix";
 import "./ToolCallGroup.css";
 
 type Translate = (key: MessageKey, vars?: TranslateVars) => string;
@@ -21,8 +22,21 @@ interface Props {
  * all is drawn for `done` — success stays the quiet default. A glyph states a
  * reason instead (`blocked`, `cancelled`): those rows must not be mistaken for
  * a failure, which is the red dot and is kept for a call that really broke.
+ *
+ * The running light is the one state that is *working*, so it is the one state
+ * drawn as a lattice instead of a dot (see `DotMatrix`): a random flicker while
+ * the model reasons, a band sweeping corner to corner while a tool executes.
+ * The picture says which of the two phases the row is in, without a word.
  */
-function StatusMark({ status, t }: { status: ToolCallStatus; t: Translate }) {
+function StatusMark({
+  status,
+  thinking = false,
+  t,
+}: {
+  status: ToolCallStatus;
+  thinking?: boolean;
+  t: Translate;
+}) {
   if (status === "done") return null;
   if (status === "blocked" || status === "cancelled") {
     return (
@@ -31,6 +45,18 @@ function StatusMark({ status, t }: { status: ToolCallStatus; t: Translate }) {
         title={t(`toolGroup.state.${status}`)}
       >
         <FontAwesomeIcon icon={status === "blocked" ? faTriangleExclamation : faBan} />
+      </span>
+    );
+  }
+  if (status === "running") {
+    return (
+      <span className="tool-call-light tool-call-light--running" aria-hidden="true">
+        <DotMatrix
+          size={12}
+          pattern={thinking ? "thinking" : "scan"}
+          density={0.62}
+          glow={0.85}
+        />
       </span>
     );
   }
@@ -325,6 +351,16 @@ export function ToolCallGroup({ message, onCancelBackground }: Props) {
       >
         <summary className="tool-call-group-summary">
           <span className="tool-call-group-head">
+            {/* The card's kind mark, before the title: a scan band that sweeps
+                while the group runs and holds still once it is a record. */}
+            <DotMatrix
+              className="tool-call-group-mark"
+              size={14}
+              pattern="scan"
+              glow={0.7}
+              speed={0.9}
+              paused={!isRunning}
+            />
             <span className="tool-call-group-label">{titleText}</span>
             {/* The group's kinds at a glance: four glyphs, each in its own hue,
                 then a "+n" for the rest. Collapsed only — open, every row
@@ -361,7 +397,11 @@ export function ToolCallGroup({ message, onCancelBackground }: Props) {
                 {/* Outside the masked text row so the fade does not dim the
                     status light; sits at the right edge like the expanded rows. */}
                 <span className="tool-call-preview-icon">
-                  <StatusMark status={previewEntry.status} t={t} />
+                  <StatusMark
+                    status={previewEntry.status}
+                    thinking={(previewEntry.thinking?.chars ?? 0) > 0}
+                    t={t}
+                  />
                 </span>
               </span>
               {/* The row simply re-renders on a content swap — no transition. */}
@@ -376,7 +416,13 @@ export function ToolCallGroup({ message, onCancelBackground }: Props) {
               className={`tool-call-entry tool-call-entry--${entry.status}`}
             >
               <KindMark entry={entry} t={t} />
-              <span className="tool-call-entry-icon"><StatusMark status={entry.status} t={t} /></span>
+              <span className="tool-call-entry-icon">
+                <StatusMark
+                  status={entry.status}
+                  thinking={(entry.thinking?.chars ?? 0) > 0}
+                  t={t}
+                />
+              </span>
               <span className="tool-call-entry-name" title={entry.task_id}>
                 <RowLabel entry={entry} t={t} />
               </span>

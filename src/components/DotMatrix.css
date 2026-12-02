@@ -1,0 +1,13 @@
+/* DotMatrix — the canvas is the whole control; every geometry decision lives in
+   the renderer, so nothing here sizes a dot. The two inks it paints with
+   (`--c-dot-lit` / `--c-dot-dim`) are declared in `src/App.css` next to the
+   ambient field's, because they are tokens: a caller may re-point the lit one at
+   another state's token, but no colour is ever written at the call site. */
+.dot-matrix {
+  display: block;
+  /* An icon sits beside a label, not on a text baseline. */
+  vertical-align: middle;
+  flex: none;
+  /* The bleed is clipped by the canvas box; nothing is painted outside it. */
+  contain: paint;
+}

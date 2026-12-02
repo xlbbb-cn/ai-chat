@@ -10,6 +10,7 @@ import {
 import { BackgroundTaskGroup } from "./BackgroundTaskGroup";
 import { ToolCallGroup } from "./ToolCallGroup";
 import { TodoList } from "./TodoList";
+import { DotMatrix } from "./DotMatrix";
 import MarkdownIt from "markdown-it";
 import "highlight.js/styles/github.css";
 import "katex/dist/katex.min.css";
@@ -1311,6 +1312,17 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
           >
             <summary className="message-reasoning-summary">
               <span className="message-reasoning-head">
+                {/* The card's kind mark, before the title. It flickers while
+                    the reasoning streams and freezes into a still lattice once
+                    the card is only a record — same box either way. */}
+                <DotMatrix
+                  className="message-reasoning-mark"
+                  size={14}
+                  pattern="thinking"
+                  density={0.62}
+                  glow={0.7}
+                  paused={!message.streaming}
+                />
                 <span className="message-reasoning-title">{t("chat.thoughtProcess")}</span>
               </span>
               {!reasoningOpen && reasoningPreview.current && (

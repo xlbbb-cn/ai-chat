@@ -83,7 +83,8 @@ src/                       # React 19 + TS frontend
                            # SkillsPanel, ToolsPanel, McpPanel, AgentsPanel,
                            # AgentMissionPanel, MonitorPanel,
                            # MarkdownPreview, TodoList, ToolCallGroup, Portal,
-                           # TitleBar
+                           # TitleBar, DotMatrix (9×9 particle icon — the
+                           # running / thinking / background status lights)
   utils/figures.ts         # figure extraction from a reply: `svg` / `carve` /
                            # `html-fig` fences + raw element tags → invisible
                            # slot tokens

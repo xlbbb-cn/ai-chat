@@ -125,6 +125,15 @@
   height: 22px;
 }
 
+/* The card's kind mark, before the title. Its ink is the card's own rule
+   colour, so the lattice says "this is the thinking card" rather than naming a
+   state; only its motion says whether the card is live. 14px keeps the fixed
+   22px title row exactly as tall as it was. */
+.message-reasoning-mark {
+  flex-shrink: 0;
+  --c-dot-lit: var(--c-card-think-rule);
+}
+
 .message-reasoning-title {
   flex-shrink: 0;
   height: 22px;

@@ -38,25 +38,18 @@
     border-bottom: 1px solid var(--ts-cloud, var(--c-border));
 }
 
-/* Status dot — the sanctioned dot indicator. The group is only ever mounted
-   while something runs, so the dot is always the live (breathing) one. */
+/* Status light — the group is only ever mounted while something runs, so the
+   light is always the live one: a DotMatrix lattice rippling out from its
+   centre. The lit end is the success hue; the renderer owns the motion, so no
+   keyframe here. */
 .background-group-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
+    --c-dot-lit: var(--c-success);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
     flex-shrink: 0;
-    background: var(--c-success);
-    animation: background-group-pulse 1.6s ease-in-out infinite;
-}
-
-@keyframes background-group-pulse {
-    0%,
-    100% {
-        opacity: 0.4;
-    }
-    50% {
-        opacity: 1;
-    }
 }
 
 .background-group-title {
@@ -176,12 +169,16 @@
     line-height: 1;
 }
 
+/* One serve process: the same lattice, breathing rather than rippling — a
+   long-lived process is steady work, not a burst. */
 .background-serve-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
+    --c-dot-lit: var(--c-success);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 12px;
+    height: 12px;
     flex-shrink: 0;
-    background: var(--c-success);
 }
 
 .background-entry-action {

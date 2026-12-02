@@ -51,6 +51,14 @@
     gap: 6px;
 }
 
+/* The card's kind mark, before the title: the scan band. Ink is the card's own
+   rule colour, so the mark reads as this card kind; the sweep only runs while
+   the group is live. 14px sits inside the title line without moving it. */
+.tool-call-group-mark {
+    flex-shrink: 0;
+    --c-dot-lit: var(--c-card-tool-rule);
+}
+
 .tool-call-group-label {
     flex: 1;
     min-width: 0;
@@ -161,10 +169,10 @@
 }
 
 /* ── Status light ──────────────────────────────────────────────────────
-   Same dot indicator as the background group. Running breathes green, a
-   failure holds a red dot with a glow, success renders nothing at all and a
-   skipped step stays a dim neutral dot. The breathing dot is the only
-   animation left in this card. */
+   Same dot indicator as the background group. A failure holds a red dot with a
+   glow, success renders nothing at all and a skipped step stays a dim neutral
+   dot. The running light is not a dot: it is a DotMatrix lattice, and it is
+   the only animation left in this card. */
 .tool-call-light {
     display: block;
     width: 6px;
@@ -173,10 +181,17 @@
     flex-shrink: 0;
 }
 
+/* The running light re-points the lattice's lit end at the success hue and
+   lets the renderer carry the motion — no dot, no pulse keyframe. Its box is
+   the lattice's box, which is why the slot grows to 12px for this one state. */
 .tool-call-light--running {
-    background: var(--c-success);
-    box-shadow: 0 0 5px color-mix(in srgb, var(--c-success) 70%, transparent);
-    animation: tool-call-light-pulse 1.6s ease-in-out infinite;
+    --c-dot-lit: var(--c-success);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 12px;
+    height: 12px;
+    background: none;
 }
 
 .tool-call-light--error {
@@ -234,9 +249,10 @@
     }
 }
 
-/* The breathing dot is decoration; hold it steady when motion is unwanted. */
+/* The breathing ring is decoration; hold it steady when motion is unwanted.
+   The running lattice is not listed: it paints one settled frame on its own
+   when the preference is set. */
 @media (prefers-reduced-motion: reduce) {
-    .tool-call-light--running,
     .tool-call-light--waiting {
         animation: none;
     }

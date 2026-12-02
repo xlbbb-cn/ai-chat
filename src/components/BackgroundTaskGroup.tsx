@@ -5,6 +5,7 @@ import type { BackgroundTaskState, ServeProcessInfo } from "../types";
 import { useI18n } from "../i18n";
 import { toolKind, toolKindLabelKey } from "../toolKinds";
 import { formatUptime } from "../utils/time";
+import { DotMatrix } from "./DotMatrix";
 import "./BackgroundTaskGroup.css";
 
 interface Props {
@@ -95,7 +96,12 @@ export function BackgroundTaskGroup({ tasks, waiting, onCancelTask }: Props) {
                 onClick={() => setOpen((value) => !value)}
                 aria-expanded={open}
             >
-                <span className="background-group-dot" aria-hidden="true" />
+                {/* The group is only mounted while something works, so its
+                    dot is always the live one: rings travelling out from the
+                    centre, the group's own "still going" lattice. */}
+                <span className="background-group-dot" aria-hidden="true">
+                    <DotMatrix size={14} pattern="ripple" glow={0.85} speed={0.9} />
+                </span>
                 <span className="background-group-title">{t("backgroundGroup.title")}</span>
                 {runningTasks.length > 0 && (
                     <span className="background-group-badge">
@@ -123,7 +129,12 @@ export function BackgroundTaskGroup({ tasks, waiting, onCancelTask }: Props) {
                                 {runningServes.map((process) => (
                                     <li key={process.id} className="background-entry">
                                         <div className="background-entry-row">
-                                            <span className="background-serve-dot" aria-hidden="true" />
+                                            {/* A serve process is steady work,
+                                                not a burst: the row breathes
+                                                instead of rippling. */}
+                                            <span className="background-serve-dot" aria-hidden="true">
+                                                <DotMatrix size={12} pattern="breathe" glow={0.8} speed={0.8} />
+                                            </span>
                                             <span className="background-entry-name" title={process.id}>
                                                 {process.id}
                                             </span>

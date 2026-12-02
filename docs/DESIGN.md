@@ -25,7 +25,7 @@ motion curve. Everything below is written against this codebase — the tokens i
    `--c-warning`) and the tool-kind hues (`--c-kind-*`, see *Tool-kind hues*).
    Neither may fill a surface, tint a row or paint a label.
 3. **No elevation.** `--shadow-*` resolve to `none`. Layering is z-index, opacity
-   and the frosted `--glass-backdrop` surface — nothing else. There are exactly **three** exceptions and none of them lifts a surface:
+   and the frosted `--glass-backdrop` surface — nothing else. There are exactly **four** exceptions and none of them lifts a surface:
    the functional scroll-edge shade (`--shadow-scroll-top` /
    `--shadow-scroll-bottom`): it never lifts a surface, it only says “the
    transcript continues past this bar”, and it is toggled by scroll position. The other is the specular inner edge (`--glass-edge`): a 1px highlight along the **window's** top edge that casts nothing outward; a band tucked under another band gets none, because there it reads as a stray rule. A drop shadow, a glow or a second ring is still a bug.
@@ -34,6 +34,9 @@ motion curve. Everything below is written against this codebase — the tokens i
    its lower edge is the only edge the hairlines do not draw — the shade states
    that edge and nothing more (same hand as `--shadow-side`, no glow, no ring).
    Only `.titlebar-menu` may use it.
+   The fourth is the particle bleed inside `DotMatrix` (*Dot-matrix icon*):
+   light that never leaves the icon's own canvas, drawn once by the renderer and
+   copied by nothing.
 4. **4px radius on interactive elements.** No pills, no large radii, no circles
    (except the deliberate dot/spinner indicators).
 5. **One motion curve.** `--t-dur` + `--t-ease` for every state change. Colour and
@@ -838,6 +841,81 @@ color: var(--c-muted);
 
 Metadata is neutral by construction: never a pill, never a fill, never the
 accent colour. A badge that is not a state must not compete with the one accent.
+
+### Dot-matrix icon
+
+`src/components/DotMatrix.tsx` — a 9×9 lattice of lit and dark particles drawn
+on one canvas. It is used when the state *is* the picture: a thinking indicator
+that is visibly working, a done / failed mark with the same box as the mark it
+replaces, or an arbitrary drawing handed over as nine strings of nine
+characters.
+
+| Property | Value |
+|---|---|
+| Geometry | 81 dots on a fixed grid; the canvas is `size × size` CSS px over a DPR backing store. Nothing is measured, so every state is the same box |
+| Dot | Lit `0.27 cell` radius, dark `0.19 cell` — the dark dot is smaller, or a dense picture turns into a solid field |
+| Lit ink | `--c-dot-lit`, the accent by default. A caller that means done / failed re-points it at `--c-success` / `--c-danger`; it never writes a colour |
+| Dark ink | `--c-dot-dim` — the ambient field's cool grey, thinned. An unlit lattice has to read as the same object as a lit one |
+| Picture | `mask`: nine rows of nine characters (`#` lit, `.` dark) or a `DOT_ICONS` name — `check`, `cross`, `ellipsis`, `sparkle`, `plus`, `arrowUp`, `pause` |
+| Patterns | `thinking` (random flicker, `density` lit, 2/3 by default), `static`, `breathe`, `scan`, `orbit`, `ripple`, `blink` |
+| Bleed | `glow` 0–2: each lit dot casts a halo under the lattice and neighbouring halos overlap in the gaps |
+
+**The light between the particles is the one sanctioned glow.** It is not
+elevation and not a shadow: the halo is painted inside the icon's own canvas,
+never reaches past the square, and is the reason a matrix reads as particles
+instead of a scatter of dots. It is composited source-over at a third of the
+dot's alpha — additive light cannot tint a white canvas, it only disappears —
+and once more additively at 1.45 cells, which is what a dark canvas gains.
+Nothing outside `DotMatrix` may copy either pass.
+
+Motion follows the ambient-field exception rather than the interaction tokens:
+the flicker runs on its own clock (`--t-dur` would read as lag), a dot ramps
+fully on / fully off in 60 ms so it is never half-lit and the lit share stays
+the share that was asked for, and a `static` mask, a `paused` icon and
+`prefers-reduced-motion: reduce` each paint one frame and never start a loop. A
+running loop also stops while the document is hidden.
+
+`aria-hidden` by default; pass `label` only when the icon is the sole carrier of
+the state. Dev gallery: `dot-matrix.html` (served by `vite dev`, not a build
+input).
+
+**Where it is used.** The lattice has two jobs, and neither of them is
+decoration.
+
+**1. A live status — a lit lattice means *working*.** Only these surfaces may
+wear one; everything settled or blocked stays a dot or a glyph:
+
+| Surface | Size | Pattern | Lit ink |
+|---|---|---|---|
+| `ToolCallGroup` status light, `running` | 12px, in the existing 12×14 slot (the row's text does not move) | `thinking` while the row has a live reasoning counter, `scan` once a tool is actually executing — the picture says which of the two phases the row is in | `--c-success`, re-pointed on the light's own class |
+| `BackgroundTaskGroup` header | 14px | `ripple` | `--c-success` |
+| `BackgroundTaskGroup` serve row | 12px | `breathe` — a long-lived process is steady work, not a burst | `--c-success` |
+| Empty state, evolution maintenance | 22px | `thinking` | `--c-accent` (no state of its own) |
+
+**2. The card's kind mark, at the head of its title.** The reasoning card and
+the tool card each open with a lattice in the card's own rule colour, so it
+names the card kind the way the 2px leading rule does. It only *moves* while
+the card is live; a settled card paints one frame and starts no loop, so a
+transcript stays still when nothing is happening. The box is always there —
+a mark that came and went would shift the title sideways at the exact moment a
+turn ends.
+
+| Card | Size | Pattern | Lit ink | Moves while |
+|---|---|---|---|---|
+| `ChatMessage` reasoning card, `.message-reasoning-head` | 14px, inside the fixed 22px title row | `thinking` | `--c-card-think-rule` | `message.streaming` |
+| `ToolCallGroup` title, `.tool-call-group-head` | 14px, inside the 19px title line | `scan` | `--c-card-tool-rule` | the group has a running row |
+
+Both were measured A/B with the mark hidden: card, title row and summary row
+keep their exact height either way, so the mark costs no layout. At 14px the
+bleed fills the square — it reads as a lit field in the card's hue, not as 81
+separable dots, which is why a kind mark names a pattern and never a picture.
+
+That list is the whole scope. A lattice is not a loading spinner: `done`,
+`failed`, `queued`, `waiting`, `blocked` and `skipped` keep their documented
+marks, and no feature surface borrows the icon for decoration. Where a lattice
+replaces a pulse keyframe, the keyframe goes with it — the renderer owns the
+motion, so a `prefers-reduced-motion` or hidden-document stop is one behaviour
+rather than two.
 
 ### Overlays and popups
 
@@ -2043,6 +2121,7 @@ page.
 | `src/components/Dropdown.tsx` | The one select / listbox (trigger, portal, keyboard contract) — the only dropdown in the app |
 | `src/components/ModelSelect.css` | Model picker: the trigger's width cap and the capability badges, on the shared dropdown primitive |
 | `src/components/TitleBar.tsx` | Custom window chrome: drag region, window controls, `⋯` app menu (styles in `App.css`) |
+| `src/components/DotMatrix.tsx` | The 9×9 particle icon — masks, patterns and the light bleed live in the renderer; `DotMatrix.css` only sets the box |
 | `src/components/{Update,Monitor,AgentMission}Panel.css` | Feature surfaces, self-contained — `MonitorPanel.css` also owns the two log panes and the session-report strip |
 
 ### Theme plumbing

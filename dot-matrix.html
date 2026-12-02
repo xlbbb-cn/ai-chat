@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-palette="default">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DotMatrix — dev gallery</title>
+    <!--
+      Dev-only gallery for `src/components/DotMatrix.tsx`. This file is NOT one of
+      the rollup inputs in `vite.config.ts`, so it is served by `vite dev` and
+      never ships. Open http://127.0.0.1:1420/dot-matrix.html with the dev server.
+    -->
+    <style>
+      html,
+      body {
+        background: var(--c-bg);
+        color: var(--c-text);
+      }
+      body {
+        font-family: "RazerF5", "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .page {
+        max-width: 940px;
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 24px;
+      }
+      .bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+      .bar-title {
+        margin-right: auto;
+        font-size: 14px;
+        font-weight: 400;
+      }
+      .bar-title small {
+        display: block;
+        color: var(--c-muted);
+        font-size: 12px;
+      }
+      .seg {
+        display: flex;
+        border: 1px solid var(--c-border-i);
+        border-radius: 4px;
+        overflow: hidden;
+      }
+      .seg button {
+        padding: 3px 9px;
+        border: 0;
+        background: transparent;
+        color: var(--c-muted);
+        font: inherit;
+        cursor: pointer;
+        transition: background-color var(--t-dur) var(--t-ease), color var(--t-dur) var(--t-ease);
+      }
+      .seg button + button {
+        border-left: 1px solid var(--c-border);
+      }
+      .seg button[aria-pressed="true"] {
+        background: var(--c-accent-soft);
+        color: var(--c-accent-text);
+      }
+      section {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      h2 {
+        font-size: 11px;
+        font-weight: 400;
+        color: var(--c-muted);
+        letter-spacing: 0.02em;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        gap: 18px;
+      }
+      .tile {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        padding: 12px 10px 8px;
+        border: 1px solid var(--c-border);
+        border-radius: 4px;
+        background: var(--c-surface-2);
+        min-width: 74px;
+      }
+      .tile code {
+        font-size: 10px;
+        color: var(--c-muted);
+      }
+      .bench {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 20px;
+        padding: 14px;
+        border: 1px solid var(--c-border);
+        border-radius: 4px;
+      }
+      .knobs {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        font-size: 12px;
+        color: var(--c-muted);
+      }
+      .knobs label {
+        display: grid;
+        grid-template-columns: 54px 130px 34px;
+        align-items: center;
+        gap: 8px;
+      }
+      .knobs output {
+        color: var(--c-text);
+        font-variant-numeric: tabular-nums;
+      }
+      .status {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 3px 10px 3px 4px;
+        border: 1px solid var(--c-border);
+        border-radius: 4px;
+        color: var(--c-body);
+      }
+      input[type="range"] {
+        accent-color: var(--c-accent);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/dot-matrix.tsx"></script>
+  </body>
+</html>
