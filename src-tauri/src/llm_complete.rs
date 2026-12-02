@@ -89,6 +89,26 @@ fn last_user_text(messages: &[ChatMessage]) -> String {
         .unwrap_or_default()
 }
 
+/// The user message before the newest one — the topic a bare follow-up ("继续",
+/// "把它改一下") is still about.
+fn previous_user_text(messages: &[ChatMessage]) -> Option<String> {
+    let mut skipped_newest = false;
+    for message in messages.iter().rev() {
+        if message.role != "user" {
+            continue;
+        }
+        if !skipped_newest {
+            skipped_newest = true;
+            continue;
+        }
+        let text = content_to_text(&message.content);
+        if !text.trim().is_empty() {
+            return Some(text);
+        }
+    }
+    None
+}
+
 /// Skill names the newest user message invokes explicitly as `{skill:<name>}`,
 /// in first-seen order. Auto-loading them makes the skill active (full
 /// instructions + its tools) before the round runs, instead of waiting for a

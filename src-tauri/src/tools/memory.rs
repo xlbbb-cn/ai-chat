@@ -1186,8 +1186,15 @@ pub const MEMORY_HINT_BUDGET_CHARS: usize = 200;
 /// same characters.
 const MEMORY_HINT_ITEM_CHARS: usize = 48;
 
-/// Upper bound of query keywords considered, longest (most specific) first.
+/// Upper bound of query keywords considered. Which ones survive is decided by
+/// document frequency once the candidates are known — see `pick_hint_keywords`;
+/// length used to decide, which let a pasted identifier or a URL crowd the
+/// actual topic out of the slots.
 const MEMORY_HINT_MAX_KEYWORDS: usize = 32;
+
+/// A message with fewer keywords than this carries no topic of its own
+/// ("继续", "把它改一下"), so the hint looks at the previous message too.
+const HINT_QUERY_MIN_KEYWORDS: usize = 2;
 
 /// File-backed `user` / `repo` notes carry no trust metadata of their own; they
 /// enter the ranking as a neutral fact, below a confirmed (`c4`/`c5`) entry.
@@ -1262,13 +1269,18 @@ pub fn build_memory_hint(
     include_evolution: bool,
 ) -> Option<MemoryHint> {
     // Cheap bail-out first: an empty message must not touch the disk.
-    let keywords = hint_keywords(query);
-    if keywords.is_empty() {
+    let query_tokens = hint_keywords(query);
+    if query_tokens.is_empty() {
         return None;
     }
 
     let query_ordered = tokenize_multi(query);
-    let mut ranked: Vec<HintCandidate> = hint_candidates(workspace_dir, include_evolution)
+    let candidates = hint_candidates(workspace_dir, include_evolution);
+    let keywords = pick_hint_keywords(query_tokens, &candidates);
+    if keywords.is_empty() {
+        return None;
+    }
+    let mut ranked: Vec<HintCandidate> = candidates
         .into_iter()
         .filter_map(|mut candidate| {
             candidate.score = hint_score(
@@ -1319,25 +1331,76 @@ pub fn build_memory_hint(
 }
 
 /// Keywords of one user message: dictionary-segmented words plus stemmed
-/// English, minus stopwords, keeping the longest `MEMORY_HINT_MAX_KEYWORDS`
-/// (a lone CJK character matches everything, so single-character tokens are
-/// dropped).
+/// English, minus stopwords (a lone CJK character matches everything, so
+/// single-character tokens are dropped).
+///
+/// Nothing is truncated here: which keywords are worth a slot depends on what
+/// the memory actually contains, which is not known yet. See
+/// `pick_hint_keywords`.
 fn hint_keywords(query: &str) -> HashSet<String> {
-    let mut tokens: Vec<String> = tokenize(query)
+    tokenize(query)
         .into_iter()
         .filter(|token| token.chars().count() >= 2)
+        .collect()
+}
+
+/// The text the hint should match on for one message.
+///
+/// A follow-up carries no topic of its own: matching "继续" alone returns
+/// nothing, so the hint disappeared exactly when the previous turn's memories
+/// were still the relevant ones. When the message has fewer than
+/// [`HINT_QUERY_MIN_KEYWORDS`] keywords the previous message is folded in; a
+/// substantive question keeps its own keywords instead of inheriting the old
+/// topic.
+pub fn hint_query(current: &str, previous: Option<&str>) -> String {
+    if hint_keywords(current).len() >= HINT_QUERY_MIN_KEYWORDS {
+        return current.to_string();
+    }
+    let current = current.trim();
+    let previous = previous.unwrap_or_default().trim();
+    if previous.is_empty() {
+        return current.to_string();
+    }
+    format!("{previous} {current}")
+}
+
+/// The query keywords worth matching, rarest first, capped.
+///
+/// Document frequency is the honest measure of "specific": a long word every
+/// memory carries is worth less than a short one only some do. A keyword no
+/// candidate contains is dropped rather than ranked first — on `idf` alone an
+/// absent word looks maximally rare, while it can never match anything.
+fn pick_hint_keywords(tokens: HashSet<String>, candidates: &[HintCandidate]) -> HashSet<String> {
+    if tokens.len() <= MEMORY_HINT_MAX_KEYWORDS {
+        return tokens;
+    }
+    let mut df: HashMap<&str, u32> = HashMap::new();
+    for candidate in candidates {
+        let mut present: HashSet<&str> = HashSet::new();
+        for token in candidate.views.fields.iter().flatten() {
+            if present.insert(token.as_str()) {
+                *df.entry(token.as_str()).or_insert(0) += 1;
+            }
+        }
+    }
+    let total = candidates.len() as f32;
+    let mut ranked: Vec<&String> = tokens
+        .iter()
+        .filter(|token| df.contains_key(token.as_str()))
         .collect();
-    // Deterministic on equal length, and the truncation keeps the specific ones.
-    tokens.sort_by(|left, right| {
-        right
-            .chars()
-            .count()
-            .cmp(&left.chars().count())
+    ranked.sort_by(|left, right| {
+        let idf = |token: &str| {
+            let hits = df.get(token).copied().unwrap_or(0) as f32;
+            ((1.0 + total) / (1.0 + hits)).ln()
+        };
+        idf(right)
+            .partial_cmp(&idf(left))
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| right.chars().count().cmp(&left.chars().count()))
             .then_with(|| left.cmp(right))
     });
-    tokens.dedup();
-    tokens.truncate(MEMORY_HINT_MAX_KEYWORDS);
-    tokens.into_iter().collect()
+    ranked.truncate(MEMORY_HINT_MAX_KEYWORDS);
+    ranked.into_iter().cloned().collect()
 }
 
 /// Every fact the hint may draw from: the hot evolution entries (when the mode
@@ -1376,28 +1439,27 @@ fn hint_candidates(workspace_dir: &Path, include_evolution: bool) -> Vec<HintCan
         }
     }
 
+    // One `read_dir` per scope, then a `metadata` per note: the parse, the
+    // tokenizer and the field views only run again for a file whose
+    // `(mtime, len)` moved.
+    let mut note_paths: Vec<PathBuf> = Vec::new();
     for scope in MEMORY_HINT_SCOPES {
-        for path in scope_note_paths(workspace_dir, scope) {
-            let Some((key, body, tags)) = read_scope_note(&path) else {
-                continue;
-            };
-            candidates.push(HintCandidate {
-                // A note's name is its `# key` heading (or the file stem).
-                title: one_line(&key, MEMORY_HINT_ITEM_CHARS),
-                // The `# key` heading carries the readable key; the file stem
-                // is the sanitized version of it.
-                views: Arc::new(EntryViews::from_texts([
-                    key.clone(),
-                    key.clone(),
-                    tags.join(" "),
-                    body.clone(),
-                ])),
-                key,
-                confidence: FILE_MEMORY_CONFIDENCE,
-                importance: FILE_MEMORY_IMPORTANCE,
-                score: 0,
-            });
-        }
+        note_paths.extend(scope_note_paths(workspace_dir, scope));
+    }
+    prune_note_cache(workspace_dir, &note_paths);
+    for path in &note_paths {
+        let Some(note) = cached_scope_note(path) else {
+            continue;
+        };
+        candidates.push(HintCandidate {
+            // A note's name is its `# key` heading (or the file stem).
+            title: one_line(&note.key, MEMORY_HINT_ITEM_CHARS),
+            key: note.key.clone(),
+            confidence: FILE_MEMORY_CONFIDENCE,
+            importance: FILE_MEMORY_IMPORTANCE,
+            score: 0,
+            views: Arc::clone(&note.views),
+        });
     }
 
     candidates.sort_by(|left, right| left.key.cmp(&right.key));
@@ -1450,6 +1512,81 @@ fn read_scope_note(path: &Path) -> Option<(String, String, Vec<String>)> {
     Some((heading.unwrap_or(stem), body, tags))
 }
 
+/// One parsed `user` / `repo` note plus the views its fields tokenize to.
+struct CachedNote {
+    /// File identity, validated the same way the entry cache does it: a rewrite
+    /// changes the length, an edit changes the mtime, so a note on disk is never
+    /// served stale.
+    length: u64,
+    modified: Option<std::time::SystemTime>,
+    /// The `# key` heading, or the file stem when the heading is missing.
+    key: String,
+    views: Arc<EntryViews>,
+}
+
+fn note_cache() -> &'static Mutex<HashMap<PathBuf, Arc<CachedNote>>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Arc<CachedNote>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Read one note through the cache, parsing it only when it changed.
+///
+/// `scan_entries` has always done this for the hot entries; the notes did not,
+/// so *every* user message re-read, re-split and re-tokenized every note — the
+/// one cost on the request path that grew without a bound, on a set that already
+/// outnumbers the entries.
+fn cached_scope_note(path: &Path) -> Option<Arc<CachedNote>> {
+    let metadata = fs::metadata(path).ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    let length = metadata.len();
+    let modified = metadata.modified().ok();
+
+    let mut cache = note_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(cached) = cache.get(path) {
+        if cached.length == length && cached.modified == modified {
+            return Some(Arc::clone(cached));
+        }
+    }
+    // A note that was emptied or broken must stop answering.
+    let Some((key, body, tags)) = read_scope_note(path) else {
+        cache.remove(path);
+        return None;
+    };
+    let views = Arc::new(EntryViews::from_texts([
+        key.clone(),
+        key.clone(),
+        tags.join(" "),
+        body,
+    ]));
+    let cached = Arc::new(CachedNote {
+        length,
+        modified,
+        key,
+        views,
+    });
+    cache.insert(path.to_path_buf(), Arc::clone(&cached));
+    Some(cached)
+}
+
+/// Drop cached notes this workspace no longer lists, keeping other workspaces'
+/// warm entries — the rule `scan_entries` applies to the hot entries.
+fn prune_note_cache(workspace_dir: &Path, live: &[PathBuf]) {
+    let roots: Vec<PathBuf> = MEMORY_HINT_SCOPES
+        .iter()
+        .map(|scope| crate::workspace::memory_root(workspace_dir).join(scope))
+        .collect();
+    let live: HashSet<PathBuf> = live.iter().cloned().collect();
+    let mut cache = note_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cache.retain(|path, _| {
+        !roots.iter().any(|root| path.starts_with(root)) || live.contains(path)
+    });
+}
 /// Result of matching one memory's fields against a query's keywords.
 struct KeywordMatch {
     /// 3 = the curated name (key or title), 2 = tags, 1 = body only.
@@ -6697,6 +6834,106 @@ mod tests {
                 "multi[{index}]"
             );
         }
+    }
+
+    /// A note is parsed and tokenized once, then reused while `(mtime, len)`
+    /// holds: the hint runs on every user message and used to re-read and
+    /// re-tokenize every note each time.
+    #[test]
+    fn note_views_are_reused_until_the_file_changes() {
+        let workspace = TempWorkspace::new("note-cache");
+        let path = write_note(&workspace, "repo", "python-default", "python interpreter");
+        let first = cached_scope_note(&path).expect("the note parses");
+        let second = cached_scope_note(&path).expect("the note still parses");
+        assert!(
+            Arc::ptr_eq(&first.views, &second.views),
+            "a warm read must reuse the parsed views"
+        );
+
+        // A rewrite changes the length, so stale text cannot be served.
+        write_note(
+            &workspace,
+            "repo",
+            "python-default",
+            "python interpreter, now longer",
+        );
+        let third = cached_scope_note(&path).expect("the rewritten note parses");
+        assert!(
+            !Arc::ptr_eq(&first.views, &third.views),
+            "a changed note must be parsed again"
+        );
+    }
+
+    /// A follow-up has no keywords of its own, so the topic it is still about
+    /// comes from the previous message — otherwise the hint vanishes on exactly
+    /// the turn that continues the same work.
+    #[test]
+    fn a_follow_up_inherits_the_previous_question() {
+        let workspace = TempWorkspace::new("hint-follow-up");
+        write_entry(
+            &workspace,
+            "python-default",
+            "Default interpreter",
+            4,
+            3,
+            "Use `python`.",
+        );
+        assert!(
+            build_memory_hint(&workspace.dir, "继续", true).is_none(),
+            "a bare follow-up matches nothing on its own"
+        );
+
+        let query = hint_query("继续", Some("python 解释器用哪个"));
+        assert_eq!(query, "python 解释器用哪个 继续");
+        let hint =
+            build_memory_hint(&workspace.dir, &query, true).expect("the inherited topic matches");
+        assert_eq!(hint.keys, vec!["python-default"]);
+    }
+
+    /// A real question keeps its own topic instead of dragging the previous one
+    /// in — only a message that cannot stand on its own inherits.
+    #[test]
+    fn a_substantive_question_does_not_inherit_the_previous_one() {
+        assert_eq!(
+            hint_query("tauri build 要 tag 吗", Some("python 解释器用哪个")),
+            "tauri build 要 tag 吗"
+        );
+        assert_eq!(hint_query("继续", None), "继续");
+    }
+
+    /// Past the keyword cap the *rarest* words keep the slots, not the longest:
+    /// a long identifier no memory contains is worth nothing, while a short word
+    /// a single memory carries is the signal.
+    #[test]
+    fn a_long_message_keeps_the_discriminating_word() {
+        let views = Arc::new(EntryViews::from_texts([
+            "rare-topic".to_string(),
+            "Rare".to_string(),
+            String::new(),
+            "signature".to_string(),
+        ]));
+        let candidate = HintCandidate {
+            key: "rare-topic".to_string(),
+            title: "Rare".to_string(),
+            confidence: 3,
+            importance: 3,
+            score: 0,
+            views,
+        };
+        let mut tokens: HashSet<String> = (0..40)
+            .map(|index| format!("candidateidentifier{index}"))
+            .collect();
+        // The keyword set holds tokens, i.e. the stemmed form of the word.
+        let word = tokenize("signature").pop().expect("one token");
+        tokens.insert(word.clone());
+
+        let picked = pick_hint_keywords(tokens, &[candidate]);
+        assert_eq!(
+            picked.len(),
+            1,
+            "only the word a memory carries survives: {picked:?}"
+        );
+        assert!(picked.contains(&word));
     }
 
 }

@@ -249,7 +249,7 @@ score = tier × 12 + min(hits, 4) × 4 + phrase × 8 + confidence
 
 验证：`cargo test --lib` → **697 passed / 0 failed**；召回基线仍是 english 4/4 / chinese 3/4，未回退。
 
-**未改动**：笔记缓存（R8）、多轮查询（R9）、hint 的 IDF 关键词选择（R10）—— 阶段 4。
+**未改动**（阶段 4 已完成，见第 9 节）：笔记缓存（R8）、多轮查询（R9）、hint 的 IDF 关键词选择（R10）。
 
 ## 8. 阶段 3 落地（跨语言别名桥）
 
@@ -290,4 +290,34 @@ score = tier × 12 + min(hits, 4) × 4 + phrase × 8 + confidence
 `docs/agents/architecture.md` 已同步：hint 的证据排序、`TERM_GROUPS` 双语扩展、search 弱命中折叠、
 条目 48 字符上限。
 
-**未改动**：笔记缓存（R8）、多轮查询（R9）、hint 的 IDF 关键词选择（R10）—— 阶段 4。
+## 9. 阶段 4 落地（笔记缓存 / 追问继承 / 关键词按 IDF 选）
+
+### 9.1 笔记缓存（R8）
+
+`scan_entries` 一直按 `(mtime, len)` 缓存热条目，笔记没有：每条用户消息都要重读、重切分、重分词
+135 个文件——这是请求路径上唯一无上限的开销，而笔记数量已经超过热条目。
+
+新增 `note_cache` + `cached_scope_note` / `prune_note_cache`，与 `scan_entries` 同一套身份校验与
+清理规则：已删除或清空的笔记不再应答，其他工作区的缓存不会被误清。测试
+`note_views_are_reused_until_the_file_changes` 用 `Arc::ptr_eq` 固定「复用」与「文件变了就重解析」
+两个方向。
+
+### 9.2 追问继承上下文（R9）
+
+`hint_query(current, previous)`：当前消息的关键词少于 2 个（「继续」「把它改一下」）时，把上一条
+**用户**消息折进来；真正的提问保持自己的关键词，不继承旧话题。
+
+`previous_user_text` 只取 `role == "user"`、跳过最新那条，因此既不会取到助手消息，也不会把当前
+消息重复算一次；hint 本身只存在于请求副本里、从不进入历史，所以不存在层层累积。
+
+### 9.3 关键词按 IDF 选（R10）
+
+`hint_keywords` 不再按字符长度截断（返回类型仍是 `HashSet`，`search` 路径行为不变）；新增
+`pick_hint_keywords`：只在超过 32 个关键词时才做一次候选集上的文档频率统计，按 idf 取最稀有的
+32 个。`df = 0`（任何候选都不含）的词直接丢弃——否则它们在 idf 上「最稀有」会排在最前，却永远
+匹配不到任何东西。
+
+验证：`cargo test --lib` → **704 passed / 0 failed**（新增 4 条测试）。
+
+评审提出的 **R1–R12 至此全部落地或已给出结论**。仍未采纳的两项（用 IDF 稀有度提升弱命中、
+hint 渲染 key）记录在第 7 节；把 200 字符预算提高仍是一个待定的产品选择。

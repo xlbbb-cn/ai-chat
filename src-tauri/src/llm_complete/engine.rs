@@ -696,7 +696,13 @@ fn build_initial_messages(
                 .any(|tool| tool == "memory")
         {
             let workspace_dir = state.workspace_dir.lock().unwrap().clone();
-            let user_text = content_to_text(&m.content);
+            // A bare follow-up ("继续", "把它改一下") carries no topic of its
+            // own, so `hint_query` folds in the previous message for it — and
+            // only for it, a real question keeps its own keywords.
+            let user_text = crate::tools::memory::hint_query(
+                &content_to_text(&m.content),
+                previous_user_text(messages).as_deref(),
+            );
             if let Some(hint) = crate::tools::memory::build_memory_hint(
                 &workspace_dir,
                 &user_text,
