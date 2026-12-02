@@ -185,6 +185,9 @@ const zhTW: Messages = {
             unreadable: "無法讀取 {name}：{error}",
             saveFailed: "無法儲存 {name}：{error}",
             dropFailed: "無法加入拖入的檔案：{error}",
+            toolFile: "引用檔案",
+            toolSkill: "呼叫技能",
+            toolAgent: "代理",
         },
         messageRenderFailed: "這則訊息無法渲染：{error}",
         inputPlaceholder: "輸入訊息…（@ 引用檔案，/ 呼叫技能，Enter 送出）",
@@ -192,6 +195,24 @@ const zhTW: Messages = {
             title: "本輪內追加",
             queued: "等待送達",
             placeholder: "助理正在工作，輸入新資訊即可追加給它（Enter 追加）",
+        },
+        hub: {
+            workspaceTitle: "解析這個工作區",
+            workspaceDesc: "梳理架構與相依關係，指出真正的薄弱環節。",
+            workspacePrompt:
+                "全面檢索目前工作區的架構與相依關係，指出你發現的效能瓶頸或 Bug，並說明你會怎麼修。",
+            evolveTitle: "沉澱為新技能",
+            evolveDesc: "把剛做完的流程固化為一個可重複使用的技能。",
+            evolvePrompt:
+                "把我們剛完成的這套流程抽象成可重複使用的技能：依工作區技能格式寫到 .data/skills 下，並說明什麼情況下該觸發它。",
+            mcpTitle: "跨環境協同",
+            mcpDesc: "透過已連線的 MCP 節點操作本機與遠端主機。",
+            mcpPrompt:
+                "呼叫已連線的 MCP 節點檢查本機與遠端環境，排查看起來異常的地方，並回報需要處理的問題。",
+            timersTitle: "交給定時器",
+            timersDesc: "長任務放進背景，不用一直守著。",
+            timersPrompt:
+                "設定一個背景定時檢查：每 30 分鐘執行一次，發現問題自行診斷，然後把結論回報給我。",
         },
         selectModel: "選擇模型",
         modelFilterPlaceholder: "篩選模型…",
@@ -207,6 +228,8 @@ const zhTW: Messages = {
             "已為該工作階段釘選模型（設定 → 進階）：它沿用首次回覆所用的模型，因為服務商依模型快取提示詞，換模型會重讀整段記錄。請新建工作階段，或關閉釘選。",
         send: "送出",
         stop: "停止",
+        append: "追加",
+        appendTitle: "追加到正在進行的回合（與 Enter 相同）；清空輸入框則改為停止",
         contextUsage: "上下文用量：{percent}%",
         contextUsageWithCache: "上下文用量：{percent}% · 快取命中 {cachePercent}%",
 

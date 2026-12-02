@@ -10,7 +10,7 @@
               Exit code 1 when a ratio is below 3.0 or a ΔE below the threshold,
               so it can gate a commit that adds a new kind hue.
               Run it before adding a `--c-kind-*` value, not after: the numbers
-              decide whether a kind gets its own hue or shares one (docs/DESIGN.md
+              decide whether a kind gets its own hue or shares one (docs/agents/DESIGN.md
               § Tool-kind hues).
 
 Thresholds: contrast >= 3.0 (WCAG non-text graphics) and ΔE >= 0.06 between any

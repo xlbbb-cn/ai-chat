@@ -185,6 +185,9 @@ const zhCN: Messages = {
             unreadable: "无法读取 {name}：{error}",
             saveFailed: "无法保存 {name}：{error}",
             dropFailed: "无法加入拖入的文件：{error}",
+            toolFile: "引用文件",
+            toolSkill: "调用技能",
+            toolAgent: "智能体",
         },
         messageRenderFailed: "这条消息无法渲染：{error}",
         inputPlaceholder: "输入消息…（@ 引用文件，/ 调用技能，Enter 发送）",
@@ -192,6 +195,24 @@ const zhCN: Messages = {
             title: "本轮内追加",
             queued: "等待送达",
             placeholder: "助手正在工作，输入新信息即可追加给它（Enter 追加）",
+        },
+        hub: {
+            workspaceTitle: "解析这个工作区",
+            workspaceDesc: "梳理架构与依赖，指出真正的薄弱环节。",
+            workspacePrompt:
+                "全面检索当前工作区的架构与依赖关系，指出你发现的性能瓶颈或 Bug，并说明你会怎么修。",
+            evolveTitle: "沉淀为新技能",
+            evolveDesc: "把刚做完的流程固化成一个可复用的技能。",
+            evolvePrompt:
+                "把我们刚完成的这套流程抽象成可复用的技能：按工作区技能格式写到 .data/skills 下，并说明什么情况下该触发它。",
+            mcpTitle: "跨环境协同",
+            mcpDesc: "通过已连接的 MCP 节点操作本地与远程主机。",
+            mcpPrompt:
+                "调用已连接的 MCP 节点检查本地与远程环境，排查看起来异常的地方，并汇报需要处理的问题。",
+            timersTitle: "交给定时器",
+            timersDesc: "长任务放进后台，不用一直守着。",
+            timersPrompt:
+                "配置一个后台定时检查：每 30 分钟运行一次，发现问题自行诊断，然后把结论汇报给我。",
         },
         selectModel: "选择模型",
         modelFilterPlaceholder: "筛选模型…",
@@ -207,6 +228,8 @@ const zhCN: Messages = {
             "已为本会话钉住模型（设置 → 高级）：它沿用首次回复所用的模型，因为服务商按模型缓存提示词，换模型会把整段记录重读一遍。请新建会话，或关闭钉住。",
         send: "发送",
         stop: "停止",
+        append: "追加",
+        appendTitle: "追加到正在进行的回合（与 Enter 相同）；清空输入框则改为停止",
         contextUsage: "上下文用量：{percent}%",
         contextUsageWithCache: "上下文用量：{percent}% · 缓存命中 {cachePercent}%",
 

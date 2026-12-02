@@ -74,7 +74,7 @@
 }
 
 /* A round blocked on a background result is the attention state of the two
-   badges — semantic warning, not the view's accent (docs/DESIGN.md: the accent is
+   badges — semantic warning, not the view's accent (docs/agents/DESIGN.md: the accent is
    reserved for the primary action). */
 .background-group-badge.waiting {
     color: var(--c-warning);
@@ -158,7 +158,7 @@
 }
 
 /* The task's kind glyph: the same six hues, and the same meaning, as a tool
-   row in the transcript (`.tool-kind--*`, see docs/DESIGN.md). */
+   row in the transcript (`.tool-kind--*`, see docs/agents/DESIGN.md). */
 .background-entry-kind {
     flex-shrink: 0;
     display: inline-flex;

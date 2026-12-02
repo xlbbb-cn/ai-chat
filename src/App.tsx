@@ -26,6 +26,7 @@ import { AmbientField } from "./components/AmbientField";
 import { FileMentionPopup } from "./components/FileMentionPopup";
 import { SlashMentionPopup } from "./components/SlashMentionPopup";
 import { AgentMentionPopup } from "./components/AgentMentionPopup";
+import { HomeHub } from "./components/HomeHub";
 import type {
   AppConfig,
   Message,
@@ -165,7 +166,7 @@ function reportStartupTiming(): void {
  * `MarkdownPreview` is only the Markdown editor's preview column (titlebar
  * `⋯` menu). The mention popups stay eager: they must open inside a
  * keystroke. The fallback is `null` — each container paints its own shell, so
- * no invented loading UI (docs/DESIGN.md).
+ * no invented loading UI (docs/agents/DESIGN.md).
  */
 const SettingsPanel = lazy(() =>
   import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })),
@@ -4576,6 +4577,28 @@ export default function App() {
     }
   }, [sessionId, resetEmbeddedAgents, t]);
 
+  /**
+   * Push the composed text into the turn that is already running.
+   *
+   * While a turn runs the composer is an injection channel, not a new-message
+   * channel: the text joins that turn at its next request boundary. Enter and
+   * the primary button are the same gesture here, so both call this. A session
+   * whose turn runs in a background driver owns its own stream and takes the
+   * text directly, without going through the backend's injection boundary.
+   */
+  function appendComposer() {
+    if (streaming) {
+      void appendInjection();
+      return;
+    }
+    if (driverVisible && visibleDriver) {
+      const text = input.trim();
+      if (!text) return;
+      setInput("");
+      void visibleDriver.inject(text);
+    }
+  }
+
   function handleKeyDown(e: React.KeyboardEvent) {
     if (backupExporting) {
       e.preventDefault();
@@ -4657,14 +4680,8 @@ export default function App() {
       // new-message channel: the text joins the running turn at its next
       // request boundary instead of starting a second turn. The same holds
       // for a session whose turn runs in a background driver.
-      if (streaming) {
-        void appendInjection();
-      } else if (driverVisible && visibleDriver) {
-        const text = input.trim();
-        if (text) {
-          setInput("");
-          void visibleDriver.inject(text);
-        }
+      if (streaming || (driverVisible && visibleDriver)) {
+        appendComposer();
       } else {
         sendMessage();
       }
@@ -4766,6 +4783,13 @@ export default function App() {
   const visibleDriver = driversRef.current.get(sessionId);
   const driverVisible = !!visibleDriver && !visibleDriver.isSettled();
   const composerBusy = streaming || driverVisible;
+  /**
+   * The primary button's third state. A busy turn plus text in the box means
+   * "add it to the turn that is running" — the same thing Enter does — so the
+   * button must say so instead of offering to stop a turn the text is meant to
+   * join. Without text it stays the stop button.
+   */
+  const canAppend = composerBusy && !backupExporting && !!input.trim();
   /**
    * Settings → Advanced → Pin model. Once the conversation has a reply its model
    * is frozen, so the picker greys out instead of offering a switch the provider
@@ -5383,6 +5407,48 @@ export default function App() {
     [agentMentionOptions],
   );
 
+  /**
+   * Insert a trigger character at the caret and open the picker it stands for.
+   *
+   * The composer's second row offers `@`, `/` and `+` as buttons, but they are
+   * not a second input path: each writes exactly the character typing would
+   * have written and then hands over to the same `sync*` function, so the
+   * popup query, the caret reset and the acceptance rules stay in one place.
+   */
+  const insertComposerTrigger = useCallback(
+    (trigger: "@" | "/" | "+") => {
+      const el = textareaRef.current;
+      const caret = el?.selectionStart ?? input.length;
+      const next = `${input.slice(0, caret)}${trigger}${input.slice(caret)}`;
+      const position = caret + trigger.length;
+      setInput(next);
+      requestAnimationFrame(() => {
+        el?.focus();
+        el?.setSelectionRange(position, position);
+        if (trigger === "@") syncMentionFromInput(next, position);
+        else if (trigger === "/") syncSlashFromInput(next, position);
+        else syncAgentMentionFromInput(next, position);
+      });
+    },
+    [input, syncAgentMentionFromInput, syncMentionFromInput, syncSlashFromInput],
+  );
+
+  /**
+   * Drop a starter prompt into the composer and leave the caret at its end.
+   *
+   * Never sends: a card states an intent, and the turn it would start is the
+   * user's to start. It also stays inside the single-line layout — the field
+   * grows and re-measures on its own once the text wraps.
+   */
+  const applyHubPrompt = useCallback((prompt: string) => {
+    setInput(prompt);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      el?.focus();
+      el?.setSelectionRange(prompt.length, prompt.length);
+    });
+  }, []);
+
   // ─── Files pasted / dropped onto the composer ─────────────────────────────
 
   /**
@@ -5899,50 +5965,58 @@ export default function App() {
                 }}
               />
             )}
-            <button
-              className={`toolbar-btn ${sidebar === "agents" ? "active" : ""}`}
-              onClick={() => toggleSidebar("agents")}
-              title={useAgentsEnabled ? t("app.toolbarAgentsTitleEnabled") : t("app.toolbarAgentsTitle")}
-            >
-              <FontAwesomeIcon icon={faRobot} />
-              {t("app.toolbarAgents")}
-              {activeAgentCount > 0 && useAgentsEnabled && (
-                <span className="toolbar-btn-count">{activeAgentCount}</span>
-              )}
-            </button>
-            <button
-              className={`toolbar-btn ${sidebar === "skills" ? "active" : ""}`}
-              onClick={() => toggleSidebar("skills")}
-              title={t("app.toolbarSkills")}
-            >
-              <FontAwesomeIcon icon={faWandMagicSparkles} />
-              {t("app.toolbarSkills")}
-              {activeSkillIds.length > 0 && (
-                <span className="toolbar-btn-count">{activeSkillIds.length}</span>
-              )}
-            </button>
-            <button
-              className={`toolbar-btn ${sidebar === "mcp" ? "active" : ""}`}
-              onClick={() => toggleSidebar("mcp")}
-              title={t("app.toolbarMcpTitle")}
-            >
-              <FontAwesomeIcon icon={faPlug} />
-              {t("app.toolbarMcp")}
-              {activeMcpCount > 0 && (
-                <span className="toolbar-btn-count">{activeMcpCount}</span>
-              )}
-            </button>
-            <button
-              className={`toolbar-btn ${sidebar === "tools" ? "active" : ""}`}
-              onClick={() => toggleSidebar("tools")}
-              title={t("app.toolbarTools")}
-            >
-              <FontAwesomeIcon icon={faScrewdriverWrench} />
-              {t("app.toolbarTools")}
-              {activeToolCount > 0 && (
-                <span className="toolbar-btn-count">{activeToolCount}</span>
-              )}
-            </button>
+            {/* The four capability panels travel as one group: a single
+                hairline closes them off from History and Settings, the counts
+                are set as muted figures inside each button (an accent badge
+                four times over would decorate instead of mark), and the
+                sliding fill keeps one offsetParent — `.toolbar-actions` — so
+                `offsetLeft` needs no correction. */}
+            <div className="toolbar-group">
+              <button
+                className={`toolbar-btn ${sidebar === "agents" ? "active" : ""}`}
+                onClick={() => toggleSidebar("agents")}
+                title={useAgentsEnabled ? t("app.toolbarAgentsTitleEnabled") : t("app.toolbarAgentsTitle")}
+              >
+                <FontAwesomeIcon icon={faRobot} />
+                {t("app.toolbarAgents")}
+                {activeAgentCount > 0 && useAgentsEnabled && (
+                  <span className="toolbar-btn-count">{activeAgentCount}</span>
+                )}
+              </button>
+              <button
+                className={`toolbar-btn ${sidebar === "skills" ? "active" : ""}`}
+                onClick={() => toggleSidebar("skills")}
+                title={t("app.toolbarSkills")}
+              >
+                <FontAwesomeIcon icon={faWandMagicSparkles} />
+                {t("app.toolbarSkills")}
+                {activeSkillIds.length > 0 && (
+                  <span className="toolbar-btn-count">{activeSkillIds.length}</span>
+                )}
+              </button>
+              <button
+                className={`toolbar-btn ${sidebar === "mcp" ? "active" : ""}`}
+                onClick={() => toggleSidebar("mcp")}
+                title={t("app.toolbarMcpTitle")}
+              >
+                <FontAwesomeIcon icon={faPlug} />
+                {t("app.toolbarMcp")}
+                {activeMcpCount > 0 && (
+                  <span className="toolbar-btn-count">{activeMcpCount}</span>
+                )}
+              </button>
+              <button
+                className={`toolbar-btn ${sidebar === "tools" ? "active" : ""}`}
+                onClick={() => toggleSidebar("tools")}
+                title={t("app.toolbarTools")}
+              >
+                <FontAwesomeIcon icon={faScrewdriverWrench} />
+                {t("app.toolbarTools")}
+                {activeToolCount > 0 && (
+                  <span className="toolbar-btn-count">{activeToolCount}</span>
+                )}
+              </button>
+            </div>
             <button
               className={`toolbar-btn ${sidebar === "history" ? "active" : ""}`}
               onClick={() => toggleSidebar("history")}
@@ -6136,16 +6210,28 @@ export default function App() {
                     </span>
                   </button>
                 </div>
-              ) : (
-                <>
-                  <div
-                    className={`empty-tip${tipPhase === "out" ? " empty-tip--out" : ""}`}
-                    key={tipIndex}
-                  >
-                    {t(EMPTY_TIP_KEYS[tipIndex])}
-                  </div>
-                </>
+              ) : null}
+              {/* The rotating tip keeps its place directly under the face —
+                  it is the face's caption, and its reserved two-line height is
+                  what stops a rewrap from moving the head. The starters come
+                  after it: they are the only part of the empty screen that
+                  says what this workspace can really do, and reading them
+                  second keeps the entry point a single line of text. They stay
+                  mounted while a maintenance pass runs, so the block keeps its
+                  height and the nap's bubble keeps its tail against the face. */}
+              {dreamState !== "running" && !(dreamResult && selfEvolutionMode) && (
+                <div
+                  className={`empty-tip${tipPhase === "out" ? " empty-tip--out" : ""}`}
+                  key={tipIndex}
+                >
+                  {t(EMPTY_TIP_KEYS[tipIndex])}
+                </div>
               )}
+              <HomeHub
+                selfEvolution={selfEvolutionMode}
+                mcpCount={activeMcpCount}
+                onPick={applyHubPrompt}
+              />
             </div>
           )}
           {/* One Suspense for the whole transcript: `ChatMessage` and
@@ -6385,6 +6471,42 @@ export default function App() {
               // the running turn instead of starting a new one.
               disabled={backupExporting}
             />
+            {/* Second line of the expanded composer: the composer's own
+                grammar as buttons. They only exist in the expanded state —
+                the resting single line keeps the empty field, and adding a
+                strip to it would narrow the measured reference width. */}
+            {composerMultiline && !backupExporting && (
+              <div className="composer-tools">
+                <button
+                  type="button"
+                  className="composer-tool"
+                  onClick={() => insertComposerTrigger("@")}
+                >
+                  <span className="composer-tool-glyph" aria-hidden="true">@</span>
+                  <span className="composer-tool-label">{t("app.composer.toolFile")}</span>
+                </button>
+                <button
+                  type="button"
+                  className="composer-tool"
+                  onClick={() => insertComposerTrigger("/")}
+                >
+                  <span className="composer-tool-glyph" aria-hidden="true">/</span>
+                  <span className="composer-tool-label">{t("app.composer.toolSkill")}</span>
+                </button>
+                {/* An embedded role shapes a NEW conversation, so the button
+                    follows the popup's own gate. */}
+                {!streaming && messages.length === 0 && (
+                  <button
+                    type="button"
+                    className="composer-tool"
+                    onClick={() => insertComposerTrigger("+")}
+                  >
+                    <span className="composer-tool-glyph" aria-hidden="true">+</span>
+                    <span className="composer-tool-label">{t("app.composer.toolAgent")}</span>
+                  </button>
+                )}
+              </div>
+            )}
             <motion.div
               className="composer-controls"
               ref={composerControlsRef}
@@ -6439,6 +6561,10 @@ export default function App() {
               <button
                 className="send-btn"
                 onClick={() => {
+                  if (canAppend) {
+                    appendComposer();
+                    return;
+                  }
                   if (streaming) {
                     void stopStreaming();
                     return;
@@ -6450,8 +6576,9 @@ export default function App() {
                   void sendMessage();
                 }}
                 disabled={backupExporting || (!composerBusy && !input.trim())}
+                title={canAppend ? t("app.appendTitle") : undefined}
               >
-                {composerBusy ? t("app.stop") : t("app.send")}
+                {canAppend ? t("app.append") : composerBusy ? t("app.stop") : t("app.send")}
               </button>
             </motion.div>
           </div>

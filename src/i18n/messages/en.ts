@@ -215,6 +215,9 @@ const en = {
             unreadable: "Could not read {name}: {error}",
             saveFailed: "Could not save {name}: {error}",
             dropFailed: "Could not attach the dropped file: {error}",
+            toolFile: "File",
+            toolSkill: "Skill",
+            toolAgent: "Agent",
         },
         messageRenderFailed: "This message could not be rendered: {error}",
         inputPlaceholder: "Type a message… (@ file, / skill, Enter to send)",
@@ -223,6 +226,24 @@ const en = {
             queued: "Waiting to be delivered",
             placeholder:
                 "The assistant is working — type an update to add it mid-turn (Enter to add)",
+        },
+        hub: {
+            workspaceTitle: "Explore the workspace",
+            workspaceDesc: "Map the architecture and dependencies, then name the weak spots.",
+            workspacePrompt:
+                "Survey this workspace's architecture and dependencies, point out the performance bottlenecks or bugs you find, and say how you would fix them.",
+            evolveTitle: "Distil a skill",
+            evolveDesc: "Turn what we just finished into a reusable skill.",
+            evolvePrompt:
+                "Take the workflow we just completed and distil it into a reusable skill: write it under .data/skills in the workspace skill format, and state what should trigger it.",
+            mcpTitle: "Reach across environments",
+            mcpDesc: "Drive the connected MCP nodes on local and remote hosts.",
+            mcpPrompt:
+                "Use the connected MCP nodes to check the local and remote environments, investigate anything that looks wrong, and report what needs fixing.",
+            timersTitle: "Put it on a timer",
+            timersDesc: "Hand a long job to the background and stop waiting on it.",
+            timersPrompt:
+                "Set up a background check that runs every 30 minutes, diagnoses whatever it finds, and reports back to me.",
         },
         selectModel: "Select model",
         modelFilterPlaceholder: "Filter models…",
@@ -240,6 +261,9 @@ const en = {
             "Model pinned for this conversation (Settings → Advanced): it keeps the model of its first reply, because the provider caches prompts per model and a switch would re-read the whole transcript. Start a new conversation, or turn the pin off.",
         send: "Send",
         stop: "Stop",
+        append: "Add",
+        appendTitle:
+            "Add this to the turn that is running (Enter does the same). Clear the box to stop it instead.",
         contextUsage: "Context usage: {percent}%",
         contextUsageWithCache: "Context usage: {percent}% · cache hit {cachePercent}%",
 

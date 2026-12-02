@@ -644,6 +644,21 @@ Transparent, 14px/500, `--c-text`, 4px radius, `min-height: 32px`, `padding: 4px
 Hover and `.active` both use `--c-hover` — active state is a fill, never a colour
 change or an underline.
 
+The capability panels (Sub Agents, Skills, MCP, Tools) travel as one
+`.toolbar-group`: `gap: 2px`, `padding: 4px 8px` per button, and a single 1px
+`--c-border` hairline on the group's right edge, closing them off from History
+and Settings. The group is deliberately **not** positioned — every button's
+`offsetLeft` has to keep resolving against `.toolbar-actions`, which is the
+coordinate space the sliding `.toolbar-selection` fill is measured in.
+
+A panel count (`.toolbar-btn-count`) is a figure, not a state: it sits in the
+button's own label flow as a 12px/500 `--c-muted` number with tabular figures
+and no fill of its own, and follows the button to `--c-text` on hover/active.
+Four accent badges would decorate four panels instead of marking anything, and
+the accent is spent on the view's one primary action. The one exception is
+`.toolbar-btn-count--waiting` — a conversation blocked on the user — which
+keeps `--c-warning-text`, because that one *is* a state.
+
 ### Icon button
 
 `.close-btn` and the panel action buttons: transparent, `--c-muted` glyph,
@@ -698,9 +713,50 @@ One line: a 34px field inline with the model picker, optional thinking-depth
 selector and primary `send-btn`. More than one line: `.input-row` becomes a
 framed container — `--c-field` fill, 1px `--c-border-i`, 4px radius, 6px inner
 padding — the textarea loses its own border and fills the first line, and the
-three controls drop into a right-aligned strip at the bottom. Focus tint moves
-from the textarea to the frame (`:focus-within`). No new tokens, no elevation;
-the mention popups keep anchoring above the row in both states.
+controls drop into a right-aligned strip at the bottom, with the composer's own
+grammar as a strip at that row's left end. Focus tint moves from the textarea
+to the frame (`:focus-within`). No new tokens, no elevation; the mention popups
+keep anchoring above the row in both states.
+
+#### Composer trigger strip (`.composer-tool`)
+
+The expanded composer's second line starts with `@` file, `/` skill and
+`+` agent. Each is a quiet text button: 12px `--c-muted` label, the character
+itself as `--c-accent-text` ink at 13px/600, `min-height: 34px`,
+`padding: 4px 8px`, 4px radius, transparent at rest. Hover → `--c-hover` fill and
+a `--c-text` label; focus → a 1px `--c-accent-text` outline at a 1px offset.
+The accent sits on the character only, so the row still carries exactly one
+accent *control* — the `send-btn`. Below 560px the words drop and the glyphs
+carry the row.
+
+A button writes the character typing would have written and then hands over to
+the same `sync*` function (`insertComposerTrigger` in `App.tsx`), so the popup
+query, the caret reset and the acceptance rules stay in one place. `+` follows
+the popup's own gate and is absent once a turn exists.
+
+**The strip exists only in the expanded state.** The single-line layout has a
+measured reference width (`row width − controls width − 6`); an extra inline
+element there would narrow the live field while the twin still measures the
+old width, and the composer could never return to one line. The resting field
+stays exactly as it was, and the placeholder teaches the same three
+characters.
+
+#### Primary button while a turn runs (`send-btn`)
+
+The button has three states; a busy turn picks between the last two by what the
+composer holds:
+
+| Composer | Label | Action |
+| --- | --- | --- |
+| idle | `app.send` | start a new turn |
+| busy, box empty | `app.stop` | stop the running turn |
+| busy, box has text | `app.append` | join the running turn |
+
+Appending is `appendComposer()` in `App.tsx` — the same function Enter calls, so
+the button and the keyboard cannot drift apart, including the background-driver
+case that injects straight into its own stream. The `title` spells out the one
+asymmetry: stopping while the box holds text has no button (clear it first),
+because a button that says it will add the message must never discard it.
 
 The single-line frame is a transparent 1px border with zero padding, so the
 switch is a **repaint of that frame** (padding, `--c-field` fill, border colour)
@@ -1283,7 +1339,8 @@ skills and MCP servers, sub-agents, the script library, model and thinking-depth
 controls, `@` file mentions, figure cards, workspace switching, the nap face,
 timers / background tasks and backup export.
 There is no separate "Start a conversation" headline or hint line in this idle
-state.
+state — the face, one caption line and the two starters below it are the whole
+screen.
 
 - **Surface:** transparent — no surface, radius, outline, tail, shadow or
   accent; `min(420px, calc(100vw - 48px))` wide, centred directly below the
@@ -1308,6 +1365,32 @@ state.
 - **i18n:** every tip is an `app.tip.*` message in en / zh-CN / zh-TW; the key
   list lives beside `DREAM_PHASE_KEYS` in `App.tsx`. Adding a tip means adding
   its string to all three catalogues and one key to that list.
+
+#### Empty-state starters (`components/HomeHub.tsx`)
+
+Two cards sit **below** the tip, not above it: the tip is the face's caption
+and has to stay the first line under the head, and the starters are a menu —
+the last thing read, and the only part of the empty screen that says what this
+workspace can actually do. Never more than two; a wall of suggestions turns the
+first screen into a chooser.
+
+- **What is offered:** the first card is always "explore the workspace". The
+  second is the first capability this installation can honour — self-evolution
+  on → distil a skill, otherwise a connected MCP node → cross-environment,
+  otherwise a timer. A card that would resolve to nothing is never rendered.
+- **Surface:** 1px `--c-border-i`, 4px radius, `--c-surface` fill, 9px 12px
+  padding, one 12px `--c-muted` glyph, a 13px/500 `--c-text` title and a 12px
+  `--c-muted` description. No elevation and no fill change: hover moves
+  `border-color` to `--c-muted` (and the glyph to `--c-text`), focus draws a 1px
+  `--c-accent-text` outline at a 1px offset. Never `transform`.
+- **Layout:** `min(560px, calc(100vw - 48px))` wide, two equal columns, 8px gap;
+  one column below 560px.
+- **Behaviour:** a card only **pre-fills** the composer and leaves the caret at
+  the end (`applyHubPrompt` in `App.tsx`). It never sends — the turn is the
+  user's to start. Cards stay mounted while a maintenance pass runs, so the
+  block keeps its height and the nap bubble keeps its tail against the face.
+- **i18n:** four keys per card (`app.hub.<id>Title` / `Desc` / `Prompt`, plus
+  the id in the component's table) in all three catalogues.
 
 ### Chat transcript
 

@@ -1,5 +1,5 @@
 /* The blocking surface of a conversation: scrim + card, shared by the risky
-   command approval and the `todos ask` question form (docs/DESIGN.md →
+   command approval and the `todos ask` question form (docs/agents/DESIGN.md →
    Overlays and popups). The frame lives here; the bodies carry their own
    component CSS.
 
@@ -34,7 +34,7 @@
   pointer-events: none;
 }
 
-/* Modal backdrop (docs/DESIGN.md → Overlays and popups). The scrim is a
+/* Modal backdrop (docs/agents/DESIGN.md → Overlays and popups). The scrim is a
    pseudo-element so the card needs no wrapper of its own. */
 .turn-gate::before {
   content: "";

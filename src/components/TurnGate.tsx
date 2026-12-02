@@ -55,7 +55,7 @@ interface TurnGateProps {
  * Geometry: the layer starts below the toolbar (`--panel-header-h`) rather
  * than covering it, so the History button that leads to the waiting
  * conversation stays clickable while the card blocks the rest. The scrim is
- * the modal backdrop recipe of `docs/DESIGN.md` → Overlays and popups.
+ * the modal backdrop recipe of `docs/agents/DESIGN.md` → Overlays and popups.
  */
 export function TurnGate({
   kind,
