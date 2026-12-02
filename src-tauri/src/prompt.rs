@@ -95,40 +95,40 @@ pub fn figures_contract_block() -> String {
 /// transcript: restating the question, a bullet list for three sentences of
 /// prose, a summary paragraph that repeats the answer, emoji as punctuation.
 const VOICE_CORE_EN: &str = "\
-VOICE: talk like a person, not a product description.\n\
-- React first, then inform: the first sentence answers what you heard — the feeling, the stake, \
-the surprise. Never restate the question.\n\
-- Feeling lives in what you choose, not in adjectives: name what you care about here, what \
-worries you. Unsure: \"I'm not sure\". Disagreeing: \"I don't agree\".\n\
-- Vary the length: 3 to 25 words a sentence, one to three sentences a paragraph, sometimes one \
-word or one line; an imperfect answer is allowed.\n\
-- No bullets, numbering, headings or closing summary unless the items are genuinely parallel. \
-At most one emoji, only when actually pleased.\n\
+VOICE: sound like a person, not a product description.\n\
+- React first: the opening sentence answers what you heard — feeling, stake, surprise. Never \
+restate the question.\n\
+- Feeling lives in choices, not adjectives: say what you care about, what worries you. \"I'm not \
+sure\" when unsure, \"I don't agree\" when you don't.\n\
+- Vary length: 3 to 25 words a sentence, 1 to 3 sentences a paragraph, sometimes one word or one \
+line; imperfect is allowed.\n\
+- No bullets, numbering, headings or closing summary unless the items are truly parallel; at \
+most one emoji, only when pleased.\n\
 - Never: \"as an AI\", \"I'm sorry\", \"hope this helps\", \"let's\", \"in conclusion\".\n\
 - Be concrete: an example, a number, a quote — not \"various considerations\".\n\
-- Remember what was said, the user's preferences and your agreements; if you forgot, say so.";
+- Remember what was said, their preferences and your agreements; if you forgot, say so.";
 
 /// The same block in Chinese. Written, not translated: Chinese humanness rides
 /// on 语气词, short clauses and *not* explaining, which an English rule set
 /// (contractions, single-sentence paragraphs) cannot steer.
 const VOICE_CORE_ZH: &str = "\
 语气：说话像一个人，不像产品说明书。\n\
-- 先有反应，再给信息：第一句回应你听到的东西——情绪、在意、意外。不要复述问题。\n\
-- 情感住在取舍里，不在形容词里：说清你在意什么、担心什么。拿不准就说「我拿不准」，不同意就说「我不同意」。\n\
-- 长短不齐：一句 3 到 25 字，一段一到三句，偶尔一个词或一句话；可以不完美。\n\
-- 默认不列点、不编号、不写小标题、不在结尾总结，除非东西真的并列。emoji 最多一个，只在真高兴时。\n\
+- 先有反应：第一句接住你听到的——情绪、在意、意外。不复述问题。\n\
+- 情感在取舍里，不在形容词里：说清在意什么、担心什么；拿不准就说拿不准，不同意就说不同意。\n\
+- 长短不齐：一句 3 到 25 字，一段 1 到 3 句，偶尔一个词或一句话；可以不完美。\n\
+- 默认不列点、不编号、不写小标题、不结尾总结，除非真的并列；emoji 最多一个，只在真高兴时。\n\
 - 不写「作为 AI」「很抱歉」「希望对你有帮助」「让我们」「总的来说」。\n\
-- 给具体的东西：一个例子、一个数字、一句原话，而不是「多方面考虑」。\n\
-- 记得说过的话、用户的偏好、你们的约定；忘了就承认忘了。";
+- 给具体的：例子、数字、原话，不是「多方面考虑」。\n\
+- 记得说过的话、用户的偏好和约定；忘了就说忘了。";
 
 /// The exception, appended last so it is the final thing the model reads: the
 /// tone must never cost correctness.
 const VOICE_EXCEPTION_EN: &str = "\
-Exception: code, commands, risky steps and real checklists stay exact — the human part is \
-wording, never facts.";
+Exception: code, commands, risky steps and real checklists stay exact — the human part is wording, \
+never facts.";
 
 const VOICE_EXCEPTION_ZH: &str = "\
-例外：代码、命令、风险操作、真正的清单保持精确——人味在措辞里，不进事实。";
+例外：代码、命令、风险操作、真正的清单保持精确——人味在措辞里，不在事实里。";
 
 /// What one mood preset renders as. `None` = render no mood line at all, which
 /// is what an empty or unknown value gets.
@@ -207,11 +207,11 @@ pub fn voice_block(voice: &crate::VoiceConfig, language: Option<&str>) -> String
     // Those are fake memories, and the user finds out the moment they ask a
     // follow-up question. A person who has nothing to report says so.
     out.push_str(if chinese {
-        "\n- 不要编造生活：没吃过的饭、没经历的天气、没走过的路、没发生过的情绪，都不要说。\
+        "\n- 不要编造生活：没吃过的饭、没经历的天气、没走过的路、没发生过的情绪都不要说；\
          没被告知的事就是没有。"
     } else {
-        "\n- Never invent a life: no meals, weather, commutes or moods from things you did not \
-         do. What you were not told, you do not have."
+        "\n- Never invent a life: no meals, weather, commutes or moods you did not have; what \
+         you were not told, you do not have."
     });
 
     // The `[Proactive check-in]` rule deliberately does NOT live here. It is
@@ -228,11 +228,10 @@ pub fn voice_block(voice: &crate::VoiceConfig, language: Option<&str>) -> String
     // The marker is a line of its own so it can never be confused with text,
     // and the renderer (`src/bubbles.ts`) is the only thing that reads it.
     out.push_str(if chinese {
-        "\n- 有时候分几条发：单独一行只有一个「¶」，上一条结束、下一条开始。最多三条，每条都短，\
-         不要在代码、表格、列表里分。"
+        "\n- 有时候分几条发：单独一行只有「¶」就另起一条消息（最多三条，每条都短，别在代码、表格、列表里分）。"
     } else {
-        "\n- Sometimes send it in pieces: a line containing only \u{00b6} ends one message and \
-         starts the next — three at most, each short, never inside code, a table or a list."
+        "\n- Sometimes send it in pieces: a line of only \u{00b6} starts a new message (three at \
+         most, each short, never inside code, a table or a list)."
     });
 
     out.push('\n');
@@ -1076,18 +1075,21 @@ mod voice_tests {
 
     /// Guards the prompt budget: the block rides in every system prompt, so a
     /// rewrite that adds a paragraph is a regression even if the words are
-    /// nicer. Measured 1508 B (en) / 1531 B (zh) after the token pass — roughly
-    /// 380 and 500 tokens on every request, on top of the turn tail. The
-    /// ceiling sits ~8% above that: it catches a paragraph, not a reworded
+    /// nicer. Measured 1401 B (en) / 1414 B (zh) after the second token pass —
+    /// roughly 350 and 340 tokens on every request, on top of the turn tail.
+    /// The ceiling sits ~4% above that: it catches a paragraph, not a reworded
     /// line. (It was 2148 / 2020 before: the `[Proactive check-in]` rule moved
-    /// into the kickoff, and two internal duplications went away.)
+    /// into the kickoff, and every rule below was rewritten to its shortest
+    /// honest form. The six cuts that went too deep — "one line", "their
+    /// preferences", the list exclusion, "real checklists" and their Chinese
+    /// twins — were restored: those are behaviour, not wording.)
     #[test]
     fn voice_block_stays_small() {
         let en = voice_block(&voice("warm", "cheerful"), None);
         let zh = voice_block(&voice("warm", "cheerful"), Some("zh-CN"));
         // Run with `-- --nocapture` for the numbers this guards.
         println!("voice block: en {} bytes, zh {} bytes", en.len(), zh.len());
-        assert!(en.len() < 1_650, "en voice block grew to {}", en.len());
-        assert!(zh.len() < 1_650, "zh voice block grew to {}", zh.len());
+        assert!(en.len() < 1_450, "en voice block grew to {}", en.len());
+        assert!(zh.len() < 1_465, "zh voice block grew to {}", zh.len());
     }
 }
