@@ -51,7 +51,13 @@ static NOTIFY_CREATE_LOCK: Mutex<()> = Mutex::new(());
 /// Logical size of the card. Must match the `.notify-card` design in
 /// `src/App.css` (fixed on purpose: a toast card does not resize).
 const CARD_WIDTH: f64 = 348.0;
-const CARD_HEIGHT: f64 = 112.0;
+/// The card's own content height, exactly: 56px content (the artwork and the
+/// two-line text column are both 56) + 2×12 padding + 2×1 hairline. A one-line
+/// body and a two-line body therefore come out the same 82 — the painted
+/// surface always covers the window. A taller card is clipped by the window, a
+/// shorter one leaves a band of the window's own (unpainted) background
+/// showing.
+const CARD_HEIGHT: f64 = 82.0;
 /// Gap between the card and the work-area edges (physical px).
 const MARGIN_RIGHT: i32 = 12;
 const MARGIN_BOTTOM: i32 = 12;

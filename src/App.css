@@ -4178,11 +4178,19 @@ button.rabbit-hop-bunny:focus-visible {
 /* ════════════════════════════════════════════════════════════════════════════
    Desktop notification card — the `notify` window's whole document
    (notify.html → src/notify.tsx, shown by `show_notify_card` in
-   src-tauri/src/notify.rs). The window IS the card: a frameless 348×112
+   src-tauri/src/notify.rs). The window IS the card: a frameless 348×82
    surface at the screen's bottom-right that only ever appears while the main
    window is minimized or unfocused, so it borrows the same frosted-glass
    recipe as the main frame — `data-vibrancy` / `data-glass-fallback` are
    written for this document the same way they are for the app's.
+
+   The height is the card's own content height, exactly: 56px content + 2×12
+   padding + 2×1 hairline = 82. Both the artwork and the text column measure
+   56 (17px title + 3 gap + 2×18 body), so a one-line body and a two-line body
+   produce the same card — the toast never resizes, and the painted surface
+   covers the window completely (CARD_HEIGHT in notify.rs mirrors that number;
+   a card taller than the window gets clipped, a shorter one lets a band of
+   window background show).
 
    The tint fill is the card's body (the acrylic / vibrancy backdrop blurs
    what is behind the window; a `backdrop-filter` here would only blur the
@@ -4204,7 +4212,7 @@ button.rabbit-hop-bunny:focus-visible {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px;
+  padding: 12px 14px;
   background: var(--glass-backdrop);
   border: 1px solid var(--c-border);
   border-radius: var(--r-toast);
@@ -4227,25 +4235,26 @@ button.rabbit-hop-bunny:focus-visible {
 
 /* The card artwork sits on the left. The source image is a wide banner whose
    subject (the rabbit) is left of centre, so the crop window is biased there
-   instead of dead-centre. The artwork reads as a round avatar: a circular
-   mask at the artwork's half-width (32px radius) clips the tall banner, and
-   the rim is feathered — an 8.6-point melt (one fifth of the original
-   43-point band: opaque to 91.4%, transparent at 100%, ≈2.8px) so the circle
-   melts into the frost instead of ending in a hard disc. The shape follows
-   the mask alone, so no border-radius takes part. */
+   instead of dead-centre. The artwork reads as a round avatar: the box is
+   square and the circular mask — at its half-width, 26px — is the box, so the
+   avatar leaves no transparent band above or below itself (the old 64×88 box
+   did, and that dead height is what made the card taller than its text). The
+   rim is feathered — opaque to 91.4%, transparent at 100%, ≈2.4px — so the
+   circle melts into the frost instead of ending in a hard disc. The shape
+   follows the mask alone, so no border-radius takes part. */
 .notify-card-art {
   flex: 0 0 auto;
-  width: 64px;
-  height: 88px;
+  width: 56px;
+  height: 56px;
   object-fit: cover;
   object-position: 30% 50%;
   -webkit-mask-image: radial-gradient(
-    circle 32px at center,
+    circle 28px at center,
     #000 91.4%,
     transparent 100%
   );
   mask-image: radial-gradient(
-    circle 32px at center,
+    circle 28px at center,
     #000 91.4%,
     transparent 100%
   );
@@ -4256,16 +4265,20 @@ button.rabbit-hop-bunny:focus-visible {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 
 /* Title — 500 max per the type scale; the error card takes the semantic
    status colour, the success card stays plain text. The ask card uses the
    accent as a label (a question waiting for an answer), the confirm card
-   the semantic warning (an approval waiting for the user). */
+   the semantic warning (an approval waiting for the user). The line heights
+   here are the card's arithmetic: 17 + 3 + 2×18 = 56, the artwork's height,
+   so a two-line body fills the card exactly and a one-line body is centred
+   in it. */
 .notify-card-title {
   font-size: 13px;
   font-weight: 500;
+  line-height: 17px;
   letter-spacing: normal;
   color: var(--c-text);
   overflow: hidden;
@@ -4287,9 +4300,10 @@ button.rabbit-hop-bunny:focus-visible {
 
 .notify-card-body {
   font-size: 12px;
+  line-height: 18px;
   color: var(--c-muted);
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
   word-break: break-word;

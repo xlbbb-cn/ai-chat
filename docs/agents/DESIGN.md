@@ -1371,6 +1371,28 @@ state — the face and its one caption line below it are the whole screen.
   list lives beside `DREAM_PHASE_KEYS` in `App.tsx`. Adding a tip means adding
   its string to all three catalogues and one key to that list.
 
+### Desktop notification card (the `notify` window)
+
+The one surface that lives outside the app window, so its geometry is a
+contract with `src-tauri/src/notify.rs` (`CARD_WIDTH` / `CARD_HEIGHT`) rather
+than with the layout around it. 348×82 logical px: 56px of content (the
+artwork and the text column measure the same) plus 2×12 padding plus 2×1
+hairline. **Both the artwork and the text set that 56 on purpose** — a one-line
+body and a two-line body must produce the same card, because the toast has a
+fixed window size and the painted surface has to cover it completely. That is
+also why the body clamps at **two** lines (12px / 1.5) and the title is one
+line of 13px / 17px: 17 + 3 + 2×18 = 56, so a full card reads as one band and
+a short card is centred inside it. Never give a short body its own smaller
+card — the window would show its unpainted corners.
+
+The artwork is a 56px square whose circular mask (radius 28, feathered ≈2.4px)
+*is* the box, so the avatar can never leave a transparent band above or below
+itself; the crop keeps its left-of-centre bias because the banner's subject
+sits there. Everything else follows the shared rules: `--r-toast` for the
+silhouette (the OS window corner), `--glass-backdrop` for the fill, one hairline,
+the kind-coloured title from *Accent and semantic states*, and the card's only
+motion is the opacity fade.
+
 ### Chat transcript
 
 This is the one place with a deliberate asymmetry:
