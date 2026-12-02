@@ -9,6 +9,47 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.10.7](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.10.7) — 2026-12-02
+
+### 新增
+
+- **transcript**: 工具行显示结果的最后一行，不再展示整段摘要 ([`c09f6cb`](https://github.com/xlbbb-cn/ai-chat/commit/c09f6cb68b2fd087c1e57efa8cb840f93b526a94))
+  - `outcome.rs`：`ToolOutcome` 新增 `last_line` —— 结果最后一个非空行，裁 200 字（`LAST_LINE_CHARS`）；末行是 `Exit code: N` 时取它上面一行，退出码已经是数字指标，最后一行应该说事而不是说码。`for_transcript` 在关闭交互记录时与 `preview` 一起清空它（两者同样是结果正文）。
+  - `engine.rs`：turn 快照行的 `summary` 由 `truncate(&result, 400)` 改为 `outcome.last_line`，结果为空则不写该字段 —— 那段「n 行总结性文本」的唯一来源就在这里。
+  - 前端：`resultLine()` 优先 `outcome.last_line`；旧记录（`summary` 里存着旧 blob）在渲染时取末行（`lastLineOf()`），老会话因此不需要迁移 DB 也读成同一形态。`detailFor()` 只对非 `agent` 行这样做：子代理行的 `summary` 是它自己的流式叙述，不是工具结果，原样保留。
+  - 不动：行 1 的输入参数单行摘要（`call_label`）、行 3 的行数 / 字节 / 耗时指标、以及「查看输出」折叠块（点开才是结果前 12 行）。
+- **titlebar,transcript**: 工作区标识带字形，弹出列表下滑/收起，折叠预览两行同列 ([`cbe7030`](https://github.com/xlbbb-cn/ai-chat/commit/cbe7030f05ce4a56169d02ac4c3cb7ee526331e3))
+  - 字形：工作区标识前面加 11px `faFolder`（`icons.ts` 收录，按名引用、仍受 tree-shake）。它与名字共用 `currentColor`（静息 `--c-muted`、悬停 / 展开 `--c-text`），所以控件仍然只有一次颜色变化、没有第二套 ink。按钮改成 inline-flex，省略号与 1px `--c-danger` 下划线移到 `.titlebar-workspace-name`：字形永不截断，下划线只压在词上，不跑到图标底下。窄窗实测：320px 时名字省略、字形仍是 11px。
+  - 打开动效：`titlebar-menu-in` —— `translateY(-8px)` → `0` 加淡入，走系统唯一的 `--t-dur` / `--t-ease`，origin `top center`；列表像是从栏后落下来。
+  - 收起动效：`titlebar-menu-out` 140ms，选完一行、按 Esc、点外部都会播。`TitleBar` 的 `CLOSE_MS` 与 CSS 共用这个 140ms，元素多挂载这么久才卸载；折叠期间挂 `is-closing`，`pointer-events: none` 且不再接受焦点（点一个正在消失的行没有意义）。折叠中再点一下标识 = 立刻卸载，不等动画——第二次点击是改主意，不是等待。三条关闭路径都先回焦 trigger，否则行卸载后焦点掉回 body 上。
+  - 高度：`max-height` 从 `min(320px, 60vh)` 改成 `calc(100vh * 2 / 3)`：历史再长也只占窗口 2/3，然后列表内部滚动，绝不盖住被它打开的对话。
+  - 阴影：新增 `--c-menu-shade`（浅 `.14` / 深 `.45`）与 `--shadow-menu`，只给 `.titlebar-menu`（应用菜单同一个框、同一道影）。`DESIGN.md` 的「无高度」例外因此从两条扩到三条，并写清理由：标题栏弹出层悬在半空、下沿没有 hairline 可画，只能用一道同量级（和 `--shadow-side` 一档）的影把边收住——不是把表面抬起来。
+  - 对齐：折叠预览加 `--preview-indent`（`13px 槽 + 5px` 行距），第三行（灰色摘要）缩进这么多，于是两行文字落在同一列。类别字形同时改成 13px 固定槽 —— 图标长宽比并不一样（`folder` 512×512、`folder-open` 640×512），不定槽时每行 `[kind]` 文字的 x 都不一样，缩进再多也对不齐。harness 实测三种调色板 × 亮暗共六块面板：第三行与上一行 `[kind]` 文字左边缘 delta = 0。
+  - 规范先行：`DESIGN.md` 更新 Window chrome 的 Workspace indicator / switcher popup / 新增 motion 一行，以及 *No elevation* 的第三条例外、*Tool-kind hues* 的固定槽规则。应用菜单同框同影但不动：它的每一行都会打开对话框，弹框本来就把它盖掉。
+- **transcript,ui**: 工具行按类别着色，状态从四态补到八态 ([`d22051e`](https://github.com/xlbbb-cn/ai-chat/commit/d22051ea45d1f7148a407acf240f970967a4e6a2))
+  - 类别色：新增 `--c-kind-*` 家族（read / write / search / exec / knowledge / plan），只在 `:root` 与 `[data-theme="dark"]` 声明，不随调色板重染；`agent` 单独取蓝（复用 accent 在马卡龙下与 `write` 只差 ΔE 0.021），`external` 与 `exec` 共色相，未知工具落到 `--c-muted`。
+  - 状态机：`ToolCallStatus` 扩到 `queued / waiting / running / done / error / blocked / cancelled / skipped`。点只表示过程（排队空心环、待确认琥珀呼吸环、运行绿点、跳过灰点），字形表示终止原因（失败红点、拦截 ⚠、取消 ⊘）。
+  - 后端只发结构化事实：`ToolCall` 事件新增 `tool` / `action` / `blocked` / `blocked_reason`；轮次开始为每个调用开行（`queued`），segment 开始才发 `start` —— 此前排队中的 barrier 调用被画成「运行中」；被守卫 / 预算拦下的调用单独结算（`blocked`），不再计进失败数；持久化行带上 `tool` / `action`，顺带修掉实时 `[Tool]` / 刷新后 `[run_shell]` 的错位。
+  - 结算统一走 `settleInFlight`：回合结束 → `done`，失败 → `error`，用户停止 → `cancelled`（此前记成失败），从未开始 → `skipped`；`confirm-required` / `confirm-closed` 把行标 `waiting` 再放回 `running`（`confirm-closed` 只带 `request_id`，映射在前台与后台驱动各留一份）。
+  - 面板同步：后台任务组行首换成所属工具的类别图标（`cancelled` 不再显示成完成），Tools 面板与任务面板行首加类别字形。
+  - 类别色是量出来的：工作区脚本 `.data/scripts/kind-ink-check.py`（未入库）按三种调色板 × 亮暗合成卡片底，校验对比度 ≥3:1 与两两 OKLab ΔE；实测最低对比度 4.14:1、类别色最小 ΔE 0.070、离状态色最近 0.062。七色方案最紧一对只有 ΔE 0.041（12px 下即同一色），故合并为六色。
+  - 规范先行：`DESIGN.md` 新增 *Tool-kind hues* 全节，并把「一个主色」的例外从「语义色」扩为「语义色 + 类别色」两个受控例外；`agents/interface-design.md` 同步。
+  - 小憩脸（`rabbit-hop-head`）按状态换色：装饰态 `--c-muted`、可点击态 `--c-accent-text`、悬停 / 聚焦混入 `--c-text` 加深一步（默认调色板里 `--c-accent-text` 就是 `--c-accent`，单纯换 token 会是空操作）、小憩中 `--c-success`；规范补了状态表。
+  - 计划与实测记录：`docs/tool-call-icons-plan.md`；六种调色板组合的实测用工作区静态页（`.data/harness/`，未入库）。
+
+### 构建
+
+- **scripts**: 类别色校验脚本入库，规范引用的路径与仓库一致 ([`59bdb55`](https://github.com/xlbbb-cn/ai-chat/commit/59bdb55ad22384926ba2649bb1e6d2d3b9545b9d))
+  - `scripts/kind-ink-check.py`（仅标准库，无三方依赖）：直接解析 `src/App.css` 的 token 块，把每个主题的 `--c-card-tool` 合成到该主题的 `--c-bg` 上，报三种调色板 × 亮暗的对比度、同主题墨色两两 OKLab ΔE，以及每个类别色离最近状态色的距离；任一项低于阈值退出码 1，可直接当提交前闸门。
+  - 引用改为仓库路径：`docs/DESIGN.md`、`docs/agents/interface-design.md`、`docs/tool-call-icons-plan.md`（4 处，并把「工作区脚本库，不入库」改为「已入库」）。
+  - 实测：`python scripts/kind-ink-check.py src/App.css` → `result: ok`，最低对比度 4.14:1、类别色最小 ΔE 0.070、离状态色最近 0.062。
+
+### 杂项
+
+- bump version to 3.10.7 ([`c60532f`](https://github.com/xlbbb-cn/ai-chat/commit/c60532fd92a4811036d4df206096259615765b68))
+
+**完整对比**：[v3.10.6...v3.10.7](https://github.com/xlbbb-cn/ai-chat/compare/v3.10.6...v3.10.7)
+
 ## [v3.10.6](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.10.6) — 2026-12-01
 
 ### 新增
