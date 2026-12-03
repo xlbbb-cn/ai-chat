@@ -9,6 +9,26 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.12.4](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.4) — 2026-12-03
+
+### 新增
+
+- **gitworkflow**: remove store and winget workflow ([`9021310`](https://github.com/xlbbb-cn/ai-chat/commit/9021310f9916d5b6060c8cc3c85a5b5986d5e94d))
+- **settings**: log maintenance buttons beside the recording switch ([`4c6a9fa`](https://github.com/xlbbb-cn/ai-chat/commit/4c6a9faf540c60189455e39d47188eaa8861930a))
+  - 清理：删除全部请求与交互日志行（所有会话，不动聊天历史），返回删除行数
+  - 压缩：按保留期清理、重写超大 payload，随后 VACUUM 把空间还给磁盘
+  - 两个动作即时生效，和监视器里同名按钮一致，不依赖「保存更改」
+  - 对话进行中禁用压缩并说明原因；`turnActive` 来自已有 props，后端本身也会拒绝
+  - 结果（释放字节 / 清理行数）与错误就地显示在按钮下方
+  - 按钮放在 `<label>` 之外，避免点击顺带切换复选框
+  - 新增 `settings.debug.maintenanceHint` / `compactTurnActive`，en / zh-CN / zh-TW 同步
+
+### 杂项
+
+- bump version to 3.12.4 ([`c33df9a`](https://github.com/xlbbb-cn/ai-chat/commit/c33df9a1622de4b7b04b2d4b5a4d6b0ae4d5c5be))
+
+**完整对比**：[v3.12.3...v3.12.4](https://github.com/xlbbb-cn/ai-chat/compare/v3.12.3...v3.12.4)
+
 ## [v3.12.3](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.3) — 2026-12-02
 
 ### 新增
