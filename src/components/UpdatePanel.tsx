@@ -152,50 +152,6 @@ export function UpdatePanel({ initialInfo, onClose, onInfo }: Props) {
                             </span>
                         </div>
                     )}
-
-                    {info && info.has_update && (
-                        <>
-                            <div className="update-status update-status-new">
-                                <span className="update-dot" />
-                                <span>{t("update.available", { version: info.latest_version })}</span>
-                                {info.published_at && <span className="update-muted">· {formatDate(info.published_at, locale)}</span>}
-                                {info.prerelease && <span className="update-badge">{t("update.prerelease")}</span>}
-                            </div>
-
-                            {!info.has_platform_asset && (
-                                <div className="update-hint">
-                                    {t("update.noPlatformAsset", { platform: info.platform })}
-                                </div>
-                            )}
-
-                            <ul className="update-assets">
-                                {info.assets.map((asset) => (
-                                    <li key={asset.name} className={`update-asset${asset.recommended ? " recommended" : ""}`}>
-                                        <div className="update-asset-info">
-                                            <span className="update-asset-name" title={asset.name}>
-                                                {asset.name}
-                                            </span>
-                                            <span className="update-asset-meta">
-                                                {asset.kind}
-                                                {asset.size ? ` · ${formatBytes(asset.size)}` : ""}
-                                                {asset.recommended && <span className="update-badge">{t("update.recommended")}</span>}
-                                            </span>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            className={`update-btn${asset.recommended ? " update-btn-primary" : ""}`}
-                                            onClick={() => handleDownload(asset)}
-                                            disabled={busy}
-                                        >
-                                            {downloading === asset.name ? t("update.downloading") : t("update.download")}
-                                        </button>
-                                    </li>
-                                ))}
-                                {info.assets.length === 0 && (
-                                    <li className="update-asset empty">{t("update.noAssets")}</li>
-                                )}
-                            </ul>
-
                             {progress && (
                                 <div
                                     className="update-progress"
@@ -242,6 +198,51 @@ export function UpdatePanel({ initialInfo, onClose, onInfo }: Props) {
                                     </div>
                                 </div>
                             )}
+
+                    {info && info.has_update && (
+                        <>
+                            <div className="update-status update-status-new">
+                                <span className="update-dot" />
+                                <span>{t("update.available", { version: info.latest_version })}</span>
+                                {info.published_at && <span className="update-muted">· {formatDate(info.published_at, locale)}</span>}
+                                {info.prerelease && <span className="update-badge">{t("update.prerelease")}</span>}
+                            </div>
+
+                            {!info.has_platform_asset && (
+                                <div className="update-hint">
+                                    {t("update.noPlatformAsset", { platform: info.platform })}
+                                </div>
+                            )}
+
+                            <ul className="update-assets">
+                                {info.assets.map((asset) => (
+                                    <li key={asset.name} className={`update-asset${asset.recommended ? " recommended" : ""}`}>
+                                        <div className="update-asset-info">
+                                            <span className="update-asset-name" title={asset.name}>
+                                                {asset.name}
+                                            </span>
+                                            <span className="update-asset-meta">
+                                                {asset.kind}
+                                                {asset.size ? ` · ${formatBytes(asset.size)}` : ""}
+                                                {asset.recommended && <span className="update-badge">{t("update.recommended")}</span>}
+                                            </span>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            className={`update-btn${asset.recommended ? " update-btn-primary" : ""}`}
+                                            onClick={() => handleDownload(asset)}
+                                            disabled={busy}
+                                        >
+                                            {downloading === asset.name ? t("update.downloading") : t("update.download")}
+                                        </button>
+                                    </li>
+                                ))}
+                                {info.assets.length === 0 && (
+                                    <li className="update-asset empty">{t("update.noAssets")}</li>
+                                )}
+                            </ul>
+
+
 
                             <div className="update-notes">
                                 <div className="update-notes-title">{t("update.releaseNotes")}</div>
