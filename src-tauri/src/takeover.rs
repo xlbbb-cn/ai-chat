@@ -14,6 +14,13 @@
 //! unchanged image, is left alone, and is handed over to the plugin exactly as
 //! before.
 
+// Everything beyond the stub is the Windows path, and the arguments `Outcome`
+// carries only exist to describe what it found. Off Windows the module reduces
+// to `Outcome::Free`: those items are unreachable by design. Keep them compiled
+// — `summary` and the tests exercise them — and tell the linter here instead of
+// scattering `cfg` over every constant.
+#![cfg_attr(not(windows), allow(dead_code))]
+
 use std::time::{Duration, SystemTime};
 
 /// How long a stale instance gets to quit on its own before it is terminated.

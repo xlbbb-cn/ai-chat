@@ -1695,6 +1695,8 @@ fn resolve_input_path_normalizes_the_way_models_spell_paths() {
     fs::write(subdir.join("App.tsx"), "x").unwrap();
     let canonical_root = workspace_root.canonicalize().unwrap();
 
+    // `mut` only for the Windows spellings below.
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut spellings = vec!["src/App.tsx", "  ./src/App.tsx  "];
     #[cfg(windows)]
     spellings.extend([
