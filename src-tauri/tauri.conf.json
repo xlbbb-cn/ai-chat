@@ -10,18 +10,7 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [
-      {
-        "title": "Rabbit Chat Studio",
-        "width": 1000,
-        "height": 720,
-        "minWidth": 800,
-        "minHeight": 500,
-        "decorations": false,
-        "shadow": true,
-        "transparent": true
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": null
     }

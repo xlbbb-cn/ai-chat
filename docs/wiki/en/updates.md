@@ -60,6 +60,33 @@ Behavior:
 - AppImage: replace the old file and `chmod +x`;
 - `.deb` / `.rpm`: upgrade with the package manager.
 
+## Installing over a running version
+
+Installing over the old version does not require closing it first — just double-click the new one afterwards:
+
+- if the previous process still holds the single-instance lock **and** the exe it is running has been overwritten by the installer (the file is newer than the process start time, i.e. this really is a version jump), the new build asks it to close. It waits up to 6 seconds, then terminates it, and continues starting.
+- the old build exits through its normal quit path, which checkpoints the database and removes its shadow directories — nothing for you to do.
+- if it cannot be closed (permissions), a dialog names the pid and the reason instead of vanishing.
+
+That used to be a dead end: the single-instance lock is keyed on the bundle identifier **alone**, so the first launch after an upgrade forwarded its command line to the old build's window and called `exit(0)` — no window, no log line, indistinguishable from a crash. Double-clicking the *same* exe (file untouched) does not trigger a close; it still just brings the existing window forward.
+
+## Startup failures: dialog and crash.log
+
+A packaged build has no console, and `AppLogger` is only created inside `setup`, so a failure that early used to leave nothing behind. Now:
+
+- if the window / WebView2 cannot be created, a dialog shows the error chain, the error code and the data directory; `0x8007007e` = missing DLL, `0x80040154` = WebView2 runtime not registered, `0x80070002` = runtime uninstalled;
+- any panic before `setup` finishes is appended to `%APPDATA%\com.leonard.aichat\crash.log` (macOS `~/Library/Application Support/com.leonard.aichat/`, Linux `~/.config/com.leonard.aichat/`) and shown in a dialog;
+- a panic after `setup` has finished only goes to `crash.log` — the window is there by then.
+
+### Reading the exit code
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | The launch was handed to another instance (the new build closes an older one first; a second launch of the same build still ends here) |
+| `101` (`0x65`) | Panic during startup, e.g. `Failed to setup app`; see `crash.log` |
+| `0xC0000139` / `0xC0000135` | Load-time problem: entry point not found / missing dependency DLL |
+| `0xC0000005` | Access violation, crashed early in startup |
+
 ## Microsoft Store build
 
 The build installed from the Microsoft Store is an MSIX package, and the Store owns its updates:
@@ -102,3 +129,5 @@ See [Installation and Build](Installation-and-Build).
 | Want to install with winget | No package-manager build yet (winget / Homebrew / Scoop); use the Store build or the Release installer |
 | Do not want automatic checks | Turn off startup checking; manual checks still work |
 | Pre-release not visible | Enable **Include pre-release versions**; drafts stay invisible |
+| Clicking the app after an over-install does nothing | An older version was still running; the new build closes it. If not, read `crash.log` and the exit-code table above |
+| A dialog with an error code appears at startup | The dialog carries the full error chain; `crash.log` has the same record |

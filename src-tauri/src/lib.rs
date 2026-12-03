@@ -24,6 +24,7 @@ mod events;
 mod executable;
 mod evolution_maintenance;
 mod experience;
+mod fatal;
 mod figures;
 mod html_pdf;
 mod http;
@@ -46,6 +47,7 @@ mod prompt;
 mod process_guard;
 mod skills;
 mod system_locale;
+mod takeover;
 mod tools;
 mod turn;
 mod update;
@@ -1878,10 +1880,34 @@ pub(crate) fn set_window_vibrancy(
     apply_window_backdrop(&window, &level, dark).map(str::to_string)
 }
 
+/// Create the one visible window.
+///
+/// Mirrors what `tauri.conf.json` used to declare under `app.windows` — that
+/// array is empty now, so Tauri creates nothing itself and a failure comes back
+/// as a `Result` we can report instead of `panic!("Failed to setup app: {e}")`,
+/// whose message a `windows_subsystem = "windows"` build has nowhere to print.
+fn create_main_window(app: &mut tauri::App) -> Result<tauri::WebviewWindow, tauri::Error> {
+    tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
+        .title("Rabbit Chat Studio")
+        .inner_size(1000.0, 720.0)
+        .min_inner_size(800.0, 500.0)
+        .decorations(false)
+        .shadow(true)
+        .transparent(true)
+        .build()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = STARTED.set(Instant::now());
     let context = tauri::generate_context!();
+
+    // A packaged build has no console, and the logger is not created until
+    // `setup`: anything that dies on the way up is otherwise silent, with no
+    // `app-*.log` line and nothing in the Windows event log. `fatal` records it
+    // in `crash.log` and puts a message box in front of the user.
+    let identifier = context.config().identifier.clone();
+    fatal::init(app_data_dir_before_tauri(&identifier));
 
     // Multi-instance bookkeeping (see `instance.rs`): the first process takes
     // the primary role and keeps the shared config; every later one has to run
@@ -1905,11 +1931,36 @@ pub fn run() {
     // Release builds only: a debug build shares the bundle identifier with the
     // installed app, so registering the plugin there would make `tauri dev`
     // exit (and focus the packaged app) whenever it is already running.
-    #[cfg(all(
-        not(debug_assertions),
-        not(any(target_os = "android", target_os = "ios"))
-    ))]
-    if persisted_single_instance(context.config().identifier.as_str()) {
+    // A `tauri dev` build shares the identifier with the packaged app and must
+    // keep running next to it, so it neither registers the plugin nor closes
+    // anything. That is a runtime decision rather than a `cfg`, so the takeover
+    // below is still type-checked in every profile.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if cfg!(not(debug_assertions)) && persisted_single_instance(&identifier) {
+        // The plugin keys its mutex on the identifier alone, so a process of an
+        // older version counts as "the instance" too: an upgrade that starts
+        // the new exe while the previous one is still open ends in the
+        // hand-over path — command line forwarded to the old window, `exit(0)`,
+        // no window and no log line. Close what the upgrade left behind first.
+        match takeover::close_stale(&identifier) {
+            takeover::Outcome::Stuck(pid, err) => {
+                fatal::fatal(
+                    "Rabbit Chat Studio 无法启动 / failed to start",
+                    &format!(
+                        "上一个版本（pid {pid}）仍在运行，并且无法自动关闭。\n\
+                         An older version (pid {pid}) is still running and could not be closed.\n\n\
+                         {err}\n\n\
+                         请手动结束它后重新启动 / end it in Task Manager, then start again."
+                    ),
+                );
+                std::process::exit(1);
+            }
+            outcome => {
+                if let Some(summary) = outcome.summary() {
+                    fatal::note("TAKEOVER", &summary);
+                }
+            }
+        }
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             focus_main_window(app);
         }));
@@ -2224,6 +2275,30 @@ pub fn run() {
             if let Some(message) = &db_fallback {
                 app_logger.log("ERROR", message);
             }
+
+            // The window is created here, not by Tauri before this closure runs,
+            // so that a webview which will not come up is an error we can show
+            // instead of a panic nobody sees (see `fatal`). The frontend cannot
+            // get ahead of us: its `invoke` calls are dispatched on this same
+            // thread, which is still inside `setup`.
+            if let Err(err) = create_main_window(app) {
+                let chain = fatal::error_chain(&err);
+                let mut body = format!(
+                    "窗口和 WebView2 创建失败，程序无法继续启动。\n\
+                     The window and its WebView2 could not be created.\n\n\
+                     {chain}\n\n版本 / version {}",
+                    env!("CARGO_PKG_VERSION")
+                );
+                if let Some(hint) = fatal::hint_for(&chain) {
+                    body.push_str(&format!("\n提示 / hint：{hint}"));
+                }
+                body.push_str(&format!("\n数据目录 / data directory：{}", data_dir.display()));
+                app_logger.log("ERROR", &format!("Main window creation failed: {chain}"));
+                fatal::fatal("Rabbit Chat Studio 无法启动 / failed to start", &body);
+                app.handle().exit(1);
+                return Ok(());
+            }
+
             if let Some(language) = adopted_language.as_deref() {
                 app_logger.log(
                     "INFO",
@@ -2478,6 +2553,10 @@ pub fn run() {
                 })
                 .await;
             });
+
+            // Everything that can kill the process on the way up has run: from
+            // here on a panic is a runtime bug and belongs in `crash.log` only.
+            fatal::startup_finished();
 
             Ok(())
         })

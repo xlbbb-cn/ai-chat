@@ -60,6 +60,33 @@ https://api.github.com/repos/xlbbb-cn/ai-chat/releases
 - AppImage：替换旧文件并 `chmod +x`；
 - `.deb` / `.rpm`：用包管理器升级。
 
+## 覆盖安装时旧版本还在运行
+
+覆盖安装不要求先退出旧版本，装完直接双击新的就行：
+
+- 新版启动时若发现旧进程仍持有单实例锁，**并且**它运行的那个 exe 已经被安装包覆盖过（文件写入时间晚于进程启动时间，即确实是跨版本），会先发关闭请求。最多等 6 秒；仍不退出就强制结束，然后继续启动。
+- 旧版本自己退出时，它的退出钩子照常 checkpoint 数据库、清掉 shadow 目录，不需要用户干预。
+- 关不掉（权限不够等）时弹窗给出 pid 和原因，不再静默消失。
+
+以前这里是一个死角：单实例锁按 bundle identifier 起，**跟版本无关**，所以升级后第一次双击会让新版把命令行转交给旧版本的窗口、自己 `exit(0)`——没窗口、没日志行，看起来就是闪退。同一个 exe 被再次双击（文件没有更新）不会触发关闭，仍然只是把已有窗口提到前面。
+
+## 启动失败时的弹窗与 crash.log
+
+打包版没有控制台，`AppLogger` 又是在 `setup` 里才创建，所以"启动早期死掉"以前什么都不留。现在：
+
+- 窗口 / WebView2 建不起来 → 弹窗给出错误链、错误码和数据目录；`0x8007007e` = 缺 DLL，`0x80040154` = WebView2 运行库未注册，`0x80070002` = 运行库被卸载；
+- `setup` 结束前的任何 panic 都写进 `%APPDATA%\com.leonard.aichat\crash.log`（macOS `~/Library/Application Support/com.leonard.aichat/`，Linux `~/.config/com.leonard.aichat/`）并弹窗；
+- `setup` 结束之后的 panic 只写 `crash.log`，不弹窗——那时界面已经在了。
+
+### 靠退出码分辨故障类型
+
+| 退出码 | 含义 |
+| --- | --- |
+| `0` | 启动被转交给了另一个实例（现在会先关闭旧版本；同版本第二次启动仍走这条路） |
+| `101`（`0x65`） | 启动期 panic，例如 `Failed to setup app`；原因见 `crash.log` |
+| `0xC0000139` / `0xC0000135` | 加载期问题：入口点找不到 / 缺少依赖 DLL |
+| `0xC0000005` | 访问冲突，启动早期崩溃 |
+
 ## Microsoft Store 版本
 
 商店版是 MSIX 包，更新由商店负责：
@@ -102,3 +129,5 @@ https://api.github.com/repos/xlbbb-cn/ai-chat/releases
 | 想用 winget 安装 | 暂无包管理器构建（winget / Homebrew / Scoop）；用商店版或 Release 安装包 |
 | 不想自动检查 | 关掉启动检查；手动检查仍可用 |
 | 看不到预发布 | 打开 **包含预发布版本**；草稿始终不可见 |
+| 覆盖安装后点开一闪就没 | 旧版本还在运行；新版会自动关闭它。仍不行就看 `crash.log` 和上面的退出码表 |
+| 启动就弹窗报错码 | 弹窗里有完整错误链；`crash.log` 有同一份记录 |
