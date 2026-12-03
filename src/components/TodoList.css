@@ -73,14 +73,34 @@
   font-weight: 500;
 }
 
-.todo-list-stats {
+/* Completed/total, drawn ahead of the figure it counts: a 2px track in the
+   card's own hue — the metric and the 2px radius of the composer's conversion
+   bar (`.mention-progress-track`), the app's "bar in a stack" — inside the 22px
+   title row. Fixed width, so the figure beside it never moves as the plan
+   advances; the figure itself is the shared `.card-count` chip (App.css), the
+   same box the tool card's step count uses. */
+.todo-list-progress {
+  display: block;
   flex-shrink: 0;
-  font-size: 11px;
-  color: var(--ts-pewter, var(--c-muted));
-  background: transparent;
-  border: 1px solid var(--ts-cloud, var(--c-border));
-  border-radius: 4px;
-  padding: 2px 8px;
+  width: 40px;
+  height: 2px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--c-border);
+}
+
+.todo-list-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--c-card-plan-rule);
+  transition: width var(--t-dur) var(--t-ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .todo-list-progress-fill {
+    transition: none;
+  }
 }
 
 .todo-list-chevron {

@@ -3559,6 +3559,32 @@ button.rabbit-hop-bunny:focus-visible {
   z-index: 2;
 }
 
+/* The counter chip of a transcript card's title row: the plan card's
+   `completed/total` and the tool card's `N steps` are the same figure in the
+   same 22px bar, so they are one box. The height is stated, not inherited — the
+   plan card's title row carries a 22px `line-height`, and a chip that inherits
+   it stands 28px tall beside the tool card's 19px, taller than the row it sits
+   in. 18px = a 16px ink line plus the hairline, which leaves 2px of air above
+   and below in the row. Tabular figures, because a count that changes must not
+   move the chevron beside it. */
+.card-count {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 8px;
+  border: 1px solid var(--c-border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--c-muted);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  letter-spacing: normal;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 /* Full-width disclosure row that opens a compact block of settings. The Sub
    Agents panel folds its orchestration rows with the inline variant instead
    (shared `.inline-edit-btn` plus this chevron, see DESIGN.md §Disclosure row);

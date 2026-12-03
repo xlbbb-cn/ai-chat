@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getActiveTodoList } from "../api";
 import type { TodoListSummary, TodoRecord, TodoStateEvent } from "../types";
+import { useI18n } from "../i18n";
 import {
     FontAwesomeIcon,
     faChevronDown,
@@ -100,6 +101,7 @@ function eventSessionId(event: TodoStateEvent): string | undefined {
 }
 
 export function TodoList({ sessionId, active = false, todosEnabled = true }: TodoListProps) {
+    const { t } = useI18n();
     const [todoList, setTodoList] = useState<TodoListSummary | null>(null);
     const [open, setOpen] = useState(false);
     // Bumped on every event: an in-flight initial fetch must not overwrite a
@@ -206,6 +208,14 @@ export function TodoList({ sessionId, active = false, todosEnabled = true }: Tod
     const previewTodo =
         activeTodo ?? sortedTodos.find((t) => t.status === "pending") ?? null;
 
+    // The share of the plan that is done. Cancelled items count towards the
+    // total but never towards progress, so a plan that drops items does not
+    // read as finished; the track is the same figure the chip states.
+    const donePercent =
+        todoList.total > 0
+            ? Math.min(100, Math.round((todoList.completed / todoList.total) * 100))
+            : 0;
+
     return (
         <div className="todo-list-container">
             <details
@@ -221,7 +231,31 @@ export function TodoList({ sessionId, active = false, todosEnabled = true }: Tod
                             <FontAwesomeIcon icon={faListCheck} />
                         </span>
                         <span className="todo-list-title">{todoList.title}</span>
-                        <span className="todo-list-stats">
+                        {/* Progress first, the figure it explains second: the
+                            track answers "how far" at a glance, the chip says
+                            how many. The chip is the shared `.card-count` box
+                            (App.css) — the tool card's step count is the same
+                            chip — and it is hidden from the tree because the
+                            bar already carries the same figure as one
+                            accessible name ("1/2" on its own reads as
+                            punctuation). */}
+                        <span
+                            className="todo-list-progress"
+                            role="progressbar"
+                            aria-valuemin={0}
+                            aria-valuemax={todoList.total}
+                            aria-valuenow={todoList.completed}
+                            aria-label={t("chat.todoProgress", {
+                                count: todoList.total,
+                                done: todoList.completed,
+                            })}
+                        >
+                            <span
+                                className="todo-list-progress-fill"
+                                style={{ width: `${donePercent}%` }}
+                            />
+                        </span>
+                        <span className="card-count" aria-hidden="true">
                             {todoList.completed}/{todoList.total}
                         </span>
                         <span className="todo-list-chevron">

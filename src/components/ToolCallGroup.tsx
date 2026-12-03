@@ -376,7 +376,7 @@ export function ToolCallGroup({ message, onCancelBackground }: Props) {
                 )}
               </span>
             )}
-            <span className="tool-call-group-count">{t("toolGroup.steps", { count: entries.length })}</span>
+            <span className="card-count">{t("toolGroup.steps", { count: entries.length })}</span>
             <span className="tool-call-group-chevron">
               <FontAwesomeIcon icon={faChevronDown} />
             </span>

@@ -402,6 +402,11 @@ const en = {
         turnDurationSeconds: "{seconds}s",
         turnDurationMinutes: "{minutes}m {seconds}s",
         turnTokens: "{count} tokens",
+        // Accessible name of the plan card's progress track.
+        todoProgress: {
+            one: "{done} of {count} task complete",
+            other: "{done} of {count} tasks complete",
+        },
     },
 
     figure: {

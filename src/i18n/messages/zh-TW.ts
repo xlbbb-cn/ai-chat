@@ -355,6 +355,11 @@ const zhTW: Messages = {
         turnDurationSeconds: "{seconds} 秒",
         turnDurationMinutes: "{minutes} 分 {seconds} 秒",
         turnTokens: "{count} tokens",
+        // 計畫卡片進度列的無障礙名稱。
+        todoProgress: {
+            one: "已完成 {done}/{count} 項任務",
+            other: "已完成 {done}/{count} 項任務",
+        },
     },
 
     figure: {

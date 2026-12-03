@@ -83,16 +83,6 @@
     letter-spacing: 0;
 }
 
-.tool-call-group-count {
-    flex-shrink: 0;
-    font-size: 11px;
-    color: var(--ts-pewter, var(--c-muted));
-    background: transparent;
-    border: 1px solid var(--ts-cloud, var(--c-border));
-    border-radius: 4px;
-    padding: 2px 8px;
-}
-
 .tool-call-group-chevron {
     /* inline-flex so the open-state rotation actually applies (transforms are
        ignored on non-replaced inline boxes) and the SVG centres itself. */

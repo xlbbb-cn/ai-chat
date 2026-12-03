@@ -355,6 +355,11 @@ const zhCN: Messages = {
         turnDurationSeconds: "{seconds} 秒",
         turnDurationMinutes: "{minutes} 分 {seconds} 秒",
         turnTokens: "{count} tokens",
+        // 计划卡片进度条的无障碍名称。
+        todoProgress: {
+            one: "已完成 {done}/{count} 项任务",
+            other: "已完成 {done}/{count} 项任务",
+        },
     },
 
     figure: {

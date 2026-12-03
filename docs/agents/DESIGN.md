@@ -2412,6 +2412,24 @@ expander as the row's last cell — 10px, `--ts-silver`,
 `transform 0.18s var(--t-ease)`, rotating 180° when open. That makes the visible
 bar 35px in all four, so they line up when stacked in one transcript.
 
+**The counter chip.** Where a card's title row carries a figure — the plan
+card's `completed/total`, the tool card's `N steps` — it is one box, the shared
+`.card-count` in `src/App.css`: 11px `--c-muted` on a 16px line, tabular
+figures, a 1px `--c-border` hairline, 4px radius, 18px tall. The height is
+stated, never inherited: the plan card's title row carries a 22px
+`line-height`, and a chip that inherited it stood 28px tall — taller than the
+22px row it sits in — beside the tool card's 19px. 18px leaves 2px of air above
+and below inside the row.
+
+**The plan card draws its progress.** Ahead of that figure, the plan card shows
+the completed share as a 2px `--c-border` track (2px radius, 40px wide) filled
+in the card's own `--c-card-plan-rule` — the composer's conversion bar at the
+same 2px and radius, because progress is one bar in this app. The track is a
+`role="progressbar"` carrying the figure as one accessible name, which is why
+the chip beside it is `aria-hidden`: `1/2` read alone is punctuation. Only the
+fill's width changes, on `var(--t-dur)` + `var(--t-ease)`;
+`prefers-reduced-motion` drops the transition.
+
 **The title bar closes with a hairline when there is a body.** Open, the thinking
 card draws the same `1px --c-border` rule under its title bar that the tool card
 draws when it opens (`[open] .message-reasoning-summary`), 6px below the row and
@@ -2503,7 +2521,7 @@ than borrowing the turn duration.
 | `src/utils/figurePng.ts` | SVG / canvas → base64 PNG (computed styles inlined, 2× backing store) |
 | `src/utils/svgSanitize.ts` | Element allowlist and attribute blocklist for model-authored SVG |
 | `src/components/ToolCallGroup.css` | Tool-call cards and streaming states |
-| `src/components/TodoList.css` | Todo rows |
+| `src/components/TodoList.css` | Todo rows, plus the plan card's title-row progress track (the counter chip beside it is the shared `.card-count`) |
 | `src/components/FileMentionPopup.css` | Composer mention popup — one surface shared by the `@file`, `/skill` and `+agent` pickers (`FileMentionPopup.tsx` also owns the per-row `text` / `path` outcome badge); `SlashMentionPopup.css` / `AgentMentionPopup.css` only add the glyph colour and the left-to-right description |
 | `src/components/{Skills,Mcp,Tools,Agents,History}Panel.css` | Panel-specific layout only — chrome comes from the shared primitives |
 | `src/components/SettingsPanel.css` | Settings page (`--t-*` are aliases of `--c-*`) |
