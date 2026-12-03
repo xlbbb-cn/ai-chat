@@ -12,11 +12,11 @@
  *   it with a headless Chromium into a real `.pdf` file. That document must be
  *   *self-contained*: it is opened from a temp directory by another process,
  *   where the app's asset URLs mean nothing. `standalone: true` therefore
- *   inlines KaTeX (fonts as data URLs) and drops the bundled web font.
+ *   inlines KaTeX (fonts as data URLs) and prints in system faces instead of
+ *   the bundled Inter/MiSans pair.
  */
 import katexCssUrl from "katex/dist/katex.min.css?url";
 import katexCssText from "katex/dist/katex.min.css?raw";
-import razerF5FontUrl from "../assets/Web Fonts/9b77a61b70b873a0f298ad6fbc801666.woff2?url";
 // KaTeX's stylesheet points at its own font files, and a standalone document has
 // to carry them. Imported one by one instead of through `import.meta.glob`: a
 // glob over `node_modules` is an absolute pattern, so the build has to compute a
@@ -46,8 +46,13 @@ import katexSize3 from "katex/dist/fonts/KaTeX_Size3-Regular.woff2?url";
 import katexSize4 from "katex/dist/fonts/KaTeX_Size4-Regular.woff2?url";
 import katexTypewriter from "katex/dist/fonts/KaTeX_Typewriter-Regular.woff2?url";
 import { escapeHtml } from "./format";
+import { CODE_FONT_FALLBACK, UI_FONT_FALLBACK, readFontToken } from "./fontStacks";
 
-/** Font stack of a standalone document: system faces, nothing downloaded. */
+/**
+ * Font stack of a standalone document: system faces, nothing downloaded. The
+ * in-app case (an iframe inside the webview) reads `--font-sans` instead, so a
+ * printed reply matches the screen — Inter for Latin, MiSans for Chinese.
+ */
 const SYSTEM_FONT_STACK =
   '"Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Helvetica Neue", Arial, sans-serif';
 
@@ -129,7 +134,7 @@ function inlineKatexCss(): Promise<string> {
  * A figure SVG is written in theme tokens, and a printed page is always light,
  * so the light values are pinned here instead of read from the app.
  */
-function baseCss(fontFamily: string): string {
+function baseCss(fontFamily: string, codeFont?: string): string {
   return `
       :root {
         color-scheme: light;
@@ -209,7 +214,7 @@ function baseCss(fontFamily: string): string {
       }
 
       code {
-        font-family: ${CODE_FONT_STACK};
+        font-family: ${codeFont || CODE_FONT_STACK};
       }
 
       table {
@@ -275,15 +280,11 @@ export interface PrintDocumentOptions {
 /** A complete HTML document for printing or for the headless PDF engine. */
 export async function buildPrintDocumentHtml(options: PrintDocumentOptions): Promise<string> {
   const { title, bodyHtml, extraCss = "", standalone = false } = options;
-  const fontFamily = standalone ? SYSTEM_FONT_STACK : `"RazerF5", ${SYSTEM_FONT_STACK}`;
-  const fontFace = standalone
-    ? ""
-    : `@font-face {
-        font-family: "RazerF5";
-        src: url("${razerF5FontUrl}") format("woff2");
-        font-weight: 400;
-        font-style: normal;
-      }`;
+  // Inside the webview the app's own faces are already loaded, so the document
+  // asks the root for the token and inherits Inter + MiSans by name. A standalone
+  // file cannot reach those asset URLs and prints in system faces instead.
+  const fontFamily = standalone ? SYSTEM_FONT_STACK : readFontToken("--font-sans", UI_FONT_FALLBACK);
+  const codeFont = standalone ? CODE_FONT_STACK : readFontToken("--font-mono", CODE_FONT_FALLBACK);
   const katex = standalone
     ? `<style>${await inlineKatexCss()}</style>`
     : `<link rel="stylesheet" href="${escapeHtml(katexCssUrl)}" data-katex-css />`;
@@ -296,8 +297,7 @@ export async function buildPrintDocumentHtml(options: PrintDocumentOptions): Pro
     <title>${escapeHtml(title)}</title>
     ${katex}
     <style>
-      ${fontFace}
-      ${baseCss(fontFamily)}
+      ${baseCss(fontFamily, codeFont)}
       ${extraCss}
     </style>
   </head>

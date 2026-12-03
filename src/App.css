@@ -6,18 +6,45 @@
   padding: 0;
 }
 
+/* ── UI type ──────────────────────────────────────────────────────────────
+   Two bundled faces, one stack. Inter covers Latin, digits and punctuation;
+   it carries no CJK glyphs, so every Chinese character resolves to MiSans,
+   and whatever neither covers (rare ideographs, emoji) reaches the system CJK
+   stack — per character, so no text turns into a tofu box. Both are subsets
+   rebuilt by scripts/build-fonts.py; the licensing notes sit next to the files
+   in src/assets/fonts/. */
 @font-face {
-  font-family: "RazerF5";
-  src: url("./assets/Web Fonts/9b77a61b70b873a0f298ad6fbc801666.woff2") format("woff2"),
-    url("./assets/Web Fonts/9b77a61b70b873a0f298ad6fbc801666.woff") format("woff");
-  font-weight: 400;
+  font-family: "Inter";
+  src: url("./assets/fonts/inter-var-latin.woff2") format("woff2");
+  font-weight: 100 900;
   font-style: normal;
   font-display: swap;
 }
 
+@font-face {
+  font-family: "Inter";
+  src: url("./assets/fonts/inter-var-italic-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "MiSans";
+  src: url("./assets/fonts/misans-var-cn.woff2") format("woff2");
+  font-weight: 150 700;
+  font-style: normal;
+  font-display: swap;
+  /* CJK, full-width forms and the symbol blocks Inter does not carry. Latin
+     stays with Inter — that division is the whole point of the pair. The range
+     also keeps the 3.5 MB file off the wire until a CJK glyph is painted, so an
+     all-English session never reads it. */
+  unicode-range: U+2000-2BFF, U+2E80-33FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF,
+    U+FE30-FE4F, U+FF00-FFEF, U+20000-2FA1F;
+}
+
 :root {
-  font-family: "RazerF5", -apple-system, BlinkMacSystemFont, "Segoe UI", Arial,
-    "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  font-family: var(--font-sans);
   font-size: 14px;
   color-scheme: light;
 
@@ -28,6 +55,16 @@
      chromatic colour — reserved for primary actions. No gradients, no
      elevation: depth comes from whitespace and hairlines alone.
      ══════════════════════════════════════════════════════════════════ */
+
+  /* Type — Inter (Latin) then MiSans (Chinese), with the system CJK stack as
+     the last resort for characters neither subset carries. A family list
+     written at a call site instead of these two tokens is a bug. */
+  --font-sans: "Inter", "MiSans", -apple-system, BlinkMacSystemFont, "Segoe UI",
+    Arial, "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  /* Code, ids and counters: Cascadia Code → Consolas, with MiSans/YaHei so the
+     Chinese inside code comments and sample text keeps the UI's voice. */
+  --font-mono: "Cascadia Code", Consolas, ui-monospace, "SF Mono", Menlo,
+    "MiSans", "Microsoft YaHei", monospace;
 
   /* Surfaces */
   --c-bg: #FFFFFF;
@@ -1852,7 +1889,7 @@ body {
 }
 
 .timer-chip-countdown {
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
   color: var(--c-accent-text);
   flex-shrink: 0;
@@ -3363,7 +3400,7 @@ button.rabbit-hop-bunny:focus-visible {
   white-space: nowrap;
   color: var(--c-muted);
   font-size: 13px;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
 }
 
 .markdown-editor-actions {
@@ -3402,7 +3439,7 @@ button.rabbit-hop-bunny:focus-visible {
   padding: 10px;
   font-size: 14px;
   line-height: 1.6;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   color: var(--c-text);
   background: var(--c-surface);
   outline: none;
@@ -3865,7 +3902,7 @@ button.rabbit-hop-bunny:focus-visible {
   border-radius: var(--r-sm);
   background: var(--c-surface-2);
   color: var(--c-muted);
-  font-family: "RazerF5", "Cascadia Code", Consolas, "Microsoft YaHei", monospace;
+  font-family: var(--font-mono);
   font-size: 13px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;

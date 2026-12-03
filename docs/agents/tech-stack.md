@@ -46,3 +46,44 @@ cargo check --manifest-path src-tauri/Cargo.toml \
   --config 'source.crates-io.replace-with="rsproxy-sparse"' \
   --config 'source.rsproxy-sparse.registry="sparse+https://rsproxy.cn/index/"'
 ```
+
+### Bundled webfonts (Inter + MiSans)
+
+`src/assets/fonts/` holds three subset `woff2` files — Inter's Latin subset
+(upright + italic) and MiSans' variable Chinese subset. They are **generated**,
+not hand-edited: `scripts/build-fonts.py` derives them from the upstream
+packages and prints the resulting sizes. `src/App.css` registers them once; every
+rule asks for the `--font-sans` / `--font-mono` token (see the Typography
+section of [`DESIGN.md`](DESIGN.md)).
+
+```sh
+# One-time: the subsetter needs fontTools + Brotli (in the project venv).
+uv pip install fonttools brotli
+
+# Sources are not in the repo (~260 MB together). Download, then extract the
+# three files this script reads into .data/tmp/fonts/:
+#   Inter 4.1  https://rsms.me/inter/download/          -> web/InterVariable.woff2,
+#                                                          web/InterVariable-Italic.woff2, LICENSE.txt
+#   MiSans     https://hyperos.mi.com/font/zh/download/ -> 可变字体/MiSansVF.ttf
+python scripts/build-fonts.py                       # writes src/assets/fonts/
+python scripts/build-fonts.py --check               # report only, write nothing
+```
+
+Expected output (the numbers a review checks against):
+
+| file | size | coverage |
+|---|---|---|
+| `inter-var-latin.woff2` | ~68 KB | Latin-1 + Ext-A + punctuation, `wght` 100–900, `opsz` 14–32 |
+| `inter-var-italic-latin.woff2` | ~74 KB | the same, italic |
+| `misans-var-cn.woff2` | ~3.5 MB | GB2312 ∪ Big5 level 1 ∪ the i18n catalogues' own CJK, `wght` 150–700, 10 416 glyphs |
+
+The Chinese subset is deliberately finite: a character outside it renders in the
+system CJK stack (Segoe UI / 微软雅黑 / 苹方) instead of a tofu box, which is why
+the `--font-sans` token keeps those families. Widen the coverage in the script
+rather than patching a `woff2` by hand.
+
+Licensing: Inter is SIL OFL 1.1 (`src/assets/fonts/Inter-LICENSE.txt`); MiSans is
+Xiaomi's own free-for-commercial-use licence, which **requires a visible credit
+in the software** (the Fonts row in Settings → About) and forbids adapting the
+font. Read `src/assets/fonts/MiSans-NOTICE.txt` before changing how the subset is
+produced or what credit the app shows.

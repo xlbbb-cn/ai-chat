@@ -43,6 +43,7 @@ import {
   stripIndent,
 } from "./fenceLines";
 import { expandSlots, hashSource, slotHost, slotToken } from "./slotTokens";
+import { UI_FONT_FALLBACK } from "./fontStacks";
 
 export interface DiagramSpec {
   /** Mermaid source, without the fences. */
@@ -182,7 +183,7 @@ const PRINT_THEME: DiagramTheme = {
   muted: "#5c5e62",
   accent: "#3e6ae1",
   border: "#d9dce1",
-  font: '"RazerF5", "Segoe UI", "Microsoft YaHei", sans-serif',
+  font: UI_FONT_FALLBACK,
 };
 
 /** The card's live tokens; a diagram is drawn with what the interface uses. */

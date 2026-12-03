@@ -663,6 +663,8 @@ const zhTW: Messages = {
             links: "連結",
             website: "官網",
             github: "GitHub",
+            fonts: "字型",
+            fontsDetail: "西文使用 Inter，中文使用 MiSans。",
         },
 
         messageEditor: {

@@ -1861,6 +1861,15 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                 </div>
               </div>
 
+              {/* The bundled type pair, named. This row is also the credit the
+                  MiSans licence asks for ("note in the software that MiSans is
+                  used") — see src/assets/fonts/MiSans-NOTICE.txt before removing
+                  it or swapping the face. */}
+              <div className="settings-field-row">
+                <span className="settings-field-label">{t("settings.about.fonts")}</span>
+                <small className="settings-field-hint">{t("settings.about.fontsDetail")}</small>
+              </div>
+
               <label className="settings-checkbox">
                 <input
                   type="checkbox"

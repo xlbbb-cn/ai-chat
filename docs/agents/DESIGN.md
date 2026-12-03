@@ -583,8 +583,13 @@ breaks those rules.
 
 ## Typography
 
-- **Family:** `RazerF5` first, then system UI, then CJK fallbacks. Set once on
-  `:root`; inherit it. Only code surfaces switch to a monospace stack.
+- **Family:** two bundled faces behind two tokens. `--font-sans` on `:root`:
+  `"Inter"` for Latin, digits and punctuation, then `"MiSans"` for Chinese, then
+  the system CJK stack (`Segoe UI` / `Microsoft YaHei` / `PingFang SC`) as the
+  last resort. Everything inherits it; code, ids and counters switch to
+  `--font-mono` (`Cascadia Code` → `Consolas`, with MiSans/YaHei carrying the
+  Chinese inside code). **A family list written at a call site is a bug** — that
+  is what five copied stacks were before the pair moved into tokens.
 - **Base size:** `14px` on `:root`.
 - **Letter-spacing: `normal` everywhere.** No negative tracking, no tracking on
   labels. This is the single most visible departure from typical "tech brand"

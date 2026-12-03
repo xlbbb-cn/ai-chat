@@ -733,6 +733,8 @@ const en = {
             links: "Links",
             website: "Website",
             github: "GitHub",
+            fonts: "Fonts",
+            fontsDetail: "Inter for Latin, MiSans for Chinese.",
         },
 
         messageEditor: {
