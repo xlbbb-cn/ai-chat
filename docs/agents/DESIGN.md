@@ -640,7 +640,17 @@ transition: background-color var(--t-dur) var(--t-ease),
 
 - Hover → `--c-accent-hover`. Nothing else moves.
 - Active / `:focus-visible` → `box-shadow: rgba(0,0,0,.2) 0 0 0 2px inset`.
-- Disabled → `opacity: .4–.5`, `cursor: not-allowed`, no shadow.
+- Disabled → `opacity: .4–.5`, `cursor: not-allowed`, no shadow — **except**
+  the composer's `send-btn`, whose empty state is "nothing to send" rather than
+  "this action is unavailable": it swaps the accent fill for the neighbours' own
+  surface (`--c-field`) and hairline and keeps `--c-muted` ink, so the corner of
+  an empty composer holds a quiet third field instead of a large pale blue slab
+  (measured: mean ink chroma 61 → 4.6).
+  That hairline is an **outline at `-1px`**, never an inset shadow: an inset
+  shadow is clipped to the padding box, so with the CTA's 3px transparent border
+  it drew a 66×28 frame 3px inside the 72×34 box and the empty button looked
+  smaller than the filled one. The outline lands on the outermost pixel of the
+  same box, so toggling states changes colour only — never size.
 - Heights: 34px in the chat input row and Settings, 36px in sidebar panels.
 - One primary CTA per view. If two actions compete, one becomes secondary.
 
@@ -663,7 +673,12 @@ Hover and `.active` both use `--c-hover` — active state is a fill, never a col
 change or an underline.
 
 The capability panels (Sub Agents, Skills, MCP, Tools) travel as one
-`.toolbar-group`: `gap: 2px`, `padding: 4px 8px` per button. The group draws
+`.toolbar-group`: `gap: 2px`. Every button inside `.toolbar-actions` — the four
+in the cluster, History and Settings alike — is inset `4px 8px`, so the visible
+gap between two labels is one 18px pitch wherever the pair sits (8 + 2 + 8); a
+wider inset on the two lone buttons made the row read as three different
+rhythms. The buttons still end on the toolbar's own 12px padding, in line with
+the window controls above. The group draws
 **no** separator rule — the toolbar's own gap spaces it from History and
 Settings exactly like every other button, and a hairline there was the only
 vertical line in the row, read as a border drawn through the page rather than
@@ -672,8 +687,10 @@ as a grouping. The group is deliberately **not** positioned — every button's
 coordinate space the sliding `.toolbar-selection` fill is measured in.
 
 A panel count (`.toolbar-btn-count`) is a figure, not a state: it sits in the
-button's own label flow as a 12px/500 `--c-muted` number with tabular figures
-and no fill of its own, and follows the button to `--c-text` on hover/active.
+button's own label flow as an 11px/400 `--c-placeholder` number with tabular
+figures and no fill of its own, and follows the button to `--c-text` on
+hover/active. Against the 14px/500 label it reads as a quantity hanging off the
+word rather than a second word.
 Four accent badges would decorate four panels instead of marking anything, and
 the accent is spent on the view's one primary action. The one exception is
 `.toolbar-btn-count--waiting` — a conversation blocked on the user — which
@@ -717,7 +734,7 @@ far right end. The folded body renders below the row.
 ### Inputs, textareas, selects
 
 ```css
-height: 34px;                    /* textarea: auto + 8px 11px padding */
+height: 34px;                    /* textarea: 5.5px 11px padding, 34px exactly */
 border: 1px solid var(--c-border-i);
 border-radius: 4px;
 background: var(--c-surface);
@@ -726,7 +743,16 @@ transition: border-color var(--t-dur) var(--t-ease);
 ```
 
 Focus is a **border-colour change to `--c-accent-text`** — no glow, no ring, no shadow.
-Placeholder uses `--c-placeholder`.
+Placeholder uses `--c-placeholder`; the composer's own hint is a step lighter
+(`color-mix(in srgb, var(--c-placeholder) 78%, transparent)`) because it is a
+long line of policy text ("@ file, / skill, Enter") that would otherwise weigh
+as much as the empty field's border.
+
+The composer field's padding is `5.5px 11px`, not 6px: 1px border + 5.5 + the
+21px line (14px × 1.5) + 5.5 + 1 is exactly the field's 34px minimum, so the
+resting composer is as tall as the model picker, the depth selector and the
+send button beside it, and its placeholder shares their centre line. At 6px the
+field measured 35px and its text sat 1.5px high in the row.
 
 The composer (`.chat-input`) has two layouts decided by its visual line count.
 One line: a 34px field inline with the model picker, optional thinking-depth
@@ -1948,6 +1974,7 @@ every other surface — no shadow, one hairline, one accent.
 |---|---|
 | Bar | `--titlebar-h` (32px), `--glass-backdrop` + `blur(var(--glass-blur))`, 1px `--c-border` bottom, `user-select: none` |
 | Drag region | The bar **and** its filler carry `data-tauri-drag-region` (the attribute does not inherit); buttons never do |
+| Left cluster — app title · workspace label · sleep badge | One optical line. All three read at weight 500 and share the same 12px × 1.4 = 16.8px line box, so their ink centres land within 0.06px of each other and of the bar's centre. A flex row centres *boxes*, so a run whose line-height is `normal` (15px at 12px type) sits ~0.9px off the one beside it — the title carries `line-height: 1.4` for exactly that reason, and the 11px badge keeps the same ink line because its own 1.45 leading only moves it 0.06px |
 | Window buttons | Windows/Linux: 34×28, 4px radius, `--c-muted` glyph at 12px; hover `--c-hover` + `--c-text`; active `--c-active`. macOS: traffic lights — 12px dots on an 8px gap, `50%` radius (the shape, not a radius token), colours fixed by the platform in `--c-traffic-close` / `--c-traffic-minimize` / `--c-traffic-maximize` with a `--c-traffic-edge` hairline; a dot carries no hover fill, no ring and no size change — `:active` is `brightness(.88)` |
 | Window button glyphs, macOS | The native drawing inside the dot in `--c-traffic-glyph`: `×`, `−`, and the green dot's two solid triangles. Invisible until `.titlebar-lights:hover` or `:focus-visible` |
 | Close button | Windows/Linux only: destructive variant — hover is `--c-danger-soft` fill + `--c-danger` glyph. On macOS the red dot *is* the close button |

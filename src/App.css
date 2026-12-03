@@ -1055,6 +1055,12 @@ body {
   letter-spacing: normal;
   white-space: nowrap;
   flex: 0 0 auto;
+  /* The left cluster is three runs of type at two sizes (12px title and
+     workspace label, 11px badge): a flex row centres the *boxes*, and a box
+     whose line-height is `normal` (15px for 12px type) is shorter than the
+     16.8px one the workspace label uses, so the two texts landed 0.9px apart.
+     Sharing 1.4 puts every run on one line (measured spread 0.06px). */
+  line-height: 1.4;
 }
 
 /* The only elastic item in the title cluster: when the window narrows, the
@@ -1086,6 +1092,9 @@ body {
   white-space: nowrap;
   font-family: inherit;
   font-size: 12px;
+  /* Weight is part of the row's one voice: the app name, the folder name and
+     the sleep badge all read at 500, and colour carries the hierarchy. */
+  font-weight: 500;
   line-height: 1.4;
   color: var(--c-muted);
   cursor: pointer;
@@ -1148,6 +1157,7 @@ body {
   border-radius: 4px;
   background: var(--c-surface);
   font-size: 11px;
+  font-weight: 500;
   line-height: 1.45;
   color: var(--c-muted);
   white-space: nowrap;
@@ -1647,9 +1657,12 @@ body {
   gap: 2px;
 }
 
-/* Tighter than a lone nav button: the cluster carries a count in each label,
-   so the wider content already separates the entries. */
-.toolbar-group .toolbar-btn {
+/* One pitch for the whole row. Every entry is inset 8px, so the visible gap
+   between two labels is the same 18px (8 + 2 + 8) whether the pair is inside
+   the capability cluster or across it; the counts add width to the label, not
+   to the space around it. The row keeps its right edge: the buttons end at the
+   toolbar's own 12px padding, in line with the window controls above. */
+.toolbar-actions .toolbar-btn {
   padding: 4px 8px;
 }
 
@@ -1720,17 +1733,17 @@ body {
   background: var(--c-active);
 }
 
-/* A count is a figure, not a state: it sits in the button's own label flow as
-   a muted 12px number, so four populated panels do not paint four accent
-   blocks — the accent is spent on the one primary action of the view. The
-   group's tighter padding pays for the extra width. */
+/* A count is a figure, not a state: it sits in the button's own label flow as a
+   faint 11px number — lighter ink and 400 weight against the 14px/500 label, so
+   it reads as a quantity hanging off the word instead of a second word. The
+   accent stays spent on the one primary action of the view. */
 .toolbar-btn-count {
   min-width: 0;
   padding: 0;
   background: none;
-  color: var(--c-muted);
-  font-size: 12px;
-  font-weight: 500;
+  color: var(--c-placeholder);
+  font-size: 11px;
+  font-weight: 400;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   text-align: center;
@@ -3238,7 +3251,11 @@ button.rabbit-hop-bunny:focus-visible {
 
 .chat-input {
   flex: 1;
-  padding: 6px 11px;
+  /* 5.5px, not 6: 1px border + 5.5 + the 21px line (14px x 1.5) + 5.5 + 1 is
+     the field's own 34px minimum, so the resting composer is exactly as tall as
+     the three controls beside it and the placeholder shares their centre line
+     (6px padding made the field 35px, which pushed its text 1.5px high). */
+  padding: 5.5px 11px;
   background: var(--c-field);
   border: 1px solid var(--c-border-i);
   border-radius: 4px;
@@ -3284,7 +3301,10 @@ button.rabbit-hop-bunny:focus-visible {
 }
 
 .chat-input::placeholder {
-  color: var(--c-placeholder);
+  /* A step below the placeholder ink: the hint is a long line of policy text
+     ("@ file, / skill, Enter"), and at full strength it weighed as much as the
+     empty field's own border. */
+  color: color-mix(in srgb, var(--c-placeholder) 78%, transparent);
 }
 
 .chat-input:focus {
@@ -3322,7 +3342,9 @@ button.rabbit-hop-bunny:focus-visible {
   color: var(--c-on-accent);
   border: 3px solid transparent;
   border-radius: 4px;
-  font-size: 14px;
+  /* The composer row is the compact zone (both fields are 13px); the primary
+     action shares that size, so the three controls read as one line. */
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   font-family: inherit;
@@ -3345,7 +3367,19 @@ button.rabbit-hop-bunny:focus-visible {
 }
 
 .send-btn:disabled {
-  opacity: 0.4;
+  /* Nothing to send: a field, not a washed-out block. Fading the accent fill to
+     40% left a large pale blue slab in the corner of every empty composer; here
+     the button takes the neighbours' own surface (--c-field) and hairline and
+     holds muted ink until there is something to send.
+     The ring is an outline, not an inset shadow: an inset shadow is clipped to
+     the padding box, so with this button's 3px transparent border it drew a
+     66x28 frame 3px inside the 72x34 box — the empty state looked smaller than
+     the filled one. `outline-offset: -1px` puts the 1px line on the outermost
+     pixel of the same box as the enabled fill, so only the colour changes. */
+  background: var(--c-field);
+  color: var(--c-muted);
+  outline: 1px solid var(--c-border-i);
+  outline-offset: -1px;
   cursor: not-allowed;
 }
 
