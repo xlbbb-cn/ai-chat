@@ -9,6 +9,52 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.12.5](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.5) — 2026-12-03
+
+### 新增
+
+- **ui**: align the top chrome and quiet the empty composer ([`34c08a7`](https://github.com/xlbbb-cn/ai-chat/commit/34c08a794508b86cefc86ac71473e9772e32a55d))
+- **ui**: slate canvas, one-row cards, persisted thinking time ([`7ebf3ff`](https://github.com/xlbbb-cn/ai-chat/commit/7ebf3ff3f05e3d9e32756863dca87be3aa09bc41))
+  - `src/App.css`：画布换成石板色 `#F8FAFC`，面板仍是纯白——分层靠一档明度而不是阴影； 边框转 Slate 200/100，思考 / 工具 / 计划 / 后台四类卡片的着色统一收成 `var(--c-surface)`，只留 kind 色的 2.5px 前导竖线说话。
+  - `src/components/ChatMessage.{css,tsx}`：思考卡从「标题 + 两行滚动预览」改成单行头部 （kind 标记 / 标题 / 实时状态 / 耗时 / 折角），折叠态换成两行 peek（`--ts-peek-lead`、 `--ts-peek-detail`，dark 单独覆盖），流式时不再有第二套布局在动。
+  - `ToolCallGroup`、`TodoList`、`BackgroundTaskGroup`：折角统一成同一个箭头旋转，不再 right / up / down 换图标；三张卡与思考卡共用 35px 头部高度。
+  - 思考耗时：`llm_client.rs` 把思考阶段的收尾从「首个回答 token」扩展到工具调用与无回答 结束（`close_reasoning`，幂等），`events.rs` 的 `chat_usage` 增加 `reasoning_ms`（未测量 时省略，与「想了 0ms」区分开），前端 `App.tsx` / `backgroundTurns.ts` 合计后写进 `usage_meta`，`types.ts` 补字段——重开会话仍显示当时的思考时间。
+  - `src/i18n`：`chat.reasoningNow`；`scripts/kind-ink-check.py` 跟随 `var()` 别名解析 token， 卡片底色改成别名后仍能量到对比度。
+  - `docs/agents/DESIGN.md`：调色板表、边框表与 Code/Reasoning 面同步石板色，并补上思考卡 与 peek 的契约。
+- **fonts**: Inter for Latin, MiSans for Chinese, drop the RazerF5 face ([`fe7eedd`](https://github.com/xlbbb-cn/ai-chat/commit/fe7eeddd73c38fe0142b0541ae309ef4e27dca59))
+  - 只在 :root 定义 --font-sans / --font-mono 两个 token，调用点不再写字体栈； App.css、MarkdownPreview.css 里 4 处重复栈与 4 处等宽栈统一收口。
+  - 字体是子集：Inter 变量 latin 68KB（+ 真斜体 74KB），MiSans 变量 GB2312 ∪ Big5 一级 ∪ 应用 i18n 用字 3.4MB，wght 150-700 一字重区间全覆盖。 MiSans 带 unicode-range，纯英文会话根本不读那 3.4MB。
+  - 删除 src/assets/Web Fonts（RazerF5 的 woff2 + woff）与官网的 razer-f5.woff2； 文档站改用同一份 Inter 子集。
+  - 打印/PDF：应用内 iframe 路径读 --font-sans / --font-mono token，standalone 仍用系统字体（文件在临时目录打开，够不到打包的资源 URL）。
+  - 设置 → 关于新增字体署名（MiSans 许可要求在软件中注明）。
+  - scripts/build-fonts.py 可复现地重建三个 woff2；DESIGN / tech-stack / architecture 三份文档同步，许可原文与声明随字体一起入库。
+- **start**: boot veil with a pipeline field, gated on the launch ([`e22004e`](https://github.com/xlbbb-cn/ai-chat/commit/e22004e061286e5764b37d386f6be2dce7aba652))
+  - StartScreen + PipelineField: the titlebar's glass over a running line, the app's rabbit lattice and one status line, on the same backdrop the titlebar shows — the shell's layers are hidden while it is up, so the veil never shows the home page it is covering.
+  - The handoff shares one clock: the glass fades over --t-dur while the app rises under it, and the ambient field resumes on the same signal instead of switching on a frame after the veil unmounts.
+  - The launch pass now has a contract the veil can follow: MaintenancePhase and StartupMaintenance in events.rs, MaintenanceState with write-then-emit in db/logs.rs, the `checking` phase claimed synchronously in setup (a webview that loads mid-pass must not read `idle`), and get_startup_maintenance_state for exactly that late reader. run_launch_pass always publishes a terminal phase.
+  - Drop the .toolbar-group hairline between Tools and History: the toolbar's own gap already spaces the cluster from History, and the rule was the only vertical line in the row. DESIGN.md records that now.
+  - docs: DESIGN PATCH v2.0 (the start screen), the launch contract in architecture.md, the file map in modules.md.
+- **update**: download process  move up ([`25003c6`](https://github.com/xlbbb-cn/ai-chat/commit/25003c6d037cea020dd712b6dd07d0a35d67690f))
+
+### 修复
+
+- **backup**: restore chat.db when importing a backup ([`75a856e`](https://github.com/xlbbb-cn/ai-chat/commit/75a856ea6b5a5cf756882cc1cb0a488da22c31d2))
+  - `src-tauri/src/backup.rs`：导出一直往包里写 `chat.db`，`import_backup` 却从不读它 ——`zip.start_file("chat.db", …)` 是全仓库唯一提到它的地方，于是「导出备份 → 在新版本 恢复」把记忆、技能、配置都带回来了，聊天历史一条不回。新增 `restore_chat_db`：先把包里 的快照写到数据库旁边的暂存文件并 `db::open_db` 打开一次（3.5.0 那类老库正是靠这一步补列 迁移；截断或非 SQLite 的文件在这里就失败，正式库不动）；`VACUUM INTO` 留一份 `chat.before-restore-<时间戳>.db`；把连接换成内存库让出文件句柄，删掉旧库与 `-wal`/`-shm`/`-journal`，rename 上来再 `open_db` 重开——重开失败就把备份放回去并重新 打开，避免留下一个打不开的工作区。包里没有 `chat.db` 只记 WARN，不算失败。
+  - `src/App.tsx`：`backup-restored` 除了刷新配置与 MCP，还要 `resetConversation()` 并 bump 历史列表的 key——界面上的会话属于刚被换掉的那个数据库，继续发消息会写进恢复后的历史里 根本不存在的 session id，理由与切工作区相同。
+  - `docs/wiki/{en,zh}/configuration-and-backup.md`、`{en,zh}/faq.md`：导入步骤补第 8 条、 写清失败语义（校验失败即中止，正式库与 MCP 重启都不动），FAQ 那行「导入后 MCP/历史缺失」 改成「两者都由导入恢复」。
+- **start**: show a startup death and close a stale instance ([`18e514d`](https://github.com/xlbbb-cn/ai-chat/commit/18e514d823b1d89d29b592e30beb908955c73304))
+  - `src-tauri/src/fatal.rs`（新）：`run()` 一进来就装 panic hook，写 `<app_data>/crash.log`（时间、版本、线程、调用位置，设了 `RUST_BACKTRACE` 还带栈）， `setup` 结束之前同时弹一个 `MessageBoxW`。打包版 `windows_subsystem = "windows"` 没有控制台，`AppLogger` 又是在 `setup` 里才创建，这种死法以前一个字都不留。
+  - `src-tauri/src/takeover.rs`（新）：单实例锁按 identifier 起、跟版本无关，所以升级后 第一次启动会把命令行转交给旧版本窗口、自己 `exit(0)`——无窗口、无日志行，看起来就是 闪退。现在启动前用插件自己的窗口名找到持有者，用「exe 的 mtime 晚于进程启动时间」判定 它跑的是被安装包覆盖过的旧镜像，`WM_CLOSE` 等 6 秒、不走就 `TerminateProcess`；关不掉 则弹窗写明 pid 与原因。同镜像的第二次启动不动它，仍旧交给插件把已有窗口提到前面。
+  - `src-tauri/src/lib.rs`：`app.windows` 清空，改由 `create_main_window` 在 `setup` 里 创建——Tauri 自己创建失败会 `panic!("Failed to setup app: {e}")`，现在拿到的是 `Result`，完整错误链与错误码进弹窗和日志。单实例那段从 `cfg` 改成运行时 `cfg!(not(debug_assertions))`，让接管逻辑在 debug 下也参与编译。
+  - `src-tauri/Cargo.toml`、`tauri.conf.json`：`windows-sys` 加 `Win32_UI_WindowsAndMessaging`（弹窗与窗口查找）；窗口参数从配置搬进代码 （1000×720、min 800×500、`decorations false`、`shadow`、`transparent`）。
+  - `docs/wiki/{en,zh}/updates.md`：新增「覆盖安装时旧版本还在运行」「启动失败时的弹窗与 crash.log」，附退出码对照表（0 转交 / 101 启动期 panic / 0xC0000139、0xC0000135 加载期） 与两条 FAQ。
+
+### 杂项
+
+- bump version to 3.12.5 ([`a3dd613`](https://github.com/xlbbb-cn/ai-chat/commit/a3dd613b1169f16d29a16c3583c6daa0ee21a361))
+
+**完整对比**：[v3.12.4...v3.12.5](https://github.com/xlbbb-cn/ai-chat/compare/v3.12.4...v3.12.5)
+
 ## [v3.12.4](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.4) — 2026-12-03
 
 ### 新增
