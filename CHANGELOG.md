@@ -9,6 +9,22 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.12.6](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.6) — 2026-12-03
+
+### 新增
+
+- **ui**: one counter chip for both cards, a progress track for the plan ([`57d061c`](https://github.com/xlbbb-cn/ai-chat/commit/57d061cabc7d6fd23378e46d8e6b05d300db80aa))
+  - 新增共享原子 `.card-count`（App.css）：18px 高（16px 文字行 + hairline）、11px、 `--c-muted`、tabular-nums、1px `--c-border`、4px 圆角、透明底。高度显式给出， 不再依赖继承的 leading；两种卡片的本地重复声明删除。
+  - 计划卡片在那枚数字前加入进度条：2px 轨道（`--c-border`、2px 圆角、40px 固定宽， 与输入框那条转换进度条同规格），填充用卡片自己的 `--c-card-plan-rule`，只做宽度 过渡 `var(--t-dur)` / `var(--t-ease)`，`prefers-reduced-motion` 下取消。
+  - 进度条是 `role="progressbar"`，带 aria-valuenow/max 与 i18n 无障碍名 （新增 `chat.todoProgress`，en / zh-CN / zh-TW）；可见的「1/2」标 `aria-hidden`， 单独念出来只是标点，数字由进度条统一朗读。
+  - `docs/agents/DESIGN.md` 补两条规范：counter chip 的统一盒，以及计划卡片如何画进度。
+
+### 杂项
+
+- bump version to 3.12.6 ([`7b662e8`](https://github.com/xlbbb-cn/ai-chat/commit/7b662e8bdb34d4052c77d67bb99709f4eb588359))
+
+**完整对比**：[v3.12.5...v3.12.6](https://github.com/xlbbb-cn/ai-chat/compare/v3.12.5...v3.12.6)
+
 ## [v3.12.5](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.5) — 2026-12-03
 
 ### 新增
