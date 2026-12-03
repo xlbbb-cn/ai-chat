@@ -700,6 +700,9 @@ const en = {
             logInteractions: "Record interactions",
             logInteractionsHint:
                 "Write rounds, tool output and MCP traffic for the monitors; off skips them.",
+            maintenanceHint:
+                "Clean deletes every request and interaction row; Compact applies the retention window and rewrites the file to hand the space back to the disk. Neither touches chat history.",
+            compactTurnActive: "A turn is running — compacting waits until it finishes.",
             agentMissions: "Agent missions monitor",
             evolutionMemory: "Evolution memory",
             experiences: "Experience packages",

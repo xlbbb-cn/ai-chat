@@ -635,6 +635,9 @@ const zhTW: Messages = {
             logInteractions: "記錄互動",
             logInteractionsHint:
                 "把每輪請求、工具輸出和 MCP 通訊寫進資料庫供監視器檢視；關閉則不寫這些列。",
+            maintenanceHint:
+                "清理會刪除全部請求與互動列；壓縮依保留期清理並重寫檔案，把空間還給磁碟。兩者都不動聊天歷史。",
+            compactTurnActive: "對話進行中 —— 結束後才能壓縮。",
             agentMissions: "代理任務監視器",
             evolutionMemory: "自我演化記憶",
             experiences: "全域經驗包",

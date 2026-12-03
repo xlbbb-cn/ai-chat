@@ -635,6 +635,9 @@ const zhCN: Messages = {
             logInteractions: "记录交互",
             logInteractionsHint:
                 "把每轮请求、工具输出和 MCP 通信写进库供监视器查看；关闭则不写这些行。",
+            maintenanceHint:
+                "清理会删除全部请求与交互行；压缩按保留期清理并重写文件，把空间还给磁盘。两者都不动聊天历史。",
+            compactTurnActive: "对话进行中 —— 结束后才能压缩。",
             agentMissions: "智能体任务监视器",
             evolutionMemory: "自进化记忆",
             experiences: "全局经验包",

@@ -398,6 +398,31 @@ body:has(> .settings-overlay) .sidebar {
   font-family: inherit;
 }
 
+/* ---- Row with trailing actions (Debug → log maintenance) ----
+   The buttons act on the checkbox they sit next to, so they share its row and
+   wrap under it when the panel gets narrow. */
+
+.settings-maintenance-row {
+  /* The copy can wrap to two or three lines; the buttons should stay level
+     with the first line instead of drifting to the middle. */
+  align-items: flex-start;
+}
+
+.settings-maintenance-toggle {
+  /* `display: grid` comes from `.settings-checkbox`; as a flex item this only
+     makes the pair take the free space so the buttons keep to the right. */
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.settings-action-group {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
 /* ---- Inline row helper ---- */
 
 .settings-inline-row {

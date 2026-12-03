@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from "react";
-import { clearChatBackground, fetchModels, fetchModelMetadata, getAppVersion, getConfig, isDebugBuild, openPluginManager, readSoul, saveConfig, saveSoul, setChatBackground, useDefaultChatBackground } from "../api";
+import { clearChatBackground, clearLogs, compactDatabase, fetchModels, fetchModelMetadata, getAppVersion, getConfig, isDebugBuild, openPluginManager, readSoul, saveConfig, saveSoul, setChatBackground, useDefaultChatBackground } from "../api";
 import type { AppConfig, GlassEffect, ModelMetadata, ModelSettings, Palette, RequestHeader, VoiceConfig } from "../types";
 import { LOCALE_LABELS, LOCALES, useI18n, type Locale, type MessageKey } from "../i18n";
 import { matchModelCatalog, isDeepSeekModel } from "../utils/modelMetadata";
+import { formatBytes } from "../utils/format";
 import { FontAwesomeIcon, faCaretDown, faCheck, faImages, faSpinner, faXmark } from "../icons";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -226,6 +227,15 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
     setConfig((prev) => ({ ...prev, voice: { ...(prev.voice ?? {}), ...patch } }));
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  /**
+   * Log maintenance. `clearLogs` drops every request/interaction row (all
+   * sessions — history is untouched), `compactDatabase` applies the retention
+   * window, rewrites oversized payloads and VACUUMs. Both are immediate, like
+   * the Monitor's own buttons, so this is only a double-click guard.
+   */
+  const [dbMaintenance, setDbMaintenance] = useState<"idle" | "clearing" | "compacting">("idle");
+  const [dbMaintenanceStatus, setDbMaintenanceStatus] = useState("");
+  const [dbMaintenanceError, setDbMaintenanceError] = useState<string | null>(null);
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [metadataError, setMetadataError] = useState<string | null>(null);
@@ -558,6 +568,69 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
       onConfigSaved?.(normalized);
     } catch (e) {
       console.error("Failed to persist the interaction-recording preference", e);
+    }
+  }
+
+  /**
+   * Delete every request and interaction row. This is the Monitor's "Clear
+   * logs" without opening the Monitor: the button lives on the row of the
+   * switch that produces those rows, because that is where a user looks when
+   * the log grows.
+   */
+  async function handleClearLogs() {
+    if (!window.confirm(t("monitor.clearConfirm"))) return;
+    setDbMaintenance("clearing");
+    setDbMaintenanceError(null);
+    setDbMaintenanceStatus("");
+    try {
+      const removed = await clearLogs();
+      setDbMaintenanceStatus(t("monitor.removed", { count: removed }));
+    } catch (e) {
+      console.error("Failed to clear the interaction logs", e);
+      setDbMaintenanceError(t("monitor.clearFailed", { error: String(e) }));
+    } finally {
+      setDbMaintenance("idle");
+    }
+  }
+
+  /**
+   * Apply the retention window, then VACUUM. Kept next to "Clear logs" because
+   * deleting rows frees pages inside the file, not the file itself.
+   *
+   * The backend refuses while a turn is streaming (the turn writes interaction
+   * rows), so the button is disabled for the same reason rather than letting
+   * the click end in an error message.
+   */
+  async function handleCompactDatabase() {
+    if (!window.confirm(t("monitor.compactConfirm"))) return;
+    setDbMaintenance("compacting");
+    setDbMaintenanceError(null);
+    setDbMaintenanceStatus(t("monitor.compacting2"));
+    try {
+      const result = await compactDatabase();
+      const freed = result.bytes_before - result.bytes_after;
+      const window = result.retention_days > 0
+        ? t("monitor.window", { days: result.retention_days })
+        : t("monitor.retentionDisabled");
+      setDbMaintenanceStatus(
+        t("monitor.compacted", {
+          before: formatBytes(result.bytes_before),
+          after: formatBytes(result.bytes_after),
+        }) +
+          (freed > 0 ? t("monitor.freed", { bytes: formatBytes(freed) }) : "") +
+          (result.rows_pruned > 0
+            ? t("monitor.pruned", { count: result.rows_pruned.toLocaleString() })
+            : "") +
+          (result.rows_shrunk > 0
+            ? t("monitor.shrunk", { count: result.rows_shrunk.toLocaleString() })
+            : "") +
+          window
+      );
+    } catch (e) {
+      console.error("Failed to compact the database", e);
+      setDbMaintenanceError(t("monitor.compactFailed", { error: String(e) }));
+    } finally {
+      setDbMaintenance("idle");
     }
   }
 
@@ -1645,19 +1718,70 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
 
               <div className="settings-divider" />
 
-              {/* Sits with the other "what gets written" knobs: it decides
-                  whether the Monitor has anything to show at all. */}
-              <label className="settings-checkbox">
-                <input
-                  type="checkbox"
-                  checked={!!config.log_interactions}
-                  onChange={(event) => void handleLogInteractionsChange(event.target.checked)}
-                />
-                <div className="settings-checkbox-copy">
-                  <span>{t("settings.debug.logInteractions")}</span>
-                  <small>{t("settings.debug.logInteractionsHint")}</small>
+              {/* Sits with the other "what gets written" knobs: the switch
+                  decides whether the Monitor has anything to show at all, and
+                  the maintenance buttons share its row. They must stay outside
+                  the <label>: a click inside it would toggle the checkbox. */}
+              <div className="settings-field-row settings-maintenance-row">
+                <label className="settings-checkbox settings-maintenance-toggle">
+                  <input
+                    type="checkbox"
+                    checked={!!config.log_interactions}
+                    onChange={(event) => void handleLogInteractionsChange(event.target.checked)}
+                  />
+                  <div className="settings-checkbox-copy">
+                    <span>{t("settings.debug.logInteractions")}</span>
+                    <small>{t("settings.debug.logInteractionsHint")}</small>
+                  </div>
+                </label>
+                <div className="settings-action-group">
+                  <button
+                    type="button"
+                    className="settings-btn"
+                    onClick={() => void handleClearLogs()}
+                    disabled={dbMaintenance !== "idle"}
+                    aria-busy={dbMaintenance === "clearing"}
+                    title={t("monitor.clearTitle")}
+                  >
+                    {dbMaintenance === "clearing"
+                      ? t("monitor.clearing")
+                      : t("monitor.clearLogs")}
+                  </button>
+                  <button
+                    type="button"
+                    className="settings-btn"
+                    onClick={() => void handleCompactDatabase()}
+                    disabled={dbMaintenance !== "idle" || turnActive}
+                    aria-busy={dbMaintenance === "compacting"}
+                    title={
+                      turnActive
+                        ? t("settings.debug.compactTurnActive")
+                        : t("monitor.compactTitle")
+                    }
+                  >
+                    {dbMaintenance === "compacting" && (
+                      <FontAwesomeIcon icon={faSpinner} spin aria-hidden="true" />
+                    )}
+                    {dbMaintenance === "compacting"
+                      ? t("monitor.compacting")
+                      : t("monitor.compact")}
+                  </button>
                 </div>
-              </label>
+              </div>
+              {dbMaintenanceError ? (
+                <div className="settings-error" role="alert">
+                  {dbMaintenanceError}
+                </div>
+              ) : (
+                dbMaintenanceStatus && (
+                  <small className="settings-field-hint" role="status">
+                    {dbMaintenanceStatus}
+                  </small>
+                )
+              )}
+              <small className="settings-field-hint">
+                {t("settings.debug.maintenanceHint")}
+              </small>
 
               <div className="settings-divider" />
 
