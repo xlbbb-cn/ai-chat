@@ -9,6 +9,22 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.12.7](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.7) — 2026-12-03
+
+### 新增
+
+- **macos**: real window vibrancy for the main frame ([`f30c758`](https://github.com/xlbbb-cn/ai-chat/commit/f30c758648ba362c598af85847cd8fd319e9e8f1))
+  - `apply_window_backdrop` 拆成三个平台实现：Windows 的 Mica/Acrylic 配方 原样不动；macOS 新增 `NSVisualEffectView` sheet （`UnderWindowBackground` + `FollowsWindowActiveState` + 8px 圆角—— 只有它能模糊「窗口背后的全部内容」，`WindowBackground` 更像一层面色， `HudWindow` 强制自己的暗色）；Linux 仍是 `None`，走自绘底纹。
+  - 外观只在显式 `light` / `dark` 时 pin：`window.set_theme` 在 macOS 是 app-wide 的 `NSApp.setAppearance`，会连带冻结 webview 的 `prefers-color-scheme`，而 `App.tsx` 的监听正是靠这个查询跟随系统主题， 所以 `auto` 必须 `set_theme(None)`，否则切一次系统外观后就再也跟不动。
+  - 通知卡：`.transparent(true)` 去掉 macOS 的 cfg（卡片自己的 `Popover` sheet 以前一直被不透明 webview 挡着，现在才真的可见）； `apply_notify_backdrop` 改为按平台分派，避免在卡片上叠 `UnderWindowBackground`；两个表面都先 `clear_vibrancy` 再 apply， live preview 不会再叠 sheet。圆角收敛到 `WINDOW_CORNER_RADIUS`。
+  - 前端与文档同步：`WindowVibrancy` 加 `vibrancy`；DESIGN / architecture / interface-design / AGENTS / wiki 里「macOS 没有窗口背板」的说法改成 Linux 专属，并记录 App Store 的代价。
+
+### 杂项
+
+- bump version to 3.12.7 ([`c976110`](https://github.com/xlbbb-cn/ai-chat/commit/c976110f0bc640ccf99ae98f56a61a33b92d7919))
+
+**完整对比**：[v3.12.6...v3.12.7](https://github.com/xlbbb-cn/ai-chat/compare/v3.12.6...v3.12.7)
+
 ## [v3.12.6](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.6) — 2026-12-03
 
 ### 新增
