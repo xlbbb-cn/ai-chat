@@ -449,11 +449,12 @@ export async function setModelContextLength(
  * Apply the window-level backdrop behind a frosted-glass level.
  *
  * The desktop seen through the window is blurred by the compositor, not by CSS:
- * Mica on Windows 11, Acrylic on Windows 10. Returns the kind now in effect, or
- * `null` when the platform has no backdrop — the caller writes it to
- * `<html data-vibrancy>`, which is the only switch that turns the translucent
- * window tokens on (`src/App.css`). A `null` answer therefore keeps the app on
- * its opaque canvas rather than over a raw, unblurred desktop.
+ * Mica on Windows 11, Acrylic on Windows 10, an `NSVisualEffectView` sheet
+ * behind the frame on macOS. Returns the kind now in effect, or `null` when the
+ * platform has no backdrop — the caller writes it to `<html data-vibrancy>`,
+ * which is the only switch that turns the translucent window tokens on
+ * (`src/App.css`). A `null` answer therefore keeps the app on its opaque canvas
+ * rather than over a raw, unblurred desktop.
  */
 export async function setWindowVibrancy(
   level: GlassEffect,
@@ -463,7 +464,7 @@ export async function setWindowVibrancy(
 }
 
 /** Native backdrop actually applied to the window. */
-export type WindowVibrancy = "mica" | "acrylic";
+export type WindowVibrancy = "mica" | "acrylic" | "vibrancy";
 
 /**
  * One entry of the remote `/models` listing.

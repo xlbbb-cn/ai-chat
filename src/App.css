@@ -828,7 +828,8 @@
    A webview can only blur its own pixels, so glass that shows the *desktop*
    has to come from the compositor: DWM paints an Acrylic backdrop behind a
    transparent window (the system one on Windows 11, the v1809 accent on
-   Windows 10), and the rules below tint it. `<html data-vibrancy>` is written
+   Windows 10), macOS puts an `NSVisualEffectView` sheet there, and the rules
+   below tint it. `<html data-vibrancy>` is written
    by the Rust side (`set_window_vibrancy`
    and the `setup` hook in src-tauri/src/lib.rs) only after that native call
    succeeded. Without the attribute every rule here is inert, because a
@@ -917,11 +918,10 @@ html[data-vibrancy] .dropdown-popup {
 /* ══════════════════════════════════════════════════════════════════════════
    Glass without a window backdrop — the app paints its own
 
-   Linux and macOS have no compositor backdrop to ask for:
-   `apply_window_backdrop` in src-tauri/src/lib.rs is
-   `#[cfg(target_os = "windows")]`, and on Linux the blur behind a window
-   belongs to the WM in the first place — KWin and Hyprland each ship their own,
-   GNOME/Mutter ships none. `applyWindowVibrancy` in src/App.tsx writes
+   Linux has no compositor backdrop to ask for: the blur behind a window belongs
+   to the WM there — KWin and Hyprland each ship their own, GNOME/Mutter ships
+   none — and `apply_window_backdrop` in src-tauri/src/lib.rs answers `None` on
+   that platform. `applyWindowVibrancy` in src/App.tsx writes
    `<html data-glass-fallback>` when that call reports nothing, and the frame
    keeps the very same tint tokens as under vibrancy (the block above matches
    both attributes). Only the origin of the backdrop changes: instead of a

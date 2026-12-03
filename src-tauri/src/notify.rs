@@ -105,16 +105,12 @@ pub fn ensure_notify_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     .inner_size(CARD_WIDTH, CARD_HEIGHT)
     .visible(false)
     .decorations(false)
-    .shadow(false);
-    // `WebviewWindowBuilder::transparent` only exists off macOS unless the
-    // `macos-private-api` feature is on (it compiles wry's private
-    // `drawsBackground` KVC). This app does not enable that feature — which is
-    // also how the previous `tauri.conf.json` entry behaved: the config path
-    // skipped the transparent call on macOS and only warned in a debug build.
-    // So the card is transparent everywhere else, and on macOS it keeps the
-    // vibrancy material / painted wash as before.
-    #[cfg(not(target_os = "macos"))]
-    let builder = builder.transparent(true);
+    .shadow(false)
+    // Transparent on every platform: the app enables `macos-private-api`
+    // (`Cargo.toml`), so the card's `Popover` sheet is visible on macOS too —
+    // while that feature was off the material sat behind an opaque WKWebView and
+    // the card's glass never showed there.
+    .transparent(true);
 
     let window = builder
         .resizable(false)
@@ -264,11 +260,11 @@ pub fn apply_notify_backdrop(app: &AppHandle) -> Option<String> {
     let window = app.get_webview_window(NOTIFY_WINDOW)?;
     // Same silhouette as the main frame: the OS rounds the card window (and
     // the backdrop sheet it carries) at the app's own window corner radius.
-    // Idempotent, so it is safe to repeat on every backdrop refresh.
+    // Safe to repeat on every backdrop refresh — each backend clears before it
+    // applies (see the macOS block below).
     #[cfg(target_os = "windows")]
     round_window(&window);
-    #[allow(unused_mut)]
-    let (mut level, dark) = {
+    let (level, dark) = {
         let state = app.try_state::<crate::AppState>()?;
         let config = state.config.lock().unwrap();
         (
@@ -279,35 +275,39 @@ pub fn apply_notify_backdrop(app: &AppHandle) -> Option<String> {
             config.theme.as_deref() == Some("dark"),
         )
     };
-    // Windows carries the main window's recipe over; the non-Windows version
-    // of `crate::apply_window_backdrop` always reports `None`, so macOS gets
-    // its real vibrancy below and Linux keeps `None` (fallback wash).
-    #[allow(unused_mut)]
-    let mut kind = crate::apply_window_backdrop(&window, &level, dark);
+    // Windows carries the main window's recipe over; Linux answers `None`
+    // (fallback wash). macOS picks its own material below — a toast is a
+    // popover, not a window, and it must not stack the frame's
+    // `UnderWindowBackground` sheet underneath its own.
+    #[cfg(not(target_os = "macos"))]
+    let kind = crate::apply_window_backdrop(&window, &level, dark);
     #[cfg(target_os = "macos")]
-    {
+    let kind = {
         use window_vibrancy::{
             apply_vibrancy, clear_vibrancy, NSVisualEffectMaterial, NSVisualEffectState,
         };
+        // `dark` re-tints the Windows Acrylic sheet; the material here follows
+        // the app appearance, which the main frame pins.
+        let _ = dark;
+        // Cleared first, so a refresh never stacks a second sheet, and so "off"
+        // leaves nothing behind (same intent as the Windows branch).
+        let _ = clear_vibrancy(&window);
         if level == "off" {
-            // Same intent as the Windows branch of `apply_window_backdrop`:
-            // "off" leaves no previously applied backdrop behind.
-            let _ = clear_vibrancy(&window);
-            kind = None;
-        } else if apply_vibrancy(
-            &window,
-            NSVisualEffectMaterial::Popover,
-            Some(NSVisualEffectState::FollowsWindowActiveState),
-            // Matches `--r-toast` — the app's window corner radius, which the
-            // painted card uses too, so the material's corner is the painted
-            // corner.
-            Some(8.0),
-        )
-        .is_ok()
-        {
-            kind = Some("vibrancy");
+            None
+        } else {
+            apply_vibrancy(
+                &window,
+                NSVisualEffectMaterial::Popover,
+                Some(NSVisualEffectState::FollowsWindowActiveState),
+                // `--r-toast` — the card's painted corner, which is the app's
+                // window corner radius, so the material's corner is the painted
+                // corner.
+                Some(crate::WINDOW_CORNER_RADIUS),
+            )
+            .ok()
+            .map(|()| "vibrancy")
         }
-    }
+    };
     let script = match kind {
         Some(k) => format!(
             "document.documentElement.setAttribute('data-vibrancy','{k}');\

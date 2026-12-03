@@ -1800,14 +1800,15 @@ fn focus_main_window(app: &AppHandle) {
 ///
 /// A webview can blur only its own pixels, so the desktop seen *through* the
 /// window can only be blurred by the compositor: Mica on Windows 11, Acrylic
-/// on Windows 10 (where the Mica call fails). The returned kind is what the
-/// frontend writes to `<html data-vibrancy>`; `None` means no backdrop is in
-/// effect and the app keeps its opaque canvas — which is also the only safe
-/// answer on platforms without a supported backdrop, because a transparent
-/// window with nothing behind it would show the raw, unblurred desktop.
+/// on Windows 10 (where the Mica call fails) and an `NSVisualEffectView` sheet
+/// on macOS. The returned kind is what the frontend writes to
+/// `<html data-vibrancy>`; `None` means no backdrop is in effect and the app
+/// keeps its opaque canvas — which is also the only safe answer on a platform
+/// without a supported backdrop, because a transparent window with nothing
+/// behind it would show the raw, unblurred desktop.
 ///
 /// The backdrop itself stays nearly colourless: the density of each level
-/// lives in `--c-window` (`src/App.css`), so Mica and Acrylic land on the same
+/// lives in `--c-window` (`src/App.css`), so every backend lands on the same
 /// contrast and the level can be changed without touching the native side.
 #[cfg(target_os = "windows")]
 fn apply_window_backdrop(
@@ -1850,25 +1851,107 @@ fn apply_window_backdrop(
     None
 }
 
-#[cfg(not(target_os = "windows"))]
+/// The app's window corner radius: `--r-toast: 8px` in `src/App.css` is the
+/// corner Windows 11's DWM gives every app window, and the macOS sheet carries
+/// the same value, so the painted frame, the native backdrop and the window
+/// silhouette share one corner (`docs/agents/DESIGN.md` → *Radii*).
+#[cfg(target_os = "macos")]
+pub(crate) const WINDOW_CORNER_RADIUS: f64 = 8.0;
+
+/// macOS twin of the Windows backdrop above: AppKit's `NSVisualEffectView`.
+///
+/// The frame is transparent on macOS only because `macos-private-api` is on
+/// (`tauri` feature in `Cargo.toml` + `app.macOSPrivateApi` in
+/// `tauri.conf.json`, which compiles wry's private `drawsBackground` KVC off);
+/// this sheet is what the `--c-window` tint then sits on.
+#[cfg(target_os = "macos")]
+fn apply_window_backdrop(
+    window: &tauri::WebviewWindow,
+    level: &str,
+    dark: bool,
+) -> Option<&'static str> {
+    use window_vibrancy::{
+        apply_vibrancy, clear_vibrancy, NSVisualEffectMaterial, NSVisualEffectState,
+    };
+
+    // The material takes its tone from the *app appearance*, not from this
+    // app's own light/dark switch (a CSS decision), so a forced dark theme over
+    // a light system would sit on a light-tinted blur. Pinning the appearance is
+    // the macOS counterpart of what `apply_mica` does in the Windows branch
+    // (`DWMWA_USE_IMMERSIVE_DARK_MODE`). Theme is app-wide on macOS.
+    //
+    // Pinned only for an explicit `light` / `dark` choice. Under `auto` — the
+    // default, and what a config with no `theme` means — the appearance has to
+    // stay unset: the webview's `prefers-color-scheme` inherits from it, and the
+    // OS-follow listener in `App.tsx` reads that query, so a pinned appearance
+    // would freeze the app at the value it was pinned with.
+    let explicit = matches!(
+        window
+            .app_handle()
+            .try_state::<crate::AppState>()
+            .and_then(|state| state.config.lock().unwrap().theme.clone())
+            .as_deref(),
+        Some("dark") | Some("light")
+    );
+    let _ = window.set_theme(if explicit {
+        Some(if dark {
+            tauri::Theme::Dark
+        } else {
+            tauri::Theme::Light
+        })
+    } else {
+        None
+    });
+
+    // `apply_vibrancy` inserts one more sheet per call and the level is re-applied
+    // on every live preview and theme change, so clear first: the call is O(1)
+    // and returns `Ok(false)` when nothing was there.
+    let _ = clear_vibrancy(window);
+    if level == "off" {
+        // Same intent as the Windows branch: "off" leaves no previous backdrop
+        // behind.
+        return None;
+    }
+
+    // `UnderWindowBackground` blurs what is *behind the window* — the desktop
+    // and any window under it — which is the promise the frame's glass makes
+    // (`WindowBackground` reads as a lighter window fill and `HudWindow` forces
+    // its own dark tone). The state follows the window, so an inactive app
+    // greys out the way the system's own glass does; the density per level
+    // stays in `--c-window`, exactly as on Windows.
+    apply_vibrancy(
+        window,
+        NSVisualEffectMaterial::UnderWindowBackground,
+        Some(NSVisualEffectState::FollowsWindowActiveState),
+        // A frameless macOS window is not rounded by the OS, so the sheet
+        // carries the radius and the silhouette matches the painted frame and
+        // Windows' DWM rounding.
+        Some(WINDOW_CORNER_RADIUS),
+    )
+    .ok()
+    .map(|()| "vibrancy")
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 fn apply_window_backdrop(
     _window: &tauri::WebviewWindow,
     _level: &str,
     _dark: bool,
 ) -> Option<&'static str> {
-    // No window backdrop on macOS / Linux: the config promises a glass level,
-    // not a platform feature, and a transparent window without a backdrop
-    // would show the desktop unblurred behind the chrome.
+    // No window backdrop on Linux: the config promises a glass level, not a
+    // platform feature — the blur behind a window belongs to the WM (KWin and
+    // Hyprland ship one, GNOME/Mutter ships none) and a transparent window with
+    // no backdrop would show the desktop unblurred behind the chrome.
     None
 }
 
 /// Re-apply the window backdrop for a frosted-glass level (`off`, `subtle`,
 /// `standard`, `strong`) and the theme it should match.
 ///
-/// Returns the kind now in effect (`mica` / `acrylic`) or `None`; the frontend
-/// writes that to `<html data-vibrancy>`, which is the only switch that turns
-/// the translucent window tokens on. Called on startup (see `setup`) and from
-/// Settings → Appearance, including the live preview.
+/// Returns the kind now in effect (`mica` / `acrylic` / `vibrancy`) or `None`;
+/// the frontend writes that to `<html data-vibrancy>`, which is the only switch
+/// that turns the translucent window tokens on. Called on startup (see `setup`)
+/// and from Settings → Appearance, including the live preview.
 pub(crate) fn set_window_vibrancy(
     window: tauri::WebviewWindow,
     level: String,
@@ -1893,6 +1976,10 @@ fn create_main_window(app: &mut tauri::App) -> Result<tauri::WebviewWindow, taur
         .min_inner_size(800.0, 500.0)
         .decorations(false)
         .shadow(true)
+        // Transparent on all three desktops, so the frame's glass has a native
+        // backdrop to show through (`apply_window_backdrop`). On macOS the call
+        // only exists because the `macos-private-api` feature is on; without it
+        // this line is a compile error there, not a fallback.
         .transparent(true)
         .build()
 }
@@ -2444,11 +2531,12 @@ pub fn run() {
                 let _ = win.set_title(&title);
             }
 
-            // Window backdrop: on Windows the glass level is a window-level
-            // effect, so it is applied once here and re-applied whenever
-            // Settings changes it. `data-vibrancy` is written only when a
-            // backdrop really is in effect — the opaque canvas then stays the
-            // fallback instead of a transparent window over a raw desktop.
+            // Window backdrop: the glass level is a native, window-level effect
+            // (DWM on Windows, an `NSVisualEffectView` sheet on macOS), so it is
+            // applied once here and re-applied whenever Settings changes it.
+            // `data-vibrancy` is written only when a backdrop really is in
+            // effect — the opaque canvas then stays the fallback instead of a
+            // transparent window over a raw desktop.
             if let Some(win) = app.get_webview_window("main") {
                 let (level, dark) = {
                     let state = app.state::<AppState>();

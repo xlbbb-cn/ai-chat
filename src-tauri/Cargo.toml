@@ -15,7 +15,17 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 os_info = { version ="3.15.0"}
-tauri = { version = "2", features = [] }
+# `macos-private-api` compiles wry's `transparent` backend (WKWebView's
+# `drawsBackground` KVC — the piece AppKit calls private API) and turns the
+# `fullScreenEnabled` preference on. Without it `WebviewWindowBuilder::transparent`
+# does not exist on macOS at all: a compile error, not a fallback. It is what
+# makes the main frame transparent there, so `apply_window_backdrop` can put an
+# `NSVisualEffectView` sheet behind it (the counterpart of the Windows Acrylic
+# call); `app.macOSPrivateApi` in `tauri.conf.json` declares the same thing to
+# the CLI. Inert on the other platforms. The cost is the App Store — Apple
+# rejects apps that use it, and this app ships ad-hoc-signed GitHub releases
+# instead.
+tauri = { version = "2", features = ["macos-private-api"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"
@@ -77,10 +87,11 @@ window-vibrancy = "0.8"
 webview2-com = "0.38"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# Real vibrancy view behind the notification card (`notify.rs`): the main
-# frame keeps `apply_window_backdrop`'s opaque answer on macOS, but the toast
-# card is a transient surface the material is made for. The crate compiles on
-# macOS only here — Linux is unsupported and must not pull it in.
+# Real vibrancy behind the frosted-glass surfaces: an `NSVisualEffectView`
+# sheet for the main frame (`apply_window_backdrop` in lib.rs — the counterpart
+# of Windows' DWM Acrylic) and a `Popover` sheet for the notification card
+# (`notify.rs`). The crate compiles on macOS only here — Linux is unsupported
+# and must not pull it in.
 window-vibrancy = "0.8"
 
 [target.'cfg(unix)'.dependencies]

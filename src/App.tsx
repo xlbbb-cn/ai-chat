@@ -412,7 +412,7 @@ function currentGlassEffect(): GlassEffect {
  * what it managed to apply.
  *
  * `data-vibrancy` is written only when the native call succeeded, so a failure
- * (macOS, Linux, an unsupported Windows build) never leaves a transparent
+ * (Linux, a Windows build without Mica/Acrylic) never leaves a transparent
  * window over a raw desktop. That case gets `data-glass-fallback` instead: the
  * same glass, with the backdrop the app paints itself — a webview can blur only
  * its own pixels, so the compositor is not the only thing that can supply

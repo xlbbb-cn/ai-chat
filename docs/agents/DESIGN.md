@@ -198,9 +198,32 @@ first for its side effect: it is the only call that sets
 `DWMWA_USE_IMMERSIVE_DARK_MODE`, so the backdrop follows the *app* theme and
 not the system one; the Acrylic call then replaces the Mica backdrop.
 
+macOS gets the same effect from AppKit instead of DWM: `apply_window_backdrop`
+adds an `NSVisualEffectView` sheet below the webview (`window-vibrancy`'s
+`apply_vibrancy`) with the `UnderWindowBackground` material — that is the one
+that blurs whatever is behind the window, *including* other windows, where
+`WindowBackground` only reads as a lighter window fill and `HUDWindow` forces
+its own dark tone — in `FollowsWindowActiveState` (an inactive app greys out the
+way the system's own glass does), rounded to `--r-toast`. The sheet is visible
+only because the frame is transparent, and on macOS that needs
+`macos-private-api` (wry turns WKWebView's `drawsBackground` off, the piece
+AppKit calls private API): the `tauri` feature in `src-tauri/Cargo.toml` and
+`app.macOSPrivateApi` in `tauri.conf.json` are both on. The App Store is the one
+distribution channel that would refuse a build using it, and GitHub releases
+with ad-hoc signing are how this app ships. The material takes its tone from the
+*app appearance* rather than from the app's own light/dark switch, so the same
+function pins `window.set_theme`: to the resolved theme when `config.theme` is
+an explicit `light` / `dark`, and back to unset under `auto` — because the
+webview's `prefers-color-scheme` inherits from the appearance and the OS-follow
+listener in `src/App.tsx` reads that query, so a pinned appearance would freeze
+the app at the value it was pinned with. (AppKit's appearance is app-wide;
+`DWMWA_USE_IMMERSIVE_DARK_MODE` above only re-tints the backdrop.) Both
+surfaces clear before they apply, so a level slider drag never stacks sheets.
+
 The same `glass_effect` level drives it — `set_window_vibrancy` runs once at
 startup and again from Settings → Appearance, and writes
-`<html data-vibrancy="acrylic|mica">` **only** when the native call succeeded.
+`<html data-vibrancy="acrylic|mica|vibrancy">` **only** when the native call
+succeeded.
 Without the attribute every vibrancy rule is inert and the app keeps its opaque
 canvas, because a transparent window with no backdrop would show a raw,
 unblurred desktop. `off` clears the backdrop.
@@ -305,10 +328,9 @@ step above the shell.
 
 A window backdrop is the one part of the material the app cannot ask for
 itself: `window-vibrancy` has Windows (DWM) and macOS (`NSVisualEffectView`)
-backends only, `apply_window_backdrop` in `src-tauri/src/lib.rs` is
-`#[cfg(target_os = "windows")]`, and on Linux the blur behind a window belongs
-to the WM — KWin and Hyprland each have their own, GNOME/Mutter has none at
-all. So every non-Windows platform fell back to the opaque canvas: the frame
+backends, and on Linux the blur behind a window belongs to the WM — KWin and
+Hyprland each have their own, GNOME/Mutter has none at all. So Linux fell back
+to the opaque canvas: the frame
 bands still ran `backdrop-filter`, but the only thing behind them was a flat
 `--c-bg`, and blurring a flat colour is a no-op. The wash below is what turns
 those bands into glass without a desktop: it gives the filter something to work
@@ -316,7 +338,7 @@ on. The side panel is not part of it — it is an opaque sheet, so no platform
 ever blurs anything behind it (*Control fills*).
 
 `applyWindowVibrancy()` writes `<html data-glass-fallback>` when
-`set_window_vibrancy` reports no backdrop (Linux, macOS, a Windows build without
+`set_window_vibrancy` reports no backdrop (Linux, a Windows build without
 Mica/Acrylic). The attribute is **not** a second material: it matches the same
 tint block as `data-vibrancy`, so `--c-window`, `--c-field`, `--c-btn`,
 `--c-sheet`, `--c-panel`, `--c-popup`, `--glass-transcript` and the level ladder
@@ -548,7 +570,8 @@ system's own toast cards. The value is not chosen freely — it is the corner
 the OS itself gives the app's windows: Windows 11 rounds every app window
 (the main frame included) at 8px through DWM, and the card window opts into
 the same rounding (`DWMWCP_ROUND` in `notify.rs`), while macOS has the
-vibrancy view rounded natively with the same 8px. The painted frame, the
+vibrancy view — the frame's sheet and the card's — rounded natively with the
+same 8px. The painted frame, the
 native backdrop and the window silhouette therefore share one corner. The
 card artwork reads as a round avatar: a circular mask (the artwork's
 half-width) clips the banner and feathers its rim into the card. Never

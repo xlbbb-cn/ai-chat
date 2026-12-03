@@ -32,7 +32,8 @@ might not open.
   hardcode it at the call site. One accent colour, no elevation, 4px radii, one
   motion curve. Check light **and** dark, `data-palette`
   (`default`/`cream`/`macaron`) and `data-glass` (`off`/`subtle`/`standard`/`strong`),
-  plus the Windows vibrancy frame. Details:
+  plus the vibrancy frame (Windows Acrylic, the macOS `NSVisualEffectView`
+  sheet). Details:
   [`docs/agents/interface-design.md`](docs/agents/interface-design.md).
 - **Verify with `npx tsc --noEmit && npx vite build`.** Never `npm run build`
   for verification: it runs `sync-version:git-tag` first and aborts without a
