@@ -2819,9 +2819,16 @@ export default function App() {
       .catch(console.error);
   }, []);
 
+  // The archive carries `chat.db` as well, and the import swaps it in place, so
+  // the session that is open belongs to the database that was just replaced —
+  // continuing in it would write turns under a session id the restored history
+  // has never seen. Starting a fresh session and re-reading the sidebar is the
+  // same thing a workspace switch does, for the same reason.
   useEffect(() => {
     const unlisten = listen("backup-restored", async () => {
       try {
+        resetConversation();
+        setHistoryRefreshKey((key) => key + 1);
         // A restored backup can reference skills that are absent from the
         // current workspace, so re-validate before activating them. The
         // `+agent` roster is refreshed too: a backup swap can enable or
@@ -2841,7 +2848,7 @@ export default function App() {
     return () => {
       unlisten.then((fn) => fn());
     };
-  }, [applyConfigToUi]);
+  }, [applyConfigToUi, resetConversation]);
 
   useEffect(() => {
     const unlisteners: Promise<() => void>[] = [];

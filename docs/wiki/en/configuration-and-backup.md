@@ -200,7 +200,7 @@ chat.db                 SQLite snapshot (VACUUM INTO)
 
 The sub-agent deliverable exchange area (`<workspace>/.data/deliver/<session-id>/`) **is** exported; it is pruned when the session is deleted.
 
-`chat.db` is a consistent `VACUUM INTO` snapshot; the app briefly blocks sending while it is created.
+`chat.db` is a consistent `VACUUM INTO` snapshot; the app briefly blocks sending while it is created. Import writes it back into the active workspace (see below), so a restored backup really does carry the conversation history.
 
 **Not in the zip**: `.data/plugins` (the plugin folder) and `.data/timers.json` (pending delay timers). To move plugins, copy the whole `plugins/` directory by hand; a timer is a one-off wait bound to this machine and not worth carrying.
 
@@ -214,13 +214,10 @@ Import:
 4. merges `experiences/` (app-wide packages; a same-slug folder is replaced, the old copy kept as `.bak.n`);
 5. restores `backgrounds/` (replacing the folder) so the background path in `config.json` still resolves;
 6. restores `workspace/memory`, `workspace/todos`, `workspace/skills`, `workspace/scripts`, `workspace/mcp` and `workspace/mcp.conf` into the **current** workspace's `.data`;
-7. restores `workspace/skills.status`.
+7. restores `workspace/skills.status`;
+8. **replaces `chat.db`**. The archive's snapshot is written to a staging file beside the live database and opened there first — that is where a database written by an older version is migrated up to the current schema — and only then swapped in for `<workspace>/.data/chat.db`. The database it replaces is kept next to it as `chat.before-restore-<timestamp>.db`: a restore replaces the whole history, and that copy is the only way back. The conversation on screen starts over, because it belonged to the database that just went away.
 
-It does **not** currently restore:
-
-- `chat.db`
-
-The zip contains it, but the import path does not write it back. For history: quit the app and copy `chat.db` to `<workspace>/.data/chat.db`.
+An archive whose `chat.db` cannot be opened — a truncated download, or a file this build cannot migrate — returns that error instead of swapping: the folders from step 6 are already in place, but the running database is left untouched. Archives written before the database was part of the export simply carry no `chat.db`, and the history is left as it is.
 
 The import also writes the app-data `mcp_servers.json`.
 
@@ -284,7 +281,8 @@ If the workspace path changed, select it again in Settings or edit `config.works
 | --- | --- |
 | Config changes do not apply | Fully quit and restart; did the Settings panel overwrite? |
 | MCP servers disappeared after import | Copy `mcp_servers.json` manually or re-export with a current build |
-| History disappeared after import | `chat.db` is not restored automatically; copy it manually |
+| History disappeared after import | Import restores `chat.db`; look for the "Restored chat.db from backup archive" log line and for `chat.before-restore-*.db` beside the database |
+| Import failed with a `chat.db` error | The archive's database could not be opened or migrated; the running database is unchanged and the workspace folders were already restored |
 | Skill toggles are wrong after import | Is `skills.status` in the zip? Was it restored into the right workspace? |
 | The exported zip is large | `chat.db` contains request bodies and logs; compact or lower retention first |
 | Plugins did not come back with a restore | The zip has no `.data/plugins`; copy the whole `plugins/` folder by hand |

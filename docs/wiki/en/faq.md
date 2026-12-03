@@ -62,7 +62,7 @@ Look up the symptom. Each entry gives the most likely cause first, then the next
 | First MCP call after switching is slow | stdio was stopped; it restarts in the new workspace |
 | Database is locked | Close other processes using `chat.db`; the app waits for its own connection |
 | Disk usage is high | Lower log retention; compact the database; delete old sessions |
-| MCP/history missing after import | Imports restore `mcp_servers.json`; `chat.db` is still manual — copy it while the app is closed |
+| MCP/history missing after import | Import restores both; if the history is missing check the log for "Restored chat.db from backup archive" and look for `chat.before-restore-*.db` beside the database |
 | `config.json` edits do not apply | Fully quit the app first; the Settings panel may overwrite |
 | Second window lost my settings changes | With `single_instance` off, an extra window is a shadow on a forked config; only `workspace_history` is merged back — change settings in the primary window |
 | The saved workspace path no longer exists | The app falls back to the default workspace under app data instead of refusing to start |

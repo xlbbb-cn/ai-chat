@@ -27,6 +27,13 @@
 //! `workspace/` prefix stands for `<workspace>/.data/`. Import applies
 //! `config.json` first (which may switch the active workspace) and then
 //! restores the workspace-scoped folders into the newly active workspace.
+//!
+//! Import replaces the workspace database too (see `restore_chat_db`). The
+//! archive's `chat.db` is written to a staging file and opened there first, so
+//! a truncated archive — or one from a version this build cannot bring up to
+//! the current schema — fails before anything live is touched. The database it
+//! replaces is kept beside it as `chat.before-restore-<stamp>.db`: a restore
+//! swaps the whole history and there is no other way back.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -640,6 +647,146 @@ fn restore_backgrounds(
     Ok(())
 }
 
+/// `<path>-wal` / `<path>-shm` … next to `path` (`Path::with_extension` would
+/// rewrite the `.db` instead of appending).
+fn db_sidecar(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// Write the archive's `chat.db` beside the live one and bring it up to the
+/// current schema, returning the staged file.
+///
+/// Opening it here — on a file nobody else has open — is what keeps a bad
+/// archive harmless: `db::open_db` migrates a database written by an older
+/// version in place, and rejects one that is truncated or not a database at
+/// all, before it can replace anything.
+fn stage_restored_db(db_path: &Path, entry: &mut dyn Read) -> Result<PathBuf, String> {
+    if let Some(parent) = db_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let staged = db_path.with_file_name(format!("chat-restore-{}.db", Uuid::new_v4()));
+    let write = (|| -> std::io::Result<()> {
+        let mut out = fs::File::create(&staged)?;
+        std::io::copy(entry, &mut out)?;
+        out.sync_all()
+    })();
+    if let Err(err) = write {
+        let _ = fs::remove_file(&staged);
+        return Err(format!("无法写入临时的 chat.db：{err}"));
+    }
+
+    let opened = crate::db::open_db(&staged).map(|_| ());
+    // Whatever the outcome, the staging file must not leave sidecars behind for
+    // the next launch to trip over.
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let _ = fs::remove_file(db_sidecar(&staged, suffix));
+    }
+    match opened {
+        Ok(()) => Ok(staged),
+        Err(err) => {
+            let _ = fs::remove_file(&staged);
+            Err(format!("备份里的 chat.db 无法打开：{err}"))
+        }
+    }
+}
+
+/// Consistent copy of a live database. `VACUUM INTO` reads through the open
+/// connection, so the copy is whole even though the app never stops writing.
+fn snapshot_db_file(db: &rusqlite::Connection, target: &Path) -> Result<(), String> {
+    let _ = fs::remove_file(target);
+    db.execute_batch(&format!(
+        "VACUUM INTO '{}';",
+        escape_sql_string(&target.to_string_lossy())
+    ))
+    .map_err(|e| e.to_string())
+}
+
+/// Move a staged database onto `db_path`, taking the sidecars of the file it
+/// replaces with it.
+fn swap_db_file(db_path: &Path, staged: &Path) -> Result<(), String> {
+    let _ = fs::remove_file(db_path);
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let _ = fs::remove_file(db_sidecar(db_path, suffix));
+    }
+    fs::rename(staged, db_path).map_err(|e| e.to_string())
+}
+
+/// Replace the active workspace's database with the archive's copy.
+fn restore_chat_db(state: &AppState, archive: &mut ZipArchive<fs::File>) -> Result<(), String> {
+    let Ok(mut entry) = archive.by_name("chat.db") else {
+        // Archives from before the database was part of the export, and
+        // hand-made ones: not an error, the rest of the restore still applies.
+        state.logger.lock().unwrap().log(
+            "WARN",
+            "Backup archive carries no chat.db; the history was left as it is",
+        );
+        return Ok(());
+    };
+    let db_path = state.db_path();
+    let staged = stage_restored_db(&db_path, &mut entry)?;
+
+    // Keep the database that is about to disappear.
+    let previous = db_path.with_file_name(format!(
+        "chat.before-restore-{}.db",
+        chrono::Local::now().format("%Y%m%d-%H%M%S")
+    ));
+    let snapshot = {
+        let db = crate::db::lock_db(state);
+        snapshot_db_file(&db, &previous)
+    };
+    if let Err(err) = snapshot {
+        let _ = fs::remove_file(&staged);
+        return Err(format!("无法保存当前的 chat.db：{err}"));
+    }
+
+    // Let go of the file before replacing it: an open connection would keep the
+    // old `-wal` alive, and Windows refuses the rename while it is held.
+    {
+        let mut guard = crate::db::lock_db(state);
+        *guard = crate::db::open_memory_db().map_err(|e| e.to_string())?;
+    }
+    if let Err(err) = swap_db_file(&db_path, &staged) {
+        let _ = fs::remove_file(&staged);
+        // The rename is the only destructive step; put the saved copy back so
+        // the app keeps a database at the path it expects.
+        if !db_path.exists() {
+            let _ = fs::copy(&previous, &db_path);
+        }
+        if let Ok(db) = crate::db::open_db(&db_path) {
+            *crate::db::lock_db(state) = db;
+        }
+        return Err(format!("无法替换 chat.db：{err}"));
+    }
+
+    // Reopen the path the app uses from now on. If even this fails, the saved
+    // copy goes back: a workspace with a database it can open beats an archive
+    // that cannot be read where it landed.
+    match crate::db::open_db(&db_path) {
+        Ok(db) => {
+            *crate::db::lock_db(state) = db;
+            state.logger.lock().unwrap().log(
+                "INFO",
+                &format!(
+                    "Restored chat.db from backup archive (previous database kept at {})",
+                    previous.display()
+                ),
+            );
+            Ok(())
+        }
+        Err(err) => {
+            let _ = fs::rename(&previous, &db_path);
+            for suffix in ["-wal", "-shm", "-journal"] {
+                let _ = fs::remove_file(db_sidecar(&db_path, suffix));
+            }
+            if let Ok(db) = crate::db::open_db(&db_path) {
+                *crate::db::lock_db(state) = db;
+            }
+            Err(format!("恢复后的 chat.db 无法重新打开：{err}"))
+        }
+    }
+}
 pub(crate) fn import_backup(app: &AppHandle, backup_path: &Path) -> Result<(), String> {
     let state = app.state::<AppState>();
     let file = fs::File::open(backup_path).map_err(|e| e.to_string())?;
@@ -701,6 +848,7 @@ pub(crate) fn import_backup(app: &AppHandle, backup_path: &Path) -> Result<(), S
     }
 
     restore_workspace_dirs(&state, &mut archive)?;
+    restore_chat_db(&state, &mut archive)?;
 
     // Both rosters may have just changed (app-data `mcp_servers.json` above and
     // the workspace's `mcp.conf` inside the restore). Retire the live stdio
@@ -752,5 +900,79 @@ mod tests {
         assert_eq!(safe_join(root, "/etc/passwd"), None);
         assert_eq!(safe_join(root, ""), None);
         assert_eq!(safe_join(root, "./"), None);
+    }
+
+    /// A database at `path` holding one history row with `text`.
+    fn seed_db(path: &Path, text: &str) {
+        let db = crate::db::open_db(path).expect("open seeded database");
+        db.execute(
+            "INSERT INTO history (session_id, role, content) VALUES ('s1', 'user', ?1)",
+            rusqlite::params![text],
+        )
+        .expect("insert history row");
+    }
+
+    fn history_texts(path: &Path) -> Vec<String> {
+        let db = rusqlite::Connection::open(path).expect("open database for reading");
+        let mut statement = db
+            .prepare("SELECT content FROM history ORDER BY id")
+            .expect("prepare history query");
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .expect("query history");
+        rows.map(|row| row.expect("history row")).collect()
+    }
+
+    fn scratch_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rabbit-backup-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).expect("create scratch dir");
+        dir
+    }
+
+    #[test]
+    fn a_restored_database_replaces_the_live_one_and_keeps_a_copy() {
+        let dir = scratch_dir();
+        let db_path = dir.join("chat.db");
+        seed_db(&db_path, "old conversation");
+
+        // The archive's copy: a database written by another machine.
+        let archived = dir.join("archive.db");
+        seed_db(&archived, "restored conversation");
+
+        let previous = dir.join("previous.db");
+        {
+            let live = crate::db::open_db(&db_path).expect("open live database");
+            snapshot_db_file(&live, &previous).expect("snapshot live database");
+        }
+        // A stale WAL beside the file being replaced must not survive the swap.
+        fs::write(db_sidecar(&db_path, "-wal"), b"stale").expect("write stale wal");
+
+        let mut entry = fs::File::open(&archived).expect("open archive entry");
+        let staged = stage_restored_db(&db_path, &mut entry).expect("stage the restored database");
+        swap_db_file(&db_path, &staged).expect("swap the database");
+
+        assert_eq!(history_texts(&db_path), vec!["restored conversation"]);
+        assert_eq!(history_texts(&previous), vec!["old conversation"]);
+        assert!(!db_sidecar(&db_path, "-wal").exists());
+        assert!(!db_sidecar(&db_path, "-shm").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_database_this_build_cannot_open_is_refused_and_dropped() {
+        let dir = scratch_dir();
+        let db_path = dir.join("chat.db");
+        let mut entry = std::io::Cursor::new(b"definitely not sqlite".to_vec());
+
+        assert!(stage_restored_db(&db_path, &mut entry).is_err());
+
+        // Nothing may be left behind for the next launch to trip over.
+        let leftovers: Vec<String> = fs::read_dir(&dir)
+            .expect("read scratch dir")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .collect();
+        assert!(leftovers.is_empty(), "left behind: {leftovers:?}");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -200,7 +200,7 @@ chat.db                 SQLite 快照（VACUUM INTO）
 
 子智能体的交付物交换区（`<工作区>/.data/deliver/<会话 id>/`）**会**导出；删除会话时一并清理。
 
-`chat.db` 是一致性的 `VACUUM INTO` 快照；生成期间应用会短暂禁止发送。
+`chat.db` 是一致性的 `VACUUM INTO` 快照；生成期间应用会短暂禁止发送。导入会把它写回当前工作区（见下），所以恢复备份确实能带回聊天记录。
 
 **不在压缩包里**：`.data/plugins`（插件目录）与 `.data/timers.json`（待触发的延时定时器）。插件要迁移就手动复制整个 `plugins/` 目录；定时器属于本机的一次性等待，不值得带走。
 
@@ -214,13 +214,10 @@ chat.db                 SQLite 快照（VACUUM INTO）
 4. 合并 `experiences/`（应用级全局经验包，同名 slug 覆盖，旧副本留 `.bak.n`）；
 5. 恢复 `backgrounds/`（替换整个目录），让 `config.json` 里的背景路径继续有效；
 6. 把 `workspace/memory`、`workspace/todos`、`workspace/skills`、`workspace/scripts`、`workspace/mcp`、`workspace/mcp.conf` 恢复到**当前**工作区的 `.data`；
-7. 恢复 `workspace/skills.status`。
+7. 恢复 `workspace/skills.status`；
+8. **替换 `chat.db`**。包里的快照先写到运行中数据库旁边的暂存文件，在那里打开一次——旧版本写下的数据库就是在这一步升到当前 schema——然后才换进 `<工作区>/.data/chat.db`。被替换掉的那份留在旁边名为 `chat.before-restore-<时间戳>.db`：恢复是整份历史换掉，这份副本是唯一的退路。界面上的对话会重新开始，因为它属于刚刚被换掉的那个数据库。
 
-目前**不会**恢复：
-
-- `chat.db`
-
-压缩包里虽然有它，但导入路径不写回。需要历史记录时：退出应用，把 `chat.db` 复制到 `<工作区>/.data/chat.db`。
+包里 `chat.db` 打不开时（下载被截断，或这份库当前版本迁移不了），导入会返回这个错误而不是替换：上面第 6 步的目录已经恢复，但运行中的数据库一点没动。更早的备份包本来就没有 `chat.db`，那种情况历史原样保留。
 
 导入也会写入应用数据目录的 `mcp_servers.json`。
 
@@ -284,7 +281,8 @@ chat.db                 SQLite 快照（VACUUM INTO）
 | --- | --- |
 | 改了配置不生效 | 完全退出再启动；设置面板是否覆盖了？ |
 | 导入后 MCP 服务器没了 | 手动复制 `mcp_servers.json`，或用当前版本重新导出 |
-| 导入后历史没了 | `chat.db` 不会自动恢复；手动复制 |
+| 导入后历史没了 | 导入会恢复 `chat.db`；看日志里有没有 "Restored chat.db from backup archive"，以及数据库旁有没有 `chat.before-restore-*.db` |
+| 导入报 `chat.db` 相关错误 | 包里的库打不开或迁移不了；运行中的数据库未被替换，工作区目录已经恢复 |
 | 导入后技能开关不对 | 压缩包里有 `skills.status` 吗？恢复到了正确的工作区吗？ |
 | 导出的包很大 | `chat.db` 含请求体与日志；先压缩或调低保留天数 |
 | 插件没跟着备份走 | 压缩包不含 `.data/plugins`；手动复制整个 `plugins/` 目录 |
