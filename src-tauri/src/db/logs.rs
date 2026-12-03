@@ -1,6 +1,8 @@
 //! The interaction log: payload packing, the prompt chain, compaction and retention.
 
 use super::*;
+use crate::events::{MaintenancePhase, StartupMaintenance};
+use tauri::Emitter;
 
 /// Mark a row whose text was pruned. The `payload` block the write path left in
 /// `metadata` (real character count + fingerprint) is kept, so the Monitor can
@@ -571,6 +573,83 @@ pub(super) fn should_startup_vacuum(
         || (cap_kb > 0 && size_bytes >= STARTUP_MAINTENANCE_MIN_BYTES)
 }
 
+// ─── Launch-time pass: the state the boot veil reads ─────────────────────────
+
+/// Where the launch-time pass stands, mirrored in
+/// `AppState.startup_maintenance` so the webview can *read* it
+/// (`get_startup_maintenance_state`) instead of waiting for the next event — the
+/// pass starts in `setup`, before the webview may exist. In-memory only: a
+/// launch's pass means nothing after the launch.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MaintenanceState {
+    pub phase: MaintenancePhase,
+    pub bytes_before: i64,
+    pub bytes_after: i64,
+}
+
+impl MaintenanceState {
+    /// Claim the pass (`checking`) and drop a previous run's numbers.
+    pub fn begin(&mut self) {
+        self.phase = MaintenancePhase::Checking;
+        self.bytes_before = 0;
+        self.bytes_after = 0;
+    }
+
+    /// Move to a working phase. A settled pass is final until [`Self::begin`],
+    /// so a late step of a finished run cannot reopen the wait.
+    pub fn work(&mut self, phase: MaintenancePhase) {
+        if !self.phase.is_terminal() {
+            self.phase = phase;
+        }
+    }
+
+    /// Settle the pass, keeping what the rewrite reported.
+    pub fn settle(&mut self, phase: MaintenancePhase, bytes_before: i64, bytes_after: i64) {
+        self.phase = phase;
+        self.bytes_before = bytes_before;
+        self.bytes_after = bytes_after;
+    }
+
+    pub fn snapshot(&self) -> StartupMaintenance {
+        StartupMaintenance {
+            phase: self.phase,
+            bytes_before: self.bytes_before,
+            bytes_after: self.bytes_after,
+        }
+    }
+}
+
+/// The pass as it stands, for `get_startup_maintenance_state`.
+pub fn startup_maintenance_state(state: &crate::AppState) -> StartupMaintenance {
+    state
+        .startup_maintenance
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .snapshot()
+}
+
+/// Announce one step of the pass: store it first — a webview that loads *now*
+/// reads the command — then emit, so one that is already listening never has to
+/// poll.
+fn publish(app: &tauri::AppHandle, step: MaintenancePhase, bytes_before: i64, bytes_after: i64) {
+    let state = app.state::<crate::AppState>();
+    let payload = {
+        let mut maintenance = state
+            .startup_maintenance
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match step {
+            MaintenancePhase::Checking => maintenance.begin(),
+            settled if settled.is_terminal() => {
+                maintenance.settle(settled, bytes_before, bytes_after)
+            }
+            working => maintenance.work(working),
+        }
+        maintenance.snapshot()
+    };
+    let _ = app.emit(crate::events::STARTUP_MAINTENANCE, payload);
+}
+
 /// Reclaim what an over-long log left behind, once per launch.
 ///
 /// Two things inflate `chat.db`: rows past the retention window (pruned at
@@ -583,7 +662,29 @@ pub(super) fn should_startup_vacuum(
 /// The same pass collects orphaned attachment payloads ([`gc_attachments`]),
 /// which is cheap enough to run on every launch, whether or not the database
 /// needs compaction.
+///
+/// It is also the launch's only long-running background job, so it reports
+/// itself: `checking` → (`compacting`) → `done` / `deferred` / `failed`. The
+/// first phase is published *synchronously*, before the blocking thread exists,
+/// so a webview that loads in parallel with `setup` reads `checking` rather than
+/// `idle`.
 pub fn startup_maintenance(app: tauri::AppHandle) {
+    // Claim the pass *before* the blocking thread exists. The webview loads in
+    // parallel with `setup`, so a query that lands first must read `checking`:
+    // `idle` would tell the boot veil that nothing is coming, and it would
+    // close on a pass that is merely queued.
+    publish(&app, MaintenancePhase::Checking, 0, 0);
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let (phase, bytes_before, bytes_after) = run_launch_pass(&app);
+        publish(&app, phase, bytes_before, bytes_after);
+    });
+}
+
+/// The blocking half of [`startup_maintenance`]: one pass over the database,
+/// returning the phase it settled on. Every exit goes through the return value,
+/// because the caller publishes it — an early `return` here would leave the
+/// pass looking busy forever, which is now a boot veil that never opens.
+fn run_launch_pass(app: &tauri::AppHandle) -> (MaintenancePhase, i64, i64) {
     let state = app.state::<crate::AppState>();
     let (db_path, days, cap_kb, payload_days) = {
         let config = state.config.lock().unwrap();
@@ -594,67 +695,68 @@ pub fn startup_maintenance(app: tauri::AppHandle) {
             config.log_payload_retention_days as i64,
         )
     };
-    drop(state);
-    let _ = tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<crate::AppState>();
-        {
-            let removed = match state.db.lock() {
-                Ok(db) => gc_attachments(&db),
-                Err(_) => 0,
-            };
-            if removed > 0 {
-                state.logger.lock().unwrap().log(
-                    "INFO",
-                    &format!("Attachment store: removed {removed} orphaned payload file(s)"),
-                );
-            }
-        }
-        let (size, reclaimable, prunable) = match state.db.lock() {
-            Ok(db) => (
-                db_size_bytes(&db),
-                reclaimable_bytes(&db),
-                prunable_payload_bytes(&db, payload_days),
-            ),
-            Err(_) => return,
+    {
+        let removed = match state.db.lock() {
+            Ok(db) => gc_attachments(&db),
+            Err(_) => 0,
         };
+        if removed > 0 {
+            state.logger.lock().unwrap().log(
+                "INFO",
+                &format!("Attachment store: removed {removed} orphaned payload file(s)"),
+            );
+        }
+    }
+    let (size, reclaimable, prunable) = match state.db.lock() {
+        Ok(db) => (
+            db_size_bytes(&db),
+            reclaimable_bytes(&db),
+            prunable_payload_bytes(&db, payload_days),
+        ),
+        Err(_) => return (MaintenancePhase::Failed, 0, 0),
+    };
         // The payload window is a policy, not part of the compaction. It used
         // to run only inside `compact_logs_at`, so a database below the
         // compaction threshold — or one whose launch kept finding a running
         // turn — never honoured `log_payload_retention_days` at all. The purge
         // is a bounded rewrite with no VACUUM, so it runs on every launch; the
         // space itself comes back with the next compaction.
-        // `prunable` was measured before it, so the threshold check below still
-        // sees what is about to be dropped.
-        let purged = match state.db.lock() {
-            Ok(db) => prune_log_payloads(&db, payload_days),
-            Err(_) => Ok(0),
-        };
-        match purged {
-            Ok(0) => {}
-            Ok(removed) => state.logger.lock().unwrap().log(
-                "INFO",
-                &format!(
-                    "Log payload retention: dropped the text of {removed} row(s) older than {payload_days} day(s)"
-                ),
+    // `prunable` was measured before it, so the threshold check below still
+    // sees what is about to be dropped.
+    let purged = match state.db.lock() {
+        Ok(db) => prune_log_payloads(&db, payload_days),
+        Err(_) => Ok(0),
+    };
+    match purged {
+        Ok(0) => {}
+        Ok(removed) => state.logger.lock().unwrap().log(
+            "INFO",
+            &format!(
+                "Log payload retention: dropped the text of {removed} row(s) older than {payload_days} day(s)"
             ),
-            Err(err) => state
-                .logger
-                .lock()
-                .unwrap()
-                .log("WARN", &format!("Log payload retention failed: {err}")),
-        }
-        if !should_startup_vacuum(size, reclaimable, cap_kb, prunable) {
-            return;
-        }
-        if state.turns.any() {
+        ),
+        Err(err) => state
+            .logger
+            .lock()
+            .unwrap()
+            .log("WARN", &format!("Log payload retention failed: {err}")),
+    }
+    if !should_startup_vacuum(size, reclaimable, cap_kb, prunable) {
+        return (MaintenancePhase::Done, size, size);
+    }
+    if state.turns.any() {
+        state.logger.lock().unwrap().log(
+            "INFO",
+            "Log maintenance deferred to the next launch: a turn is running",
+        );
+        return (MaintenancePhase::Deferred, size, size);
+    }
+    // The rewrite is the only long step, so it is the one worth announcing
+    // before it starts rather than after it ends.
+    publish(app, MaintenancePhase::Compacting, size, size);
+    match compact_logs_at(&db_path, days, cap_kb, payload_days) {
+        Ok(result) => {
             state.logger.lock().unwrap().log(
-                "INFO",
-                "Log maintenance deferred to the next launch: a turn is running",
-            );
-            return;
-        }
-        match compact_logs_at(&db_path, days, cap_kb, payload_days) {
-            Ok(result) => state.logger.lock().unwrap().log(
                 "INFO",
                 &format!(
                     "Log maintenance: dropped the text of {} expired log row(s), rewrote {} oversized row(s), chained {} prompt row(s), deflated {} log payload row(s) and {} transcript payload row(s), moved {} attachment payload(s) out of the transcript, compacted {} → {} bytes",
@@ -667,14 +769,22 @@ pub fn startup_maintenance(app: tauri::AppHandle) {
                     result.bytes_before,
                     result.bytes_after
                 ),
-            ),
-            Err(err) => state
+            );
+            (
+                MaintenancePhase::Done,
+                result.bytes_before,
+                result.bytes_after,
+            )
+        }
+        Err(err) => {
+            state
                 .logger
                 .lock()
                 .unwrap()
-                .log("WARN", &format!("Log maintenance failed: {err}")),
+                .log("WARN", &format!("Log maintenance failed: {err}"));
+            (MaintenancePhase::Failed, size, size)
         }
-    });
+    }
 }
 
 /// Apply the retention policy, then `VACUUM` so the freed space actually

@@ -28,6 +28,11 @@ const zhTW: Messages = {
         empty: "（空）",
     },
 
+    start: {
+        booting: "正在啟動…",
+        maintenance: "正在整理資料庫…",
+    },
+
     app: {
         newChat: "新增對話",
         newChatTitle: "新增對話",

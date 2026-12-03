@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::events::MaintenancePhase;
+
 fn test_conn() -> Connection {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute(
@@ -2101,4 +2103,32 @@ fn a_payload_that_needs_escaping_is_externalised_and_rounded_trips() {
     assert_eq!(restore_json(&store, &stored), content, "round trip is exact");
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The launch pass is followed by a screen that closes on a settled phase, so
+/// the state has to move forward only: a late step of a finished run must not
+/// be able to reopen the wait, while a *new* pass (a workspace switch) starts
+/// from `begin` and may go through the same steps again.
+#[test]
+fn the_launch_pass_only_moves_forward() {
+    let mut state = MaintenanceState::default();
+    assert_eq!(state.phase, MaintenancePhase::Idle);
+
+    state.begin();
+    assert_eq!(state.phase, MaintenancePhase::Checking);
+    state.work(MaintenancePhase::Compacting);
+    assert_eq!(state.phase, MaintenancePhase::Compacting);
+
+    state.settle(MaintenancePhase::Done, 525_000_000, 96_000_000);
+    assert_eq!(state.phase, MaintenancePhase::Done);
+    // A stale "still compacting" from the thread that already settled.
+    state.work(MaintenancePhase::Compacting);
+    assert_eq!(state.phase, MaintenancePhase::Done);
+
+    // The next pass clears the previous numbers.
+    state.begin();
+    assert_eq!(
+        (state.phase, state.bytes_before, state.bytes_after),
+        (MaintenancePhase::Checking, 0, 0)
+    );
 }

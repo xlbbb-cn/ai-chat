@@ -1216,6 +1216,12 @@ pub struct AppState {
     /// sub-agent of the session; in-memory only, cleared when the limit is
     /// reconfigured or the app exits.
     pub tool_guard: turn_guard::ToolFailureGuard,
+    /// Where the launch-time database pass stands (see `db::startup_maintenance`).
+    /// The boot veil waits on it: `get_startup_maintenance_state` reads this,
+    /// the `startup-maintenance` event follows it, and because the pass claims
+    /// `checking` synchronously in `setup`, a webview that loads mid-pass is
+    /// never told "idle". In-memory only — it describes *this* launch.
+    pub startup_maintenance: Mutex<db::MaintenanceState>,
 }
 
 impl AppState {
@@ -2340,6 +2346,7 @@ pub fn run() {
                 background_tasks: Default::default(),
                 session_memories: Mutex::new(Default::default()),
                 tool_guard: Default::default(),
+                startup_maintenance: Mutex::new(Default::default()),
             });
 
             // Delayed "continue the task" timers, mirrored to
@@ -2617,6 +2624,7 @@ pub fn run() {
             ipc::history::update_session_meta,
             ipc::history::clear_logs,
             ipc::history::compact_database,
+            ipc::history::get_startup_maintenance_state,
             ipc::history::list_interactions,
             ipc::history::get_interaction,
             ipc::history::get_session_stats,

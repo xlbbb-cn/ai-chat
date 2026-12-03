@@ -645,9 +645,11 @@ Hover and `.active` both use `--c-hover` — active state is a fill, never a col
 change or an underline.
 
 The capability panels (Sub Agents, Skills, MCP, Tools) travel as one
-`.toolbar-group`: `gap: 2px`, `padding: 4px 8px` per button, and a single 1px
-`--c-border` hairline on the group's right edge, closing them off from History
-and Settings. The group is deliberately **not** positioned — every button's
+`.toolbar-group`: `gap: 2px`, `padding: 4px 8px` per button. The group draws
+**no** separator rule — the toolbar's own gap spaces it from History and
+Settings exactly like every other button, and a hairline there was the only
+vertical line in the row, read as a border drawn through the page rather than
+as a grouping. The group is deliberately **not** positioned — every button's
 `offsetLeft` has to keep resolving against `.toolbar-actions`, which is the
 coordinate space the sliding `.toolbar-selection` fill is measured in.
 
@@ -952,6 +954,14 @@ wear one; everything settled or blocked stays a dot or a glyph:
 | `BackgroundTaskGroup` serve row | 12px | `breathe` — a long-lived process is steady work, not a burst | `--c-success` |
 | Empty state, evolution maintenance | 22px | `thinking` | `--c-accent` (no state of its own) |
 | Composer lead, `.composer-status` | 14px | `breathe` | `--c-accent` |
+| Start screen, `.start-face` | 48px | `breathe` while the shell arrives, `thinking` while the launch-time database pass works | `--c-accent` (no state of its own) |
+
+The start screen is the one place a lattice is large enough to be a *picture*
+as well as a status: at 48px the app's own mark (the empty state's rabbit) is
+legible, so the veil shows the product waking up rather than a spinner. The
+pattern is still the status — it only starts `thinking` when the database is
+actually being rewritten — and it is the only mark on that surface, so the
+screen still says one thing at a time.
 
 The tool card is the exception, and it is deliberate: its rows carry a
 *traffic light*, one 6px lamp per state — green blinking while the call works
@@ -2214,6 +2224,88 @@ page.
 
 ---
 
+## PATCH v2.0 — the start screen (boot veil)
+
+A launch paints one more surface before the app: the start screen. It is not a
+page, a splash graphic or an onboarding step — it is the **frame's own glass,
+held up until the launch is finished**, so the first thing a launch shows is the
+material the window is made of rather than an empty canvas that snaps into a
+theme a moment later.
+
+**What it is.** `.start-screen` (`src/components/StartScreen.css`) is one band:
+`--glass-backdrop` + `blur(--glass-blur)` + `saturate(--glass-saturate)` — byte
+for byte the `.titlebar` / `.toolbar` / `.input-area` recipe, which is why it
+needs no tokens of its own and follows the `data-glass` ladder and the vibrancy
+frame automatically.
+Full window width, `inset: var(--titlebar-h) 0 0 0`: **the titlebar stays above
+it** (`z-index: 1995`, between the markdown editor's 1990 and the titlebar's
+2000), because a launch that is waiting on a database must still let the user
+drag, minimise and close the window.
+
+**What shows through it.** The window's backdrop, and nothing else. The titlebar
+is the same material, and its glass is only legible because no app content is
+laid out beneath it — so the veil has to be given that same backdrop, or it
+shows the home page it is still covering. While it is up,
+`body:has(.start-screen:not(.is-leaving)) .app-layout > :not(.start-screen):not(.titlebar)`
+hides the shell's layers with `visibility: hidden` **and** `opacity: 0` — never
+`display: none`, because every layer must keep its layout so the shell has
+measured itself by the time the veil goes. The titlebar is excluded: it is the
+window's chrome, not the app's content.
+
+**The pipeline.** `PipelineField` (`components/PipelineField.tsx/.css`) draws
+the band the launch sits on: three hairline lanes (`--c-ambient-ring`) with
+marching carriers (`--c-ambient-node`, `stroke-dasharray` + `stroke-dashoffset`,
+one CSS loop for the whole line, no per-frame JS), two gate rules
+(`--c-ambient-ring`, dashed) and one accent-lit gate head
+(`--c-ambient-signal`) — the only colour in the drawing, so it marks the station
+that is working. The lanes are drawn **on** the glass, not behind it: a
+`backdrop-filter` blurs what is behind the element, and what is behind a boot
+veil is either an untinted shell or the desktop, never our own drawing. The
+band is `bottom: 0`, `height: 46%`; the face sits above it and slightly above
+the optical centre, so the moving part never crosses the text.
+
+**It moves, and it says why.** `--pipeline-beat` is `26s` at rest and `11s`
+while the launch-time database pass works — the same condition that switches the
+lattice from `breathe` to `thinking`. Colour never changes with the state; speed
+and the lattice carry it. `prefers-reduced-motion` freezes the carriers where
+they are and the lattice paints one frame, so the band is still a drawing.
+
+**How long it stays.** It is not a timer: the veil leaves when **both** halves
+of a launch are done — the shell has applied its config (theme, palette, glass
+level, so the app is shown in its real colours) **and** the launch-time
+database pass has settled (`startup-maintenance`). `START_VEIL_MIN_MS` (260ms)
+only keeps a fast launch from flashing it for a single frame, and
+`START_VEIL_MAX_MS` (12s) is a ceiling: a database that needs longer must not
+hold the window, and the pass keeps running on its own thread and connection.
+Both live in `App.tsx` next to the gate that uses them.
+
+**The handoff.** Leaving is a cross-fade on one clock: the band fades out over
+`--t-dur` while the shell comes up under it over the same `--t-dur`, so the app
+never snaps to full strength behind a band that is still there and never pops in
+when the band goes. The ambient field resumes on the same signal — its freeze
+is scoped to `.start-screen:not(.is-leaving)` — so the empty state settles into
+motion as the glass clears, rather than switching on a frame after the veil
+unmounts. `prefers-reduced-motion` turns both transitions off: one frame, no
+cross-fade.
+
+**The first frame is not React.** `index.html` carries
+`<div class="boot-veil" aria-hidden="true"></div>` and shares `.start-screen`'s
+rule, so in a production build the frosted band is painted by the stylesheet
+before the bundle executes; `StartScreen` removes that element in a
+`useLayoutEffect`, before the browser paints its own commit, which leaves
+exactly one layer and no flash of an unstyled shell. (In `vite dev` the
+stylesheet arrives with the module, so that frame is unstyled and invisible —
+dev only.)
+
+**What it does not do.** It carries no product name (the titlebar beside it
+already does), no progress bar (the lattice is the status), no skip button and
+no spinner. Two lines exist: the lattice and, under it, one `--c-muted` 13px
+sentence in the app's own voice — `start.booting` ("Starting…") or
+`start.maintenance` ("Tidying the database…") — carrying `role="status"` so a
+screen reader hears the launch without hearing the pipeline.
+
+---
+
 ## Do's and Don'ts
 
 ### Do
@@ -2271,6 +2363,8 @@ page.
 | `src/components/TitleBar.tsx` | Custom window chrome: drag region, window controls, `⋯` app menu (styles in `App.css`) |
 | `src/components/DotMatrix.tsx` | The particle icon's React seat (props, mask identity, reduced-motion subscription) — masks, patterns and the light bleed live in `src/utils/dotMatrixPainter.ts`; `DotMatrix.css` only sets the box |
 | `src/utils/dotMatrixPainter.ts` | The 9×9 lattice itself: `mountDotMatrix(canvas, frame) → stop`, patterns, ink, halo bleed, rAF loop — shared by the status lights and the undrawn-figure placeholder |
+| `src/components/StartScreen.tsx` | The boot veil: the glass band, the app's mark at 48px, the one status line, the removal of `index.html`'s pre-bundle frame (styles in `StartScreen.css`, which also owns `.boot-veil`) |
+| `src/components/PipelineField.tsx` | The veil's drawing — three lanes, marching carriers, two gates and the lit head (`PipelineField.css`: geometry, `--pipeline-beat`, the reduced-motion freeze) |
 | `src/components/{Update,Monitor,AgentMission}Panel.css` | Feature surfaces, self-contained — `MonitorPanel.css` also owns the two log panes and the session-report strip |
 
 ### Theme plumbing
@@ -2296,6 +2390,16 @@ npx tsc --noEmit && npx vite build
 
 Do **not** use `npm run build` for a style check — it runs `sync-version:git-tag`
 first and aborts without a git tag.
+
+### Verifying the start screen
+
+A fast launch closes the veil in under a second, so its two faces have a gallery
+page: `start-screen.html` (served by `vite dev`, not a build input). It renders
+the veil in a 460px stage with switches for theme, palette, glass level, locale
+and the three states — *booting*, *maintenance*, *leaving* — which is the only
+way to see the maintenance face without a database big enough to earn a rewrite.
+Check all six theme/palette combinations at `off` and `strong` glass, and
+`prefers-reduced-motion` (the carriers must be still, the lattice one frame).
 
 Undefined-token audit (should print nothing):
 

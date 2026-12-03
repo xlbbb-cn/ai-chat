@@ -184,3 +184,16 @@
     animation: none;
   }
 }
+
+/* The boot veil (`StartScreen.css`) covers the window while it is up, so this
+   field is only ever a suggestion of the app behind it — yet its loops would
+   keep the compositor busy on every frame of a launch that is waiting for a
+   database rewrite. It rests while the veil rests and starts on the handoff, so
+   the empty state settles into motion as the glass dissolves instead of
+   switching on when the veil unmounts. The rule lives here because this file
+   owns these classes; the veil only names the surface it is hiding. */
+body:has(.start-screen:not(.is-leaving)) .ambient-layer,
+body:has(.start-screen:not(.is-leaving)) .ambient-node,
+body:has(.start-screen:not(.is-leaving)) .ambient-chord {
+  animation: none;
+}

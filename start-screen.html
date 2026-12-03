@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-palette="default" data-glass="standard">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Start screen — dev gallery</title>
+    <!--
+      Dev-only gallery for `src/components/StartScreen.tsx`. This file is NOT one
+      of the rollup inputs in `vite.config.ts`, so it is served by `vite dev` and
+      never ships. Open http://127.0.0.1:1420/start-screen.html.
+
+      The veil is a fixed full-window layer in the app; here it is re-hosted in a
+      fixed-size stage (`.stage-viewport .start-screen`) so the band, the face and
+      the pipeline can be looked at beside the controls that drive them.
+    -->
+    <style>
+      html,
+      body {
+        background: var(--c-bg);
+        background-image: var(--c-bg-image);
+        color: var(--c-text);
+      }
+      body {
+        font-family: "RazerF5", "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .page {
+        max-width: 960px;
+        padding: 20px 24px 32px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px 14px;
+      }
+      .bar-title {
+        margin-right: auto;
+        font-size: 14px;
+        font-weight: 400;
+      }
+      .bar-title small {
+        display: block;
+        color: var(--c-muted);
+        font-size: 12px;
+      }
+      .group {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        color: var(--c-muted);
+        font-size: 11px;
+      }
+      .seg {
+        display: flex;
+        border: 1px solid var(--c-border-i);
+        border-radius: 4px;
+        overflow: hidden;
+      }
+      .seg button {
+        padding: 3px 9px;
+        border: 0;
+        background: transparent;
+        color: var(--c-muted);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        transition: background-color var(--t-dur) var(--t-ease), color var(--t-dur) var(--t-ease);
+      }
+      .seg button + button {
+        border-left: 1px solid var(--c-border);
+      }
+      .seg button[aria-pressed="true"] {
+        background: var(--c-accent-soft);
+        color: var(--c-accent-text);
+      }
+      /* The stage: a fake 32px titlebar above a viewport, so the veil is seen
+         with the window chrome it shares the frame with. */
+      .stage {
+        border: 1px solid var(--c-border);
+        border-radius: 4px;
+        overflow: hidden;
+      }
+      .stage-titlebar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: var(--titlebar-h);
+        padding: 0 12px;
+        background: var(--glass-backdrop);
+        -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+        backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+        color: var(--c-muted);
+        font-size: 12px;
+      }
+      .stage-titlebar b {
+        color: var(--c-text);
+        font-weight: 400;
+      }
+      .stage-viewport {
+        position: relative;
+        height: 460px;
+        background-color: var(--c-bg);
+        background-image: var(--c-bg-image);
+      }
+      /* Re-host the fixed layer inside the stage. Two classes beat the one-class
+         rule in `StartScreen.css`, so the override wins regardless of order. */
+      .stage-viewport .start-screen {
+        position: absolute;
+        inset: 0;
+      }
+      .note {
+        color: var(--c-muted);
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/start-screen-gallery.tsx"></script>
+  </body>
+</html>

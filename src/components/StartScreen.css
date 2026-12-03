@@ -1,0 +1,97 @@
+/* Start screen — the boot veil.
+   One surface, two entries: `.boot-veil` is the element `index.html` paints
+   before the bundle executes (so the launch never shows a bare canvas), and
+   `.start-screen` is the same band rendered by React until the launch is ready.
+   They share one rule on purpose — two rules would drift apart and the swap
+   would show as a seam or a doubled tint. `StartScreen` removes the first one in
+   a layout effect, i.e. before the frame is painted.
+
+    The fill is the frame's glass, exactly as `.toolbar`, `.input-area` and
+    `.titlebar` use it: `--glass-backdrop` + the level's blur and saturation, so
+    `data-glass="off"`, a vibrancy backdrop and every palette follow without a
+    rule of their own. What sits *behind* that glass is the one thing this
+    surface controls: the app's own layers are hidden while it is up (see the
+    rule below), so it shows the window's backdrop and never the home page. */
+.boot-veil,
+.start-screen {
+  position: fixed;
+  /* The titlebar stays above: dragging, minimising and closing the window must
+     keep working while a launch prepares itself. */
+  inset: var(--titlebar-h) 0 0 0;
+  /* Ladder: 1990 Markdown editor < 1995 boot veil < 2000 titlebar. */
+  z-index: 1995;
+  background: var(--glass-backdrop);
+  background-origin: border-box;
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  overflow: hidden;
+}
+
+.start-screen {
+  display: grid;
+  place-items: center;
+  opacity: 1;
+  transition: opacity var(--t-dur) var(--t-ease);
+}
+
+/* Nothing of the app sits behind the veil. The band is the titlebar's own
+   material, so what shows through it has to be what the titlebar shows through
+   — the window's backdrop, i.e. the canvas or the desktop of a vibrant window —
+   and never the home page the launch is still covering. The titlebar itself
+   stays: it carries the window controls and the name.
+
+   `visibility` and not `display`: every layer keeps its layout, so the shell
+   measures itself while it is hidden and is already in place when the veil
+   fades. `.is-leaving` drops the rule, which is what makes that fade a reveal
+   instead of a pop at unmount. */
+body:has(.start-screen:not(.is-leaving)) .app-layout > :not(.start-screen):not(.titlebar) {
+  visibility: hidden;
+  opacity: 0;
+}
+
+/* The handoff. The glass dissolves over `--t-dur` and the app comes up under it
+   over the same beat: nothing arrives at full strength behind a band that is
+   still there, and nothing snaps in when it goes. The ambient field resumes on
+   the same signal (`AmbientField.css`), so the empty state settles into motion
+   as the glass clears rather than switching on a frame later. */
+body:has(.start-screen.is-leaving) .app-layout > :not(.start-screen):not(.titlebar) {
+  transition: opacity var(--t-dur) var(--t-ease);
+}
+
+/* Leaving: the band fades and the app underneath is simply there. Clicks are
+   released at once — the app is ready, only the veil is still on its way out. */
+.start-screen.is-leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* The face sits a little above the middle, over the pipeline band rather than
+   on top of its first lane. */
+.start-face {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  margin-bottom: 9%;
+  text-align: center;
+}
+
+/* One line, one weight: what the launch is doing. Nothing here competes with
+   the lattice above it, and nothing repeats the titlebar's name. */
+.start-status {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--c-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .start-screen {
+    transition: none;
+  }
+
+  body:has(.start-screen.is-leaving) .app-layout > :not(.start-screen):not(.titlebar) {
+    transition: none;
+  }
+}

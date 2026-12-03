@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, laz
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, setWindowVibrancy, savePastedFile, importWorkspacePaths, showNotifyCard, todoAskReply, getPendingTodoAsk, getPendingConfirm, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, getActiveTodoList } from "./api";
+import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, getStartupMaintenanceState, onStartupMaintenance, setWindowVibrancy, savePastedFile, importWorkspacePaths, showNotifyCard, todoAskReply, getPendingTodoAsk, getPendingConfirm, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, getActiveTodoList } from "./api";
 import type { SessionActivityView } from "./api";
 import { recordsToMessages } from "./historyRows";
 import { pickTurnSettings, type TurnSettings } from "./turnSettings";
@@ -38,6 +38,7 @@ import type {
   ChatNoticeTone,
 } from "./components/ChatNotice";
 import { AmbientField } from "./components/AmbientField";
+import { StartScreen } from "./components/StartScreen";
 import { FileMentionPopup } from "./components/FileMentionPopup";
 import { SlashMentionPopup } from "./components/SlashMentionPopup";
 import { AgentMentionPopup } from "./components/AgentMentionPopup";
@@ -67,6 +68,7 @@ import type {
   BackgroundTaskState,
   TurnUsageMeta,
   EvolutionMaintenancePhase,
+  StartupMaintenancePhase,
   UpdateInfo,
   WorkspaceFileEntry,
   TodoAskRequest,
@@ -135,6 +137,37 @@ let startupReported = false;
 
 /** The silent update probe waits this long after mount before it fires. */
 const STARTUP_UPDATE_PROBE_DELAY_MS = 5000;
+
+/**
+ * Start screen (the boot veil) timing.
+ *
+ * The veil has no duration of its own: it leaves when the shell is ready
+ * (`applyConfigToUi` settled) *and* the launch-time database pass settled
+ * (`startup-maintenance`). These two constants only bound that wait —
+ * `START_VEIL_MIN_MS` keeps a fast launch from flashing the veil for one frame,
+ * `START_VEIL_MAX_MS` keeps a huge `chat.db` from holding the window: the pass
+ * runs on its own connection and thread, so opening the app early costs nothing.
+ */
+const START_VEIL_MIN_MS = 260;
+const START_VEIL_MAX_MS = 12_000;
+/**
+ * The veil's fade *and* the shell's rise (`--t-dur` in `StartScreen.css`), plus
+ * a frame: both are finished before the element leaves the DOM, so the handoff
+ * is never cut mid-transition.
+ */
+const START_VEIL_FADE_MS = 240;
+
+/**
+ * Set once the veil has closed, so a workspace switch, a backup restore or a
+ * second `applyConfigToUi` can never bring it back — the veil belongs to the
+ * launch, not to the session.
+ */
+let startVeilDone = false;
+
+/** Whether a phase still has the launch working (the veil keeps waiting). */
+function isStartupMaintenanceBusy(phase: StartupMaintenancePhase | null): boolean {
+  return phase === "checking" || phase === "compacting";
+}
 
 /**
  * Whether `selected_tools` offers the todo tool.
@@ -660,6 +693,17 @@ export default function App() {
   const { t, locale, setLocale } = useI18n();
   /** Spring physics must be off when the OS asks for reduced motion. */
   const reducedMotion = useReducedMotion();
+  // ─── Boot veil (see START_VEIL_* above and `components/StartScreen.tsx`) ───
+  /** `applyConfigToUi` settled: the shell can paint in the right colours. */
+  const [shellReady, setShellReady] = useState(false);
+  /** Launch-time database pass; `null` = not read yet. */
+  const [maintenancePhase, setMaintenancePhase] =
+    useState<StartupMaintenancePhase | null>(null);
+  const [veilLeaving, setVeilLeaving] = useState(false);
+  /** Never true again once this launch has already crossed the veil. */
+  const [veilGone, setVeilGone] = useState(startVeilDone);
+  /** The veil's first commit — the floor below is measured from it. */
+  const veilShownAt = useRef(performance.now());
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   /**
@@ -2660,11 +2704,82 @@ export default function App() {
           proactive: cfg.voice?.proactive ?? true,
         });
       })
-      .catch(console.error);
+      .catch(console.error)
+      // The boot veil waits for exactly this: theme, palette and glass level
+      // applied means the shell can be shown in its real colours instead of
+      // flashing the defaults. A failed read settles it too — a broken config
+      // must not leave the window behind a veil.
+      .finally(() => setShellReady(true));
     // The skill selection is workspace-scoped, so it is loaded from the
     // workspace status file instead of the config.
     loadSkillStatus().catch(console.error);
   }, [applyConfigToUi, loadSkillStatus]);
+
+  // ── Boot veil ─────────────────────────────────────────────────────────────
+  // The database pass starts in `setup`, possibly before this webview exists,
+  // so subscribe first and *then* read: the command covers a phase whose event
+  // already fired. A rejected read means `AppState` is not managed yet — one
+  // retry covers that window, and `idle` is the safe reading afterwards because
+  // a pass that starts later still arrives as an event.
+  useEffect(() => {
+    if (veilGone) return;
+    let cancelled = false;
+    const unlisten = onStartupMaintenance((state) => {
+      if (!cancelled) setMaintenancePhase(state.phase);
+    });
+    const read = (retry: boolean) => {
+      getStartupMaintenanceState()
+        .then((state) => {
+          if (!cancelled) setMaintenancePhase(state.phase);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          if (retry) window.setTimeout(() => read(false), 120);
+          else setMaintenancePhase("idle");
+        });
+    };
+    read(true);
+    return () => {
+      cancelled = true;
+      unlisten.then((fn) => fn()).catch(console.error);
+    };
+  }, [veilGone]);
+
+  // The veil leaves when the shell is ready and the pass has settled;
+  // `START_VEIL_MIN_MS` only keeps a fast launch from flashing it for a frame.
+  useEffect(() => {
+    if (veilGone || veilLeaving || !shellReady) return;
+    if (maintenancePhase === null || isStartupMaintenanceBusy(maintenancePhase)) return;
+    const wait = Math.max(0, START_VEIL_MIN_MS - (performance.now() - veilShownAt.current));
+    const timer = window.setTimeout(() => {
+      console.info(
+        `[startup] veil: ready ${Math.round(performance.now())}ms, launch maintenance ${maintenancePhase}`,
+      );
+      setVeilLeaving(true);
+    }, wait);
+    return () => window.clearTimeout(timer);
+  }, [shellReady, maintenancePhase, veilGone, veilLeaving]);
+
+  // Ceiling: a rewrite that takes minutes must not hold the window. The pass
+  // keeps going — it owns its connection and its blocking thread, so entering
+  // the app early costs nothing but the numbers in the log.
+  useEffect(() => {
+    if (veilGone) return;
+    const timer = window.setTimeout(() => setVeilLeaving(true), START_VEIL_MAX_MS);
+    return () => window.clearTimeout(timer);
+  }, [veilGone]);
+
+  // Unmount after the fade. `startVeilDone` is module state: a workspace switch
+  // or a backup restore re-runs `applyConfigToUi` and must not raise it again.
+  useEffect(() => {
+    if (!veilLeaving) return;
+    const timer = window.setTimeout(() => {
+      startVeilDone = true;
+      setVeilGone(true);
+      performance.mark("boot:veil-hidden");
+    }, START_VEIL_FADE_MS);
+    return () => window.clearTimeout(timer);
+  }, [veilLeaving]);
 
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
@@ -5982,6 +6097,14 @@ export default function App() {
 
   return (
     <div className="app-layout">
+      {/* The launch's own layer: drawn until the shell is ready and the
+          database pass has settled (see `components/StartScreen.tsx`). */}
+      {!veilGone && (
+        <StartScreen
+          waiting={isStartupMaintenanceBusy(maintenancePhase)}
+          leaving={veilLeaving}
+        />
+      )}
       <TitleBar
         sleepLock={sleepLock}
         turnStartedAt={turnStartedAt}
@@ -6297,12 +6420,12 @@ export default function App() {
                 }}
               />
             )}
-            {/* The four capability panels travel as one group: a single
-                hairline closes them off from History and Settings, the counts
-                are set as muted figures inside each button (an accent badge
-                four times over would decorate instead of mark), and the
-                sliding fill keeps one offsetParent — `.toolbar-actions` — so
-                `offsetLeft` needs no correction. */}
+            {/* The four capability panels travel as one group — no separator
+                rule, the toolbar's own gap spaces them from History and
+                Settings — and the counts are set as muted figures inside each
+                button (an accent badge four times over would decorate instead
+                of mark). The sliding fill keeps one offsetParent —
+                `.toolbar-actions` — so `offsetLeft` needs no correction. */}
             <div className="toolbar-group">
               <button
                 className={`toolbar-btn ${sidebar === "agents" ? "active" : ""}`}

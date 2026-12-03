@@ -32,6 +32,7 @@ import type {
   TimerEntry,
   BackgroundTaskState,
   EvolutionMaintenanceState,
+  StartupMaintenanceState,
   GlassEffect,
   TodoListSummary,
   TodoAskAnswer,
@@ -808,6 +809,28 @@ export async function onEvolutionMaintenanceState(
   return listen<EvolutionMaintenanceState>("evolution-maintenance-state", (e) =>
     cb(e.payload),
   );
+}
+
+// ─── Launch (the boot veil) ──────────────────────────────────────────────────
+
+/**
+ * Where the launch-time database pass stands.
+ *
+ * Subscribe first, then read this: the pass starts in `setup` and can already
+ * be running by the time the webview exists, so the event alone would miss the
+ * phase it is in. A rejection here means `AppState` is not managed yet — retry
+ * once, and treat `idle` as the safe reading (the event still arrives when the
+ * pass starts).
+ */
+export async function getStartupMaintenanceState(): Promise<StartupMaintenanceState> {
+  return invoke("get_startup_maintenance_state");
+}
+
+/** Follow the launch pass: `checking` → `compacting` → `done` / `deferred`. */
+export async function onStartupMaintenance(
+  cb: (state: StartupMaintenanceState) => void,
+): Promise<UnlistenFn> {
+  return listen<StartupMaintenanceState>("startup-maintenance", (e) => cb(e.payload));
 }
 
 // ─── Delay timers ────────────────────────────────────────────────────────────

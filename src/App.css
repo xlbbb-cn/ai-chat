@@ -1601,15 +1601,13 @@ body {
 /* The capability panels (agents, skills, MCP, tools) as one cluster. The group
    is deliberately NOT positioned: `offsetLeft` of every button still resolves
    against `.toolbar-actions`, which is what the sliding fill is measured in.
-   The hairline is the group's own right edge — no separator elements, so a
-   locale change cannot leave one orphaned. */
+   No separator rule: the toolbar's own 2px gap spaces the cluster from History
+   like every other button, and the hairline was the only vertical line in the
+   row — it read as a border drawn through the page rather than as a grouping. */
 .toolbar-group {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding-right: 4px;
-  margin-right: 4px;
-  border-right: 1px solid var(--c-border);
 }
 
 /* Tighter than a lone nav button: the cluster carries a count in each label,

@@ -369,6 +369,57 @@ pub struct EvolutionMaintenanceState {
     pub error: Option<String>,
 }
 
+// ─── Launch ──────────────────────────────────────────────────────────────────
+
+/// The launch-time database pass changed phase.
+///
+/// Carries the same payload as `get_startup_maintenance_state`, and that is
+/// deliberate: the pass starts in `setup`, which can run before the webview has
+/// attached its listener. A screen that has to wait for it therefore reads the
+/// current phase once and follows it from there, instead of guessing from the
+/// events alone.
+pub const STARTUP_MAINTENANCE: &str = "startup-maintenance";
+
+/// Where the launch-time [`STARTUP_MAINTENANCE`] pass stands.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MaintenancePhase {
+    /// No pass in this launch: nothing needed one, or none has started yet.
+    #[default]
+    Idle,
+    /// Collecting orphaned payloads, measuring the file and applying the
+    /// payload window. Cheap, runs on every launch, and is where the pass ends
+    /// when no rewrite is worth it.
+    Checking,
+    /// Rewriting the file: prune → chain → shrink → pack → `VACUUM`. Seconds.
+    Compacting,
+    /// A turn was running, so the rewrite waits for the next launch.
+    Deferred,
+    /// The pass finished — with or without a rewrite.
+    Done,
+    /// The pass could not finish; the next launch retries.
+    Failed,
+}
+
+impl MaintenancePhase {
+    /// Whether this phase ends the pass. A screen waiting for the launch stops
+    /// on one of these and never on `checking` / `compacting`.
+    pub fn is_terminal(self) -> bool {
+        matches!(self, Self::Deferred | Self::Done | Self::Failed)
+    }
+}
+
+/// Payload of [`STARTUP_MAINTENANCE`], and the return value of
+/// `get_startup_maintenance_state`.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct StartupMaintenance {
+    pub phase: MaintenancePhase,
+    /// `chat.db` size before the rewrite, in bytes; `0` until measured.
+    pub bytes_before: i64,
+    /// … and after it; `0` until the rewrite finished.
+    pub bytes_after: i64,
+}
+
 // ─── Backup / update / workspace / markdown / notify / MCP ───────────────────
 
 pub const BACKUP_EXPORT_START: &str = "backup-export-start";
@@ -453,6 +504,7 @@ mod tests {
             AGENT_MBUS_DELIVERED,
             EVOLUTION_MAINTENANCE_STATE,
             EVOLUTION_MAINTENANCE_TOKEN,
+            STARTUP_MAINTENANCE,
             BACKUP_EXPORT_START,
             BACKUP_EXPORT_STATUS,
             BACKUP_EXPORT_DONE,
@@ -467,7 +519,7 @@ mod tests {
         ];
         let unique: std::collections::HashSet<_> = names.iter().collect();
         assert_eq!(unique.len(), names.len(), "duplicate event name");
-        assert_eq!(names.len(), 51);
+        assert_eq!(names.len(), 52);
     }
 
     #[test]
@@ -635,6 +687,61 @@ mod tests {
                 "started_at_ms": 7,
                 "model": "m",
             })
+        );
+    }
+
+    /// The phase names are half the contract: `src/types.ts` and the boot veil
+    /// switch on these strings, so a rename must break this test instead of
+    /// silently reading as "no maintenance" on the other side.
+    #[test]
+    fn maintenance_phases_travel_as_pinned_strings() {
+        let wire = |phase| serde_json::to_value(phase).unwrap();
+        assert_eq!(wire(MaintenancePhase::Idle), json!("idle"));
+        assert_eq!(wire(MaintenancePhase::Checking), json!("checking"));
+        assert_eq!(wire(MaintenancePhase::Compacting), json!("compacting"));
+        assert_eq!(wire(MaintenancePhase::Deferred), json!("deferred"));
+        assert_eq!(wire(MaintenancePhase::Done), json!("done"));
+        assert_eq!(wire(MaintenancePhase::Failed), json!("failed"));
+    }
+
+    /// Only a settled phase releases the wait: `checking` and `compacting` are
+    /// the two a boot veil has to hold for.
+    #[test]
+    fn only_terminal_phases_end_the_wait() {
+        assert!(!MaintenancePhase::Idle.is_terminal());
+        assert!(!MaintenancePhase::Checking.is_terminal());
+        assert!(!MaintenancePhase::Compacting.is_terminal());
+        assert!(MaintenancePhase::Deferred.is_terminal());
+        assert!(MaintenancePhase::Done.is_terminal());
+        assert!(MaintenancePhase::Failed.is_terminal());
+    }
+
+    /// The payload shape the boot veil reads, and the one the command returns:
+    /// both sizes always travel, so a reader never has to test for absence.
+    #[test]
+    fn startup_maintenance_carries_both_sizes() {
+        let compacted = StartupMaintenance {
+            phase: MaintenancePhase::Done,
+            bytes_before: 525_000_000,
+            bytes_after: 96_000_000,
+        };
+        assert_eq!(
+            serde_json::to_value(compacted).unwrap(),
+            json!({
+                "phase": "done",
+                "bytes_before": 525_000_000,
+                "bytes_after": 96_000_000,
+            })
+        );
+
+        let untouched = StartupMaintenance {
+            phase: MaintenancePhase::Idle,
+            bytes_before: 0,
+            bytes_after: 0,
+        };
+        assert_eq!(
+            serde_json::to_value(untouched).unwrap(),
+            json!({ "phase": "idle", "bytes_before": 0, "bytes_after": 0 })
         );
     }
 }

@@ -32,6 +32,11 @@
 </head>
 
 <body>
+  <!-- The boot veil's first frame: the same frosted band `StartScreen` paints,
+       present before the bundle executes so a launch never shows a bare canvas.
+       The style is in `src/components/StartScreen.css` (tokens only); React
+       removes this element in a layout effect, i.e. before it paints its own. -->
+  <div class="boot-veil" aria-hidden="true"></div>
   <div id="root"></div>
   <script type="module" src="/src/main.tsx"></script>
 </body>

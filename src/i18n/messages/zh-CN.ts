@@ -28,6 +28,11 @@ const zhCN: Messages = {
         empty: "（空）",
     },
 
+    start: {
+        booting: "正在启动…",
+        maintenance: "正在整理数据库…",
+    },
+
     app: {
         newChat: "新建对话",
         newChatTitle: "新建对话",

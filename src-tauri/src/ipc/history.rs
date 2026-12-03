@@ -9,6 +9,20 @@ use crate::db::InteractionLogDetail;
 use crate::db::InteractionLogRecord;
 use crate::db::SessionMeta;
 use crate::db::SessionStats;
+use crate::events::StartupMaintenance;
+
+/// Where the launch-time database pass stands.
+///
+/// The command exists next to the `startup-maintenance` event because the pass
+/// starts in `setup`, possibly before this webview attached its listener: a
+/// screen that has to wait for it reads the current phase here once and follows
+/// it from the event afterwards. Same payload on purpose.
+#[tauri::command]
+pub(crate) fn get_startup_maintenance_state(
+    state: tauri::State<'_, crate::AppState>,
+) -> StartupMaintenance {
+    crate::db::startup_maintenance_state(&state)
+}
 
 #[tauri::command]
 pub(crate) fn save_history(

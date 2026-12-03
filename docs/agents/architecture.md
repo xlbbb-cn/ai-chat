@@ -144,6 +144,42 @@ Everything that belongs to the *current workspace* lives in a hidden `.data` dir
 - `skills.status` is the source of truth for which skills are enabled. It is per workspace and entries are never pruned automatically — a skill folder that disappears stays recorded (and simply stops reaching the model) until the folder returns. `config.selected_skills` no longer exists.
 - **Skill identity is the frontmatter `name`**, not the folder name (`refresh_skill_status` keys entries by the declared name; the folder is only a fallback while the file does not parse). Two consequences, both enforced in `src-tauri/src/skills.rs`: when such a fallback entry later becomes parseable, `refresh_skill_status` folds it into the declared name (carrying `enabled` / `enabled_at` over) and drops the stale key, so one skill never owns two identities; and `filter_existing_skills` counts a name only when it round-trips (`resolves_to_name`) — `resolve_skill_by_name` still accepts a folder name as an alias for zip-imported skills, but an alias is not something the Skills panel can toggle, and counting one left the toolbar badge showing an enabled skill that no switch could turn off.
 
+## Launch — the boot veil and the startup pass
+
+A launch is two independent jobs, and the start screen waits for both: the
+**shell** (the webview applying its config — theme, palette, glass level) and the
+**database pass** (`db::startup_maintenance`, spawned in `setup` on a blocking
+thread: orphan GC, the log-payload window, and a bounded rewrite when the file
+earns one). The veil leaves when the last of the two settles — it is not a timer.
+The gate is in `src/App.tsx` (`START_VEIL_*`, `shellReady`, `maintenancePhase`),
+the surface is `src/components/StartScreen.tsx`, and the design rules are in
+`DESIGN.md` (PATCH v2.0).
+
+The pass carries a small contract so a webview can *read* it instead of guessing:
+
+| Piece | Where | Why |
+|---|---|---|
+| `MaintenancePhase` / `StartupMaintenance` | `src-tauri/src/events.rs` | The wire shape: `idle` → `checking` → `compacting` → `done` / `deferred` / `failed`, with `bytes_before` / `bytes_after` |
+| `STARTUP_MAINTENANCE` (`startup-maintenance`) | same | Follows every step, for a webview that is already listening |
+| `AppState.startup_maintenance` | `src-tauri/src/lib.rs` | `Mutex<db::MaintenanceState>` — the truth a webview that loads *late* reads over `get_startup_maintenance_state` (`src/ipc/history.rs`) |
+| `db::publish` | `src-tauri/src/db/logs.rs` | Stores a step, then emits it — write-then-announce, never the other way round |
+
+Two rules keep the wait honest:
+
+- **`checking` is claimed synchronously in `setup`, before the blocking thread
+  exists.** The webview loads in parallel with `setup`, so its query can land
+  before the pass has done anything; `idle` there would tell the veil that
+  nothing is coming, and it would open on a rewrite that starts a moment later.
+  For the same reason the frontend subscribes to the event *and* reads the
+  command, and treats a rejected read (state not managed yet) as `idle`.
+- **The pass has no silent early return.** `run_launch_pass` returns the phase it
+  settled on and its caller publishes it, so a poisoned database lock or a failed
+  `VACUUM` ends as `failed` instead of leaving a screen waiting for its ceiling
+  (`START_VEIL_MAX_MS`, 12s). Nothing is lost when that ceiling fires: the pass
+  owns its own connection and thread and keeps running behind the app.
+
+---
+
 ## Tauri 2 specifics for this repo
 
 - **Identifier**: `com.leonard.aichat` (set in `tauri.conf.json`). It kept this value when the app was renamed to *Rabbit Chat Studio*: the identifier names the user's config directory, so changing it would orphan every existing install's settings. The display name lives in `productName`/`title`; the binary is `rabbit-chat-studio.exe`.

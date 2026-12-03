@@ -37,6 +37,14 @@ const en = {
         empty: "(empty)",
     },
 
+    // Start screen — the boot veil shown before the app itself, until the shell
+    // has its config AND the launch-time database pass has settled. Two lines
+    // only: what the launch is doing. The titlebar above already says the name.
+    start: {
+        booting: "Starting…",
+        maintenance: "Tidying the database…",
+    },
+
     app: {
         newChat: "New Chat",
         newChatTitle: "New chat",
