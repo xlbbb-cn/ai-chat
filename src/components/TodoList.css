@@ -3,11 +3,15 @@
   width: 100%;
   min-width: 200px;
   border-radius: 4px;
-  /* The plan/todo card borrows the accent's soft tint and its legible twin as
-     the leading rule (a label use, per the split rule). Row padding below is
-     2px smaller on the left so the rule costs no text shift and no width. */
+  /* The plan/todo card is a neutral surface; the accent's legible twin is the
+     leading rule (a label use, per the split rule). Row padding below is
+     smaller on the left so the rule costs no text shift and no width. */
   background: var(--c-card-plan);
-  border-left: 2px solid var(--c-card-plan-rule);
+  /* Hairline box like every other card kind; the left edge is the rule, so the
+     1px border only lands on the other three sides and no row's padding
+     compensation moves. */
+  border: 1px solid var(--c-border);
+  border-left: 2.5px solid var(--c-card-plan-rule);
   overflow: hidden;
   margin-top: 6px;
 }
@@ -65,7 +69,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--ts-carbon, var(--c-text));
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -80,19 +84,22 @@
 }
 
 .todo-list-chevron {
-  /* inline-flex so the 90° open-state rotation actually applies (transforms
-     are ignored on non-replaced inline boxes) and the SVG centres itself. */
+  /* inline-flex so the open-state rotation actually applies (transforms are
+     ignored on non-replaced inline boxes) and the SVG centres itself. One
+     chevron, one motion: the icon never swaps, it turns — same size, ink and
+     duration as the thinking / tool / background cards. */
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: 10px;
   line-height: 1;
-  color: var(--ts-pewter, var(--c-muted));
-  transition: transform 0.33s var(--ts-ease, ease);
+  color: var(--ts-silver, var(--c-placeholder));
+  transition: transform 0.18s var(--ts-ease, ease);
 }
 
 .todo-list-details[open] .todo-list-chevron {
-  transform: rotate(90deg);
+  transform: rotate(180deg);
 }
 
 /* Row 2 — in-progress todo preview (one line, clipped by a mask). */

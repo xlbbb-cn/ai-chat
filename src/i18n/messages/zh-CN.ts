@@ -337,6 +337,7 @@ const zhCN: Messages = {
 
     chat: {
         thoughtProcess: "思考过程",
+        reasoningNow: "推理中",
         tokenUsage: "Token 用量",
         retryTitle: "重试这条未完成的用户消息",
         exportTitle: "将本条回复导出为 PDF",

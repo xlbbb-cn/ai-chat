@@ -42,6 +42,10 @@ export interface TurnStats {
   total: number;
   cached: number;
   cache_reported: boolean;
+  /** Thinking phase summed over the rounds this driver watched. */
+  reasoning_ms: number;
+  /** True once any of those rounds reported a thinking phase. */
+  reasoning_reported: boolean;
 }
 
 /** Everything the foreground captured at the handoff instant. */
@@ -171,6 +175,11 @@ export class BackgroundTurnDriver {
         total: snapshot.usage.prompt_tokens + snapshot.usage.completion_tokens,
         cached: snapshot.usage.cached_tokens,
         cache_reported: snapshot.usage.cache_reported,
+        // The driver measures the rounds it sees; anything the foreground
+        // watched before the handoff is not in the snapshot, so this starts
+        // empty rather than claiming a number it cannot know.
+        reasoning_ms: 0,
+        reasoning_reported: false,
       },
     });
     return driver;
@@ -234,6 +243,7 @@ export class BackgroundTurnDriver {
         completion_tokens: number;
         total_tokens?: number;
         cached_tokens?: number;
+        reasoning_ms?: number;
         session_id?: string | null;
       }>("chat-usage", (e) => {
         if (!guard() || !forSession(e.payload)) return;
@@ -245,6 +255,10 @@ export class BackgroundTurnDriver {
         if (e.payload.cached_tokens !== undefined) {
           this.stats.cached += e.payload.cached_tokens;
           this.stats.cache_reported = true;
+        }
+        if (e.payload.reasoning_ms !== undefined) {
+          this.stats.reasoning_ms += e.payload.reasoning_ms;
+          this.stats.reasoning_reported = true;
         }
       }),
       listen<{
@@ -780,6 +794,9 @@ export class BackgroundTurnDriver {
     if (stats.cache_reported && stats.prompt > 0) {
       meta.cached_tokens = stats.cached;
       meta.hit_ratio = Math.min(1, Math.max(0, stats.cached / stats.prompt));
+    }
+    if (stats.reasoning_reported) {
+      meta.reasoning_ms = stats.reasoning_ms;
     }
     return meta;
   }

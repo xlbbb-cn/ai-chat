@@ -69,7 +69,7 @@ finished as `cream` + `light`, and the same goes for `macaron`.
 
 | Palette | Light | Dark | Character |
 |---|---|---|---|
-| `default` | Pure White canvas, Electric Blue accent | Carbon Dark canvas, lifted Electric Blue | The monochrome-plus-one baseline. |
+| `default` | Cool slate canvas `#F8FAFC`, white surfaces, Electric Blue accent | Carbon Dark canvas, lifted Electric Blue | The monochrome-plus-one baseline. |
 | `cream` (乳白) | The adjacent warm-white group — 蚌肉白 `#F9F1DB` canvas, 乳白 `#F9F4DC` panels, 奶油白 `#FFF8E7` alternate surface, 粉白 `#FBF2E3` secondary — washed with oklab gradients instead of flat fills | Deep umber canvas, the same tones as warm greys | Paper. The accent stays Electric Blue: this palette is about the neutrals. |
 | `macaron` (马卡龙) | 奶油粉 `#FFF2F6` canvas, near-white `#FFFBFB` panels, 玫瑰粉 `#FFE6EE` alternate surface, 薄荷绿 `#E7F5EC` code, 薰衣草紫 `#EFE7FA` reasoning — flat pastels | Deep plum `#2A1B24` canvas, the same pastels as low-alpha washes | Candy. 玫瑰粉 `#D6346B` is this palette's one accent; its darker twin `#A32553` carries text, icons, hairlines and focus rings (lifted to `#FF9CC2` on dark). |
 
@@ -134,9 +134,9 @@ All tokens live in `src/App.css`. Nothing else may define colour/radius/motion.
 
 | Token | Light | Dark | Role |
 |---|---|---|---|
-| `--c-bg` | `#FFFFFF` | `#171A20` | Page canvas |
-| `--c-surface` | `#FFFFFF` | `#1E2127` | Panels, popups, cards, inputs |
-| `--c-surface-2` | `#F4F4F4` | `#23262D` | Alternate surface: user turn, code, reasoning, tool calls |
+| `--c-bg` | `#F8FAFC` | `#171A20` | Page canvas — the cool neutral plane everything else sits on |
+| `--c-surface` | `#FFFFFF` | `#1E2127` | Panels, popups, cards, inputs — one step lighter than the canvas, so a card reads as a card with no shadow |
+| `--c-surface-2` | `#F1F5F9` | `#23262D` | Alternate surface: user turn, code, reasoning |
 | `--c-hover` | `rgba(23,26,32,.04)` | `rgba(255,255,255,.06)` | Hover fill |
 | `--c-active` | `rgba(23,26,32,.07)` | `rgba(255,255,255,.10)` | Pressed fill |
 | `--c-toolbar` | `rgba(255,255,255,.62)` | `rgba(23,26,32,.62)` | Frosted bars: toolbar and input area |
@@ -386,9 +386,9 @@ Rules that follow:
 
 | Token | Light | Dark | Role |
 |---|---|---|---|
-| `--c-border` | `#EEEEEE` | `rgba(255,255,255,.08)` | Structural separators (header/footer rules, section rules) |
-| `--c-border-i` | `#D0D1D2` | `rgba(255,255,255,.16)` | Input, card and row outlines |
-| `--c-border-s` | `#F4F4F4` | `rgba(255,255,255,.05)` | Faintest hairline: code blocks, table cell internals |
+| `--c-border` | `#E2E8F0` | `rgba(255,255,255,.08)` | Structural separators (header/footer rules, section rules) |
+| `--c-border-i` | `#CBD5E1` | `rgba(255,255,255,.16)` | Input, card and row outlines |
+| `--c-border-s` | `#F1F5F9` | `rgba(255,255,255,.05)` | Faintest hairline: code blocks, table cell internals |
 
 ### Accent and semantic states
 
@@ -496,8 +496,9 @@ shorthand resets the image.
 
 ### Code and reasoning surfaces
 
-`--c-code` and `--c-reason` both resolve to the alternate surface (`#F4F4F4` /
-`rgba(255,255,255,.06)` / `.04`); `--c-reason-b` is the matching border.
+`--c-code` and `--c-reason` both resolve to the alternate surface (`#F1F5F9` /
+`rgba(255,255,255,.06)` / `.04`); `--c-reason-b` is the matching border
+(`#E2E8F0` on the default light palette).
 
 ### Elevation — deliberately absent
 
@@ -590,6 +591,18 @@ breaks those rules.
   `--font-mono` (`Cascadia Code` → `Consolas`, with MiSans/YaHei carrying the
   Chinese inside code). **A family list written at a call site is a bug** — that
   is what five copied stacks were before the pair moved into tokens.
+- **Why a pair and not one face:** Inter ships no CJK glyphs, so the browser
+  resolves each character on its own — Latin from Inter, Chinese from MiSans,
+  emoji and rare ideographs from the OS. Nothing is ever a tofu box, and no
+  `:lang()` switch is needed (the old `.message-content :lang(zh)` rule was
+  removed for exactly that reason; it forced YaHei over MiSans).
+- **Both files are subsets**, built by `scripts/build-fonts.py` into
+  `src/assets/fonts/` with the licence notes beside them: Inter's Latin subset
+  (68 KB + 74 KB italic, all weights and `opsz`), MiSans' variable Chinese
+  subset (3.5 MB, `wght` 150–700, 10 416 glyphs = GB2312 ∪ Big5 level 1 ∪ every
+  character the three i18n catalogues contain). MiSans carries a `unicode-range`
+  so an all-English session never reads it at all. Regenerate rather than hand-
+  editing those files; the MiSans notice explains the licensing boundary.
 - **Base size:** `14px` on `:root`.
 - **Letter-spacing: `normal` everywhere.** No negative tracking, no tracking on
   labels. This is the single most visible departure from typical "tech brand"
@@ -2310,6 +2323,110 @@ sentence in the app's own voice — `start.booting` ("Starting…") or
 screen reader hears the launch without hearing the pipeline.
 
 ---
+
+## PATCH v2.1 — a card kind carries a rule, not a wash
+
+Supersedes the tinted fills the `--c-card-*` tokens used to carry: **no card kind fills its
+surface with a colour any more.** The transcript's four block kinds — reasoning,
+tool call, plan/todo, background work — share one neutral surface
+(`--c-surface`) and are told apart by a **2.5px leading rule** in their own hue
+(`--c-card-*-rule`) plus the tint of the icon that heads the row. This is
+non-negotiable #2's *"neither may fill a surface"* applied to the one place that
+still broke it: a lavender reasoning card (`#F3F1FB`) and a cool-blue tool card
+(`#EEF3FA`) were the last two tinted blocks in the system.
+
+```css
+--c-card-think:   var(--c-surface);   /* was #F3F1FB, a violet wash */
+--c-card-tool:    var(--c-surface);   /* was #EEF3FA, a blue wash   */
+--c-card-plan:    var(--c-surface);   /* was --c-accent-soft        */
+--c-card-bg-task: var(--c-surface);   /* was --c-success-soft       */
+```
+
+Both modes changed. `cream` and `macaron` keep their own pastel fills: there they
+are the palette's identity, not the default look.
+
+**Writing the 2.5px rule.** Write `2.5px`. It paints as 2px at 100% scaling —
+Chrome floors a fractional `border-width` to whole device pixels — so do not
+"correct" the number to 2: on a 150% or 200% display the rule is the full 2.5px,
+and the compensating left padding on the card rows is sized for the written
+value, not the painted one.
+
+**The canvas.** The `default` light canvas is `#F8FAFC` with `#FFFFFF` surfaces
+on it and `#E2E8F0` hairlines: separation comes from a hairline plus a one-step
+lightness change, never from a tinted block. Palette hues are untouched
+(`cream` keeps `#F9F1DB`, `macaron` keeps `#FFF2F6`), and the radii are
+unchanged at 4px.
+
+## PATCH v2.2 — the thinking card is a two-row peek, not a scrolling window
+
+Supersedes the three-row animated preview: the collapsed reasoning card shows
+**two single-line rows with fixed jobs**, so the card keeps one height while
+tokens arrive and reads as a static block when you scroll back through it.
+
+| Row | Job | Type | Ink |
+| --- | --- | --- | --- |
+| 1 | the focus sentence — the newest concluded unit | 12.5px / 500 / 17px | `--ts-peek-lead` (`#334155` light, `var(--c-text)` dark) |
+| 2 | the line that follows it — the arriving fragment, or the evidence for row 1 | 12px / 400 / 17px | `--ts-peek-detail` (`#64748B` light, `var(--c-muted)` dark) |
+
+Row 1 ends in an ellipsis when it overflows; row 2 fades through a `mask-image`
+(72% → transparent) so the cut has no hard edge. Both rows are `nowrap`: a
+preview that rewraps is a preview that moves. Fenced code is stripped before the
+rows are derived — a code block is not a glance.
+
+**Header row** (always one line, 22px): kind lattice / title (13px) / live state
+word / duration / chevron. The state word (`· 推理中`, `· Reasoning`) exists only
+while the turn streams; a finished card says nothing and leaves the frozen
+duration to speak.
+
+**One title bar, four card kinds.** The thinking, tool-call, plan/todo and
+background-work cards share a single header spec: a 22px title row, 6px above and
+below it, the card's own 1px `--c-border` hairline, a 13px title, and the
+expander as the row's last cell — 10px, `--ts-silver`,
+`transform 0.18s var(--t-ease)`, rotating 180° when open. That makes the visible
+bar 35px in all four, so they line up when stacked in one transcript.
+
+**The title bar closes with a hairline when there is a body.** Open, the thinking
+card draws the same `1px --c-border` rule under its title bar that the tool card
+draws when it opens (`[open] .message-reasoning-summary`), 6px below the row and
+running the card's full inner width — edge to edge inside the 1px border, which
+is what the tool card's rule does by construction: there the padding sits on the
+summary, here it sits on the card, so the rule bleeds back out through a negative
+margin and re-adds the same padding to keep the text where it was.
+
+**Collapsed, no card draws that rule.** The peek stacks its two rows straight
+under the title bar in the card's own padding, 6px below it, and keeps the
+hairline for the open body alone — the tool card has always done this with its
+preview rows, and the thinking card's peek used to be the exception: it carried
+its own `border-top`, bled to the card edges through a negative margin so the
+rule sat on the same axis as the open-state separator and never moved when the
+card toggled. The seam is the *body*, not the preview: a preview row is a
+continuation of the title bar's information, and a hairline under it made the
+card read as two stacked blocks with nothing to open. So toggling now moves the
+rule: it appears with the body.
+
+Two of them used to differ. The tool-call group pinned its expander absolutely to
+the card's right edge, centred on the whole summary — 18px below the title row —
+and reserved a 20px right gutter for it. The plan and background cards had no
+`1px` outline at all (only the leading rule), set their titles at 14px, and
+swapped the icon instead of turning it. Expansion is now one control with one
+motion: the chevron never changes glyph (`faChevronUp` and `faChevronRight` are
+gone from the header path), it rotates.
+
+**Motion.** While reasoning, the kind mark breathes — opacity `1 → 0.45 → 1`,
+2.3s, `ease-in-out`. It stops the instant the turn ends (the lattice is paused
+and the `.live` class leaves the card), so a transcript at rest holds no motion.
+`prefers-reduced-motion` drops the breathing entirely.
+
+**The duration is measured, not borrowed.** While a turn streams, the card's own
+clock runs from the first reasoning delta to the first answer token — the same
+window the backend closes as a round's thinking phase, so a tool round and the
+answer that follows never inflate it. At turn end the persisted number takes
+over: the backend stamps a per-request `reasoning_ms` on every `chat-usage`
+(`llm_client::StreamMeter`), the webview sums it over the turn into `usage_meta`,
+and `save_history` stores that blob on the row — so a reloaded conversation
+prints exactly what the live card printed. A turn that never reasoned, and a row
+written before this existed, carry no field; the card then shows no clock rather
+than borrowing the turn duration.
 
 ## Do's and Don'ts
 

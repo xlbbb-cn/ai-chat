@@ -338,6 +338,14 @@ export interface TurnUsageMeta {
   cached_tokens?: number;
   /** `cached_tokens / prompt_tokens` for the whole turn (0…1). */
   hit_ratio?: number;
+  /**
+   * Thinking phase of the turn, summed over its requests: the backend measures
+   * the time to the first *answer* token of every request that streamed
+   * reasoning first (`chat-usage.reasoning_ms`). Absent when no request
+   * reasoned, and on rows written before this was recorded — the thinking card
+   * hides its clock rather than printing a number it does not have.
+   */
+  reasoning_ms?: number;
 }
 
 /** One mid-turn message the user added while the assistant was working. */

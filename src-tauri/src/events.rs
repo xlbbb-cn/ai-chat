@@ -100,6 +100,15 @@ pub struct ChatUsage {
     pub cached_tokens: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hit_ratio: Option<f64>,
+    /// Thinking phase of this request: the time to the first *answer* token
+    /// when the model streamed reasoning first (see
+    /// [`crate::llm_client::StreamMeter`]). Absent for a request that never
+    /// reasoned, so "did not think" stays distinguishable from "thought for
+    /// 0 ms". The webview sums it over the turn and stores the total in the
+    /// assistant row's `usage_meta`, which is what lets a restored
+    /// conversation show the same thinking time the live card showed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_ms: Option<u32>,
 }
 
 /// A turn-guard notice shown as a warning in the transcript.
@@ -533,6 +542,7 @@ mod tests {
             session_id: None,
             cached_tokens: None,
             hit_ratio: None,
+            reasoning_ms: None,
         };
         assert_eq!(
             serde_json::to_value(payload).unwrap(),
@@ -545,6 +555,40 @@ mod tests {
                 "session_id": null,
             })
         );
+    }
+
+    #[test]
+    fn chat_usage_reports_the_thinking_phase_when_measured() {
+        let payload = ChatUsage {
+            prompt_tokens: 1,
+            completion_tokens: 1,
+            total_tokens: 2,
+            max_tokens: None,
+            usage_ratio: 0.0,
+            session_id: None,
+            cached_tokens: None,
+            hit_ratio: None,
+            reasoning_ms: Some(12_430),
+        };
+        let value = serde_json::to_value(payload).unwrap();
+        assert_eq!(value["reasoning_ms"], json!(12_430));
+    }
+
+    #[test]
+    fn chat_usage_omits_an_unmeasured_thinking_phase() {
+        let payload = ChatUsage {
+            prompt_tokens: 1,
+            completion_tokens: 1,
+            total_tokens: 2,
+            max_tokens: None,
+            usage_ratio: 0.0,
+            session_id: None,
+            cached_tokens: None,
+            hit_ratio: None,
+            reasoning_ms: None,
+        };
+        let value = serde_json::to_value(payload).unwrap();
+        assert!(value.get("reasoning_ms").is_none());
     }
 
     #[test]

@@ -366,6 +366,16 @@ impl StreamMeter {
     /// streamed before it.
     pub(crate) fn mark_content(&mut self) {
         self.mark_output();
+        self.close_reasoning();
+    }
+
+    /// Close the thinking phase without an answer token.
+    ///
+    /// A round that reasons and then goes straight to tool calls — or ends
+    /// without content at all — never sees [`Self::mark_content`], so its
+    /// thinking time used to be dropped: exactly the agentic rounds where the
+    /// thinking card matters most. Idempotent, so the first close wins.
+    pub(crate) fn close_reasoning(&mut self) {
         if self.timing.reasoning_ms.is_none() && self.saw_reasoning {
             self.timing.reasoning_ms = Some(self.elapsed_ms());
         }
@@ -754,6 +764,9 @@ pub(crate) fn process_stream_chunk(
                     session_id: opts.session_id.map(str::to_string),
                     cached_tokens,
                     hit_ratio,
+                    // The round's thinking phase, so the card can print it even
+                    // after a reload (the webview stores the sum in the row).
+                    reasoning_ms: meter.timing.reasoning_ms,
                 },
             );
         }
@@ -814,6 +827,10 @@ pub(crate) fn process_stream_chunk(
     if let Some(tcs) = delta["tool_calls"].as_array() {
         if !tcs.is_empty() {
             meter.mark_output();
+            // The round thought and is now acting: the thinking phase is over.
+            // A tool round never sends an answer token, so without this the
+            // time was never recorded for it.
+            meter.close_reasoning();
         }
         for tc in tcs {
             let idx = tc["index"].as_u64().unwrap_or(0) as usize;
@@ -1326,6 +1343,9 @@ impl RoundAccumulator {
     /// The finished round, with the two normalisations that guard the *next*
     /// request's tool pairing.
     fn into_result(mut self) -> StreamResult {
+        // A round that ended without an answer token still spent its thinking
+        // phase; close it before the timing leaves the accumulator.
+        self.meter.close_reasoning();
         ensure_tool_call_ids(&mut self.tool_calls);
         StreamResult {
             finish_reason: self.finish_reason,

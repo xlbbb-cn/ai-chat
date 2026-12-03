@@ -1,17 +1,21 @@
 /* Background work group: the one place serve processes and background tool
-   tasks are listed. Same card anatomy as `.tool-call-group` — a tinted block
-   with a clickable summary row — but its own success tint and rule so the
+   tasks are listed. Same card anatomy as `.tool-call-group` — a neutral block
+   with a clickable summary row — but its own success rule so the
    transcript keeps one rhythm while the card kinds stay distinguishable. */
 .background-group {
     align-self: flex-start;
     width: 100%;
     min-width: 200px;
     border-radius: 4px;
-    /* Background work gets the success tint + rule: it is live work, and this
-       keeps it distinct from the thinking / tool / plan cards. Rows below give
-       back 2px of left padding so the rule shifts no text and no width. */
+    /* Background work gets the success rule: it is live work, and this keeps it
+       distinct from the thinking / tool / plan cards. Rows below give back the
+       rule width in left padding so it shifts no text and no width. */
     background: var(--c-card-bg-task);
-    border-left: 2px solid var(--c-card-bg-task-rule);
+    /* Hairline box like every other card kind; the left edge is the rule, so the
+       1px border only lands on the other three sides and no row's padding
+       compensation moves. */
+    border: 1px solid var(--c-border);
+    border-left: 2.5px solid var(--c-card-bg-task-rule);
     overflow: hidden;
 }
 
@@ -20,6 +24,9 @@
     align-items: center;
     gap: 6px;
     width: 100%;
+    /* Title row 22px + 6px above and below + the card's 1px hairline = the same
+       35px bar as the thinking, tool and plan cards. */
+    min-height: 34px;
     padding: 6px 10px 6px 8px;
     border: none;
     background: transparent;
@@ -55,7 +62,7 @@
 .background-group-title {
     flex: 1;
     min-width: 0;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 500;
     color: var(--c-card-bg-task-rule);
     white-space: nowrap;
@@ -84,9 +91,17 @@
 .background-group-chevron {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     flex-shrink: 0;
-    font-size: 11px;
-    color: var(--ts-pewter, var(--c-muted));
+    font-size: 10px;
+    line-height: 1;
+    color: var(--ts-silver, var(--c-placeholder));
+    transition: transform 0.18s var(--ts-ease, ease);
+}
+
+/* One chevron, one motion: the icon never swaps, it turns. */
+.background-group-header[aria-expanded="true"] .background-group-chevron {
+    transform: rotate(180deg);
 }
 
 .background-group-body {

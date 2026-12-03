@@ -79,6 +79,18 @@ def parse_colour(value: str) -> tuple[float, float, float, float] | None:
     return None
 
 
+def resolve(value: str, decls: dict[str, str], depth: int = 4) -> str:
+    """Follow `var(--x)` through the same block, so a token that aliases
+    another token (`--c-card-tool: var(--c-surface)`) still measures."""
+    value = value.strip()
+    m = re.fullmatch(r"var\(\s*(--[a-z0-9-]+)\s*\)", value)
+    while m and depth > 0:
+        value = decls.get(m.group(1), "").strip()
+        m = re.fullmatch(r"var\(\s*(--[a-z0-9-]+)\s*\)", value)
+        depth -= 1
+    return value
+
+
 def over(top: tuple, bottom: tuple) -> tuple[float, float, float]:
     """Alpha-composite `top` onto `bottom` (both opaque results)."""
     a = top[3]
@@ -153,8 +165,8 @@ def main() -> int:
 
         for palette in PALETTES:
             merged = {**base, **blocks.get(theme_selector(dark_mode, palette), {})}
-            bg = parse_colour(merged.get("--c-bg", ""))
-            card = parse_colour(merged.get("--c-card-tool", ""))
+            bg = parse_colour(resolve(merged.get("--c-bg", ""), merged))
+            card = parse_colour(resolve(merged.get("--c-card-tool", ""), merged))
             if bg is None or card is None:
                 print(f"  {palette}: --c-bg / --c-card-tool unreadable — skipped")
                 continue

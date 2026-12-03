@@ -932,6 +932,10 @@ export default function App() {
     total: number;
     cached: number;
     cache_reported: boolean;
+    /** Thinking phase summed over the turn's requests (`chat-usage`). */
+    reasoning_ms: number;
+    /** True once any request of the turn reported a thinking phase. */
+    reasoning_reported: boolean;
   } | null>(null);
   const beginTurnStats = useCallback(() => {
     turnStatsRef.current = {
@@ -941,6 +945,8 @@ export default function App() {
       total: 0,
       cached: 0,
       cache_reported: false,
+      reasoning_ms: 0,
+      reasoning_reported: false,
     };
   }, []);
   /**
@@ -963,6 +969,9 @@ export default function App() {
     if (stats.cache_reported && stats.prompt > 0) {
       meta.cached_tokens = stats.cached;
       meta.hit_ratio = Math.min(1, Math.max(0, stats.cached / stats.prompt));
+    }
+    if (stats.reasoning_reported) {
+      meta.reasoning_ms = stats.reasoning_ms;
     }
     return meta;
   }, []);
@@ -1719,6 +1728,7 @@ export default function App() {
       usage_ratio?: number;
       cached_tokens?: number;
       hit_ratio?: number;
+      reasoning_ms?: number;
       session_id?: string | null;
     }>("chat-usage", (e) => {
       // A winding-down turn must not paint the usage bar of another
@@ -1739,6 +1749,13 @@ export default function App() {
         if (e.payload.cached_tokens !== undefined) {
           turnStats.cached += e.payload.cached_tokens;
           turnStats.cache_reported = true;
+        }
+        // Measured by the backend per request: the thinking phase of the rounds
+        // that reasoned. Summed, it is what the thinking card prints once the
+        // turn is over — including after the conversation is reloaded.
+        if (e.payload.reasoning_ms !== undefined) {
+          turnStats.reasoning_ms += e.payload.reasoning_ms;
+          turnStats.reasoning_reported = true;
         }
       }
       // This request's token figures are known from here on; the usage bar

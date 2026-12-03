@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { FontAwesomeIcon, faChevronDown, faChevronUp, faXmark } from "../icons";
+import { FontAwesomeIcon, faChevronDown, faXmark } from "../icons";
 import { listServeProcesses, stopServeProcess } from "../api";
 import type { BackgroundTaskState, ServeProcessInfo } from "../types";
 import { useI18n } from "../i18n";
@@ -114,7 +114,9 @@ export function BackgroundTaskGroup({ tasks, waiting, onCancelTask }: Props) {
                     </span>
                 )}
                 <span className="background-group-chevron">
-                    <FontAwesomeIcon icon={open ? faChevronUp : faChevronDown} />
+                    {/* The chevron turns, it never swaps: one control, one motion,
+                        the same as the thinking / tool / plan cards. */}
+                    <FontAwesomeIcon icon={faChevronDown} />
                 </span>
             </button>
 

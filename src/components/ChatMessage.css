@@ -14,6 +14,10 @@
   --ts-cloud: var(--c-border);
   --ts-ash: var(--c-surface-2);
   --ts-ease: var(--t-ease);
+  /* The two ink levels of the collapsed peek: the slate pair on the default
+     light palette. Dark and the other palettes override them further down. */
+  --ts-peek-lead: #334155;
+  --ts-peek-detail: #64748B;
 
   display: flex;
   flex-direction: column;
@@ -77,14 +81,19 @@
 
 .message-reasoning {
   margin-bottom: 3px;
-  /* The thinking card owns a soft violet tint instead of sharing the grey
-     alternate surface with every other card. The 2px leading rule is the card
-     kind's marker; padding-left drops by the same 2px so the summary text
-     keeps its exact position (the box is border-box, so the outer width does
-     not move either). */
+  /* The thinking card is a neutral surface with a hairline outline: the only
+     thing that says "this is reasoning" is the 2.5px leading rule, in the
+     reasoning hue. padding-left drops by the rule width, so the summary text
+     keeps its exact position (border-box: the outer width does not move
+     either). Chrome floors a fractional border-width to whole device pixels
+     when it paints, so at 100% scaling the rule is 2px and from 150% up it is
+     the full 2.5px. */
   background-color: var(--c-card-think);
   background-image: var(--c-reason-image);
-  border-left: 2px solid var(--c-card-think-rule);
+  border: 1px solid var(--c-border);
+  border-left: 2.5px solid var(--c-card-think-rule);
+  /* 22px title row + 6px above and below + the 1px hairline = the same 35px bar
+     the tool, plan and background cards use. */
   padding: 6px 10px 6px 8px;
   border-radius: 4px;
 }
@@ -98,9 +107,7 @@
   margin-bottom: 0;
   letter-spacing: 0;
   list-style: none;
-  font-family: "RazerF5", "Inter", "SF Pro Text", "Segoe UI", "Helvetica Neue",
-    Arial, "Microsoft YaHei", "PingFang SC",
-    "Noto Sans CJK SC", sans-serif;
+  font-family: var(--font-sans);
 }
 
 .message-reasoning summary::-webkit-details-marker {
@@ -109,26 +116,25 @@
 
 .message-reasoning-summary {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+  display: block;
 }
 
-/* Row 1 — title. Fixed height: streaming text alternates between Latin
-   (RazerF5) and CJK fallback glyphs whose font metrics differ — without a
-   pinned height the line box (and the whole card) would jitter while tokens
-   arrive. */
+/* One row, always: kind mark / title / live state, then duration and chevron
+   pushed to the right edge. The row keeps a fixed 22px height because
+   streaming text alternates between Latin (Inter) and Chinese (MiSans) glyphs
+   whose metrics differ: without a pinned height the line box, and with it the
+   whole card, would jitter while tokens arrive. */
 .message-reasoning-head {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 8px;
   height: 22px;
+  width: 100%;
 }
 
-/* The card's kind mark, before the title. Its ink is the card's own rule
-   colour, so the lattice says "this is the thinking card" rather than naming a
-   state; only its motion says whether the card is live. 14px keeps the fixed
-   22px title row exactly as tall as it was. */
+/* The kind mark of the card, before the title. Its ink is the rule colour of
+   the card, so the lattice says "this is the thinking card" rather than naming
+   a state; only its motion says whether the card is live. */
 .message-reasoning-mark {
   flex-shrink: 0;
   --c-dot-lit: var(--c-card-think-rule);
@@ -136,120 +142,115 @@
 
 .message-reasoning-title {
   flex-shrink: 0;
+  font-size: 13px;
   height: 22px;
   line-height: 22px;
 }
 
-/* Rows 2–4 — collapsed live preview: a two-row viewport over a three-row
-   track. The track is pulled 20px up so the oldest row sits clipped above
-   the viewport; each new reasoning line re-mounts the track (keyed by line
-   count) and replays one scroll-up tick. */
-.reasoning-preview {
-  position: relative;
-  display: block;
-  height: 38px;
-  /* 2 × 18px rows + 2px gap — never reflows */
-  overflow: hidden;
+/* The live state word, only while the model is still reasoning: a completed
+   card states nothing and lets the frozen duration speak. */
+.message-reasoning-state {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  line-height: 22px;
+  color: var(--ts-silver);
+}
+
+.message-reasoning-state::before {
+  content: "·";
+  margin-right: 5px;
+}
+
+.message-reasoning-meta {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+  color: var(--ts-silver);
+}
+
+.message-reasoning-time {
+  font-size: 11.5px;
+  line-height: 22px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+.message-reasoning-chevron {
+  font-size: 10px;
+  transition: transform 0.18s var(--ts-ease);
+}
+
+.message-reasoning[open] .message-reasoning-chevron {
+  transform: rotate(180deg);
+}
+
+/* While the model is reasoning the mark breathes: opacity only, slow, ease in
+   and out. It stops the moment the turn ends, so a transcript at rest holds no
+   motion at all. */
+.message-reasoning.live .message-reasoning-mark {
+  animation: reasoning-breathe 2.3s ease-in-out infinite;
+}
+
+@keyframes reasoning-breathe {
+
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* Rows 2 and 3, the collapsed peek: two lines with fixed jobs. The lead is the
+   focus sentence and ends in an ellipsis when it overflows; the detail is the
+   line that follows it, the arriving fragment or the evidence for the lead, and
+   it fades out through a mask instead of a hard cut. Both are single-line, so
+   the card is a fixed two-row block that never reflows mid-stream. */
+.reasoning-peek {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  /* No rule between the title row and the peek, exactly like the tool card:
+     collapsed, it stacks its preview rows straight under the title bar and keeps
+     its hairline for the open body alone. The peek sits in the card's own
+     padding, so no bleed (negative margin) is needed any more — 6px above it is
+     the same gap the open state leaves under the title bar. */
+  margin-top: 6px;
   min-width: 0;
   pointer-events: none;
 }
 
-.reasoning-preview-track {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  /* Hides the third row above the viewport edge. */
-  transform: translateY(-20px);
-  will-change: transform;
-}
-
-.reasoning-preview-line {
-  flex: 0 0 18px;
-  height: 18px;
-  line-height: 18px;
-  font-size: 13px;
-  font-weight: 400;
-  color: var(--ts-pewter);
+.reasoning-peek-line {
+  display: block;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
+}
+
+.reasoning-peek-lead {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 17px;
+  color: var(--ts-peek-lead);
   text-overflow: ellipsis;
-  -webkit-mask-image: linear-gradient(90deg, var(--c-text) 75%, transparent 100%);
-  mask-image: linear-gradient(90deg, var(--c-text) 75%, transparent 100%);
 }
 
-/* Slot 1 — the outgoing line. Clipped at rest; only visible while the
-   scroll-up tick below carries it out through the top edge. */
-.reasoning-preview-old {
-  opacity: 0;
-}
-
-/* Slot 2 — previous line, dimmed at rest. */
-.reasoning-preview-prev {
-  opacity: 0.4;
-}
-
-/* Slot 3 — current thinking line. */
-.reasoning-preview-cur {
-  opacity: 1;
-}
-
-/* Scroll-up tick: each row starts exactly one slot (20px) below its new
-   home — i.e. where it was rendered before the update — then slides up,
-   so the whole preview reads as one continuous upward scroll. */
-.reasoning-preview-live .reasoning-preview-old {
-  animation: reasoning-row-exit 0.32s var(--ts-ease);
-}
-
-.reasoning-preview-live .reasoning-preview-prev {
-  animation: reasoning-row-step 0.32s var(--ts-ease);
-}
-
-.reasoning-preview-live .reasoning-preview-cur {
-  animation: reasoning-row-in 0.32s var(--ts-ease);
-}
-
-/* Outgoing line: scrolls out through the top edge while fading away. */
-@keyframes reasoning-row-exit {
-  from {
-    transform: translateY(20px);
-    opacity: 0.4;
-  }
-
-  to {
-    transform: translateY(0);
-    opacity: 0;
-  }
-}
-
-/* Line promoted from current → previous: steps up and dims to rest. */
-@keyframes reasoning-row-step {
-  from {
-    transform: translateY(20px);
-    opacity: 1;
-  }
-
-  to {
-    transform: translateY(0);
-    opacity: 0.4;
-  }
-}
-
-/* Newly arrived line: rises from below the viewport edge while fading in. */
-@keyframes reasoning-row-in {
-  from {
-    transform: translateY(20px);
-    opacity: 0;
-  }
-
-  to {
-    transform: translateY(0);
-    opacity: 1;
-  }
+.reasoning-peek-detail {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 17px;
+  color: var(--ts-peek-detail);
+  -webkit-mask-image: linear-gradient(90deg, #000 72%, transparent 100%);
+  mask-image: linear-gradient(90deg, #000 72%, transparent 100%);
 }
 
 @media (prefers-reduced-motion: reduce) {
 
-  .reasoning-preview-live .reasoning-preview-line {
+  .message-reasoning.live .message-reasoning-mark {
     animation: none;
   }
 }
@@ -257,18 +258,26 @@
 .message-reasoning-content {
   margin-top: 6px;
   font-size: 14px;
+  /* The open card draws the same separator the tool card draws when it opens:
+     a hairline 6px below the title row, spanning the content box. Without it
+     the reasoning body started straight under the title with no rule at all —
+     the one card kind that had no title/body divider. */
   color: var(--ts-pewter);
   line-height: 1.65;
   min-width: 0;
   overflow-wrap: anywhere;
   word-break: break-word;
   letter-spacing: 0;
-  font-family: "RazerF5", "Inter", "SF Pro Text", "Segoe UI", "Helvetica Neue",
-    Arial, "Microsoft YaHei", "PingFang SC",
-    "Noto Sans CJK SC", sans-serif;
+  font-family: var(--font-sans);
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+.message-reasoning[open] .message-reasoning-summary {
+  border-bottom: 1px solid var(--c-border);
+  margin: 0 -10px 0 -8px;
+  padding: 0 10px 6px 8px;
 }
 
 .message-reasoning-content p {
@@ -307,13 +316,14 @@
   border: 1px solid var(--c-border-s);
 }
 
-/* Markdown code blocks (fenced + inline) use the bundled RazerF5 web font,
-   falling back to system monospace / CJK fonts for missing glyphs. */
+/* Markdown code blocks (fenced + inline) take the mono token, so a Windows
+   reader gets Cascadia Code / Consolas and the Chinese inside code keeps the
+   same voice as the prose around it. */
 .message-content pre.hljs,
 .message-reasoning-content pre.hljs,
 .message-content code,
 .message-reasoning-content code {
-  font-family: "RazerF5", "Cascadia Code", Consolas, "Microsoft YaHei", monospace;
+  font-family: var(--font-mono);
 }
 
 .message-content {
@@ -322,12 +332,9 @@
   line-height: 1.65;
   min-width: 0;
   letter-spacing: 0;
-  /* Bundled web font first, then system UI fonts, then CJK fallback.  The
-     browser picks per-character, so latin glyphs / digits render with
-     RazerF5 while Chinese falls back to the system CJK fonts. */
-  font-family: "RazerF5", "Inter", "SF Pro Text", "Segoe UI", "Helvetica Neue",
-    Arial, "Microsoft YaHei", "PingFang SC",
-    "Noto Sans CJK SC", sans-serif;
+  /* The sans token, matched per character: Inter for Latin and digits, MiSans
+     for Chinese, the system CJK stack only for what neither subset carries. */
+  font-family: var(--font-sans);
   font-feature-settings: "kern" 1, "liga" 1, "calt" 1, "tnum" 0;
   font-variant-numeric: proportional-nums;
   text-rendering: optimizeLegibility;
@@ -386,13 +393,6 @@
   .message-content .stream-char {
     animation: none;
   }
-}
-
-.message-content :lang(zh),
-.message-content :lang(ja),
-.message-content :lang(ko) {
-  font-family: "Microsoft YaHei", "PingFang SC",
-    "Noto Sans CJK SC", sans-serif;
 }
 
 .message-content p {
@@ -1426,4 +1426,9 @@
 .chat-figure[data-figure-kind="flow"][data-diagram-fit="scroll"] .chat-figure-svg {
   flex: none;
   max-width: none;
+}
+
+[data-theme="dark"] .chat-message-shell {
+  --ts-peek-lead: var(--c-text);
+  --ts-peek-detail: var(--c-muted);
 }

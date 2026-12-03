@@ -4,7 +4,7 @@ import { getActiveTodoList } from "../api";
 import type { TodoListSummary, TodoRecord, TodoStateEvent } from "../types";
 import {
     FontAwesomeIcon,
-    faChevronRight,
+    faChevronDown,
     faCircle,
     faCircleCheck,
     faCircleHalfStroke,
@@ -225,7 +225,7 @@ export function TodoList({ sessionId, active = false, todosEnabled = true }: Tod
                             {todoList.completed}/{todoList.total}
                         </span>
                         <span className="todo-list-chevron">
-                            <FontAwesomeIcon icon={faChevronRight} />
+                            <FontAwesomeIcon icon={faChevronDown} />
                         </span>
                     </span>
                     {!open && previewTodo && (

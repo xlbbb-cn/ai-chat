@@ -1,7 +1,7 @@
 import type { Message, ToolCallEntry, ToolCallStatus } from "../types";
 import { useEffect, useState } from "react";
 import { useI18n, type MessageKey, type TranslateVars } from "../i18n";
-import { FontAwesomeIcon, faBan, faChevronRight, faTriangleExclamation } from "../icons";
+import { FontAwesomeIcon, faBan, faChevronDown, faTriangleExclamation } from "../icons";
 import { isActiveStatus, toolKind, toolKindLabelKey, type ToolKind } from "../toolKinds";
 import { formatBytes } from "../utils/format";
 import { DotMatrix } from "./DotMatrix";
@@ -378,7 +378,7 @@ export function ToolCallGroup({ message, onCancelBackground }: Props) {
             )}
             <span className="tool-call-group-count">{t("toolGroup.steps", { count: entries.length })}</span>
             <span className="tool-call-group-chevron">
-              <FontAwesomeIcon icon={faChevronRight} />
+              <FontAwesomeIcon icon={faChevronDown} />
             </span>
           </span>
           {!open && (

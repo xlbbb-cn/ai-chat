@@ -3,11 +3,16 @@
     width: 100%;
     min-width: 200px;
     border-radius: 4px;
-    /* The tool card gets its own cool tint + leading rule; the 2px rule is
-       compensated by a 2px smaller left padding on every row below, so no
-       text shifts and the outer width stays identical (border-box). */
+    /* The tool card is a neutral surface; its kind is carried by the 2.5px
+       leading rule alone (--c-card-tool-rule). The rule is compensated by a
+       smaller left padding on every row below, so no text shifts and the outer
+       width stays identical (border-box). */
     background: var(--c-card-tool);
-    border-left: 2px solid var(--c-card-tool-rule);
+    /* Hairline box on the three sides the rule does not paint — same anatomy as
+       the thinking card, so a white card on the slate canvas has an edge. The
+       declaration after it keeps the left inset at 2.5px, exactly as before. */
+    border: 1px solid var(--c-border);
+    border-left: 2.5px solid var(--c-card-tool-rule);
     overflow: hidden;
 }
 
@@ -26,10 +31,10 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
-    /* The right gutter holds the expander, which is pinned to the card's edge
-       and centred on the whole summary — it belongs to the card, not to the
-       title row, so nothing in the flow competes for that corner. */
-    padding: 6px 20px 6px 8px;
+    /* No gutter is reserved for the expander — it is the last cell of the title
+       row. The 10px right padding is what puts every card kind's chevron the
+       same distance from the card edge. */
+    padding: 6px 10px 6px 8px;
     position: relative;
     cursor: pointer;
     user-select: none;
@@ -48,11 +53,14 @@
     border-bottom: 1px solid var(--ts-cloud, var(--c-border));
 }
 
-/* Row 1 — title row. */
+/* Row 1 — title row. Pinned to 22px in every card kind, so four cards stacked in
+   one transcript line up on the same bar even though their glyph mix differs
+   (Latin runs and CJK fallbacks have different metrics). */
 .tool-call-group-head {
     display: flex;
     align-items: center;
     gap: 6px;
+    height: 22px;
 }
 
 /* The card's kind mark, before the title: the scan band. Ink is the card's own
@@ -66,7 +74,7 @@
 .tool-call-group-label {
     flex: 1;
     min-width: 0;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 500;
     white-space: nowrap;
     overflow: hidden;
@@ -86,24 +94,20 @@
 }
 
 .tool-call-group-chevron {
-    /* inline-flex so the 90° open-state rotation actually applies (transforms
-       are ignored on non-replaced inline boxes) and the SVG centres itself. */
+    /* inline-flex so the open-state rotation actually applies (transforms are
+       ignored on non-replaced inline boxes) and the SVG centres itself. */
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    /* Pinned to the card's right edge and centred on the content it opens:
-       collapsed that is the three-row summary, open it is the title row. */
-    position: absolute;
-    top: 50%;
-    right: 5px;
-    transform: translateY(-50%);
-    font-size: 11px;
+    flex-shrink: 0;
+    font-size: 10px;
     line-height: 1;
-    color: var(--ts-pewter, var(--c-muted));
+    color: var(--ts-silver, var(--c-placeholder));
+    transition: transform 0.18s var(--ts-ease, ease);
 }
 
 .tool-call-group-details[open] .tool-call-group-chevron {
-    transform: translateY(-50%) rotate(90deg);
+    transform: rotate(180deg);
 }
 
 /* Rows 2–3 — running tool preview. */

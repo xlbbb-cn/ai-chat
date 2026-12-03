@@ -337,6 +337,7 @@ const zhTW: Messages = {
 
     chat: {
         thoughtProcess: "思考過程",
+        reasoningNow: "推理中",
         tokenUsage: "Token 用量",
         retryTitle: "重試這則未完成的使用者訊息",
         exportTitle: "將這則回覆匯出為 PDF",

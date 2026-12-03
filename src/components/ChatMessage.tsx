@@ -43,6 +43,7 @@ import {
   faCircleInfo,
   faCodeBranch,
   faFileArrowDown,
+  faChevronDown,
   faImages,
   faPen,
   faPenToSquare,
@@ -973,23 +974,95 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
   const diagrams = rendered.diagrams;
   const [reasoningOpen, setReasoningOpen] = useState(false);
 
-  // Collapsed-state live preview: the last three reasoning lines are rendered
-  // into a 2-row viewport over a 3-row track. When a new line arrives the
-  // track re-mounts (keyed by line count) and replays the scroll-up tick:
-  // the oldest line scrolls out of the viewport while fading away, the other
-  // two step up one row.
-  const reasoningPreview = useMemo(() => {
-    const lines = reasoningContent
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l.length > 0);
-    return {
-      older: lines[lines.length - 3] ?? "",
-      previous: lines[lines.length - 2] ?? "",
-      current: lines[lines.length - 1] ?? "",
-      lineCount: lines.length,
-    };
+  // Collapsed-state peek: two lines with fixed jobs, taken from the tail of the
+  // reasoning stream. The lead is the newest-but-one unit (the sentence that is
+  // being concluded from), the detail the unit that follows it — the fragment
+  // still arriving, or the consequence drawn from the lead. Only the tail is
+  // scanned: the peek never shows anything older than its own two lines, and
+  // re-splitting a whole long stream on every token would be quadratic.
+  const reasoningPeek = useMemo(() => {
+    const tailRaw =
+      reasoningContent.length > 900
+        ? reasoningContent.slice(-900)
+        : reasoningContent;
+    // Fenced code is noise in a glance: strip whole fences, and an unclosed one
+    // (a block that is still streaming) runs to the end of the tail.
+    const tail = tailRaw.replace(/```[\s\S]*?(?:```|$)/g, " ");
+    const units = tail
+      .split(/\n+/)
+      .flatMap((line) => line.split(/(?<=[。．！？!?；;])\s*|(?<=\.)\s+/u))
+      .map((unit) =>
+        unit
+          .replace(/^\s*(?:[-*•]|\d+[.)]|>|#+)\s+/, "")
+          .replace(/__|[*`~]/g, "")
+          .replace(/\s+/g, " ")
+          .trim(),
+      )
+      .filter((unit) => unit.length > 1);
+    if (units.length === 1 && units[0].length > 60) {
+      // One long run-on sentence: break it at its last clause boundary so both
+      // rows carry something — the shape punctuation would have given it.
+      const runOn = units[0];
+      const cut = Math.max(
+        runOn.lastIndexOf("，"),
+        runOn.lastIndexOf("："),
+        runOn.lastIndexOf(","),
+        runOn.lastIndexOf("、"),
+      );
+      if (cut > 20 && cut < runOn.length - 12) {
+        return {
+          lead: runOn.slice(0, cut).replace(/[，,、：:]$/, ""),
+          detail: runOn.slice(cut + 1).trim(),
+        };
+      }
+    }
+    if (units.length === 0) return { lead: "", detail: "" };
+    if (units.length === 1) return { lead: units[0], detail: "" };
+    return { lead: units[units.length - 2], detail: units[units.length - 1] };
   }, [reasoningContent]);
+
+  // Live reasoning clock, for the turn that is streaming right now. The
+  // persisted measurement below takes over the moment the turn ends.
+  const [reasoningElapsed, setReasoningElapsed] = useState<number | null>(null);
+  const reasoningStartRef = useRef<number | null>(null);
+  const hasReasoning = reasoningContent.length > 0;
+  // The clock covers the thinking phase, not the whole turn: it stops at the
+  // first answer token, which is exactly where the backend closes this round's
+  // `reasoning_ms`. Without that it kept running through the tool rounds and the
+  // answer, showing a number that then snapped back when the turn settled.
+  const hasAnswer =
+    typeof message.content === "string"
+      ? message.content.trim().length > 0
+      : message.content.some(
+          (part) => part.type === "text" && part.text.trim().length > 0,
+        );
+  useEffect(() => {
+    if (!hasReasoning || !message.streaming || hasAnswer) return;
+    if (reasoningStartRef.current === null) {
+      reasoningStartRef.current = Date.now();
+    }
+    const tick = () => {
+      const started = reasoningStartRef.current;
+      if (started !== null) setReasoningElapsed(Date.now() - started);
+    };
+    tick();
+    const id = window.setInterval(tick, 200);
+    return () => window.clearInterval(id);
+  }, [hasReasoning, message.streaming, hasAnswer]);
+  // Once the turn is over the persisted measurement wins: `reasoning_ms` is the
+  // backend's per-request thinking phase, summed over the turn and stored in the
+  // row's `usage_meta` (`chat-usage` → `settleTurnStats`), so a reloaded
+  // conversation prints the same number the live card printed. While the turn
+  // streams that field does not exist yet and the local clock runs instead.
+  const measuredReasoningMs =
+    !message.streaming && message.usage_meta?.reasoning_ms != null
+      ? message.usage_meta.reasoning_ms
+      : null;
+  const displayedReasoningMs = measuredReasoningMs ?? reasoningElapsed;
+  const reasoningSeconds =
+    displayedReasoningMs === null
+      ? null
+      : `${(displayedReasoningMs / 1000).toFixed(1)}s`;
 
   // Live reply rendering happens outside React: the markdown subtree is
   // written imperatively only when the rendered HTML changes, and the pen is
@@ -1326,15 +1399,15 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
 
         {reasoningContent && (
           <details
-            className="message-reasoning"
+            className={`message-reasoning${message.streaming ? " live" : ""}`}
             open={reasoningOpen}
             onToggle={(e) => setReasoningOpen((e.target as HTMLDetailsElement).open)}
           >
             <summary className="message-reasoning-summary">
               <span className="message-reasoning-head">
-                {/* The card's kind mark, before the title. It flickers while
-                    the reasoning streams and freezes into a still lattice once
-                    the card is only a record — same box either way. */}
+                {/* The card's kind mark, before the title. It breathes while the
+                    reasoning streams and freezes into a still lattice once the
+                    card is only a record — same box either way. */}
                 <DotMatrix
                   className="message-reasoning-mark"
                   size={14}
@@ -1344,25 +1417,25 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
                   paused={!message.streaming}
                 />
                 <span className="message-reasoning-title">{t("chat.thoughtProcess")}</span>
+                {message.streaming && (
+                  <span className="message-reasoning-state">{t("chat.reasoningNow")}</span>
+                )}
+                <span className="message-reasoning-meta">
+                  {reasoningSeconds !== null && (
+                    <span className="message-reasoning-time">{reasoningSeconds}</span>
+                  )}
+                  <span className="message-reasoning-chevron" aria-hidden="true">
+                    <FontAwesomeIcon icon={faChevronDown} />
+                  </span>
+                </span>
               </span>
-              {!reasoningOpen && reasoningPreview.current && (
-                <span
-                  className={`reasoning-preview ${message.streaming ? "reasoning-preview-live" : ""}`}
-                  aria-hidden="true"
-                >
-                  <span
-                    className="reasoning-preview-track"
-                    key={reasoningPreview.lineCount}
-                  >
-                    <span className="reasoning-preview-line reasoning-preview-old">
-                      {reasoningPreview.older || "\u00A0"}
-                    </span>
-                    <span className="reasoning-preview-line reasoning-preview-prev">
-                      {reasoningPreview.previous || "\u00A0"}
-                    </span>
-                    <span className="reasoning-preview-line reasoning-preview-cur">
-                      {reasoningPreview.current}
-                    </span>
+              {!reasoningOpen && reasoningPeek.lead && (
+                <span className="reasoning-peek" aria-hidden="true">
+                  <span className="reasoning-peek-line reasoning-peek-lead">
+                    {reasoningPeek.lead}
+                  </span>
+                  <span className="reasoning-peek-line reasoning-peek-detail">
+                    {reasoningPeek.detail || "\u00A0"}
                   </span>
                 </span>
               )}

@@ -50,8 +50,8 @@
 
   /* ══════════════════════════════════════════════════════════════════
      Design tokens (light) — see docs/agents/DESIGN.md for the full contract.
-     A monochrome-plus-one system: Pure White canvas, three shades of
-     Carbon Dark for the text hierarchy, and Electric Blue as the only
+     A monochrome-plus-one system: a cool slate canvas under pure-white
+     surfaces, three shades of Carbon Dark for the text hierarchy, and
      chromatic colour — reserved for primary actions. No gradients, no
      elevation: depth comes from whitespace and hairlines alone.
      ══════════════════════════════════════════════════════════════════ */
@@ -67,12 +67,12 @@
     "MiSans", "Microsoft YaHei", monospace;
 
   /* Surfaces */
-  --c-bg: #FFFFFF;
-  /* Pure White — the canvas */
+  --c-bg: #F8FAFC;
+  /* Slate 50 — the canvas */
   --c-surface: #FFFFFF;
-  /* Pure White — panels, popups, cards */
-  --c-surface-2: #F4F4F4;
-  /* Light Ash — alternate surface */
+  /* Pure White — one step above the canvas: panels, cards, inputs */
+  --c-surface-2: #F1F5F9;
+  /* Slate 100 — alternate surface */
   --c-hover: rgba(23, 26, 32, 0.04);
   --c-active: rgba(23, 26, 32, 0.07);
 
@@ -97,15 +97,15 @@
   --icon-chevron: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3e%3cpath d='M1.5 1.75 5 4.25 8.5 1.75' fill='none' stroke='%23000' stroke-width='1.25' stroke-linecap='butt' stroke-linejoin='miter'/%3e%3c/svg%3e");
 
   /* Hairlines — separation without borders */
-  --c-border: #EEEEEE;
-  /* Cloud Gray */
-  --c-border-s: #F4F4F4;
-  --c-border-i: #D0D1D2;
-  /* Pale Silver — input + card outlines */
-  --c-bg-secondary: #F4F4F4;
-  --c-code: #F4F4F4;
-  --c-reason: #F4F4F4;
-  --c-reason-b: #D0D1D2;
+  --c-border: #E2E8F0;
+  /* Slate 200 */
+  --c-border-s: #F1F5F9;
+  --c-border-i: #CBD5E1;
+  /* Slate 300 — input + card outlines */
+  --c-bg-secondary: #F1F5F9;
+  --c-code: #F1F5F9;
+  --c-reason: #F1F5F9;
+  --c-reason-b: #E2E8F0;
   --c-toolbar: rgba(255, 255, 255, 0.62);
   /* frosted-glass nav */
   /* Ambient empty-state field (see AmbientField.tsx). Two inks, one job each:
@@ -208,13 +208,13 @@
      The tints stay low-saturation and the rules are legible ink, so thinking /
      tool / plan / background cards read apart without becoming a second
      accent. Semantic kinds reuse the accent / success tokens below. */
-  --c-card-think: #F3F1FB;
+  --c-card-think: var(--c-surface);
   --c-card-think-rule: #6A5CAE;
-  --c-card-tool: #EEF3FA;
+  --c-card-tool: var(--c-surface);
   --c-card-tool-rule: #4E6689;
-  --c-card-plan: var(--c-accent-soft);
+  --c-card-plan: var(--c-surface);
   --c-card-plan-rule: var(--c-accent-text);
-  --c-card-bg-task: var(--c-success-soft);
+  --c-card-bg-task: var(--c-surface);
   --c-card-bg-task-rule: var(--c-success);
 
   /* Elevation — deliberately none. Layering is z-index + opacity only,
@@ -450,13 +450,13 @@
 
   /* Transcript card tints — dark: low-alpha washes over the canvas, with the
      rules lifted so a title still reads on the tinted surface. */
-  --c-card-think: rgba(154, 140, 230, 0.12);
+  --c-card-think: var(--c-surface);
   --c-card-think-rule: #B9ACEA;
-  --c-card-tool: rgba(120, 150, 200, 0.10);
+  --c-card-tool: var(--c-surface);
   --c-card-tool-rule: #9DB6D6;
-  --c-card-plan: var(--c-accent-soft);
+  --c-card-plan: var(--c-surface);
   --c-card-plan-rule: var(--c-accent-text);
-  --c-card-bg-task: var(--c-success-soft);
+  --c-card-bg-task: var(--c-surface);
   --c-card-bg-task-rule: var(--c-success);
 
   --shadow-sm: none;

@@ -384,6 +384,7 @@ const en = {
 
     chat: {
         thoughtProcess: "Thought Process",
+        reasoningNow: "Reasoning",
         tokenUsage: "Token usage",
         retryTitle: "Retry this unfinished user message",
         exportTitle: "Export this reply to PDF",
