@@ -303,6 +303,73 @@ pub(crate) async fn read_workspace_file_bytes(
     Ok(STANDARD.encode(bytes))
 }
 
+/// Largest image a reply may embed (8 MiB before base64).
+///
+/// Tighter than the mention cap on purpose: a mention is a file the user chose
+/// to attach, while a markdown image is fetched on every render of a streamed
+/// reply, and a multi-megabyte payload would stall the webview.
+const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// The MIME type of one image extension, or `None` when it is not a renderable
+/// image.
+///
+/// A display whitelist: every entry paints inside an `<img>` without executing
+/// anything (an SVG in an image context is inert), and anything else stays
+/// prose.
+fn image_mime(ext: &str) -> Option<&'static str> {
+    match ext.to_ascii_lowercase().as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "bmp" => Some("image/bmp"),
+        "svg" => Some("image/svg+xml"),
+        "ico" => Some("image/x-icon"),
+        "avif" => Some("image/avif"),
+        _ => None,
+    }
+}
+
+/// Read one workspace image as a complete `data:` URL, for a local `![](path)`
+/// in a reply.
+///
+/// A model writes the path, so it is untrusted: it goes through the same
+/// sandbox every other workspace read uses (`crate::tools::paths` — absolute,
+/// `..`-climbing and either-separator spellings included), and refuses
+/// anything that is not an image or is too large. The webview has no
+/// filesystem access of its own, so this command is the only thing between a
+/// path in a reply and a rendered picture.
+pub(crate) async fn read_workspace_image(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<String, String> {
+    let root = workspace_root(&state)?;
+    let relative = crate::tools::paths::normalize_input_path(&path);
+    if relative.trim().is_empty() {
+        return Err("the image names no file".to_string());
+    }
+    let resolved = crate::tools::paths::resolve_safe_path(&root, &relative)?;
+    if !resolved.exists() {
+        return Err(format!("{relative} is not in the workspace"));
+    }
+    let mime = image_mime(
+        resolved
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or_default(),
+    )
+    .ok_or_else(|| format!("{relative} is not an image type that renders here"))?;
+    let meta = std::fs::metadata(&resolved).map_err(|e| format!("{relative}: {e}"))?;
+    if meta.len() > MAX_IMAGE_BYTES {
+        return Err(format!(
+            "{relative} is too large to embed ({} bytes, limit {MAX_IMAGE_BYTES})",
+            meta.len()
+        ));
+    }
+    let bytes = std::fs::read(&resolved).map_err(|e| format!("{relative}: {e}"))?;
+    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+}
+
 // ─── Pasted / dropped files ──────────────────────────────────────────────────
 
 /// Workspace-relative folder that receives composer pastes.
@@ -675,6 +742,27 @@ mod tests {
     #[test]
     fn rejects_a_start_past_the_end() {
         assert!(slice_lines("a\nb", Some(5), None).is_err());
+    }
+
+    #[test]
+    fn only_image_extensions_render() {
+        for (ext, mime) in [
+            ("png", Some("image/png")),
+            ("jpg", Some("image/jpeg")),
+            ("jpeg", Some("image/jpeg")),
+            ("gif", Some("image/gif")),
+            ("webp", Some("image/webp")),
+            ("bmp", Some("image/bmp")),
+            ("svg", Some("image/svg+xml")),
+            ("ico", Some("image/x-icon")),
+            ("avif", Some("image/avif")),
+            ("PNG", Some("image/png")),
+            ("exe", None),
+            ("txt", None),
+            ("", None),
+        ] {
+            assert_eq!(image_mime(ext), mime, "{ext} should {mime:?}");
+        }
     }
 
     #[test]

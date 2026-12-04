@@ -68,7 +68,9 @@ export async function getConfig(): Promise<AppConfig> {
  * is stored. Returns the app-data-relative path plus a `data:` URL for the
  * preview.
  */
-export async function setChatBackground(sourcePath: string): Promise<ChatBackground> {
+export async function setChatBackground(
+  sourcePath: string,
+): Promise<ChatBackground> {
   return invoke("set_chat_background", { sourcePath });
 }
 
@@ -136,7 +138,9 @@ export async function getWorkspaceDir(): Promise<string> {
  * emits `workspace-changed`, so the rest of the UI reloads on its own. Refused
  * while a turn is streaming.
  */
-export async function setWorkspaceDir(workspaceDir: string | null): Promise<string> {
+export async function setWorkspaceDir(
+  workspaceDir: string | null,
+): Promise<string> {
   return invoke("set_workspace_dir", { workspaceDir });
 }
 
@@ -229,7 +233,10 @@ export async function saveFigure(request: {
   id: string;
   pngBase64: string;
 }): Promise<SavedFigure> {
-  return invoke("save_figure", { id: request.id, pngBase64: request.pngBase64 });
+  return invoke("save_figure", {
+    id: request.id,
+    pngBase64: request.pngBase64,
+  });
 }
 
 /** Open `<workspace>/figures` in the OS file manager. */
@@ -260,6 +267,19 @@ export async function openWorkspaceTarget(
   mode: "open" | "reveal",
 ): Promise<void> {
   return invoke("open_workspace_target", { path, mode });
+}
+
+/**
+ * Read one workspace image as a complete `data:` URL, for a local `![](path)`
+ * in a reply.
+ *
+ * The backend re-validates: the path resolves inside the workspace (absolute
+ * and `..`-climbing spellings included), the extension is an image type, and
+ * the file fits under the size cap. A refusal falls back to the alt text, so a
+ * reply never shows a broken glyph.
+ */
+export async function readWorkspaceImage(path: string): Promise<string> {
+  return invoke("read_workspace_image", { path });
 }
 
 /**
@@ -508,7 +528,9 @@ export async function fetchModels(endpoint?: {
  * and re-downloads it weekly, serving the file (even a stale one) when the
  * network is down; pass `force` to bypass both caches.
  */
-export async function fetchModelMetadata(force = false): Promise<ModelMetadata[]> {
+export async function fetchModelMetadata(
+  force = false,
+): Promise<ModelMetadata[]> {
   return invoke("fetch_model_metadata", { force });
 }
 
@@ -620,12 +642,17 @@ export async function listArchivedSkills(): Promise<ArchivedSkill[]> {
 // ─── Update check (GitHub Releases) ──────────────────────────────────────────
 
 /** Fetch the newest published GitHub release and compare it with this build. */
-export async function checkUpdate(includePrerelease?: boolean): Promise<UpdateInfo> {
+export async function checkUpdate(
+  includePrerelease?: boolean,
+): Promise<UpdateInfo> {
   return invoke("check_update", { includePrerelease });
 }
 
 /** Download a release asset; resolves with the path it was saved to. */
-export async function downloadUpdate(assetName: string, downloadUrl: string): Promise<string> {
+export async function downloadUpdate(
+  assetName: string,
+  downloadUrl: string,
+): Promise<string> {
   return invoke("download_update", { assetName, downloadUrl });
 }
 
@@ -653,7 +680,9 @@ export async function getAppVersion(): Promise<string> {
 export async function onUpdateDownloadProgress(
   cb: (progress: UpdateDownloadProgress) => void,
 ): Promise<UnlistenFn> {
-  return listen<UpdateDownloadProgress>("update-download-progress", (e) => cb(e.payload));
+  return listen<UpdateDownloadProgress>("update-download-progress", (e) =>
+    cb(e.payload),
+  );
 }
 
 /**
@@ -676,7 +705,9 @@ export async function stopChatCompletion(sessionId: string): Promise<boolean> {
  * with the global default and read as a mid-session switch (which the pin rule
  * forbids and the un-pinned rule compacts for).
  */
-export async function getSessionModel(sessionId: string): Promise<string | null> {
+export async function getSessionModel(
+  sessionId: string,
+): Promise<string | null> {
   return invoke("get_session_model", { sessionId });
 }
 
@@ -775,11 +806,15 @@ export interface SessionActivityView {
  * this window's session id, so the caller can mark "you" instead of showing a
  * session its own badge.
  */
-export async function listSessionActivity(viewer?: string): Promise<SessionActivityView[]> {
+export async function listSessionActivity(
+  viewer?: string,
+): Promise<SessionActivityView[]> {
   return invoke("list_session_activity", { viewer });
 }
 
-export async function getTurnSnapshot(sessionId: string): Promise<TurnSnapshot | null> {
+export async function getTurnSnapshot(
+  sessionId: string,
+): Promise<TurnSnapshot | null> {
   return invoke("get_turn_snapshot", { sessionId });
 }
 
@@ -789,7 +824,9 @@ export async function getTurnSnapshot(sessionId: string): Promise<TurnSnapshot |
  * Start a silent maintenance pass. Returns as soon as the backend claimed the
  * run; the outcome arrives through `onEvolutionMaintenanceState`.
  */
-export async function startEvolutionMaintenance(modelOverride?: string): Promise<void> {
+export async function startEvolutionMaintenance(
+  modelOverride?: string,
+): Promise<void> {
   return invoke("start_evolution_maintenance", { modelOverride });
 }
 
@@ -831,7 +868,9 @@ export async function getStartupMaintenanceState(): Promise<StartupMaintenanceSt
 export async function onStartupMaintenance(
   cb: (state: StartupMaintenanceState) => void,
 ): Promise<UnlistenFn> {
-  return listen<StartupMaintenanceState>("startup-maintenance", (e) => cb(e.payload));
+  return listen<StartupMaintenanceState>("startup-maintenance", (e) =>
+    cb(e.payload),
+  );
 }
 
 // ─── Delay timers ────────────────────────────────────────────────────────────
@@ -938,7 +977,11 @@ export async function stopServeProcess(serveId: string): Promise<string> {
  * window shows the title / body at the screen's bottom-right. Never awaited
  * by the turn that raised it — a notification failure must not fail the turn.
  */
-export async function showNotifyCard(title: string, body: string, kind: string): Promise<void> {
+export async function showNotifyCard(
+  title: string,
+  body: string,
+  kind: string,
+): Promise<void> {
   await invoke("show_notify_card", { title, body, kind });
 }
 
@@ -1132,14 +1175,31 @@ export async function chatCompletion(
   const unTaskError = await listen<AgentTaskEvent>("agent-task-error", (e) => {
     callbacks.onAgentTaskError?.(e.payload);
   });
-  const unPlanStart = await listen<{ task_count: number }>("agent-plan-start", (e) => {
-    callbacks.onAgentPlanStart?.(e.payload.task_count);
-  });
-  const unAggDone = await listen<{ task_count: number }>("agent-aggregate-done", (e) => {
-    callbacks.onAgentAggregateDone?.(e.payload?.task_count ?? 0);
-  });
+  const unPlanStart = await listen<{ task_count: number }>(
+    "agent-plan-start",
+    (e) => {
+      callbacks.onAgentPlanStart?.(e.payload.task_count);
+    },
+  );
+  const unAggDone = await listen<{ task_count: number }>(
+    "agent-aggregate-done",
+    (e) => {
+      callbacks.onAgentAggregateDone?.(e.payload?.task_count ?? 0);
+    },
+  );
 
-  unlisteners.push(unToken, unReasoning, unRetry, unDone, unError, unTaskStart, unTaskDone, unTaskError, unPlanStart, unAggDone);
+  unlisteners.push(
+    unToken,
+    unReasoning,
+    unRetry,
+    unDone,
+    unError,
+    unTaskStart,
+    unTaskDone,
+    unTaskError,
+    unPlanStart,
+    unAggDone,
+  );
 
   invoke("chat_completion", {
     messages: messages.map((m) => ({
@@ -1201,12 +1261,12 @@ export async function saveHistory(
   //
   // A converted PDF mention is stored by path instead of by text: its Markdown
   // is already in `content`, and the two copies would double the row.
-  const stored = attachments && attachments.length > 0
-    ? compactAttachmentsForDb(attachments)
-    : undefined;
-  const attachmentsJson = stored && stored.length > 0
-    ? JSON.stringify(stored)
-    : null;
+  const stored =
+    attachments && attachments.length > 0
+      ? compactAttachmentsForDb(attachments)
+      : undefined;
+  const attachmentsJson =
+    stored && stored.length > 0 ? JSON.stringify(stored) : null;
   return invoke("save_history", {
     sessionId,
     role,
@@ -1271,12 +1331,18 @@ export interface HistorySessionSummary {
  * id, message content or the first user message; omit it to list everything.
  * The payload never contains full message bodies.
  */
-export async function listHistorySessions(keyword?: string): Promise<HistorySessionSummary[]> {
-  return invoke("list_history_sessions", { keyword: keyword?.trim() ? keyword : null });
+export async function listHistorySessions(
+  keyword?: string,
+): Promise<HistorySessionSummary[]> {
+  return invoke("list_history_sessions", {
+    keyword: keyword?.trim() ? keyword : null,
+  });
 }
 
 /** Load every message of one session, oldest first (no truncation). */
-export async function loadSessionMessages(sessionId: string): Promise<HistoryRecord[]> {
+export async function loadSessionMessages(
+  sessionId: string,
+): Promise<HistoryRecord[]> {
   return invoke("load_session_messages", { sessionId });
 }
 
@@ -1297,7 +1363,7 @@ export async function listSessionMeta(): Promise<SessionMeta[]> {
 
 export async function updateSessionMeta(
   sessionId: string,
-  fields: { title?: string; favorite?: boolean; archived?: boolean }
+  fields: { title?: string; favorite?: boolean; archived?: boolean },
 ): Promise<void> {
   return invoke("update_session_meta", {
     sessionId,
@@ -1321,7 +1387,7 @@ export async function deleteMessage(messageId: number): Promise<void> {
  */
 export async function deleteMessagesAfter(
   sessionId: string,
-  afterMessageId: number
+  afterMessageId: number,
 ): Promise<number> {
   return invoke("delete_messages_after", { sessionId, afterMessageId });
 }
@@ -1329,9 +1395,13 @@ export async function deleteMessagesAfter(
 export async function forkSession(
   sourceSessionId: string,
   newSessionId: string,
-  upToMessageId: number
+  upToMessageId: number,
 ): Promise<number> {
-  return invoke("fork_session", { sourceSessionId, newSessionId, upToMessageId });
+  return invoke("fork_session", {
+    sourceSessionId,
+    newSessionId,
+    upToMessageId,
+  });
 }
 
 export async function listMcpServers(): Promise<McpServer[]> {
@@ -1402,7 +1472,9 @@ export async function listPlugins(): Promise<PluginView[]> {
   return invoke("list_plugins");
 }
 
-export async function getPluginConfig(pluginId: string): Promise<PluginConfigView> {
+export async function getPluginConfig(
+  pluginId: string,
+): Promise<PluginConfigView> {
   return invoke("get_plugin_config", { pluginId });
 }
 
@@ -1418,7 +1490,9 @@ export async function savePluginConfig(
   return invoke("save_plugin_config", { pluginId, values });
 }
 
-export async function resetPluginConfig(pluginId: string): Promise<PluginConfigView> {
+export async function resetPluginConfig(
+  pluginId: string,
+): Promise<PluginConfigView> {
   return invoke("reset_plugin_config", { pluginId });
 }
 
@@ -1450,7 +1524,9 @@ export async function exportPluginPackage(
  * A plugin the archive replaces is stopped first: its instances still run the
  * code that was just removed from disk.
  */
-export async function importPluginPackage(path: string): Promise<PluginImportReport> {
+export async function importPluginPackage(
+  path: string,
+): Promise<PluginImportReport> {
   return invoke("import_plugin_package", { path });
 }
 
@@ -1465,7 +1541,9 @@ export async function getPluginLogs(
   return invoke("get_plugin_logs", { pluginId, limit });
 }
 
-export async function getPluginBusRecords(limit = 24): Promise<PluginBusRecord[]> {
+export async function getPluginBusRecords(
+  limit = 24,
+): Promise<PluginBusRecord[]> {
   return invoke("get_plugin_bus_records", { limit });
 }
 
@@ -1563,11 +1641,15 @@ export async function getAgentOrchestration(): Promise<AgentOrchestration> {
   return invoke("get_agent_orchestration");
 }
 
-export async function saveAgentOrchestration(orchestration: AgentOrchestration): Promise<void> {
+export async function saveAgentOrchestration(
+  orchestration: AgentOrchestration,
+): Promise<void> {
   return invoke("save_agent_orchestration", { orchestration });
 }
 
-export async function listAgentMissions(sessionId: string): Promise<AgentMissionSnapshot[]> {
+export async function listAgentMissions(
+  sessionId: string,
+): Promise<AgentMissionSnapshot[]> {
   return invoke("list_agent_missions", { sessionId });
 }
 
@@ -1575,7 +1657,9 @@ export async function listAgentMissions(sessionId: string): Promise<AgentMission
  * Deliverable files produced in this chat session
  * (`.data/deliver/<session-id>/<batch>/…`), newest batch first.
  */
-export async function listDeliverables(sessionId: string): Promise<DeliverableBatch[]> {
+export async function listDeliverables(
+  sessionId: string,
+): Promise<DeliverableBatch[]> {
   return invoke("list_deliverables", { sessionId });
 }
 
@@ -1643,11 +1727,15 @@ export interface InteractionLogDetail {
   metadata: string;
 }
 
-export async function listInteractions(sessionId: string): Promise<InteractionLogRecord[]> {
+export async function listInteractions(
+  sessionId: string,
+): Promise<InteractionLogRecord[]> {
   return invoke("list_interactions", { sessionId });
 }
 
-export async function getInteraction(id: number): Promise<InteractionLogDetail> {
+export async function getInteraction(
+  id: number,
+): Promise<InteractionLogDetail> {
   return invoke("get_interaction", { id });
 }
 
@@ -1701,11 +1789,16 @@ export interface SessionStats {
 }
 
 /** Session analysis report: token usage, cache hit/miss, context and tools. */
-export async function getSessionStats(sessionId: string): Promise<SessionStats> {
+export async function getSessionStats(
+  sessionId: string,
+): Promise<SessionStats> {
   return invoke("get_session_stats", { sessionId });
 }
 
-export async function saveMarkdownFile(path: string, content: string): Promise<void> {
+export async function saveMarkdownFile(
+  path: string,
+  content: string,
+): Promise<void> {
   return invoke("save_markdown_file", { path, content });
 }
 
@@ -1716,7 +1809,10 @@ export async function saveMarkdownFile(path: string, content: string): Promise<v
  * document out but cannot write a PDF file. Rejects with `NO_PDF_ENGINE` when
  * no browser is installed.
  */
-export async function exportPdf(html: string, outPath: string): Promise<string> {
+export async function exportPdf(
+  html: string,
+  outPath: string,
+): Promise<string> {
   return invoke("app_export_pdf", { html, outPath });
 }
 

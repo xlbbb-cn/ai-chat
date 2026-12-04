@@ -2853,6 +2853,7 @@ pub fn run() {
             ipc::workspace::list_workspace_files,
             ipc::workspace::read_workspace_file_range,
             ipc::workspace::read_workspace_file_bytes,
+            ipc::workspace::read_workspace_image,
             ipc::workspace::save_pasted_file,
             ipc::workspace::import_workspace_paths,
             ipc::workspace::convert_pdf_mention,

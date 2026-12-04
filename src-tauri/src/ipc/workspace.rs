@@ -41,6 +41,14 @@ pub(crate) async fn read_workspace_file_bytes(
 }
 
 #[tauri::command]
+pub(crate) async fn read_workspace_image(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<String, String> {
+    crate::workspace_files::read_workspace_image(state, path).await
+}
+
+#[tauri::command]
 pub(crate) async fn save_pasted_file(
     state: State<'_, AppState>,
     name: String,

@@ -43,7 +43,7 @@ import {
 } from "../utils/mermaidDiagrams";
 import { mentionDisplayName } from "../composerFiles";
 import { splitBubbles } from "../bubbles";
-import { openWorkspaceTarget } from "../api";
+import { openWorkspaceTarget, readWorkspaceImage } from "../api";
 // `t` (module-level) is used by the markdown-it renderer rules, which run
 // outside the React tree; the hook keeps the component re-rendering on change.
 import { takeGenerationStopped, t as text, useI18n } from "../i18n";
@@ -74,6 +74,41 @@ import { writeText as tauriWriteText } from "@tauri-apps/plugin-clipboard-manage
  */
 const SAFE_IMAGE_SRC =
   /^(?:https?:\/\/|data:image\/(?:png|jpe?g|gif|webp|bmp);base64,)/i;
+
+/**
+ * Sources a reply may embed that live inside the workspace.
+ *
+ * A markdown image source is by definition meant as a picture, so the only
+ * question is where it lives: a remote URL or an inline raster renders as it
+ * stands (`SAFE_IMAGE_SRC`), anything else is attempted as a workspace path —
+ * and only when it names an image file. The Rust sandbox decides whether the
+ * path really resolves; a refusal falls back to the alt text.
+ */
+const LOCAL_IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg|ico|avif)$/i;
+
+/** `src` as a workspace path, or `null` when it is not one. */
+function localImageSrc(src: string): string | null {
+  let trimmed = src.trim();
+  if (!trimmed || trimmed.includes("://")) return null;
+  // markdown-it percent-encodes a link destination (`E:\ws\pic.png` arrives
+  // as `E:%5Cws%5Cpic.png`), so decode before the extension test and before
+  // the sandbox sees the path. A `%` that is not an encoding is refused.
+  try {
+    trimmed = decodeURIComponent(trimmed);
+  } catch {
+    return null;
+  }
+  // markdown-it's typographer turns a leading `..` into the ellipsis glyph
+  // (`..\pic.png` arrives as `…\pic.png`); restore it like `filePathToken`.
+  const unellipsed = trimmed.startsWith("…")
+    ? ".." + trimmed.slice(1)
+    : trimmed;
+  return LOCAL_IMAGE_EXT.test(unellipsed) ? unellipsed : null;
+}
+
+/** A 1×1 transparent GIF: the placeholder src until the sandbox answers. */
+const TRANSPARENT_PIXEL =
+  "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
 /**
  * Build the reply renderer.
@@ -121,17 +156,29 @@ function createMarkdown(): MarkdownIt {
   instance.renderer.rules.link_close = () => "</span>";
 
   // `image` is the one markdown rule that emits a live element from text, so
-  // its source is vetted here instead of relying on link validation.
+  // its source is vetted here instead of relying on link validation. A source
+  // that is neither a remote URL nor an inline raster may still be a workspace
+  // path: it renders as a placeholder the layout effect fills from the Rust
+  // sandbox (`hydrateLocalImages`), and falls back to its alt text when the
+  // sandbox refuses it.
   instance.renderer.rules.image = (tokens, idx, options, _env, self) => {
     const token = tokens[idx];
     const src = token.attrGet("src") ?? "";
     const alt = token.content ?? "";
-    if (!SAFE_IMAGE_SRC.test(src)) return escapeHtml(alt || src);
-    token.attrSet("alt", alt);
-    token.attrSet("loading", "lazy");
-    token.attrSet("referrerpolicy", "no-referrer");
-    token.attrJoin("class", "message-image");
-    return self.renderToken(tokens, idx, options);
+    if (SAFE_IMAGE_SRC.test(src)) {
+      token.attrSet("alt", alt);
+      token.attrSet("loading", "lazy");
+      token.attrSet("referrerpolicy", "no-referrer");
+      token.attrJoin("class", "message-image");
+      return self.renderToken(tokens, idx, options);
+    }
+    const local = localImageSrc(src);
+    if (local) {
+      return `<img class="message-image message-image-local" alt="${escapeHtml(
+        alt || local,
+      )}" loading="lazy" data-local-src="${escapeHtml(local)}" src="${TRANSPARENT_PIXEL}">`;
+    }
+    return escapeHtml(alt || src);
   };
 
   // Render `$...$` / `$$...$$` formulas with KaTeX.
@@ -632,6 +679,65 @@ function filePathToken(raw: string): string | null {
   if (!/\.[A-Za-z0-9][A-Za-z0-9+.-]*$/.test(unellipsed)) return null;
   return unellipsed;
   return cleaned;
+}
+
+/**
+ * Fill the placeholder `<img>`s a local `![](path)` rendered with data URLs
+ * from the Rust sandbox.
+ *
+ * The webview cannot read a file on its own, so every local image costs one
+ * `read_workspace_image` invoke; the cache keeps a streamed rebuild from
+ * re-reading the same file, and a refused path stays refused. A refusal is
+ * silent — the alt text the markdown carried is better than a broken glyph,
+ * and a streaming reply must not interrupt itself to report a missing file.
+ */
+/** Cap on cached data URLs: a reply references a handful of images, and each
+ *  entry can hold ~10 MB of base64, so the cache is bounded FIFO — eviction
+ *  only ever costs one re-invoke, never a wrong picture. */
+const LOCAL_IMAGE_CACHE_MAX = 32;
+
+const localImageDataUrls = new Map<string, string | null>();
+
+function cacheLocalImage(src: string, dataUrl: string | null) {
+  if (localImageDataUrls.size >= LOCAL_IMAGE_CACHE_MAX) {
+    const oldest = localImageDataUrls.keys().next().value;
+    if (oldest !== undefined) localImageDataUrls.delete(oldest);
+  }
+  localImageDataUrls.set(src, dataUrl);
+}
+
+function hydrateLocalImages(root: HTMLElement) {
+  root
+    .querySelectorAll<HTMLImageElement>(
+      "img.message-image-local[data-local-src]",
+    )
+    .forEach((img) => {
+      const src = img.dataset.localSrc ?? "";
+      if (!src) return;
+      const cached = localImageDataUrls.get(src);
+      if (cached === undefined) {
+        // Reserve the slot so a rebuild mid-flight never re-reads the file.
+        cacheLocalImage(src, null);
+        readWorkspaceImage(src)
+          .then((dataUrl) => {
+            cacheLocalImage(src, dataUrl);
+            if (img.isConnected && img.dataset.localSrc === src) {
+              img.src = dataUrl;
+            }
+          })
+          .catch(() => {
+            cacheLocalImage(src, null);
+            if (!img.isConnected || img.dataset.localSrc !== src) return;
+            img.replaceWith(document.createTextNode(img.alt || src));
+          });
+        return;
+      }
+      if (cached) {
+        img.src = cached;
+      } else {
+        img.replaceWith(document.createTextNode(img.alt || src));
+      }
+    });
 }
 
 /**
@@ -1358,6 +1464,13 @@ function ChatMessageRow({
           highlightFilePaths(el);
         } catch (error) {
           console.error("File path highlighting failed", error);
+        }
+        // A local image placeholder needs the sandbox: one invoke per file,
+        // cached so a streamed rebuild never re-reads it.
+        try {
+          hydrateLocalImages(el);
+        } catch (error) {
+          console.error("Local image hydration failed", error);
         }
       }
     }
