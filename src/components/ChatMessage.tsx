@@ -1,4 +1,10 @@
-import type { BackgroundTaskState, ChatInjection, Message, MessageContent, TurnUsageMeta } from "../types";
+import type {
+  BackgroundTaskState,
+  ChatInjection,
+  Message,
+  MessageContent,
+  TurnUsageMeta,
+} from "../types";
 import {
   memo,
   useEffect,
@@ -14,7 +20,11 @@ import { DotMatrix } from "./DotMatrix";
 import MarkdownIt from "markdown-it";
 import "highlight.js/styles/github.css";
 import "katex/dist/katex.min.css";
-import { katexMathPlugin, isKatexReady, onKatexReady } from "../utils/markdownMath";
+import {
+  katexMathPlugin,
+  isKatexReady,
+  onKatexReady,
+} from "../utils/markdownMath";
 import hljs from "../utils/highlight";
 import { escapeHtml } from "../utils/format";
 import { exportHtmlAsPdf, type PdfExportResult } from "../utils/pdfExport";
@@ -33,6 +43,7 @@ import {
 } from "../utils/mermaidDiagrams";
 import { mentionDisplayName } from "../composerFiles";
 import { splitBubbles } from "../bubbles";
+import { openWorkspaceTarget } from "../api";
 // `t` (module-level) is used by the markdown-it renderer rules, which run
 // outside the React tree; the hook keeps the component re-rendering on change.
 import { takeGenerationStopped, t as text, useI18n } from "../i18n";
@@ -61,7 +72,8 @@ import { writeText as tauriWriteText } from "@tauri-apps/plugin-clipboard-manage
  * that fetches something, so it is limited to what cannot reach a local file:
  * http(s) and an inline raster. Anything else is shown as its alt text.
  */
-const SAFE_IMAGE_SRC = /^(?:https?:\/\/|data:image\/(?:png|jpe?g|gif|webp|bmp);base64,)/i;
+const SAFE_IMAGE_SRC =
+  /^(?:https?:\/\/|data:image\/(?:png|jpe?g|gif|webp|bmp);base64,)/i;
 
 /**
  * Build the reply renderer.
@@ -246,12 +258,19 @@ const MESSAGE_PRINT_CSS = `
  * diagram on screen has the app's colours baked in, and a dark-mode reply would
  * otherwise print light text on a dark block on a white sheet.
  */
-async function printableMessageHtml(root: HTMLElement | null, fallback: string): Promise<string> {
+async function printableMessageHtml(
+  root: HTMLElement | null,
+  fallback: string,
+): Promise<string> {
   if (!root) return fallback;
   const clone = root.cloneNode(true) as HTMLElement;
-  const canvases = Array.from(root.querySelectorAll<HTMLCanvasElement>(".chat-figure-canvas"));
+  const canvases = Array.from(
+    root.querySelectorAll<HTMLCanvasElement>(".chat-figure-canvas"),
+  );
   if (canvases.length > 0) {
-    const copies = Array.from(clone.querySelectorAll<HTMLCanvasElement>(".chat-figure-canvas"));
+    const copies = Array.from(
+      clone.querySelectorAll<HTMLCanvasElement>(".chat-figure-canvas"),
+    );
     canvases.forEach((canvas, i) => {
       const image = document.createElement("img");
       image.className = "chat-figure-canvas";
@@ -268,13 +287,20 @@ async function printableMessageHtml(root: HTMLElement | null, fallback: string):
   // print page reloads the fragment on its own. Its height was measured live, so
   // it is pinned here — otherwise the card would print at the CSS floor and clip
   // the drawing.
-  const frames = Array.from(root.querySelectorAll<HTMLIFrameElement>(".chat-figure-frame"));
+  const frames = Array.from(
+    root.querySelectorAll<HTMLIFrameElement>(".chat-figure-frame"),
+  );
   if (frames.length > 0) {
-    const copies = Array.from(clone.querySelectorAll<HTMLIFrameElement>(".chat-figure-frame"));
+    const copies = Array.from(
+      clone.querySelectorAll<HTMLIFrameElement>(".chat-figure-frame"),
+    );
     frames.forEach((frame, i) => {
       const copy = copies[i];
       if (!copy) return;
-      copy.setAttribute("height", String(Math.round(frame.getBoundingClientRect().height)));
+      copy.setAttribute(
+        "height",
+        String(Math.round(frame.getBoundingClientRect().height)),
+      );
     });
   }
   try {
@@ -294,7 +320,10 @@ async function printableMessageHtml(root: HTMLElement | null, fallback: string):
  * dialog, printed by Rust. The caller reports the result, because only it has
  * the transcript's notice channel.
  */
-function exportAssistantMessagePdf(contentHtml: string, messageId: string): Promise<PdfExportResult> {
+function exportAssistantMessagePdf(
+  contentHtml: string,
+  messageId: string,
+): Promise<PdfExportResult> {
   return exportHtmlAsPdf({
     title: `assistant-message-${messageId}`,
     bodyHtml: contentHtml,
@@ -423,7 +452,9 @@ function highlightFileMentions(root: HTMLElement) {
       if (match.index > 0 && !/\s/.test(text[match.index - 1])) continue;
       found = true;
       if (match.index > cursor) {
-        fragment.appendChild(document.createTextNode(text.slice(cursor, match.index)));
+        fragment.appendChild(
+          document.createTextNode(text.slice(cursor, match.index)),
+        );
       }
       const span = document.createElement("span");
       span.className = "file-mention-token";
@@ -462,7 +493,12 @@ function highlightPathRefs(root: HTMLElement) {
     const text = node.data;
     if (!text.includes("&")) continue;
     // Already wrapped tokens are skipped, which keeps a re-run idempotent.
-    if (node.parentElement?.closest("pre, code, a, .katex, button, .file-mention-token")) continue;
+    if (
+      node.parentElement?.closest(
+        "pre, code, a, .katex, button, .file-mention-token",
+      )
+    )
+      continue;
 
     const fragment = document.createDocumentFragment();
     let cursor = 0;
@@ -476,7 +512,9 @@ function highlightPathRefs(root: HTMLElement) {
       if (raw.length < 2) continue;
       found = true;
       if (match.index > cursor) {
-        fragment.appendChild(document.createTextNode(text.slice(cursor, match.index)));
+        fragment.appendChild(
+          document.createTextNode(text.slice(cursor, match.index)),
+        );
       }
       const span = document.createElement("span");
       span.className = "file-mention-token";
@@ -490,6 +528,110 @@ function highlightPathRefs(root: HTMLElement) {
     }
     node.replaceWith(fragment);
   }
+}
+/**
+ * Wrap file paths written into a reply body with an accent span that opens
+ * the file manager at that file on click.
+ *
+ * A reply cites workspace files all day (`open src/App.tsx`), and until now
+ * that citation was prose the reader had to copy out by hand. The accent a
+ * `@mention` wears marks it as a reference, and the click is the gesture a
+ * path already has in the tool-call rows — reveal, never an open, so a
+ * citation cannot launch anything.
+ *
+ * The rule stays narrow so prose keeps its shape: the token needs a folder
+ * separator and a file extension (`and/or`, `TCP/IP`, `3/4` and `chapter 4.2`
+ * all stay text), a URL is refused (`https://…` is a link, not a path), and
+ * trailing punctuation is left to the sentence. Inline code renders — that is
+ * how a plan writes a path — while fenced blocks stay literal.
+ */
+function highlightFilePaths(root: HTMLElement) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes: Text[] = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+
+  // A candidate is a run of non-space characters; `filePathToken` decides
+  // whether it reads as a path.
+  const candidate = /[^\s`"'<>|]+/g;
+
+  for (const node of nodes) {
+    const nodeText = node.data;
+    if (!nodeText.includes("/") && !nodeText.includes("\\")) continue;
+    // Already wrapped tokens are skipped, which keeps a re-run idempotent.
+    // Inline `code` is deliberately absent: that is how a plan writes a path.
+    if (
+      node.parentElement?.closest(
+        "pre, a, .katex, button, .file-mention-token, .file-path-token",
+      )
+    )
+      continue;
+
+    const fragment = document.createDocumentFragment();
+    let cursor = 0;
+    let found = false;
+    candidate.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = candidate.exec(nodeText)) !== null) {
+      // Only a token that opens the line or follows whitespace is a path.
+      if (match.index > 0 && !/\s/.test(nodeText[match.index - 1])) continue;
+      const path = filePathToken(match[0]);
+      if (!path) continue;
+      found = true;
+      if (match.index > cursor) {
+        fragment.appendChild(
+          document.createTextNode(nodeText.slice(cursor, match.index)),
+        );
+      }
+      const span = document.createElement("span");
+      span.className = "file-path-token";
+      span.dataset.path = path;
+      span.textContent = path;
+      span.title = text("chat.filePathRevealTitle");
+      fragment.appendChild(span);
+      cursor = match.index + path.length;
+    }
+    if (!found) continue;
+    if (cursor < nodeText.length) {
+      fragment.appendChild(document.createTextNode(nodeText.slice(cursor)));
+    }
+    node.replaceWith(fragment);
+  }
+}
+
+/** Trailing punctuation belongs to the sentence, not to the file. */
+const FILE_PATH_TRAILING = /[.,;:!?)，。；：！？…）】》」』"']+$/;
+
+/**
+ * Whether a candidate run of characters reads as a file path — and the path
+ * itself once the wrapping characters and trailing punctuation are off it.
+ *
+ * `..` climbing is not refused here: whether a path really stays inside the
+ * workspace is decided by the Rust sandbox, which canonicalises it. A token
+ * that fails there surfaces as a notice on click instead of being guessed at
+ * in the webview.
+ */
+function filePathToken(raw: string): string | null {
+  const cleaned = raw
+    .replace(FILE_PATH_TRAILING, "")
+    .replace(/^[`"'<(（【]+/, "");
+  // markdown-it's typographer turns a leading `..` into the ellipsis glyph,
+  // which would fail the head test below — a parent-relative path
+  // (`..\data\tmp\notes.txt`) arrives as `…\data\tmp\notes.txt`. Restore it so
+  // the click target is the real path, not the glyph.
+  const unellipsed = cleaned.startsWith("…")
+    ? ".." + cleaned.slice(1)
+    : cleaned;
+  if (unellipsed.length < 3) return null;
+  if (unellipsed.includes("://")) return null;
+  const separator = unellipsed.search(/[\\/]/);
+  if (separator < 0) return null;
+  const head = unellipsed.slice(0, separator);
+  // A drive letter (`E:\…`), a relative head (`./src`, `../src`) or a plain
+  // name; anything else (`see:src/…`) reads as prose.
+  if (head.length > 0 && !/^(?:[A-Za-z]:|[\w.@+-]+)$/.test(head)) return null;
+  if (!/\.[A-Za-z0-9][A-Za-z0-9+.-]*$/.test(unellipsed)) return null;
+  return unellipsed;
+  return cleaned;
 }
 
 /**
@@ -512,7 +654,12 @@ function highlightSkillMentions(root: HTMLElement, known: Set<string>) {
     const text = node.data;
     if (!text.includes("/")) continue;
     // Already wrapped tokens are skipped, which keeps a re-run idempotent.
-    if (node.parentElement?.closest("pre, code, a, .katex, button, .file-mention-token")) continue;
+    if (
+      node.parentElement?.closest(
+        "pre, code, a, .katex, button, .file-mention-token",
+      )
+    )
+      continue;
 
     const fragment = document.createDocumentFragment();
     let cursor = 0;
@@ -526,7 +673,9 @@ function highlightSkillMentions(root: HTMLElement, known: Set<string>) {
       if (!known.has(raw.slice(1))) continue;
       found = true;
       if (match.index > cursor) {
-        fragment.appendChild(document.createTextNode(text.slice(cursor, match.index)));
+        fragment.appendChild(
+          document.createTextNode(text.slice(cursor, match.index)),
+        );
       }
       const span = document.createElement("span");
       span.className = "file-mention-token";
@@ -559,7 +708,12 @@ function highlightAgentMentions(root: HTMLElement, known: Set<string>) {
     const text = node.data;
     if (!text.includes("+")) continue;
     // Already wrapped tokens are skipped, which keeps a re-run idempotent.
-    if (node.parentElement?.closest("pre, code, a, .katex, button, .file-mention-token")) continue;
+    if (
+      node.parentElement?.closest(
+        "pre, code, a, .katex, button, .file-mention-token",
+      )
+    )
+      continue;
 
     const fragment = document.createDocumentFragment();
     let cursor = 0;
@@ -575,7 +729,9 @@ function highlightAgentMentions(root: HTMLElement, known: Set<string>) {
       if (!known.has(name)) continue;
       found = true;
       if (match.index > cursor) {
-        fragment.appendChild(document.createTextNode(text.slice(cursor, match.index)));
+        fragment.appendChild(
+          document.createTextNode(text.slice(cursor, match.index)),
+        );
       }
       const span = document.createElement("span");
       span.className = "file-mention-token";
@@ -639,12 +795,8 @@ function extractEmbeddedThoughtProcess(content: string): {
     return { reasoningContent: "", mainContent: content };
   }
 
-  const reasoningContent = trimmed
-    .slice(detailsPrefix.length, endIdx)
-    .trim();
-  const mainContent = trimmed
-    .slice(endIdx + detailsSuffix.length)
-    .trimStart();
+  const reasoningContent = trimmed.slice(detailsPrefix.length, endIdx).trim();
+  const mainContent = trimmed.slice(endIdx + detailsSuffix.length).trimStart();
 
   return { reasoningContent, mainContent };
 }
@@ -802,7 +954,9 @@ function useStreamedText(text: string, streaming: boolean): string {
       return;
     }
     const timer = window.setInterval(() => {
-      setShown((previous) => (latest.current === previous ? previous : latest.current));
+      setShown((previous) =>
+        latest.current === previous ? previous : latest.current,
+      );
     }, STREAM_FLUSH_MS);
     return () => window.clearInterval(timer);
   }, [streaming]);
@@ -834,7 +988,10 @@ function createWritingIndicator(): HTMLSpanElement {
   nibSvg.setAttribute("focusable", "false");
   const nibPath = document.createElementNS(svgNs, "path");
   nibPath.setAttribute("fill", "currentColor");
-  nibPath.setAttribute("d", Array.isArray(iconPathData) ? iconPathData.join(" ") : iconPathData);
+  nibPath.setAttribute(
+    "d",
+    Array.isArray(iconPathData) ? iconPathData.join(" ") : iconPathData,
+  );
   nibSvg.appendChild(nibPath);
   nib.appendChild(nibSvg);
 
@@ -844,7 +1001,10 @@ function createWritingIndicator(): HTMLSpanElement {
   ink.setAttribute("aria-hidden", "true");
   const inkPath = document.createElementNS(svgNs, "path");
   inkPath.setAttribute("pathLength", "100");
-  inkPath.setAttribute("d", "M1 3.4C2.5 1.2 4 4.2 5.6 2.6S8.4 1.4 10 3.2 13.2 4.4 15 2.2 16.6 1.8 17 2.4");
+  inkPath.setAttribute(
+    "d",
+    "M1 3.4C2.5 1.2 4 4.2 5.6 2.6S8.4 1.4 10 3.2 13.2 4.4 15 2.2 16.6 1.8 17 2.4",
+  );
   ink.appendChild(inkPath);
 
   indicator.append(nib, ink);
@@ -853,7 +1013,19 @@ function createWritingIndicator(): HTMLSpanElement {
 
 /** Block elements the writing indicator may sit inside (deepest wins). */
 const WRITING_TAIL_BLOCKS = new Set([
-  "P", "LI", "UL", "OL", "BLOCKQUOTE", "H1", "H2", "H3", "H4", "H5", "H6", "DIV", "DETAILS",
+  "P",
+  "LI",
+  "UL",
+  "OL",
+  "BLOCKQUOTE",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "DIV",
+  "DETAILS",
 ]);
 
 /**
@@ -877,7 +1049,23 @@ function writingTailHost(content: HTMLElement): HTMLElement {
   return host;
 }
 
-function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelete, onFork, dbId, onCancelBackground, backgroundTasks, backgroundWaiting, skillNames, agentTokens, sessionId, todoActive, todosEnabled = true }: Props) {
+function ChatMessageRow({
+  message,
+  showRetry = false,
+  onRetry,
+  onNotice,
+  onDelete,
+  onFork,
+  dbId,
+  onCancelBackground,
+  backgroundTasks,
+  backgroundWaiting,
+  skillNames,
+  agentTokens,
+  sessionId,
+  todoActive,
+  todosEnabled = true,
+}: Props) {
   const { t, locale } = useI18n();
   const isUser = message.role === "user";
   const isAssistant = message.role === "assistant";
@@ -903,14 +1091,18 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
   const systemNotes = noteSplit?.notes ?? [];
   // A stopped turn with no text at all was persisted without the marker (there
   // is no content to carry it), so the turn's own status is the second signal.
-  const turnStopped = isAssistant && (Boolean(noteSplit?.stopped) || message.status === "stopped");
+  const turnStopped =
+    isAssistant &&
+    (Boolean(noteSplit?.stopped) || message.status === "stopped");
   // An attachment is named, never listed: every file is already called by the
   // accent `@name` token in the body (`highlightFileMentions`), so a chip row
   // underneath only repeats it — and repeated the machine path before the
   // mention was renamed. An image is the one exception: it *is* the content,
   // so it stays visible as a thumbnail.
   const imageAttachments = isUser
-    ? (message.attachments ?? []).filter((a) => a.kind === "image" && Boolean(a.data_url))
+    ? (message.attachments ?? []).filter(
+        (a) => a.kind === "image" && Boolean(a.data_url),
+      )
     : [];
   // Background tool results reach the model through the injection list, but
   // they are not conversation: a turn shows only what was actually said, so
@@ -920,9 +1112,10 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
   );
   const displayContent = isUser
     ? stripAttachedFileBlocks(textContent)
-    : noteSplit?.body ?? textContent;
+    : (noteSplit?.body ?? textContent);
   const embeddedThought = extractEmbeddedThoughtProcess(displayContent);
-  const reasoningContent = message.reasoning_content ?? embeddedThought.reasoningContent;
+  const reasoningContent =
+    message.reasoning_content ?? embeddedThought.reasoningContent;
   const mainContent = message.reasoning_content
     ? displayContent
     : embeddedThought.mainContent;
@@ -941,11 +1134,19 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
   // snippet in the composer is still code.
   const replyStreaming = isAssistant && Boolean(message.streaming);
   const katexReady = useKatexReady();
-  const rendered = useMemo<{ html: string; figures: FigureSpec[]; diagrams: DiagramSpec[] }>(() => {
+  const rendered = useMemo<{
+    html: string;
+    figures: FigureSpec[];
+    diagrams: DiagramSpec[];
+  }>(() => {
     // The user's own text is rendered literally: no markdown rules at all, so
     // a typed `**bold**` or `![a](b)` stays those characters.
     if (!isAssistant) {
-      return { html: renderPlainText(streamedMainContent), figures: [], diagrams: [] };
+      return {
+        html: renderPlainText(streamedMainContent),
+        figures: [],
+        diagrams: [],
+      };
     }
     // One reply, several bubbles (`src/bubbles.ts`): a person sends a line, then
     // another. Each block runs the whole figure → diagram → markdown pipeline on
@@ -959,7 +1160,9 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
         const extracted = extractFigures(block, { streaming: replyStreaming });
         // Mermaid runs second: an ordinary fence survives `extractFigures`
         // verbatim, so both kinds of drawing can share one reply.
-        const drawn = extractDiagrams(extracted.markdown, { streaming: replyStreaming });
+        const drawn = extractDiagrams(extracted.markdown, {
+          streaming: replyStreaming,
+        });
         figures.push(...extracted.figures);
         diagrams.push(...drawn.diagrams);
         return `<div class="reply-bubble">${renderMarkdown(md, drawn.markdown)}</div>`;
@@ -1148,6 +1351,15 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
         appliedSkillNamesRef.current = "";
         appliedAgentTokensRef.current = "";
       }
+      // A reply body is repainted on every streamed token, so the path pass
+      // runs with the rebuild: a freshly written tree carries no spans yet.
+      else {
+        try {
+          highlightFilePaths(el);
+        } catch (error) {
+          console.error("File path highlighting failed", error);
+        }
+      }
     }
 
     // Skill names arrive with the `/skill` popup's first load, which can happen
@@ -1188,7 +1400,8 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
       if (pen.parentNode !== host) host.appendChild(pen);
       // The pen is re-attached after every innerHTML rebuild; a negative delay
       // keeps the nib/ink loop where it was instead of restarting at zero.
-      const phase = (performance.now() - writingStartRef.current) % WRITING_LOOP_MS;
+      const phase =
+        (performance.now() - writingStartRef.current) % WRITING_LOOP_MS;
       pen.style.setProperty("--writing-delay", `-${Math.round(phase)}ms`);
     }
 
@@ -1209,16 +1422,27 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
     // everything after that marker is unchanged and must not fade again.
     let prefix = 0;
     const shared = Math.min(previous.length, current.length);
-    while (prefix < shared && previous.charCodeAt(prefix) === current.charCodeAt(prefix)) {
+    while (
+      prefix < shared &&
+      previous.charCodeAt(prefix) === current.charCodeAt(prefix)
+    ) {
       prefix += 1;
     }
     // Cap a large rewrite so it never re-fades a whole long reply at once.
-    prefix = Math.min(previous.length, Math.max(prefix, current.length - STREAM_ANIMATED_CHARS));
+    prefix = Math.min(
+      previous.length,
+      Math.max(prefix, current.length - STREAM_ANIMATED_CHARS),
+    );
     if (prefix > 0) {
       // Never start a run in the middle of a surrogate pair (emoji).
       const before = current.charCodeAt(prefix - 1);
       const after = current.charCodeAt(prefix);
-      if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) {
+      if (
+        before >= 0xd800 &&
+        before <= 0xdbff &&
+        after >= 0xdc00 &&
+        after <= 0xdfff
+      ) {
         prefix -= 1;
       }
     }
@@ -1247,11 +1471,18 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
       // Never begin the window in the middle of a surrogate pair (emoji).
       const before = current.charCodeAt(windowStart - 1);
       const after = current.charCodeAt(windowStart);
-      if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) {
+      if (
+        before >= 0xd800 &&
+        before <= 0xdbff &&
+        after >= 0xdc00 &&
+        after <= 0xdfff
+      ) {
         windowStart -= 1;
       }
     }
-    const starts = new Array<number>(current.length - windowStart).fill(visibleAt);
+    const starts = new Array<number>(current.length - windowStart).fill(
+      visibleAt,
+    );
 
     // Shared prefix: keep every start that is still inside the window.
     for (let index = windowStart; index < prefix; index += 1) {
@@ -1264,7 +1495,11 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
     // Shared suffix: characters that already existed keep their original
     // start (or stay visible), even though the middle before them changed.
     const suffixStartOld = previous.length - suffix;
-    for (let index = Math.max(suffixStart, windowStart); index < current.length; index += 1) {
+    for (
+      let index = Math.max(suffixStart, windowStart);
+      index < current.length;
+      index += 1
+    ) {
       const oldOffset = suffixStartOld + (index - suffixStart) - oldBase;
       if (oldOffset >= 0 && oldOffset < oldStarts.length) {
         starts[index - windowStart] = oldStarts[oldOffset];
@@ -1283,7 +1518,10 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
       const groups = Math.ceil(middleCount / groupSize);
       const step =
         groups > 1
-          ? Math.min(STREAM_CHAR_STAGGER_MS, STREAM_CHAR_SPREAD_MS / (groups - 1))
+          ? Math.min(
+              STREAM_CHAR_STAGGER_MS,
+              STREAM_CHAR_SPREAD_MS / (groups - 1),
+            )
           : 0;
       let offset = 0;
       let group = 0;
@@ -1293,7 +1531,12 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
           // A run must not end between a high and a low surrogate.
           const before = current.charCodeAt(middleFrom + end - 1);
           const after = current.charCodeAt(middleFrom + end);
-          if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) {
+          if (
+            before >= 0xd800 &&
+            before <= 0xdbff &&
+            after >= 0xdc00 &&
+            after <= 0xdfff
+          ) {
             end += 1;
           }
         }
@@ -1325,7 +1568,12 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
       // Do not let the split point fall between a high and a low surrogate.
       const before = current.charCodeAt(activeFrom - 1);
       const after = current.charCodeAt(activeFrom);
-      if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) {
+      if (
+        before >= 0xd800 &&
+        before <= 0xdbff &&
+        after >= 0xdc00 &&
+        after <= 0xdfff
+      ) {
         schedule.base = activeFrom - 1;
         schedule.starts.unshift(schedule.starts[0]);
         activeFrom = schedule.base;
@@ -1347,7 +1595,12 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
       if (!node.data.trim()) continue;
       // Code, formulas and controls already carry their own markup; a wrapper
       // there would fight highlight.js / KaTeX or animate a button label.
-      if (node.parentElement?.closest("pre, svg, math, annotation, button, a, .katex, .chat-figure")) continue;
+      if (
+        node.parentElement?.closest(
+          "pre, svg, math, annotation, button, a, .katex, .chat-figure",
+        )
+      )
+        continue;
 
       let tail = node;
       let tailStart = start;
@@ -1368,7 +1621,12 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
         if (end < text.length) {
           const before = text.charCodeAt(end - 1);
           const after = text.charCodeAt(end);
-          if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) {
+          if (
+            before >= 0xd800 &&
+            before <= 0xdbff &&
+            after >= 0xdc00 &&
+            after <= 0xdfff
+          ) {
             end += 1;
           }
         }
@@ -1392,7 +1650,7 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
     <div
       className={`chat-message-shell ${isUser ? "user" : "assistant"}`}
       onMouseEnter={() => setShowActions(true)}
-    // onMouseLeave={() => setShowActions(false)}
+      // onMouseLeave={() => setShowActions(false)}
     >
       <div className={`chat-message ${isUser ? "user" : "assistant"}`}>
         {/* <div className="message-role">{isUser ? "You" : "Assistant"}</div> */}
@@ -1401,7 +1659,9 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
           <details
             className={`message-reasoning${message.streaming ? " live" : ""}`}
             open={reasoningOpen}
-            onToggle={(e) => setReasoningOpen((e.target as HTMLDetailsElement).open)}
+            onToggle={(e) =>
+              setReasoningOpen((e.target as HTMLDetailsElement).open)
+            }
           >
             <summary className="message-reasoning-summary">
               <span className="message-reasoning-head">
@@ -1416,15 +1676,24 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
                   glow={0.7}
                   paused={!message.streaming}
                 />
-                <span className="message-reasoning-title">{t("chat.thoughtProcess")}</span>
+                <span className="message-reasoning-title">
+                  {t("chat.thoughtProcess")}
+                </span>
                 {message.streaming && (
-                  <span className="message-reasoning-state">{t("chat.reasoningNow")}</span>
+                  <span className="message-reasoning-state">
+                    {t("chat.reasoningNow")}
+                  </span>
                 )}
                 <span className="message-reasoning-meta">
                   {reasoningSeconds !== null && (
-                    <span className="message-reasoning-time">{reasoningSeconds}</span>
+                    <span className="message-reasoning-time">
+                      {reasoningSeconds}
+                    </span>
                   )}
-                  <span className="message-reasoning-chevron" aria-hidden="true">
+                  <span
+                    className="message-reasoning-chevron"
+                    aria-hidden="true"
+                  >
                     <FontAwesomeIcon icon={faChevronDown} />
                   </span>
                 </span>
@@ -1446,7 +1715,12 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
             />
           </details>
         )}
-        {isAssistant && <ToolCallGroup message={message} onCancelBackground={onCancelBackground} />}
+        {isAssistant && (
+          <ToolCallGroup
+            message={message}
+            onCancelBackground={onCancelBackground}
+          />
+        )}
         {isAssistant && backgroundTasks !== undefined && (
           <BackgroundTaskGroup
             tasks={backgroundTasks}
@@ -1455,7 +1729,11 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
           />
         )}
         {isAssistant && (
-          <TodoList sessionId={sessionId} active={todoActive} todosEnabled={todosEnabled} />
+          <TodoList
+            sessionId={sessionId}
+            active={todoActive}
+            todosEnabled={todosEnabled}
+          />
         )}
 
         <div
@@ -1463,7 +1741,9 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
           ref={contentRef}
           onClick={(e) => {
             const target = e.target as HTMLElement;
-            const copyButton = target.closest(".code-copy-btn") as HTMLButtonElement | null;
+            const copyButton = target.closest(
+              ".code-copy-btn",
+            ) as HTMLButtonElement | null;
             if (copyButton) {
               const wrapper = copyButton.closest(".code-block-wrapper");
               const code = wrapper?.querySelector("pre code");
@@ -1489,6 +1769,23 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
               }
               return;
             }
+            // A file path the model wrote into the reply: accent like a
+            // mention, and the click reveals it in the file manager.
+            const pathToken = target.closest(
+              ".file-path-token",
+            ) as HTMLElement | null;
+            if (pathToken?.dataset.path) {
+              e.preventDefault();
+              openWorkspaceTarget(pathToken.dataset.path, "reveal").catch(
+                (error) => {
+                  onNotice?.(
+                    t("chat.filePathRevealFailed", { error: String(error) }),
+                    "warning",
+                  );
+                },
+              );
+              return;
+            }
             const link = target.closest("a");
             if (link) {
               e.preventDefault();
@@ -1512,7 +1809,9 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
                 {note}
               </p>
             ))}
-            {turnStopped && <p className="message-system-note">{t("chat.stoppedNote")}</p>}
+            {turnStopped && (
+              <p className="message-system-note">{t("chat.stoppedNote")}</p>
+            )}
           </div>
         )}
         {/* Information the user pushed into this turn while it was running.
@@ -1543,7 +1842,6 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
             ))}
           </div>
         )}
-
       </div>
 
       {/* Message action buttons (delete / fork / export).
@@ -1560,10 +1858,14 @@ function ChatMessageRow({ message, showRetry = false, onRetry, onNotice, onDelet
               className="message-action-btn export"
               onClick={() => {
                 // Building the document may re-render diagrams, so it is async.
-                void printableMessageHtml(contentRef.current, renderedMainContent)
+                void printableMessageHtml(
+                  contentRef.current,
+                  renderedMainContent,
+                )
                   .then((html) => exportAssistantMessagePdf(html, message.id))
                   .then((result) => {
-                    if (result === "printed") onNotice?.(t("app.pdfFallback"), "warning");
+                    if (result === "printed")
+                      onNotice?.(t("app.pdfFallback"), "warning");
                   })
                   .catch((error) => {
                     console.error("Message export failed", error);

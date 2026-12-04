@@ -17,7 +17,7 @@
   /* The two ink levels of the collapsed peek: the slate pair on the default
      light palette. Dark and the other palettes override them further down. */
   --ts-peek-lead: #334155;
-  --ts-peek-detail: #64748B;
+  --ts-peek-detail: #64748b;
 
   display: flex;
   flex-direction: column;
@@ -194,7 +194,6 @@
 }
 
 @keyframes reasoning-breathe {
-
   0%,
   100% {
     opacity: 1;
@@ -249,7 +248,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-
   .message-reasoning.live .message-reasoning-mark {
     animation: none;
   }
@@ -300,7 +298,7 @@
   margin-bottom: 0.25em;
 }
 
-.message-reasoning-content li>p {
+.message-reasoning-content li > p {
   margin-bottom: 0;
 }
 
@@ -335,7 +333,11 @@
   /* The sans token, matched per character: Inter for Latin and digits, MiSans
      for Chinese, the system CJK stack only for what neither subset carries. */
   font-family: var(--font-sans);
-  font-feature-settings: "kern" 1, "liga" 1, "calt" 1, "tnum" 0;
+  font-feature-settings:
+    "kern" 1,
+    "liga" 1,
+    "calt" 1,
+    "tnum" 0;
   font-variant-numeric: proportional-nums;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -423,7 +425,7 @@
   margin-bottom: 0.25em;
 }
 
-.message-content li>p {
+.message-content li > p {
   margin-bottom: 0;
 }
 
@@ -485,7 +487,9 @@
   border-radius: 4px;
   padding: 4px 10px;
   cursor: pointer;
-  transition: color 0.33s var(--ts-ease), border-color 0.33s var(--ts-ease),
+  transition:
+    color 0.33s var(--ts-ease),
+    border-color 0.33s var(--ts-ease),
     background-color 0.33s var(--ts-ease);
 }
 
@@ -649,6 +653,20 @@
   font-weight: 500;
 }
 
+/* A file path inside a reply: the model's citation of workspace code reads
+   as a reference (the accent a `@mention` wears) and opens the file manager
+   at that file on click — reveal, never an open, so a citation cannot
+   launch anything. */
+.file-path-token {
+  color: var(--c-accent-text);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.file-path-token:hover {
+  text-decoration: underline;
+}
+
 /* An image is the one attachment that is content rather than a reference: it
    stays visible as a thumbnail, while every other file is named by its
    `@name` token in the body. */
@@ -794,7 +812,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-
   .message-writing-nib,
   .message-writing-ink path {
     animation: none;
@@ -837,7 +854,9 @@
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
-  transition: color 0.33s var(--ts-ease), border-color 0.33s var(--ts-ease),
+  transition:
+    color 0.33s var(--ts-ease),
+    border-color 0.33s var(--ts-ease),
     background-color 0.33s var(--ts-ease);
 }
 
@@ -1097,7 +1116,9 @@
   border: 0;
   border-radius: 4px;
   cursor: pointer;
-  transition: background-color 0.33s var(--ts-ease), color 0.33s var(--ts-ease);
+  transition:
+    background-color 0.33s var(--ts-ease),
+    color 0.33s var(--ts-ease);
 }
 
 /* Mid-stream the card is holding the figure, not offering it: a frame would be
@@ -1221,7 +1242,9 @@
   border-radius: 4px;
   padding: 2px 8px;
   cursor: pointer;
-  transition: color 0.33s var(--ts-ease), border-color 0.33s var(--ts-ease),
+  transition:
+    color 0.33s var(--ts-ease),
+    border-color 0.33s var(--ts-ease),
     background-color 0.33s var(--ts-ease);
 }
 
@@ -1418,12 +1441,14 @@
   max-height: none;
 }
 
-.chat-figure[data-figure-kind="flow"][data-diagram-fit="scroll"] .chat-figure-viewport {
+.chat-figure[data-figure-kind="flow"][data-diagram-fit="scroll"]
+  .chat-figure-viewport {
   overflow-x: auto;
   justify-content: flex-start;
 }
 
-.chat-figure[data-figure-kind="flow"][data-diagram-fit="scroll"] .chat-figure-svg {
+.chat-figure[data-figure-kind="flow"][data-diagram-fit="scroll"]
+  .chat-figure-svg {
   flex: none;
   max-width: none;
 }
