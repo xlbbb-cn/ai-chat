@@ -20,3 +20,11 @@ pub(crate) fn open_workspace_target(
 ) -> Result<(), String> {
     crate::open_target::open_workspace_target(app, state, path, mode)
 }
+
+#[tauri::command]
+pub(crate) fn stat_workspace_paths(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> Vec<bool> {
+    crate::open_target::stat_workspace_paths(state, paths)
+}

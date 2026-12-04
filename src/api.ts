@@ -270,6 +270,18 @@ export async function openWorkspaceTarget(
 }
 
 /**
+ * Which of a batch of reply paths resolve to an existing workspace file.
+ *
+ * The reply's path chips are rendered before anyone clicks them; this is the
+ * batch check that keeps a chip from promising a file the sandbox cannot
+ * locate. A `false` renders as plain text, so a citation that went stale (or
+ * was never a path at all) reads as prose instead of a dead link.
+ */
+export async function statWorkspacePaths(paths: string[]): Promise<boolean[]> {
+  return invoke("stat_workspace_paths", { paths });
+}
+
+/**
  * Read one workspace image as a complete `data:` URL, for a local `![](path)`
  * in a reply.
  *

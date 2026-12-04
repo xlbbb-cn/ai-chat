@@ -2877,6 +2877,7 @@ pub fn run() {
             // "Go there" cards: a `webbrowse` / `webfile` block the user clicks.
             ipc::open_target::open_web_target,
             ipc::open_target::open_workspace_target,
+            ipc::open_target::stat_workspace_paths,
         ])
         .build(context)
         .expect("error while building tauri application")

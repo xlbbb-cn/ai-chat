@@ -43,7 +43,11 @@ import {
 } from "../utils/mermaidDiagrams";
 import { mentionDisplayName } from "../composerFiles";
 import { splitBubbles } from "../bubbles";
-import { openWorkspaceTarget, readWorkspaceImage } from "../api";
+import {
+  openWorkspaceTarget,
+  readWorkspaceImage,
+  statWorkspacePaths,
+} from "../api";
 // `t` (module-level) is used by the markdown-it renderer rules, which run
 // outside the React tree; the hook keeps the component re-rendering on change.
 import { takeGenerationStopped, t as text, useI18n } from "../i18n";
@@ -591,7 +595,24 @@ function highlightPathRefs(root: HTMLElement) {
  * all stay text), a URL is refused (`https://…` is a link, not a path), and
  * trailing punctuation is left to the sentence. Inline code renders — that is
  * how a plan writes a path — while fenced blocks stay literal.
+ *
+ * Narrow as the rule is, a token is not yet a promise: `3.10/3.11` is a
+ * version list, a stale citation outlives its file, and a path outside the
+ * workspace resolves nowhere. So every candidate batch-checks against the
+ * sandbox (`statWorkspacePaths`, cached per session) and only a file that is
+ * actually there wears the accent; the rest stays prose.
  */
+
+/**
+ * Which paths the sandbox can locate, cached for the session: a streamed
+ * rebuild re-runs this pass on every token, and a citation answered once
+ * must never be asked about again.
+ */
+const pathExistsCache = new Map<string, boolean>();
+
+/** Paths with a batch check in flight — a rebuild mid-flight re-uses them. */
+const inFlightPaths = new Set<string>();
+
 function highlightFilePaths(root: HTMLElement) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const nodes: Text[] = [];
@@ -600,6 +621,9 @@ function highlightFilePaths(root: HTMLElement) {
   // A candidate is a run of non-space characters; `filePathToken` decides
   // whether it reads as a path.
   const candidate = /[^\s`"'<>|]+/g;
+  // Paths this pass meets for the first time: one batch invoke covers them
+  // all, answered by the demotion below.
+  const unknownPaths = new Set<string>();
 
   for (const node of nodes) {
     const nodeText = node.data;
@@ -629,12 +653,27 @@ function highlightFilePaths(root: HTMLElement) {
           document.createTextNode(nodeText.slice(cursor, match.index)),
         );
       }
-      const span = document.createElement("span");
-      span.className = "file-path-token";
-      span.dataset.path = path;
-      span.textContent = path;
-      span.title = text("chat.filePathRevealTitle");
-      fragment.appendChild(span);
+      // A chip promises "reveal on click", so it only forms when the
+      // sandbox can locate the file: the batch check below answers every
+      // path met for the first time, and a citation that fails renders as
+      // plain prose instead of a dead link.
+      const answered = pathExistsCache.get(path);
+      const unknown = answered === undefined;
+      if (unknown && !inFlightPaths.has(path)) {
+        unknownPaths.add(path);
+        inFlightPaths.add(path);
+      }
+      if (unknown || answered === true) {
+        const span = document.createElement("span");
+        span.className = "file-path-token";
+        span.dataset.path = path;
+        if (unknown) span.dataset.pending = "1";
+        span.textContent = path;
+        span.title = text("chat.filePathRevealTitle");
+        fragment.appendChild(span);
+      } else {
+        fragment.appendChild(document.createTextNode(path));
+      }
       cursor = match.index + path.length;
     }
     if (!found) continue;
@@ -642,6 +681,37 @@ function highlightFilePaths(root: HTMLElement) {
       fragment.appendChild(document.createTextNode(nodeText.slice(cursor)));
     }
     node.replaceWith(fragment);
+  }
+
+  // One invoke per rebuild for the paths this pass met for the first time;
+  // the cache keeps a streamed rebuild from re-asking about the same file.
+  if (unknownPaths.size > 0) {
+    const paths = Array.from(unknownPaths);
+    statWorkspacePaths(paths)
+      .then((exists) => {
+        const missing = new Set<string>();
+        paths.forEach((path, index) => {
+          pathExistsCache.set(path, exists[index] === true);
+          if (exists[index] !== true) missing.add(path);
+          inFlightPaths.delete(path);
+        });
+        // Spans painted before the answer arrived are demoted in place; a
+        // rebuild that already knows renders plain text from the start.
+        root
+          .querySelectorAll<HTMLElement>(".file-path-token[data-pending]")
+          .forEach((span) => {
+            if (missing.has(span.dataset.path ?? "")) {
+              span.replaceWith(
+                document.createTextNode(span.textContent ?? ""),
+              );
+            }
+          });
+      })
+      .catch(() => {
+        // The sandbox is unreachable: leave the chips optimistically
+        // clickable rather than stripping the feature over a transport error.
+        paths.forEach((path) => inFlightPaths.delete(path));
+      });
   }
 }
 

@@ -142,6 +142,42 @@ pub(crate) fn open_workspace_target(
     }
 }
 
+/// Whether each named path resolves to a file that is actually there.
+///
+/// The same sandbox `open_workspace_target` walks (`normalize_input_path`
+/// then `resolve_safe_path`), applied to a batch: the reply's path chips are
+/// rendered before anyone clicks them, so the webview asks once which
+/// citations are real. A `false` is rendered as plain text — a chip promises
+/// "reveal on click", and that promise only holds for files that exist.
+pub(crate) fn stat_workspace_paths(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> Vec<bool> {
+    let workspace = match state
+        .workspace_dir
+        .lock()
+        .map(|dir| dir.clone())
+    {
+        Ok(dir) => dir,
+        Err(_) => return vec![false; paths.len()],
+    };
+    stat_paths_in(&workspace, &paths)
+}
+
+/// `stat_workspace_paths` against an explicit root, so the batch check is
+/// testable without the app state.
+pub(crate) fn stat_paths_in(workspace: &Path, paths: &[String]) -> Vec<bool> {
+    paths
+        .iter()
+        .map(|raw| {
+            let relative = crate::tools::paths::normalize_input_path(raw);
+            crate::tools::paths::resolve_safe_path(workspace, &relative)
+                .map(|resolved| resolved.exists())
+                .unwrap_or(false)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,5 +250,25 @@ mod tests {
                 "{name} must not be opened"
             );
         }
+    }
+
+    #[test]
+    fn stat_reports_only_existing_files_inside_the_workspace() {
+        let root = std::env::temp_dir().join(format!(
+            "ai-chat-stat-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/App.tsx"), "x").unwrap();
+        let paths = vec![
+            "src/App.tsx".to_string(),
+            "src/missing.tsx".to_string(),
+            "../escape.txt".to_string(),
+            "/etc/passwd".to_string(),
+        ];
+        let answers = super::stat_paths_in(&root, &paths);
+        assert_eq!(answers, vec![true, false, false, false]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
