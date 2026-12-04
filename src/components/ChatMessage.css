@@ -80,7 +80,6 @@
 }
 
 .message-reasoning {
-  margin-bottom: 3px;
   /* The thinking card is a neutral surface with a hairline outline: the only
      thing that says "this is reasoning" is the 2.5px leading rule, in the
      reasoning hue. padding-left drops by the rule width, so the summary text
