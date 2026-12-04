@@ -9,6 +9,32 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.12.8](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.8) — 2026-12-04
+
+### 新增
+
+- **chat**: render local image paths in assistant replies ([`3aeadb7`](https://github.com/xlbbb-cn/ai-chat/commit/3aeadb78d6ffa0e0c4744f1716ae65fd530dd14b))
+  - Rust：`read_workspace_image` 命令走 `normalize_input_path` + `resolve_safe_path` 沙箱（与 open_target 同源），扩展名白名单 + 8 MiB 上限，返回完整 data URL；含 `image_mime` 单测
+  - 前端：占位 → hydration 带 path→dataUrl 缓存（FIFO 上限 32，防止 base64 无界堆积），失败静默回退
+  - 修复：markdown-it 会把图片目标百分号编码（`E:\a\b.png` → `E:%5Ca%5Cb.png`）并把行首 `..` 转成 `…`，两者都在识别前还原， 否则沙箱解析失败
+  - 远程图片与内联 base64 行为不变；用户消息仍走 mdLiteral，无回归
+- **chat**: render file paths in assistant replies as clickable accent links ([`167d6bb`](https://github.com/xlbbb-cn/ai-chat/commit/167d6bbd00f9b217231f31eee8f9abc65abbbe33))
+  - ChatMessage.tsx: 新增 highlightFilePaths DOM-walk pass（幂等，仿 @mention 高亮）， 在助手消息 innerHTML 重建后运行；.message-content 委托 onClick 新增 .file-path-token 分支，调用 openWorkspaceTarget(path, "reveal")， 失败以 warning notice 呈现
+  - token 规则：含 / 或 \ 分隔符 + 文件扩展名，行首或空白后开始； and/or、TCP/IP、chapter 4.2、URL 及围栏代码块均不命中； 行内代码中的路径同样渲染；markdown-it typographer 会把路径头 .. 转成 …， 已在 filePathToken 中还原
+  - ChatMessage.css: .file-path-token 使用 --c-accent-text + 500 字重 + hover 下划线
+  - i18n (en/zh-CN/zh-TW): 新增 chat.filePathRevealTitle / chat.filePathRevealFailed
+  - docs/agents/modules.md: 补一行正文路径渲染约定
+
+### 修复
+
+- **build**: quiet the Windows-only dead code on a Linux build ([`d867b7a`](https://github.com/xlbbb-cn/ai-chat/commit/d867b7a8a891422eb0272fbd130094ecbe6bb9f1))
+
+### 杂项
+
+- bump version to 3.12.8 ([`a37d00d`](https://github.com/xlbbb-cn/ai-chat/commit/a37d00deeac6d5129cb4ef9335e0f3db57760b40))
+
+**完整对比**：[v3.12.7...v3.12.8](https://github.com/xlbbb-cn/ai-chat/compare/v3.12.7...v3.12.8)
+
 ## [v3.12.7](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.7) — 2026-12-03
 
 ### 新增
