@@ -461,7 +461,7 @@ export function HistoryPanel({
   }
 
   return (
-    <div className="history-panel">
+    <>
       <div className="panel-header">
         <h2>{t("history.title")}</h2>
         <button className="close-btn" onClick={onClose} aria-label={t("common.collapse")}>
@@ -739,6 +739,6 @@ export function HistoryPanel({
           })
         )}
       </div>
-    </div>
+    </>
   );
 }

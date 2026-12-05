@@ -1,11 +1,3 @@
-.mcp-panel {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    background: var(--glass-canvas);
-    color: var(--c-body);
-}
-
 /* The header bar itself is the shared `.panel-header` primitive (App.css);
    the list and its row anatomy are shared too (see App.css). */
 .mcp-desc {

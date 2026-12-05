@@ -1584,6 +1584,24 @@ body {
   min-width: 0;
 }
 
+/* Shared container for every panel that lives in the 400px sidebar dock.
+   Previously each panel stylesheet declared its own root with the same five
+   properties; the duplication meant the last stylesheet to load silently
+   decided how all of them looked. This rule owns that container once. */
+.sidebar-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--glass-canvas);
+  color: var(--c-body);
+}
+
+/* Tools panel is the only one whose fixed header/footer may exceed a very
+   short viewport, so it alone lets the panel itself scroll. */
+.sidebar-panel.scrollable {
+  overflow-y: auto;
+}
+
 /* Enter/exit is a spring, not a CSS animation — `SIDEBAR_SPRING` in App.tsx.
    A fixed curve cannot give a 400px frosted panel the settle it needs, and the
    travel is a 20px glide instead of a width animation: resizing the panel would
@@ -1732,39 +1750,46 @@ body {
   background: var(--c-active);
 }
 
-/* A count is a figure, not a state: it sits in the button's own label flow as a
-   faint 11px number — lighter ink and 400 weight against the 14px/500 label, so
-   it reads as a quantity hanging off the word instead of a second word. The
-   accent stays spent on the one primary action of the view. */
+/* A count is a corner badge: a small accent-filled pill in the button's
+   top-right corner. The accent is spent on the one primary action of the
+   view, so the badge reuses it at a small scale — a figure, not a state. */
 .toolbar-btn-count {
-  min-width: 0;
-  padding: 0;
-  background: none;
-  color: var(--c-placeholder);
-  font-size: 11px;
-  font-weight: 400;
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--c-accent);
+  color: var(--c-on-accent);
+  font-size: 10px;
+  font-weight: 600;
   line-height: 1;
+  border-radius: 8px;
   font-variant-numeric: tabular-nums;
-  text-align: center;
   pointer-events: none;
-  transition: color var(--t-dur) var(--t-ease);
+  transition: opacity var(--t-dur) var(--t-ease);
 }
 
-.toolbar-btn:hover .toolbar-btn-count,
-.toolbar-btn.active .toolbar-btn-count {
-  color: var(--c-text);
+/* The badge fades out when the button is not hovered or active — the count
+   is a quiet figure until the button is in use. */
+.toolbar-btn:not(:hover):not(.active) .toolbar-btn-count {
+  opacity: 0.55;
 }
 
 /* Conversations blocked on the user: the History button carries the count
    while the sidebar is closed. This one IS a state, so it keeps the warning
    ink the gate uses. */
 .toolbar-btn-count--waiting {
-  color: var(--c-warning-text);
+  background: var(--c-warning);
+  color: var(--c-on-accent);
 }
 
-.toolbar-btn:hover .toolbar-btn-count--waiting,
-.toolbar-btn.active .toolbar-btn-count--waiting {
-  color: var(--c-warning-text);
+.toolbar-btn:not(:hover):not(.active) .toolbar-btn-count--waiting {
+  opacity: 0.7;
 }
 
 .backup-export-progress {

@@ -219,7 +219,7 @@ export function ToolsPanel({ onClose, onToolsChange }: Props) {
     }
 
     if (!config) {
-        return <div className="tools-panel">{t("common.loading")}</div>;
+        return <>{t("common.loading")}</>;
     }
 
     const selectedTools = config.selected_tools ?? [];
@@ -235,7 +235,7 @@ export function ToolsPanel({ onClose, onToolsChange }: Props) {
     const isAutoAcceptEnabled = (kind: ConfirmKind) => autoAcceptAll || autoAcceptKinds.includes(kind);
 
     return (
-        <div className="tools-panel">
+        <>
             <div className="panel-header">
                 <h2>{t("tools.title")}</h2>
                 <button className="close-btn" onClick={onClose} aria-label={t("common.collapse")}>
@@ -393,6 +393,6 @@ export function ToolsPanel({ onClose, onToolsChange }: Props) {
                     </label>
                 )}
             </div>
-        </div>
+        </>
     );
 }

@@ -275,7 +275,7 @@ export function McpPanel({ onClose, onServersChange }: Props) {
 
     if (editing) {
         return (
-            <div className="mcp-panel">
+            <>
                 <div className="panel-header">
                     <h2>{servers.some((s) => s.id === editing.id) ? t("mcp.editTitle") : t("mcp.addTitle")}</h2>
                     <button className="close-btn" onClick={() => setEditing(null)} aria-label={t("common.close")}>
@@ -368,12 +368,12 @@ export function McpPanel({ onClose, onServersChange }: Props) {
                         {t("common.save")}
                     </button>
                 </div>
-            </div>
+        </>
         );
     }
 
     return (
-        <div className="mcp-panel">
+        <>
             <div className="panel-header">
                 <h2>{t("mcp.title")}</h2>
                 <button className="close-btn" onClick={onClose} aria-label={t("common.collapse")}>
@@ -548,6 +548,6 @@ export function McpPanel({ onClose, onServersChange }: Props) {
                     </div>
                 </div>
             )}
-        </div>
+        </>
     );
 }

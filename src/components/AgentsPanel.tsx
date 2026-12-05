@@ -1059,7 +1059,7 @@ export function AgentsPanel({
   };
 
   return (
-    <div className="agents-panel">
+    <>
       <div className="panel-header">
         <h2>{t("agents.title")}</h2>
         <div className="agents-header-actions">
@@ -1607,6 +1607,6 @@ export function AgentsPanel({
           </div>
         </>
       )}
-    </div>
+    </>
   );
 }

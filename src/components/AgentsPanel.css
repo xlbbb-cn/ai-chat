@@ -1,11 +1,3 @@
-.agents-panel {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    background: var(--glass-canvas);
-    color: var(--c-body);
-}
-
 /* The header bar itself is the shared `.panel-header` primitive (App.css). */
 .orchestration-settings {
     padding: 9px 12px;

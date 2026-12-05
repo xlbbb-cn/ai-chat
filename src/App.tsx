@@ -30,6 +30,7 @@ import { TodoAskPanel } from "./components/TodoAskPanel";
 import { Dropdown } from "./components/Dropdown";
 import { ModelSelect } from "./components/ModelSelect";
 import { Portal } from "./components/Portal";
+import { SidebarPanel } from "./components/SidebarPanel";
 import { TitleBar } from "./components/TitleBar";
 import { ChatNotice } from "./components/ChatNotice";
 import type {
@@ -6288,9 +6289,10 @@ export default function App() {
           exit={SIDEBAR_HIDDEN}
           transition={reducedMotion ? { duration: 0 } : SIDEBAR_SPRING}
         >
-          <div className={`sidebar-shell ${sidebar === "skills" ? "panel-skills" : ""} ${sidebar === "history" ? "panel-history" : ""} ${sidebar === "tools" ? "panel-tools" : ""} ${sidebar === "mcp" ? "panel-mcp" : ""} ${sidebar === "agents" ? "panel-agents" : ""}`} key={sidebar}>
+          <div className="sidebar-shell" key={sidebar}>
             <Suspense fallback={null}>
             {sidebar === "skills" && (
+              <SidebarPanel>
               <SkillsPanel
                 activeSkillIds={activeSkillIds}
                 onToggle={(name, active) => {
@@ -6317,8 +6319,10 @@ export default function App() {
                 }}
                 onClose={closeSidebar}
               />
+              </SidebarPanel>
             )}
             {sidebar === "tools" && (
+              <SidebarPanel scrollable>
               <ToolsPanel
                 onClose={closeSidebar}
                 onToolsChange={(tools) => {
@@ -6326,14 +6330,18 @@ export default function App() {
                   setTodosToolEnabled(isTodoToolSelected(tools));
                 }}
               />
+              </SidebarPanel>
             )}
             {sidebar === "mcp" && (
+              <SidebarPanel>
               <McpPanel
                 onClose={closeSidebar}
                 onServersChange={(enabledCount) => setActiveMcpCount(enabledCount)}
               />
+              </SidebarPanel>
             )}
             {sidebar === "history" && (
+              <SidebarPanel>
               <HistoryPanel
                 currentSessionId={sessionId}
                 refreshKey={historyRefreshKey}
@@ -6400,8 +6408,10 @@ export default function App() {
                 }}
                 onClose={closeSidebar}
               />
+              </SidebarPanel>
             )}
             {sidebar === "agents" && (
+              <SidebarPanel>
               <AgentsPanel
                 onClose={closeSidebar}
                 onAgentsChange={(count) => setActiveAgentCount(count)}
@@ -6411,6 +6421,7 @@ export default function App() {
                 onToggleAutoPlan={setAutoPlanEnabled}
                 agentStatuses={agentStatuses}
               />
+              </SidebarPanel>
             )}
             </Suspense>
           </div>

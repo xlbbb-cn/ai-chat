@@ -90,7 +90,7 @@ export function SkillsPanel({ activeSkillIds, onToggle, onClose }: Props) {
   }
 
   return (
-    <div className="skills-panel">
+    <>
       <div className="panel-header">
         <h2>{t("skills.title")}</h2>
         <button className="close-btn" onClick={onClose} aria-label={t("common.collapse")}>
@@ -260,6 +260,6 @@ export function SkillsPanel({ activeSkillIds, onToggle, onClose }: Props) {
           </div>
         </>
       )}
-    </div>
+    </>
   );
 }
