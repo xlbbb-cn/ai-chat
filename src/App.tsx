@@ -2390,7 +2390,7 @@ export default function App() {
     let pointerY = 0;
 
     const place = (x: number, y: number) => {
-      eyes.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px)`;
+      eyes.setAttribute("transform", `translate(${x.toFixed(2)} ${y.toFixed(2)})`);
     };
 
     const flush = () => {
@@ -2435,7 +2435,7 @@ export default function App() {
       window.removeEventListener("pointerout", onPointerOut);
       window.removeEventListener("blur", reset);
       if (frame) window.cancelAnimationFrame(frame);
-      eyes.style.transform = "";
+      eyes.removeAttribute("transform");
     };
   }, [messages.length, dreamState]);
 

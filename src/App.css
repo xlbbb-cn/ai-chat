@@ -2300,9 +2300,8 @@ button.rabbit-hop-bunny:focus-visible {
    the transform directly, already clamped, so the value can only ever be a
    glance: the eyes stay inside the head. */
 .rabbit-hop .rabbit-hop-eyes {
-  transform-box: fill-box;
-  transform-origin: 50% 50%;
-  transition: transform 120ms var(--t-ease);
+  /* Transform is set via SVG attribute (setAttribute) in JS, not CSS —
+     avoids transform-box/transition pitfalls on SVG <g> elements. */
 }
 
 /* Each eye is a tall ellipse; blink squashes it around its own centre. */
