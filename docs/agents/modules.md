@@ -94,7 +94,8 @@ src/                       # React 19 + TS frontend
                            # particle painter — running / thinking /
                            # background status lights)
                            # StartScreen (the boot veil) + PipelineField (the
-                           # lanes it draws), AmbientField (canvas geometry)
+                           # lanes it draws), WelcomeField (the empty chat's
+                           # halo, hyperbola waves and starlight)
   utils/figures.ts         # figure extraction from a reply: `svg` / `carve` /
                            # `html-fig` fences + raw element tags → invisible
                            # slot tokens

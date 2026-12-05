@@ -122,6 +122,17 @@
   --c-ambient-node: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 24%, var(--c-muted)) 46%, transparent);
   --c-ambient-signal: color-mix(in srgb, var(--c-accent) 70%, transparent);
 
+  /* Welcome field inks — the dynamic background of an empty chat (see
+     `components/WelcomeField.tsx` and *Welcome field* in the design doc).
+     Three inks, one job each: the halo is the palest accent wash the canvas can
+     carry, the wave is the particle that traces the hyperbolae, and the star is
+     the faintest point light over them. All three are mixed from the palette's
+     own accent plus its muted and text ink, so Default and Cream run pale blue,
+     Macaron runs pale rose, and no palette block repeats a value. */
+  --c-welcome-glow: color-mix(in srgb, var(--c-accent) 14%, transparent);
+  --c-welcome-wave: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 58%, var(--c-muted)) 40%, transparent);
+  --c-welcome-star: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 45%, var(--c-text)) 26%, transparent);
+
   /* Dot-matrix icon inks (see DotMatrix.tsx). Two ends of one measurement: the
      lit end is the accent, the dark end the ambient field's own cool grey,
      thinned — so a lattice that is mostly off still reads as the same object as
@@ -405,6 +416,12 @@
   --c-ambient-ring: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 45%, var(--c-muted)) 42%, transparent);
   --c-ambient-node: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 20%, var(--c-muted)) 62%, transparent);
   --c-ambient-signal: color-mix(in srgb, var(--c-accent) 80%, transparent);
+  /* The welcome field, lifted for Carbon Dark: the halo has to be the light
+     source on a dark canvas instead of a stain on a pale one, so it takes twice
+     the accent, and the particles and stars need more alpha to read at all. */
+  --c-welcome-glow: color-mix(in srgb, var(--c-accent) 26%, transparent);
+  --c-welcome-wave: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 46%, var(--c-muted)) 58%, transparent);
+  --c-welcome-star: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 40%, var(--c-text)) 52%, transparent);
   /* The lattice's dark end on Carbon Dark: an unlit dot has to read as a dot,
      or the matrix looks like scattered sparks instead of a grid — but a filled
      disc carries far more ink than the ambient field's 1px hairline, so it takes
@@ -2027,6 +2044,12 @@ body {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  /* The containing block of `.welcome-field`, which is an absolutely
+     positioned sibling of the empty state: the field has to cover the floor the
+     greeting sits on, not the greeting's own box. Nothing else in the
+     transcript relies on a further ancestor here — every absolutely positioned
+     row inside a message is scoped to its own card. */
+  position: relative;
   background-color: var(--glass-transcript);
   background-image: var(--glass-transcript-image);
 }
@@ -2054,6 +2077,8 @@ html[data-chat-bg] .messages {
   text-align: center;
   color: var(--c-muted);
   position: relative;
+  /* Above the welcome field, which is painted into the transcript's own box. */
+  z-index: 1;
 }
 
 .empty-state p {
@@ -2070,7 +2095,7 @@ html[data-chat-bg] .messages {
 }
 
 /* Randomly rotating feature tip under the face. Transparent — no surface,
-   outline, tail, shadow or accent — so the ambient field and the chat
+   outline, tail, shadow or accent — so the welcome field and the chat
    background show through; the text sits directly on them. It slides down
    into place, dwells, then slides further down and out before the next tip
    is mounted. No hover/focus state: only the timer ever changes it. */
@@ -2078,7 +2103,7 @@ html[data-chat-bg] .messages {
   width: min(420px, calc(100vw - 48px));
   margin: 10px auto 0;
   padding: 8px 12px;
-  /* Reserve two lines of height: the face and the ambient field are anchored
+  /* Reserve two lines of height: the face and the welcome field are anchored
      to the top of .empty-state, so a tip rewrapping from one line to two must
      not change the block's height and shift either animation. One line sits
      centred in the same box as two. */

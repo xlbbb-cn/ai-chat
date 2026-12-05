@@ -1,0 +1,187 @@
+/* Welcome field — the dynamic background of an empty chat
+   (`components/WelcomeField.tsx`, *Welcome field* in the design doc).
+
+   Three layers stacked inside one absolutely positioned box that owns no
+   layout: a halo, the hyperbola waves, and the stars. The box is clipped, sits
+   behind the empty state and takes no pointer events, so nothing here can
+   intercept a click on the face or the composer.
+
+   Ink is three tokens and nothing else (`--c-welcome-glow` / `-wave` / `-star`),
+   all mixed from the palette's own accent, so Default and Cream run pale blue
+   and Macaron runs pale rose without a palette block repeating any of it.
+   Periods are long on purpose: this is ambience, not an interaction, so it is
+   the documented exception to `--t-dur` / `--t-ease` — like the start screen's
+   pipeline, it uses linear (or symmetric) loops of tens of seconds. */
+
+.welcome-field {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  /* The field is only ever mounted by an empty transcript, but it is mounted
+     *with* the greeting, so it fades in rather than snapping on behind it. */
+  animation: welcome-field-in 900ms var(--t-ease) both;
+}
+
+/* Layer 1 — the halo. One radial wash centred on the face, breathing between
+   two opacities; it never moves, because a light that slides around reads as
+   something being dragged behind the text. `closest-side ellipse` keeps the
+   falloff elliptical in a wide box instead of circular and cropped. */
+.welcome-field-glow {
+  position: absolute;
+  left: 50%;
+  top: calc(50% - 34px);
+  width: min(1180px, 124%);
+  height: min(760px, 92%);
+  transform: translate(-50%, -50%);
+  background: radial-gradient(
+    ellipse closest-side at 50% 50%,
+    var(--c-welcome-glow) 0%,
+    color-mix(in srgb, var(--c-welcome-glow) 42%, transparent) 38%,
+    transparent 72%
+  );
+  opacity: 0.85;
+  animation: welcome-glow-breathe 19s ease-in-out infinite alternate;
+}
+
+/* Layer 2 — the waves. Only the dashes are painted (a 0.1 dash, a 17 gap, round
+   caps), so each branch is a stream of particles of stroke-width diameter and
+   the curve itself never shows as a line. The march shifts the dashes by
+   exactly one dash + gap per cycle, so the loop has no seam. */
+.welcome-field-waves {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.welcome-wave {
+  fill: none;
+  stroke: var(--c-welcome-wave);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-dasharray: 0.1 17;
+  animation: welcome-wave-march 32s linear infinite;
+}
+
+/* The outer bands are one step quieter and one step thinner: depth without a
+   second colour. */
+.welcome-wave--far {
+  stroke-width: 1.9;
+  opacity: 0.55;
+}
+
+/* Staggered speeds, phases and directions, so eight branches read as one field
+   being crossed by a wave instead of eight synchronized streams. Deterministic:
+   the same band always gets the same treatment. */
+.welcome-wave:nth-child(2n) {
+  animation-duration: 39s;
+  animation-delay: -6.5s;
+}
+
+.welcome-wave:nth-child(3n) {
+  animation-duration: 27s;
+  animation-delay: -13s;
+  animation-direction: reverse;
+}
+
+.welcome-wave:nth-child(4n) {
+  animation-delay: -19.5s;
+}
+
+.welcome-wave:nth-child(5n) {
+  animation-duration: 45s;
+  animation-delay: -2.5s;
+}
+
+.welcome-wave:nth-child(7n) {
+  animation-duration: 36s;
+  animation-direction: reverse;
+}
+
+/* Layer 3 — the stars. Point light, not confetti: sub-2px radii, a third of the
+   wave's weight, and their own slow twinkle. */
+.welcome-star {
+  fill: var(--c-welcome-star);
+  opacity: 0.7;
+  animation: welcome-star-twinkle 7.5s ease-in-out infinite;
+}
+
+.welcome-star:nth-child(3n) {
+  animation-duration: 11s;
+  animation-delay: -4.2s;
+}
+
+.welcome-star:nth-child(4n) {
+  animation-duration: 9s;
+  animation-delay: -1.6s;
+}
+
+.welcome-star:nth-child(5n) {
+  animation-duration: 13s;
+  animation-delay: -7.4s;
+}
+
+.welcome-star:nth-child(7n) {
+  animation-delay: -9.9s;
+}
+
+@keyframes welcome-field-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes welcome-glow-breathe {
+  from {
+    opacity: 0.62;
+  }
+  to {
+    opacity: 0.98;
+  }
+}
+
+/* One dash + gap: shifting by exactly that lands the pattern back on itself. */
+@keyframes welcome-wave-march {
+  to {
+    stroke-dashoffset: -17.1;
+  }
+}
+
+@keyframes welcome-star-twinkle {
+  0%,
+  100% {
+    opacity: 0.18;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+/* Reduced motion: the field rests as a still drawing — the halo at a readable
+   opacity, the particles wherever their dashes fall, the stars evenly lit. It
+   stays visible; only the motion is gone. */
+@media (prefers-reduced-motion: reduce) {
+  .welcome-field,
+  .welcome-field-glow,
+  .welcome-wave,
+  .welcome-star {
+    animation: none;
+  }
+
+  .welcome-field {
+    opacity: 1;
+  }
+
+  .welcome-field-glow {
+    opacity: 0.85;
+  }
+
+  .welcome-star {
+    opacity: 0.55;
+  }
+}

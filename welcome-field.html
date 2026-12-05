@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-palette="default" data-glass="standard">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Welcome field — dev gallery</title>
+    <!--
+      Dev-only gallery for `src/components/WelcomeField.tsx`. This file is NOT one
+      of the rollup inputs in `vite.config.ts`, so it is served by `vite dev` and
+      never ships. Open http://127.0.0.1:1420/welcome-field.html with the dev
+      server.
+
+      The field only exists behind an empty chat, which makes it as hard to look
+      at as the boot veil. This page re-hosts it in a transcript-shaped stage and
+      drives the three axes its ink depends on (theme, palette, glass) plus
+      vibrancy. The greeting's face is drawn inline by `App.tsx` and is stood in
+      for here by the app's own mark at the same 48px, so the composition reads
+      at the right proportions.
+    -->
+    <style>
+      html,
+      body {
+        background: var(--c-bg);
+        color: var(--c-text);
+      }
+      body {
+        font-family: var(--font-sans);
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .page {
+        max-width: 1080px;
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+      .bar-title {
+        margin-right: auto;
+        font-size: 14px;
+      }
+      .bar-title small {
+        display: block;
+        color: var(--c-muted);
+        font-size: 12px;
+      }
+      .group {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--c-muted);
+        font-size: 12px;
+      }
+      .seg {
+        display: flex;
+        border: 1px solid var(--c-border-i);
+        border-radius: 4px;
+        overflow: hidden;
+      }
+      .seg button {
+        padding: 3px 9px;
+        border: 0;
+        background: transparent;
+        color: var(--c-muted);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        transition: background-color var(--t-dur) var(--t-ease),
+          color var(--t-dur) var(--t-ease);
+      }
+      .seg button + button {
+        border-left: 1px solid var(--c-border);
+      }
+      .seg button[aria-pressed="true"] {
+        background: var(--c-accent-soft);
+        color: var(--c-accent-text);
+      }
+      /* The stage: the transcript floor the field is painted into, at the
+         height a 720p window gives it. */
+      .stage {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        height: 560px;
+        padding: 18px 16px 20px;
+        border: 1px solid var(--c-border);
+        border-radius: 4px;
+        overflow: hidden;
+        background-color: var(--glass-transcript);
+        background-image: var(--glass-transcript-image);
+      }
+      .note {
+        color: var(--c-muted);
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/welcome-field-gallery.tsx"></script>
+  </body>
+</html>

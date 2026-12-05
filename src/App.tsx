@@ -39,6 +39,7 @@ import type {
   ChatNoticeTone,
 } from "./components/ChatNotice";
 import { StartScreen } from "./components/StartScreen";
+import { WelcomeField } from "./components/WelcomeField";
 import { FileMentionPopup } from "./components/FileMentionPopup";
 import { SlashMentionPopup } from "./components/SlashMentionPopup";
 import { AgentMentionPopup } from "./components/AgentMentionPopup";
@@ -6625,6 +6626,11 @@ export default function App() {
 
         {/* Messages */}
         <div className="messages" ref={messagesRef} onScroll={handleMessagesScroll}>
+          {/* The empty chat's dynamic background: a halo, a family of hyperbolae
+              with particles marching along them, and a dust of stars. Painted
+              into the transcript's box (not the greeting's) so the field reaches
+              the window edges, and mounted only while there is nothing to read. */}
+          {messages.length === 0 && <WelcomeField />}
           {messages.length === 0 && (
             <div className="empty-state">
               <div
