@@ -49,12 +49,14 @@ cargo check --manifest-path src-tauri/Cargo.toml \
 
 ### Bundled webfonts (Inter + MiSans)
 
-`src/assets/fonts/` holds three subset `woff2` files — Inter's Latin subset
-(upright + italic) and MiSans' variable Chinese subset. They are **generated**,
-not hand-edited: `scripts/build-fonts.py` derives them from the upstream
-packages and prints the resulting sizes. `src/App.css` registers them once; every
-rule asks for the `--font-sans` / `--font-mono` token (see the Typography
-section of [`DESIGN.md`](DESIGN.md)).
+`src/assets/fonts/` holds four subset `woff2` files — Inter's Latin subset
+(upright + italic) and MiSans' variable Chinese subset in two `unicode-range`
+slices (core + tail). They are **generated**, not hand-edited:
+`scripts/build-fonts.py` derives them from the upstream packages and prints the
+resulting sizes, and it writes the MiSans `@font-face` rules into
+`misans-slices.css` (imported at the top of `src/App.css`) so the ranges can
+never drift from the files. Every rule asks for the `--font-sans` /
+`--font-mono` token (see the Typography section of [`DESIGN.md`](DESIGN.md)).
 
 ```sh
 # One-time: the subsetter needs fontTools + Brotli (in the project venv).
@@ -67,6 +69,12 @@ uv pip install fonttools brotli
 #   MiSans     https://hyperos.mi.com/font/zh/download/ -> 可变字体/MiSansVF.ttf
 python scripts/build-fonts.py                       # writes src/assets/fonts/
 python scripts/build-fonts.py --check               # report only, write nothing
+
+# Re-cut the MiSans slices from an already built master subset — neither the
+# 260 MB download nor a full re-subset. The master is an intermediate and is
+# not committed; restore the pre-split file from git if you need it:
+#   git log --diff-filter=D --oneline -- src/assets/fonts/misans-var-cn.woff2
+python scripts/build-fonts.py --reslice-from <master.woff2>
 ```
 
 Expected output (the numbers a review checks against):
@@ -75,9 +83,11 @@ Expected output (the numbers a review checks against):
 |---|---|---|
 | `inter-var-latin.woff2` | ~68 KB | Latin-1 + Ext-A + punctuation, `wght` 100–900, `opsz` 14–32 |
 | `inter-var-italic-latin.woff2` | ~74 KB | the same, italic |
-| `misans-var-cn.woff2` | ~3.5 MB | GB2312 ∪ Big5 level 1 ∪ the i18n catalogues' own CJK, `wght` 150–700, 10 416 glyphs |
+| `misans-var-cn-core.woff2` | ~716 KB | the 99% of the app's own Chinese text (i18n ∪ docs ∪ comments) + punctuation and symbol blocks, 2 320 glyphs |
+| `misans-var-cn-tail.woff2` | ~2.8 MB | the rest of GB2312 ∪ Big5 level 1 — the i18n catalogues' own CJK is in core |
+| `misans-slices.css` | ~13 KB | generated `@font-face` rules for both slices, `unicode-range` written from the files |
 
-The Chinese subset is deliberately finite: a character outside it renders in the
+That coverage is deliberately finite: a character outside it renders in the
 system CJK stack (Segoe UI / 微软雅黑 / 苹方) instead of a tofu box, which is why
 the `--font-sans` token keeps those families. Widen the coverage in the script
 rather than patching a `woff2` by hand.

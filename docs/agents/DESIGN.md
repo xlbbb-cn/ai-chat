@@ -619,13 +619,17 @@ breaks those rules.
   emoji and rare ideographs from the OS. Nothing is ever a tofu box, and no
   `:lang()` switch is needed (the old `.message-content :lang(zh)` rule was
   removed for exactly that reason; it forced YaHei over MiSans).
-- **Both files are subsets**, built by `scripts/build-fonts.py` into
+- **Every file is a generated subset**, built by `scripts/build-fonts.py` into
   `src/assets/fonts/` with the licence notes beside them: Inter's Latin subset
-  (68 KB + 74 KB italic, all weights and `opsz`), MiSans' variable Chinese
-  subset (3.5 MB, `wght` 150–700, 10 416 glyphs = GB2312 ∪ Big5 level 1 ∪ every
-  character the three i18n catalogues contain). MiSans carries a `unicode-range`
-  so an all-English session never reads it at all. Regenerate rather than hand-
-  editing those files; the MiSans notice explains the licensing boundary.
+  (68 KB + 74 KB italic, all weights and `opsz`), and MiSans' variable Chinese
+  subset (`wght` 150–700, 10 416 glyphs = GB2312 ∪ Big5 level 1 ∪ every
+  character the three i18n catalogues contain) cut into two `unicode-range`
+  slices — a ~716 KB core carrying the characters the app's own text uses, and
+  a ~2.8 MB tail for the rest. Same outlines, same axis, one character per
+  slice: an all-English session reads neither, a Chinese one reads the core for
+  its chrome and defers the tail to the first rare glyph. The rules are
+  generated into `misans-slices.css`, so never hand-edit the ranges or the
+  files; the MiSans notice explains the licensing boundary.
 - **Base size:** `14px` on `:root`.
 - **Letter-spacing: `normal` everywhere.** No negative tracking, no tracking on
   labels. This is the single most visible departure from typical "tech brand"

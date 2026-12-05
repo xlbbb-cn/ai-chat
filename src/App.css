@@ -1,3 +1,8 @@
+/* MiSans is two @font-face rules (core + tail slices) in a generated file; it
+   has to be imported before any rule in this sheet, which is why it sits here
+   rather than next to the Inter faces below. */
+@import "./assets/fonts/misans-slices.css";
+
 *,
 *::before,
 *::after {
@@ -29,19 +34,13 @@
   font-display: swap;
 }
 
-@font-face {
-  font-family: "MiSans";
-  src: url("./assets/fonts/misans-var-cn.woff2") format("woff2");
-  font-weight: 150 700;
-  font-style: normal;
-  font-display: swap;
-  /* CJK, full-width forms and the symbol blocks Inter does not carry. Latin
-     stays with Inter — that division is the whole point of the pair. The range
-     also keeps the 3.5 MB file off the wire until a CJK glyph is painted, so an
-     all-English session never reads it. */
-  unicode-range: U+2000-2BFF, U+2E80-33FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF,
-    U+FE30-FE4F, U+FF00-FFEF, U+20000-2FA1F;
-}
+/* MiSans: two faces, registered by the generated `misans-slices.css` imported
+   at the top of this sheet. The core slice carries the characters the app's own
+   Chinese text uses (~716 KB) and the tail the rest of the coverage (~2.8 MB),
+   so an English session reads neither, and a Chinese one reads the core for its
+   chrome and defers the tail to the first rare glyph. Their `unicode-range`s
+   partition the CJK/fullwidth/symbol blocks, so each character can only pull
+   one file; regenerate, never hand-edit, that sheet. */
 
 :root {
   font-family: var(--font-sans);
