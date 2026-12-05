@@ -801,6 +801,8 @@ const en = {
         "Clean deletes every request and interaction row; Compact applies the retention window and rewrites the file to hand the space back to the disk. Neither touches chat history.",
       compactTurnActive:
         "A turn is running — compacting waits until it finishes.",
+      clearTurnActive:
+        "A turn is running — clearing waits until it finishes.",
       agentMissions: "Agent missions monitor",
       evolutionMemory: "Evolution memory",
       experiences: "Experience packages",

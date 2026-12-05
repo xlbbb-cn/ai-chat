@@ -522,6 +522,8 @@ body:has(> .settings-overlay) .sidebar {
 .settings-btn {
   appearance: none;
   display: inline-flex;
+  /* The busy veil is positioned against the button box. */
+  position: relative;
   align-items: center;
   justify-content: center;
   /* Keeps the loading spinner apart from the label; text-only buttons have a
@@ -552,6 +554,33 @@ body:has(> .settings-overlay) .sidebar {
 .settings-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* Clear logs / Compact DB cover themselves while they run: the label stays (the
+   row keeps saying what is happening), a veil dims it and a spinner sits on
+   top. `aria-busy` lifts the shared `:disabled` 50%, otherwise the veil and its
+   spinner would be dimmed twice and read as an ordinary dead button. The veil
+   reaches over the 3px transparent border so the rim is covered too. */
+.settings-btn[aria-busy="true"]:disabled {
+  opacity: 1;
+  /* The veil carries the state; a label ghosting through it only looks
+     smudged. The text stays in the DOM for screen readers and keeps the
+     button's width. */
+  color: transparent;
+}
+
+.settings-btn-veil {
+  position: absolute;
+  inset: -3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  /* Opaque fallback for a webview without color-mix(). */
+  background: var(--c-btn);
+  background: color-mix(in srgb, var(--c-btn) 82%, transparent);
+  color: var(--t-accent-text);
+  font-size: 13px;
 }
 
 .settings-btn-primary {

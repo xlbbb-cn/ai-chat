@@ -708,6 +708,7 @@ const zhTW: Messages = {
       maintenanceHint:
         "清理會刪除全部請求與互動列；壓縮依保留期清理並重寫檔案，把空間還給磁碟。兩者都不動聊天歷史。",
       compactTurnActive: "對話進行中 —— 結束後才能壓縮。",
+      clearTurnActive: "對話進行中 —— 結束後才能清理。",
       agentMissions: "代理任務監視器",
       evolutionMemory: "自我演化記憶",
       experiences: "全域經驗包",

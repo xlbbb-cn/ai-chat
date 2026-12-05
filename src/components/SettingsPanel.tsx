@@ -1756,13 +1756,20 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                     type="button"
                     className="settings-btn"
                     onClick={() => void handleClearLogs()}
-                    disabled={dbMaintenance !== "idle"}
+                    disabled={dbMaintenance !== "idle" || turnActive}
                     aria-busy={dbMaintenance === "clearing"}
-                    title={t("monitor.clearTitle")}
+                    title={
+                      turnActive
+                        ? t("settings.debug.clearTurnActive")
+                        : t("monitor.clearTitle")
+                    }
                   >
-                    {dbMaintenance === "clearing"
-                      ? t("monitor.clearing")
-                      : t("monitor.clearLogs")}
+                    {t("monitor.clearLogs")}
+                    {dbMaintenance === "clearing" && (
+                      <span className="settings-btn-veil" aria-hidden="true">
+                        <FontAwesomeIcon icon={faSpinner} spin />
+                      </span>
+                    )}
                   </button>
                   <button
                     type="button"
@@ -1776,12 +1783,12 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                         : t("monitor.compactTitle")
                     }
                   >
+                    {t("monitor.compact")}
                     {dbMaintenance === "compacting" && (
-                      <FontAwesomeIcon icon={faSpinner} spin aria-hidden="true" />
+                      <span className="settings-btn-veil" aria-hidden="true">
+                        <FontAwesomeIcon icon={faSpinner} spin />
+                      </span>
                     )}
-                    {dbMaintenance === "compacting"
-                      ? t("monitor.compacting")
-                      : t("monitor.compact")}
                   </button>
                 </div>
               </div>

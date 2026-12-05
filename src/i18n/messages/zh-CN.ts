@@ -708,6 +708,7 @@ const zhCN: Messages = {
       maintenanceHint:
         "清理会删除全部请求与交互行；压缩按保留期清理并重写文件，把空间还给磁盘。两者都不动聊天历史。",
       compactTurnActive: "对话进行中 —— 结束后才能压缩。",
+      clearTurnActive: "对话进行中 —— 结束后才能清理。",
       agentMissions: "智能体任务监视器",
       evolutionMemory: "自进化记忆",
       experiences: "全局经验包",
