@@ -9,6 +9,34 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.13.1](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.1) — 2026-12-05
+
+### 修复
+
+- **settings**: gate Clear logs / Compact DB on the running turn and veil the busy one ([`9632380`](https://github.com/xlbbb-cn/ai-chat/commit/9632380999644f0b9d646b6e30bcac6c3db21f16))
+  - 两个按钮在有请求进行时一起禁用：原来只挡住 Compact DB，清理日志在对话中仍可点。
+  - 运行中的按钮盖一层遮罩 + 旋转图标：标签保持占位（宽度不跳），文字设成透明只为屏幕阅读器保留，不再和遮罩糊在一起。
+  - 遮罩盖满 3px 透明边框，`aria-busy` 取消共享的 :disabled 50% 透明度；color-mix 之前先给一个不透明背景兜底。
+  - 三语补 `settings.debug.clearTurnActive`（清理按钮的对话中提示）。
+
+### 重构
+
+- **monitor**: drop the clear/compact buttons from the monitor header ([`c2e11a9`](https://github.com/xlbbb-cn/ai-chat/commit/c2e11a9cf716eaa4681df94407cf315f28687e69))
+  - 清空日志与压缩数据库只在设置 → 调试里操作：监视器是只读的观察窗，不该再有第二个下重手的入口
+  - 一并删掉随之无用的 maintenance / status 状态、两个处理函数、.monitor-status 样式和两条 i18n 文案
+  - 刷新按钮不再等维护动作，只看 busy / loading
+  - 顶栏保留「删除会话后压缩」开关，它管的是删聊天那条路径，与这两个按钮无关
+
+### 文档
+
+- **changelog**: v3.13.0 ([`35f84e2`](https://github.com/xlbbb-cn/ai-chat/commit/35f84e251c1641b7c93e803d7823cf7233eee765))
+
+### 杂项
+
+- bump version to 3.13.1 ([`d7d7a92`](https://github.com/xlbbb-cn/ai-chat/commit/d7d7a92400240e3107f87af4e1cdf2cce8b317c7))
+
+**完整对比**：[v3.13.0...v3.13.1](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.0...v3.13.1)
+
 ## [v3.13.0](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.0) — 2026-12-05
 
 ### 新增
