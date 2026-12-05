@@ -150,7 +150,7 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
   - 新增共享原子 `.card-count`（App.css）：18px 高（16px 文字行 + hairline）、11px、 `--c-muted`、tabular-nums、1px `--c-border`、4px 圆角、透明底。高度显式给出， 不再依赖继承的 leading；两种卡片的本地重复声明删除。
   - 计划卡片在那枚数字前加入进度条：2px 轨道（`--c-border`、2px 圆角、40px 固定宽， 与输入框那条转换进度条同规格），填充用卡片自己的 `--c-card-plan-rule`，只做宽度 过渡 `var(--t-dur)` / `var(--t-ease)`，`prefers-reduced-motion` 下取消。
   - 进度条是 `role="progressbar"`，带 aria-valuenow/max 与 i18n 无障碍名 （新增 `chat.todoProgress`，en / zh-CN / zh-TW）；可见的「1/2」标 `aria-hidden`， 单独念出来只是标点，数字由进度条统一朗读。
-  - `docs/agents/DESIGN.md` 补两条规范：counter chip 的统一盒，以及计划卡片如何画进度。
+  - `docs/agents/interface-design.md` 补两条规范：counter chip 的统一盒，以及计划卡片如何画进度。
 
 ### 杂项
 
@@ -169,7 +169,7 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
   - `ToolCallGroup`、`TodoList`、`BackgroundTaskGroup`：折角统一成同一个箭头旋转，不再 right / up / down 换图标；三张卡与思考卡共用 35px 头部高度。
   - 思考耗时：`llm_client.rs` 把思考阶段的收尾从「首个回答 token」扩展到工具调用与无回答 结束（`close_reasoning`，幂等），`events.rs` 的 `chat_usage` 增加 `reasoning_ms`（未测量 时省略，与「想了 0ms」区分开），前端 `App.tsx` / `backgroundTurns.ts` 合计后写进 `usage_meta`，`types.ts` 补字段——重开会话仍显示当时的思考时间。
   - `src/i18n`：`chat.reasoningNow`；`scripts/kind-ink-check.py` 跟随 `var()` 别名解析 token， 卡片底色改成别名后仍能量到对比度。
-  - `docs/agents/DESIGN.md`：调色板表、边框表与 Code/Reasoning 面同步石板色，并补上思考卡 与 peek 的契约。
+  - `docs/agents/interface-design.md`：调色板表、边框表与 Code/Reasoning 面同步石板色，并补上思考卡 与 peek 的契约。
 - **fonts**: Inter for Latin, MiSans for Chinese, drop the RazerF5 face ([`fe7eedd`](https://github.com/xlbbb-cn/ai-chat/commit/fe7eeddd73c38fe0142b0541ae309ef4e27dca59))
   - 只在 :root 定义 --font-sans / --font-mono 两个 token，调用点不再写字体栈； App.css、MarkdownPreview.css 里 4 处重复栈与 4 处等宽栈统一收口。
   - 字体是子集：Inter 变量 latin 68KB（+ 真斜体 74KB），MiSans 变量 GB2312 ∪ Big5 一级 ∪ 应用 i18n 用字 3.4MB，wght 150-700 一字重区间全覆盖。 MiSans 带 unicode-range，纯英文会话根本不读那 3.4MB。
@@ -241,7 +241,7 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
   - 插画换成 56px 方形框，radius 28 的圆形遮罩就是框本身，不再有上下透明带， 羽化 ≈2.4px；
   - 标题 13px/17、正文 12px/1.5 截两行、标题与正文间距 3px：17 + 3 + 2×18 = 56， 与头像同高，因此一行体和两行体出来是同一张卡片，卡面永远铺满窗口；
   - 左右内边距 12 → 14，给头像与文字之间的 12px 间距留出光学余量；
-  - `docs/agents/DESIGN.md` 新增「Desktop notification card」一节，把这条几何 契约写死：只改 CSS 不改 `CARD_HEIGHT` 就会露出窗口底色，反之则裁掉描边。
+  - `docs/agents/interface-design.md` 新增「Desktop notification card」一节，把这条几何 契约写死：只改 CSS 不改 `CARD_HEIGHT` 就会露出窗口底色，反之则裁掉描边。
 
 **完整对比**：[v3.12.2...v3.12.3](https://github.com/xlbbb-cn/ai-chat/compare/v3.12.2...v3.12.3)
 
@@ -316,7 +316,7 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
   - 新增 src/components/HomeHub.tsx + HomeHub.css：两张起手卡，第二张按工作区能力挑选，点选只预填不发送
   - App.tsx：appendComposer() 合并回车与主按钮的追加路径，主按钮第三态 canAppend；insertComposerTrigger() 让 @ / + 按钮只写字符并把光标与弹窗交给原有 sync 函数
   - i18n 三份新增 app.hub.* 起手卡文案，以及附件 chip 的 toolFile / toolSkill / toolAgent 标签
-  - 文档：DESIGN.md → docs/agents/DESIGN.md（git mv，正文未改），AGENTS.md 文档地图与硬规则行、docs/agents 各正文、docs/site/assets/site.css 头注释、wiki en/zh 与 23 处代码注释同步指向新路径
+  - 文档：DESIGN.md → docs/agents/interface-design.md（git mv，正文未改），AGENTS.md 文档地图与硬规则行、docs/agents 各正文、docs/site/assets/site.css 头注释、wiki en/zh 与 23 处代码注释同步指向新路径
   - 删除 docs/ 下 8 份过期 plan/review 文档（figures-prompt-cache、memory-recall、model-judgment、prompt-optimization、prompt-sinking、session-model、tool-call-icons、tool-call-outcome），结论已落到代码与 docs/agents
   - 校验：tsc --noEmit ✅ / vite build ✅
 - **memory**: cache note views and inherit follow-up context ([`6e5b168`](https://github.com/xlbbb-cn/ai-chat/commit/6e5b168c2f04dba1ec057314ac78467fd0e8c73b))
@@ -342,7 +342,7 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
   - 状态灯接入四处「活」的位置：工具行 `running` 灯改成 12px 点阵，思考阶段走 `thinking`、真正执行走 `scan`，仍在原有的 12×14 槽内；后台任务组头 14px `ripple`、serve 行 12px `breathe`；自进化维护的空状态 22px `thinking`
   - 思考正文卡与工具卡标题前各加一个身份点阵：思考卡 `thinking`、工具卡 `scan`，亮色取卡片自己的 rule 色而不是复用 accent；只在卡片 live 时运动，落定后画一帧静止且不启动循环，盒子常驻，避免回合结束时标题横向跳动
   - 删掉 `background-group-pulse` 和 `tool-call-light` 的呼吸关键帧，动效统一归渲染器，`prefers-reduced-motion` 与窗口隐藏只剩一处实现
-  - `docs/agents/DESIGN.md` 补「点阵用在哪里」两栏契约（实时状态 / 卡片身份标记）并写明清单即全部范围，同时把无投影规则从三条例外改成四条（粒子辉光）；`docs/agents/modules.md` 索引注明用途
+  - `docs/agents/interface-design.md` 补「点阵用在哪里」两栏契约（实时状态 / 卡片身份标记）并写明清单即全部范围，同时把无投影规则从三条例外改成四条（粒子辉光）；`docs/agents/modules.md` 索引注明用途
 
 ### 杂项
 
@@ -382,7 +382,7 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 - **scripts**: 类别色校验脚本入库，规范引用的路径与仓库一致 ([`59bdb55`](https://github.com/xlbbb-cn/ai-chat/commit/59bdb55ad22384926ba2649bb1e6d2d3b9545b9d))
   - `scripts/kind-ink-check.py`（仅标准库，无三方依赖）：直接解析 `src/App.css` 的 token 块，把每个主题的 `--c-card-tool` 合成到该主题的 `--c-bg` 上，报三种调色板 × 亮暗的对比度、同主题墨色两两 OKLab ΔE，以及每个类别色离最近状态色的距离；任一项低于阈值退出码 1，可直接当提交前闸门。
-  - 引用改为仓库路径：`docs/agents/DESIGN.md`、`docs/agents/interface-design.md`、`docs/tool-call-icons-plan.md`（4 处，并把「工作区脚本库，不入库」改为「已入库」）。
+  - 引用改为仓库路径：`docs/agents/interface-design.md`、`docs/agents/interface-design.md`、`docs/tool-call-icons-plan.md`（4 处，并把「工作区脚本库，不入库」改为「已入库」）。
   - 实测：`python scripts/kind-ink-check.py src/App.css` → `result: ok`，最低对比度 4.14:1、类别色最小 ΔE 0.070、离状态色最近 0.062。
 
 ### 杂项
@@ -681,7 +681,7 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 - **prompt**: list Mermaid in the enhanced figures manual, and gate background_task on a usable flag ([`8cb82f9`](https://github.com/xlbbb-cn/ai-chat/commit/8cb82f9cfd31e2a4d5608da7b63c78c5e600f3eb))
   - 增强画图提示词：`figures::prompt_block()` 增加 `mermaid` 一条（支持的图表类型、caption 约定、含 `()[]/` 的标签要加引号），并把 `flow` 的取舍改成“需要配色或边动画时才优先”；手册指针描述同步写成 `mermaid` / `flow` / `svg` / `carve` / `html-fig`。手册体在 `.data/manuals/enhanced-figures.md`，指纹变化后下次注入自动刷新并留备份。
   - 后台执行：`run_in_background` 由三处加上（本地工具、MCP 工具、`call_subagent`），所以新增 `tools::advertises_background` 与 `tools::prune_unreachable_background_control`，由 `build_turn_tools` 在整份工具表组装完成后调用——表里没有任何一个工具带这个参数时，`background_task` 不再插进提示词，避免模型面对一个什么都管不了的控制工具。
-  - 文档同步：`docs/agents/workflow.md`、`docs/agents/DESIGN.md`、wiki 中英文工具表。
+  - 文档同步：`docs/agents/workflow.md`、`docs/agents/interface-design.md`、wiki 中英文工具表。
   - 测试：新增 `background_control_tool_needs_a_tool_that_accepts_the_flag`，`prompt_block_names_every_markup` 增加 mermaid / caption 断言。本机运行中的应用会让测试二进制以 0xc0000139 起不来，改以 `cargo check --lib --tests` 验证编译。
 - **env**: mount the app-data environment in run_shell too, and read whatever ready.json describes ([`5fef9cf`](https://github.com/xlbbb-cn/ai-chat/commit/5fef9cfd9c33c119540f88b9541132de9b403c63))
   - run_shell (and its `serve` processes) now mount the host environment like run_cmd: `<env root>/bin`, the uv directory the flag names and the venv's `bin/` (`Scripts/`) join the child's PATH, VIRTUAL_ENV names the venv. The workspace script library stays run_cmd's alone.
@@ -770,7 +770,7 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
   - 圆点里的符号（`×`、`−`、绿点的两个实心三角，`--c-traffic-glyph`）默认 `opacity: 0`：颜色本身就是提示，符号只在鼠标移入 `.titlebar-lights` 或 键盘 `:focus-visible` 时确认「哪个点做什么」，与 macOS 一致。
   - Windows / Linux 不动：仍是右侧 34×28 的 `.titlebar-btn` 图标按钮， `is-close` 的破坏性 hover 保留，`⋯` 菜单继续共用这套中性配方。 `TitleBar` 因此把控件拆成 `macControls` / `winControls` 两支。
   - 三个交通灯颜色写在 `:root` 的 token 块里，主题、调色板、毛玻璃档位都不 重指（macOS 明暗两种外观下就是这三个色）；圆点的 `50%` 是形状而不是 半径 token，这也是 chrome 里唯一的圆形控件。
-  - `docs/agents/DESIGN.md` 的 Window chrome 表格按平台拆行并补一段说明；中英文 wiki 的标题栏条目同步，不再说「窗口按钮在 macOS 在左、别处在右」。
+  - `docs/agents/interface-design.md` 的 Window chrome 表格按平台拆行并补一段说明；中英文 wiki 的标题栏条目同步，不再说「窗口按钮在 macOS 在左、别处在右」。
 
 ### 杂项
 
@@ -809,9 +809,9 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 ### 文档
 
 - move DESIGN.md into docs/ and repoint every reference ([`fe853e9`](https://github.com/xlbbb-cn/ai-chat/commit/fe853e92e8a7952c19df57a41b1a6441fe593dca))
-  - `DESIGN.md` → `docs/agents/DESIGN.md`（git mv，正文未改）：视觉规范与 docs/agents 五份开发文档同处 docs/，仓库根只剩 AGENTS.md（索引）与两个 README。
+  - `DESIGN.md` → `docs/agents/interface-design.md`（git mv，正文未改）：视觉规范与 docs/agents 五份开发文档同处 docs/，仓库根只剩 AGENTS.md（索引）与两个 README。
   - 引用同步 23 处代码注释（src/App.css、App.tsx、components、notify、src-tauri/src）、AGENTS.md 的文档地图与硬规则行、docs/agents 四份正文与 `../DESIGN.md` 相对链接、docs/site/assets/site.css 头注释。
-  - wiki en/zh：仓库树把 DESIGN.md 挪进 docs/ 分支，贡献指南与相关文档改用 docs/agents/DESIGN.md；gen-wiki 40 页无断链。
+  - wiki en/zh：仓库树把 DESIGN.md 挪进 docs/ 分支，贡献指南与相关文档改用 docs/agents/interface-design.md；gen-wiki 40 页无断链。
   - 校验：npx tsc --noEmit ✅ / npx vite build ✅。
 - **agents**: split AGENTS.md into docs/agents/ and keep it as the index ([`080d55f`](https://github.com/xlbbb-cn/ai-chat/commit/080d55fe2622aa2c585201dedc011da5faba1d8f))
   - AGENTS.md 从 162KB 收成索引：文档地图表（什么活读哪份）+ 永远适用的硬规则（DESIGN.md 契约、tsc/vite 校验、技能路径隔离、CHANGELOG 由脚本生成），外加「怎么加新规则」的维护条款。

@@ -362,7 +362,7 @@
 
 /* ── Tool-kind hues ────────────────────────────────────────────────────
    Functional colour: the hue groups the family, the glyph names the tool. See
-   "Tool-kind hues" in docs/agents/DESIGN.md — an icon's ink only, never a fill, a
+   "Tool-kind hues" in docs/agents/interface-design.md — an icon's ink only, never a fill, a
    border, a word or a button.
 
    `external` (MCP, plugins) has a glyph and a label of its own but no hue: it
@@ -457,7 +457,7 @@
 
 /* What the call produced: `lines 40–80 · 1.2 KB · 0.8s`. Metadata, so the
    same muted 11px as the summary line — a word, never a pill, a fill or the
-   accent colour (see the metadata rule in docs/agents/DESIGN.md). */
+   accent colour (see the metadata rule in docs/agents/interface-design.md). */
 .tool-call-entry-meta {
     grid-row: 3;
     grid-column: 1 / -1;

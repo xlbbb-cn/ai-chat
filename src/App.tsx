@@ -214,7 +214,7 @@ function reportStartupTiming(): void {
  * `MarkdownPreview` is only the Markdown editor's preview column (titlebar
  * `⋯` menu). The mention popups stay eager: they must open inside a
  * keystroke. The fallback is `null` — each container paints its own shell, so
- * no invented loading UI (docs/agents/DESIGN.md).
+ * no invented loading UI (docs/agents/interface-design.md).
  */
 const SettingsPanel = lazy(() =>
   import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })),

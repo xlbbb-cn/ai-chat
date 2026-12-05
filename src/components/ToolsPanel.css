@@ -111,7 +111,7 @@
 }
 
 /* The tool's kind glyph — the same six hues as a transcript tool row
-   (`.tool-kind--*`, see docs/agents/DESIGN.md). */
+   (`.tool-kind--*`, see docs/agents/interface-design.md). */
 .tool-item-kind {
     flex-shrink: 0;
     display: inline-flex;

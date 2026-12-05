@@ -1,10 +1,10 @@
 ![Rabbit Chat Studio —— 大模型规划，本地工具执行](https://raw.githubusercontent.com/xlbbb-cn/ai-chat/main/docs/banner.png)
 
-**把任意 OpenAI 兼容模型变成工作区感知的桌面智能体 —— Skills、工具、子智能体，以及一份本地可审计的请求日志。**
+**把任意 OpenAI 兼容模型变成工作区感知的桌面智能体 —— Skills、工具、子智能体，以及一份本地可审计的请求日志。**（当前 v3.13.2）
 
 Rabbit Chat Studio 是一个 Tauri 2 + Rust + React 的桌面 AI 客户端。它不绑定模型厂商：只要接口兼容 OpenAI Chat Completions，就可以接入。聊天之外，它把「工作区」交给智能体：技能、文件、命令、记忆、待办、定时器、MCP 服务器和子智能体都在同一个目录边界内运行，并把每次请求与工具调用记录在本地。
 
-> 本文档对应 **Rabbit Chat Studio v3.8.0**，是英文页面的对照翻译。英文页面为主，中文页面用于辅助阅读；代码标识符、文件名和配置键保持英文原样。
+> 本文档对应 **Rabbit Chat Studio v3.13.2**，是英文页面的对照翻译。英文页面为主，中文页面用于辅助阅读；代码标识符、文件名和配置键保持英文原样。
 
 典型场景：
 
@@ -111,7 +111,7 @@ Rabbit Chat Studio 把桌面智能体拆成四个不可再分的问题：如何�
 
 ## 这些页面怎么维护
 
-文档正文放在仓库的 `docs/wiki/` 下，由 `scripts/gen-wiki.mjs` 生成本站页面——这里是唯一维护中的版本。GitHub Wiki 只保留指向本站的入口页，不再承载正文。文中版本号跟随 `package.json`（当前 v3.8.0），每个版本的变更见 `CHANGELOG.md`。
+文档正文放在仓库的 `docs/wiki/` 下，由 `scripts/gen-wiki.mjs` 生成本站页面——这里是唯一维护中的版本。GitHub Wiki 只保留指向本站的入口页，不再承载正文。文中版本号跟随 `package.json`（当前 v3.13.2），每个版本的变更见 `CHANGELOG.md`。
 
 ## 相关链接
 

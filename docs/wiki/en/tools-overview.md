@@ -161,7 +161,9 @@ Stored in `config.auto_accept_confirm_kinds`. `"*"` also covers `external_agent`
 
 ## Tool output and UI
 
-- Tool calls are grouped into a "Completed N tool calls" card; expand it to see each step's input/output/duration.
+- Tool calls are grouped into one **tool card**: collapsed it shows a single unified counter chip (the completed count), and expanding reveals each step's input/output/duration; the plan card carries a progress bar before the count (`role="progressbar"`, the visible "1/2" mark is hidden from screen readers).
+- Each row shows only the **last line** of the result (when the last line is `Exit code: N`, the line above it is taken — the exit code is already a numeric metric, the last line should say what happened); the full output sits in the "View output" disclosure — expanding it shows the first 12 lines.
+- Tool rows are colored by **kind** (read / write / search / exec / knowledge / plan; `agent` takes blue on its own), and the status machine grew from four to eight states: `queued` / `waiting` / `running` / `done` / `error` / `blocked` / `cancelled` / `skipped` — the dot shows the process (queued hollow ring, waiting amber breathing ring, running green dot, skipped gray dot) while the glyph shows the terminal reason (failed red dot, blocked ⚠, cancelled ⊘); calls stopped by a guard or budget settle as `blocked` on their own and no longer count as failures.
 - Very large tool results keep the **first 6,000 characters + last 2,000 characters**, with a truncation marker in the middle. The model can re-read a smaller range.
 - `todos` changes are mirrored live into a todo card in the assistant message.
 - `run_shell` serve processes appear in the transcript's **Background** card with pid, uptime and a stop button. They live only for the chat turn that started them: at turn end the app stops every tree, verifies the exit and logs the result.

@@ -1251,7 +1251,7 @@ export function AgentsPanel({
           <div className="orchestration-settings">
             {/* The master switch owns the row; the fold's trigger sits right
                 after its label, so the collapsed state still says whether the
-                feature is on (DESIGN.md §Disclosure row). */}
+                feature is on (interface-design.md §Disclosure row). */}
             <div className="orch-row">
               <span className="orch-master-label">
                 {t("agents.enableMode")}

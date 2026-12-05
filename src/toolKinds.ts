@@ -7,7 +7,7 @@
  * - **kind** — *what ran* (a read, a write, a lookup, a process, the
  *   assistant's own knowledge store, its plan, a sub-agent, something outside
  *   the workspace). Static, so a column of rows can be scanned at a glance and
- *   colour-coded; it is the glyph plus `--c-kind-*` (see `docs/agents/DESIGN.md`).
+ *   colour-coded; it is the glyph plus `--c-kind-*` (see `docs/agents/interface-design.md`).
  * - **state** — *how it ended*. Dynamic, so it stays a small mark on the right
  *   and keeps the semantic tokens.
  *

@@ -4,7 +4,7 @@
 
 Rabbit Chat Studio is a Tauri 2 + Rust + React desktop client. It is not tied to a model vendor: any endpoint that speaks the OpenAI Chat Completions API can be used. Beyond chat, it gives the agent a real workspace: skills, files, commands, memory, todos, timers, MCP servers and sub-agents all operate inside one directory boundary, and every request and tool call is recorded locally.
 
-> These pages document **Rabbit Chat Studio v3.8.0**. Every English page has a Simplified Chinese counterpart; tool names, file names and config keys stay in English in both languages.
+> These pages document **Rabbit Chat Studio v3.13.2**. Every English page has a Simplified Chinese counterpart; tool names, file names and config keys stay in English in both languages.
 
 Typical use cases:
 
@@ -111,8 +111,8 @@ In one sentence: **the model handles cognition and planning, local tools handle 
 
 ## Keeping these pages current
 
-These docs live in the repository under `docs/wiki/` and are rendered to this site by `scripts/gen-wiki.mjs` — this site is the only maintained copy. The GitHub Wiki now holds forwarding pages that point here. Version numbers in the pages follow `package.json` (`v3.3.3` today) and the per-release entries in `CHANGELOG.md`.
-These docs live in the repository under `docs/wiki/` and are rendered to this site by `scripts/gen-wiki.mjs` — this site is the only maintained copy. The GitHub Wiki now holds forwarding pages that point here. Version numbers in the pages follow `package.json` (`v3.8.0` today) and the per-release entries in `CHANGELOG.md`.
+These docs live in the repository under `docs/wiki/` and are rendered to this site by `scripts/gen-wiki.mjs` — this site is the only maintained copy. The GitHub Wiki now holds forwarding pages that point here. Version numbers in the pages follow `package.json` (`v3.13.2` today) and the per-release entries in `CHANGELOG.md`.
+These docs live in the repository under `docs/wiki/` and are rendered to this site by `scripts/gen-wiki.mjs` — this site is the only maintained copy. The GitHub Wiki now holds forwarding pages that point here. Version numbers in the pages follow `package.json` (`v3.13.2` today) and the per-release entries in `CHANGELOG.md`.
 
 ## Links
 

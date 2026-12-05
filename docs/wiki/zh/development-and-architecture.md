@@ -8,6 +8,7 @@
 | 桌面外壳 | Tauri 2（`decorations: false`，自绘标题栏） |
 | 后端 | Rust，Tauri 命令系统 |
 | HTTP / 流式 | `reqwest` + `futures-util`（SSE） |
+| HTTP / 流式 | `reqwest` + `futures-util`（SSE）；三种用途（流式聊天 / 短请求 / 子代理）各缓存一个共享 `reqwest::Client`（`OnceLock`），连接池不再每回合重建 |
 | 数据库 | `rusqlite`（SQLite） |
 | 序列化 | `serde` / `serde_json` / `serde_yaml` |
 | PDF → Markdown | `pdf2md-rs`（工作区成员 crate，进程内） |
@@ -47,6 +48,7 @@ crate/二进制名：`rabbit-chat-studio`（`src-tauri/Cargo.toml`），库目�
 │ model_metadata.rs  合并模型目录（models.dev + OpenRouter + llm-metadata）      │
 │ update.rs          更新检查/下载                                              │
 │ logger.rs          文件/终端日志                                              │
+│ webview_menu.rs    发布版关闭 webview 右键菜单（Windows COM，其余平台 DOM 兜底） │
 │ process_guard.rs   子进程登记与进程树清理                                     │
 │ tools/             文件、命令、patch、搜索、风险、记忆、待办、                 │
 │                    定时器、后台任务、自建 MCP（mcp_self）                     │
@@ -188,7 +190,7 @@ ai-chat/
 │  ├─ site/                     GitHub Pages（纯静态，无构建步骤）
 │  ├─ gen.py                    CI 里生成 site/architecture.html
 │  ├─ store/                    商店上架素材
-│  ├─ DESIGN.md                 界面设计规范
+│  ├─ interface-design.md                 界面设计规范
 │  └─ agents/                   开发文档：架构 / 技术栈 / 模块 / 界面设计 / 工作流
 ├─ .github/workflows/           pages.yml / release.yml / store.yml / winget.yml
 ├─ AGENTS.md                    文档索引（规则在 docs/agents/）
@@ -285,7 +287,7 @@ npm run sync-version:bump-patch
 
 ## 贡献
 
-- 改界面前先读 `docs/agents/DESIGN.md`：只用 `src/App.css` 里的 token；4px 圆角、单一电光蓝强调色、无阴影、一条动效曲线。
+- 改界面前先读 `docs/agents/interface-design.md`：只用 `src/App.css` 里的 token；4px 圆角、单一电光蓝强调色、无阴影、一条动效曲线。
 - 改 Rust 工具时同步更新 schema 与测试。
 - 新增 Tauri 插件时：加 crate、注册 `.plugin(...)`、把权限写进 `capabilities/default.json`（Tauri 2 默认拒绝）。
 - Wiki 页在 `docs/wiki/{en,zh}/*.md`；`docs/site/wiki/` 下的 HTML 是生成产物，不要提交。改完跑 `node scripts/gen-wiki.mjs`。
@@ -301,6 +303,6 @@ npm run sync-version:bump-patch
 - `README.md` / `README.zh.md`：项目介绍与快速开始
 - `AGENTS.md`：开发文档索引（架构、技术栈、模块、界面设计、工作流）
 - `docs/agents/`：开发文档本体（架构、技术栈、模块、界面设计、工作流）
-- `docs/agents/DESIGN.md`：界面设计规范
+- `docs/agents/interface-design.md`：界面设计规范
 - `config.example.md`：配置字段示例
 - `CHANGELOG.md`：自动生成的更新记录

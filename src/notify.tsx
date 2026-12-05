@@ -31,7 +31,7 @@ interface NotifyPayload {
   title: string;
   body: string;
   /** `"done"` | `"error"` | `"ask"` | `"confirm"` — semantic status only
-   * (docs/agents/DESIGN.md): settled turn, failed turn, question waiting for an answer,
+   * (docs/agents/interface-design.md): settled turn, failed turn, question waiting for an answer,
    * approval waiting for the user. */
   kind: string;
 }

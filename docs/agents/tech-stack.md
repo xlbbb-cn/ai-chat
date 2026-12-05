@@ -56,7 +56,7 @@ slices (core + tail). They are **generated**, not hand-edited:
 resulting sizes, and it writes the MiSans `@font-face` rules into
 `misans-slices.css` (imported at the top of `src/App.css`) so the ranges can
 never drift from the files. Every rule asks for the `--font-sans` /
-`--font-mono` token (see the Typography section of [`DESIGN.md`](DESIGN.md)).
+`--font-mono` token (see the Typography section of [`interface-design.md`](interface-design.md)).
 
 ```sh
 # One-time: the subsetter needs fontTools + Brotli (in the project venv).

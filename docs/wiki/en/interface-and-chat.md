@@ -22,7 +22,7 @@ Top toolbar:
 | MCP | MCP server management |
 | Tools | Built-in tool toggles, auto-accept |
 | History | Search, favorite, archive, rename, delete sessions |
-| Settings | Appearance, API & Model, System Message, Advanced, Run, Debug, About & Updates |
+| Settings | Appearance, API & Model, System Message, Advanced, Security, Run, Debug, About & Updates |
 
 The small number next to a button is the number of enabled items (skills, MCP servers, tools, agents). The side-panel lists share one row language: transparent rows, inset hairlines, a hover fill, relative timestamps, and the orchestration rows folded behind a single disclosure — only **Enable mode** stays visible.
 
@@ -39,7 +39,7 @@ Every choice in Settings → Appearance **previews immediately**: palette, glass
 
 When a turn settles (success or failure), the assistant asks a question, or the app waits for an approval — and the main window is minimized or unfocused — a card slides into the bottom-right corner:
 
-- It is the app's own frameless **webview window** (fixed 348 × 112), floating at the bottom-right of the work area. It **never takes focus**: your current application stays in front, and the card hides as soon as the main window gains focus.
+- It is the app's own frameless **webview window** (fixed 348 × 82), floating at the bottom-right of the work area. It **never takes focus**: your current application stays in front, and the card hides as soon as the main window gains focus.
 - It dismisses after 6 s, paused while the pointer is over it; if the card's webview never answers it is force-hidden after 30 s.
 - Its one interaction is a click: hide the card and bring the main window back (un-minimized, focused).
 - The body is the first reply line or the error text, squashed to one line and capped at 160 characters; `done` / `error` / `ask` / `confirm` only color the title.
@@ -110,7 +110,8 @@ The choice is stored per model in `config.model_reasoning_effort[model]` and sen
 - Replies stream over SSE; the send button becomes **Stop** while generating. The live tail is revealed character by character — a continuous fade cascade that spans chunk boundaries, so streaming looks like one smooth typewriter pass instead of blocky updates.
 - **The composer stays usable while a turn streams.** Pressing Enter then appends your text to the *running* turn instead of starting a new one: it is delivered as a `user` message at the next request boundary, announced in the transcript as an injected update. If the reply has already made its last request, the window is closed and your text is re-sent as a normal next turn.
 - Stop cancels the turn: the main agent stops, sub-agent process trees are killed, and remaining tasks are marked as skipped.
-- Reasoning models may show a collapsible **Thought Process** block; during streaming it previews the last few lines.
+- Reasoning models may show a collapsible **Thought Process** block; during streaming it previews the last few lines. The card header shows how long this phase took (tool calls and an answer-less ending count too), and the time is persisted with the session — reopen the conversation and it still shows the thinking time of that turn.
+- Workspace **file paths** in assistant replies render as clickable accent links (a `/` or `\` separator plus a file extension, starting at a line start or after whitespace; `and/or`, URLs and fenced code blocks do not match); clicking reveals the file in its folder. **Local image paths** render as images (through the same sandbox as opening targets, with an extension whitelist and an 8 MiB cap).
 - Code blocks have a copy button; math is rendered with KaTeX.
 - You **can switch away while generating**: starting a new chat or opening another history session hands the turn to a background driver — its history row shows a **Running** badge with elapsed time, switching back re-attaches the live transcript, **Stop** stops only that turn, and each conversation keeps its own draft. See [Sessions and History](Sessions-and-History#a-reply-keeps-running-in-the-background).
 

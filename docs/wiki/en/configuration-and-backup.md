@@ -109,6 +109,19 @@ dangerous, system_config, user_software, user_data, external_agent, *
 
 A built-in command at risk level L0–L3 asks before it runs; auto-accepting its kind (or `*`) skips that question for the rest of the session. `external_agent` is not covered by the Tools panel's shortcuts — it is set here.
 
+### Security and injection checks
+
+Settings → Security (since v3.13.0) verifies two things — whether the endpoint injects anything into the prompt beyond what the request asks for:
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `user_injection_check` | boolean | `true` | per-turn accounting of user-content injection (Settings → Security) |
+| `user_injection_threshold` | number | `256` | flag injection when the measured delta minus the estimated delta between adjacent requests exceeds this many tokens; `0` disables it |
+
+- **Endpoint probe** (command `run_injection_probe`): sends a `hello` with no system prompt, no tools and `max_tokens: 1`, and judges deviation from `usage.prompt_tokens`; when suspicious or high-risk it sends a second request asking the model to state the instructions and callable tools it received — both requests declare zero tools, so any tool name in that self-report was inserted by the server.
+- **Per-turn accounting** (command `get_user_injection_report`): `api_requests` gains the `user_chars` / `body_chars` / `prompt_estimate` columns; when the measured delta minus the estimated delta between adjacent requests exceeds the threshold it reports a user-content injection risk; negative growth caused by compression is marked `skipped`. Estimation goes through tiktoken cl100k (`chars/4` under-estimates Chinese fourfold); nothing is computed while accounting is off.
+- The probe does not write `api_requests`, so it never pollutes the second check's ledger.
+
 ### Appearance, logs and updates
 
 | Field | Type | Default | Description |

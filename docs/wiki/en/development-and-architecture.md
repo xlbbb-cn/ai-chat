@@ -7,7 +7,7 @@ For people who want to read, modify or release the code. Regular users do not ne
 | Frontend | React 19, TypeScript, Vite |
 | Desktop shell | Tauri 2 (`decorations: false`, custom title bar) |
 | Backend | Rust, Tauri command system |
-| HTTP / streaming | `reqwest` + `futures-util` (SSE) |
+| HTTP / streaming | `reqwest` + `futures-util` (SSE); one shared `reqwest::Client` (in a `OnceLock`) per transport policy — streaming chat / short requests / sub-agents — so the connection pool is no longer rebuilt every turn |
 | Database | `rusqlite` (SQLite) |
 | Serialization | `serde` / `serde_json` / `serde_yaml` |
 | PDF → Markdown | `pdf2md-rs` (workspace member crate, in-process) |
@@ -47,6 +47,7 @@ Crate/binary name: `rabbit-chat-studio` (`src-tauri/Cargo.toml`), library target
 │ model_metadata.rs  merged model catalogue (models.dev + OpenRouter + llm-metadata)
 │ update.rs          update check / download                                    │
 │ logger.rs          file / terminal logging                                    │
+│ webview_menu.rs    disable the release webview context menu (Windows COM, DOM fallback elsewhere)   │
 │ process_guard.rs   child registry and process-tree cleanup                    │
 │ tools/             files, commands, patches, search, risk, memory, todos,     │
 │                    timers, background tasks, self-built MCP (mcp_self)       │
@@ -188,7 +189,7 @@ ai-chat/
 │  ├─ site/                     GitHub Pages (static, no build step)
 │  ├─ gen.py                    generates site/architecture.html in CI
 │  ├─ store/                    Store listing assets
-│  ├─ DESIGN.md                 UI design spec
+│  ├─ interface-design.md                 UI design spec
 │  └─ agents/                   developer docs: architecture / tech stack / modules / interface / workflow
 ├─ .github/workflows/           pages.yml / release.yml / store.yml / winget.yml
 ├─ AGENTS.md                    docs index — the rules live in docs/agents/
@@ -285,7 +286,7 @@ From the README:
 
 ## Contributing
 
-- Read `docs/agents/DESIGN.md` before changing UI: use only the tokens in `src/App.css`; 4px radii, a single Electric Blue accent, no shadows, one motion curve.
+- Read `docs/agents/interface-design.md` before changing UI: use only the tokens in `src/App.css`; 4px radii, a single Electric Blue accent, no shadows, one motion curve.
 - Update the schema and tests when changing Rust tools.
 - When adding a Tauri plugin, add the crate, register `.plugin(...)`, and add the permission to `capabilities/default.json` (Tauri 2 denies by default).
 - Wiki pages live in `docs/wiki/{en,zh}/*.md`; the HTML under `docs/site/wiki/` is generated and must not be committed. Run `node scripts/gen-wiki.mjs` after editing.
@@ -301,6 +302,6 @@ From the README:
 - `README.md` / `README.zh.md`: project introduction and quick start
 - `AGENTS.md`: the docs index — which file to read for architecture, stack, modules, interface and workflow
 - `docs/agents/`: the developer docs themselves (architecture, tech stack, modules, interface design, workflow)
-- `docs/agents/DESIGN.md`: UI design spec
+- `docs/agents/interface-design.md`: UI design spec
 - `config.example.md`: config field examples
 - `CHANGELOG.md`: generated release notes
