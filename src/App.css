@@ -2194,11 +2194,13 @@ html[data-chat-bg] .messages {
 }
 
 /* Idle face — a round face with two tall blinking eyes (no mouth or other
-   features) sitting still above the empty state; the only idle motion is the
-   blink. Pure CSS/SVG: no image asset, token colours only (currentColor →
-   the state ink below, eyes → --c-bg), no shadow. The old shuttle / hop / gaze
-   layers are kept in the markup but have no animation, so the face never
-   travels, tilts or squashes; prefers-reduced-motion also stops the blink.
+   features) sitting still above the empty state; its idle motions are the
+   blink and the pointer glance (written by App.tsx onto the eye group's
+   `transform` attribute — see `.rabbit-hop-eyes` below). Pure CSS/SVG: no
+   image asset, token colours only (currentColor → the state ink below,
+   eyes → --c-bg), no shadow. The face never travels, tilts or squashes; the
+   glance is a translation of the eye pair inside the head, and
+   prefers-reduced-motion stops it together with the blink.
 
    The same face is the entry point of the silent evolution-maintenance turn:
    hovering it shows a small tooltip, clicking starts the pass, and while it
@@ -2296,12 +2298,14 @@ button.rabbit-hop-bunny:focus-visible {
 }
 
 /* The eye pair follows the pointer as one — both eyes must look the same way —
-   by translating the group in SVG user units. The pointer effect writes
-   the transform directly, already clamped, so the value can only ever be a
-   glance: the eyes stay inside the head. */
+   by translating the group in SVG user units (viewBox 64). The pointer effect
+   writes that transform onto the group's `transform` attribute, already
+   clamped, so the value can only ever be a glance: the eyes stay inside the
+   head. Nothing here sets a transform — a CSS one would be overwritten by the
+   attribute, and the two eye ellipses below carry the blink. */
 .rabbit-hop .rabbit-hop-eyes {
-  /* Transform is set via SVG attribute (setAttribute) in JS, not CSS —
-     avoids transform-box/transition pitfalls on SVG <g> elements. */
+  /* Deliberately empty: the geometry lives in the effect's clamp and the
+     transform arrives as an attribute. */
 }
 
 /* Each eye is a tall ellipse; blink squashes it around its own centre. */

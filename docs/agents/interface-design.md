@@ -1297,7 +1297,15 @@ decorative hint/bubble layers sit beside it and are `aria-hidden`, while the
 button's `aria-label` carries the action. When the mode is off the same face is
 rendered as a plain decorative `<div>`: no hint, no hover treatment, no click
 handler and no focus target. The face never travels or tilts — its only idle
-motion is the eye blink.
+motions are the blink and a **glance**: the two eyes slide as one group
+(`MAX_X` 5.2 / `MAX_Y` 2.8 of the 64-unit viewBox, ~4×2px on the 48px face),
+reach full deflection 84px away, and re-centre when the pointer leaves the
+window. The glance is written onto the group's `transform` attribute rather
+than into state — the pointer fires far too often to re-render — and the group
+is re-resolved on every write, because the `<div>` → `<button>` swap when
+`self_evolution_mode` settles remounts the SVG and a cached node would keep
+receiving a perfectly clamped glance that nothing draws. `prefers-reduced-
+motion: reduce` stops it along with the blink.
 
 - **Idle:** hovering or focusing shows a 12px speech bubble — `--c-surface`,
   1px `--c-border-i`, 4px radius and a rotated 8px square tail pointing at the

@@ -2368,17 +2368,26 @@ export default function App() {
 
   // The empty-state face watches the pointer. The eye pair slides a little way
   // toward the cursor and then stops at its own limit, so it reads as a glance
-  // and the eyes never leave the head. Written as two CSS custom properties —
-  // SVG user units, viewBox 64 — rather than state: the pointer fires far too
-  // often to re-render the tree, and CSS owns the interpolation.
+  // and the eyes never leave the head. Written straight onto the group's SVG
+  // `transform` (user units, viewBox 64) instead of into state: the pointer
+  // fires far too often to re-render the tree.
+  //
+  // The group is looked up on every write, never cached across frames. The
+  // face swaps its own wrapper — the decorative `<div>` becomes the action
+  // `<button>` as soon as the config reports `self_evolution_mode` — and React
+  // remounts the SVG with it, so a node captured when this effect attached
+  // keeps receiving a perfectly clamped glance that nothing draws. That is
+  // exactly how the eyes stood still while every value computed was right.
   useEffect(() => {
     if (messages.length !== 0 || dreamState === "running") return;
     // A decorative motion: with reduced motion on, the eyes simply stay put.
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const host = hopFaceRef.current;
     if (!host) return;
-    const eyes = host.querySelector< SVGGElement >(".rabbit-hop-eyes");
-    if (!eyes) return;
+
+    /** The eye pair as it exists in the DOM *now* — see the note above. */
+    const eyesNow = () => host.querySelector< SVGGElement >(".rabbit-hop-eyes");
+    if (!eyesNow()) return;
 
     /** Distance from the face at which the glance reaches its limit. */
     const RANGE = 84;
@@ -2390,7 +2399,7 @@ export default function App() {
     let pointerY = 0;
 
     const place = (x: number, y: number) => {
-      eyes.setAttribute("transform", `translate(${x.toFixed(2)} ${y.toFixed(2)})`);
+      eyesNow()?.setAttribute("transform", `translate(${x.toFixed(2)} ${y.toFixed(2)})`);
     };
 
     const flush = () => {
@@ -2434,10 +2443,15 @@ export default function App() {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerout", onPointerOut);
       window.removeEventListener("blur", reset);
-      if (frame) window.cancelAnimationFrame(frame);
-      eyes.removeAttribute("transform");
+      // `reset` cancels the pending frame and re-centres whatever group is
+      // live now: unmounting or swapping the face must not leave the eyes
+      // parked at the edge they last reached.
+      reset();
     };
-  }, [messages.length, dreamState]);
+    // `selfEvolutionMode` is a dependency because it decides *which* branch
+    // owns the SVG: the swap remounts the face, and a stale group would never
+    // receive another write.
+  }, [messages.length, dreamState, selfEvolutionMode]);
 
   useEffect(() => {
     const unlisteners: Promise<() => void>[] = [];
