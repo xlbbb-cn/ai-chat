@@ -93,9 +93,8 @@ src/                       # React 19 + TS frontend
                            # TitleBar, DotMatrix (the React seat over the
                            # particle painter — running / thinking /
                            # background status lights)
-                           # StartScreen (the boot veil) + PipelineField (the
-                           # lanes it draws), WelcomeField (the empty chat's
-                           # halo, hyperbola waves and starlight)
+                           # StartScreen (the boot veil), WelcomeField (the
+                           # halo, hyperbola waves and starlight it draws)
   utils/figures.ts         # figure extraction from a reply: `svg` / `carve` /
                            # `html-fig` fences + raw element tags → invisible
                            # slot tokens

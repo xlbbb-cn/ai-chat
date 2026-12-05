@@ -51,10 +51,10 @@ body:has(.start-screen:not(.is-leaving)) .app-layout > :not(.start-screen):not(.
 
 /* The handoff. The glass dissolves over `--t-dur` and the app comes up under it
    over the same beat: nothing arrives at full strength behind a band that is
-   still there, and nothing snaps in when it goes. The home page is already
-   behind that band, so its welcome field is mid-motion when the glass clears —
-   the empty state settles into a reveal instead of switching on a frame after
-   the veil unmounts. */
+   still there, and nothing snaps in when it goes. The field the veil is drawn
+   on lives inside the band, so it fades with the glass instead of being
+   switched off a frame later, and the home page underneath is revealed in one
+   piece. */
 body:has(.start-screen.is-leaving) .app-layout > :not(.start-screen):not(.titlebar) {
   transition: opacity var(--t-dur) var(--t-ease);
 }

@@ -107,31 +107,25 @@
   --c-reason-b: #E2E8F0;
   --c-toolbar: rgba(255, 255, 255, 0.62);
   /* frosted-glass nav */
-  /* Ambient inks for the pipeline field (see PipelineField.tsx). Two inks, one
-     job each: the ring and the plain dots are neutral, and the accent carries
-     only what has just evolved. The ring ink mixes a little accent into the
-     muted grey so the field runs cool instead of grey; every value is derived,
-     so each palette re-hues the field on its own. */
-  /* The nested mix is not a simplification waiting to happen: WebView2 rejects
-     a three-colour `color-mix(…, A 14%, B 26%, transparent)` (the third stop is
-     fine, the `transparent` stop next to it is not), so the ink is mixed first
-     and only then thinned. */
-  --c-ambient-ring: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 55%, var(--c-muted)) 34%, transparent);
-  /* The dots carry the same cool cast at a stronger alpha, so the field reads
-     tinted rather than grey even before the signal moves through it. */
-  --c-ambient-node: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 24%, var(--c-muted)) 46%, transparent);
-  --c-ambient-signal: color-mix(in srgb, var(--c-accent) 70%, transparent);
-
-  /* Welcome field inks — the dynamic background of an empty chat (see
+  /* Welcome field inks — the boot veil's dynamic background (see
      `components/WelcomeField.tsx` and *Welcome field* in the design doc).
-     Three inks, one job each: the halo is the palest accent wash the canvas can
+     Three inks, one job each: the halo is the palest accent wash the glass can
      carry, the wave is the particle that traces the hyperbolae, and the star is
      the faintest point light over them. All three are mixed from the palette's
      own accent plus its muted and text ink, so Default and Cream run pale blue,
      Macaron runs pale rose, and no palette block repeats a value. */
+  /* The nested mix is not a simplification waiting to happen: WebView2 rejects
+     a three-colour `color-mix(…, A 14%, B 26%, transparent)` (the third stop is
+     fine, the `transparent` stop next to it is not), so an ink is mixed first
+     and only then thinned. */
   --c-welcome-glow: color-mix(in srgb, var(--c-accent) 14%, transparent);
   --c-welcome-wave: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 58%, var(--c-muted)) 40%, transparent);
   --c-welcome-star: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 45%, var(--c-text)) 26%, transparent);
+  /* The pane's own light: what a glass surface adds on top of what is behind
+     it. White in both themes — glass catches light, it does not take the
+     palette's hue — and much fainter on dark, where the band is already the
+     brightest thing on screen. */
+  --c-welcome-sheen: rgba(255, 255, 255, 0.55);
 
   /* Dot-matrix icon inks (see DotMatrix.tsx). Two ends of one measurement: the
      lit end is the accent, the dark end the ambient field's own cool grey,
@@ -411,23 +405,18 @@
   --c-reason: rgba(255, 255, 255, 0.04);
   --c-reason-b: rgba(255, 255, 255, 0.14);
   --c-toolbar: rgba(23, 26, 32, 0.62);
-  /* Same three inks on a Carbon Dark canvas: every alpha is lifted, because a
-     34% hairline that reads on white disappears on #171A20. */
-  --c-ambient-ring: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 45%, var(--c-muted)) 42%, transparent);
-  --c-ambient-node: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 20%, var(--c-muted)) 62%, transparent);
-  --c-ambient-signal: color-mix(in srgb, var(--c-accent) 80%, transparent);
   /* The welcome field, lifted for Carbon Dark: the halo has to be the light
      source on a dark canvas instead of a stain on a pale one, so it takes twice
      the accent, and the particles and stars need more alpha to read at all. */
   --c-welcome-glow: color-mix(in srgb, var(--c-accent) 26%, transparent);
   --c-welcome-wave: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 46%, var(--c-muted)) 58%, transparent);
   --c-welcome-star: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 40%, var(--c-text)) 52%, transparent);
+  --c-welcome-sheen: rgba(255, 255, 255, 0.12);
   /* The lattice's dark end on Carbon Dark: an unlit dot has to read as a dot,
      or the matrix looks like scattered sparks instead of a grid — but a filled
-     disc carries far more ink than the ambient field's 1px hairline, so it takes
-     less alpha than that field's node, not more. Lifted from the light theme's
-     34% only because a mid grey on near-black loses contrast faster than a mid
-     grey on white does. */
+     disc carries far more ink than a 1px hairline does, so it stays the thinnest
+     ink that still reads. Lifted from the light theme's 34% only because a mid
+     grey on near-black loses contrast faster than a mid grey on white does. */
   --c-dot-lit: var(--c-accent);
   --c-dot-dim: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 22%, var(--c-muted)) 42%, transparent);
   /* A busier photo needs a denser veil over a dark canvas to keep 13px text
@@ -2044,12 +2033,6 @@ body {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  /* The containing block of `.welcome-field`, which is an absolutely
-     positioned sibling of the empty state: the field has to cover the floor the
-     greeting sits on, not the greeting's own box. Nothing else in the
-     transcript relies on a further ancestor here — every absolutely positioned
-     row inside a message is scoped to its own card. */
-  position: relative;
   background-color: var(--glass-transcript);
   background-image: var(--glass-transcript-image);
 }
@@ -2077,8 +2060,6 @@ html[data-chat-bg] .messages {
   text-align: center;
   color: var(--c-muted);
   position: relative;
-  /* Above the welcome field, which is painted into the transcript's own box. */
-  z-index: 1;
 }
 
 .empty-state p {
@@ -2095,16 +2076,16 @@ html[data-chat-bg] .messages {
 }
 
 /* Randomly rotating feature tip under the face. Transparent — no surface,
-   outline, tail, shadow or accent — so the welcome field and the chat
-   background show through; the text sits directly on them. It slides down
+   outline, tail, shadow or accent — so the chat background shows through; the
+   text sits directly on it. It slides down
    into place, dwells, then slides further down and out before the next tip
    is mounted. No hover/focus state: only the timer ever changes it. */
 .empty-tip {
   width: min(420px, calc(100vw - 48px));
   margin: 10px auto 0;
   padding: 8px 12px;
-  /* Reserve two lines of height: the face and the welcome field are anchored
-     to the top of .empty-state, so a tip rewrapping from one line to two must
+  /* Reserve two lines of height: the face is anchored to the top of
+     .empty-state, so a tip rewrapping from one line to two must
      not change the block's height and shift either animation. One line sits
      centred in the same box as two. */
   display: flex;

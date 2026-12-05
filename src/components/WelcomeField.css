@@ -1,17 +1,17 @@
-/* Welcome field — the dynamic background of an empty chat
-   (`components/WelcomeField.tsx`, *Welcome field* in the design doc).
+/* Welcome field — the dynamic background of the welcome page (the boot veil),
+   drawn by `components/WelcomeField.tsx`; *Welcome field* in the design doc is
+   the spec.
 
-   Three layers stacked inside one absolutely positioned box that owns no
-   layout: a halo, the hyperbola waves, and the stars. The box is clipped, sits
-   behind the empty state and takes no pointer events, so nothing here can
-   intercept a click on the face or the composer.
+   Three layers inside one absolutely positioned box that owns no layout: two
+   drifting masses of light, and the helix with its stars. The masses are CSS;
+   the helix is a canvas, because a turning tube needs depth
+   (`utils/welcomeFieldPainter.ts`). The box fills the band, is clipped by it,
+   sits under `.start-face` and takes no pointer events, so nothing here can
+   intercept a click on the window controls.
 
    Ink is three tokens and nothing else (`--c-welcome-glow` / `-wave` / `-star`),
    all mixed from the palette's own accent, so Default and Cream run pale blue
-   and Macaron runs pale rose without a palette block repeating any of it.
-   Periods are long on purpose: this is ambience, not an interaction, so it is
-   the documented exception to `--t-dur` / `--t-ease` — like the start screen's
-   pipeline, it uses linear (or symmetric) loops of tens of seconds. */
+   and Macaron runs pale rose without a palette block repeating any of it. */
 
 .welcome-field {
   position: absolute;
@@ -19,112 +19,98 @@
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
-  /* The field is only ever mounted by an empty transcript, but it is mounted
-     *with* the greeting, so it fades in rather than snapping on behind it. */
-  animation: welcome-field-in 900ms var(--t-ease) both;
+  /* `index.html` paints the bare band before the bundle runs and cannot carry
+     the field (no stylesheet yet), so the field fades in over the glass instead
+     of snapping on. */
+  animation: welcome-field-in 600ms var(--t-ease) both;
 }
 
-/* Layer 1 — the halo. One radial wash centred on the face, breathing between
-   two opacities; it never moves, because a light that slides around reads as
-   something being dragged behind the text. `closest-side ellipse` keeps the
-   falloff elliptical in a wide box instead of circular and cropped. */
-.welcome-field-glow {
+/* The light. Two soft masses of the accent rather than one wash centred on the
+   logo: the band should look lit *from somewhere*, and a single centred halo
+   reads as a spotlight on the mark. Each one drifts on its own closed round trip
+   — a translation plus a small swell — so the light keeps moving on its own
+   clock while the helix turns on its. Two periods that do not divide each other
+   (21s and 29s) keep them from ever falling into step. */
+.welcome-field-blob {
   position: absolute;
-  left: 50%;
-  top: calc(50% - 34px);
-  width: min(1180px, 124%);
-  height: min(760px, 92%);
-  transform: translate(-50%, -50%);
+  border-radius: 50%;
   background: radial-gradient(
-    ellipse closest-side at 50% 50%,
+    closest-side at 50% 50%,
     var(--c-welcome-glow) 0%,
-    color-mix(in srgb, var(--c-welcome-glow) 42%, transparent) 38%,
-    transparent 72%
+    color-mix(in srgb, var(--c-welcome-glow) 42%, transparent) 42%,
+    transparent 78%
   );
   opacity: 0.85;
-  animation: welcome-glow-breathe 19s ease-in-out infinite alternate;
 }
 
-/* Layer 2 — the waves. Only the dashes are painted (a 0.1 dash, a 17 gap, round
-   caps), so each branch is a stream of particles of stroke-width diameter and
-   the curve itself never shows as a line. The march shifts the dashes by
-   exactly one dash + gap per cycle, so the loop has no seam. */
-.welcome-field-waves {
+.welcome-field-blob--one {
+  left: 8%;
+  top: 2%;
+  width: min(900px, 96%);
+  height: min(580px, 74%);
+  animation: welcome-drift-one 21s ease-in-out infinite alternate;
+}
+
+.welcome-field-blob--two {
+  right: 2%;
+  bottom: 1%;
+  width: min(780px, 86%);
+  height: min(520px, 66%);
+  animation: welcome-drift-two 29s ease-in-out infinite alternate;
+}
+
+/* The drawing. Sized by the rule, backed by the painter (which sets the backing
+   store from this box at the device pixel ratio), so a resize only has to
+   re-measure and repaint. */
+.welcome-field-helix {
   position: absolute;
   inset: 0;
+  display: block;
   width: 100%;
   height: 100%;
 }
 
-.welcome-wave {
-  fill: none;
-  stroke: var(--c-welcome-wave);
-  stroke-width: 2.4;
-  stroke-linecap: round;
-  stroke-dasharray: 0.1 17;
-  animation: welcome-wave-march 32s linear infinite;
+/* The pane. Two things make the field read as *behind glass* rather than
+   printed on the band: the drawing is diffused by a fraction of the frame's own
+   frost — so `data-glass="off"` means there is no pane at all, and the ladder
+   keeps working — and the surface carries a sheen, light caught from the top
+   left with a fainter counter-sheen from the bottom right, which is what gives
+   a pane a direction. The blur is deliberately small (a twelfth of the frame's):
+   enough to take the hard edge off a particle, not enough to smear the helix. */
+.welcome-field-frost {
+  position: absolute;
+  inset: 0;
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 0.12));
+  backdrop-filter: blur(calc(var(--glass-blur) * 0.12));
+  background:
+    linear-gradient(146deg, var(--c-welcome-sheen) 0%, transparent 42%),
+    linear-gradient(
+      326deg,
+      color-mix(in srgb, var(--c-welcome-sheen) 40%, transparent) 0%,
+      transparent 34%
+    );
+  pointer-events: none;
 }
 
-/* The outer bands are one step quieter and one step thinner: depth without a
-   second colour. */
-.welcome-wave--far {
-  stroke-width: 1.9;
-  opacity: 0.55;
+/* Round trips: `alternate` walks each one out and back, so both loops close
+   without a seam. Percentages are of the blob's own box, i.e. a few tens of
+   pixels — a drift, not a journey. */
+@keyframes welcome-drift-one {
+  from {
+    transform: translate3d(-5%, -2%, 0) scale(1);
+  }
+  to {
+    transform: translate3d(6%, 6%, 0) scale(1.08);
+  }
 }
 
-/* Staggered speeds, phases and directions, so eight branches read as one field
-   being crossed by a wave instead of eight synchronized streams. Deterministic:
-   the same band always gets the same treatment. */
-.welcome-wave:nth-child(2n) {
-  animation-duration: 39s;
-  animation-delay: -6.5s;
-}
-
-.welcome-wave:nth-child(3n) {
-  animation-duration: 27s;
-  animation-delay: -13s;
-  animation-direction: reverse;
-}
-
-.welcome-wave:nth-child(4n) {
-  animation-delay: -19.5s;
-}
-
-.welcome-wave:nth-child(5n) {
-  animation-duration: 45s;
-  animation-delay: -2.5s;
-}
-
-.welcome-wave:nth-child(7n) {
-  animation-duration: 36s;
-  animation-direction: reverse;
-}
-
-/* Layer 3 — the stars. Point light, not confetti: sub-2px radii, a third of the
-   wave's weight, and their own slow twinkle. */
-.welcome-star {
-  fill: var(--c-welcome-star);
-  opacity: 0.7;
-  animation: welcome-star-twinkle 7.5s ease-in-out infinite;
-}
-
-.welcome-star:nth-child(3n) {
-  animation-duration: 11s;
-  animation-delay: -4.2s;
-}
-
-.welcome-star:nth-child(4n) {
-  animation-duration: 9s;
-  animation-delay: -1.6s;
-}
-
-.welcome-star:nth-child(5n) {
-  animation-duration: 13s;
-  animation-delay: -7.4s;
-}
-
-.welcome-star:nth-child(7n) {
-  animation-delay: -9.9s;
+@keyframes welcome-drift-two {
+  from {
+    transform: translate3d(4%, 5%, 0) scale(1.07);
+  }
+  to {
+    transform: translate3d(-6%, -4%, 0) scale(0.97);
+  }
 }
 
 @keyframes welcome-field-in {
@@ -136,52 +122,16 @@
   }
 }
 
-@keyframes welcome-glow-breathe {
-  from {
-    opacity: 0.62;
-  }
-  to {
-    opacity: 0.98;
-  }
-}
-
-/* One dash + gap: shifting by exactly that lands the pattern back on itself. */
-@keyframes welcome-wave-march {
-  to {
-    stroke-dashoffset: -17.1;
-  }
-}
-
-@keyframes welcome-star-twinkle {
-  0%,
-  100% {
-    opacity: 0.18;
-  }
-  50% {
-    opacity: 0.9;
-  }
-}
-
-/* Reduced motion: the field rests as a still drawing — the halo at a readable
-   opacity, the particles wherever their dashes fall, the stars evenly lit. It
-   stays visible; only the motion is gone. */
+/* Reduced motion: the masses rest where their first keyframe puts them and the
+   painter draws one settled frame. The field stays on screen; only the motion
+   goes. */
 @media (prefers-reduced-motion: reduce) {
   .welcome-field,
-  .welcome-field-glow,
-  .welcome-wave,
-  .welcome-star {
+  .welcome-field-blob {
     animation: none;
   }
 
   .welcome-field {
     opacity: 1;
-  }
-
-  .welcome-field-glow {
-    opacity: 0.85;
-  }
-
-  .welcome-star {
-    opacity: 0.55;
   }
 }

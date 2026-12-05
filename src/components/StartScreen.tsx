@@ -2,8 +2,9 @@
  * Start screen — the boot veil.
  *
  * A launch shows this before the app itself: one frosted band, the titlebar's
- * own material, so the frame reads as one surface; the pipeline running under
- * the face; and one line that says what the launch is still waiting for. What
+ * own material, so the frame reads as one surface; the field drawn on it, with
+ * the face over its focus; and one line that says what the launch is still
+ * waiting for. What
  * the glass shows through is the window's backdrop, not the app: its stylesheet
  * hides the shell's layers while the veil is up, so a launch never leaks the
  * home page it is still preparing.
@@ -14,14 +15,14 @@
  * (`startup-maintenance`, `db::startup_maintenance`). A launch that has nothing
  * to compact therefore crosses it in the time the app needs to come up, and a
  * launch that is rewriting `chat.db` stays exactly as long as that takes, with
- * the lattice alive and the line running fast.
+ * the lattice alive and the field running fast.
  *
  * The face says one thing at a time, and never the product name: the titlebar
  * above is still there and still says it.
  */
 import { useLayoutEffect } from "react";
 import { DotMatrix } from "./DotMatrix";
-import { PipelineField } from "./PipelineField";
+import { WelcomeField } from "./WelcomeField";
 import { useI18n } from "../i18n";
 import "./StartScreen.css";
 
@@ -63,7 +64,7 @@ export function StartScreen({ waiting, leaving }: StartScreenProps) {
       className={leaving ? "start-screen is-leaving" : "start-screen"}
       aria-busy={!leaving}
     >
-      <PipelineField waiting={waiting} />
+      <WelcomeField waiting={waiting} />
       <div className="start-face">
         {/* `breathe` while the app is only arriving; `thinking` once there is
             real work behind the wait — the lattice is a status, not a spinner. */}
