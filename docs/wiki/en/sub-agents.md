@@ -52,7 +52,7 @@ The master switch: it decides whether the system exists at all.
 
   During execution, the chat stream shows plan start, task start/stream/done/error, and aggregation events.
 
-  **Delegation gate.** The selection call only proposes a roster; the planner request itself answers "delegate?" once more. An explicit *no* skips the mission — the selection is reported as declined and the main agent answers alone. The roster chip is emitted only after the planner confirms, so a declined plan never leaves a stale roster behind. A single-task plan is valid.
+  **Delegation gate.** The plan request answers "delegate?" before it plans anything. An explicit *no* skips the mission — the turn is reported as declined and the main agent answers alone. The roster chip is emitted only after the plan confirms, so a declined plan never leaves a stale roster behind. A single-task plan is valid.
 
   **Live task rows.** Every task row owns its status: while running it shows a live thinking counter and a tool-activity line, a *stopped* task renders neutral instead of completed, and a provider error surfaces on the task row only — never as a chat error that would close your turn.
 
@@ -60,7 +60,7 @@ The master switch: it decides whether the system exists at all.
 
 ### Agent selection (`auto_configure`)
 
-When on, one model call picks the sub-agents that take part in this turn before the planner runs. Useful when task types vary widely; it costs one extra LLM call. When off, every enabled sub-agent takes part and the planner decides. The switch only applies while **automatic planning** is on.
+When on (the default), the planning request also names the sub-agents that take part in this turn — one call, no extra round trip. The planner then plans inside that list, and a task naming an agent the answer forgot is added back instead of dropped. Useful when task types vary widely. When off, every enabled sub-agent takes part and the planner decides. The switch only applies while **automatic planning** is on.
 
 ### Execution mode
 

@@ -87,6 +87,10 @@ pub(crate) struct SelectionResult {
 /// Upper bound for a single plan. A runaway planner must not spawn hundreds of
 /// missions (each one has its own mission row, MCP session and process tree).
 const MAX_PLAN_TASKS: usize = 16;
+/// Completion budget for the merged selection+plan call. A little above the
+/// plan-only budget (2048) because the same answer also carries the agent list,
+/// and a truncated JSON would cost the whole mission.
+const MERGED_PLAN_MAX_TOKENS: u32 = 2_560;
 /// Upper bound for the selected roster; the planner is told 0–4 as well, but a
 /// model answer is not a contract.
 const MAX_SELECTED_AGENTS: usize = 4;
@@ -97,12 +101,9 @@ const MAX_SELECTED_AGENTS: usize = 4;
 // pathological input (a 10 KB user prompt, a planner that writes essays into
 // `context`), never on normal usage.
 
-/// User text handed to the selector. It only decides *who*, not *how*, so a
-/// very long request can be shortened without losing the routing signal.
-const SELECTION_QUERY_MAX_BYTES: usize = 2_000;
-/// One-line capability summary per agent in the selector catalogue.
+/// One-line capability summary per agent in the roster catalogue.
 const ROSTER_DESC_MAX_BYTES: usize = 120;
-/// Tools/skills listed per agent in the selector catalogue.
+/// Tools/skills listed per agent in the roster catalogue.
 const ROSTER_LIST_MAX_ITEMS: usize = 6;
 /// Conversation preview handed to the planner (per message).
 const PLANNER_CONVERSATION_MAX_BYTES: usize = 400;

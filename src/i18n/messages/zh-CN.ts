@@ -942,7 +942,7 @@ const zhCN: Messages = {
     autoPlan: "自动规划",
     autoPlanHint: "每条消息先规划再回答；关闭则直接回答。",
     autoConfigure: "智能选择 agent",
-    autoConfigureHint: "用一次模型调用选出本回合的智能体；关闭则启用全部。",
+    autoConfigureHint: "规划时顺带选出本回合的智能体；关闭则启用全部。",
     plannerModel: "规划器模型",
     plannerModelInherit: "跟随主模型（{model}）",
     plannerModelHint: "用于选智能体和规划；留空跟随主模型。",

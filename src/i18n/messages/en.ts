@@ -1050,7 +1050,7 @@ const en = {
     autoPlanHint: "Plan every message before answering; off answers directly.",
     autoConfigure: "Smart agent selection",
     autoConfigureHint:
-      "Pick agents for each turn with one model call; off uses all enabled.",
+      "Name each turn's agents inside the planning call; off uses all enabled.",
     plannerModel: "Planner model",
     plannerModelInherit: "Follow the main model ({model})",
     plannerModelHint:

@@ -699,42 +699,9 @@ pub async fn orchestrate(
         });
     }
 
-    // Step 1: one selection call decides who takes part in this turn. With the
-    // switch off every enabled agent takes part, exactly like before.
-    let (working_agents, selection) = if hint == DelegationHint::Yes {
-        let roster = full_roster_selection(&enabled, 1.0, "delegation hint: multi-part request");
-        (roster.agents, Some(roster.selection))
-    } else if orchestration.auto_configure {
-        match select_agents(
-            app,
-            &client,
-            &url,
-            &config.api_key,
-            &headers,
-            &model,
-            messages,
-            &enabled,
-        )
-        .await
-        {
-            Ok(result) => (result.agents, Some(result.selection)),
-            Err(err) => {
-                // A failed selection must never lose the mission: fall back to
-                // the full roster and let the planner decide.
-                log_agent_event(
-                    app,
-                    "WARN",
-                    format!("agent selection failed, using every enabled agent: {err}"),
-                );
-                (enabled.clone(), None)
-            }
-        }
-    } else {
-        (enabled.clone(), None)
-    };
-
-    // Step 2: Plan. Stop pressed between steps aborts the mission here, before
-    // any sub-agent is launched.
+    // Step 1: plan — and, on the ambiguous path, pick the participants in the
+    // same model call. Stop pressed here aborts the mission before any
+    // sub-agent is launched.
     let _ = app.emit(
         crate::events::AGENT_PLAN_START,
         json!({ "task_count": 0, "session_id": session_id }),
@@ -749,19 +716,59 @@ pub async fn orchestrate(
     // the deliverable exchange area in task context. The directory itself is
     // created only when the planner actually delegates.
     let exchange_root = exchange::ExchangeArea::new_batch_root(&workspace_dir, session_id)?;
-    let decision = plan_tasks(
-        app,
-        &client,
-        &url,
-        &config.api_key,
-        &headers,
-        &model,
-        messages,
-        &working_agents,
-        &workspace_dir,
-        &exchange_root,
-    )
-    .await?;
+    // Three routes to the same decision, differing only in who narrows the
+    // roster:
+    //   * the hint already proved the request is multi-part → no narrowing, the
+    //     planner sees every enabled agent;
+    //   * `auto_configure` (default) → one call answers both questions
+    //     (`plan_and_select`), saving the selector round trip;
+    //   * `auto_configure` off → every enabled agent, no participant chip.
+    let (working_agents, selection, decision) = if hint == DelegationHint::Yes {
+        let roster = full_roster_selection(&enabled, 1.0, "delegation hint: multi-part request");
+        let decision = plan_tasks(
+            app,
+            &client,
+            &url,
+            &config.api_key,
+            &headers,
+            &model,
+            messages,
+            &roster.agents,
+            &workspace_dir,
+            &exchange_root,
+        )
+        .await?;
+        (roster.agents, Some(roster.selection), decision)
+    } else if orchestration.auto_configure {
+        plan_and_select(
+            app,
+            &client,
+            &url,
+            &config.api_key,
+            &headers,
+            &model,
+            messages,
+            &enabled,
+            &workspace_dir,
+            &exchange_root,
+        )
+        .await?
+    } else {
+        let decision = plan_tasks(
+            app,
+            &client,
+            &url,
+            &config.api_key,
+            &headers,
+            &model,
+            messages,
+            &enabled,
+            &workspace_dir,
+            &exchange_root,
+        )
+        .await?;
+        (enabled.clone(), None, decision)
+    };
 
     if cancelled.load(Ordering::SeqCst) {
         return Err("stopped by the user".to_string());
@@ -961,20 +968,23 @@ pub async fn orchestrate(
 
 // ─── Selection ────────────────────────────────────────────────────────────────
 
+/// The agent half of a plan answer: the participants plus the model's confidence.
+///
+/// Every field is optional and unknown ones are ignored, because this is read
+/// out of the merged planning answer (`plan_and_select`) *after* the plan half
+/// already passed `parse_task_plan`: a partial or over-eager agent list must
+/// widen the participant set, never cost the plan. `delegate`/`why` arrive in
+/// the same object and are read by the plan half — not duplicated here.
 #[derive(Debug, Deserialize)]
-pub(crate) struct SelectionResponse {
-    #[serde(default)]
-    delegate: Option<bool>,
+pub(crate) struct PlanParticipants {
     #[serde(default)]
     confidence: Option<f32>,
     #[serde(default)]
-    agents: Vec<SelectionChoice>,
-    #[serde(default)]
-    why: String,
+    agents: Vec<PlanParticipant>,
 }
 
 #[derive(Debug, Deserialize)]
-pub(crate) struct SelectionChoice {
+pub(crate) struct PlanParticipant {
     #[serde(default)]
     id: String,
     #[serde(default)]
@@ -983,7 +993,7 @@ pub(crate) struct SelectionChoice {
     why: String,
 }
 
-impl SelectionChoice {
+impl PlanParticipant {
     fn role_or(&self, fallback: &str) -> String {
         let role = self.role.trim();
         if role.is_empty() {
@@ -1015,68 +1025,15 @@ pub(crate) fn full_roster_selection(existing: &[SubAgent], confidence: f32, why:
     }
 }
 
-/// What an agent can actually do, for "is this roster a real choice?".
-/// Name, description and model are deliberately excluded: they do not change
-/// which task the agent can take.
-fn capability_signature(agent: &SubAgent) -> String {
-    let mut tools = agent.allowed_tools.clone();
-    tools.sort();
-    let mut skills = agent.allowed_skills.clone();
-    skills.sort();
-    format!(
-        "{}|{}|{}|{}",
-        normalize_agent_type(&agent.agent_type),
-        tools.join(","),
-        skills.join(","),
-        agent.enable_mcp
-    )
-}
+// ─── Planning ─────────────────────────────────────────────────────────────────
 
-/// One non-streaming LLM call that decides which agents take part in this turn.
-///
-/// The answer is a *proposal*: ids are validated against the live roster, the
-/// list is capped, and every failure widens back to the full roster instead of
-/// failing the mission. Which agents participate is the only thing asked here:
-/// whether the request needs sub-agents at all is the planner's call.
-pub(crate) async fn select_agents(
-    app: &AppHandle,
-    client: &Client,
-    url: &str,
-    api_key: &str,
-    headers: &[(String, String)],
-    model: &str,
-    messages: &[crate::llm_client::ChatMessage],
-    existing: &[SubAgent],
-) -> Result<SelectionResult, String> {
-    // One agent means there is nothing to choose: skip the request entirely.
-    if existing.len() <= 1 {
-        return Ok(full_roster_selection(
-            existing,
-            1.0,
-            "the only enabled agent",
-        ));
-    }
-
-    // Agents that differ only in name, description or model are not a choice:
-    // the selector would pick arbitrarily and the planner would see the same
-    // capabilities whichever way it went.
-    let signature = capability_signature(&existing[0]);
-    if existing
-        .iter()
-        .all(|agent| capability_signature(agent) == signature)
-    {
-        return Ok(full_roster_selection(
-            existing,
-            1.0,
-            "every enabled agent has the same capabilities",
-        ));
-    }
-
-    let catalogue = existing
+/// One-line capability summary per agent, for every plan prompt.
+fn roster_catalogue(agents: &[SubAgent]) -> String {
+    agents
         .iter()
         .map(|agent| {
             format!(
-                "- id={} name={} type={} tools={} skills={} mcp={} desc={}",
+                "  - id={} name={} type={} tools={} skills={} mcp={} desc={}",
                 agent.id,
                 agent.name,
                 normalize_agent_type(&agent.agent_type),
@@ -1087,160 +1044,105 @@ pub(crate) async fn select_agents(
             )
         })
         .collect::<Vec<_>>()
-        .join("\n");
+        .join("\n")
+}
 
-    let user_query = preview_text(
-        &messages
-            .last()
-            .map(|m| content_to_text(&m.content))
-            .unwrap_or_default(),
-        SELECTION_QUERY_MAX_BYTES,
-    );
-
-    // The selector sees the same compact recent conversation the planner gets:
-    // a short follow-up ("继续", "then do the rest") is undelegable on its own,
-    // and a wrong decline skips planning for the whole turn.
-    let conversation = messages
+/// The compact recent conversation every plan prompt shows (last three
+/// messages, budgeted each): a short follow-up ("继续", "then do the rest") is
+/// only understandable with the turn before it.
+fn planner_conversation(messages: &[crate::llm_client::ChatMessage]) -> String {
+    messages
         .iter()
         .rev()
         .take(3)
         .rev()
-        .map(|m| {
-            let text = content_to_text(&m.content);
+        .map(|message| {
+            let text = content_to_text(&message.content);
             format!(
                 "[{}]: {}",
-                m.role,
+                message.role,
                 preview_text(&text, PLANNER_CONVERSATION_MAX_BYTES)
             )
         })
         .collect::<Vec<_>>()
-        .join("\n");
-    let user_content = if conversation.is_empty() {
-        user_query.clone()
-    } else {
-        format!("Recent conversation:\n{conversation}\n\nCurrent request:\n{user_query}")
-    };
-
-    // An attachment-only turn has no text for the selector to judge. Narrowing
-    // on an empty query would wrongly decline delegation, so skip the call.
-    if user_query.trim().is_empty() {
-        return Ok(full_roster_selection(existing, 1.0, "no text to analyse"));
-    }
-
-    let system = format!(
-        "You are an AI orchestrator. Decide which sub-agents should work on the user's request.\n\
-         Existing agents:\n{catalogue}\n\n\
-         Note: {SKILLS_CLAUSE}\n\n\
-         Rules:\n\
-         - Smallest set that can do the job: 1 to {MAX_SELECTED_AGENTS} agents.\n\
-         - `llm` for reasoning, analysis and writing; `cli` for large code changes in the workspace; `cloud` for long remote jobs.\n\
-         - Match capabilities, not domains: live web/browser/API data needs `mcp=enabled` or browser/network tools. A fetch no listed agent can make is left to the main agent (which has MCP/browser tools).\n\
-         - If no agent fits, return an empty list — the planner decides whether the main agent answers alone.\n\
-         - Copy ids exactly from the list above; never invent one.\n\n\
-         Return ONLY one JSON object — no markdown, no commentary:\n\
-         {{\"confidence\":0.0,\"agents\":[{{\"id\":\"<id>\",\"role\":\"<short role>\",\"why\":\"<one sentence>\"}}]}}",
-    );
-
-    let raw = call_llm_once(
-        client,
-        url,
-        api_key,
-        headers,
-        vec![
-            json!({"role":"system","content": system}),
-            json!({"role":"user","content": user_content}),
-        ],
-        model,
-        1024,
-        Some(0.0),
-    )
-    .await?;
-
-    let json = extract_json_object(&raw).ok_or_else(|| {
-        format!(
-            "no JSON in the selection output: {}",
-            preview_text(&raw, 300)
-        )
-    })?;
-    let parsed: SelectionResponse = serde_json::from_str(&repair_json(json))
-        .map_err(|e| format!("selection parse error: {e}"))?;
-    // A missing confidence is treated as "reasonably sure" — otherwise every
-    // terse answer would widen the roster. `delegate` is not this call's
-    // decision: a model that still answers it is acknowledged, then ignored.
-    let confidence = parsed.confidence.unwrap_or(0.7).clamp(0.0, 1.0);
-    if parsed.delegate == Some(false) {
-        log_agent_event(
-            app,
-            "INFO",
-            format!(
-                "agent selection suggested declining delegation; the planner decides: {}",
-                preview_text(parsed.why.trim(), 200)
-            ),
-        );
-    }
-
-    let mut choices: Vec<AgentChoice> = Vec::new();
-    let mut agents: Vec<SubAgent> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-
-    for choice in parsed.agents {
-        let id = choice.id.trim();
-        if id.is_empty() || !seen.insert(id.to_string()) {
-            continue;
-        }
-        let Some(agent) = existing.iter().find(|agent| agent.id == id) else {
-            // Hallucinated id: never hand it to the planner.
-            log_agent_event(
-                app,
-                "WARN",
-                format!("agent selection named unknown agent id '{id}'"),
-            );
-            continue;
-        };
-        choices.push(AgentChoice {
-            id: agent.id.clone(),
-            name: agent.name.clone(),
-            role: choice.role_or(&agent.description),
-            why: choice.why.trim().to_string(),
-        });
-        agents.push(agent.clone());
-        if agents.len() == MAX_SELECTED_AGENTS {
-            break;
-        }
-    }
-
-    // A selection that matches nothing, or one the model is not confident
-    // about, is worse than no narrowing at all: widen to the full roster so the
-    // planner still sees every option.
-    if agents.is_empty() || confidence < 0.5 {
-        let reason = if agents.is_empty() {
-            "matched no known agent"
-        } else {
-            "confidence below 0.5"
-        };
-        log_agent_event(
-            app,
-            "WARN",
-            format!("agent selection {reason}; falling back to every enabled agent"),
-        );
-        return Ok(full_roster_selection(
-            existing,
-            confidence,
-            "fallback: full roster",
-        ));
-    }
-
-    Ok(SelectionResult {
-        agents,
-        selection: AgentSelection {
-            delegate: true,
-            confidence,
-            choices,
-        },
-    })
+        .join("\n")
 }
 
-// ─── Planning ─────────────────────────────────────────────────────────────────
+/// The paragraphs both plan prompts share: where the work happens, what the
+/// exchange area is for, and which task fields the model may set. The JSON shape
+/// above it differs per entry point — the merged call (`plan_and_select`) also
+/// asks for the agent list — but the part that names paths and placeholders has
+/// to read the same in both, or one of them starts inventing directories.
+fn plan_subject_block(workspace_dir: &Path, exchange_root: &Path) -> String {
+    format!(
+        "Workspace root: {workspace_root}\n\
+        Deliverable exchange area: {exchange_root} — every task gets a directory named after its id, \
+        shared files go to {exchange_root}/shared. In `context`, name a dependency artifact as \
+        `<task-id>/<filename>` relative to the exchange root; never paste large artifacts into a \
+        description.\n\n\
+        Task fields, set only what the request itself implies:\n\
+        - `cwd` — the one workspace-relative directory the work happens in (e.g. \"./apps/web\"); omit \
+        it for the workspace root, and never invent a directory the conversation does not mention.\n\
+        - `images` — workspace-relative input files the conversation names, for an image/video agent \
+        (e.g. [\"figures/src.png\"]).\n\
+        - `params` — request-template variables a cloud agent accepts (e.g. {{\"size\":\"2048x1152\",\
+        \"quality\":\"high\"}}).\n\n",
+        workspace_root = workspace_dir.display(),
+        exchange_root = exchange_root.display(),
+    )
+}
+
+/// The task rules both plan prompts share. `require_listed` adds the merged
+/// call's extra constraint: a task may only run on an agent that the same answer
+/// also lists as a participant.
+fn plan_rules(roster: &[String], require_listed: bool) -> String {
+    let listed = if require_listed {
+        " — and the same id must appear in `agents`"
+    } else {
+        ""
+    };
+    format!(
+        "- At most {MAX_PLAN_TASKS} tasks — merge anything beyond that into an existing task.\n\
+        - Order is expressed by `dependencies` alone (the ids that must finish first); concurrency \
+        is derived from that graph, so do not state it.\n\
+        - Every agent_id must be exactly one of: {roster}{listed}\n\
+        - Match capabilities to the task: live web/browser/API collection needs `mcp=enabled` or \
+        browser/network tools — never assign it to a file-only agent (mcp=none), which would burn \
+        iterations scanning local snapshots. If no listed agent can fetch the data, leave the fetch to \
+        the main agent and plan only analysis.\n\
+        - Keep descriptions brief but self-contained: a sub-agent sees this task, the `context` you \
+        pass and a lossy conversation summary — name the exact paths, files and what done means",
+        roster = roster.join(", "),
+    )
+}
+
+/// Last resort for an unusable plan: run the request as one task on the most
+/// capable agent. Losing the mission over a parse error would cost the whole
+/// capability, so every planner fallback widens instead of failing.
+fn single_task_fallback(
+    agent: &SubAgent,
+    messages: &[crate::llm_client::ChatMessage],
+) -> TaskPlan {
+    let request = messages
+        .last()
+        .map(|message| content_to_text(&message.content))
+        .unwrap_or_default();
+    TaskPlan {
+        tasks: vec![Task {
+            id: "t1".to_string(),
+            agent_id: agent.id.clone(),
+            description: preview_text(request.trim(), 200),
+            context: "The planner produced no usable plan; execute the request directly.".to_string(),
+            cwd: None,
+            images: Vec::new(),
+            params: serde_json::Map::new(),
+            dependencies: Vec::new(),
+        }],
+        execution_mode: "parallel".to_string(),
+        delegate: Some(true),
+        why: "fallback plan".to_string(),
+    }
+}
 
 pub(crate) async fn plan_tasks(
     app: &AppHandle,
@@ -1254,45 +1156,7 @@ pub(crate) async fn plan_tasks(
     workspace_dir: &Path,
     exchange_root: &Path,
 ) -> Result<PlanDecision, String> {
-    let agents_desc = agents
-        .iter()
-        .map(|a| {
-            format!(
-                "  - id={} name={} type={} tools={} skills={} mcp={} desc={}",
-                a.id,
-                a.name,
-                normalize_agent_type(&a.agent_type),
-                compact_list(&a.allowed_tools),
-                compact_list(&a.allowed_skills),
-                if a.enable_mcp { "enabled" } else { "none" },
-                preview_text(&a.description, ROSTER_DESC_MAX_BYTES)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let roster = agents
-        .iter()
-        .map(|a| a.id.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-
-    // Build a short conversation summary (last 3 messages, budgeted per
-    // message): the planner only needs the intent and recent corrections.
-    let conversation = messages
-        .iter()
-        .rev()
-        .take(3)
-        .rev()
-        .map(|m| {
-            let text = content_to_text(&m.content);
-            format!(
-                "[{}]: {}",
-                m.role,
-                preview_text(&text, PLANNER_CONVERSATION_MAX_BYTES)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let roster_ids: Vec<String> = agents.iter().map(|agent| agent.id.clone()).collect();
 
     let system = format!(
         "You are a task planning expert. FIRST decide whether the request needs sub-agents at all.\n\n\
@@ -1306,40 +1170,22 @@ pub(crate) async fn plan_tasks(
         Step 2 — only for delegate:true, plan the tasks.\n\
         Available agents:\n{agents_desc}\n\
         ({SKILLS_CLAUSE})\n\n\
-        Workspace root: {workspace_root}\n\
-        Deliverable exchange area: {exchange_root} — every task gets a directory named after its id, \
-        shared files go to {exchange_root}/shared. In `context`, name a dependency artifact as \
-        `<task-id>/<filename>` relative to the exchange root; never paste large artifacts into a \
-        description.\n\n\
-        Task fields, set only what the request itself implies:\n\
-        - `cwd` — the one workspace-relative directory the work happens in (e.g. \"./apps/web\"); omit \
-        it for the workspace root, and never invent a directory the conversation does not mention.\n\
-        - `images` — workspace-relative input files the conversation names, for an image/video agent \
-        (e.g. [\"figures/src.png\"]).\n\
-        - `params` — request-template variables a cloud agent accepts (e.g. {{\"size\":\"2048x1152\",\
-        \"quality\":\"high\"}}).\n\n\
+        {subject}\
         Return ONLY valid JSON — no markdown, no extra text:\n\
         {{\"delegate\":false,\"why\":\"...\"}}\n\
         or\n\
         {{\"delegate\":true,\"tasks\":[{{\"id\":\"t1\",\"agent_id\":\"<id>\",\"description\":\"...\",\
           \"context\":\"...\",\"cwd\":\"<workspace-relative dir, omit for root>\",\
           \"images\":[],\"params\":{{}},\"dependencies\":[]}}]}}\n\
-        Rules:\n\
-        - At most {MAX_PLAN_TASKS} tasks — merge anything beyond that into an existing task.\n\
-        - Order is expressed by `dependencies` alone (the ids that must finish first); concurrency \
-        is derived from that graph, so do not state it.\n\
-        - Every agent_id must be exactly one of: {roster}\n\
-        - Match capabilities to the task: live web/browser/API collection needs `mcp=enabled` or \
-        browser/network tools — never assign it to a file-only agent (mcp=none), which would burn \
-        iterations scanning local snapshots. If no listed agent can fetch the data, leave the fetch to \
-        the main agent and plan only analysis.\n\
-        - Keep descriptions brief but self-contained: a sub-agent sees this task, the `context` you \
-        pass and a lossy conversation summary — name the exact paths, files and what done means",
-        workspace_root = workspace_dir.display(),
-        exchange_root = exchange_root.display(),
+        Rules:\n{rules}",
+        agents_desc = roster_catalogue(agents),
+        subject = plan_subject_block(workspace_dir, exchange_root),
+        rules = plan_rules(&roster_ids, false),
     );
-    let user_prompt = format!("Conversation:\n{conversation}\n\nCreate a task plan.");
-    let roster_ids: Vec<String> = agents.iter().map(|a| a.id.clone()).collect();
+    let user_prompt = format!(
+        "Conversation:\n{}\n\nCreate a task plan.",
+        planner_conversation(messages)
+    );
 
     let mut last_error = String::new();
     let mut last_raw = String::new();
@@ -1395,8 +1241,8 @@ pub(crate) async fn plan_tasks(
     }
 
     // Two unusable answers must not lose the mission: run the request as one
-    // task on the most capable agent, the same "widen instead of fail" rule the
-    // selector and every other planner fallback already follow.
+    // task on the most capable agent, the same "widen instead of fail" rule
+    // every other planner fallback already follows.
     let Some(agent) = most_capable_agent(agents) else {
         return Err(format!("Plan parse error after 2 attempts: {last_error}"));
     };
@@ -1409,26 +1255,297 @@ pub(crate) async fn plan_tasks(
             agent.id
         ),
     );
-    let request = messages
-        .last()
-        .map(|message| content_to_text(&message.content))
-        .unwrap_or_default();
-    Ok(PlanDecision::Mission(TaskPlan {
-        tasks: vec![Task {
-            id: "t1".to_string(),
-            agent_id: agent.id.clone(),
-            description: preview_text(request.trim(), 200),
-            context: "The planner produced no usable plan; execute the request directly."
-                .to_string(),
-            cwd: None,
-            images: Vec::new(),
-            params: serde_json::Map::new(),
-            dependencies: Vec::new(),
-        }],
-        execution_mode: "parallel".to_string(),
-        delegate: Some(true),
-        why: "fallback plan".to_string(),
-    }))
+    Ok(PlanDecision::Mission(single_task_fallback(agent, messages)))
+}
+
+// ─── Selection + planning in one call ─────────────────────────────────────────
+
+/// One model call that answers both planning questions: which agents take part
+/// and what their tasks are.
+///
+/// These used to be two calls — the selector narrowed the roster, then the
+/// planner planned inside it — which cost a full round trip (one to five seconds
+/// on a thinking planner model) before the main agent could start. Both answers
+/// come from one prompt now: the planner already picks an agent per task, so
+/// asking it to name the participants first costs a few tokens, not a request.
+///
+/// Fallbacks stay "widen instead of fail": an unusable answer after two attempts
+/// still runs the request as one task on the most capable agent, and an
+/// unreadable `agents` list widens the participant set instead of dropping the
+/// plan (see [`selection_from_merged_plan`]).
+///
+/// The prompt is [`merged_plan_prompt`]; this function only drives the request,
+/// the repair retry and the fallbacks.
+pub(crate) async fn plan_and_select(
+    app: &AppHandle,
+    client: &Client,
+    url: &str,
+    api_key: &str,
+    headers: &[(String, String)],
+    model: &str,
+    messages: &[crate::llm_client::ChatMessage],
+    roster: &[SubAgent],
+    workspace_dir: &Path,
+    exchange_root: &Path,
+) -> Result<(Vec<SubAgent>, Option<AgentSelection>, PlanDecision), String> {
+    let roster_ids: Vec<String> = roster.iter().map(|agent| agent.id.clone()).collect();
+    let system = merged_plan_prompt(roster, workspace_dir, exchange_root);
+    let user_prompt = format!(
+        "Conversation:\n{}\n\nPlan the work.",
+        planner_conversation(messages)
+    );
+
+    let mut last_error = String::new();
+    let mut last_raw = String::new();
+
+    // Same two attempts as `plan_tasks`: the second hands the model its own
+    // broken answer plus the parse error.
+    for attempt in 0..2 {
+        let mut request = vec![
+            json!({"role":"system","content": system}),
+            json!({"role":"user","content": user_prompt}),
+        ];
+        if attempt > 0 {
+            request.push(json!({"role":"assistant","content": last_raw}));
+            request.push(json!({"role":"user","content": format!(
+                "Your previous answer could not be used: {last_error}\nReturn ONLY the JSON object described above — no markdown fence, no commentary."
+            )}));
+        }
+
+        // A slightly larger budget than `plan_tasks`: the same answer now also
+        // carries the agent list, and a truncated JSON would cost the mission.
+        let raw = call_llm_once(
+            client,
+            url,
+            api_key,
+            headers,
+            request,
+            model,
+            MERGED_PLAN_MAX_TOKENS,
+            Some(0.0),
+        )
+        .await?;
+
+        match parse_task_plan(&raw, &roster_ids) {
+            Ok((decision, issues)) => {
+                for issue in issues {
+                    log_agent_event(app, "WARN", format!("planner: {issue}"));
+                }
+                return Ok(match decision {
+                    // Declining needs no participant set: the main agent answers
+                    // alone, and the caller reports the decline itself.
+                    PlanDecision::Direct { why } => {
+                        (roster.to_vec(), None, PlanDecision::Direct { why })
+                    }
+                    PlanDecision::Mission(plan) => {
+                        let (agents, selection, notes) =
+                            selection_from_merged_plan(&raw, &plan, roster);
+                        for note in notes {
+                            log_agent_event(app, "INFO", format!("selection: {note}"));
+                        }
+                        (agents, Some(selection), PlanDecision::Mission(plan))
+                    }
+                });
+            }
+            Err(err) => {
+                log_agent_event(
+                    app,
+                    "WARN",
+                    format!(
+                        "planner attempt {} failed: {err}; output={}",
+                        attempt + 1,
+                        preview_text(&raw, 500)
+                    ),
+                );
+                last_error = err;
+                last_raw = raw;
+            }
+        }
+    }
+
+    let Some(agent) = most_capable_agent(roster) else {
+        return Err(format!("Plan parse error after 2 attempts: {last_error}"));
+    };
+    log_agent_event(
+        app,
+        "WARN",
+        format!(
+            "planner produced no usable plan after 2 attempts ({last_error}); \
+             running the request as one task on agent '{}'",
+            agent.id
+        ),
+    );
+    let roster_selection = full_roster_selection(roster, 1.0, "fallback: no usable plan");
+    Ok((
+        roster_selection.agents,
+        Some(roster_selection.selection),
+        PlanDecision::Mission(single_task_fallback(agent, messages)),
+    ))
+}
+
+/// The merged selection+plan prompt: three ordered steps, one JSON object.
+///
+/// Step 2 exists only because it used to be its own request; keeping it in the
+/// same answer is what saves the round trip. The example JSON is the contract —
+/// [`plan_and_select`] parses it with `parse_task_plan` (plan half) and
+/// [`PlanParticipants`] (agent half), so a change here has to keep both
+/// readable.
+fn merged_plan_prompt(roster: &[SubAgent], workspace_dir: &Path, exchange_root: &Path) -> String {
+    let roster_ids: Vec<String> = roster.iter().map(|agent| agent.id.clone()).collect();
+    format!(
+        "You are a task planning expert with an agent roster. Answer the three questions this turn \
+        needs, in order: does it need sub-agents at all, which agents take part, and what are their \
+        tasks. Nothing below Step 1 applies when you decline.\n\n\
+        Step 1 — delegation decision:\n\
+        - {{\"delegate\":false,\"why\":\"<one short sentence>\"}} when one direct answer is enough: a \
+        simple question, a single lookup, a small edit, a writing task.\n\
+        - {{\"delegate\":true,...}} only when the work clearly benefits: parallel research, large code \
+        changes, long remote jobs, independent workstreams.\n\
+        - When unsure, delegate — a wrong decline loses capability, a needless mission only costs one \
+        task. A single task is a valid plan.\n\n\
+        Step 2 — only for delegate:true, choose the agents that take part (1 to {MAX_SELECTED_AGENTS}):\n\
+        - Smallest set that can do the job; one agent is a fine answer.\n\
+        - `llm` for reasoning, analysis and writing; `cli` for large code changes in the workspace; \
+        `cloud` for long remote jobs.\n\
+        - Match capabilities, not domains: live web/browser/API data needs `mcp=enabled` or \
+        browser/network tools. A fetch no listed agent can make is left to the main agent (which has \
+        MCP/browser tools).\n\
+        - Copy ids exactly from the roster below; never invent one, and give every agent you list at \
+        least one task in Step 3.\n\n\
+        Step 3 — only for delegate:true, plan their tasks.\n\
+        Available agents:\n{agents_desc}\n\
+        ({SKILLS_CLAUSE})\n\n\
+        {subject}\
+        Return ONLY valid JSON — no markdown, no extra text:\n\
+        {{\"delegate\":false,\"why\":\"...\"}}\n\
+        or\n\
+        {{\"delegate\":true,\"why\":\"<one short sentence>\",\"agents\":[{{\"id\":\"<id>\",\
+        \"role\":\"<short role>\",\"why\":\"<one short sentence>\"}}],\
+        \"tasks\":[{{\"id\":\"t1\",\"agent_id\":\"<id>\",\"description\":\"...\",\"context\":\"...\",\
+        \"cwd\":\"<workspace-relative dir, omit for root>\",\"images\":[],\"params\":{{}},\
+        \"dependencies\":[]}}]}}\n\
+        Rules:\n{rules}",
+        agents_desc = roster_catalogue(roster),
+        subject = plan_subject_block(workspace_dir, exchange_root),
+        rules = plan_rules(&roster_ids, true),
+    )
+}
+
+/// Turn the merged answer into the participants the executor sees plus the UI
+/// chip, without ever contradicting the plan that was just accepted.
+///
+/// The tasks are authoritative for *who works*: a task must run on an agent the
+/// executor holds, so a participant the answer forgot is added (with a note)
+/// instead of losing the task. A listed agent that got no task stays listed —
+/// the model named it as part of the turn. An unreadable or unsure list widens
+/// to the whole roster, the same rule the standalone selector used: narrowing
+/// the roster wrongly is worse than not narrowing it.
+pub(crate) fn selection_from_merged_plan(
+    raw: &str,
+    plan: &TaskPlan,
+    roster: &[SubAgent],
+) -> (Vec<SubAgent>, AgentSelection, Vec<String>) {
+    let mut notes: Vec<String> = Vec::new();
+
+    // The `agents` half is parsed on its own: the plan half already passed
+    // `parse_task_plan`, and a malformed list must not cost the plan.
+    let parsed = extract_json_object(raw)
+        .and_then(|json| serde_json::from_str::<PlanParticipants>(&repair_json(json)).ok());
+    let confidence = parsed
+        .as_ref()
+        .and_then(|parsed| parsed.confidence)
+        .unwrap_or(1.0)
+        .clamp(0.0, 1.0);
+
+    // (id, resolved role, why) in the order the answer listed them.
+    let mut picked: Vec<(String, String, String)> = Vec::new();
+    for choice in parsed.iter().flat_map(|parsed| parsed.agents.iter()) {
+        let id = choice.id.trim();
+        if id.is_empty() || picked.iter().any(|(known, _, _)| known == id) {
+            continue;
+        }
+        let Some(agent) = roster.iter().find(|agent| agent.id == id) else {
+            notes.push(format!("the answer named unknown agent id '{id}'; ignored"));
+            continue;
+        };
+        if picked.len() == MAX_SELECTED_AGENTS {
+            notes.push(format!(
+                "the answer named more than {MAX_SELECTED_AGENTS} agents; the rest are ignored"
+            ));
+            break;
+        }
+        picked.push((
+            id.to_string(),
+            choice.role_or(&agent.description),
+            choice.why.trim().to_string(),
+        ));
+    }
+
+    // Every task needs its agent in the participant set, whatever the answer
+    // listed — `parse_task_plan` already guaranteed the id exists in `roster`.
+    let mut ids: Vec<String> = picked.iter().map(|(id, _, _)| id.clone()).collect();
+    for task in &plan.tasks {
+        if !ids.iter().any(|id| id == &task.agent_id) {
+            notes.push(format!(
+                "task '{}' runs on '{}', which the answer did not list as a participant",
+                task.id, task.agent_id
+            ));
+            ids.push(task.agent_id.clone());
+        }
+    }
+
+    if picked.is_empty() || confidence < 0.5 {
+        let reason = if picked.is_empty() {
+            "the answer named no usable agent"
+        } else {
+            "confidence below 0.5"
+        };
+        notes.push(format!("{reason}; participants widened to the whole roster"));
+        let full = full_roster_selection(roster, confidence, "fallback: full roster");
+        return (full.agents, full.selection, notes);
+    }
+
+    // Roster order, so the participant list the bus and the executor see does
+    // not depend on how the model happened to order its answer.
+    let agents: Vec<SubAgent> = roster
+        .iter()
+        .filter(|agent| ids.iter().any(|id| id == &agent.id))
+        .cloned()
+        .collect();
+    let choices = agents
+        .iter()
+        .map(|agent| {
+            let picked = picked.iter().find(|(id, _, _)| id == &agent.id);
+            let why = picked
+                .map(|(_, _, why)| why.clone())
+                .filter(|why| !why.is_empty())
+                .or_else(|| {
+                    plan.tasks
+                        .iter()
+                        .find(|task| task.agent_id == agent.id)
+                        .map(|task| preview_text(&task.description, 80))
+                })
+                .unwrap_or_default();
+            AgentChoice {
+                id: agent.id.clone(),
+                name: agent.name.clone(),
+                role: picked
+                    .map(|(_, role, _)| role.clone())
+                    .unwrap_or_else(|| agent.description.chars().take(60).collect()),
+                why,
+            }
+        })
+        .collect();
+
+    (
+        agents,
+        AgentSelection {
+            delegate: true,
+            confidence,
+            choices,
+        },
+        notes,
+    )
 }
 
 /// The agent with the widest capability surface, for deterministic fallbacks.
@@ -1455,5 +1572,183 @@ mod tests {
 
         crate::db::set_log_interactions(false);
         assert_eq!(result_excerpt("line one\nline two"), None);
+    }
+
+    // ── Merged selection + plan ──────────────────────────────────────────────
+
+    fn test_agent(id: &str, description: &str) -> SubAgent {
+        serde_json::from_value(json!({
+            "id": id,
+            "name": id.to_uppercase(),
+            "description": description,
+            "agent_type": "llm",
+        }))
+        .expect("sub-agent fixture")
+    }
+
+    /// Build the plan the parser would have produced for `(task, agent)` pairs.
+    fn test_plan(pairs: &[(&str, &str)]) -> TaskPlan {
+        TaskPlan {
+            tasks: pairs
+                .iter()
+                .map(|(id, agent_id)| Task {
+                    id: (*id).to_string(),
+                    agent_id: (*agent_id).to_string(),
+                    description: format!("{id} does its part"),
+                    context: String::new(),
+                    cwd: None,
+                    images: Vec::new(),
+                    params: serde_json::Map::new(),
+                    dependencies: Vec::new(),
+                })
+                .collect(),
+            execution_mode: "parallel".to_string(),
+            delegate: Some(true),
+            why: "two workstreams".to_string(),
+        }
+    }
+
+    fn ids(agents: &[SubAgent]) -> Vec<&str> {
+        agents.iter().map(|agent| agent.id.as_str()).collect()
+    }
+
+    fn roster() -> Vec<SubAgent> {
+        vec![
+            test_agent("a1", "researcher with browser tools"),
+            test_agent("a2", "writer"),
+            test_agent("a3", "reviewer"),
+        ]
+    }
+
+    /// The listed agents take part, and a task on an unlisted agent is added
+    /// instead of lost: the executor only holds what it was handed, so a
+    /// missing participant would silently drop planned work.
+    #[test]
+    fn merged_plan_widens_for_a_task_on_an_unlisted_agent() {
+        let raw = r#"{"delegate":true,"why":"two streams","agents":[
+            {"id":"a1","role":"research","why":"needs live web data"},
+            {"id":"a2","why":"writes the report"}],
+            "tasks":[{"id":"t1","agent_id":"a1","description":"collect"},
+                     {"id":"t2","agent_id":"a2","description":"write"},
+                     {"id":"t3","agent_id":"a3","description":"review"}]}"#;
+        let plan = test_plan(&[("t1", "a1"), ("t2", "a2"), ("t3", "a3")]);
+        let (agents, selection, notes) = selection_from_merged_plan(raw, &plan, &roster());
+
+        assert_eq!(ids(&agents), vec!["a1", "a2", "a3"]);
+        assert_eq!(selection.choices.len(), 3);
+        assert!(selection.delegate);
+        assert_eq!(selection.confidence, 1.0);
+        // A listed agent keeps the answer's own wording, a task-derived one
+        // falls back to what that task says it does.
+        assert_eq!(selection.choices[0].role, "research");
+        assert_eq!(selection.choices[0].why, "needs live web data");
+        assert_eq!(selection.choices[2].why, "t3 does its part");
+        assert!(
+            notes.iter().any(|note| note.contains("'t3'") && note.contains("'a3'")),
+            "the widened task must be reported: {notes:?}"
+        );
+    }
+
+    /// No usable list means no narrowing at all — the same widen rule the
+    /// standalone selector used, so planning can never be lost to a bad list.
+    #[test]
+    fn merged_plan_widens_to_the_whole_roster_when_no_agent_is_listed() {
+        let raw = r#"{"delegate":true,"agents":[],
+            "tasks":[{"id":"t1","agent_id":"a2","description":"write"}]}"#;
+        let plan = test_plan(&[("t1", "a2")]);
+        let (agents, selection, notes) = selection_from_merged_plan(raw, &plan, &roster());
+
+        assert_eq!(ids(&agents), vec!["a1", "a2", "a3"]);
+        assert_eq!(selection.choices.len(), 3);
+        assert!(notes.iter().any(|note| note.contains("widened")));
+    }
+
+    /// A hallucinated id is dropped, not resolved to whatever is closest.
+    #[test]
+    fn merged_plan_ignores_an_invented_agent_id() {
+        let raw = r#"{"delegate":true,"agents":[{"id":"ghost","why":"invented"},
+            {"id":"a1","why":"real"}],
+            "tasks":[{"id":"t1","agent_id":"a1","description":"collect"}]}"#;
+        let plan = test_plan(&[("t1", "a1")]);
+        let (agents, selection, notes) = selection_from_merged_plan(raw, &plan, &roster());
+
+        assert_eq!(ids(&agents), vec!["a1"]);
+        assert_eq!(selection.choices.len(), 1);
+        assert!(
+            notes.iter().any(|note| note.contains("'ghost'")),
+            "the unknown id must be reported: {notes:?}"
+        );
+    }
+
+    /// An unsure answer is not a decision: narrow only when the model is sure.
+    #[test]
+    fn merged_plan_widens_below_half_confidence() {
+        let raw = r#"{"delegate":true,"confidence":0.2,"agents":[{"id":"a1","why":"maybe"}],
+            "tasks":[{"id":"t1","agent_id":"a1","description":"collect"}]}"#;
+        let plan = test_plan(&[("t1", "a1")]);
+        let (agents, selection, notes) = selection_from_merged_plan(raw, &plan, &roster());
+
+        assert_eq!(ids(&agents), vec!["a1", "a2", "a3"]);
+        assert_eq!(selection.confidence, 0.2);
+        assert!(notes.iter().any(|note| note.contains("confidence below 0.5")));
+    }
+
+    /// The participant list follows the roster, so the bus and the executor see
+    /// the same order whatever order the model wrote.
+    #[test]
+    fn merged_plan_orders_participants_by_roster() {
+        let raw = r#"{"delegate":true,"agents":[{"id":"a3"},{"id":"a1"}],
+            "tasks":[{"id":"t1","agent_id":"a1","description":"collect"},
+                     {"id":"t2","agent_id":"a3","description":"review"}]}"#;
+        let plan = test_plan(&[("t1", "a1"), ("t2", "a3")]);
+        let (agents, selection, _) = selection_from_merged_plan(raw, &plan, &roster());
+
+        assert_eq!(ids(&agents), vec!["a1", "a3"]);
+        assert_eq!(
+            selection
+                .choices
+                .iter()
+                .map(|choice| choice.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["a1", "a3"]
+        );
+    }
+
+    /// The merged prompt keeps the plan rules the standalone planner had, plus
+    /// the one constraint that ties a task to a listed agent.
+    #[test]
+    fn merged_plan_rules_name_the_roster_and_the_agent_list() {
+        let roster_ids = vec!["a1".to_string(), "a2".to_string()];
+        let merged = plan_rules(&roster_ids, true);
+        let plan_only = plan_rules(&roster_ids, false);
+
+        assert!(merged.contains("must be exactly one of: a1, a2"));
+        assert!(merged.contains("must appear in `agents`"));
+        assert!(plan_only.contains("must be exactly one of: a1, a2"));
+        assert!(!plan_only.contains("must appear in `agents`"));
+        assert!(merged.contains(&format!("At most {MAX_PLAN_TASKS} tasks")));
+    }
+
+    /// The prompt's JSON example is the parse contract: `format!` escaping must
+    /// leave real braces on the wire, and the roster and exchange area must be
+    /// named, or the model plans into paths and ids that do not exist.
+    #[test]
+    fn merged_plan_prompt_keeps_the_json_contract() {
+        let prompt = merged_plan_prompt(
+            &roster(),
+            Path::new("/ws/project"),
+            Path::new("/ws/project/.data/deliver/s1/b1"),
+        );
+
+        assert!(prompt.contains(r#"{"delegate":false,"why":"..."}"#));
+        assert!(prompt.contains(r#""agents":[{"id":"<id>","role":"<short role>""#));
+        assert!(prompt.contains(r#""tasks":[{"id":"t1""#));
+        assert!(prompt.contains("Step 1 — delegation decision"));
+        assert!(prompt.contains("Step 3 — only for delegate:true"));
+        assert!(prompt.contains("id=a3 name=A3"));
+        assert!(prompt.contains("must be exactly one of: a1, a2, a3"));
+        assert!(prompt.contains("/ws/project/.data/deliver/s1/b1/shared"));
+        // A surviving doubled brace would make the example unparseable.
+        assert!(!prompt.contains("{{"), "escaped braces leaked into the prompt");
     }
 }

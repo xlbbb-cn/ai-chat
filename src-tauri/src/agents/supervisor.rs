@@ -1,10 +1,11 @@
 //! Event-driven planner supervisor.
 //!
-//! The one-shot selector/planner (`select_agents` + `plan_tasks`) ends before
-//! the tasks run. This module keeps the same role alive for the duration of the
-//! mission: it observes task state on the mission bus, can query peer status and
-//! send short coordination messages, and stops when the executor reports that
-//! every task has settled (or when its own budget runs out).
+//! The one-shot planner (`plan_and_select` on the ambiguous path, `plan_tasks`
+//! otherwise) ends before the tasks run. This module keeps the same role alive
+//! for the duration of the mission: it observes task state on the mission bus,
+//! can query peer status and send short coordination messages, and stops when
+//! the executor reports that every task has settled (or when its own budget
+//! runs out).
 //!
 //! It is deliberately *not* an autonomous task runner: it has only the `mbus`
 //! tool and cannot edit files, cancel tasks or re-plan the mission.

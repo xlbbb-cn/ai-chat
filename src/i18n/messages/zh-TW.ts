@@ -942,7 +942,7 @@ const zhTW: Messages = {
     autoPlan: "自動規劃",
     autoPlanHint: "每則訊息先規劃再回答；關閉則直接回答。",
     autoConfigure: "智慧選擇 agent",
-    autoConfigureHint: "用一次模型呼叫選出本回合的 agent；關閉則啟用全部。",
+    autoConfigureHint: "規劃時順帶選出本回合的 agent；關閉則啟用全部。",
     plannerModel: "規劃器模型",
     plannerModelInherit: "跟隨主模型（{model}）",
     plannerModelHint: "用於選 agent 與規劃；留空跟隨主模型。",
