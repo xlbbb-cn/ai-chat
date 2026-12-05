@@ -54,8 +54,14 @@ const MARK_LIFT = 58;
 const SPIN_REST = 17;
 const SPIN_BUSY = 7.5;
 
-/** A particle every this many CSS pixels of axis: a dotted strand, not a line. */
-const DOT_STEP = 7;
+/**
+ * A particle every this many CSS pixels of axis: a dotted strand, not a line.
+ * Ten rather than seven — the grain is still fine enough to read as a strand,
+ * and a third fewer particles is a third of the per-frame work. The ladder is
+ * unaffected: a rung is placed every `rungEvery` *samples*, and that `round()`
+ * absorbs the difference (21 px of axis before, 20 px now).
+ */
+const DOT_STEP = 10;
 
 /**
  * Base pairs per turn. Dense on purpose: at this tube width a rung is only a few
@@ -77,11 +83,13 @@ const RUNG_BANDS = 3;
 /**
  * Device pixels actually spent on the backing store. The ratio is capped at 2.5
  * like the rest of the app, and the *area* is capped as well: this drawing is
- * soft by construction, so past ~4M device pixels nobody can see the extra
- * detail, while every frame still pays to clear and fill it. On a large
- * high-dpi window the area cap, not the ratio, is what keeps the launch cheap.
+ * soft by construction — its finest feature is a dot about two pixels across,
+ * and `.welcome-field-frost` blurs what is under it by 2.4 px — so past a couple
+ * of million device pixels there is nothing left to resolve, while every frame
+ * still pays to clear and fill it. On a large high-dpi window the area cap, not
+ * the ratio, is what keeps the launch cheap.
  */
-const MAX_DEVICE_PIXELS = 4_200_000;
+const MAX_DEVICE_PIXELS = 2_600_000;
 
 /** Dust. Sparse on purpose: the helix is the subject. */
 const STARS = 22;
