@@ -2377,6 +2377,8 @@ export default function App() {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const host = hopFaceRef.current;
     if (!host) return;
+    const eyes = host.querySelector< SVGGElement >(".rabbit-hop-eyes");
+    if (!eyes) return;
 
     /** Distance from the face at which the glance reaches its limit. */
     const RANGE = 84;
@@ -2388,8 +2390,7 @@ export default function App() {
     let pointerY = 0;
 
     const place = (x: number, y: number) => {
-      host.style.setProperty("--hop-eye-x", `${x.toFixed(2)}px`);
-      host.style.setProperty("--hop-eye-y", `${y.toFixed(2)}px`);
+      eyes.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}px)`;
     };
 
     const flush = () => {
@@ -2434,8 +2435,7 @@ export default function App() {
       window.removeEventListener("pointerout", onPointerOut);
       window.removeEventListener("blur", reset);
       if (frame) window.cancelAnimationFrame(frame);
-      host.style.removeProperty("--hop-eye-x");
-      host.style.removeProperty("--hop-eye-y");
+      eyes.style.transform = "";
     };
   }, [messages.length, dreamState]);
 

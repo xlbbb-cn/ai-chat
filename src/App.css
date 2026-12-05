@@ -2297,12 +2297,11 @@ button.rabbit-hop-bunny:focus-visible {
 
 /* The eye pair follows the pointer as one — both eyes must look the same way —
    by translating the group in SVG user units. The pointer effect writes
-   `--hop-eye-x/y` already clamped, so the value can only ever be a glance: the
-   eyes stay inside the head. Both fall back to 0 (centred) with no pointer. */
+   the transform directly, already clamped, so the value can only ever be a
+   glance: the eyes stay inside the head. */
 .rabbit-hop .rabbit-hop-eyes {
   transform-box: fill-box;
   transform-origin: 50% 50%;
-  transform: translate(var(--hop-eye-x, 0px), var(--hop-eye-y, 0px));
   transition: transform 120ms var(--t-ease);
 }
 
