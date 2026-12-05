@@ -9,6 +9,32 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.13.0](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.0) — 2026-12-05
+
+### 新增
+
+- **settings**: check the endpoint for injected prompts, tools and user content ([`0460bb2`](https://github.com/xlbbb-cn/ai-chat/commit/0460bb23ca339f8c038b08224375653c8e8542ba))
+  - 设置新增「安全检查」分区：探针发一条 hello（不带 system、不带 tools、max_tokens 1），读 usage.prompt_tokens 判偏差；可疑或高风险时再发一次让模型自述收到的指令与可调用工具。两次请求都声明零工具，所以自述里出现的任何工具名都是服务端塞进去的
+  - 第二项检查按轮记账：api_requests 新增 user_chars / body_chars / prompt_estimate 三列，相邻请求「实测增量 - 估算增量」超过阈值（默认 256 token，UI 可调、可关）即报用户内容注入风险；压缩导致的负增长标 skipped
+  - 估算走 tiktoken cl100k 而不是 chars/4：后者把中文低估四倍，普通一轮就会误报；记账关掉时完全不计算
+  - 新命令 run_injection_probe / get_user_injection_report；探针不写 api_requests，不污染第二项的账
+  - SecurityCheckCard + 三语 i18n，样式只用既有 token
+
+### 杂项
+
+- bump version to 3.13.0 ([`37bed94`](https://github.com/xlbbb-cn/ai-chat/commit/37bed94c986c429a2ae9b3cc03fa116460159243))
+
+**完整对比**：[v3.12.9...v3.13.0](https://github.com/xlbbb-cn/ai-chat/compare/v3.12.9...v3.13.0)
+
+## [v3.12.9](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.9) — 2026-12-04
+
+### 修复
+
+- **chat**: validate workspace paths before rendering file-path chips ([`ab79a1c`](https://github.com/xlbbb-cn/ai-chat/commit/ab79a1c2c185ca115447ec2ca837fc4c70076d61))
+- **chat**: uniform spacing between thinking/toolgroup/background/todos cards ([`7fa73e0`](https://github.com/xlbbb-cn/ai-chat/commit/7fa73e08afc73b6b3c2ce69c0933e4f65e426e9d))
+
+**完整对比**：[v3.12.8...v3.12.9](https://github.com/xlbbb-cn/ai-chat/compare/v3.12.8...v3.12.9)
+
 ## [v3.12.8](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.8) — 2026-12-04
 
 ### 新增
