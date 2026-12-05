@@ -107,17 +107,11 @@
   --c-reason-b: #E2E8F0;
   --c-toolbar: rgba(255, 255, 255, 0.62);
   /* frosted-glass nav */
-  /* Ambient empty-state field (see AmbientField.tsx). Two inks, one job each:
-     a generation of the field — its ring, trace, chords, plain dots — is
-     neutral, and the accent carries only what has just evolved: a layer is
-     born accent-coloured, settles to neutral as it grows out, and one dot per
-     generation keeps the accent for life as that generation's marker. This is
-     the one sanctioned decorative use of the accent: an empty chat has no
-     primary action for it to compete with, the ink never fills a shape or
-     carries a label, and it stays well below a legible weight. The ring ink
-     mixes a little accent into the muted grey so the whole field runs cool
-     instead of grey; every value is derived, so each palette re-hues the field
-     on its own. */
+  /* Ambient inks for the pipeline field (see PipelineField.tsx). Two inks, one
+     job each: the ring and the plain dots are neutral, and the accent carries
+     only what has just evolved. The ring ink mixes a little accent into the
+     muted grey so the field runs cool instead of grey; every value is derived,
+     so each palette re-hues the field on its own. */
   /* The nested mix is not a simplification waiting to happen: WebView2 rejects
      a three-colour `color-mix(…, A 14%, B 26%, transparent)` (the third stop is
      fine, the `transparent` stop next to it is not), so the ink is mixed first
@@ -1615,7 +1609,6 @@ body {
   flex-direction: column;
   overflow: hidden;
   background-color: var(--c-bg);
-  background-image: var(--c-bg-image);
   position: relative;
   z-index: 1;
 }
@@ -1665,13 +1658,16 @@ body {
 /* The capability panels (agents, skills, MCP, tools) as one cluster. The group
    is deliberately NOT positioned: `offsetLeft` of every button still resolves
    against `.toolbar-actions`, which is what the sliding fill is measured in.
-   No separator rule: the toolbar's own 2px gap spaces the cluster from History
+   A sunken inset gives the cluster a recessed depth without a separator rule:
+   the toolbar's own 2px gap spaces the cluster from History
    like every other button, and the hairline was the only vertical line in the
    row — it read as a border drawn through the page rather than as a grouping. */
 .toolbar-group {
   display: flex;
   align-items: center;
   gap: 2px;
+  border-radius: 6px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
 /* One pitch for the whole row. Every entry is inset 8px, so the visible gap
@@ -2057,10 +2053,7 @@ html[data-chat-bg] .messages {
   margin: auto;
   text-align: center;
   color: var(--c-muted);
-  /* Isolation keeps the ambient field behind the face without dropping it
-     under the transcript's own background. */
   position: relative;
-  isolation: isolate;
 }
 
 .empty-state p {

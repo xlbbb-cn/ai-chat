@@ -38,7 +38,6 @@ import type {
   ChatNoticeState,
   ChatNoticeTone,
 } from "./components/ChatNotice";
-import { AmbientField } from "./components/AmbientField";
 import { StartScreen } from "./components/StartScreen";
 import { FileMentionPopup } from "./components/FileMentionPopup";
 import { SlashMentionPopup } from "./components/SlashMentionPopup";
@@ -6614,7 +6613,6 @@ export default function App() {
         <div className="messages" ref={messagesRef} onScroll={handleMessagesScroll}>
           {messages.length === 0 && (
             <div className="empty-state">
-              <AmbientField />
               <div
                 ref={hopFaceRef}
                 className={`rabbit-hop${selfEvolutionMode ? " rabbit-hop--actionable" : ""}${
