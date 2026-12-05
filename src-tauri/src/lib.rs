@@ -1892,12 +1892,27 @@ fn apply_window_backdrop(
     None
 }
 
-/// The app's window corner radius: `--r-toast: 8px` in `src/App.css` is the
-/// corner Windows 11's DWM gives every app window, and the macOS sheet carries
-/// the same value, so the painted frame, the native backdrop and the window
-/// silhouette share one corner (`docs/agents/DESIGN.md` → *Radii*).
+/// The desktop toast's corner radius — `--r-toast: 8px` in `src/App.css`.
+///
+/// The card is the one window the app asks DWM to round (`round_window` in
+/// `notify.rs`, `DWMWCP_ROUND`), and 8px is the OS's own radius there, so the
+/// card's painted corner, its backdrop and its window silhouette share one
+/// corner. The main frame is not in this class — see `FRAME_CORNER_RADIUS`.
 #[cfg(target_os = "macos")]
 pub(crate) const WINDOW_CORNER_RADIUS: f64 = 8.0;
+
+/// The main frame's corner radius — `--r-window: 4px` in `src/App.css`.
+///
+/// A frameless window has no OS-drawn corner (Windows leaves it square; DWM
+/// rounds only the toast above), so the frame's silhouette is painted by the
+/// webview: `<html data-window="frame">` clips the whole window with
+/// `clip-path: inset(0 round var(--r-window))`
+/// (`docs/agents/interface-design.md` → *Radii*). macOS is the one platform
+/// where a *native* surface carries a corner too — the vibrancy sheet sits
+/// behind the webview — so the sheet is told the same value; otherwise 4px of
+/// its arc would show outside the painted corner.
+#[cfg(target_os = "macos")]
+pub(crate) const FRAME_CORNER_RADIUS: f64 = 4.0;
 
 /// macOS twin of the Windows backdrop above: AppKit's `NSVisualEffectView`.
 ///
@@ -1965,9 +1980,9 @@ fn apply_window_backdrop(
         NSVisualEffectMaterial::UnderWindowBackground,
         Some(NSVisualEffectState::FollowsWindowActiveState),
         // A frameless macOS window is not rounded by the OS, so the sheet
-        // carries the radius and the silhouette matches the painted frame and
-        // Windows' DWM rounding.
-        Some(WINDOW_CORNER_RADIUS),
+        // carries the radius and the silhouette matches the painted frame
+        // (`--r-window`, clipped on `<html>` in `src/App.css`).
+        Some(FRAME_CORNER_RADIUS),
     )
     .ok()
     .map(|()| "vibrancy")

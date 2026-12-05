@@ -247,18 +247,20 @@
 
   /* Radii — 4px on interactive elements and nothing else. `--r-pill` is
      kept as an alias so the few pill-shaped chips square off with the rest.
-     `--r-toast` is the one sanctioned larger radius: the desktop notification
-     card's outer frame, and it is not chosen freely — it *is* the app's
-     window corner radius. Windows 11 rounds every app window (the main frame
-     included) at 8px through DWM; the card window opts into the same rounding
-     and macOS's vibrancy view is rounded to the same value, so the painted
-     frame, the native backdrop and the window silhouette share one corner. */
+     The two `--r-*window` tokens are not in-app radii: they describe the two
+     windows' own corners. `--r-window` is the main frame's — it is painted,
+     because a frameless window is square on every platform (see "The window
+     silhouette" below). `--r-toast` belongs to the desktop card, which is the
+     one window the app asks DWM to round: 8px is the OS's radius there, and
+     macOS's popover sheet carries the same value, so the card's painted
+     corner, its backdrop and its silhouette share one corner. */
   --r-sm: 4px;
   --r-md: 4px;
   --r-lg: 4px;
   --r-xl: 4px;
   --r-pill: 4px;
   --r-toast: 8px;
+  --r-window: 4px;
 
   /* Motion — one timing curve for every interactive state change. 180ms sits
      inside the 120–200ms band of the interaction spec, and the curve is a
@@ -792,6 +794,63 @@
   --c-syn-deletion: #FFB4B4;
 }
 
+/* ══════════════════════════════════════════════════════════════════════════
+   The window silhouette — `--r-window`
+
+   The main frame is frameless on every platform, and a frameless window has no
+   OS-drawn corner: Windows 11 leaves an undecorated window square (DWM rounds
+   only the toast, which asks for it in `src-tauri/src/notify.rs`), and on Linux
+   the corner belongs to the WM, which does not know about this app's frame. So
+   the corner is the webview's to paint, and one `clip-path` on `<html>` is the
+   whole of it: every layer that reaches the edge — the glass wash on
+   `body::before`, the fixed titlebar, the start screen — lives inside the root,
+   so one clip cuts them all and no layer needs a radius of its own.
+   `border-radius` cannot stand in for it: a parent's rounded corner does not
+   clip a child's background.
+
+   `data-window="frame"` is written in `index.html` rather than by script. The
+   desktop toast imports this sheet too (`src/notify.tsx`), and it is a separate
+   window with its own native corner (`--r-toast`), so the clip has to be
+   opt-in. macOS carries the same 4px on its vibrancy sheet
+   (`FRAME_CORNER_RADIUS` in `src-tauri/src/lib.rs`): there the sheet sits
+   *behind* the webview, and an 8px arc would show past a 4px painted corner.
+   ══════════════════════════════════════════════════════════════════════════ */
+html[data-window="frame"] {
+  clip-path: inset(0 round var(--r-window));
+}
+
+/* The clip alone would not show, and the reason is the canvas: a background on
+   `html` or `body` propagates to the canvas, which the *viewport* paints, so no
+   clip on the root can reach it (measured: the corner stays
+   filled). The page's fill therefore moves one level in — onto `body::after`,
+   which does live inside the clip — and the canvas is left empty, which the
+   window's own transparency (`transparent(true)` in `src-tauri/src/lib.rs`)
+   turns into a real corner over whatever is behind the window.
+   `::after` is the free pseudo-element (the glass fallback paints its wash on
+   `::before`, one step above this fill at `z-index: -1`), and `-2` keeps the
+   fill below that wash, where the canvas used to be. */
+html[data-window="frame"] body {
+  background-color: transparent;
+  background-image: none;
+}
+html[data-window="frame"] body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background-color: var(--c-bg);
+  background-image: var(--c-bg-image);
+}
+
+/* Under a native backdrop the canvas has to stay empty: there the desktop *is*
+   the fill (`data-vibrancy` hides the page's own), so painting `--c-bg` here
+   would put the glass back on an opaque sheet. */
+html[data-window="frame"][data-vibrancy] body::after {
+  background-color: transparent;
+  background-image: none;
+}
+
 /* ══════════════════════════════════════════
    Frosted glass levels — Settings → Appearance.
 
@@ -933,8 +992,10 @@ html[data-vibrancy] .dropdown-popup {
    a flat fill, which is real `backdrop-filter` work a flat canvas never gave
    them. The side panel is the one surface the wash cannot reach: it is an
    opaque sheet, so it filters nothing (docs/agents/interface-design.md, "Control fills"). The window
-   itself stays opaque: there is no desktop to show, so turning `html` / `body`
-   transparent here would only punch a hole in the window.
+   still reads as opaque — the fill it sits on is the app's own (`--c-bg`, see
+   "The window silhouette" above), not a desktop showing through — so the wash
+   has a floor to fall off against; the only empty pixels in the window are the
+   4px corner arcs.
 
    The wash is not a wallpaper and must not look like one: it is the smallest
    thing that gives the frame a backdrop, and what limits it is readability, not

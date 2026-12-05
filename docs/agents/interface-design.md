@@ -209,7 +209,7 @@ adds an `NSVisualEffectView` sheet below the webview (`window-vibrancy`'s
 that blurs whatever is behind the window, *including* other windows, where
 `WindowBackground` only reads as a lighter window fill and `HUDWindow` forces
 its own dark tone — in `FollowsWindowActiveState` (an inactive app greys out the
-way the system's own glass does), rounded to `--r-toast`. The sheet is visible
+way the system's own glass does), rounded to `--r-window`. The sheet is visible
 only because the frame is transparent, and on macOS that needs
 `macos-private-api` (wry turns WKWebView's `drawsBackground` off, the piece
 AppKit calls private API): the `tauri` feature in `src-tauri/Cargo.toml` and
@@ -561,27 +561,46 @@ never give a panel or popup a shadow of its own.
 
 ```css
 --r-sm: 4px;  --r-md: 4px;  --r-lg: 4px;  --r-xl: 4px;  --r-pill: 4px;
---r-toast: 8px;
+--r-toast: 8px;  --r-window: 4px;
 ```
 
 `--r-pill` is a **historical name**, not a pill — it is 4px so old chip styles
 square off with everything else. New code should write `4px` or `var(--r-sm)`.
 
-**The one exception — `--r-toast: 8px`, the app's window corner radius.** The
-desktop notification card (the `notify` window, see `src-tauri/src/notify.rs`
-and `.notify-*` in `App.css`) is the only surface allowed a larger radius, and
-it is not an in-app surface: it floats over the *desktop*, next to the
-system's own toast cards. The value is not chosen freely — it is the corner
-the OS itself gives the app's windows: Windows 11 rounds every app window
-(the main frame included) at 8px through DWM, and the card window opts into
-the same rounding (`DWMWCP_ROUND` in `notify.rs`), while macOS has the
-vibrancy view — the frame's sheet and the card's — rounded natively with the
-same 8px. The painted frame, the
-native backdrop and the window silhouette therefore share one corner. The
-card artwork reads as a round avatar: a circular mask (the artwork's
-half-width) clips the banner and feathers its rim into the card. Never
-propagate this radius to in-app chrome — inside the window, 4px stays the
-rule.
+The remaining two are not in-app radii: they are the two *windows'* own
+corners, set at the window and never at a surface inside it.
+
+**`--r-window: 4px` — the main frame.** The window is frameless on every
+platform, and a frameless window has no OS-drawn corner: Windows leaves an
+undecorated window square (DWM rounds only the toast), and on Linux the corner
+belongs to the WM, which knows nothing about this app's frame. So the webview
+paints it —
+`html[data-window="frame"] { clip-path: inset(0 round var(--r-window)); }` in
+`App.css`, keyed off the `data-window` attribute `index.html` carries — and one
+clip is enough because every layer that reaches the edge (the fixed titlebar,
+the start screen, the glass wash on `body::before`) lives inside the root. The
+page's own fill is the exception: a background on `html` / `body` propagates to
+the canvas, which the *viewport* paints, so no clip on the root can reach it.
+It is therefore painted one level in, on `body::after` inside the clip, and the
+canvas is left empty for the window's own transparency (`transparent(true)` in
+`src-tauri/src/lib.rs`) to show through. A `border-radius` cannot stand in for
+any of this: a parent's rounded corner does not clip a child's background.
+macOS is the one platform where a
+*native* surface carries a corner too — the vibrancy sheet behind the webview —
+and it is given the same value (`FRAME_CORNER_RADIUS` in
+`src-tauri/src/lib.rs`), so its arc cannot show past the painted one.
+
+**`--r-toast: 8px` — the desktop notification card.** The card (the `notify`
+window, see `src-tauri/src/notify.rs` and `.notify-*` in `App.css`) is the only
+*surface* allowed a larger radius, and it is not an in-app surface: it floats
+over the *desktop*, next to the system's own toast cards. The value is not
+chosen freely — it is the corner the OS gives that window: 8px is
+`DWMWCP_ROUND` on Windows (`round_window` in `notify.rs`) and the same radius on
+macOS's popover sheet (`WINDOW_CORNER_RADIUS`), so the card's painted corner,
+its backdrop and its silhouette share one corner. The card artwork reads as a
+round avatar: a circular mask (the artwork's half-width) clips the banner and
+feathers its rim into the card. Never propagate either value to in-app chrome —
+inside the window, 4px stays the rule.
 
 ### Motion
 
@@ -2543,7 +2562,7 @@ than borrowing the turn duration.
   deliberate exception, and they live in its `--c-*-image` tokens).
 - Don't use `scale()` / `translate()` on hover or press.
 - Don't use `text-transform: uppercase` or negative letter-spacing.
-- Don't use radius above 4px — the desktop notification card's `--r-toast` (8px, the app's own window corner radius) is the one exception, and it never moves inside the app window — and never a `border-radius: 50%` on a button.
+- Don't use radius above 4px — the desktop notification card's `--r-toast` (8px, the OS's corner on that one window) is the exception, and neither it nor `--r-window` (the frame's own 4px) ever moves onto a surface inside the app window — and never a `border-radius: 50%` on a button.
 - Don't add a second chromatic accent colour.
 - Don't paint an accent-coloured label with `--c-accent` — that is `--c-accent-text`'s
   job, and a pastel accent makes it unreadable.

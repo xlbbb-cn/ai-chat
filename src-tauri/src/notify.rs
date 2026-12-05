@@ -258,10 +258,11 @@ fn round_window(window: &WebviewWindow) {
 /// on the spot.
 pub fn apply_notify_backdrop(app: &AppHandle) -> Option<String> {
     let window = app.get_webview_window(NOTIFY_WINDOW)?;
-    // Same silhouette as the main frame: the OS rounds the card window (and
-    // the backdrop sheet it carries) at the app's own window corner radius.
-    // Safe to repeat on every backdrop refresh — each backend clears before it
-    // applies (see the macOS block below).
+    // The card asks for the OS's own corner (`DWMWCP_ROUND`, 8px — `--r-toast`),
+    // which the main frame does not have: the frame is frameless and paints its
+    // 4px itself (`--r-window`), while the card's artwork is drawn to the 8px
+    // the compositor gives it. Safe to repeat on every backdrop refresh — each
+    // backend clears before it applies (see the macOS block below).
     #[cfg(target_os = "windows")]
     round_window(&window);
     let (level, dark) = {
@@ -299,9 +300,10 @@ pub fn apply_notify_backdrop(app: &AppHandle) -> Option<String> {
                 &window,
                 NSVisualEffectMaterial::Popover,
                 Some(NSVisualEffectState::FollowsWindowActiveState),
-                // `--r-toast` — the card's painted corner, which is the app's
-                // window corner radius, so the material's corner is the painted
-                // corner.
+                // `--r-toast` — the card's painted corner, and the corner the
+                // card window itself is rounded to (the main frame paints its
+                // own: `FRAME_CORNER_RADIUS`), so the material's corner is the
+                // painted corner.
                 Some(crate::WINDOW_CORNER_RADIUS),
             )
             .ok()
