@@ -9,6 +9,43 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.13.2](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.2) — 2026-12-05
+
+### 性能
+
+- **fonts**: split the MiSans subset into a core and a tail unicode-range slice ([`bf716ed`](https://github.com/xlbbb-cn/ai-chat/commit/bf716ed0607cb37fade728b5c9ff0b3efd3926b8))
+  - 原来只有一个 3.5 MB 的 misans-var-cn.woff2：webview 第一次画中文就要读整份文件，中文界面每次启动都付这个代价。
+  - 现在切成两片，靠 unicode-range 分工：core（733 KB）装的是 app 自己中文文本用到的字——i18n 目录 ∪ docs ∪ 源码注释按字频取到 99% 覆盖——外加标点与符号块；tail（2.84 MB）是其余覆盖（GB2312 ∪ Big5 一级字剩下的部分）。
+  - 是分区不是裁剪：两片 cmap 不相交、并集正好等于原文件可用的 9 225 个字形，轮廓和 wght 轴原样保留，所以只要都加载过，渲染结果和以前逐字一致。
+  - @font-face 规则由脚本从产物反写进 misans-slices.css（App.css 顶部 @import，必须排在任何规则之前），范围不可能和文件漂移；脚本跑完会重新读两个产物，不满足分区就退出。
+  - 顺手丢掉原文件里 @font-face 从未声明过的 191 个 Latin-1 字形：拉丁由 Inter 覆盖，这些字形本来取不到。
+  - scripts/build-fonts.py 重构：master 降级为 .data/tmp 里的中间产物（不进仓库），新增 --reslice-from，重切不需要 260 MB 上游；连跑两次产物字节一致。
+  - 实测：首次画中文 3.56 MB → 733 KB；core 覆盖 app 自身中文语料 99.31%，UI 文案一个字都不落在外片；dist 12.63 → 12.65 MB（+18 KB 的分片与 CSS 开销）。
+- **build**: one katex copy, woff2 fonts only, honest vendor chunks ([`2e3fdbc`](https://github.com/xlbbb-cn/ai-chat/commit/2e3fdbc98e36dad62bf3d2150442cfc1c87017a2))
+  - KaTeX 在依赖树里有三份：应用自己 ^0.17.0、rehype-katex 硬依赖的 ^0.16.0、mermaid 的 ^0.18.0。前两份用 npm overrides 对齐到 0.17（rehype-katex 只调 renderToString，构建产物实测渲染一致），MarkdownPreview 因此从 434 kB 降到 172 kB。
+  - katex.min.css 每个字重都声明 woff2/woff/ttf 三种来源，后两种在当前所有 webview 上都是死重量：构建前剥掉，产物少 817 kB / 40 个文件，@font-face 仍是同一批 woff2（检查过每个 url 都能解析）。
+  - `^katex$` 别名指向 ESM 构建，避免 CJS/ESM 两份同时进图。
+  - manualChunks 把 react 运行时和 @fortawesome 图标分成具名 chunk：原来它们分别躺在 contextMenu-*.js 和 index-*.js 里，对着构建产物根本认不出谁是谁（字节数不变，只改可读性）。
+  - 实测：dist 13.70 MB → 12.63 MB，JS 8.04 MB → 7.78 MB，woff/ttf 归零。
+- **agents**: fold agent selection into the planning call ([`c6574bf`](https://github.com/xlbbb-cn/ai-chat/commit/c6574bf6c7a565f14e54127968afe76ba42b5703))
+  - 规划前那次独立的名单选择（select_agents）并进规划请求：一次回答"要不要委派、谁参与、 任务是什么"，每轮省掉一个 RTT —— 思考型规划模型上是一到五秒。
+  - 任务里出现的智能体一定进参与者名单：答复漏写就补回来并记一条日志，而不是把任务交给 执行器手里没有的 agent。
+  - 名单为空、写了不存在的 id、或置信度低于 0.5 时退回全量名单，沿用原来"宁可放宽也不失败" 的规则；两次都解析不出来时仍退回"最有能力的智能体跑单任务"，同时给出全量名单。
+  - auto_configure 关闭、以及委派提示已判定多任务这两条路径不变，继续走 plan_tasks。
+  - 提示词共用段落（工作区/交付目录、任务字段、名单规则）抽成函数，两个入口不再各写一份。
+  - 同步更新 architecture.md、wiki（中英）、三条 auto_configure 提示文案。
+- **http**: share one reqwest client per transport policy ([`6af7e8b`](https://github.com/xlbbb-cn/ai-chat/commit/6af7e8bd0af1805c6d2fb1af47ed85c44a9b3317))
+  - 每个回合都新建一个 reqwest::Client：连接池是空的，首字之前要多付一次 TCP + TLS 握手， 两个并发回合也无法共用连接。
+  - 三种用途（流式聊天 / 短请求 / 子代理）各自缓存在 OnceLock 里，交出去的只是 Arc 克隆， 调用方一行都没改。
+  - 子代理带 User-Agent、聊天流不带，所以两者刻意不共用池子：网关靠这个区分后台流量和对话。
+  - 构建失败不进缓存：下一个回合重试，而不是让进程带着坏传输一直活下去。
+
+### 文档
+
+- **changelog**: v3.13.1 ([`1b19c53`](https://github.com/xlbbb-cn/ai-chat/commit/1b19c53bb37a0098d29a9d39ab04c92845f9eeed))
+
+**完整对比**：[v3.13.1...v3.13.2](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.1...v3.13.2)
+
 ## [v3.13.1](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.1) — 2026-12-05
 
 ### 修复
