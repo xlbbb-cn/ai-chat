@@ -64,6 +64,25 @@ const DOT_STEP = 7;
  */
 const RUNGS_PER_TURN = 16;
 
+/**
+ * How the per-particle passes are batched. Every particle inside a depth band
+ * shares its alpha and its radius, so a band is one path and one fill instead of
+ * one fill per particle: ~580 small `fill()` calls become eight, and at a dot one
+ * or two pixels across there is nothing to see. The rungs are batched the same
+ * way — three weights instead of one stroke each.
+ */
+const DEPTH_BANDS = 8;
+const RUNG_BANDS = 3;
+
+/**
+ * Device pixels actually spent on the backing store. The ratio is capped at 2.5
+ * like the rest of the app, and the *area* is capped as well: this drawing is
+ * soft by construction, so past ~4M device pixels nobody can see the extra
+ * detail, while every frame still pays to clear and fill it. On a large
+ * high-dpi window the area cap, not the ratio, is what keeps the launch cheap.
+ */
+const MAX_DEVICE_PIXELS = 4_200_000;
+
 /** Dust. Sparse on purpose: the helix is the subject. */
 const STARS = 22;
 
@@ -165,13 +184,13 @@ export function mountWelcomeField(
   const ctx = canvas.getContext("2d");
   if (!ctx) return () => {};
 
-  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
   let wave = readInk(canvas, "--c-welcome-wave");
   let star = readInk(canvas, "--c-welcome-star");
   const stars = makeStars();
 
   let width = 0;
   let height = 0;
+  let scale = 1;
 
   // Per-frame sample buffers, reallocated only when the box changes size:
   // `x, y, z` per sample, one buffer per strand.
@@ -190,12 +209,16 @@ export function mountWelcomeField(
     const rect = canvas.getBoundingClientRect();
     width = Math.max(60, Math.round(rect.width));
     height = Math.max(60, Math.round(rect.height));
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
+    scale = Math.min(
+      Math.min(window.devicePixelRatio || 1, 2.5),
+      Math.sqrt(MAX_DEVICE_PIXELS / (width * height)),
+    );
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
   };
 
   const paint = (seconds: number, still: boolean) => {
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.globalCompositeOperation = "source-over";
     ctx.globalAlpha = 1;
     ctx.clearRect(0, 0, width, height);
@@ -228,33 +251,34 @@ export function mountWelcomeField(
     const flatX = -Math.sin(tilt);
     const flatY = Math.cos(tilt);
 
-    /** Perpendicular displacement of the axis, and its slope along `s`. */
-    const bendAt = (s: number) => {
-      let offset = 0;
-      let slope = 0;
-      for (const item of BEND) {
-        const angle = (TAU * s) / item.wavelength + seconds * item.drift + item.phase;
-        offset += item.amplitude * Math.sin(angle);
-        slope += ((item.amplitude * TAU) / item.wavelength) * Math.cos(angle);
-      }
-      return { offset, slope };
-    };
-
     // One pass builds the frame: both strands, riding the axis's local normal so
-    // they stay centred on it where it bends.
+    // they stay centred on it where it bends. This runs several hundred times a
+    // frame, so it allocates nothing and takes one trig pass per bend wave.
     const count = Math.floor((2 * reach) / DOT_STEP) + 1;
     reserve(count);
     for (let index = 0; index < count; index += 1) {
       const s = -reach + index * DOT_STEP;
-      const { offset, slope } = bendAt(s);
+
+      // Perpendicular displacement of the axis, and its slope along `s` — the
+      // same sine and cosine, used twice.
+      let offset = 0;
+      let slope = 0;
+      for (let w = 0; w < BEND.length; w += 1) {
+        const item = BEND[w];
+        const angle = (TAU * s) / item.wavelength + seconds * item.drift + item.phase;
+        offset += item.amplitude * Math.sin(angle);
+        slope += ((item.amplitude * TAU) / item.wavelength) * Math.cos(angle);
+      }
 
       const baseX = anchorX + axisX * s + flatX * offset;
       const baseY = anchorY + axisY * s + flatY * offset;
 
-      // Tangent of the bent axis, and the unit normal across it.
+      // Tangent of the bent axis, and the unit normal across it. The axis is a
+      // unit vector and `flat` is perpendicular to it, so the tangent's length is
+      // √(1 + slope²) — no hypot needed.
       const tangentX = axisX + flatX * slope;
       const tangentY = axisY + flatY * slope;
-      const length = Math.hypot(tangentX, tangentY) || 1;
+      const length = Math.sqrt(1 + slope * slope) || 1;
       const normalX = -tangentY / length;
       const normalY = tangentX / length;
 
@@ -279,33 +303,44 @@ export function mountWelcomeField(
     const rungEvery = Math.max(1, Math.round(pitch / RUNGS_PER_TURN / DOT_STEP));
     ctx.strokeStyle = `rgb(${wave.r}, ${wave.g}, ${wave.b})`;
     ctx.lineWidth = 1;
-    for (let index = 0; index < count; index += rungEvery) {
-      const cursor = index * 3;
-      const facing = Math.abs(strandA[cursor + 2]);
-      if (facing < 0.1) continue;
-      ctx.globalAlpha = wave.a * 0.32 * (0.1 + 0.9 * facing);
+    for (let band = RUNG_BANDS - 1; band >= 0; band -= 1) {
+      ctx.globalAlpha = wave.a * 0.32 * (0.1 + (0.9 * (band + 0.5)) / RUNG_BANDS);
       ctx.beginPath();
-      ctx.moveTo(strandA[cursor], strandA[cursor + 1]);
-      ctx.lineTo(strandB[cursor], strandB[cursor + 1]);
+      for (let index = 0; index < count; index += rungEvery) {
+        const cursor = index * 3;
+        const facing = Math.abs(strandA[cursor + 2]);
+        if (facing < 0.1) continue;
+        if (Math.min(RUNG_BANDS - 1, Math.floor(facing * RUNG_BANDS)) !== band) continue;
+        ctx.moveTo(strandA[cursor], strandA[cursor + 1]);
+        ctx.lineTo(strandB[cursor], strandB[cursor + 1]);
+      }
       ctx.stroke();
     }
 
-    // The strands. Two passes, far half then near half, so a particle coming
+    // The strands, one depth band at a time: far band first, so a particle coming
     // round the front is painted over the one going behind instead of under it.
     const baseR = Math.max(1.2, Math.min(2.4, radius / 55));
     ctx.fillStyle = `rgb(${wave.r}, ${wave.g}, ${wave.b})`;
-    for (const near of [false, true]) {
+    for (let band = 0; band < DEPTH_BANDS; band += 1) {
+      const depth = (band + 0.5) / DEPTH_BANDS;
+      // √π/2 makes a square hold the ink a disc of the same radius would, so
+      // swapping the shape does not quietly darken the strand.
+      const dotR = baseR * (0.55 + 0.75 * depth) * 0.886;
+      ctx.globalAlpha = wave.a * (0.28 + 0.72 * depth);
+      ctx.beginPath();
       for (const strand of [strandA, strandB]) {
         for (let index = 0; index < count; index += 1) {
           const cursor = index * 3;
-          const depth = (strand[cursor + 2] + 1) / 2;
-          if (depth >= 0.5 !== near) continue;
-          ctx.globalAlpha = wave.a * (0.28 + 0.72 * depth);
-          ctx.beginPath();
-          ctx.arc(strand[cursor], strand[cursor + 1], baseR * (0.55 + 0.75 * depth), 0, TAU);
-          ctx.fill();
+          const dotDepth = (strand[cursor + 2] + 1) / 2;
+          if (Math.min(DEPTH_BANDS - 1, Math.floor(dotDepth * DEPTH_BANDS)) !== band) continue;
+          // A particle is one or two pixels across, and a two-pixel square is a
+          // dot: the whole strand is built from `rect` subpaths, which fill far
+          // cheaper than arcs do and are what keeps this pass off the frame
+          // budget. (The frost layer blurs the difference away in any case.)
+          ctx.rect(strand[cursor] - dotR, strand[cursor + 1] - dotR, dotR * 2, dotR * 2);
         }
       }
+      ctx.fill();
     }
 
     // The dust, over everything: it is the one layer with no depth of its own.
