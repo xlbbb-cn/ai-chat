@@ -1276,13 +1276,11 @@ const en = {
       "A turn is running — the interaction log is readable once it finishes.",
     loadFailed: "Failed to load the interaction log",
     clearLogs: "Clear logs",
-    clearing: "Clearing…",
     clearTitle:
       "Delete all request and interaction logs (chat history is kept)",
     clearConfirm:
       "Delete all request and interaction logs? Chat history is not affected.",
     compact: "Compact DB",
-    compacting: "Compacting…",
     compactTitle: "Delete logs older than 90 days and reclaim disk space",
     compactConfirm:
       "Delete logs older than the retention window? Chat history is kept.",

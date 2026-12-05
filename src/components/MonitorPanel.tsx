@@ -1,8 +1,7 @@
 import { useState, useEffect, useRef } from "react";
-import { listInteractions, getInteraction, clearLogs, compactDatabase, getSessionStats } from "../api";
+import { listInteractions, getInteraction, getSessionStats } from "../api";
 import type { InteractionLogRecord, InteractionLogDetail, SessionStats } from "../api";
 import { useI18n } from "../i18n";
-import { formatBytes } from "../utils/format";
 import { FontAwesomeIcon, faSpinner, faXmark } from "../icons";
 import "./MonitorPanel.css";
 
@@ -14,9 +13,10 @@ interface Props {
      */
     busy?: boolean;
     /**
-     * Settings → Debug used to own this switch; the maintenance actions own it
-     * now, so it sits next to "Compact DB". The parent keeps the config value
-     * (and persists it on change, like the language picker).
+     * "Compact after deleting a chat". Settings → Debug used to own every
+     * maintenance control; the clear/compact actions moved there, this switch
+     * stayed here next to the log it affects. The parent keeps the config value
+     * and persists it on change, like the language picker.
      */
     sessionVacuum?: boolean;
     onSessionVacuumChange?: (enabled: boolean) => void;
@@ -202,8 +202,6 @@ export function MonitorPanel({
     const [loadError, setLoadError] = useState<string | null>(null);
     /** Bumped by the refresh button to re-run the load effect. */
     const [reloadToken, setReloadToken] = useState(0);
-    const [maintenance, setMaintenance] = useState<"idle" | "clearing" | "compacting">("idle");
-    const [status, setStatus] = useState("");
     /** Set while a turn runs, so the load that follows it can wait a beat. */
     const afterTurn = useRef(false);
 
@@ -281,55 +279,6 @@ export function MonitorPanel({
         }
     };
 
-    /** Delete all log rows (requests + interactions). History is untouched. */
-    const handleClearLogs = async () => {
-        if (!window.confirm(t("monitor.clearConfirm"))) return;
-        setMaintenance("clearing");
-        setStatus("");
-        try {
-            const removed = await clearLogs();
-            setSelectedInteraction(null);
-            setInteractions([]);
-            setLoadError(null);
-            setStats(await getSessionStats(sessionId));
-            setStatus(t("monitor.removed", { count: removed }));
-        } catch (err) {
-            console.error("Failed to clear logs:", err);
-            setStatus(t("monitor.clearFailed", { error: String(err) }));
-        } finally {
-            setMaintenance("idle");
-        }
-    };
-
-    /** Apply the retention window, then VACUUM to return space to the disk. */
-    const handleCompact = async () => {
-        if (!window.confirm(t("monitor.compactConfirm"))) return;
-        setMaintenance("compacting");
-        setStatus(t("monitor.compacting2"));
-        try {
-            const result = await compactDatabase();
-            const freed = result.bytes_before - result.bytes_after;
-            const window = result.retention_days > 0
-                ? t("monitor.window", { days: result.retention_days })
-                : t("monitor.retentionDisabled");
-            setStatus(
-                t("monitor.compacted", {
-                    before: formatBytes(result.bytes_before),
-                    after: formatBytes(result.bytes_after),
-                }) +
-                (freed > 0 ? t("monitor.freed", { bytes: formatBytes(freed) }) : "") +
-                (result.rows_pruned > 0 ? t("monitor.pruned", { count: result.rows_pruned.toLocaleString() }) : "") +
-                (result.rows_shrunk > 0 ? t("monitor.shrunk", { count: result.rows_shrunk.toLocaleString() }) : "") +
-                window
-            );
-        } catch (err) {
-            console.error("Failed to compact database:", err);
-            setStatus(t("monitor.compactFailed", { error: String(err) }));
-        } finally {
-            setMaintenance("idle");
-        }
-    };
-
     /** Weighted prompt-cache hit rate over the loaded `llm_api` rows. */
     const cacheAggregate = aggregateCacheInfo(interactions);
 
@@ -350,7 +299,6 @@ export function MonitorPanel({
                 <div className="monitor-header">
                     <h2>{t("monitor.title")}</h2>
                     <div className="monitor-controls">
-                        {status && <span className="monitor-status">{status}</span>}
                         <label className="monitor-toggle" title={t("monitor.vacuumAfterDeleteHint")}>
                             <input
                                 type="checkbox"
@@ -364,28 +312,10 @@ export function MonitorPanel({
                             type="button"
                             className="monitor-action-btn"
                             onClick={() => setReloadToken((token) => token + 1)}
-                            disabled={busy || loading || maintenance !== "idle"}
+                            disabled={busy || loading}
                             title={t("monitor.refresh")}
                         >
                             {t("monitor.refresh")}
-                        </button>
-                        <button
-                            type="button"
-                            className="monitor-action-btn"
-                            onClick={handleClearLogs}
-                            disabled={maintenance !== "idle"}
-                            title={t("monitor.clearTitle")}
-                        >
-                            {maintenance === "clearing" ? t("monitor.clearing") : t("monitor.clearLogs")}
-                        </button>
-                        <button
-                            type="button"
-                            className="monitor-action-btn"
-                            onClick={handleCompact}
-                            disabled={maintenance !== "idle"}
-                            title={t("monitor.compactTitle")}
-                        >
-                            {maintenance === "compacting" ? t("monitor.compacting") : t("monitor.compact")}
                         </button>
                         <button type="button" className="close-btn" onClick={onClose} aria-label={t("common.close")}>
                             <FontAwesomeIcon icon={faXmark} />

@@ -65,37 +65,14 @@
 .monitor-controls {
     display: flex;
     align-items: center;
-    /* The row carries a preference switch plus three actions: wrap instead of
+    /* The row carries a preference switch plus two actions: wrap instead of
        squeezing them when the panel is narrow. */
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: 10px;
 }
 
-/* Maintenance actions (clear logs / compact database) + their result text. */
-.monitor-status {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 5px;
-    max-width: 320px;
-    /* `--c-success` as text only reaches 3.9:1 on the light toolbars, so the
-       tone rides on a dot and the message itself stays body-legible (8.8:1+). */
-    color: var(--c-body);
-    font-size: 11px;
-    line-height: 1.3;
-    text-align: right;
-}
-
-.monitor-status::before {
-    content: "";
-    flex: none;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--c-success);
-}
-
-/* Preference owned by the maintenance actions ("compact after deleting a
+/* Preference owned by the delete-a-chat path ("compact after deleting a
    chat"): a compact switch, with the explanation in its title. */
 .monitor-toggle {
     display: inline-flex;
