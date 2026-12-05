@@ -17,6 +17,7 @@ pub(crate) mod notify;
 pub(crate) mod open_target;
 pub(crate) mod plugins;
 pub(crate) mod plugins_config;
+pub(crate) mod security;
 pub(crate) mod skills;
 pub(crate) mod tools;
 pub(crate) mod update;

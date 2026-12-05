@@ -1194,6 +1194,23 @@ fn write_request_round(
     result: &Result<StreamResult, String>,
     duration_ms: i64,
 ) {
+    // Injection accounting (Settings → Security). Taken from the body that was
+    // actually sent: `request_body` is not persisted, so a later report could
+    // never rebuild these numbers. Off leaves the three columns NULL, which
+    // the report reads as "not recorded" rather than "nothing sent".
+    let record_accounting = state.config.lock().unwrap().security.user_injection_check;
+    // Encoding the prompt costs a few milliseconds, so it only runs when the
+    // switch is on.
+    let (user_chars, body_chars, prompt_estimate) = match record_accounting
+        .then(|| crate::security::body_accounting(request_snapshot))
+    {
+        Some(accounting) => (
+            Some(accounting.user_chars as i64),
+            Some(accounting.body_chars as i64),
+            Some(accounting.prompt_estimate as i64),
+        ),
+        None => (None, None, None),
+    };
     match &result {
         Ok(sr) => {
             // Log successful request
@@ -1219,8 +1236,8 @@ fn write_request_round(
             // (~92 KiB per request). This table keeps the metrics.
             let api_row_error = db
                 .execute(
-                    "INSERT INTO api_requests (session_id, model, response_content, reasoning_content, tool_calls, finish_reason, prompt_tokens, completion_tokens, cached_tokens, reasoning_ms, first_token_ms, duration_ms) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                    "INSERT INTO api_requests (session_id, model, response_content, reasoning_content, tool_calls, finish_reason, prompt_tokens, completion_tokens, cached_tokens, reasoning_ms, first_token_ms, duration_ms, user_chars, body_chars, prompt_estimate) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
                     rusqlite::params![
                         session_id,
                         active_model,
@@ -1234,6 +1251,9 @@ fn write_request_round(
                         sr.timing.reasoning_ms.map(i64::from),
                         sr.timing.first_token_ms.map(i64::from),
                         duration_ms,
+                        user_chars,
+                        body_chars,
+                        prompt_estimate,
                     ],
                 )
                 .err();
@@ -1315,9 +1335,17 @@ fn write_request_round(
             let db = crate::db::lock_db(&state);
             let api_row_error = db
                 .execute(
-                    "INSERT INTO api_requests (session_id, model, finish_reason, duration_ms, error) \
-                     VALUES (?1, ?2, 'error', ?3, ?4)",
-                    rusqlite::params![session_id, active_model, duration_ms, err,],
+                    "INSERT INTO api_requests (session_id, model, finish_reason, duration_ms, error, user_chars, body_chars, prompt_estimate) \
+                     VALUES (?1, ?2, 'error', ?3, ?4, ?5, ?6, ?7)",
+                    rusqlite::params![
+                        session_id,
+                        active_model,
+                        duration_ms,
+                        err,
+                        user_chars,
+                        body_chars,
+                        prompt_estimate,
+                    ],
                 )
                 .err();
             // Log to interaction_log table

@@ -9,6 +9,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { MonitorPanel } from "./MonitorPanel";
+import { SecurityCheckCard } from "./SecurityCheckCard";
 import { ExperiencePanel } from "./ExperiencePanel";
 import { AgentMissionPanel } from "./AgentMissionPanel";
 import { MemoryPanel } from "./MemoryPanel";
@@ -102,6 +103,7 @@ const defaultConfig: AppConfig = {
   model_context_lengths: {},
   model_settings: {},
   system_message: "",
+  security: { user_injection_check: true, user_injection_threshold: 256 },
   logger_output: "file",
   self_evolution_mode: false,
 };
@@ -176,6 +178,7 @@ function parseLimitInput(value: string): number | undefined {
 const SETTINGS_SECTIONS: { id: string; labelKey: MessageKey }[] = [
   { id: "appearance", labelKey: "settings.sections.appearance" },
   { id: "api", labelKey: "settings.sections.api" },
+  { id: "security", labelKey: "settings.sections.security" },
   { id: "system", labelKey: "settings.sections.system" },
   { id: "advanced", labelKey: "settings.sections.advanced" },
   { id: "run", labelKey: "settings.sections.run" },
@@ -1162,6 +1165,20 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                   </button>
                 </div>
               </div>
+            </div>
+          </section>
+
+          <section id="settings-section-security" className="settings-section">
+            <div className="settings-section-head">
+              <h3>{t("settings.security.title")}</h3>
+              <p>{t("settings.security.subtitle")}</p>
+            </div>
+            <div className="settings-section-body">
+              <SecurityCheckCard
+                config={config}
+                onChange={setConfig}
+                sessionId={sessionId}
+              />
             </div>
           </section>
 

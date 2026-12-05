@@ -1,0 +1,148 @@
+/* ===================================================================
+   SecurityCheckCard — Settings → Security.
+
+   Two stacked blocks on the settings sheet: the endpoint probe and the
+   passive per-request accounting. Hairlines and whitespace only, like the
+   rest of the page; the three hue tokens come from App.css.
+   =================================================================== */
+
+.settings-security {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.settings-security-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--t-border);
+}
+
+.settings-security-block:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.settings-security-block h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t-text);
+}
+
+.settings-security-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.settings-security-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 22px;
+}
+
+.settings-security-metrics > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-security-metrics small {
+  font-size: 12px;
+  color: var(--t-muted);
+}
+
+.settings-security-metrics strong {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--t-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-security-verdict {
+  padding: 8px 10px;
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.settings-security-verdict.clean {
+  background: var(--c-success-soft);
+  color: var(--c-success-text);
+}
+
+.settings-security-verdict.suspicious,
+.settings-security-verdict.unknown {
+  background: var(--c-warning-soft);
+  color: var(--c-warning-text);
+}
+
+.settings-security-verdict.risk {
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
+}
+
+.settings-security-dump {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings-security-dump strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t-text);
+}
+
+.settings-security-dump pre {
+  max-height: 220px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--t-border);
+  border-radius: 4px;
+  background: var(--t-bg-soft);
+  color: var(--t-text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.settings-security-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-security-table th,
+.settings-security-table td {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--t-border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.settings-security-table th {
+  font-weight: 500;
+  color: var(--t-muted);
+}
+
+.settings-security-table .num {
+  text-align: right;
+}
+
+.settings-security-table tr.risk td {
+  color: var(--c-danger);
+}
+
+.settings-security-table tr.skipped td,
+.settings-security-table tr.unknown td {
+  color: var(--t-muted);
+}

@@ -539,11 +539,75 @@ const en = {
     sections: {
       appearance: "Appearance",
       api: "API & Model",
+      security: "Security",
       system: "System Message",
       advanced: "Advanced",
       run: "Run",
       debug: "Debug",
       about: "About & Updates",
+    },
+
+    security: {
+      title: "Security",
+      subtitle:
+        "Check what the endpoint adds to a request before the model sees it.",
+      probeTitle: "Endpoint injection check",
+      probeHint:
+        "Sends one “hello” with no system prompt and no tools, max_tokens 1, then reads the reported prompt tokens. About {expected} tokens is normal for one message — more means something was prepended.",
+      probeRun: "Run check",
+      probeRunning: "Checking…",
+      probeShowDump: "Ask the model what it received",
+      probeClean: "No injected system prompt or tool list detected.",
+      probeSuspicious:
+        "The count deviates by about {tokens} tokens. Some gateways add a preamble; ask the model what it received.",
+      probeRisk:
+        "High risk: about {tokens} prompt tokens for a one-word message.",
+      probeUnknown: "Cannot judge: {error}",
+      probeNoUsage:
+        "The endpoint returned no usage figures, so the count cannot be judged.",
+      probeBaseline: "Baseline prompt tokens",
+      probeExpected: "Expected",
+      probeInjected: "Excess",
+      probeStatus: "HTTP {status} · {ms} ms",
+      probeDumpTitle: "What the model says it received",
+      probeDumpHint:
+        "Both probe requests declared zero tools, so any tool name below was injected server-side.",
+      probeDumpEmpty: "The model returned no text.",
+      probeDumpFailed: "The second request failed: {error}",
+      probeRetryNote:
+        "The endpoint rejected max_tokens, so the check retried with max_completion_tokens — that cost one extra request.",
+      probeNote:
+        "These checks report a deviation, not proof: a provider may legitimately prepend a tool-usage preamble.",
+      probeStale: "Result from {endpoint} · {model}. Run again to test the current settings.",
+      accountTitle: "User content accounting",
+      accountHint:
+        "Each request records the characters of its user messages and a local prompt estimate. Growth the endpoint reports beyond that estimate is content this app did not send. Needs two rounds with usage figures.",
+      accountEnable: "Record per-request accounting",
+      accountEnableHint:
+        "Adds three numbers to each API log row; it sends no extra request.",
+      accountThreshold: "Alert threshold (tokens)",
+      accountThresholdHint:
+        "How far a round may exceed the estimate before it is reported.",
+      accountRefresh: "Refresh",
+      accountEmpty:
+        "No accounted requests yet. Send a message, then refresh.",
+      accountNoSession: "Open a conversation to see its accounting.",
+      accountDisabled:
+        "Accounting is off, so no new request is recorded.",
+      accountVerdictClean:
+        "No extra content detected in the last {count} comparable requests.",
+      accountVerdictRisk:
+        "{count} request(s) carried content this app did not send.",
+      accountVerdictUnknown: "Not enough comparable requests yet.",
+      accountColTime: "Time",
+      accountColUserChars: "User chars",
+      accountColTokens: "Prompt tokens",
+      accountColEstimate: "Estimate",
+      accountColResidual: "Residual",
+      accountColVerdict: "Verdict",
+      accountRowRisk: "Injected",
+      accountRowSkipped: "Skipped",
+      accountRowEmpty: "—",
     },
 
     plugins: {

@@ -87,7 +87,7 @@ src/                       # React 19 + TS frontend
                            # first, and every reason not to
   components/              # ChatMessage, HistoryPanel, SettingsPanel,
                            # SkillsPanel, ToolsPanel, McpPanel, AgentsPanel,
-                           # AgentMissionPanel, MonitorPanel,
+                           # AgentMissionPanel, MonitorPanel, SecurityCheckCard,
                            # MarkdownPreview, ResumeStrip, TodoList,
                            # ToolCallGroup, Portal,
                            # TitleBar, DotMatrix (the React seat over the
@@ -122,6 +122,7 @@ src-tauri/
   src/ipc/                 # thin #[tauri::command] layer, one module per domain
     app.rs config.rs chat.rs evolution.rs history.rs skills.rs experiences.rs
     mcp.rs agents.rs tools.rs workspace.rs update.rs figures.rs notify.rs
+    security.rs
   src/llm_client.rs        # streaming transport (SSE, retries, headers, ChatMessage,
                            #   sanitize_tool_pairs) shared by chat + sub-agents
   src/http.rs              # shared reqwest clients (catalogue + streaming)
@@ -155,6 +156,9 @@ src-tauri/
                            #   PNG magic + slug validation, figure / mermaid
                            #   prompt blocks (`prompt_block_for(enhanced)`)
   src/process_guard.rs     # app-wide child registry + process-tree kill / Windows job
+  src/security.rs          # injection checks (Settings → Security): the `hello` endpoint
+                           #   probe (baseline + model self-report) and the per-request
+                           #   user-character accounting written by the engine
   src/tools/               # tool executor, split by feature:
     mod.rs                 #   dispatch/schemas/shared helpers (+ tests)
     execute/               #   execute_tool dispatcher + mission/skill_read/run_shell

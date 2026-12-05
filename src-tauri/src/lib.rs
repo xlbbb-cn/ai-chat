@@ -45,6 +45,7 @@ mod pdf_mentions;
 mod plugins;
 mod prompt;
 mod process_guard;
+mod security;
 mod skills;
 mod system_locale;
 mod takeover;
@@ -648,6 +649,41 @@ impl VoiceConfig {
     }
 }
 
+/// Injection checks (Settings → Security).
+///
+/// The probe itself (an endpoint that silently rewrites the prompt) is a
+/// manual button; this struct only configures the passive per-request
+/// accounting that runs while a conversation is live.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SecurityConfig {
+    /// Count the user-role characters of every request and compare the
+    /// provider's reported prompt tokens against the local estimate. Off means
+    /// the three accounting columns stay NULL and the report has no rows.
+    #[serde(default = "update::default_true")]
+    pub user_injection_check: bool,
+    /// Tokens a round may exceed the local prompt estimate before the round is
+    /// reported as carrying content this app never sent. Clamped where it is
+    /// read, so a hand-edited `config.json` cannot make every round fail.
+    #[serde(default = "default_user_injection_threshold")]
+    pub user_injection_threshold: u32,
+}
+
+fn default_user_injection_threshold() -> u32 {
+    // Above the noise of a different tokenizer: cl100k and a provider's own
+    // vocabulary drift by a few percent on one round, and 128 tokens was too
+    // tight once a Chinese round was compared across turns.
+    256
+}
+
+impl Default for SecurityConfig {
+    fn default() -> Self {
+        Self {
+            user_injection_check: true,
+            user_injection_threshold: default_user_injection_threshold(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub api_base_url: String,
@@ -871,6 +907,10 @@ pub struct AppConfig {
     /// `notify.rs`), never an OS toast, so it follows the app's glass look.
     #[serde(default = "update::default_true")]
     pub notify_when_hidden: bool,
+    /// Passive injection accounting (Settings → Security). Older configs carry
+    /// no `security` object and get the defaults: on, 256 tokens.
+    #[serde(default)]
+    pub security: SecurityConfig,
 }
 
 impl Default for AppConfig {
@@ -920,6 +960,7 @@ impl Default for AppConfig {
             vacuum_after_session_delete: false,
             single_instance: true,
             notify_when_hidden: true,
+            security: SecurityConfig::default(),
         }
     }
 }
@@ -2760,6 +2801,9 @@ pub fn run() {
             ipc::config::set_model_context_length,
             ipc::config::fetch_models,
             ipc::config::fetch_model_metadata,
+            // Injection checks (Settings → Security).
+            ipc::security::run_injection_probe,
+            ipc::security::get_user_injection_report,
             // Chat turn: start/stop, injection, confirmations, todos, background.
             ipc::chat::chat_completion,
             ipc::chat::get_session_model,

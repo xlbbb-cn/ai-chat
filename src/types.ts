@@ -685,6 +685,83 @@ export interface AppConfig {
    * default: the rewrite takes seconds on a large file.
    */
   vacuum_after_session_delete?: boolean;
+  /**
+   * Injection checks (Settings → Security): the passive per-request
+   * accounting. The endpoint probe is a manual button and stores nothing here.
+   * Missing means on, 256 tokens.
+   */
+  security?: SecurityConfig;
+}
+
+/** Injection checks (Settings → Security). */
+export interface SecurityConfig {
+  /**
+   * Record the user-character count of every request and compare the
+   * provider's reported prompt tokens against the local estimate. Off means
+   * new requests record nothing, so the report cannot compare them.
+   */
+  user_injection_check?: boolean;
+  /**
+   * How many tokens a round may exceed the local prompt estimate before it is
+   * reported as carrying content this app never sent. The backend clamps the
+   * value to 8–100000 and falls back to 256.
+   */
+  user_injection_threshold?: number;
+}
+
+/** One HTTP round trip of the endpoint injection probe. */
+export interface ProbeAttempt {
+  status: number;
+  ok: boolean;
+  /** `null` when the endpoint returned no `usage` object. */
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  total_tokens: number | null;
+  duration_ms: number;
+  /** Model output — only filled for the dump request. */
+  content: string | null;
+  error: string | null;
+}
+
+/** Result of the endpoint probe (`run_injection_probe`). */
+export interface InjectionProbe {
+  endpoint: string;
+  model: string;
+  verdict: "clean" | "suspicious" | "risk" | "unknown";
+  /** Reported baseline prompt tokens minus the expected ~8 for one message. */
+  injected_tokens: number | null;
+  threshold_warn: number;
+  threshold_risk: number;
+  baseline: ProbeAttempt;
+  /** The model's own account, present when the count deviated or was asked for. */
+  dump: ProbeAttempt | null;
+  note: string | null;
+}
+
+/** One accounted request of a conversation. */
+export interface UserInjectionRow {
+  id: number;
+  timestamp: string;
+  model: string;
+  prompt_tokens: number;
+  user_chars: number | null;
+  body_chars: number | null;
+  prompt_estimate: number | null;
+  expected_delta: number | null;
+  observed_delta: number | null;
+  /** `observed_delta - expected_delta` — content this app never sent. */
+  residual: number | null;
+  verdict: "ok" | "risk" | "skipped" | "unknown";
+}
+
+/** Per-request injection accounting of one conversation. */
+export interface UserInjectionReport {
+  enabled: boolean;
+  threshold: number;
+  rows: UserInjectionRow[];
+  risk_count: number;
+  verdict: "risk" | "clean" | "unknown";
+  note: string | null;
 }
 
 /** A bundle attached to a GitHub release. */

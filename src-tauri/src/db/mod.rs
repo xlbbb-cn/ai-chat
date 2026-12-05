@@ -181,6 +181,9 @@ fn init_schema(db: &Connection) -> rusqlite::Result<()> {
             reasoning_ms INTEGER, \
             first_token_ms INTEGER, \
             duration_ms INTEGER DEFAULT 0, \
+            user_chars INTEGER, \
+            body_chars INTEGER, \
+            prompt_estimate INTEGER, \
             error TEXT\
         )",
         [],
@@ -206,6 +209,23 @@ fn init_schema(db: &Connection) -> rusqlite::Result<()> {
     );
     let _ = db.execute(
         "ALTER TABLE api_requests ADD COLUMN first_token_ms INTEGER",
+        [],
+    );
+    // Injection-check accounting (Settings → Security): the character counts of
+    // what this app actually sent, taken while the request body was still in
+    // hand. `request_body` is deliberately not persisted, so these cannot be
+    // recomputed later — a NULL means the check was off (or the row predates
+    // it), never "zero characters sent".
+    let _ = db.execute(
+        "ALTER TABLE api_requests ADD COLUMN user_chars INTEGER",
+        [],
+    );
+    let _ = db.execute(
+        "ALTER TABLE api_requests ADD COLUMN body_chars INTEGER",
+        [],
+    );
+    let _ = db.execute(
+        "ALTER TABLE api_requests ADD COLUMN prompt_estimate INTEGER",
         [],
     );
     db.execute(
@@ -362,6 +382,9 @@ fn verify_schema(db: &Connection) -> rusqlite::Result<()> {
                 "cached_tokens",
                 "reasoning_ms",
                 "first_token_ms",
+                "user_chars",
+                "body_chars",
+                "prompt_estimate",
             ],
         ),
         (

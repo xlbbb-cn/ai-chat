@@ -12,6 +12,8 @@ import type {
   Message,
   MessageContent,
   ModelMetadata,
+  InjectionProbe,
+  UserInjectionReport,
   Skill,
   McpServer,
   McpLogEntry,
@@ -544,6 +546,50 @@ export async function fetchModelMetadata(
   force = false,
 ): Promise<ModelMetadata[]> {
   return invoke("fetch_model_metadata", { force });
+}
+
+/**
+ * Probe an endpoint for a hidden system prompt / tool list.
+ *
+ * Sends one `hello` request with no system message and no tools, `max_tokens:
+ * 1`, and reads the reported `prompt_tokens`. When the count deviates (or
+ * `includeDump` is set) a second request asks the model to repeat, verbatim,
+ * the instructions it received and to name every tool it can call — both
+ * requests declare zero tools, so a non-empty list is injected.
+ *
+ * The settings panel passes the values currently in its form, so unsaved
+ * fields can be checked; omitting them falls back to the saved config.
+ */
+export async function runInjectionProbe(endpoint?: {
+  apiBaseUrl?: string;
+  apiKey?: string;
+  model?: string;
+  customHeaders?: RequestHeader[];
+  includeDump?: boolean;
+}): Promise<InjectionProbe> {
+  return invoke("run_injection_probe", {
+    apiBaseUrl: endpoint?.apiBaseUrl ?? null,
+    apiKey: endpoint?.apiKey ?? null,
+    model: endpoint?.model ?? null,
+    customHeaders: endpoint?.customHeaders ?? null,
+    includeDump: endpoint?.includeDump ?? false,
+  });
+}
+
+/**
+ * Per-request injection accounting of one conversation: the last `limit`
+ * requests with their user-character counts, local estimates and the residual
+ * between the provider's reported prompt-token growth and the estimate.
+ */
+export async function getUserInjectionReport(
+  sessionId: string,
+  options?: { limit?: number; threshold?: number },
+): Promise<UserInjectionReport> {
+  return invoke("get_user_injection_report", {
+    sessionId,
+    limit: options?.limit ?? null,
+    threshold: options?.threshold ?? null,
+  });
 }
 
 export async function listSkills(): Promise<Skill[]> {
