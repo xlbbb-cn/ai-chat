@@ -665,6 +665,15 @@ const zhCN: Messages = {
       enhancedFigures: "增强画图",
       enhancedFiguresHint:
         "让助手画图：Mermaid、SVG 和 HTML 图，保存到 figures/。",
+      imageCompression: "发送前压缩图片",
+      imageCompressionHint:
+        "进入模型前先缩放并重新编码每张图片；已保存的消息仍保留原始图片。",
+      imageQuality: "图片质量",
+      imageQualityHint:
+        "重编码的 JPEG 质量（40–95）。88 视觉上无损；低于 75 截图文字会发糊。",
+      imageMaxDimension: "最长边（像素）",
+      imageMaxDimensionHint:
+        "超过此边长的图片会被缩小（320–4096）。1600 已是视觉模型会使用的上限。",
       pinModel: "按会话钉住模型",
       pinModelHint:
         "把会话锁在首次回复的模型上，选择器变灰；未锁定时换模型会先压缩历史。",

@@ -84,6 +84,9 @@ Rabbit Chat Studio 的配置分两层：
 | `max_parallel_tools` | number | `4` | 单轮最多同时跑几个调用，限制在 1–8；`1` 等同关闭 `parallel_tools` |
 | `max_concurrent_turns` | number | `4` | 同一窗口内允许同时生成回复的会话数（设置 → 高级 → 最大并发会话数）；`0` = 不限，硬上限 16。同一会话里的新回合会顶替旧的，不占新名额 |
 | `memory_hint` | boolean | `true` | 在新用户消息前附一条按置信度排序的记忆提示（≤200 字符，只有标题）；`false` = 不注入。见 [记忆待办与定时器](记忆待办与定时器#请求时的记忆提示) |
+| `image_compression_enabled` | boolean | `true` | 图片进入上游请求前先压缩（设置 → 高级 → 发送前压缩图片）：内联 base64 图片（粘贴截图、`@image` 提及、由 `file` 转成的 `image_url`）先降采样再重编码。消息里存的仍是原图，所以每轮都从原图重压、界面也照旧显示原图；`false` = 原样发送 |
+| `image_compression_quality` | number | `88` | 重编码的 JPEG 质量，限制在 40–95；88 在 100% 缩放下与原文看不出差别，低于 ~75 截图里的文字开始糊。有真实透明的图不转 JPEG，只降采样成无损 PNG |
+| `image_compression_max_dimension` | number | `1600` | 长边上限（像素），限制在 320–4096，用 Lanczos3 降采样；1600 已超过视觉编码器真正使用的尺寸。压缩结果必须至少小 3% 才替换原图，所以压缩永远不会让请求变大 |
 | `workspace_dir` | string? | 空 | 工作区绝对路径；空 = 默认 |
 | `workspace_history` | string[] | `[]` | 最近用过的工作区（新的在前，最多 10 个），在 设置 → 工作区 里作为选择器 |
 | `main_agent_max_rounds` | number | `40` | 主智能体每轮可用请求数（设置 → 高级）；`0` 不限，上限 1000 |
@@ -159,6 +162,9 @@ dangerous, system_config, user_software, user_data, external_agent, *
   "background_tools": true,
   "parallel_tools": true,
   "max_parallel_tools": 4,
+  "image_compression_enabled": true,
+  "image_compression_quality": 88,
+  "image_compression_max_dimension": 1600,
   "workspace_dir": "D:/projects/my-repo",
   "main_agent_max_rounds": 40,
   "main_agent_max_tool_calls": 120,

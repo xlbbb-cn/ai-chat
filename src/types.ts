@@ -530,6 +530,26 @@ export interface AppConfig {
    */
   enhanced_figures?: boolean;
   /**
+   * Compress every image on its way into the upstream request (Settings →
+   * Advanced, on by default). The body is rewritten at the streaming choke
+   * point — downscaled to `image_compression_max_dimension` and re-encoded at
+   * `image_compression_quality` — while the stored message keeps the original
+   * bytes, so every turn compresses from pristine input. Off sends the base64
+   * payload untouched.
+   */
+  image_compression_enabled?: boolean;
+  /**
+   * JPEG quality of the request-side re-encode, 40–95; the backend clamps it.
+   * 88 is the default: visually indistinguishable from the source while the
+   * payload is a fraction of it.
+   */
+  image_compression_quality?: number;
+  /**
+   * Longest edge, in pixels, an image is downscaled to, 320–4096; the backend
+   * clamps it. 1600 is the most a vision encoder still uses.
+   */
+  image_compression_max_dimension?: number;
+  /**
    * Lock each conversation to the model of its first turn: the composer's picker
    * greys out once the conversation has a reply, and the backend refuses a turn
    * sent with another model. Off means a switch is allowed but always comes with

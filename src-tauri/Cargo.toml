@@ -54,6 +54,14 @@ memchr = "2"
 chrono = "0.4"
 # Base64 payloads for `@file` mentions of image/binary files (composer popup).
 base64 = "0.22"
+# Request-side image compression (`image_compress`): every inline base64 image
+# is decoded, downscaled and re-encoded just before the LLM body leaves the
+# process. JPEG is the re-encode target for opaque images and PNG stays for
+# cut-outs; both decoders are listed because a pasted screenshot arrives as PNG
+# and an `@image` mention is usually JPEG. No other codec is enabled: each
+# feature drags extra crates into the build for a format that, uncompressed,
+# simply falls back to being sent as-is (see `image_compress::encode`).
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 # Log payloads are deflated (`db::packed_columns`): `interaction_log` is text —
 # prompts, tool output — and shrinks ~2.4x, which is the one lever that makes
 # `chat.db` smaller without dropping a byte. The crate is already in the tree

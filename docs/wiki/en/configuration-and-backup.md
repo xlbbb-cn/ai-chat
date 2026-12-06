@@ -84,6 +84,9 @@ Rules worth knowing:
 | `max_parallel_tools` | number | `4` | How many calls of one round may run at once, clamped to 1–8; `1` behaves like `parallel_tools: false` |
 | `max_concurrent_turns` | number | `4` | How many conversations may stream a reply at once in one window (Settings → Advanced → Max concurrent sessions); `0` = unlimited, hard cap 16. A new turn in the same session supersedes the old one and takes no extra slot |
 | `memory_hint` | boolean | `true` | Prefix the newest user message with a confidence-ranked hint of matching memories (≤ 200 chars, titles only); `false` = inject nothing. See [Memory, Todos and Timers](Memory-Todos-and-Timers#the-memory-hint-on-a-request) |
+| `image_compression_enabled` | boolean | `true` | Compress images before they enter the upstream request (Settings → Advanced → Compress images before sending): an inline base64 image (a pasted screenshot, an `@image` mention, a `file` part that became `image_url`) is downscaled and re-encoded. The stored message keeps the original, so every round compresses from pristine input and the transcript still shows the original; `false` = send the payload untouched |
+| `image_compression_quality` | number | `88` | JPEG quality of the re-encode, clamped to 40–95; 88 is indistinguishable from the source at 100% zoom, below ~75 text in screenshots smears. An image with real transparency stays PNG (lossless, downscale only) |
+| `image_compression_max_dimension` | number | `1600` | Longest edge in pixels, clamped to 320–4096, downscaled with Lanczos3; 1600 is already past what a vision encoder uses. The re-encode must save at least 3% or the original is kept, so compression can never inflate a request |
 | `workspace_dir` | string? | empty | Absolute workspace path; empty = default |
 | `workspace_history` | string[] | `[]` | Recently used workspaces (newest first, max 10); rendered as a picker in Settings → Workspace |
 | `main_agent_max_rounds` | number | `40` | Requests the main agent may spend per turn (Settings → Advanced); `0` = unlimited, clamped to ≤ 1000 |
@@ -159,6 +162,9 @@ Settings → Security (since v3.13.0) verifies two things — whether the endpoi
   "background_tools": true,
   "parallel_tools": true,
   "max_parallel_tools": 4,
+  "image_compression_enabled": true,
+  "image_compression_quality": 88,
+  "image_compression_max_dimension": 1600,
   "workspace_dir": "D:/projects/my-repo",
   "main_agent_max_rounds": 40,
   "main_agent_max_tool_calls": 120,

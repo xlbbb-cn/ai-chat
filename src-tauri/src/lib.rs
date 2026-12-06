@@ -28,6 +28,7 @@ mod fatal;
 mod figures;
 mod html_pdf;
 mod http;
+mod image_compress;
 mod instance;
 mod ipc;
 mod llm_client;
@@ -417,6 +418,7 @@ pub(crate) fn apply_config(
     config.strip_retired_tools();
     config.enforce_self_evolution_tools();
     config.normalize_turn_limits();
+    config.normalize_image_compression();
     config.normalize_removed_palette();
     // Tier / mood ids this build has no words for fall back here, so the
     // prompt renderer never has to guess.
@@ -749,6 +751,24 @@ pub struct AppConfig {
     /// until a started task delivers its result or is cancelled.
     #[serde(default = "update::default_true")]
     pub background_tools: bool,
+    /// Compress every image on its way into the upstream request (Settings →
+    /// Advanced, on by default) — see [`image_compress`]. An attached photo or
+    /// screenshot is downscaled to `image_compression_max_dimension` and
+    /// re-encoded at `image_compression_quality` at the single streaming choke
+    /// point, so the stored message keeps the original bytes and only the
+    /// request payload is smaller. Off sends the base64 payload untouched.
+    #[serde(default = "update::default_true")]
+    pub image_compression_enabled: bool,
+    /// JPEG quality used for the re-encode, 40–95 (clamped where it is read).
+    /// 88 is the default: indistinguishable from the source at 100% zoom while
+    /// the file is a fraction of it; below ~75 text in screenshots smears.
+    #[serde(default = "image_compress::default_quality")]
+    pub image_compression_quality: u8,
+    /// Longest edge, in pixels, an image is downscaled to, 320–4096 (clamped
+    /// where it is read). 1600 is what a vision encoder can still use; a larger
+    /// value only pays for base64 that gets resampled away upstream.
+    #[serde(default = "image_compress::default_max_dimension")]
+    pub image_compression_max_dimension: u32,
     /// Draw figures — `mermaid` first as the cheap option, then `flow` /
     /// `svg` / `carve` / `html-fig`, plus the `webbrowse` / `webfile` cards
     /// (Settings → Advanced, on by default). Off injects no drawing block at
@@ -933,6 +953,9 @@ impl Default for AppConfig {
             self_evolution_mode: false,
             plugins_enabled: false,
             background_tools: true,
+            image_compression_enabled: true,
+            image_compression_quality: image_compress::default_quality(),
+            image_compression_max_dimension: image_compress::default_max_dimension(),
             enhanced_figures: true,
             pin_model: false,
             memory_hint: true,
@@ -1031,6 +1054,21 @@ impl AppConfig {
         self.max_concurrent_turns = self
             .max_concurrent_turns
             .min(turn::MAX_CONCURRENT_TURNS);
+    }
+
+    /// Clamp the image-compression knobs to the range the UI exposes.
+    ///
+    /// The reader clamps too (`image_compress::Settings::normalized`), so a
+    /// hand-edited `config.json` is harmless either way; this keeps the value
+    /// the Settings panel shows identical to the one the requests use.
+    fn normalize_image_compression(&mut self) {
+        self.image_compression_quality = self
+            .image_compression_quality
+            .clamp(image_compress::MIN_QUALITY, image_compress::MAX_QUALITY);
+        self.image_compression_max_dimension = self.image_compression_max_dimension.clamp(
+            image_compress::MIN_MAX_DIMENSION,
+            image_compress::MAX_MAX_DIMENSION,
+        );
     }
 
     /// Drop a palette this build no longer ships.
@@ -2313,6 +2351,7 @@ pub fn run() {
             config.strip_retired_tools();
             config.enforce_self_evolution_tools();
             config.normalize_turn_limits();
+            config.normalize_image_compression();
             // A palette this build no longer ships is dropped now; the startup
             // write below persists the cleaned value.
             let removed_palette = config.palette.as_deref() == Some("sakura");

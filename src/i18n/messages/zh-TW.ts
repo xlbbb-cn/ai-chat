@@ -665,6 +665,15 @@ const zhTW: Messages = {
       enhancedFigures: "增強畫圖",
       enhancedFiguresHint:
         "讓助理畫圖：Mermaid、SVG 與 HTML 圖，儲存到 figures/。",
+      imageCompression: "傳送前壓縮圖片",
+      imageCompressionHint:
+        "進入模型前先縮放並重新編碼每張圖片；已儲存的訊息仍保留原始圖片。",
+      imageQuality: "圖片品質",
+      imageQualityHint:
+        "重編碼的 JPEG 品質（40–95）。88 視覺上無損；低於 75 截圖文字會糊掉。",
+      imageMaxDimension: "最長邊（像素）",
+      imageMaxDimensionHint:
+        "超過此邊長的圖片會被縮小（320–4096）。1600 已是視覺模型會使用的上限。",
       pinModel: "依工作階段釘選模型",
       pinModelHint:
         "把工作階段鎖在首次回覆的模型上，選擇器變灰；未鎖定時換模型會先壓縮歷史。",

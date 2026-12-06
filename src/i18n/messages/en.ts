@@ -749,6 +749,15 @@ const en = {
       enhancedFigures: "Enhanced drawing",
       enhancedFiguresHint:
         "Let the assistant draw Mermaid, SVG and HTML figures, saved to figures/.",
+      imageCompression: "Compress images before sending",
+      imageCompressionHint:
+        "Downscale and re-encode every image on its way to the model; the saved message keeps the original.",
+      imageQuality: "Image quality",
+      imageQualityHint:
+        "JPEG quality of the re-encode (40–95). 88 is visually lossless; below 75 smears screenshot text.",
+      imageMaxDimension: "Longest edge (px)",
+      imageMaxDimensionHint:
+        "Images larger than this are downscaled (320–4096). 1600 is what a vision model still uses.",
       pinModel: "Pin model per conversation",
       pinModelHint:
         "Lock to the first model, greying the picker; unpinned switching summarizes first.",

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::db;
 
@@ -1595,6 +1595,33 @@ pub async fn stream_llm_request(
     // part becomes `image_url`, and a non-image `file` part the model did not
     // advertise is degraded to text — see `normalize_content_parts`.
     normalize_content_parts(&mut req_body);
+    // Same choke point, image side: every inline base64 image (a pasted
+    // screenshot, an `@image` mention, a `file` part that just became
+    // `image_url`) is downscaled and re-encoded here, before the body leaves
+    // the process. The transcript keeps the original bytes, so each round
+    // compresses from pristine input instead of re-encoding a lossy copy —
+    // see `image_compress`.
+    let compression = app
+        .try_state::<crate::AppState>()
+        .map(|state| crate::image_compress::Settings::from_config(&state.config.lock().unwrap()))
+        .unwrap_or_default();
+    // A large photo costs a few hundred milliseconds of transcoding, and the
+    // async worker has a stream to drive, so the pass runs on a blocking thread
+    // — the same arrangement `log_request_round` uses for its DB writes. The
+    // body travels through and comes back unchanged when there is no image.
+    if compression.enabled {
+        let body = req_body;
+        req_body = match tauri::async_runtime::spawn_blocking(move || {
+            let mut body = body;
+            crate::image_compress::compress_request_images(&mut body, compression);
+            body
+        })
+        .await
+        {
+            Ok(body) => body,
+            Err(err) => return Err(format!("image compression failed: {err}")),
+        };
+    }
     let mut last_err: Option<String> = None;
 
     for attempt in 1..=STREAM_MAX_RETRIES {

@@ -1508,6 +1508,72 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                 <label className="settings-checkbox">
                   <input
                     type="checkbox"
+                    checked={config.image_compression_enabled ?? true}
+                    onChange={(e) =>
+                      setConfig((prev) => ({
+                        ...prev,
+                        image_compression_enabled: e.target.checked,
+                      }))
+                    }
+                  />
+                  <div className="settings-checkbox-copy">
+                    <span>{t("settings.advanced.imageCompression")}</span>
+                    <small>{t("settings.advanced.imageCompressionHint")}</small>
+                  </div>
+                </label>
+
+                <div className="settings-field-grid">
+                  <label className="settings-field-row settings-field-row-stacked">
+                    <span className="settings-field-label">{t("settings.advanced.imageQuality")}</span>
+                    <input
+                      type="number"
+                      min={40}
+                      max={95}
+                      step={1}
+                      disabled={config.image_compression_enabled === false}
+                      value={config.image_compression_quality ?? 88}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setConfig((prev) => ({
+                          ...prev,
+                          image_compression_quality:
+                            raw === "" ? undefined : Number(raw),
+                        }));
+                      }}
+                    />
+                    <small className="settings-field-hint">
+                      {t("settings.advanced.imageQualityHint")}
+                    </small>
+                  </label>
+                  <label className="settings-field-row settings-field-row-stacked">
+                    <span className="settings-field-label">
+                      {t("settings.advanced.imageMaxDimension")}
+                    </span>
+                    <input
+                      type="number"
+                      min={320}
+                      max={4096}
+                      step={1}
+                      disabled={config.image_compression_enabled === false}
+                      value={config.image_compression_max_dimension ?? 1600}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setConfig((prev) => ({
+                          ...prev,
+                          image_compression_max_dimension:
+                            raw === "" ? undefined : Number(raw),
+                        }));
+                      }}
+                    />
+                    <small className="settings-field-hint">
+                      {t("settings.advanced.imageMaxDimensionHint")}
+                    </small>
+                  </label>
+                </div>
+
+                <label className="settings-checkbox">
+                  <input
+                    type="checkbox"
                     checked={config.pin_model ?? false}
                     onChange={(e) =>
                       setConfig((prev) => ({

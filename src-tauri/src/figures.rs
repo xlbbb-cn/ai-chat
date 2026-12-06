@@ -9,9 +9,10 @@
 //! The webview is the only place these figures exist as pixels: a 2D figure is
 //! an SVG rasterised through a canvas, a 3D one is a three.js canvas, and both
 //! reach this module as a base64 PNG. Rust therefore never parses or encodes an
-//! image (no `image`/`resvg` dependency) — the backend only decides *where* the
-//! bytes go and refuses anything that is not a PNG inside
-//! `<workspace>/figures/`.
+//! image here — the backend only decides *where* the bytes go and refuses
+//! anything that is not a PNG inside `<workspace>/figures/`. (The `image` crate
+//! is in the tree for the request-side transcoding in `image_compress`, not for
+//! figures, and there is no `resvg`.)
 //!
 //! `figures/` sits at the workspace root on purpose: the files belong to the
 //! user, they show up in the file explorer and in `@file` mentions, and "save

@@ -2373,6 +2373,8 @@ dependencies = [
  "num-traits",
  "png 0.18.1",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -3893,6 +3895,7 @@ dependencies = [
  "futures-util",
  "globset",
  "ignore",
+ "image",
  "jieba-rs",
  "libc",
  "lopdf",
