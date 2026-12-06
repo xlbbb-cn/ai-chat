@@ -35,8 +35,9 @@ const GROUPS = [
 ];
 const FALLBACK_GROUP = '其它';
 
-// 版本号提交只改数字，对 changelog 没有信息量。
-const SKIP_SUBJECTS = [/^chore\(release\)/i];
+// 版本号提交只改数字，对 changelog 没有信息量；`docs(changelog)` 是上一版发布后
+// 补写小节的那笔记账提交，落在下一个 tag 之前，同样不该进下一节的条目。
+const SKIP_SUBJECTS = [/^chore\(release\)/i, /^docs\(changelog\)/i];
 
 const FIELD = '\x1f'; // 记录内字段分隔（提交信息里不会出现）
 const RECORD = '\x1e'; // 记录之间分隔

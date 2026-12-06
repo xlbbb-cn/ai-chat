@@ -9,6 +9,20 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.13.6](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.6) — 2026-12-06
+
+### 新增
+
+- **update**: download release bundles through gh-proxy for the Chinese UI ([`6dd0fd4`](https://github.com/xlbbb-cn/ai-chat/commit/6dd0fd46eae2edb1fb8ec02b82be0031208b4df9))
+  - update.rs 新增 GH_PROXY_PREFIX / mirror_url() / download_candidates()：只给 https://github.com/ 开头的资产 URL 加前缀，GitHub API 与发布页不动；镜像优先、 直连兜底，镜像失败只写一条 warn 日志再回落到原 URL，实际使用的 URL 进交互日志。
+  - download_update 新增 prefer_mirror: Option<bool>：面板传界面语言判定结果， None（其他调用方）回落到 config.language，因此不会漏镜像。
+  - 只有简体中文走镜像：繁体中文（台/港/澳）直连，套镜像只会更慢。
+  - 界面不出现任何镜像信息：面板照旧只有进度与结果，路由对用户静默。
+  - 单测覆盖语言判定、URL 前缀、候选顺序（镜像 → 直连）。
+  - 文档：architecture.md 的 Update check 条目、wiki 的「下载行为」各记一句。
+
+**完整对比**：[v3.13.5...v3.13.6](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.5...v3.13.6)
+
 ## [v3.13.5](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.5) — 2026-12-06
 
 ### 新增
