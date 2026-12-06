@@ -48,10 +48,14 @@ pub(crate) fn clear_mcp_logs(state: State<'_, AppState>, id: String) {
     crate::mcp::clear_mcp_logs(state, id)
 }
 
+/// `quiet` (skip the diagnostic-log write) is optional so an older client that
+/// only sends `{ server }` keeps working; the panel's automatic validity check
+/// passes it (see `mcp::test_mcp_server`).
 #[tauri::command]
 pub(crate) async fn test_mcp_server(
     state: State<'_, AppState>,
     server: McpServer,
+    quiet: Option<bool>,
 ) -> Result<String, String> {
-    crate::mcp::test_mcp_server(state, server).await
+    crate::mcp::test_mcp_server(state, server, quiet.unwrap_or(false)).await
 }

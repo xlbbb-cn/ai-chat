@@ -922,6 +922,8 @@ const zhCN: Messages = {
     authToken: "认证令牌",
     authTokenHint: "（可选，Bearer）",
     testConnection: "测试连接",
+    validityOk: "测试连接 —— 配置有效（已自动检查）",
+    validityFail: "测试连接 —— 检查未通过（点击查看原因）",
     viewLogs: "查看诊断日志",
     testing: "测试中…",
     testingTitle: "正在测试连接…",

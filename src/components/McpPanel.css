@@ -112,6 +112,21 @@
     cursor: default;
 }
 
+/* The automatic validity verdict (see the auto-check effect in McpPanel.tsx):
+   the bolt is green for a server the backend's own check accepts and
+   danger-red for one it rejects, so the row answers "is this alive?" without a
+   click. Declared after `:hover` and repeating it in the selector, because a
+   verdict is a state: hovering must not repaint it as plain text. */
+.mcp-action-btn--ok,
+.mcp-action-btn--ok:hover:not(:disabled) {
+    color: var(--c-success);
+}
+
+.mcp-action-btn--fail,
+.mcp-action-btn--fail:hover:not(:disabled) {
+    color: var(--c-danger);
+}
+
 .mcp-test-result {
     display: inline-flex;
     align-items: center;

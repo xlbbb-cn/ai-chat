@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
     listMcpServers,
     saveMcpServer,
@@ -63,9 +63,22 @@ function formatLogTime(ts: number): string {
 export function McpPanel({ onClose, onServersChange }: Props) {
     const { t } = useI18n();
     const [servers, setServers] = useState<McpServer[]>([]);
+    /**
+     * `servers` has been read from the backend at least once. Before that the
+     * empty array means "not read yet", not "no servers": reporting it as a
+     * count would overwrite the number the toolbar already shows and make the
+     * badge blink out and back on every open of this panel.
+     */
+    const [serversLoaded, setServersLoaded] = useState(false);
     const [editing, setEditing] = useState<McpServer | null>(null);
     const [testStatus, setTestStatus] = useState<Record<string, { ok: boolean; msg: string }>>({});
     const [testing, setTesting] = useState<string | null>(null);
+    /**
+     * What each enabled server's own config check answered without being
+     * asked. This is the bolt's colour alone (`ok` / `fail`); the message a
+     * click produces still lands in `testStatus`.
+     */
+    const [health, setHealth] = useState<Record<string, "ok" | "fail">>({});
     const [argsInput, setArgsInput] = useState("");
     const [envInput, setEnvInput] = useState("");
 
@@ -77,7 +90,12 @@ export function McpPanel({ onClose, onServersChange }: Props) {
     const logStuckToBottom = useRef(true);
 
     useEffect(() => {
-        listMcpServers().then(setServers).catch(console.error);
+        listMcpServers()
+            .then((list) => {
+                setServers(list);
+                setServersLoaded(true);
+            })
+            .catch(console.error);
     }, []);
 
     // The assistant can build and enable servers itself (`mcp_self`, evolution
@@ -92,6 +110,7 @@ export function McpPanel({ onClose, onServersChange }: Props) {
                 .then((list) => {
                     if (disposed) return;
                     setServers(list);
+                    setServersLoaded(true);
                     if (logServer && !list.some((s) => s.id === logServer.id)) {
                         closeLogs();
                     }
@@ -111,8 +130,74 @@ export function McpPanel({ onClose, onServersChange }: Props) {
     }, [logServer]);
 
     useEffect(() => {
+        // The count is the toolbar's, not this panel's: it may only be
+        // corrected from a roster this panel has actually read.
+        if (!serversLoaded) return;
         onServersChange?.(servers.filter((s) => s.enabled).length);
-    }, [servers, onServersChange]);
+    }, [servers, serversLoaded, onServersChange]);
+
+    /**
+     * Everything the automatic validity check actually depends on: the enabled
+     * roster reduced to the fields a test reads. A roster *re-read* that
+     * changes nothing (the registry notification fires after any save
+     * anywhere) keeps the same string, so the check runs once per real change
+     * instead of once per refresh.
+     */
+    const healthFingerprint = useMemo(
+        () =>
+            servers
+                .filter((s) => s.enabled)
+                .map((s) =>
+                    [
+                        s.id,
+                        s.transport,
+                        s.command,
+                        s.args.join(" "),
+                        s.url,
+                        s.auth_token ? "auth" : "-",
+                    ].join("\u0000"),
+                )
+                .sort()
+                .join("\u0001"),
+        [servers],
+    );
+
+    /** The fingerprint the verdicts in `health` were earned for. */
+    const checkedFingerprintRef = useRef<string>("");
+
+    /**
+     * Mark every enabled server valid or invalid without being asked.
+     *
+     * The bolt used to be a question only a click could answer, and the answer
+     * was a banner the next action wiped. A server the backend's own check
+     * accepts *is* valid, and the panel can say so the moment it is opened —
+     * the icon carries it, the click stays for the reason and for a fresh run.
+     *
+     * The call is `quiet`: this fires on every roster change, and a diagnostic
+     * log filled with "Test started / Test passed" pairs would bury the
+     * server's own stderr — the one thing that log exists for.
+     */
+    useEffect(() => {
+        if (!serversLoaded) return;
+        if (checkedFingerprintRef.current === healthFingerprint) return;
+        checkedFingerprintRef.current = healthFingerprint;
+        const run = healthFingerprint;
+        // A verdict describes one config, so an edit or a new roster drops all
+        // of them: the bolts stay neutral until their own answer lands.
+        setHealth({});
+        for (const server of servers.filter((s) => s.enabled)) {
+            const id = server.id;
+            const settle = (verdict: "ok" | "fail") => {
+                // A verdict earned for an older roster must never paint over a
+                // newer one — the check is async, the config is not.
+                if (checkedFingerprintRef.current !== run) return;
+                setHealth((prev) => ({ ...prev, [id]: verdict }));
+            };
+            testMcpServer(server, true)
+                .then(() => settle("ok"))
+                .catch(() => settle("fail"));
+        }
+    }, [healthFingerprint, servers, serversLoaded]);
 
     // Auto-refresh the open log modal every 1.5s so newly captured stderr /
     // tool-call results stream in while the user is watching.
@@ -177,6 +262,9 @@ export function McpPanel({ onClose, onServersChange }: Props) {
         await saveMcpServer(updated);
         const list = await listMcpServers();
         setServers(list);
+        // A server added while the initial read was still failing is a real
+        // roster too — the toolbar count has to follow it.
+        setServersLoaded(true);
         setEditing(null);
     }
 
@@ -222,8 +310,12 @@ export function McpPanel({ onClose, onServersChange }: Props) {
         try {
             const msg = await testMcpServer(s);
             setTestStatus((prev) => ({ ...prev, [s.id]: { ok: true, msg } }));
+            // A manual test is a verdict too: the bolt follows it, so the icon
+            // and the banner never disagree.
+            setHealth((prev) => ({ ...prev, [s.id]: "ok" }));
         } catch (err) {
             setTestStatus((prev) => ({ ...prev, [s.id]: { ok: false, msg: String(err) } }));
+            setHealth((prev) => ({ ...prev, [s.id]: "fail" }));
         } finally {
             setTesting(null);
         }
@@ -271,6 +363,31 @@ export function McpPanel({ onClose, onServersChange }: Props) {
         } catch (err) {
             console.error(err);
         }
+    }
+
+    /**
+     * The bolt's automatic verdict as a class: `--ok` (the backend's check
+     * accepts this server) or `--fail` (it rejects it, and the reason is one
+     * click away). No verdict yet means the plain icon — "not checked yet"
+     * must never read as "broken".
+     */
+    function probeClass(id: string): string {
+        const verdict = health[id];
+        return verdict === "ok"
+            ? "mcp-action-btn--ok"
+            : verdict === "fail"
+                ? "mcp-action-btn--fail"
+                : "";
+    }
+
+    /** …and as the tooltip: the action, plus what the automatic check found. */
+    function probeTitle(id: string): string {
+        const verdict = health[id];
+        return verdict === "ok"
+            ? t("mcp.validityOk")
+            : verdict === "fail"
+                ? t("mcp.validityFail")
+                : t("mcp.testConnection");
     }
 
     if (editing) {
@@ -433,8 +550,8 @@ export function McpPanel({ onClose, onServersChange }: Props) {
                             </div>
                             <div className="mcp-server-actions">
                                 <button
-                                    className="mcp-action-btn"
-                                    title={t("mcp.testConnection")}
+                                    className={`mcp-action-btn ${probeClass(s.id)}`.trim()}
+                                    title={probeTitle(s.id)}
                                     onClick={() => void runTest(s)}
                                     disabled={testing === s.id || !s.enabled}
                                 >

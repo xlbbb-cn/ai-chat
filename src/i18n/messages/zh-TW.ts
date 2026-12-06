@@ -922,6 +922,8 @@ const zhTW: Messages = {
     authToken: "驗證權杖",
     authTokenHint: "（選填，Bearer）",
     testConnection: "測試連線",
+    validityOk: "測試連線 —— 設定有效（已自動檢查）",
+    validityFail: "測試連線 —— 檢查未通過（點擊查看原因）",
     viewLogs: "檢視診斷日誌",
     testing: "測試中…",
     testingTitle: "正在測試連線…",

@@ -755,6 +755,14 @@ keeps `--c-warning-text`, because that one *is* a state.
 4px radius. Hover → `--c-hover` fill + `--c-text`. Destructive variant →
 `--c-danger-soft` fill + `--c-danger` glyph.
 
+A glyph may also carry a **state**, which outranks the hover repaint: the MCP
+panel's test bolt is `--c-success` while the backend's own check accepts that
+server and `--c-danger` while it rejects it, and it stays that ink under the
+pointer — the colour is the answer, and a hover that erased it would hide the
+one thing the icon is for. "Not checked yet" stays `--c-muted`: an unresolved
+question is not a failure. This is the only reason a glyph leaves the muted
+ink; merely being clickable never does.
+
 ### Text action
 
 `.text-btn` — a word that behaves like a control ("More settings", "Show all").

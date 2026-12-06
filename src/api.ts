@@ -1474,8 +1474,15 @@ export async function deleteMcpServer(id: string): Promise<void> {
   return invoke("delete_mcp_server", { id });
 }
 
-export async function testMcpServer(server: McpServer): Promise<string> {
-  return invoke("test_mcp_server", { server });
+/**
+ * Ask the backend whether a server's configuration is usable.
+ *
+ * `quiet` leaves the diagnostic log alone: the panel's automatic check runs on
+ * every roster change and must not bury the server's own stderr beneath
+ * "Test started / Test passed" pairs, while a click wants that record.
+ */
+export async function testMcpServer(server: McpServer, quiet = false): Promise<string> {
+  return invoke("test_mcp_server", { server, quiet });
 }
 
 export async function startStdioMcp(id: string): Promise<void> {

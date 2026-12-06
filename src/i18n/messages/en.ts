@@ -1026,6 +1026,8 @@ const en = {
     authToken: "Auth Token",
     authTokenHint: "(optional, Bearer)",
     testConnection: "Test connection",
+    validityOk: "Test connection — configuration is valid (checked automatically)",
+    validityFail: "Test connection — check failed (click for the reason)",
     viewLogs: "View diagnostic logs",
     testing: "testing…",
     testingTitle: "Testing connection…",

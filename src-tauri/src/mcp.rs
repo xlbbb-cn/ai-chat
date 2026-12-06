@@ -810,25 +810,33 @@ pub(crate) fn clear_mcp_logs(state: State<'_, AppState>, id: String) {
 /// Test connectivity to an MCP server.
 /// Returns Ok(message) on success or Err(message) on failure.
 ///
-/// NOTE: This is a pure config validation — it does NOT spawn any process.
-/// For stdio it only checks basic config sanity (command non-empty).
-/// Command existence is validated in `start_stdio_process` before spawning.
-/// For SSE/HTTP it pings the URL. No MCP handshake is performed.
+/// NOTE: for stdio this is config validation — the command must be non-empty
+/// and resolvable in PATH, which are exactly the two cases
+/// `spawn_stdio_process` refuses before spawning, so the test and the real
+/// start can never disagree. No process is spawned here. For SSE/HTTP it pings
+/// the URL and runs a real `initialize` handshake.
+///
+/// `quiet` skips the diagnostic log: the panel's automatic validity check runs
+/// on every roster change, and its "Test started / Test passed" pairs would
+/// bury the server's own stderr in the one log that exists to show it.
 pub(crate) async fn test_mcp_server(
     state: State<'_, AppState>,
     server: McpServer,
+    quiet: bool,
 ) -> Result<String, String> {
     // Guard: only enabled servers can be tested
     if !server.enabled {
         return Err("请先启用该服务器".to_string());
     }
 
-    append_mcp_log(
-        &state,
-        &server.id,
-        McpLogLevel::Info,
-        format!("Test started: {}", summarise_server_for_log(&server)),
-    );
+    if !quiet {
+        append_mcp_log(
+            &state,
+            &server.id,
+            McpLogLevel::Info,
+            format!("Test started: {}", summarise_server_for_log(&server)),
+        );
+    }
 
     let result = match server.transport {
         McpTransport::Stdio => test_stdio_config(&server),
@@ -837,29 +845,40 @@ pub(crate) async fn test_mcp_server(
         }
     };
 
-    match &result {
-        Ok(msg) => append_mcp_log(
-            &state,
-            &server.id,
-            McpLogLevel::Info,
-            format!("Test passed: {msg}"),
-        ),
-        Err(err) => append_mcp_log(
-            &state,
-            &server.id,
-            McpLogLevel::Error,
-            format!("Test failed: {err}"),
-        ),
+    if !quiet {
+        match &result {
+            Ok(msg) => append_mcp_log(
+                &state,
+                &server.id,
+                McpLogLevel::Info,
+                format!("Test passed: {msg}"),
+            ),
+            Err(err) => append_mcp_log(
+                &state,
+                &server.id,
+                McpLogLevel::Error,
+                format!("Test failed: {err}"),
+            ),
+        }
     }
     result
 }
 
 /// Pure config validation for stdio servers — no process spawn.
-/// Note: command existence is already validated by `start_stdio_process`
-/// before spawning, so this only checks basic config sanity.
+///
+/// The command must be resolvable in PATH: `spawn_stdio_process` refuses a
+/// missing one right before spawning, so calling that config "valid" here
+/// would be a promise the next start breaks — and the panel now colours its
+/// test icon from this verdict without anybody clicking.
 fn test_stdio_config(server: &McpServer) -> Result<String, String> {
-    if server.command.trim().is_empty() {
+    let command = server.command.trim();
+    if command.is_empty() {
         return Err("Command is empty".to_string());
+    }
+    if !command_exists(command) {
+        return Err(format!(
+            "Command not found in PATH: {command}. Make sure it is installed."
+        ));
     }
 
     Ok("Configuration valid".to_string())

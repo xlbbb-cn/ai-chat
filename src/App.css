@@ -1813,46 +1813,34 @@ body {
   background: var(--c-active);
 }
 
-/* A count is a corner badge: a small accent-filled pill in the button's
-   top-right corner. The accent is spent on the one primary action of the
-   view, so the badge reuses it at a small scale — a figure, not a state. */
+/* A count is a figure, not a state: it sits in the button's own label flow as
+   an 11px/400 `--c-placeholder` number with tabular figures and no fill of its
+   own, and follows the button to `--c-text` on hover/active. Against the
+   14px/500 label it reads as a quantity hanging off the word rather than a
+   second word — four accent badges would decorate four panels instead of
+   marking anything, and the accent belongs to the view's one primary action
+   (docs/agents/interface-design.md, "Nav / toolbar button"). */
 .toolbar-btn-count {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--c-accent);
-  color: var(--c-on-accent);
-  font-size: 10px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 400;
   line-height: 1;
-  border-radius: 8px;
+  color: var(--c-placeholder);
   font-variant-numeric: tabular-nums;
-  pointer-events: none;
-  transition: opacity var(--t-dur) var(--t-ease);
+  transition: color var(--t-dur) var(--t-ease);
 }
 
-/* The badge fades out when the button is not hovered or active — the count
-   is a quiet figure until the button is in use. */
-.toolbar-btn:not(:hover):not(.active) .toolbar-btn-count {
-  opacity: 0.55;
+.toolbar-btn:hover .toolbar-btn-count,
+.toolbar-btn.active .toolbar-btn-count {
+  color: var(--c-text);
 }
 
 /* Conversations blocked on the user: the History button carries the count
    while the sidebar is closed. This one IS a state, so it keeps the warning
-   ink the gate uses. */
-.toolbar-btn-count--waiting {
-  background: var(--c-warning);
-  color: var(--c-on-accent);
-}
-
-.toolbar-btn:not(:hover):not(.active) .toolbar-btn-count--waiting {
-  opacity: 0.7;
+   ink the gate uses — and keeps it while hovered. */
+.toolbar-btn-count--waiting,
+.toolbar-btn:hover .toolbar-btn-count--waiting,
+.toolbar-btn.active .toolbar-btn-count--waiting {
+  color: var(--c-warning-text);
 }
 
 .backup-export-progress {

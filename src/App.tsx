@@ -6349,7 +6349,11 @@ export default function App() {
               <SidebarPanel>
               <McpPanel
                 onClose={closeSidebar}
-                onServersChange={(enabledCount) => setActiveMcpCount(enabledCount)}
+                // The setter itself, not an inline wrapper: its identity is
+                // stable, so the panel's notify effect runs when its own
+                // roster changes and not on every render of this component
+                // (which, during a streaming reply, is once per token).
+                onServersChange={setActiveMcpCount}
               />
               </SidebarPanel>
             )}
