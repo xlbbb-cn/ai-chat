@@ -26,6 +26,10 @@ dist-ssr
 
 .data/
 
+# 存图落在 <workspace>/figures/（figures.rs::figures_root）；仓库本身当开发工作区时
+# 这些图就写进根目录，属于本地产物，不进仓库
+/figures/
+
 
 # Store 截图（本地生成，只用于上传）
 docs/store/screenshots/
