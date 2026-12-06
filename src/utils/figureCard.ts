@@ -104,8 +104,23 @@ const MAX_CACHED = 48;
 const cache = new Map<string, FigureHandle>();
 const pendingDisposals = new Map<string, object>();
 
-/** Element → handle, so "save all" can await the real save it triggers. */
-const handles = new WeakMap<HTMLElement, FigureHandle>();
+/**
+ * Element → its save action, so "save all" can await the real save every card
+ * already implements. Keyed by element, so a card that left the document takes
+ * its entry with it.
+ */
+const savers = new WeakMap<HTMLElement, () => Promise<boolean>>();
+
+/**
+ * Let "save all figures" reach a card this module did not build.
+ *
+ * `mermaidDiagrams.ts` owns its renderer but not the save action, so it
+ * registers the one it builds on the card frame — otherwise the message-level
+ * button would quietly step over every diagram in a reply.
+ */
+export function registerFigureSave(element: HTMLElement, save: () => Promise<boolean>): void {
+  savers.set(element, save);
+}
 
 function releaseHandle(key: string, handle: FigureHandle): void {
   if (cache.get(key) === handle) cache.delete(key);
@@ -201,7 +216,8 @@ export function watchTheme(redraw: () => void): void {
 
 // ─── Card construction ──────────────────────────────────────────────────────
 
-interface CardParts {
+/** The five nodes a card is made of, before anything is drawn into them. */
+export interface CardFrame {
   figure: HTMLElement;
   viewport: HTMLElement;
   title: HTMLElement;
@@ -209,10 +225,18 @@ interface CardParts {
   status: HTMLElement;
 }
 
-function buildCard(spec: FigureSpec, index: number): CardParts {
+/**
+ * The card skeleton every drawing shares: frame, viewport, caption bar with the
+ * title on the left and the status line and actions on the right.
+ *
+ * `mermaidDiagrams.ts` builds its cards from this too, because a chart is a
+ * chart whichever renderer drew it: the two must not drift apart in what a card
+ * *is* — the same frame, the same status line, the same hover-revealed action.
+ */
+export function createCardFrame(kind: string, titleText: string): CardFrame {
   const figure = document.createElement("figure");
   figure.className = "chat-figure";
-  figure.dataset.figureKind = spec.kind;
+  figure.dataset.figureKind = kind;
 
   const viewport = document.createElement("div");
   viewport.className = "chat-figure-viewport";
@@ -222,7 +246,7 @@ function buildCard(spec: FigureSpec, index: number): CardParts {
 
   const title = document.createElement("span");
   title.className = "chat-figure-title";
-  title.textContent = spec.title || text("figure.title", { index: index + 1 });
+  title.textContent = titleText;
 
   const status = document.createElement("span");
   status.className = "chat-figure-status";
@@ -230,7 +254,7 @@ function buildCard(spec: FigureSpec, index: number): CardParts {
   // Once a figure is saved, its status line is the way to the folder. A link
   // card has no folder to offer, so its status line only says whether the click
   // worked — attaching the folder jump there would be a lie.
-  if (!isLinkKind(spec.kind)) {
+  if (!isLinkKind(kind)) {
     status.title = text("figure.openFolder");
     status.addEventListener("click", () => {
       if (status.dataset.state === "ok") void openFiguresDir();
@@ -246,7 +270,11 @@ function buildCard(spec: FigureSpec, index: number): CardParts {
   return { figure, viewport, title, actions, status };
 }
 
-function addButton(
+function buildCard(spec: FigureSpec, index: number): CardFrame {
+  return createCardFrame(spec.kind, spec.title || text("figure.title", { index: index + 1 }));
+}
+
+export function addButton(
   parent: HTMLElement,
   label: string,
   className: string,
@@ -334,7 +362,7 @@ async function copySource(source: string): Promise<void> {
 
 /** The source would not draw: say so, and keep the markup folded away. */
 function showSource(
-  parts: CardParts,
+  parts: CardFrame,
   source: string,
   reason: string,
   message?: string,
@@ -345,9 +373,9 @@ function showSource(
   showUnrenderable(parts.figure, parts.viewport, source, message);
 }
 
-/** Where a saved file lands, plus the failure message. Shared by both kinds. */
-function saveStatus(
-  parts: CardParts,
+/** Where a saved file lands, plus the failure message. Shared by every kind. */
+export function saveStatus(
+  parts: CardFrame,
   button: HTMLButtonElement,
   run: () => Promise<string>,
 ): Promise<boolean> {
@@ -374,6 +402,26 @@ function saveStatus(
     });
 }
 
+/**
+ * The save action every rasterised card shares: button state, status line and
+ * the request that writes the file.
+ *
+ * `png` is called on the click rather than captured, because the card may have
+ * re-rendered since it was built (a diagram after a theme switch, a flowchart
+ * whose layout changed): what a save writes is what the card is showing.
+ */
+export function savePngAs(
+  parts: CardFrame,
+  button: HTMLButtonElement,
+  id: string,
+  png: () => Promise<string>,
+): Promise<boolean> {
+  return saveStatus(parts, button, async () => {
+    const saved = await saveFigure({ id, pngBase64: await png() });
+    return saved.path;
+  });
+}
+
 const noop = () => {};
 
 /**
@@ -383,7 +431,7 @@ const noop = () => {};
  * streamed token, and a breathing canvas left behind would keep a frame loop
  * alive for a card nobody can see.
  */
-const unrenderable = (parts: CardParts, dispose?: () => void): FigureHandle => ({
+const unrenderable = (parts: CardFrame, dispose?: () => void): FigureHandle => ({
   element: parts.figure,
   activate: noop,
   png: async () => {
@@ -577,11 +625,7 @@ function buildSvgCard(spec: FigureSpec, index: number, slotKey: string): FigureH
     void save();
   });
 
-  const save = (): Promise<boolean> =>
-    saveStatus(parts, button, async () => {
-      const saved = await saveFigure({ id: figureSlug(spec, index), pngBase64: await png() });
-      return saved.path;
-    });
+  const save = (): Promise<boolean> => savePngAs(parts, button, figureSlug(spec, index), png);
 
   return { element: parts.figure, activate: noop, png, save };
 }
@@ -730,11 +774,7 @@ function buildCarveCard(spec: FigureSpec, index: number, slotKey: string): Figur
     return canvasToPngBase64(canvas);
   };
 
-  const save = (): Promise<boolean> =>
-    saveStatus(parts, button, async () => {
-      const saved = await saveFigure({ id: figureSlug(spec, index), pngBase64: await png() });
-      return saved.path;
-    });
+  const save = (): Promise<boolean> => savePngAs(parts, button, figureSlug(spec, index), png);
 
   watchTheme(redraw);
 
@@ -798,14 +838,7 @@ function buildFlowCard(spec: FigureSpec, index: number, slotKey: string): Figure
     return svgToPngBase64(svg, { background: readPalette(parts.figure).background });
   };
 
-  const save = (): Promise<boolean> =>
-    saveStatus(parts, button, async () => {
-      const saved = await saveFigure({
-        id: figureSlug(spec, index),
-        pngBase64: await png(),
-      });
-      return saved.path;
-    });
+  const save = (): Promise<boolean> => savePngAs(parts, button, figureSlug(spec, index), png);
 
   // dagre is a lazy chunk, so the first flowchart of a session waits on the
   // network; the box is held from now on (the card must not open a hole).
@@ -1332,7 +1365,7 @@ export function mountFigures(
       else handle = buildSvgCard(spec, index, slotKey);
       cache.set(key, handle);
     }
-    handles.set(handle.element, handle);
+    registerFigureSave(handle.element, handle.save);
     // A re-inserted iframe reloads its document (both engines), so a card that
     // carries a live frame gets its load counter back to zero first: the reload
     // is not the fragment navigating away, it is the frame starting over.
@@ -1347,14 +1380,16 @@ export function mountFigures(
  * Save every figure of a reply, in reading order.
  *
  * Each card's save button is the single implementation of a save, so this
- * walks the mounted cards instead of duplicating the rasterisation path.
+ * walks the mounted cards instead of duplicating the rasterisation path — and
+ * because `mermaidDiagrams.ts` registers through `registerFigureSave`, the same
+ * walk covers a reply's diagrams too.
  */
 export async function saveAllFigures(root: HTMLElement): Promise<number> {
   let saved = 0;
   for (const card of Array.from(root.querySelectorAll<HTMLElement>(".chat-figure"))) {
-    const handle = handles.get(card);
-    if (!handle) continue;
-    if (await handle.save()) saved += 1;
+    const save = savers.get(card);
+    if (!save) continue;
+    if (await save()) saved += 1;
   }
   return saved;
 }

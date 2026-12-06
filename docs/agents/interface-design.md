@@ -1736,7 +1736,7 @@ button.
   in Explorer, not one a model makes in a fence.
 - **The status line reports the click, it is not a way to a folder.** On a
   drawing the green status line opens `figures/`; a link card has no folder, so
-  `buildCard` attaches that handler only to the kinds that save.
+  `createCardFrame` attaches that handler only to the kinds that save.
 - **There is nothing to save.** `save()` returns false — so "save all figures"
   steps over it — and `png()` throws, the contract `showUnrenderable` already
   uses. In a PDF export the card prints as the text it is.
@@ -1751,10 +1751,16 @@ drawing instructions and the assistant does not draw. Rendering is independent
 of the toggle — a `mermaid` fence anywhere in a reply, a pasted one included,
 still becomes the same card.
 
-- **Same frame, no save action.** The card is `.chat-figure` *plus*
-  `.chat-mermaid`: frame, caption bar, the undrawn placeholder and the invalid
-  state are the figure card's. There is nothing to save — the SVG is generated
-  by the renderer, not authored by the model.
+- **Same frame, same save action.** The card is `.chat-figure` *plus*
+  `.chat-mermaid`, built through `createCardFrame`: frame, caption bar, status
+  line, undrawn placeholder, invalid state and the save button are the figure
+  card's, so the two never drift apart. The button writes a PNG of the rendered
+  SVG at its `viewBox` resolution (`svgToPngBase64`, 2×, background
+  `--c-surface`) and stays disabled until the first render lands — a diagram
+  that failed has nothing to save and says so through the same status line. It
+  is the fourth kind to share `savePngAs`, and the diagram registers with
+  `registerFigureSave`, so a reply's "save all figures" button covers diagrams
+  as well.
 - **Mermaid bakes its colours into the SVG**, so it is themed where it is
   rendered: `themeVariables` come from the live element's tokens and the card
   re-renders on a theme or palette switch. CSS cannot repaint it.
@@ -1764,10 +1770,12 @@ still becomes the same card.
 - **The SVG is pruned before insertion** (`pruneMermaidSvg`): `script`,
   `foreignObject`, `on*` handlers and external references go. Mermaid's own
   `<style>` stays — it is scoped to that diagram's generated id.
-- **The export re-renders in the print palette.** The PDF/HTML export inlines
-  the drawn SVG; since the colours are baked, exporting a dark transcript would
-  otherwise put dark blocks on a white page, so the export renders each diagram
-  again with the print tokens.
+- **The export re-renders in the print palette; a save does not.** The PDF/HTML
+  export inlines the drawn SVG, and since the colours are baked, exporting a
+  dark transcript would otherwise put dark blocks on a white page — so the
+  export renders each diagram again with the print tokens. A save has the
+  opposite job: it rasterises the SVG on screen, so the PNG matches the palette
+  the card was drawn in.
 
 ### Markdown editor
 

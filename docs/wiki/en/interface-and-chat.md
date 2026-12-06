@@ -228,7 +228,7 @@ The assistant can draw, and a drawing arrives as a card in the transcript:
 
 - With the enhanced drawing toggle off, no drawing instructions are injected: the assistant stops drawing on its own, but a `mermaid` block you paste yourself still renders.
 - Flow charts can animate (`flow` sends a packet along each edge, `step` reveals ranks in order) without running a script, and `prefers-reduced-motion` is honoured twice — at build time and inside the emitted style.
-- Every figure has a save button: static drawings save as PNG, dynamic ones as HTML.
+- Every figure has a save button — `mermaid` diagrams included: static drawings and diagrams save as PNG, dynamic ones as HTML. A diagram is saved as it is drawn on screen (its palette is baked in); the assistant message's own button saves every card in the reply.
 - A drawing never leaks into the code path: it is rendered in the card, not in a code block above the answer.
 
 ## Message actions
@@ -239,7 +239,7 @@ Hover over a message to see its buttons:
 | --- | --- | --- |
 | Retry | Unfinished user message | Re-send that user message (e.g. after an error/interruption) |
 | Export PDF | Assistant message | Write the rendered message to a PDF file (no print dialog) |
-| Save | Drawing card | Save the figure as PNG (static) or HTML (dynamic) |
+| Save | Drawing / diagram card | Save the figure as PNG (static drawings and `mermaid` diagrams) or HTML (dynamic) |
 | Delete | Persisted message | Delete that row from the database |
 | Fork | Persisted message | Create a new session ending at that message, keeping the earlier context |
 

@@ -157,8 +157,13 @@ function parseFenceMeta(rest: string, body: string, kind: FigureKind): { title: 
   return { title, name };
 }
 
-/** The two kinds that hand a destination to the OS instead of drawing. */
-export function isLinkKind(kind: FigureKind): boolean {
+/**
+ * The two kinds that hand a destination to the OS instead of drawing.
+ *
+ * Takes any card kind: `mermaidDiagrams.ts` builds its cards through the shared
+ * frame and asks the same question with `"mermaid"`.
+ */
+export function isLinkKind(kind: string): boolean {
   return kind === "webbrowse" || kind === "webfile";
 }
 
@@ -397,11 +402,22 @@ export function extractFigures(
 }
 
 /**
+ * A saved card's file-name stem: `name` when it is a plain ASCII slug, else the
+ * caller's fallback — the index the transcript shows in the caption.
+ *
+ * The whitelist mirrors `figures.rs::sanitize_slug`, so a name that survives
+ * here is the name on disk. Shared with `mermaidDiagrams.ts`, whose cards save
+ * the same way.
+ */
+export function slugOr(name: string, fallback: string): string {
+  const trimmed = name.trim();
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(trimmed) ? trimmed : fallback;
+}
+
+/**
  * File-name stem for a saved figure: the model's `#name` when it is a plain
  * ASCII slug, else `fig-<n>` — the index the transcript shows in the caption.
  */
 export function figureSlug(figure: FigureSpec, index: number): string {
-  const name = figure.name.trim();
-  if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) return name;
-  return `fig-${index + 1}`;
+  return slugOr(figure.name, `fig-${index + 1}`);
 }

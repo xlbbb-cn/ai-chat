@@ -110,7 +110,7 @@ src/                       # React 19 + TS frontend
   utils/figurePng.ts       # SVG / canvas → base64 PNG (styles inlined, 2×)
   utils/svgSanitize.ts     # element allowlist / attribute blocklist for SVG
   utils/mermaidDiagrams.ts # `mermaid` fences → `.chat-mermaid` card (async
-                           # render, token colours, print re-render)
+                           # render, token colours, save PNG, print re-render)
   utils/fenceLines.ts      # fence scan shared by both extractors: CRLF, list
                            # indentation, dedent, slot column
   utils/slotTokens.ts      # U+2063 slot token ↔ element swap, shared by both

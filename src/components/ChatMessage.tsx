@@ -2061,7 +2061,8 @@ function ChatMessageRow({
               <FontAwesomeIcon icon={faFileArrowDown} />
             </button>
           )}
-          {figures.some((figure) => !figure.pending) && (
+          {(figures.some((figure) => !figure.pending) ||
+            diagrams.some((diagram) => !diagram.pending)) && (
             <button
               type="button"
               className="message-action-btn save-figures"

@@ -27,12 +27,18 @@
 
 import { t as text } from "../i18n";
 import {
+  addButton,
+  createCardFrame,
   figurePlaceholder,
+  registerFigureSave,
+  savePngAs,
   showUnrenderable,
   watchTheme,
   readToken,
   type FigurePlaceholder,
 } from "./figureCard";
+import { svgToPngBase64 } from "./figurePng";
+import { slugOr } from "./figures";
 import {
   INDENTED_CODE,
   fenceIsOpen,
@@ -400,24 +406,15 @@ function fitDiagram(svg: SVGSVGElement, viewport: HTMLElement): void {
 }
 
 function buildCard(spec: DiagramSpec, index: number, slotKey: string): DiagramHandle {
-  const figure = document.createElement("figure");
-  // The frame, caption bar and state styles are the figure card's: a chart is a
-  // chart whichever renderer drew it.
-  figure.className = "chat-figure chat-mermaid";
-  figure.dataset.figureKind = "mermaid";
-
-  const viewport = document.createElement("div");
-  viewport.className = "chat-figure-viewport";
-
-  const bar = document.createElement("figcaption");
-  bar.className = "chat-figure-bar";
-  const title = document.createElement("span");
-  title.className = "chat-figure-title";
-  title.textContent = spec.title || text("figure.diagramTitle", { index: index + 1 });
-  bar.append(title);
-
-  figure.append(viewport, bar);
-  figure.setAttribute("aria-label", title.textContent ?? "");
+  // The frame, caption bar, status line and hover-revealed actions are the
+  // figure card's (`createCardFrame`): a chart is a chart whichever renderer
+  // drew it, and the two must not drift apart in what a card *is*.
+  const parts = createCardFrame(
+    "mermaid",
+    spec.title || text("figure.diagramTitle", { index: index + 1 }),
+  );
+  const { figure, viewport } = parts;
+  figure.classList.add("chat-mermaid");
   sources.set(figure, spec.source);
 
   const handle: DiagramHandle = { element: figure, paint: () => {} };
@@ -428,6 +425,47 @@ function buildCard(spec: DiagramSpec, index: number, slotKey: string): DiagramHa
     return handle;
   }
 
+  // A save writes the diagram *as drawn on screen*: Mermaid baked the live
+  // palette into the SVG, so the file matches what was saved — the print
+  // palette belongs to the PDF export, which re-renders instead.
+  //
+  // There is nothing to rasterise until the first render lands, and a diagram
+  // that failed keeps the action disabled instead of writing an empty picture.
+  // The button therefore follows the card's state instead of being wired once:
+  // a save can be in flight while a theme switch re-renders, and the two must
+  // not re-enable each other.
+  let saving = false;
+  const button = addButton(parts.actions, text("figure.save"), "chat-figure-save", () => {
+    void save();
+  });
+  const syncSaveButton = (): void => {
+    button.disabled = saving || figure.dataset.figureState !== "ready";
+  };
+  syncSaveButton();
+
+  const png = async (): Promise<string> => {
+    // Looked up on the click, never captured: a theme switch replaces the
+    // `<svg>` the card holds, and what is saved must be what is showing.
+    const svg = viewport.querySelector<SVGSVGElement>("svg.chat-mermaid-svg");
+    if (!svg) throw new Error("diagram is not drawn yet");
+    return svgToPngBase64(svg, { background: readToken(figure, "--c-surface", "#ffffff") });
+  };
+
+  const save = (): Promise<boolean> => {
+    if (saving) return Promise.resolve(false);
+    saving = true;
+    return savePngAs(parts, button, slugOr(spec.title, `diagram-${index + 1}`), png).finally(
+      () => {
+        saving = false;
+        syncSaveButton();
+      },
+    );
+  };
+
+  // The message-level "save all figures" walks the cards of a reply; a diagram
+  // answers it here, through the same action its own button runs.
+  registerFigureSave(figure, save);
+
   // A diagram that cannot be drawn says so in one line and keeps its source a
   // click away, exactly like a figure (see `showUnrenderable`).
   const showSource = (reason: string) => {
@@ -437,6 +475,7 @@ function buildCard(spec: DiagramSpec, index: number, slotKey: string): DiagramHa
       source: spec.source.slice(0, 400),
     });
     showUnrenderable(figure, viewport, spec.source);
+    syncSaveButton();
   };
 
   let busy = false;
@@ -472,6 +511,7 @@ function buildCard(spec: DiagramSpec, index: number, slotKey: string): DiagramHa
         svg.setAttribute("aria-label", figure.getAttribute("aria-label") ?? "");
         fitDiagram(svg, viewport);
         figure.dataset.figureState = "ready";
+        syncSaveButton();
         placeholder?.settle();
       })
       .catch((error: unknown) => showSource(String(error)))
