@@ -952,6 +952,10 @@ pub(crate) async fn build_turn_tools(
         // built-in tools and the skill tools keep their layout.
         let mcp_tools_start = tools_list.len();
 
+        // Collect first, name second: a name only collides against the other
+        // entries of the batch (two servers sharing their 8-hex id hash), so
+        // the names are resolved once every server has answered.
+        let mut adapted: Vec<(mcp::McpServer, String, serde_json::Value)> = Vec::new();
         for server in enabled_servers.iter() {
             let listed = {
                 let mut pool = mcp_pool.lock().await;
@@ -960,13 +964,12 @@ pub(crate) async fn build_turn_tools(
             match listed {
                 Ok(server_tools) => {
                     for tool in server_tools {
-                        // Stable `mcp_<server-hash>_<name>` function name and
-                        // a description that names the server.
-                        if let Some((fn_name, actual_name, openai_tool)) =
+                        // The description names the server; `function.name` is
+                        // rewritten below, once the whole batch is known.
+                        if let Some((_default_name, actual_name, openai_tool)) =
                             mcp::adapt_tool_for_llm(server, &tool, config.background_tools)
                         {
-                            tools_list.push(openai_tool);
-                            mcp_tool_map.insert(fn_name, (server.clone(), actual_name));
+                            adapted.push((server.clone(), actual_name, openai_tool));
                         }
                     }
                 }
@@ -979,6 +982,27 @@ pub(crate) async fn build_turn_tools(
                             &format!("MCP server '{}' tools/list failed: {e}", server.name),
                         );
                     }
+                }
+            }
+        }
+
+        for (fn_name, server, actual_name, openai_tool) in mcp::resolve_adapted_names(adapted) {
+            tools_list.push(openai_tool);
+            // Nothing can collide any more except two tools of one server whose
+            // sanitized spellings match (`a.b` vs `a-b`); the later insert wins,
+            // so say it instead of advertising a duplicate function.
+            if mcp_tool_map
+                .insert(fn_name.clone(), (server.clone(), actual_name))
+                .is_some()
+            {
+                if let Ok(logger) = state.logger.lock() {
+                    logger.log(
+                        "WARN",
+                        &format!(
+                            "MCP server '{}' advertises a duplicate function name '{fn_name}': the earlier tool is shadowed",
+                            server.name
+                        ),
+                    );
                 }
             }
         }
@@ -1536,8 +1560,21 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
             *memory_tool_called = true;
         }
         let parsed: Value = serde_json::from_str(args).unwrap_or_default();
+        let is_mcp = mcp_tool_map.contains_key(name.as_str());
 
-        let blocked = match guard.blocked_notice(&session_id, name, failure_limit) {
+        // The failure limit governs MCP tools only: a built-in tool that fails
+        // is the *call's* fault (a wrong path, a bad argument, shell syntax)
+        // and retrying with better arguments is the recovery the loop is built
+        // for — disabling `run_shell` or `file_actions` for the rest of the
+        // session would strand the turn instead. An MCP tool fails from outside
+        // the process (dead server, schema drift), where no retry can help.
+        // See `turn_guard`.
+        let gate = if is_mcp {
+            guard.blocked_notice(&session_id, name, failure_limit)
+        } else {
+            None
+        };
+        let blocked = match gate {
             Some(notice) => Some(notice),
             None => match turn.record_tool_call() {
                 Some(stop) => {
@@ -1602,7 +1639,7 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
         }
 
         let concurrent = matches!(
-            tools::batch::call_mode(name, &parsed, mcp_tool_map.contains_key(name.as_str())),
+            tools::batch::call_mode(name, &parsed, is_mcp),
             tools::batch::CallMode::Concurrent
         );
         planned.push(PlannedCall {
@@ -1797,7 +1834,15 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
             let failed =
                 turn_guard::counts_as_failure(&result, turn_cancelled.load(Ordering::SeqCst));
             settled_ok = !failed;
-            if let Some(trip) = guard.record(&session_id, &call.name, failed, failure_limit) {
+            // Only MCP tools reach the breaker (see `turn_guard`). A
+            // background-routed call has not run yet either: its placeholder is
+            // not a success, so it must not reset a counter.
+            let trip = if !backgrounded && mcp_tool_map.contains_key(call.name.as_str()) {
+                guard.record(&session_id, &call.name, failed, failure_limit)
+            } else {
+                None
+            };
+            if let Some(trip) = trip {
                 result.push_str("\n\n");
                 result.push_str(&turn_guard::disabled_notice(
                     &call.name,

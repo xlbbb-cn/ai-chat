@@ -111,9 +111,9 @@ When a limit is spent the turn does not die mid-flight: a context-budget marker 
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `tool_failure_limit` | 3 | Consecutive failures before a tool is disabled for the rest of the session |
+| `tool_failure_limit` | 3 | Consecutive failures before that **MCP** tool is disabled for the rest of the session (built-in tools are exempt) |
 
-The counter is per session and per tool; one success resets it. A disabled tool stays advertised until the next turn (the prompt prefix, and its cache, stay stable) but is refused with a notice; it reappears in the payload on the next turn or after the limit is changed. The guard is shared between the main agent and its sub-agents, so a tool the chat gave up on does not keep failing in parallel.
+The counter is per session and per **MCP** tool; one success resets it. Built-in tools are never governed: a failure there is usually the call's own fault and the retry is the recovery, so their budget is the turn's tool-call limit instead. An MCP tool that fails *inside* the server answers with `result.isError` (its text is vendor-formatted, e.g. Playwright's `### Error`) and counts too — `extract_tool_result` turns the flag into the `MCP tool error` prefix the guard reads. A disabled tool stays advertised until the next turn (the prompt prefix, and its cache, stay stable) but is refused with a notice; it reappears in the payload on the next turn or after the limit is changed. The guard is shared between the main agent and its sub-agents, so an MCP tool the chat gave up on does not keep failing in parallel.
 
 ## Risk levels L0–L6
 

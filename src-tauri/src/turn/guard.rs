@@ -6,10 +6,25 @@
 //! * [`TurnBudget`] caps how many requests and tool calls one turn may use, so
 //!   a model that never stops asking for tools cannot burn the context window
 //!   (or the user's quota) forever.
-//! * [`ToolFailureGuard`] disables one tool for the rest of the *session* once
-//!   it failed `tool_failure_limit` times in a row. Repeating an identical
-//!   failing call is the most common way a loop wastes a turn; telling the
-//!   model the tool is disabled is what makes it switch approach.
+//! * [`ToolFailureGuard`] disables one **MCP** tool for the rest of the
+//!   *session* once it failed `tool_failure_limit` times in a row. Repeating
+//!   an identical failing call is the most common way a loop wastes a turn;
+//!   telling the model the tool is disabled is what makes it switch approach.
+//!
+//! The failure guard governs MCP tools only, and the ReAct loops decide that:
+//! they gate every call on `mcp_tool_map` before touching the guard.
+//!
+//! * A built-in tool failing is the *call's* fault — a wrong path, a bad
+//!   argument, shell syntax — and retrying with better arguments is exactly
+//!   what the loop should do. Disabling `run_shell`, `file_actions` or `memory`
+//!   for the rest of the session would strand the turn with no way back (the
+//!   last two are also required by self-evolution). Their budget is the turn's
+//!   tool-call limit, which ends the turn instead of blinding the model.
+//! * An MCP tool fails from outside the process: a dead server, schema drift,
+//!   a tool the server does not implement. No argument change can fix that, so
+//!   the call is cut off instead of being repeated. A tool that fails *inside*
+//!   the server arrives as `result.isError`, which `mcp::extract_tool_result`
+//!   turns into the `MCP tool error` prefix this module understands.
 //!
 //! Both limits come from Settings → Advanced; `0` means "no limit". Nothing in
 //! here touches Tauri types, so the behaviour is unit tested in isolation.
@@ -133,6 +148,12 @@ pub struct ToolTrip {
 /// app launch starts clean. The main agent, its helper and every sub-agent of
 /// the session share the same state, which is what makes "disabled for this
 /// session" true no matter which loop tries the call again.
+///
+/// Only MCP tool names are ever passed in. The check at the call sites is
+/// `mcp_tool_map` membership, never a name prefix: the spelling is a moving
+/// target (advertised MCP names are `f_<8 hex server hash>_<tool>` since they
+/// were shortened) and a built-in tool can share a prefix, so the registry —
+/// not the spelling — is the authority on what is an MCP tool.
 #[derive(Debug, Default)]
 pub struct ToolFailureGuard {
     sessions: Mutex<HashMap<String, HashMap<String, ToolState>>>,
@@ -323,38 +344,42 @@ mod tests {
     }
 
     /// Consecutive failures disable a tool once, then short-circuit every call.
+    ///
+    /// The fixtures use advertised MCP names on purpose: the loops gate on
+    /// `mcp_tool_map` membership before calling in, so nothing else ever
+    /// reaches this type (see the module note).
     #[test]
     fn failures_disable_the_tool_for_the_session() {
         let guard = ToolFailureGuard::default();
-        assert!(guard.blocked_notice("s1", "run_shell", 2).is_none());
+        assert!(guard.blocked_notice("s1", "f_ab12cd34_shell", 2).is_none());
 
-        assert_eq!(guard.record("s1", "run_shell", true, 2), None);
-        assert!(guard.blocked_notice("s1", "run_shell", 2).is_none());
+        assert_eq!(guard.record("s1", "f_ab12cd34_shell", true, 2), None);
+        assert!(guard.blocked_notice("s1", "f_ab12cd34_shell", 2).is_none());
 
         let trip = guard
-            .record("s1", "run_shell", true, 2)
+            .record("s1", "f_ab12cd34_shell", true, 2)
             .expect("the second consecutive failure trips the limit");
         assert_eq!(trip.failures, 2);
 
         // Already disabled: reported once, never counted again.
-        assert_eq!(guard.record("s1", "run_shell", true, 2), None);
+        assert_eq!(guard.record("s1", "f_ab12cd34_shell", true, 2), None);
         assert!(guard
-            .blocked_notice("s1", "run_shell", 2)
+            .blocked_notice("s1", "f_ab12cd34_shell", 2)
             .expect("a disabled tool is short-circuited")
             .contains("TOOL DISABLED FOR THIS SESSION"));
-        assert!(guard.disabled_tools("s1").contains("run_shell"));
+        assert!(guard.disabled_tools("s1").contains("f_ab12cd34_shell"));
     }
 
     /// A successful call resets the counter: only *consecutive* failures count.
     #[test]
     fn success_resets_the_failure_count() {
         let guard = ToolFailureGuard::default();
-        assert_eq!(guard.record("s1", "file_actions", true, 2), None);
-        assert_eq!(guard.record("s1", "file_actions", false, 2), None);
-        assert_eq!(guard.record("s1", "file_actions", true, 2), None);
+        assert_eq!(guard.record("s1", "f_ab12cd34_files", true, 2), None);
+        assert_eq!(guard.record("s1", "f_ab12cd34_files", false, 2), None);
+        assert_eq!(guard.record("s1", "f_ab12cd34_files", true, 2), None);
         assert!(guard.disabled_tools("s1").is_empty());
         // The next failure is the second one in a row and trips.
-        assert!(guard.record("s1", "file_actions", true, 2).is_some());
+        assert!(guard.record("s1", "f_ab12cd34_files", true, 2).is_some());
     }
 
     /// Sessions are independent, and `limit = 0` never disables anything.
@@ -362,28 +387,28 @@ mod tests {
     fn sessions_are_isolated_and_zero_disables_the_guard() {
         let guard = ToolFailureGuard::default();
         for _ in 0..5 {
-            assert_eq!(guard.record("s1", "run_cmd", true, 0), None);
-            assert!(guard.blocked_notice("s1", "run_cmd", 0).is_none());
+            assert_eq!(guard.record("s1", "f_ab12cd34_scan", true, 0), None);
+            assert!(guard.blocked_notice("s1", "f_ab12cd34_scan", 0).is_none());
         }
         assert!(guard.disabled_tools("s1").is_empty());
 
         for _ in 0..2 {
-            guard.record("s1", "run_cmd", true, 2);
+            guard.record("s1", "f_ab12cd34_scan", true, 2);
         }
-        assert!(guard.disabled_tools("s1").contains("run_cmd"));
+        assert!(guard.disabled_tools("s1").contains("f_ab12cd34_scan"));
         assert!(guard.disabled_tools("s2").is_empty());
-        assert!(guard.blocked_notice("s2", "run_cmd", 2).is_none());
+        assert!(guard.blocked_notice("s2", "f_ab12cd34_scan", 2).is_none());
     }
 
     /// `reset_all` releases everything (limit reconfigured in Settings).
     #[test]
     fn reset_all_releases_disabled_tools() {
         let guard = ToolFailureGuard::default();
-        guard.record("s1", "run_cmd", true, 1).expect("trips at 1");
+        guard.record("s1", "f_ab12cd34_scan", true, 1).expect("trips at 1");
         assert!(!guard.disabled_tools("s1").is_empty());
         guard.reset_all();
         assert!(guard.disabled_tools("s1").is_empty());
-        assert!(guard.blocked_notice("s1", "run_cmd", 1).is_none());
+        assert!(guard.blocked_notice("s1", "f_ab12cd34_scan", 1).is_none());
     }
 
     /// The three error prefixes the tool layer emits are recognised.
@@ -405,12 +430,12 @@ mod tests {
     #[test]
     fn cancelled_results_never_count_as_failures() {
         let guard = ToolFailureGuard::default();
-        let cancelled = "Error: run_shell failed: cancelled by the user";
+        let cancelled = "Error: f_ab12cd34_shell failed: cancelled by the user";
 
         for _ in 0..5 {
             let failed = counts_as_failure(cancelled, true);
             assert!(!failed);
-            assert_eq!(guard.record("s1", "run_shell", failed, 3), None);
+            assert_eq!(guard.record("s1", "f_ab12cd34_shell", failed, 3), None);
         }
         assert!(guard.disabled_tools("s1").is_empty());
 

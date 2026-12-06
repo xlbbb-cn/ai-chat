@@ -653,9 +653,9 @@ const zhTW: Messages = {
       maxRoundsHint: "每回合的模型請求數。0 = 不限制（上限 1000）。",
       maxToolCalls: "單輪最大工具呼叫次數",
       maxToolCallsHint: "每回合的工具呼叫次數。0 = 不限制（上限 5000）。",
-      toolFailureLimit: "工具連續失敗次數上限",
+      toolFailureLimit: "MCP 工具連續失敗次數上限",
       toolFailureLimitHint:
-        "工具連續失敗這麼多次後停用。0 = 從不停用（上限 50）。",
+        "MCP 工具連續失敗這麼多次後停用，內建工具不受此限。0 = 從不停用（上限 50）。",
       maxConcurrentTurns: "最大並行工作階段數",
       maxConcurrentTurnsHint:
         "單一視窗內可同時執行的回合數。0 = 不限制（上限 16）。",

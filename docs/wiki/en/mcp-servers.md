@@ -126,8 +126,8 @@ After enabling a server, the app calls `tools/list` and converts each tool to an
 {
   "type": "function",
   "function": {
-    "name": "<raw MCP tool name>",
-    "description": "<description> [MCP: <server name>]",
+    "name": "f_<8 hex server hash>_<tool name>",
+    "description": "[MCP: <server name>] <description>",
     "parameters": { "...": "inputSchema" }
   }
 }
@@ -135,8 +135,10 @@ After enabling a server, the app calls `tools/list` and converts each tool to an
 
 Notes:
 
-- Tool names are **not** prefixed with the server name; the MCP server's own name is used.
-- If two servers expose the same tool name, calls may be ambiguous; enable only what you need, or choose servers without name collisions.
+- The advertised name carries a short hash of the server id (`f_` + 8 hex digits + `_` + tool name), so two servers exposing the same tool never shadow each other. The hash comes from the id, not the list position, so renaming, reordering or disabling another server never makes a name drift. If two servers do share those eight digits, the colliding entry grows its hash segment to 10 / 12 / 14 / 16 hex until the name is unique — the winner is picked by the **full** id hash, never by the roster order, so enabling or disabling another server renames nothing.
+- A function name is capped at 64 characters (the model API's limit). A longer tool name is cut and finished with `_<6 hex digits>` taken from the **original** name, so two long names of one server never collapse onto a single function.
+- The tool-name part keeps ASCII letters, digits and underscores only (anything else becomes `_`), which the function-name format requires.
+- The description keeps the server's own text, prefixed with `[MCP: <server name>]`.
 - The app routes calls to the right server and executes `tools/call`.
 - Every call writes an MCP diagnostic log entry and an interaction log entry.
 

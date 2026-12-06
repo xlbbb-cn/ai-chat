@@ -88,7 +88,7 @@ Rules worth knowing:
 | `workspace_history` | string[] | `[]` | Recently used workspaces (newest first, max 10); rendered as a picker in Settings → Workspace |
 | `main_agent_max_rounds` | number | `40` | Requests the main agent may spend per turn (Settings → Advanced); `0` = unlimited, clamped to ≤ 1000 |
 | `main_agent_max_tool_calls` | number | `120` | Tool calls per turn; `0` = unlimited, clamped to ≤ 5000 |
-| `tool_failure_limit` | number | `3` | Consecutive failures before a tool is disabled for the rest of the session; `0` = off |
+| `tool_failure_limit` | number | `3` | Consecutive failures before that **MCP** tool is disabled for the rest of the session (built-in tools are exempt); `0` = off |
 | `auto_accept_confirm_kinds` | string[] | `[]` | Auto-accept kinds; `"*"` = all |
 
 `selected_tools` values:

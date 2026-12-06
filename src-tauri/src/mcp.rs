@@ -535,7 +535,7 @@ pub fn save_workspace_servers(workspace_dir: &Path, servers: &[McpServer]) -> Re
 ///
 /// The app-data entry wins when both files describe the same id: it is the one
 /// the user sees in the panel and can always edit, and a duplicated id would
-/// otherwise produce two servers answering to one `mcp_<hash>_…` tool prefix.
+/// otherwise produce two servers answering to one `f_<hash>_…` tool prefix.
 pub fn merge_rosters(panel: Vec<McpServer>, workspace: Vec<McpServer>) -> Vec<McpServer> {
     let mut merged = panel;
     for server in workspace {
@@ -954,11 +954,12 @@ async fn test_http_mcp_server(server: &McpServer) -> Result<String, String> {
 // ─── LLM integration helpers ──────────────────────────────────────────────────
 
 /// Sanitize a string so it can be used as part of an OpenAI function name.
-/// Allowed chars: letters, digits, underscores.
+/// Allowed chars: ASCII letters, digits, underscores — `is_alphanumeric` would
+/// keep CJK and the provider rejects the whole payload for it.
 pub fn sanitize_fn_name(s: &str) -> String {
     s.chars()
         .map(|c| {
-            if c.is_alphanumeric() || c == '_' {
+            if c.is_ascii_alphanumeric() || c == '_' {
                 c
             } else {
                 '_'
@@ -2035,7 +2036,7 @@ fn convert_mcp_tools(mcp_tools: Vec<serde_json::Value>) -> Vec<serde_json::Value
 /// appear in a deterministic order. Their source order comes from
 /// `tools/list`, which some servers do not keep stable across restarts, and a
 /// changed tools payload re-keys the entire request prefix. Adapted function
-/// names are already unique and stable (`mcp_<server-hash>_<name>`), so
+/// names are already unique and stable (`f_<server-hash>_<name>`), so
 /// sorting by that name fully determines the order regardless of how the
 /// servers or their tool lists are enumerated.
 pub fn sort_adapted_tools(tools: &mut [serde_json::Value]) {
@@ -2048,9 +2049,139 @@ pub fn sort_adapted_tools(tools: &mut [serde_json::Value]) {
     tools.sort_by(|left, right| key(left).cmp(&key(right)));
 }
 
+/// Provider limit for one advertised function name.
+const FN_NAME_MAX: usize = 64;
+/// Hex digits of the server-id hash inside an advertised name. Eight hex
+/// characters (32 bits) separate a few dozen servers with room to spare, and
+/// every character saved here is one more the tool name keeps.
+const FN_SERVER_HASH_LEN: usize = 8;
+/// Longest server-hash segment used to break a collision: the width of the
+/// full 64-bit id hash.
+const FN_SERVER_HASH_MAX: usize = 16;
+/// How much the server-hash segment grows per collision round.
+const FN_SERVER_HASH_STEP: usize = 2;
+/// Hex digits appended when a tool name has to be shortened.
+const FN_NAME_DIGEST_LEN: usize = 6;
+
+/// A short, stable hex digest, left-truncated to `len` characters.
+fn short_hash(value: &str, len: usize) -> String {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    let hex = format!("{:016x}", hasher.finish());
+    hex[..len.min(hex.len())].to_string()
+}
+
+/// One advertised name: `f_<hash_len hex server hash>_<tool>`, never longer
+/// than [`FN_NAME_MAX`].
+///
+/// `f_` + the server hash + a separator costs 11 characters at the default
+/// width, so a tool name keeps 53 of the provider's 64. A longer name is cut
+/// and finished with `_<6 hex>` of the **original** name: without that tail two
+/// long names on one server would collapse onto a single function name — the
+/// payload would carry two identical entries and the failure guard in
+/// `turn_guard` would count them as one tool.
+fn fn_name_of(server_id: &str, actual_name: &str, hash_len: usize) -> String {
+    let safe_name = sanitize_fn_name(actual_name);
+    let prefix = format!("f_{}_", short_hash(server_id, hash_len));
+    let room = FN_NAME_MAX - prefix.chars().count();
+    if safe_name.chars().count() <= room {
+        return format!("{prefix}{safe_name}");
+    }
+    let keep = room - 1 - FN_NAME_DIGEST_LEN;
+    let head: String = safe_name.chars().take(keep).collect();
+    format!(
+        "{prefix}{head}_{}",
+        short_hash(actual_name, FN_NAME_DIGEST_LEN)
+    )
+}
+
+/// The advertised function name of one MCP tool, at the default hash width.
+///
+/// The server hash is a hash of the id, not the array index, so names do not
+/// drift when the server list is reordered or a server is disabled. A batch
+/// that has to be collision-free goes through [`resolve_fn_names`] instead.
+pub fn advertised_fn_name(server_id: &str, actual_name: &str) -> String {
+    fn_name_of(server_id, actual_name, FN_SERVER_HASH_LEN)
+}
+
+/// Advertise a whole batch at once, so a name collision can be resolved.
+///
+/// `f_<8 hex>_<tool>` has exactly one collision worth guarding: two servers
+/// whose ids hash to the same 32 bits while exposing the same tool name (about
+/// one chance in four billion per pair). The entry that wins — ranked by the
+/// **full** id hash and then the tool name, never by the roster order, so that
+/// enabling or disabling an unrelated server cannot renumber anything — keeps
+/// the short form; the others grow their hash segment (10, 12, 14, 16 hex)
+/// until every name is unique. Different widths can never produce the same
+/// string, so the loop always converges; a pair whose ids hash alike down to
+/// the last nibble is separated by width alone (the loser carries the full
+/// 16-hex segment), which is still one distinct, working name each.
+///
+/// Two tools of *one* server cannot be separated this way — the segment is
+/// theirs in common — so a pair whose sanitized spellings match (`a.b` against
+/// `a-b`) still collides; that is what the caller's warning is for.
+pub fn resolve_fn_names(items: &[(String, String)]) -> Vec<String> {
+    let mut names: Vec<String> = items
+        .iter()
+        .map(|(server_id, actual_name)| advertised_fn_name(server_id, actual_name))
+        .collect();
+    let mut hash_lens = vec![FN_SERVER_HASH_LEN; items.len()];
+
+    loop {
+        let mut groups: std::collections::HashMap<String, Vec<usize>> =
+            std::collections::HashMap::new();
+        for (index, name) in names.iter().enumerate() {
+            groups.entry(name.clone()).or_default().push(index);
+        }
+        let mut bumped = false;
+        for mut group in groups.into_values().filter(|group| group.len() > 1) {
+            group.sort_by(|&left, &right| {
+                short_hash(&items[left].0, FN_SERVER_HASH_MAX)
+                    .cmp(&short_hash(&items[right].0, FN_SERVER_HASH_MAX))
+                    .then_with(|| items[left].1.cmp(&items[right].1))
+            });
+            for &index in group.iter().skip(1) {
+                if hash_lens[index] >= FN_SERVER_HASH_MAX {
+                    continue;
+                }
+                hash_lens[index] = (hash_lens[index] + FN_SERVER_HASH_STEP).min(FN_SERVER_HASH_MAX);
+                names[index] = fn_name_of(&items[index].0, &items[index].1, hash_lens[index]);
+                bumped = true;
+            }
+        }
+        if !bumped {
+            return names;
+        }
+    }
+}
+
+/// [`resolve_fn_names`] over an already adapted batch: each `function.name` is
+/// replaced by the resolved name and handed back with it.
+pub fn resolve_adapted_names(
+    adapted: Vec<(McpServer, String, serde_json::Value)>,
+) -> Vec<(String, McpServer, String, serde_json::Value)> {
+    let pairs: Vec<(String, String)> = adapted
+        .iter()
+        .map(|(server, actual_name, _)| (server.id.clone(), actual_name.clone()))
+        .collect();
+    let names = resolve_fn_names(&pairs);
+    adapted
+        .into_iter()
+        .zip(names)
+        .map(|((server, actual_name, mut tool), fn_name)| {
+            if let Some(function) = tool.get_mut("function") {
+                function["name"] = serde_json::Value::String(fn_name.clone());
+            }
+            (fn_name, server, actual_name, tool)
+        })
+        .collect()
+}
+
 /// Turn one converted MCP tool into the function schema advertised to the
-/// model: a stable `mcp_<server-hash>_<name>` function name (at most 64
-/// characters, the provider limit) and a description that names the server.
+/// model: a stable [`advertised_fn_name`] and a description that names the
+/// server.
 ///
 /// Both the main agent and `llm` sub-agents use this, so a tool keeps the same
 /// name wherever it is injected.
@@ -2060,19 +2191,7 @@ pub fn adapt_tool_for_llm(
     background: bool,
 ) -> Option<(String, String, serde_json::Value)> {
     let actual_name = tool["function"]["name"].as_str()?.to_string();
-    let safe_name = sanitize_fn_name(&actual_name);
-    // Use a stable short hash of the server id instead of the array index, so
-    // tool names don't drift when the server list is reordered or a server is
-    // disabled.
-    let server_hash = {
-        use std::collections::hash_map::DefaultHasher;
-        use std::hash::{Hash, Hasher};
-        let mut hasher = DefaultHasher::new();
-        server.id.hash(&mut hasher);
-        format!("{:x}", hasher.finish())
-    };
-    let raw_fn = format!("mcp_{server_hash}_{safe_name}");
-    let fn_name: String = raw_fn.chars().take(64).collect();
+    let fn_name = advertised_fn_name(&server.id, &actual_name);
 
     let mut openai_tool = tool.clone();
     openai_tool["function"]["name"] = serde_json::json!(fn_name);
@@ -2422,7 +2541,26 @@ async fn invoke_tool_stream_http(
 }
 
 /// Extract a string result from an MCP tools/call response result.
+///
+/// A tool that fails *inside* the server is still a successful JSON-RPC
+/// response: the spec carries the verdict in `result.isError`, and the text is
+/// whatever that server chose to write (Playwright writes `### Error\n…`).
+/// Everything else in the app judges a result by its **prefix**
+/// (`turn_guard::tool_output_is_error` — the transcript row's error line and
+/// the tool-failure guard), so the flag becomes the `MCP tool error` prefix
+/// here, at the one place all five transports (stdio pool, isolated stdio, SSE,
+/// HTTP, streamable HTTP) return through. Without it a failing MCP tool read as
+/// a success: its row stayed green and the failure limit could never trip.
 fn extract_tool_result(result: &serde_json::Value) -> String {
+    let body = extract_tool_result_text(result);
+    if result["isError"].as_bool() == Some(true) {
+        return format!("MCP tool error: {body}");
+    }
+    body
+}
+
+/// The readable body of a tools/call result, `isError` aside.
+fn extract_tool_result_text(result: &serde_json::Value) -> String {
     // MCP result content is usually an array of content blocks
     if let Some(content) = result["content"].as_array() {
         let parts: Vec<String> = content
@@ -2441,11 +2579,39 @@ fn extract_tool_result(result: &serde_json::Value) -> String {
     serde_json::to_string_pretty(result).unwrap_or_default()
 }
 
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tool that fails inside the server answers with a *successful*
+    /// JSON-RPC response whose verdict is `result.isError`, and with text the
+    /// server formatted itself (Playwright: "### Error"). The transcript row
+    /// and `turn_guard` only read prefixes, so `extract_tool_result` is where
+    /// the flag has to become one — otherwise the failure is invisible.
+    #[test]
+    fn iserror_results_read_as_tool_failures() {
+        let failed = serde_json::json!({
+            "content": [{ "type": "text", "text": "### Error\nError: no such element" }],
+            "isError": true
+        });
+        let text = extract_tool_result(&failed);
+        assert!(text.starts_with("MCP tool error: "), "got {text}");
+        assert!(crate::turn_guard::tool_output_is_error(&text));
+        assert!(text.contains("no such element"));
+
+        // Success keeps the server's text untouched.
+        let ok = serde_json::json!({
+            "content": [{ "type": "text", "text": "Clicked" }],
+            "isError": false
+        });
+        assert_eq!(extract_tool_result(&ok), "Clicked");
+
+        // Older servers omit the flag: absent means "not an error".
+        let plain = serde_json::json!({ "content": [{ "type": "text", "text": "ok" }] });
+        let text = extract_tool_result(&plain);
+        assert_eq!(text, "ok");
+        assert!(!crate::turn_guard::tool_output_is_error(&text));
+    }
 
     fn test_server() -> McpServer {
         McpServer {
@@ -2477,14 +2643,122 @@ mod tests {
 
         let (name, actual, adapted) = adapt_tool_for_llm(&server, &tool, false).expect("adapts");
         assert_eq!(actual, "read file");
-        assert!(name.starts_with("mcp_"));
         assert!(name.len() <= 64);
+        // `f_<8 hex server hash>_<sanitized tool>`: the hash segment is what the
+        // UI matches on, so its length is part of the contract.
+        let parts: Vec<&str> = name.splitn(3, '_').collect();
+        assert_eq!(parts.len(), 3, "{name}");
+        assert_eq!(parts[0], "f");
+        assert_eq!(parts[1].len(), 8, "{name}");
+        assert!(parts[1].chars().all(|c| c.is_ascii_hexdigit()), "{name}");
+        assert_eq!(parts[2], "read_file");
         assert_eq!(adapted["function"]["name"], name);
         assert_eq!(adapted["function"]["description"], "[MCP: Files] Reads a file");
 
         // The same server + tool always yields the same advertised name.
         let (again, _, _) = adapt_tool_for_llm(&server, &tool, false).expect("adapts twice");
         assert_eq!(name, again);
+    }
+
+    /// Two long tool names of one server differ only after the 64-char cap, so
+    /// the shortened form keeps a digest of the original name — otherwise the
+    /// payload would carry two identical functions and `turn_guard` would count
+    /// their failures as one tool.
+    #[test]
+    fn long_tool_names_stay_distinct_and_within_the_provider_limit() {
+        let server = test_server();
+        let stem = "a_very_long_descriptive_tool_name_that_keeps_going_and_going_on";
+        let long = |tail: &str| {
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": format!("{stem}_{tail}"),
+                    "description": "",
+                    "parameters": { "type": "object", "properties": {} }
+                }
+            })
+        };
+        let (left, _, _) = adapt_tool_for_llm(&server, &long("left"), false).expect("adapts");
+        let (right, _, _) = adapt_tool_for_llm(&server, &long("right"), false).expect("adapts");
+        assert!(left.len() <= 64, "{left}");
+        assert!(right.len() <= 64, "{right}");
+        assert_ne!(left, right);
+
+        // A name that fits is never digested: the readable spelling is kept.
+        let short = serde_json::json!({
+            "type": "function",
+            "function": {
+                "name": "click",
+                "description": "",
+                "parameters": { "type": "object", "properties": {} }
+            }
+        });
+        let (name, _, _) = adapt_tool_for_llm(&server, &short, false).expect("adapts");
+        assert!(name.ends_with("_click"), "{name}");
+    }
+
+    /// Two server ids whose 8-hex hash prefixes collide while their full hashes
+    /// differ — the one case the resolver exists for. Found by scanning, which
+    /// costs a few milliseconds (2^16 tries for a 32-bit collision).
+    fn colliding_ids() -> (String, String) {
+        let mut seen: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        for index in 0..2_000_000u32 {
+            let id = format!("server-{index}");
+            let prefix = short_hash(&id, FN_SERVER_HASH_LEN);
+            match seen.get(&prefix) {
+                Some(previous)
+                    if short_hash(previous, FN_SERVER_HASH_MAX)
+                        != short_hash(&id, FN_SERVER_HASH_MAX) =>
+                {
+                    return (previous.clone(), id);
+                }
+                Some(_) => {}
+                None => {
+                    seen.insert(prefix, id);
+                }
+            }
+        }
+        panic!("no colliding id pair found");
+    }
+
+    /// Two servers with the same 8-hex prefix and the same tool name must end up
+    /// with different advertised names, and the outcome must not depend on which
+    /// one is listed first.
+    #[test]
+    fn colliding_server_hashes_get_a_longer_segment() {
+        let (left, right) = colliding_ids();
+        let items = vec![
+            (left.clone(), "read_file".to_string()),
+            (right.clone(), "read_file".to_string()),
+        ];
+        let names = resolve_fn_names(&items);
+        assert_ne!(names[0], names[1]);
+        for name in &names {
+            assert!(name.starts_with("f_"));
+            assert!(name.chars().count() <= FN_NAME_MAX);
+        }
+        // Order independence: the same pair, listed the other way round, keeps
+        // its names (only the roster order changed, not the identity).
+        let reversed = vec![items[1].clone(), items[0].clone()];
+        let reversed_names = resolve_fn_names(&reversed);
+        assert_eq!(reversed_names[0], names[1]);
+        assert_eq!(reversed_names[1], names[0]);
+    }
+
+    /// A pair the hash segment can never separate (same id, same tool) must
+    /// still terminate — the width keeps them apart instead of the digest
+    /// content, and nothing spins up to `FN_SERVER_HASH_MAX` forever.
+    #[test]
+    fn identical_servers_do_not_loop_forever() {
+        let items = vec![
+            ("same-server".to_string(), "click".to_string()),
+            ("same-server".to_string(), "click".to_string()),
+        ];
+        let names = resolve_fn_names(&items);
+        assert_ne!(names[0], names[1]);
+        for name in &names {
+            assert!(name.chars().count() <= FN_NAME_MAX);
+        }
     }
 
     #[test]

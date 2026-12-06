@@ -127,12 +127,18 @@ const TOOL_KINDS: Record<string, ToolKind> = {
 };
 
 /**
- * Family prefixes. An MCP tool is named per server (`mcp_<hash>_<tool>`, see
- * `mcp.rs`), so its exact name is not knowable here; the prefix is the only
- * stable part.
+ * An MCP tool's advertised name: `f_<8 hex server hash>_<tool>` (`mcp.rs`).
+ * Matching the hash segment, not a bare `f_`, keeps an ordinary tool whose
+ * name happens to start with `f_` out of the MCP family. The `mcp_<hash>_`
+ * spelling is the pre-shortening form: rows already written to the
+ * interaction log must keep their MCP tag when the Monitor replays them.
+ */
+const MCP_TOOL_NAME = /^(?:f_[0-9a-f]{8}|mcp_[0-9a-f]{1,16})_/;
+
+/**
+ * Family prefixes for the families whose name shape is open-ended.
  */
 const PREFIX_KINDS: [prefix: string, kind: ToolKind][] = [
-  ["mcp_", EXTERNAL_KIND],
   ["plugin_", { kind: "external", icon: faScrewdriverWrench }],
   ["todo_", { kind: "plan", icon: faListCheck }],
   ["memory_", { kind: "knowledge", icon: faBrain }],
@@ -159,6 +165,7 @@ export function toolKind(
   }
   const exact = TOOL_KINDS[name];
   if (exact) return exact;
+  if (MCP_TOOL_NAME.test(name)) return EXTERNAL_KIND;
   for (const [prefix, kind] of PREFIX_KINDS) {
     if (name.startsWith(prefix)) return kind;
   }

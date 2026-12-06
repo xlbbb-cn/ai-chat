@@ -88,7 +88,7 @@ Rabbit Chat Studio 的配置分两层：
 | `workspace_history` | string[] | `[]` | 最近用过的工作区（新的在前，最多 10 个），在 设置 → 工作区 里作为选择器 |
 | `main_agent_max_rounds` | number | `40` | 主智能体每轮可用请求数（设置 → 高级）；`0` 不限，上限 1000 |
 | `main_agent_max_tool_calls` | number | `120` | 每轮工具调用数；`0` 不限，上限 5000 |
-| `tool_failure_limit` | number | `3` | 连续失败多少次后该工具在本次会话余下时间被禁用；`0` 关闭 |
+| `tool_failure_limit` | number | `3` | 连续失败多少次后该 **MCP** 工具在本次会话余下时间被禁用（内置工具不受此守卫）；`0` 关闭 |
 | `auto_accept_confirm_kinds` | string[] | `[]` | 自动接受的确认类型；`"*"` 全部 |
 
 `selected_tools` 取值：

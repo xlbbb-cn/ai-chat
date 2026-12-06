@@ -735,9 +735,9 @@ const en = {
       maxRoundsHint: "Model requests per turn. 0 = unlimited (max 1000).",
       maxToolCalls: "Max tool calls per turn",
       maxToolCallsHint: "Tool calls per turn. 0 = unlimited (max 5000).",
-      toolFailureLimit: "Disable a tool after N failures",
+      toolFailureLimit: "Disable an MCP tool after N failures",
       toolFailureLimitHint:
-        "Disable a tool after this many failures in a row. 0 = never (max 50).",
+        "Disable an MCP tool after N failures in a row; built-ins exempt. 0 = off (max 50).",
       maxConcurrentTurns: "Max concurrent sessions",
       maxConcurrentTurnsHint:
         "Turns that may run at once in one window. 0 = unlimited (max 16).",

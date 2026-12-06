@@ -537,6 +537,9 @@ fn server_report(state: &AppState, server: &mcp::McpServer, tools: &[Value]) -> 
     let advertised: Vec<Value> = tools
         .iter()
         .filter_map(|tool| {
+            // The default spelling: a turn builder may grow the hash segment
+            // when two servers collide (`mcp::resolve_fn_names`), and one
+            // server on its own cannot know that it happened.
             let (fn_name, actual_name, _) = mcp::adapt_tool_for_llm(server, tool, false)?;
             Some(json!({
                 "advertised_name": fn_name,

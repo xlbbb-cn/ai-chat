@@ -63,15 +63,18 @@ pub(crate) async fn load_enabled_mcp_tools(
         .filter(|server| server.enabled)
         .collect();
 
+    // Collect first, name second: a name only collides against the other
+    // entries of the batch, so the names are resolved once every server has
+    // answered (`mcp::resolve_fn_names`).
+    let mut adapted: Vec<(mcp::McpServer, String, Value)> = Vec::new();
     for server in enabled_servers {
         match mcp::get_server_tools_in(&state, session, &server, owner).await {
             Ok(server_tools) => {
                 for tool in server_tools {
-                    if let Some((fn_name, actual_name, openai_tool)) =
+                    if let Some((_default_name, actual_name, openai_tool)) =
                         mcp::adapt_tool_for_llm(&server, &tool, false)
                     {
-                        tools_out.push(openai_tool);
-                        tool_map.insert(fn_name, (server.clone(), actual_name));
+                        adapted.push((server.clone(), actual_name, openai_tool));
                     }
                 }
             }
@@ -87,6 +90,11 @@ pub(crate) async fn load_enabled_mcp_tools(
                 }
             }
         }
+    }
+
+    for (fn_name, server, actual_name, openai_tool) in mcp::resolve_adapted_names(adapted) {
+        tools_out.push(openai_tool);
+        tool_map.insert(fn_name, (server, actual_name));
     }
 
     // Prompt-cache stability: the tools payload opens the request prefix, so
@@ -1157,15 +1165,19 @@ pub(crate) async fn run_llm_agent_body(
                         None,
                     );
                     let parsed: Value = serde_json::from_str(args).unwrap_or_default();
-                    // Session-level gate: a tool disabled after repeated
-                    // failures never runs again. The call is still answered —
-                    // the protocol needs one `tool` message per `tool_call_id`.
-                    let blocked = app.state::<AppState>().tool_guard.blocked_notice(
-                        session_id,
-                        name,
-                        failure_limit,
-                    );
                     let is_mcp = mcp_tool_map.contains_key(name.as_str());
+                    // Session-level gate, MCP only (`turn_guard`): a disabled
+                    // MCP tool never runs again. The call is still answered —
+                    // the protocol needs one `tool` message per `tool_call_id`.
+                    let blocked = if is_mcp {
+                        app.state::<AppState>().tool_guard.blocked_notice(
+                            session_id,
+                            name,
+                            failure_limit,
+                        )
+                    } else {
+                        None
+                    };
                     let concurrent = blocked.is_none()
                         && !is_mcp
                         && !matches!(name.as_str(), "mbus")
@@ -1324,14 +1336,24 @@ pub(crate) async fn run_llm_agent_body(
                     else {
                         break;
                     };
-                    let failed = crate::turn_guard::tool_output_is_error(&result);
-                    if call.blocked.is_none() {
-                        if let Some(trip) = app.state::<AppState>().tool_guard.record(
+                    let failed = crate::turn_guard::counts_as_failure(
+                        &result,
+                        cancelled.load(Ordering::SeqCst),
+                    );
+                    // Only MCP tools reach the breaker (`turn_guard`); `failed`
+                    // still colours the task row for everyone.
+                    let trip = if mcp_tool_map.contains_key(call.name.as_str()) {
+                        app.state::<AppState>().tool_guard.record(
                             session_id,
                             &call.name,
                             failed,
                             failure_limit,
-                        ) {
+                        )
+                    } else {
+                        None
+                    };
+                    if call.blocked.is_none() {
+                        if let Some(trip) = trip {
                             result.push_str("\n\n");
                             result.push_str(&crate::turn_guard::disabled_notice(
                                 &call.name,
