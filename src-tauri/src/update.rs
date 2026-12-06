@@ -24,6 +24,12 @@ const REPO_SLUG: &str = "xlbbb-cn/ai-chat";
 const RELEASES_URL: &str = "https://api.github.com/repos/xlbbb-cn/ai-chat/releases?per_page=20";
 /// Only these URLs may be handed to the OS by `open_release_page`.
 const RELEASE_URL_PREFIX: &str = "https://github.com/xlbbb-cn/ai-chat/";
+/// Download mirror for the Simplified-Chinese interface: `github.com` release
+/// assets are often unreachable from mainland China, so downloads go through
+/// `gh-proxy.com` there (see [`download_candidates`]).
+const GH_PROXY_PREFIX: &str = "https://gh-proxy.com/";
+/// Only asset URLs carry this prefix; the GitHub API call is never proxied.
+const GITHUB_URL_PREFIX: &str = "https://github.com/";
 /// Emit at most one progress event per this many downloaded bytes.
 const PROGRESS_STEP: u64 = 256 * 1024;
 /// Assets scoring at or above this value are marked as recommended for this machine.
@@ -408,16 +414,52 @@ fn sanitize_file_name(name: &str) -> Result<String, String> {
     Ok(cleaned)
 }
 
+/// True when an interface language should route downloads through the mirror.
+///
+/// Simplified Chinese only: `gh-proxy.com` is a mainland-China mirror, while the
+/// Traditional-Chinese interface (Taiwan / Hong Kong / Macau) reaches GitHub
+/// directly and would only be slowed down by the detour.
+fn is_mirror_locale(language: &str) -> bool {
+    language.trim().eq_ignore_ascii_case("zh-CN")
+}
+
+/// Prefix a GitHub URL with the download mirror; `None` for every other URL.
+fn mirror_url(url: &str) -> Option<String> {
+    url.strip_prefix(GITHUB_URL_PREFIX)
+        .map(|rest| format!("{GH_PROXY_PREFIX}{GITHUB_URL_PREFIX}{rest}"))
+}
+
+/// URLs to try, in order: the mirror first when the interface is Chinese, then
+/// the original one, so a mirror outage costs speed instead of the download.
+fn download_candidates(url: &str, prefer_mirror: bool) -> Vec<String> {
+    match (prefer_mirror, mirror_url(url)) {
+        (true, Some(mirrored)) => vec![mirrored, url.to_string()],
+        _ => vec![url.to_string()],
+    }
+}
+
 /// Download one release asset into the downloads folder, streaming progress events.
 pub(crate) async fn download_update(
     app: AppHandle,
     state: State<'_, AppState>,
     asset_name: String,
     download_url: String,
+    prefer_mirror: Option<bool>,
 ) -> Result<String, String> {
     if !download_url.starts_with("https://") {
         return Err("Refusing to download from a non-HTTPS URL.".to_string());
     }
+    // The panel reports the live interface language; `None` (any other caller)
+    // falls back to the one persisted in the config at startup.
+    let prefer_mirror = prefer_mirror.unwrap_or_else(|| {
+        state
+            .config
+            .lock()
+            .unwrap()
+            .language
+            .as_deref()
+            .is_some_and(is_mirror_locale)
+    });
     let file_name = sanitize_file_name(&asset_name)?;
     let dir = dirs::download_dir().unwrap_or_else(std::env::temp_dir);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
@@ -428,19 +470,37 @@ pub(crate) async fn download_update(
         &format!("update download started: {file_name} -> {}", target.display()),
     );
 
-    let response = build_client()?
-        .get(&download_url)
-        .header("Accept", "application/octet-stream")
-        .send()
-        .await
-        .map_err(|e| format!("Download failed: {e}"))?;
-
-    if !response.status().is_success() {
-        return Err(format!(
-            "Download failed: the release server returned HTTP {}.",
-            response.status()
-        ));
+    let client = build_client()?;
+    let mut response = None;
+    let mut last_error = String::new();
+    for candidate in download_candidates(&download_url, prefer_mirror) {
+        match client
+            .get(&candidate)
+            .header("Accept", "application/octet-stream")
+            .send()
+            .await
+        {
+            Ok(found) if found.status().is_success() => {
+                state
+                    .logger
+                    .lock()
+                    .unwrap()
+                    .log("info", &format!("update download source: {candidate}"));
+                response = Some(found);
+                break;
+            }
+            Ok(found) => {
+                last_error = format!("the release server returned HTTP {}.", found.status());
+            }
+            Err(e) => last_error = format!("network error: {e}"),
+        }
+        // Keep the reason in the log: the panel only shows the last failure.
+        state.logger.lock().unwrap().log(
+            "warn",
+            &format!("update download failed via {candidate}: {last_error}"),
+        );
     }
+    let response = response.ok_or_else(|| format!("Download failed: {last_error}"))?;
 
     let total = response.content_length().unwrap_or(0);
     let mut file = tokio::fs::File::create(&target)
@@ -654,5 +714,45 @@ mod tests {
         );
         assert!(!assets.is_empty(), "the newest release should ship bundles");
     }
-}
 
+    /// The mirror is a Simplified-Chinese-only detour: `zh-TW` (Taiwan, Hong Kong,
+    /// Macau) and every other locale must keep downloading straight from GitHub.
+    #[test]
+    fn only_simplified_chinese_prefers_the_mirror() {
+        assert!(is_mirror_locale("zh-CN"));
+        assert!(is_mirror_locale(" zh-cn "));
+        assert!(!is_mirror_locale("zh-TW"));
+        assert!(!is_mirror_locale("en"));
+        assert!(!is_mirror_locale(""));
+    }
+
+    #[test]
+    fn mirrors_only_github_urls() {
+        let asset = "https://github.com/xlbbb-cn/ai-chat/releases/download/v3.13.5/Rabbit.Chat.Studio_3.13.5_x64.dmg";
+        assert_eq!(
+            mirror_url(asset).unwrap(),
+            format!("https://gh-proxy.com/{asset}")
+        );
+        // Anything that is not a github.com URL is handed back untouched.
+        assert!(mirror_url("https://example.com/a.dmg").is_none());
+        assert!(mirror_url("http://github.com/a.dmg").is_none());
+    }
+
+    /// Mirror first, the original URL second: a broken mirror downgrades to a
+    /// slow download instead of a failed one. Without the preference only the
+    /// direct URL is tried.
+    #[test]
+    fn download_falls_back_to_the_direct_url() {
+        let asset = "https://github.com/xlbbb-cn/ai-chat/releases/download/v3.13.5/a.exe";
+        assert_eq!(
+            download_candidates(asset, true),
+            vec![format!("https://gh-proxy.com/{asset}"), asset.to_string()]
+        );
+        assert_eq!(download_candidates(asset, false), vec![asset.to_string()]);
+        // A non-GitHub URL stays single even when the mirror is preferred.
+        assert_eq!(
+            download_candidates("https://example.com/a.exe", true),
+            vec!["https://example.com/a.exe".to_string()]
+        );
+    }
+}

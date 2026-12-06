@@ -22,8 +22,9 @@ pub(crate) async fn download_update(
     state: State<'_, AppState>,
     asset_name: String,
     download_url: String,
+    prefer_mirror: Option<bool>,
 ) -> Result<String, String> {
-    crate::update::download_update(app, state, asset_name, download_url).await
+    crate::update::download_update(app, state, asset_name, download_url, prefer_mirror).await
 }
 
 #[tauri::command]

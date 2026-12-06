@@ -706,12 +706,19 @@ export async function checkUpdate(
   return invoke("check_update", { includePrerelease });
 }
 
-/** Download a release asset; resolves with the path it was saved to. */
+/**
+ * Download a release asset; resolves with the path it was saved to.
+ *
+ * `preferMirror` routes the transfer through the `gh-proxy.com` mirror (the
+ * Simplified-Chinese interface does this, see `UpdatePanel`); the backend falls
+ * back to the direct URL when the mirror is down.
+ */
 export async function downloadUpdate(
   assetName: string,
   downloadUrl: string,
+  preferMirror?: boolean,
 ): Promise<string> {
-  return invoke("download_update", { assetName, downloadUrl });
+  return invoke("download_update", { assetName, downloadUrl, preferMirror });
 }
 
 /** Open the downloaded installer with the OS default handler. */

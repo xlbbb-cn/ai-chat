@@ -31,6 +31,10 @@ function splitPath(path: string): { dir: string; file: string } {
 
 export function UpdatePanel({ initialInfo, onClose, onInfo }: Props) {
     const { t, locale } = useI18n();
+    // Simplified-Chinese builds pull the installer through the gh-proxy.com
+    // mirror: GitHub release assets are often unreachable from mainland China.
+    // The backend keeps the direct URL as a fallback, so this is a preference.
+    const preferMirror = locale === "zh-CN";
     const [info, setInfo] = useState<UpdateInfo | null>(initialInfo ?? null);
     const [checking, setChecking] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -84,7 +88,7 @@ export function UpdatePanel({ initialInfo, onClose, onInfo }: Props) {
         setError(null);
         setProgress({ downloaded: 0, total: asset.size });
         try {
-            const path = await downloadUpdate(asset.name, asset.download_url);
+            const path = await downloadUpdate(asset.name, asset.download_url, preferMirror);
             if (mountedRef.current) setSavedPath(path);
         } catch (err) {
             if (mountedRef.current) setError(typeof err === "string" ? err : String(err));
@@ -94,7 +98,7 @@ export function UpdatePanel({ initialInfo, onClose, onInfo }: Props) {
                 setProgress(null);
             }
         }
-    }, []);
+    }, [preferMirror]);
 
     const handleOpen = useCallback(async (action: () => Promise<void>) => {
         try {
