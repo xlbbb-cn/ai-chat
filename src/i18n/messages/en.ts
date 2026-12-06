@@ -803,7 +803,6 @@ const en = {
         "A turn is running — compacting waits until it finishes.",
       clearTurnActive:
         "A turn is running — clearing waits until it finishes.",
-      agentMissions: "Agent missions monitor",
       evolutionMemory: "Evolution memory",
       experiences: "Experience packages",
       launchMonitor: "Launch Monitor",
@@ -843,7 +842,6 @@ const en = {
         "Write the person in Markdown: who they are, what they do, how they talk, what they care about...",
     },
 
-    agentMissionsMonitorAria: "Agent missions monitor",
     evolutionMemoryMonitorAria: "Evolution memory monitor",
     experiencesAria: "Experience packages",
   },
@@ -1069,6 +1067,10 @@ const en = {
     maxConcurrency: "Max concurrency",
     empty: "No agents yet. Click the button below to create one.",
     newAgent: "+ New Agent",
+    missions: "Missions",
+    missionsAria: "Agent missions monitor",
+    missionsHint:
+      "Every sub-agent mission of this chat: plan, bus messages, deliverables. Each row opens a read-only dialog.",
     typeLabel: "Agent type",
     typeLlm: "LLM",
     typeCli: "CLI",
@@ -1127,6 +1129,12 @@ const en = {
     statusRunning: "Running",
     statusDone: "Done",
     statusError: "Error",
+    conversation: "Conversation",
+    conversationBrief: "Brief",
+    conversationThinking: "Thinking",
+    conversationTool: "Tool call",
+    conversationEmpty: "Waiting for output…",
+    conversationSettled: "No output recorded",
     promptEditor: {
       aria: "Edit system prompt",
       title: "System Prompt Editor",

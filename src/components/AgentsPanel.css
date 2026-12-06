@@ -312,10 +312,157 @@
     }
 }
 
+/* Two actions share the footer: "New Agent" keeps the row (it is the primary
+   action), the missions monitor hugs its label so it reads as a secondary view
+   of what the agents are doing rather than a second call to action. */
 .agents-footer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     padding: 9px 12px;
     border-top: 1px solid var(--c-border);
     flex-shrink: 0;
+}
+
+.agents-footer .btn-primary {
+    min-width: 0;
+}
+
+/* `.btn-secondary` asks for `flex: 1` and 14px; the extra `.agents-footer`
+   selector is what makes this scoped reset win over the shared primitive. */
+.agents-footer .agents-missions-btn {
+    flex: 0 0 auto;
+    gap: 6px;
+    min-height: 36px;
+    padding: 4px 12px;
+    font-size: 13px;
+    white-space: nowrap;
+}
+
+/* Live conversation: a quiet, nested log under the agent metadata. It never
+   receives the row's click handler (the block stops propagation), so reading
+   the transcript can never toggle the agent. */
+.agent-conversation-block {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--c-border);
+    cursor: default;
+}
+
+.agent-conversation-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 2px 0;
+    border: none;
+    background: transparent;
+    color: var(--c-muted);
+    font-size: 11px;
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.agent-conversation-toggle:hover,
+.agent-conversation-toggle:focus-visible {
+    color: var(--c-text);
+}
+
+.agent-conversation-toggle:focus-visible {
+    outline: 2px solid var(--c-accent-text);
+    outline-offset: 2px;
+    border-radius: var(--r-sm);
+}
+
+.agent-conversation-count {
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+    color: var(--c-placeholder);
+}
+
+.agent-conversation-live {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--c-warning);
+    animation: pulse 1.2s ease-in-out infinite;
+    flex-shrink: 0;
+}
+
+.agent-conversation {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    max-height: 220px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 6px 0 2px;
+    /* The log is a reading surface: wrap hard so long tool payloads never
+       widen the side panel. */
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.agent-conversation-prompt {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 5px 7px;
+    border-radius: var(--r-sm);
+    background: var(--c-surface);
+    border: 1px solid var(--c-border);
+    color: var(--c-body);
+    font-size: 11.5px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+}
+
+.agent-conversation-kind {
+    font-size: 10px;
+    line-height: 13px;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--c-placeholder);
+}
+
+.agent-conversation-entry {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--c-body);
+    white-space: pre-wrap;
+}
+
+.agent-conversation-entry.reasoning {
+    color: var(--c-muted);
+    font-style: italic;
+}
+
+.agent-conversation-entry.tool {
+    color: var(--c-muted);
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 11px;
+}
+
+.agent-conversation-entry.text {
+    color: var(--c-text);
+}
+
+.agent-conversation-empty {
+    color: var(--c-placeholder);
+    font-size: 11.5px;
+    font-style: italic;
+}
+
+.agent-conversation-caret {
+    width: 6px;
+    height: 11px;
+    background: var(--c-warning);
+    opacity: 0.6;
+    animation: pulse 1.2s ease-in-out infinite;
 }
 
 .agent-editor {

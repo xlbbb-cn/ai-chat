@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useMemo, useState, useEffect } from "react";
 import {
   listSubAgents, saveSubAgent, deleteSubAgent,
   getAgentOrchestration, saveAgentOrchestration,
@@ -7,6 +7,7 @@ import {
 } from "../api";
 import type {
   AgentType,
+  AgentTranscriptTask,
   CliAgentSettings,
   CloudAgentSettings,
   KeyValue,
@@ -22,6 +23,7 @@ import {
   faChevronUp,
   faFolderOpen,
   faGear,
+  faListCheck,
   faPen,
   faRotateRight,
   faTriangleExclamation,
@@ -30,6 +32,7 @@ import {
 import { MarkdownPreview } from "./MarkdownPreview";
 import { Portal } from "./Portal";
 import { Dropdown } from "./Dropdown";
+import { AgentMissionPanel } from "./AgentMissionPanel";
 import "./AgentsPanel.css";
 
 interface ToolOption {
@@ -92,7 +95,22 @@ interface Props {
   autoPlanEnabled: boolean;
   onToggleAutoPlan: (enabled: boolean) => void;
   agentStatuses: Record<string, AgentStatus>;
+  /**
+   * Live conversations keyed by task id. The panel shows the newest task per
+   * agent, so a re-run replaces the previous transcript instead of stacking.
+   */
+  agentTranscripts?: Record<string, AgentTranscriptTask>;
+
+  /**
+   * Chat the panel belongs to. The missions monitor is scoped to one session,
+   * so the button that opens it lives here — next to "New Agent" — instead of
+   * behind Settings, where it needed the chat to be open anyway.
+   */
+  sessionId?: string | null;
 }
+
+/** Newest conversation lines rendered per task; the rest stay in state. */
+const CONVERSATION_VISIBLE_ENTRIES = 24;
 
 /** Default timeouts kept in sync with the Rust `serde` defaults. */
 const DEFAULT_CLI_TIMEOUT_SECONDS = 600;
@@ -290,6 +308,8 @@ export function AgentsPanel({
   autoPlanEnabled,
   onToggleAutoPlan,
   agentStatuses,
+  agentTranscripts,
+  sessionId,
 }: Props) {
   const { t } = useI18n();
   const [agents, setAgents] = useState<SubAgent[]>([]);
@@ -319,6 +339,14 @@ export function AgentsPanel({
    */
   const [orchestrationExpanded, setOrchestrationExpanded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  /** Mission monitor dialog — opened from the footer, closed by its own ×. */
+  const [missionsOpen, setMissionsOpen] = useState(false);
+  /**
+   * Explicit expand/collapse choices per task id. Running tasks default to
+   * expanded so the live conversation is visible without a click; settled
+   * runs default to collapsed but stay readable.
+   */
+  const [conversationToggles, setConversationToggles] = useState<Record<string, boolean>>({});
   /** Per-model context windows — the same map the backend budgets from. */
   const [modelContextLengths, setModelContextLengths] = useState<Record<string, number>>({});
   /** Model inherited when an agent leaves its model field empty. */
@@ -1032,6 +1060,57 @@ export function AgentsPanel({
       )
     : statusAgents;
 
+  /** Newest transcript per agent — a re-run replaces the previous one. */
+  const transcriptByAgent = useMemo(() => {
+    const byAgent = new Map<string, AgentTranscriptTask>();
+    for (const task of Object.values(agentTranscripts ?? {})) {
+      const current = byAgent.get(task.agent_id);
+      if (!current) {
+        byAgent.set(task.agent_id, task);
+        continue;
+      }
+      const taskLive = task.status === "running";
+      const currentLive = current.status === "running";
+      // A live run always wins: two parallel runs of one agent settle in
+      // arbitrary order, and the finished one must not hide the running one.
+      if (taskLive !== currentLive) {
+        if (taskLive) byAgent.set(task.agent_id, task);
+        continue;
+      }
+      if (task.updated_at >= current.updated_at) byAgent.set(task.agent_id, task);
+    }
+    return byAgent;
+  }, [agentTranscripts]);
+
+  /**
+   * Tasks that were open while running.
+   *
+   * A run must not fold the instant it settles — that is exactly when its
+   * answer gets read. The default is therefore latched: once a running task
+   * has been shown expanded, it stays expanded until the user closes it. Only
+   * runs the panel never watched (sidebar closed) start collapsed.
+   */
+  const runningTaskIds = useMemo(
+    () =>
+      Object.values(agentTranscripts ?? {})
+        .filter((task) => task.status === "running")
+        .map((task) => task.task_id)
+        .join("\u0000"),
+    [agentTranscripts],
+  );
+  useEffect(() => {
+    if (!runningTaskIds) return;
+    setConversationToggles((prev) => {
+      let next: Record<string, boolean> | null = null;
+      for (const taskId of runningTaskIds.split("\u0000")) {
+        if (taskId in prev) continue;
+        next ??= { ...prev };
+        next[taskId] = true;
+      }
+      return next ?? prev;
+    });
+  }, [runningTaskIds]);
+
   const groups: Array<{ category: string; agents: SubAgent[] }> = [];
   for (const agent of visibleAgents) {
     const category = agentCategory(agent);
@@ -1047,10 +1126,10 @@ export function AgentsPanel({
     return rank(left.category) - rank(right.category) || left.category.localeCompare(right.category);
   });
   for (const group of groups) {
-    group.agents.sort(
-      (left, right) =>
-        Number(right.enabled) - Number(left.enabled) || left.name.localeCompare(right.name),
-    );
+    // Name order only. Toggling an agent must not move its row: sorting by
+    // `enabled` made the item the user just clicked jump away under the
+    // cursor, and it broke the muscle memory of the list.
+    group.agents.sort((left, right) => left.name.localeCompare(right.name));
   }
   const groupLabel = (category: string): string => {
     if (category === "custom") return t("agents.groupCustom");
@@ -1586,6 +1665,96 @@ export function AgentsPanel({
                             )}
                           </div>
                         )}
+                        {(() => {
+                          const transcript = transcriptByAgent.get(agent.id);
+                          if (!transcript) return null;
+                          const running = transcript.status === "running";
+                          // `conversationToggles` is latched to `true` for a
+                          // task seen running (effect above), so a settled run
+                          // keeps its answer on screen; `?? running` only fills
+                          // the one render before that latch lands.
+                          const expanded =
+                            conversationToggles[transcript.task_id] ?? running;
+                          const tail = transcript.entries.slice(
+                            -CONVERSATION_VISIBLE_ENTRIES,
+                          );
+                          const bodyId = `agent-conversation-${transcript.task_id}`;
+                          return (
+                            // Clicks inside the block must never toggle the agent.
+                            <div
+                              className="agent-conversation-block"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                className="agent-conversation-toggle"
+                                aria-expanded={expanded}
+                                aria-controls={bodyId}
+                                onClick={() =>
+                                  setConversationToggles((prev) => ({
+                                    ...prev,
+                                    [transcript.task_id]: !expanded,
+                                  }))
+                                }
+                              >
+                                <span className="section-toggle-chevron">
+                                  <FontAwesomeIcon
+                                    icon={expanded ? faChevronUp : faChevronDown}
+                                  />
+                                </span>
+                                <span>{t("agents.conversation")}</span>
+                                {running && (
+                                  <span className="agent-conversation-live" aria-hidden="true" />
+                                )}
+                                <span className="agent-conversation-count">
+                                  {transcript.entries.length}
+                                </span>
+                              </button>
+                              {expanded && (
+                                <div className="agent-conversation" id={bodyId}>
+                                  {transcript.prompt && (
+                                    <div className="agent-conversation-prompt">
+                                      <span className="agent-conversation-kind">
+                                        {t("agents.conversationBrief")}
+                                      </span>
+                                      {transcript.prompt}
+                                    </div>
+                                  )}
+                                  {tail.length === 0 && (
+                                    <div className="agent-conversation-empty">
+                                      {running
+                                        ? t("agents.conversationEmpty")
+                                        : t("agents.conversationSettled")}
+                                    </div>
+                                  )}
+                                  {tail.map((entry, index) => (
+                                    <div
+                                      key={index}
+                                      className={`agent-conversation-entry ${entry.kind}`}
+                                    >
+                                      {entry.kind !== "text" && (
+                                        <span className="agent-conversation-kind">
+                                          {entry.kind === "reasoning"
+                                            ? t("agents.conversationThinking")
+                                            : t("agents.conversationTool")}
+                                        </span>
+                                      )}
+                                      <span className="agent-conversation-text">
+                                        {entry.text}
+                                      </span>
+                                    </div>
+                                  ))}
+                                  {running && (
+                                    <span
+                                      className="agent-conversation-caret"
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   );
@@ -1604,8 +1773,38 @@ export function AgentsPanel({
             >
               {t("agents.newAgent")}
             </button>
+            {/* The missions monitor is a view on *this chat's* sub-agent runs,
+                so its trigger sits beside the create button — the automation
+                surface lives where the agents do, not behind Settings. */}
+            {sessionId && (
+              <button
+                type="button"
+                className="btn-secondary agents-missions-btn"
+                onClick={() => setMissionsOpen(true)}
+                title={t("agents.missionsHint")}
+                aria-label={t("agents.missionsAria")}
+              >
+                <FontAwesomeIcon icon={faListCheck} />
+                <span>{t("agents.missions")}</span>
+              </button>
+            )}
           </div>
         </>
+      )}
+
+      {missionsOpen && sessionId && (
+        <Portal>
+          <div
+            className="mission-monitor-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("agents.missionsAria")}
+          >
+            <div className="mission-monitor-modal">
+              <AgentMissionPanel sessionId={sessionId} onClose={() => setMissionsOpen(false)} />
+            </div>
+          </div>
+        </Portal>
       )}
     </>
   );

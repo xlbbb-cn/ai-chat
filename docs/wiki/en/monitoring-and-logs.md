@@ -89,7 +89,7 @@ A prompt row does **not** keep its whole prompt. A round appends to the round be
 
 ## Agent Mission Monitor
 
-Open **Settings → Debug → Agent Missions Monitor**.
+Open the **Sub Agents** panel and press **Missions** in its footer, right of **New Agent**.
 
 It shows the current session's mission records:
 

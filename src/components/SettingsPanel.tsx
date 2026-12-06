@@ -11,7 +11,6 @@ import { MarkdownPreview } from "./MarkdownPreview";
 import { MonitorPanel } from "./MonitorPanel";
 import { SecurityCheckCard } from "./SecurityCheckCard";
 import { ExperiencePanel } from "./ExperiencePanel";
-import { AgentMissionPanel } from "./AgentMissionPanel";
 import { MemoryPanel } from "./MemoryPanel";
 import { Portal } from "./Portal";
 import { Dropdown } from "./Dropdown";
@@ -261,7 +260,6 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
   const [chatBackgroundBusy, setChatBackgroundBusy] = useState(false);
   const [chatBackgroundError, setChatBackgroundError] = useState<string | null>(null);
   const [showMonitor, setShowMonitor] = useState(false);
-  const [showAgentMonitor, setShowAgentMonitor] = useState(false);
   const [showMemoryMonitor, setShowMemoryMonitor] = useState(false);
   const [showExperiences, setShowExperiences] = useState(false);
   const [showUpdatePanel, setShowUpdatePanel] = useState(false);
@@ -1830,14 +1828,6 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                   {t("settings.debug.interactionMonitorOff")}
                 </small>
               )}
-              {sessionId && (
-                <div className="settings-field-row">
-                  <span className="settings-field-label">{t("settings.debug.agentMissions")}</span>
-                  <button type="button" className="settings-btn" onClick={() => setShowAgentMonitor(true)}>
-                    {t("settings.debug.launchMonitor")}
-                  </button>
-                </div>
-              )}
               {config.self_evolution_mode && (
                 <div className="settings-field-row">
                   <span className="settings-field-label">{t("settings.debug.evolutionMemory")}</span>
@@ -2000,16 +1990,6 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
             onSessionVacuumChange={handleSessionVacuumChange}
             onClose={() => setShowMonitor(false)}
           />
-        </Portal>
-      )}
-
-      {showAgentMonitor && (
-        <Portal>
-          <div className="mission-monitor-overlay" role="dialog" aria-modal="true" aria-label={t("settings.agentMissionsMonitorAria")}>
-            <div className="mission-monitor-modal">
-              <AgentMissionPanel sessionId={sessionId!} onClose={() => setShowAgentMonitor(false)} />
-            </div>
-          </div>
         </Portal>
       )}
 

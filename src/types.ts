@@ -1440,6 +1440,34 @@ export interface AgentMbusMessageEvent {
   created_at_ms: number;
 }
 
+/**
+ * One line of a sub-agent's live conversation (agents side panel).
+ *
+ * Consecutive streamed chunks of the same kind are merged into one entry, so a
+ * long answer stays a handful of nodes instead of one per token.
+ */
+export interface AgentTranscriptEntry {
+  /** `text` = assistant answer, `reasoning` = thinking, `tool` = a call. */
+  kind: "text" | "reasoning" | "tool";
+  text: string;
+  /** Timestamp of the last chunk merged into this entry (epoch ms). */
+  at: number;
+}
+
+/** Live conversation of one sub-agent task, keyed by task id in `App`. */
+export interface AgentTranscriptTask {
+  task_id: string;
+  agent_id: string;
+  agent_name: string;
+  status: "running" | "done" | "error";
+  /** Chat the task belongs to; the panel shows the current chat's runs only. */
+  session_id?: string | null;
+  /** The brief the planner handed to the agent (empty for a direct run). */
+  prompt?: string;
+  entries: AgentTranscriptEntry[];
+  updated_at: number;
+}
+
 /** `agent-planner-state`: live supervision status for the planner row. */
 export interface AgentPlannerStateEvent {
   session_id: string;

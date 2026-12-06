@@ -267,7 +267,7 @@ choices.0.message.content
 - `get_active_tasks`
 - `mark_mission_accomplished`
 
-打开 **设置 → 调试 → 智能体任务监视器** 可查看：
+打开 **子智能体** 面板，点底部的 **任务监视器**（在「新建智能体」右侧）可查看：
 
 - 任务状态、根任务描述、上下文；
 - 活动任务及其状态；

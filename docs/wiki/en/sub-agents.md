@@ -267,7 +267,7 @@ Sub-agents can use the task tools:
 - `get_active_tasks`
 - `mark_mission_accomplished`
 
-Open **Settings → Debug → Agent Missions Monitor** to inspect:
+Open the **Sub Agents** panel and press **Missions** in its footer (right of **New Agent**) to inspect:
 
 - mission status, root task description, context;
 - active tasks and their statuses;

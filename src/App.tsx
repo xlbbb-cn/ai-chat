@@ -75,6 +75,8 @@ import type {
   TodoAskAnswer,
   TodoListSummary,
   ConfirmRequest,
+  AgentTranscriptEntry,
+  AgentTranscriptTask,
 } from "./types";
 import { convertibleUnit, extensionOf } from "./attachments";
 import {
@@ -124,6 +126,53 @@ import {
 import "./App.css";
 
 type Sidebar = "settings" | "skills" | "history" | "tools" | "mcp" | "agents" | null;
+
+/* ------------------------------------------------------------------------- */
+/* Sub-agent transcript (agents side panel)                                   */
+/* ------------------------------------------------------------------------- */
+
+/** Bounds: newest tasks kept in the panel, lines and characters per task. */
+const TRANSCRIPT_MAX_TASKS = 12;
+const TRANSCRIPT_MAX_ENTRIES = 60;
+const TRANSCRIPT_MAX_CHARS = 20_000;
+/** One entry (an answer or thinking burst) stops growing at this length. */
+const TRANSCRIPT_ENTRY_MAX_CHARS = 4_000;
+
+/**
+ * Append a streamed chunk to a task's transcript.
+ *
+ * Chunks of the same kind continue the last entry — a streamed answer reads as
+ * one paragraph, not one node per token.
+ */
+function pushTranscriptEntry(
+  entries: AgentTranscriptEntry[],
+  kind: AgentTranscriptEntry["kind"],
+  chunk: string
+): AgentTranscriptEntry[] {
+  if (!chunk) return entries;
+  const last = entries[entries.length - 1];
+  if (last && last.kind === kind && last.text.length < TRANSCRIPT_ENTRY_MAX_CHARS) {
+    return [
+      ...entries.slice(0, -1),
+      { ...last, text: last.text + chunk, at: Date.now() },
+    ];
+  }
+  return [...entries, { kind, text: chunk, at: Date.now() }];
+}
+
+/** Drop the oldest lines until the entry / character caps are met again. */
+function trimTranscript(entries: AgentTranscriptEntry[]): AgentTranscriptEntry[] {
+  let chars = entries.reduce((sum, entry) => sum + entry.text.length, 0);
+  let from = 0;
+  while (
+    from < entries.length - 1 &&
+    (entries.length - from > TRANSCRIPT_MAX_ENTRIES || chars > TRANSCRIPT_MAX_CHARS)
+  ) {
+    chars -= entries[from].text.length;
+    from += 1;
+  }
+  return from === 0 ? entries : entries.slice(from);
+}
 
 /**
  * Startup timing: the first `applyConfigToUi` completes the boot's IPC half
@@ -1007,6 +1056,33 @@ export default function App() {
   const [autoPlanEnabled, setAutoPlanEnabled] = useState(true);
   const [agentStatuses, setAgentStatuses] = useState<Record<string, AgentStatus>>({});
   /**
+   * Live conversation of each sub-agent task, keyed by task id and rendered in
+   * the agents side panel. Captured here because the stream events land here;
+   * `session_id` keeps another chat's runs out of the panel.
+   */
+  const [agentTranscripts, setAgentTranscripts] = useState<
+    Record<string, AgentTranscriptTask>
+  >({});
+  /** Transcript chunks waiting for the shared 400 ms flush timer. */
+  const pendingTranscriptRef = useRef(
+    new Map<string, { text: string; reasoning: string }>()
+  );
+  /**
+   * What the agents panel reads: only the runs of the conversation on screen.
+   * A finished run stays in state for its own chat, but it must not stand in
+   * the panel after switching to another one (its badge, brief and answer
+   * would look like the current chat's). Tasks without a session id belong to
+   * the foreground and are kept.
+   */
+  const panelAgentTranscripts = useMemo(() => {
+    const scoped: Record<string, AgentTranscriptTask> = {};
+    for (const [taskId, task] of Object.entries(agentTranscripts)) {
+      if (task.session_id && task.session_id !== sessionId) continue;
+      scoped[taskId] = task;
+    }
+    return scoped;
+  }, [agentTranscripts, sessionId]);
+  /**
    * The two ways a running turn blocks on the user, each carrying the
    * conversation it belongs to: a risky command's approval and the
    * `todos ask` question form.
@@ -1461,6 +1537,118 @@ export default function App() {
   const confirmCallIdsRef = useRef(new Map<string, string>());
 
   /**
+   * Buffer streamed sub-agent text / reasoning for the panel transcript.
+   *
+   * Same 400 ms flush as the task rows: a fast run repaints the side panel at
+   * most ~2.5 times per second, and the tail cap keeps a runaway stream from
+   * holding megabytes in memory.
+   */
+  const bufferAgentTranscript = useCallback(
+    (taskId: string, delta: { text?: string; reasoning?: string }) => {
+      if (!delta.text && !delta.reasoning) return;
+      const buffered = pendingTranscriptRef.current.get(taskId) ?? {
+        text: "",
+        reasoning: "",
+      };
+      pendingTranscriptRef.current.set(taskId, {
+        text: delta.text
+          ? (buffered.text + delta.text).slice(-TRANSCRIPT_MAX_CHARS)
+          : buffered.text,
+        reasoning: delta.reasoning
+          ? (buffered.reasoning + delta.reasoning).slice(-TRANSCRIPT_MAX_CHARS)
+          : buffered.reasoning,
+      });
+    },
+    []
+  );
+
+  /** Apply the buffered chunks to `agentTranscripts` on the 400 ms tick. */
+  const flushAgentTranscripts = useCallback(() => {
+    const pending = pendingTranscriptRef.current;
+    if (pending.size === 0) return;
+    const chunks = new Map(pending);
+    pending.clear();
+    setAgentTranscripts((prev) => {
+      let next = prev;
+      for (const [taskId, chunk] of chunks) {
+        const task = next[taskId];
+        if (!task) continue;
+        let entries = task.entries;
+        if (chunk.reasoning) {
+          entries = pushTranscriptEntry(entries, "reasoning", chunk.reasoning);
+        }
+        if (chunk.text) entries = pushTranscriptEntry(entries, "text", chunk.text);
+        next = {
+          ...next,
+          [taskId]: { ...task, entries: trimTranscript(entries), updated_at: Date.now() },
+        };
+      }
+      return next;
+    });
+  }, []);
+
+  /** Start (or restart) the transcript of a task that just began running. */
+  const registerAgentTranscript = useCallback(
+    (task: {
+      task_id: string;
+      agent_id: string;
+      agent_name: string;
+      prompt?: string;
+      session_id?: string | null;
+    }) => {
+      setAgentTranscripts((prev) => {
+        const next: Record<string, AgentTranscriptTask> = {
+          ...prev,
+          [task.task_id]: {
+            task_id: task.task_id,
+            agent_id: task.agent_id,
+            agent_name: task.agent_name,
+            status: "running",
+            prompt: task.prompt,
+            session_id: task.session_id ?? null,
+            entries: [],
+            updated_at: Date.now(),
+          },
+        };
+        // Keep the newest runs only: the panel cannot show more, and the rest
+        // would linger in state for the rest of the session.
+        const keep = Object.values(next)
+          .sort((a, b) => b.updated_at - a.updated_at)
+          .slice(0, TRANSCRIPT_MAX_TASKS)
+          .map((item) => item.task_id);
+        const bounded: Record<string, AgentTranscriptTask> = {};
+        for (const id of keep) bounded[id] = next[id];
+        return bounded;
+      });
+    },
+    []
+  );
+
+  /** Mark a task's transcript settled; the conversation stays readable. */
+  const settleAgentTranscript = useCallback(
+    (taskId: string, status: AgentTranscriptTask["status"]) => {
+      pendingTranscriptRef.current.delete(taskId);
+      setAgentTranscripts((prev) => {
+        const task = prev[taskId];
+        if (!task) return prev;
+        return { ...prev, [taskId]: { ...task, status, updated_at: Date.now() } };
+      });
+    },
+    []
+  );
+
+  /** A tool call inside a task is a discrete line, applied immediately. */
+  const appendAgentTranscriptTool = useCallback((taskId: string, label: string) => {
+    if (!taskId || !label) return;
+    setAgentTranscripts((prev) => {
+      const task = prev[taskId];
+      if (!task) return prev;
+      const entries = trimTranscript(pushTranscriptEntry(task.entries, "tool", label));
+      return { ...prev, [taskId]: { ...task, entries, updated_at: Date.now() } };
+    });
+  }, []);
+
+  /**
    * Apply the buffered sub-agent stream to the task rows.
    *
    * The 400 ms timer keeps a fast stream from re-rendering the transcript per
@@ -1471,6 +1659,9 @@ export default function App() {
    * `activity`.
    */
   const flushAgentTokenBuffers = useCallback(() => {
+    // The panel transcript rides the same tick, so a stream repaints the list
+    // at most ~2.5 times per second instead of once per token.
+    flushAgentTranscripts();
     const pending = pendingAgentTokensRef.current;
     if (pending.size === 0) return;
     const chunks = new Map(pending);
@@ -1515,7 +1706,7 @@ export default function App() {
       };
     });
     updateActiveAssistantToolCalls(currentToolCallsRef.current);
-  }, [updateActiveAssistantToolCalls]);
+  }, [flushAgentTranscripts, updateActiveAssistantToolCalls]);
 
   /**
    * Adds a stream delta to a task's buffer and applies it immediately when the
@@ -2981,6 +3172,15 @@ export default function App() {
           ...prev,
           [agent_id]: { status: "running", description },
         }));
+        // The panel opens with the task's brief; its conversation fills in as
+        // the stream arrives.
+        registerAgentTranscript({
+          task_id,
+          agent_id,
+          agent_name,
+          prompt: description ?? "",
+          session_id: e.payload.session_id ?? null,
+        });
         const entry: ToolCallEntry = {
           task_id,
           agent_name,
@@ -3001,6 +3201,7 @@ export default function App() {
         // Flush the last buffered chunks first: the final tokens of a task must
         // not be dropped when the row settles.
         flushAgentTokenBuffers();
+        settleAgentTranscript(task_id, status === "error" ? "error" : "done");
         setAgentStatuses((prev) => ({
           ...prev,
           [agent_id]: { status: "done", summary: summary ?? "" },
@@ -3027,6 +3228,7 @@ export default function App() {
         const { agent_id, error, task_id } = e.payload;
         if (e.payload.session_id && e.payload.session_id !== sessionIdRef.current) return;
         if (e.payload.session_id && driversRef.current.has(e.payload.session_id)) return;
+        settleAgentTranscript(task_id, "error");
         setAgentStatuses((prev) => ({
           ...prev,
           [agent_id]: { status: "error", error: error ?? "" },
@@ -3523,6 +3725,7 @@ export default function App() {
         if (e.payload.session_id && driversRef.current.has(e.payload.session_id)) return;
         if (!task_id || !token) return;
         appendAgentBuffer(task_id, { text: token });
+        bufferAgentTranscript(task_id, { text: token });
       }),
       listen<AgentTaskReasoningEvent>("agent-task-reasoning", (e) => {
         // Reasoning is streamed separately from content: it is usually the
@@ -3533,6 +3736,7 @@ export default function App() {
         if (e.payload.session_id && driversRef.current.has(e.payload.session_id)) return;
         if (!task_id || !token) return;
         appendAgentBuffer(task_id, { reasoning: token.length });
+        bufferAgentTranscript(task_id, { reasoning: token });
       }),
       listen<AgentTaskToolEvent>("agent-task-tool", (e) => {
         // A tool call inside a sub-agent task. It updates only the activity
@@ -3542,6 +3746,10 @@ export default function App() {
         if (e.payload.session_id && e.payload.session_id !== sessionIdRef.current) return;
         if (e.payload.session_id && driversRef.current.has(e.payload.session_id)) return;
         if (!task_id) return;
+        if (phase === "start") {
+          const label = [tool, detail].filter(Boolean).join(" · ").trim();
+          appendAgentTranscriptTool(task_id, label);
+        }
         currentToolCallsRef.current = currentToolCallsRef.current.map((entry) => {
           if (entry.task_id !== task_id || entry.kind !== "agent") return entry;
           if (phase === "progress") {
@@ -6437,6 +6645,8 @@ export default function App() {
                 autoPlanEnabled={autoPlanEnabled}
                 onToggleAutoPlan={setAutoPlanEnabled}
                 agentStatuses={agentStatuses}
+                agentTranscripts={panelAgentTranscripts}
+                sessionId={sessionId}
               />
               </SidebarPanel>
             )}
