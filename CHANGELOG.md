@@ -9,6 +9,124 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.13.5](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.5) — 2026-12-06
+
+### 新增
+
+- **images**: compress images at the streaming choke point ([`c73e2f9`](https://github.com/xlbbb-cn/ai-chat/commit/c73e2f956d99074c0e5d3d618f31ee2885e3db87))
+  - `image_compress` runs right after `normalize_content_parts` in `stream_llm_request`, which covers the main agent, sub-agents, the evolution pass and the completion calls alike.
+  - Downscale to a longest edge of 1600 px (Lanczos3), JPEG q88 for opaque images, lossless PNG when the image has real transparency so a cut-out never turns black. The camera's EXIF orientation is baked into the pixels first, since the re-encode drops the tag.
+  - A re-encode must save at least 3% or the original is kept, undecodable and remote payloads are left alone, and repeated payloads are memoised — compression can never grow a request.
+  - The work runs in `spawn_blocking`, off the async runtime.
+  - Settings → Advanced: `image_compression_enabled` (on by default), `image_compression_quality` (40–95, clamped read-side too) and `image_compression_max_dimension` (320–4096); documented in `config.example.md`, both wiki pages and the agent docs.
+  - `image 0.25` (jpeg + png only) enters the tree for this; `figures.rs` and the interface-design note say why the crate is not a figure encoder.
+- **agents**: live sub-agent conversations in the panel, stable roster order ([`ae1fe66`](https://github.com/xlbbb-cn/ai-chat/commit/ae1fe665284b2d4915687537757791c1309bd235))
+  - 开关不再重排列表。排序键去掉 `enabled`（原 `Number(right.enabled) - Number(left.enabled) || name`，按一下整行就跳到「已启用」那一段），现在只按 `name`；`handleToggleAgent` 用 `agents.map` 就地替换后端返回的那一条，不重新 拉名单。开关只改自己和状态徽标，行留在光标底下
+  - 运行中的子智能体在条目下就能读对话。`App` 收 `agent-task-start/-token/-reasoning/-tool/-done/-error` 六个事件进 `agentTranscripts`（`types.ts` 新增 `AgentTranscriptTask` / `AgentTranscriptEntry`）： 同种片段并进同一条目（一个回答是一段，不是一个 token 一个节点）、走已有的 400ms tick 批量刷新，首块立即刷一次所以行不会先空着；工具调用单独一行；上限 12 个任务 / 每任务 60 条 / 2 万字符
+  - 面板只画最近一次任务，并按 `session_id` 过滤（新增派生 `panelAgentTranscripts`）：切到别的会话不会把上一个聊天的任务说明和回答挂在 那儿。同一 agent 再跑一次是新对话替换旧的，不堆叠
+  - 折叠取「运行中锁定展开」：`conversationToggles[task_id] ?? running` 会让回答在 任务结束那一瞬被折叠掉——正好是最该读的时候。现在一次运行只要被展开就锁住， 跑完仍展开可读；面板没看着跑完的任务默认收起。块内 `stopPropagation`，读对话 不会误触整行的 enable/disable
+  - 任务监视器入口从 设置 → 调试 搬到「子智能体」侧栏底部、**新建智能体**右侧： `AgentsPanel` 新增 `sessionId` prop（`App` 传入），页脚变成一行两个按钮 （主按钮 `flex:1`，监视器 `btn-secondary` + `faListCheck` 贴着自己的文字宽度）， `AgentMissionPanel` 用 `Portal` 挂在 `body` 下，沿用 `.mission-monitor-overlay/-modal` 那套壳；`SettingsPanel` 里那一行、 `showAgentMonitor` 状态与 overlay 一并删除，调试段只剩交互监视器、自进化记忆、 全局经验包
+  - i18n：`agents` 段新增 `missions` / `missionsAria` / `missionsHint`（中英繁）， `settings.debug.agentMissions` 与 `settings.agentMissionsMonitorAria` 删除； `zh-TW` 补上这一轮漏掉的 `agents.conversation*` 六个键（补之前 `tsc` 是红的， 因为英文和简中先加、繁体没跟上）
+  - 文档：wiki 的 `monitoring-and-logs` / `sub-agents`（中英）入口说明改成新位置； `docs/agents/architecture.md` 里「记忆面板在 agent missions 那一行下面」改成 「在交互监视器那一行下面」
+  - 实测：`npx tsc --noEmit` 0 error、`npx vite build` ✓；localhost:1420 + IPC stub 的 DOM 探针（`.data/tmp/agents-panel-check.mjs`、`agents-missions-check.mjs`、 `agents-missions-zh.mjs`、`agents-missions-layer.mjs`）：切换前后顺序完全一致且 开关翻转、运行中一个对话块按流顺序落在 180px 内且无横向溢出（上限 220）、结束 仍展开、二次运行替换不堆叠；页脚两键同一行（间距 8px，中文 255+113px 不换行不 溢出）、弹窗在 Portal 里盖住侧栏、`×` 关闭、设置调试段已无智能体任务监视器行。 运行中的窗口仍是旧构建，已重建 release 二进制，重启后可见
+
+**完整对比**：[v3.13.4...v3.13.5](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.4...v3.13.5)
+
+## [v3.13.4](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.4) — 2026-12-06
+
+### 修复
+
+- **mcp**: 面板不再把角标闪掉，测试闪电按有效性自动上色 ([`29e2386`](https://github.com/xlbbb-cn/ai-chat/commit/29e23863a28d8e18b46c9b8b30dbd4d06e0c15e8))
+  - 角标闪一下不是动画，是"被卸载又挂回来"。`McpPanel` 用一个 `servers` 初值为 `[]` 的 effect 把 `servers.filter(enabled).length` 回声给 `App`：挂载后第一次 commit 就上报 `0`，工具栏的 `{activeMcpCount > 0 && …}` 直接卸载，等 `list_mcp_servers` 回来再挂上。派生的计数有两个写者，没有数据的那一个先说话。 用 25ms（≈一次真实 invoke 往返）的 stub 逐帧采样：缺席 174ms、约 10 帧；0ms 时两批更新合并提交，所以快后端能侥幸躲过——这也解释了它为什么"时有时无"
+  - 面板现在只在读到的名单上说话：新增 `serversLoaded`，首读落地之前不上报 （`list_mcp_servers` 的 `.then`，以及同样会写名单的 `onMcpServersChanged` 刷新与 `saveEditing` 两条路径）。读失败时保持沉默，于是"打开面板反而把角标 清成 0"这条永久性的旧账一并销掉（原先只有重启才会恢复）。`App` 侧改传 `setActiveMcpCount` 本身而不是内联箭头：依赖数组从此表示"名单变了"，而不是 "父组件渲染了"——流式回复每个 token 都会渲染一次 `App`
+  - `interface-design.md` 里 `.toolbar-btn-count` 一直是"label 流里的 11px/400 `--c-placeholder` 数字、无自有填充、hover/active 跟随 `--c-text`"，而 CSS 从 be71ae0 起是右上角的 accent 胶囊；比它早一小时的旧快照里还是 12px/500 `--c-muted`——这个位置漂移过两次。按文档定稿：数字回到文字流、等宽数字、 `--waiting` 保留 `--c-warning-text`（那一个才是状态）。实测 11px/400、 `#8E8E8E`、`position: static`、距标签 6px、垂直居中偏差 0px
+  - 测试闪电自动变绿：面板对每个 enabled 服务器按"有效配置指纹"跑一次后端自己的 检查，绿=`--c-success`、红=`--c-danger`、未判定保持 `--c-muted`（"还没答案" 不等于"坏了"）；指纹不变不重跑（registry 每次保存都会推刷新），改配置或换 名单先清空判定，旧结论不会贴到新配置上。手动点击仍写进同一张判定表，图标与 横幅不会互相矛盾
+  - `test_mcp_server` 加 `quiet: Option<bool>`：自动检查不写诊断日志，否则每次 打开面板都在日志里堆 `Test started / Test passed`，把服务器真正的 stderr 埋掉。 缺参数默认 `false`，老调用行为不变
+  - 顺带把 "valid" 变真：`test_stdio_config` 现在也走 `command_exists`，与 `spawn_stdio_process` 拒绝启动的条件一致——以前命令写错也报 `Configuration valid`，绿点会撒谎；现在报 `Command not found in PATH: …`
+  - 文档：`interface-design.md` 的 *Icon button* 一节补上"glyph 可以带 state， state 压过 hover 重绘"（这是新出现的视觉模式）；`workflow.md` 的 *Common gotchas* 加一条"面板不得在自己的首读落地前回报派生数字"，带实测数字
+  - 实测：`npx tsc --noEmit` 0 error、`npx vite build` ✓、`cargo check` ✓ （Finished dev profile）；localhost:1420 + IPC stub 逐帧采样：开面板角标缺席 0 帧（修复前同法 174ms）、有效服务器 `mcp-action-btn--ok` `rgb(31,138,59)`、 后端拒绝时 `--fail` `rgb(192,57,43)` 且手动点击仍带原因横幅、禁用的服务器 保持中性 disabled
+- **mcp**: count isError failures, exempt built-in tools, shorten names ([`cafb093`](https://github.com/xlbbb-cn/ai-chat/commit/cafb093592de49fb69f3d83f72cb1f8a69779bb3))
+  - 失败守卫只治理 MCP 工具。`tool_failure_limit` 之前对所有工具生效：一个 `run_shell` 连败三次就把这个会话的工具禁掉，而内置工具的失败通常是调用本身的 问题（路径、参数、shell 语法），换个参数重试才是恢复方式——禁用之后提示还会 叫模型"换个工具或 MCP 服务器"，而此时根本没有别的工具能修它。主智能体 (`llm_complete/engine.rs`) 与子智能体 (`agents/helper.rs`) 现在都先按 `mcp_tool_map` 成员判定，再决定要不要调 `blocked_notice` / `record`；内置 工具那条路不记账，行颜色仍由 `outcome::measure` 单独决定。判据用注册表而不是 名字前缀：前缀会随命名方案漂移（这一轮就改了），而内置的 `mcp_self` 恰好长得 像旧式 MCP 名
+  - MCP 工具级失败过去完全不计。规范里服务器内部失败是一次**成功**的 JSON-RPC 响应，判定在 `result.isError`，文本由各家自定（Playwright 写 `### Error` + `Error: …`）。`mcp::extract_tool_result` 是五条传输（stdio 池、 隔离 stdio、SSE、HTTP、streamable HTTP）唯一的出口，在那里把 `isError` 归一化 成 `MCP tool error:` 前缀，守卫与转录行（`turn_guard::tool_output_is_error` → `outcome::measure`）一起对齐。改之前这种失败不但不计数，还会被当成一次成功 把连续计数清零，行也显示绿色 done——所以 MCP 工具实际上永远禁不掉
+  - 后台路由的 MCP 调用不再用占位符充任成功（结算处跳过记账，占位串既非成功也 非失败）；子智能体的失败判定改用 `counts_as_failure`，与主循环和 `docs/agents/modules.md` 的"取消不算失败"一致
+  - 广告名从 `mcp_<16 hex>_<tool>` 缩短为 `f_<8 hex server hash>_<tool>`：工具名 可用长度 43 → 53 字符。超过 64 字符（供应商上限）时截到 46 并追加 `_<6 hex>` 的**原始名**摘要——两个长名不再塌成同一个函数名，短名保持可读不加尾巴； `sanitize_fn_name` 改成只保留 ASCII，中文工具名原本会让整个 payload 因为函数名 非法被拒
+  - 撞名时 hash 段自动加长。8 位前缀可能被两台服务器共享（~4×10⁻⁹/对）， `mcp::resolve_fn_names` 按**完整** id 哈希排序——不看名单顺序，所以启用/停用 别的服务器不会给任何工具改名——第一名保留 8 位，其余每轮加 2 位到 10/12/14/16。 宽度不同永远拼不出同一字符串，循环必然收敛；同一 id 的同名对最后靠宽度区分成 两个可用名字，而不是互相顶掉。两个入口都改成"先收集、后命名"： `engine.rs::build_turn_tools` 与 `helper.rs::load_enabled_mcp_tools`
+  - 前端 `toolKinds.ts` 用 `/^(?:f_[0-9a-f]{8}|mcp_[0-9a-f]{1,16})_/` 认 MCP 族： 同时兼容旧拼写，交互日志里的历史行仍有 MCP 图标；`mcp_self` 与普通工具都不会 误判（旧写法 `startsWith("mcp_")` 会把 `mcp_self` 也算进去）
+  - 文档与文案：三语 i18n 的标签/hint 改成"MCP 工具连续失败次数上限（内置工具不受 此限）"；`modules.md` 与 `architecture.md` 补上守卫范围与命名规则； wiki 的 `tools-overview` / `configuration-and-backup` 同步；`mcp-servers.md` 的 "工具如何到达模型"一节原本写着"工具名不加服务器前缀"，早在 `mcp_<hash>_` 时代 就过时了，现在如实写明 `f_<8 位哈希>_`、64 字符上限、截断摘要、ASCII 规则与 加长规则
+  - 实测：`cargo check` 无 warning；`cargo test --manifest-path src-tauri/Cargo.toml --lib -- mcp:: resolve guard::` 35 passed（新增 `iserror_results_read_as_tool_failures`、 `long_tool_names_stay_distinct_and_within_the_provider_limit`、 `colliding_server_hashes_get_a_longer_segment`、 `identical_servers_do_not_loop_forever`）；`npx tsc --noEmit`、`npx vite build` 全过（仅既有的 chunk 体积告警）；`.data/scripts/i18n-hint-length.py` 无新增 超长 hint。运行中的进程仍是旧命名，重启后 MCP 工具名才会变成 `f_…`
+
+**完整对比**：[v3.13.3...v3.13.4](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.3...v3.13.4)
+
+## [v3.13.3](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.3) — 2026-12-05
+
+### 新增
+
+- **window**: 4px corner on the main frame, painted by the webview ([`78806a6`](https://github.com/xlbbb-cn/ai-chat/commit/78806a68ceb03ebea45ffbc71941282396701bc9))
+  - 主窗口是无边框窗口，系统不给它圆角：Windows 的 DWM 只圆角通知卡片 （`round_window`，8px），Linux 的圆角属于 WM，都不认识这个自绘的窗口框。所以 角在 webview 里画：`index.html` 给 `<html>` 挂 `data-window="frame"`， `App.css` 用 `clip-path: inset(0 round var(--r-window))`（`--r-window: 4px`） 一刀切掉四角，标题栏、启动屏、玻璃洗色都在 root 里，同一条规则一起收边
+  - 只加 clip 是看不见的，因为 root 上的裁切够不到 canvas：`html` / `body` 的底色 会传播到 canvas，由视口绘制。实测（同色填充，裁切开/关对比）角上像素完全一样。 于是页面底色下沉一层到 `body::after`（`z-index: -2`，仍在洗色 `body::before` 的 `-1` 之下，洗色与底色的层级关系与之前一致），canvas 留空，交给窗口自身的 `transparent(true)` 去透出桌面——角才是真的空
+  - `data-vibrancy` 下 `::after` 不上色：那里桌面本身就是底，涂 `--c-bg` 会把玻璃 又压回不透明
+  - macOS 是唯一还有原生圆角的平台：vibrancy sheet 改取 `FRAME_CORNER_RADIUS` （4px），否则 8px 的弧会从 4px 的角外面露出来；通知卡片仍用 `WINDOW_CORNER_RADIUS`（8px，即 `--r-toast`，那是 DWM 自己的圆角）
+  - 文档：`interface-design.md` 的 *Radii* 一节重写——`--r-window`（主窗口自己的角， 画在 `body::after` 的底色上）与 `--r-toast`（卡片窗口的角，OS 给的）分开讲； `lib.rs` 里过时的 `docs/agents/DESIGN.md` 引用改指 `interface-design.md`
+  - 实测：`npx tsc --noEmit`、`npx vite build`、`cargo check` 全过；900×600 截图上 每角只有 5–7 个像素变化（4px 弧的抗锯齿），中央与上下边条 0 像素变化——底色 从 canvas 搬到 `::after` 没有动到画面任何一处，除四角
+- **start-screen**: welcome field — a double helix turning and drifting in liquid ([`d24e17a`](https://github.com/xlbbb-cn/ai-chat/commit/d24e17a2d7e96eece09cbe755468145ec27c2d78))
+  - 背景从空状态搬到真正的欢迎页（启动遮罩）：`WelcomeField` 挂进 `StartScreen`， `PipelineField.tsx/.css` 与 `welcome-field.html` 画廊一并删除，验证改在 `start-screen.html`（遮罩 910×460，field 与 veil 同框、z-index 0 / face 1）
+  - 双螺旋改为画布逐帧投影：`P(s, φ) = axis(s) + normal(s)·R·cos φ + ẑ·R·sin φ`，丢掉 ẑ 后落点深度为 `R·sin φ`，粒子转到正面变大变亮、转到背面沉进墨里；连接杆长度取 `2R·|cos φ|`，侧看实、交叉处消失——管子之所以成管靠的是深度，不是形状
+  - 不再是直的：轴本身是曲线，两条异号长波各自游走（46px / 1600px 轴长 @0.12 rad/s； 21px / 700px @−0.19 rad/s），整幅再以最慢的钟摆漂移（15×10px @0.09 rad/s）并摆动 倾角 ±2.2°，管径沿长度呼吸 ±6%；截面骑在轴的**局部法线**上，弯折处两股不会切角。 周期互不整除，形状不会重复——像营养液里悬着的一缕丝，而不是转台上的弹簧
+  - 直径收到原来的 1/3：`radius = min(50, max(22, min(w, h) × 0.053))`（910×460 下直径 约 49px，此前 147px）；螺距改由高度决定 `min(470, max(300, h × 0.65))`，于是收细 只改粗细、不改圈数，笔记本与显示器也不会对螺旋松紧各执一词
+  - 基因连接杆加密：`RUNGS_PER_TURN` 8 → 16，轴向约每 21px 一根（原 35px）；管细了以后 一根杆只有几像素长，稀了就像一条点线，杆子才是“碱基对”的那句话
+  - 玻璃质感：`.welcome-field-frost` 用帧自身 `--glass-blur` 的十二分之一做 `backdrop-filter`（`data-glass="off"` 就没有这层玻璃，螺旋照旧），再压一道左上主 高光与一道右下反向微光，玻璃才有朝向；两个光团各按 21s / 29s 漂移
+  - 成本与降级：一个 canvas 一个 rAF，DPR 上限 2.5，页面隐藏即停，`ResizeObserver` 重新量尺不重启，画布脱离文档时循环自行结束；`prefers-reduced-motion` 画一帧静帧 （`STILL_SPIN` 0.62，两股张开，仍一眼是螺旋），光团停在首帧
+  - 文档：`interface-design.md` 的 *Welcome field* 整段重写（画布/深度模型/摆动参数/ 直径与螺距公式/连接杆密度/玻璃/降级/成本），*PATCH v2.0* 里两处旧描述同步； `modules.md` 组件清单与 `StartScreen` 注释改正
+  - 实测：画布 910×460、dpr 1；沿轴分箱量得垂直展宽中位 48–50px（恰为 147 的 1/3）， 轴中心相对直线拟合游走 −25 … +46 … −71px（S 形，非直杆）；1.2s 内像素哈希连续变化 （在动）；reduced-motion 下 1.5s 内哈希不变、`document.getAnimations()` 为 0
+- **empty-state**: welcome field — halo, hyperbola particle waves and starlight behind an empty chat ([`400d8cc`](https://github.com/xlbbb-cn/ai-chat/commit/400d8cceb715b1b99678bcf795c875e725496d08))
+  - 空状态背后新增动态背景 `WelcomeField`：调色板强调色聚成的淡色光晕（19s 呼吸）+ 四条双曲线（x²/a² − y²/b² = 1，a = 76/168/282/420，各两支）上的粒子流 + 22 颗确定性散布的微星
+  - 粒子只画 dash（0.1 实线 / 17 间隔、圆头，曲线本身不成线），靠 `stroke-dashoffset` 沿曲线行进；一条 keyframe 正好走过一个 dash+gap，循环无缝； 速度 27–45s、相位与方向按 :nth-child 分行差异，八股合成一道波
+  - 全部 SVG + CSS，无逐帧 JS：空闲不产生帧工作；`prefers-reduced-motion` 停掉呼吸、 行进与闪烁，留下一幅静态画面（光晕与粒子仍在，只是不动）
+  - 新增三个 token——`--c-welcome-glow` / `-wave` / `-star`，全部由调色板的 `--c-accent` 与 `--c-muted` / `--c-text` 推导：Default 与 Cream 是淡蓝，Macaron 随调色板转淡玫瑰，palette 块无需重复任何值；暗色下提高 alpha，让光晕成为光源
+  - 挂在 `.messages` 自己的盒子（新增 `position: relative`）而不是问候语的 420px 列， 光晕才能铺到窗口边缘；`.empty-state` 提到 `z-index: 1`，首条消息出现即卸载
+  - 新增 dev 画廊 `welcome-field.html`（不参与构建），可在六种主题×调色板组合下对照， 并可用 reduced-motion 模拟看静态帧
+  - 文档：`interface-design.md` 的 *Ambient field* 段改写为 *Welcome field*（原组件已在 a05d057 删除，文档一直悬空）+ token 表三行 + Motion 段的例外说明；`modules.md` 组件清单同步；`StartScreen.css` 与 `.empty-tip` 注释里对旧字段的引用改正
+  - 实测：真实 dev webview 中 field 与 messages 同框（1000×603）、z-index 0 / 1、 8 条波 + 22 颗星、35 个动画；渲染截图里粒子到解析曲线的距离中位数 1.28 单位， 77% 落在 2 单位内（即点半径），说明画出来的就是设计的那族双曲线
+
+### 修复
+
+- **empty-state**: keep the rabbit's glance on the eye group the face actually renders ([`86db228`](https://github.com/xlbbb-cn/ai-chat/commit/86db2284e1f83a4107a2774862da66eec2b0bac6))
+  - 根因：effect 挂载时取到的是装饰 <div> 里的 <g class="rabbit-hop-eyes">， self_evolution_mode 落定后同一位置换成 <button>，React 重建整个 SVG；依赖只有 [messages.length, dreamState]，effect 不重跑，于是 transform 一直写进已脱离文档的 旧节点（dev webview 实测 connected:false / live:false），可见的眼睛永远不动。 d6ae04d 与 f1d0a6f 只改“怎么写 transform”，所以都没修好。
+  - 写入前现查眼睛组（.rabbit-hop-eyes），任何重挂都不再吞掉目光
+  - selfEvolutionMode 进依赖，模式落定时 effect 重挂；清理改 reset()，对活节点回正
+  - docs/agents/interface-design.md：Empty-state nap face 段补上目光规范 （5.2 / 2.8 单位上限、84px 满偏、离开窗口回正、reduced-motion 停用）
+- SVG transform attribute instead of CSS style on eye group ([`f1d0a6f`](https://github.com/xlbbb-cn/ai-chat/commit/f1d0a6ff3cd88d4012504297beb5e22de7d8f8fc))
+- rabbit eyes not following pointer — set transform directly on SVG group instead of CSS custom properties ([`d6ae04d`](https://github.com/xlbbb-cn/ai-chat/commit/d6ae04d261d4ffcc332664b78705caa52136f326))
+
+### 性能
+
+- **start-screen**: thin the welcome field's particle grain and cap its backing store lower ([`d23abfa`](https://github.com/xlbbb-cn/ai-chat/commit/d23abfa2d34ca955405b0cd5670b4da80a19d1de))
+  - DOT_STEP 7 → 10：每条链粒子少三成（~292 → ~205 个/帧）。连接杆按 `round(pitch / RUNGS_PER_TURN / DOT_STEP)` 落在采样点上，round() 正好吸收 这次变化：轴向间距 21px → 20px，梯子密度不变
+  - MAX_DEVICE_PIXELS 4.2M → 2.6M：这张图最细的特征是 ~2px 的粒子，上面还压着 `.welcome-field-frost` 的 2.4px 模糊，超过 200 万设备像素没有可分辨的信息； 1440×900@dpr2 的 backing 从 5120×2880 降到 2039×1274，逐帧 clear/fill 面积减半
+  - 实测（start-screen 画廊，910×460，dpr 1，同一页面内 A/B 对比：先测带背景、 再移除 `.welcome-field` 复测）：每帧绘制 **0.84 ms**（批处理优化前 ~5.7 ms， 本次改动前 ~1–2 ms），帧间隔无掉帧（p99 与无背景时相同，12 ms）
+  - 墨量：亮像素 1619 → 1432（−12%）——粒子少三成，但连接杆与点的有效面积没跟着 减，丝仍是连续的珠链，没有断成点阵
+- **start-screen**: keep the welcome field's paint off the frame budget ([`3fd85e8`](https://github.com/xlbbb-cn/ai-chat/commit/3fd85e8dcddf72423ca1037aefa99944d4296840))
+  - 实测（同一组件、同一 CSS，dev 画廊 910×460，dpr 1）：逐帧 ~5.7ms、p95 帧间隔 33ms（掉帧） → 逐帧 ~1–2ms（p99 4ms）、p95 17.2ms（60fps 不再掉帧）；去掉背景前后总耗时差落在噪声内
+  - 粒子按深度分 8 档，每档合成一条 path 一次 fill：584 次 fill → 8 次；连接杆分 3 档： 约 60 次 stroke → 3 次
+  - 小点由 arc 改 rect（半径乘 √π/2，面积与圆点相等，墨量不变），bend 与其斜率共用一次 sin/cos，法线长度改用 √(1+slope²) 免去 hypot，逐样本不再产生临时对象
+  - backing store 增加面积上限 4.2M 设备像素（比例仍 ≤2.5）：大窗口 + 高 DPI 下不再分配 几百 MB 的画布，clear/fill 也不必为看不见的细节逐帧付费
+  - 主 chunk 体积：JS +2652B raw / +776B gz，CSS −1453B raw / −347B gz（替换掉 PipelineField 与其全屏 SVG），净 +1.2KB raw / +0.43KB gzip
+
+### 重构
+
+- remove ambient particle field from empty state; sunken toolbar group style ([`a05d057`](https://github.com/xlbbb-cn/ai-chat/commit/a05d0577d1bc8cdf7baa25f087135288ecf73c7b))
+- unify sidebar panel container styles into SidebarPanel component; badge toolbar enable count ([`be71ae0`](https://github.com/xlbbb-cn/ai-chat/commit/be71ae0625aca255c5e99a15dc38222f35377ad5))
+
+### 文档
+
+- merge DESIGN.md into interface-design.md, sync wiki to v3.13.2 ([`d26b46d`](https://github.com/xlbbb-cn/ai-chat/commit/d26b46d2413314db4495b0226219b9b14da19ceb))
+  - docs/agents/DESIGN.md merged into interface-design.md (single source of truth of the visual contract); the old file is deleted and every reference in src/, docs/agents/, AGENTS.md and CHANGELOG history is repointed
+  - docs/wiki (zh/en): content synced from v3.8.0 to v3.13.2 — notification card geometry 348x82, tool states four to eight with category hues, result last-line truncation, log clear/compact moved to Settings > Debug, security-check section (injection probe + per-turn accounting), architecture gains webview_menu.rs and the shared reqwest clients
+  - docs/site regenerated (40 pages, no broken links), nav banner v3.13.2
+- **changelog**: add the v3.13.2 section ([`b606b60`](https://github.com/xlbbb-cn/ai-chat/commit/b606b608b61122696d8311d7a2aca18e16ca1c34))
+
+**完整对比**：[v3.13.2...v3.13.3](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.2...v3.13.3)
+
 ## [v3.13.2](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.2) — 2026-12-05
 
 ### 性能
