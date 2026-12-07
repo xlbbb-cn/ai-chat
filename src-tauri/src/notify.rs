@@ -21,8 +21,9 @@
 //! Behaviour contract:
 //! - the window never steals focus on show (`focus: false` + a hidden show)
 //! - it is hidden again by its own 6 s timer (hover pauses it), by a click
-//!   (which also focuses the main window), or when the main window gains
-//!   focus (`Focused(true)` in `lib.rs`'s window event handler)
+//!   (which also focuses the main window and re-assigns the conversation the
+//!   card named), or when the main window gains focus (`Focused(true)` in
+//!   `lib.rs`'s window event handler)
 //! - its `CloseRequested` is intercepted, so a stray close only hides it and the
 //!   card survives app-lifetime; the single destroy path is the main window's
 //!   teardown in `lib.rs`, which removes the card first so the runtime's
@@ -74,6 +75,10 @@ struct NotifyPayload {
     title: String,
     body: String,
     kind: String,
+    /// The conversation the card is about, if any: `focus_main_from_notify`
+    /// hands it back to the webview so the click lands *on that conversation*
+    /// instead of on whatever was open when the turn settled.
+    session_id: Option<String>,
 }
 
 /// Create the notification card window, or return the existing one.
@@ -132,11 +137,16 @@ pub fn ensure_notify_window(app: &AppHandle) -> Result<WebviewWindow, String> {
 ///
 /// `kind` is `"done"` or `"error"` — the card UI colours the title from it
 /// (semantic status only, per docs/agents/DESIGN.md).
+///
+/// `session_id` is the conversation the card speaks for (`None` for a card a
+/// plugin raised): the click reads it back from the payload, so the card is the
+/// only place the id has to travel.
 pub(crate) async fn show_notify_card(
     app: AppHandle,
     title: String,
     body: String,
     kind: String,
+    session_id: Option<String>,
 ) -> Result<(), String> {
     // The card may not exist yet: the prewarm task creates it a few seconds
     // after startup, and an earlier toast creates it here. A freshly created
@@ -166,7 +176,7 @@ pub(crate) async fn show_notify_card(
         &app,
         NOTIFY_WINDOW,
         crate::events::NOTIFY_SHOW,
-        NotifyPayload { title, body, kind },
+        NotifyPayload { title, body, kind, session_id },
     );
     // The card webview listens for `notify-show` to render; the window itself
     // is only the canvas. `show()` never activates it (tao uses
@@ -200,9 +210,27 @@ pub(crate) fn hide_notify_card(window: WebviewWindow) {
 
 /// Clicking the card hides it and brings the main window back, un-minimized
 /// and focused — the toast's one interaction, mirroring a system toast click.
-pub(crate) fn focus_main_from_notify(app: AppHandle, window: WebviewWindow) {
+///
+/// When the card names a conversation, the main webview is told to open it in
+/// the same breath: the click means "show me that reply", and the reply may
+/// belong to a conversation the user left behind (it is in the history, or its
+/// turn is still running as a background driver). The event is addressed to the
+/// `main` window by label and never awaited — the card is already gone.
+pub(crate) fn focus_main_from_notify(
+    app: AppHandle,
+    window: WebviewWindow,
+    session_id: Option<String>,
+) {
     let _ = window.hide();
     crate::focus_main_window(&app);
+    if let Some(session_id) = session_id {
+        crate::events::emit_to(
+            &app,
+            "main",
+            crate::events::NOTIFY_OPEN_SESSION,
+            crate::events::NotifyOpen { session_id },
+        );
+    }
 }
 
 /// The card window asks for the current backdrop state on mount and before

@@ -8,7 +8,8 @@
  * not looking at the app. This entry renders one card:
  *
  * - left: the card artwork (`notice1.png`), right: title + body
- * - click → `focus_main_from_notify` (main window back, card gone)
+ * - click → `focus_main_from_notify` (main window back, card gone, and that
+ *   conversation opened — by session id, wherever it lives in the history)
  * - 6 s auto-dismiss, paused while the pointer is over the card
  * - the glass look follows the main window's config: theme, palette and
  *   glass level are re-read from the config before every show, and the
@@ -34,6 +35,11 @@ interface NotifyPayload {
    * (docs/agents/interface-design.md): settled turn, failed turn, question waiting for an answer,
    * approval waiting for the user. */
   kind: string;
+  /** The conversation the card is about, echoed back on click so the main
+   *  window can open it — a reply that settled in a conversation already left
+   *  behind must land the user there, not on the one that was open. `null` on
+   *  a card raised without one. */
+  session_id?: string | null;
 }
 
 const AUTO_DISMISS_MS = 6000;
@@ -180,8 +186,13 @@ function App() {
         onMouseEnter={() => setHovering(true)}
         onMouseLeave={() => setHovering(false)}
         onClick={() => {
-          // One interaction: focus the main window, card gone.
-          invoke("focus_main_from_notify").catch(() => {});
+          // One interaction: the main window comes back, the card goes, and
+          // the conversation this card speaks for is opened by the same click —
+          // `session_id` is null only for a card that names no conversation
+          // (a plugin's), which then just restores the window.
+          invoke("focus_main_from_notify", {
+            sessionId: item?.session_id ?? null,
+          }).catch(() => {});
         }}
       >
         <img

@@ -1042,13 +1042,34 @@ export async function stopServeProcess(serveId: string): Promise<string> {
  * Raise the desktop notification card (`notify.rs`): the pre-created `notify`
  * window shows the title / body at the screen's bottom-right. Never awaited
  * by the turn that raised it — a notification failure must not fail the turn.
+ *
+ * `sessionId` names the conversation the card is about: clicking the card
+ * brings it to the front, so a reply that settled in a conversation the user
+ * had already left does not drop them onto whatever was open before. Omitted
+ * (a card raised by a plugin, which has no conversation) the click only
+ * restores the window.
  */
 export async function showNotifyCard(
   title: string,
   body: string,
   kind: string,
+  sessionId?: string,
 ): Promise<void> {
-  await invoke("show_notify_card", { title, body, kind });
+  await invoke("show_notify_card", { title, body, kind, sessionId: sessionId ?? null });
+}
+
+/**
+ * A click on the card: the backend has already brought the main window back,
+ * and this hands over the conversation the card named. The frame opens it
+ * exactly like the history list does — from the stored rows, or by
+ * re-attaching a turn that is still running.
+ */
+export async function onNotifyOpenSession(
+  cb: (sessionId: string) => void,
+): Promise<UnlistenFn> {
+  return listen<{ session_id: string }>("notify-open-session", (e) =>
+    cb(e.payload.session_id),
+  );
 }
 
 export interface StreamCallbacks {
@@ -1079,7 +1100,7 @@ export interface StreamCallbacks {
  * for seconds while its tools and sub-agents unwind, and without this it ended
  * the turn that had replaced it (empty reply, dead transcript).
  */
-function newTurnId(): string {
+export function newTurnId(): string {
   const uuid = globalThis.crypto?.randomUUID?.();
   if (uuid) return uuid;
   // Uniqueness, not cryptographic strength, is what matters here.

@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, laz
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, getStartupMaintenanceState, onStartupMaintenance, setWindowVibrancy, savePastedFile, importWorkspacePaths, showNotifyCard, todoAskReply, getPendingTodoAsk, getPendingConfirm, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, getActiveTodoList } from "./api";
+import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, getStartupMaintenanceState, onStartupMaintenance, setWindowVibrancy, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, todoAskReply, getPendingTodoAsk, getPendingConfirm, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, getActiveTodoList } from "./api";
 import type { SessionActivityView } from "./api";
 import { recordsToMessages } from "./historyRows";
 import { pickTurnSettings, type TurnSettings } from "./turnSettings";
@@ -572,8 +572,17 @@ function isCancelError(err: string): boolean {
  * window) must never touch the turn that produced it. The callers read the
  * Settings switch into an argument because a stream callback closes over
  * whatever ref state existed at its creation.
+ *
+ * `sessionId` is the conversation the settled turn belongs to: the card
+ * carries it, and a click opens that conversation — the one the card is about,
+ * not whichever happened to be open when the user came back.
  */
-function notifyTurnSettled(ok: boolean, body: string, enabled: boolean) {
+function notifyTurnSettled(
+  ok: boolean,
+  body: string,
+  enabled: boolean,
+  sessionId: string,
+) {
   if (!enabled) return;
   if (!ok && isCancelError(body)) return;
   const hidden = document.visibilityState === "hidden" || !document.hasFocus();
@@ -583,7 +592,8 @@ function notifyTurnSettled(ok: boolean, body: string, enabled: boolean) {
     showNotifyCard(
       t(ok ? "app.notify.doneTitle" : "app.notify.errorTitle"),
       text,
-      ok ? "done" : "error"
+      ok ? "done" : "error",
+      sessionId,
     ).catch(() => {});
   } else if (!ok) {
     playSound("info");
@@ -596,11 +606,15 @@ function notifyTurnSettled(ok: boolean, body: string, enabled: boolean) {
  * main window is not being watched the notification card carries the ask
  * (the *message* sound), when it is visible the in-app card is already on
  * screen and nothing plays. Fire and forget, like every card show.
+ *
+ * `sessionId` is the conversation the ask blocks: clicking the card opens it,
+ * so the approval or the question form is on screen when the user arrives.
  */
 function notifyTurnBlocked(
   title: string,
   body: string,
   kind: string,
+  sessionId: string,
   enabled: boolean,
   /** The ask belongs to a conversation that is *not* on screen: the visible
    *  window shows nothing for it, so the card is the only alert even when the
@@ -610,7 +624,12 @@ function notifyTurnBlocked(
   if (!enabled) return;
   if (!force && document.visibilityState !== "hidden" && document.hasFocus()) return;
   playSound("info");
-  showNotifyCard(title, body.replace(/\s+/g, " ").trim().slice(0, 160), kind).catch(() => {});
+  showNotifyCard(
+    title,
+    body.replace(/\s+/g, " ").trim().slice(0, 160),
+    kind,
+    sessionId,
+  ).catch(() => {});
 }
 
 // ─── Delay timers ────────────────────────────────────────────────────────────
@@ -1996,13 +2015,13 @@ export default function App() {
   const driverHost = useMemo(() => ({
     translate: (key: string, vars?: Record<string, unknown>) =>
       t(key as never, vars as never),
-    notifySettled: (ok: boolean, body: string) => {
-      notifyTurnSettled(ok, body, notifyWhenHiddenRef.current);
+    notifySettled: (sid: string, ok: boolean, body: string) => {
+      notifyTurnSettled(ok, body, notifyWhenHiddenRef.current, sid);
     },
-    notifyBlocked: (title: string, body: string, kind: string) => {
+    notifyBlocked: (sid: string, title: string, body: string, kind: string) => {
       // A background conversation's ask is never on screen: the card is the
       // only channel that reaches the user, so it fires even while focused.
-      notifyTurnBlocked(title, body, kind, notifyWhenHiddenRef.current, true);
+      notifyTurnBlocked(title, body, kind, sid, notifyWhenHiddenRef.current, true);
     },
     onUndelivered: (sid: string, items: { text: string }[]) => {
       setPendingAutoPrompts((prev) => [
@@ -2680,12 +2699,16 @@ export default function App() {
       // The turn is blocked either way — a foreground ask or a background one
       // the user is not looking at — so the notification follows the same
       // rule as the ask form: cue a user who cannot see the card.
+      // The card speaks for the conversation the approval belongs to (this one
+      // when the payload names none), and a click opens exactly that one.
+      const askSession = payload.session_id ?? sessionIdRef.current;
       notifyTurnBlocked(
         t("app.notify.confirmTitle"),
         payload.reason || payload.code.split("\n")[0] || "",
         "confirm",
+        askSession,
         notifyWhenHiddenRef.current,
-        (payload.session_id ?? sessionIdRef.current) !== sessionIdRef.current
+        askSession !== sessionIdRef.current
       );
       setPendingConfirm(payload);
       // The call that is asking is blocked on this card, not busy: say
@@ -2718,12 +2741,14 @@ export default function App() {
       // looking at the app, or who is reading another conversation. The
       // mount-time `getPendingTodoAsk()` restore below deliberately stays
       // silent: a reload means the user is here.
+      const askSession = e.payload.session_id ?? sessionIdRef.current;
       notifyTurnBlocked(
         t("app.notify.askTitle"),
         e.payload.questions[0]?.title || e.payload.topic || "",
         "ask",
+        askSession,
         notifyWhenHiddenRef.current,
-        (e.payload.session_id ?? sessionIdRef.current) !== sessionIdRef.current
+        askSession !== sessionIdRef.current
       );
     });
     // The backend closes the form on timeout, Stop, or a reply that arrived
@@ -4329,6 +4354,111 @@ export default function App() {
     return true;
   }, [streaming, runningSessions, driverHost, bumpDrivers]);
 
+  /**
+   * Bring a conversation into the main frame from rows already read.
+   *
+   * The one switch path, shared by the history list and by the notification
+   * card's click: a running reply of the *current* conversation is handed to
+   * its background driver first, and a conversation whose turn kept running is
+   * re-attached before it is shown — loading the persisted rows instead looks
+   * like a dead chat with no output and no Stop.
+   *
+   * Returns `false` only when the visible turn could not be handed over (the
+   * user has already been told why); the caller must then leave the frame
+   * alone.
+   */
+  const openSessionInFrame = useCallback(
+    async (sid: string, msgs: Message[]): Promise<boolean> => {
+      // Multi-session: switching is always allowed. A running reply of the
+      // CURRENT conversation is handed to its background driver first; a
+      // session whose turn already runs in a driver shows its live transcript
+      // (the driver-visible effect owns `messages`).
+      if (streaming) {
+        const handed = await handoffForegroundTurn();
+        if (!handed) return false;
+      }
+      // A conversation whose turn kept running (it carries a Running badge)
+      // must be re-attached before it is shown: loading the persisted rows
+      // instead looks like a dead chat with no output and no Stop.
+      // `ensureDriverFor` returns null when the turn is over — then the badge
+      // is dropped and the rows below are the truth.
+      const existingDriver = driversRef.current.get(sid);
+      const driver =
+        existingDriver && !existingDriver.isSettled()
+          ? existingDriver
+          : runningSessions[sid]
+            ? await ensureDriverFor(sid)
+            : null;
+      if (!driver) {
+        if (cleanupRef.current) { cleanupRef.current(); cleanupRef.current = null; }
+        setStreaming(false);
+        // The loaded transcript is another conversation: turn-scoped
+        // leftovers (queued injection chips above the input) must not
+        // surface over it, and the session guard reads `sessionIdRef`,
+        // so sync it in the same step as the id swap.
+        pendingInjectionsRef.current = [];
+        setPendingInjections([]);
+        currentInjectionsRef.current = [];
+        setMessages(msgs);
+        // Per-session draft: restore the text this conversation was holding
+        // (empty for one never typed into).
+        setInput(composerDraftRef.current.get(sid) ?? "");
+      }
+      // A loaded transcript starts pinned to its newest turn.
+      followBottomRef.current = true;
+      sessionIdRef.current = sid;
+      setSessionId(sid);
+      resetEmbeddedAgents();
+
+      const lastMsg = msgs.length > 0 ? msgs[msgs.length - 1] : null;
+      if (lastMsg?.role === "user") {
+        setPendingRetryMessageId(lastMsg.id);
+      } else {
+        setPendingRetryMessageId(null);
+      }
+      return true;
+    },
+    [
+      streaming,
+      runningSessions,
+      handoffForegroundTurn,
+      ensureDriverFor,
+      resetEmbeddedAgents,
+    ]
+  );
+
+  /**
+   * The desktop card was clicked and named a conversation: the backend has
+   * already brought the window back, so this side only has to open that
+   * conversation — from the stored rows, or by re-attaching the turn still
+   * running behind it (it is the one the user left, so the rows alone would
+   * show a transcript that is missing everything generated since).
+   *
+   * A card about the conversation already on screen changes nothing: the
+   * window is back, which is all that click asked for.
+   */
+  const openFromNotifyRef = useRef<(sid: string) => void>(() => {});
+  useEffect(() => {
+    openFromNotifyRef.current = (sid) => {
+      if (!sid || sid === sessionIdRef.current) return;
+      void (async () => {
+        const rows = await loadSessionMessages(sid).catch(() => null);
+        // No rows means the conversation was deleted (or never stored) while
+        // the card was up: opening it would show an empty chat under an id the
+        // next message would resurrect. The window is back, which will do.
+        if (!rows || rows.length === 0) return;
+        await openSessionInFrame(sid, recordsToMessages(rows));
+      })();
+    };
+  }, [openSessionInFrame]);
+
+  useEffect(() => {
+    const unlisten = onNotifyOpenSession((sid) => openFromNotifyRef.current(sid));
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, []);
+
   const sendMessage = useCallback(async (overrideText?: string) => {
     if (backupExporting) return;
 
@@ -4604,7 +4734,7 @@ export default function App() {
           accumulatedContent
             .split("\n")
             .find((line) => line.trim() && !line.trim().startsWith("[System]")) ?? "";
-        notifyTurnSettled(true, notifyLine, notifyWhenHiddenRef.current);
+        notifyTurnSettled(true, notifyLine, notifyWhenHiddenRef.current, sessionId);
         // Deliveries are stored on the assistant row: one turn is one row, and
         // the reply was generated after the model saw them.
         const deliveredInjections = currentInjectionsRef.current;
@@ -4649,7 +4779,7 @@ export default function App() {
         // The user may be elsewhere (minimized, another window): report the
         // failure with a desktop notification card. Cancelled turns are
         // filtered inside — the user already knows they stopped it.
-        notifyTurnSettled(false, err, notifyWhenHiddenRef.current);
+        notifyTurnSettled(false, err, notifyWhenHiddenRef.current, sessionId);
         // A failed turn still ran for some time and spent tokens; keep the
         // figures on the row instead of dropping them.
         const turnUsage = settleTurnStats();
@@ -5048,7 +5178,7 @@ export default function App() {
           accumulatedContent
             .split("\n")
             .find((line) => line.trim() && !line.trim().startsWith("[System]")) ?? "";
-        notifyTurnSettled(true, notifyLine, notifyWhenHiddenRef.current);
+        notifyTurnSettled(true, notifyLine, notifyWhenHiddenRef.current, sessionId);
         // Deliveries are stored on the assistant row: one turn is one row, and
         // the reply was generated after the model saw them.
         const deliveredInjections = currentInjectionsRef.current;
@@ -5093,7 +5223,7 @@ export default function App() {
         // The user may be elsewhere (minimized, another window): report the
         // failure with a desktop notification card. Cancelled turns are
         // filtered inside — the user already knows they stopped it.
-        notifyTurnSettled(false, err, notifyWhenHiddenRef.current);
+        notifyTurnSettled(false, err, notifyWhenHiddenRef.current, sessionId);
         // A failed turn still ran for some time and spent tokens; keep the
         // figures on the row instead of dropping them.
         const turnUsage = settleTurnStats();
@@ -6650,57 +6780,7 @@ export default function App() {
                   // the new turns.
                   if (sid === sessionId) resetConversation();
                 }}
-                onLoad={async (sid, msgs) => {
-                  // Multi-session: switching is always allowed. A running
-                  // reply of the CURRENT conversation is handed to its
-                  // background driver first; a session whose turn already
-                  // runs in a driver shows its live transcript (the
-                  // driver-visible effect owns `messages`).
-                  if (streaming) {
-                    const handed = await handoffForegroundTurn();
-                    if (!handed) return;
-                  }
-                  // A conversation whose turn kept running (it carries a
-                  // Running badge) must be re-attached before it is shown:
-                  // loading the persisted rows instead looks like a dead chat
-                  // with no output and no Stop. `ensureDriverFor` returns null
-                  // when the turn is over — then the badge is dropped and the
-                  // rows below are the truth.
-                  const existingDriver = driversRef.current.get(sid);
-                  const driver =
-                    existingDriver && !existingDriver.isSettled()
-                      ? existingDriver
-                      : runningSessions[sid]
-                        ? await ensureDriverFor(sid)
-                        : null;
-                  if (!driver) {
-                    if (cleanupRef.current) { cleanupRef.current(); cleanupRef.current = null; }
-                    setStreaming(false);
-                    // The loaded transcript is another conversation: turn-scoped
-                    // leftovers (queued injection chips above the input) must not
-                    // surface over it, and the session guard reads `sessionIdRef`,
-                    // so sync it in the same step as the id swap.
-                    pendingInjectionsRef.current = [];
-                    setPendingInjections([]);
-                    currentInjectionsRef.current = [];
-                    setMessages(msgs);
-                    // Per-session draft: restore the text this conversation was
-                    // holding (empty for one never typed into).
-                    setInput(composerDraftRef.current.get(sid) ?? "");
-                  }
-                  // A loaded transcript starts pinned to its newest turn.
-                  followBottomRef.current = true;
-                  sessionIdRef.current = sid;
-                  setSessionId(sid);
-                  resetEmbeddedAgents();
-
-                  const lastMsg = msgs.length > 0 ? msgs[msgs.length - 1] : null;
-                  if (lastMsg?.role === "user") {
-                    setPendingRetryMessageId(lastMsg.id);
-                  } else {
-                    setPendingRetryMessageId(null);
-                  }
-                }}
+                onLoad={openSessionInFrame}
                 onClose={closeSidebar}
               />
               </SidebarPanel>

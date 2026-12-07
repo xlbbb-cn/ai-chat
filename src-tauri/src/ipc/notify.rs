@@ -11,8 +11,9 @@ pub(crate) async fn show_notify_card(
     title: String,
     body: String,
     kind: String,
+    session_id: Option<String>,
 ) -> Result<(), String> {
-    crate::notify::show_notify_card(app, title, body, kind).await
+    crate::notify::show_notify_card(app, title, body, kind, session_id).await
 }
 
 #[tauri::command]
@@ -21,8 +22,12 @@ pub(crate) fn hide_notify_card(window: WebviewWindow) {
 }
 
 #[tauri::command]
-pub(crate) fn focus_main_from_notify(app: AppHandle, window: WebviewWindow) {
-    crate::notify::focus_main_from_notify(app, window)
+pub(crate) fn focus_main_from_notify(
+    app: AppHandle,
+    window: WebviewWindow,
+    session_id: Option<String>,
+) {
+    crate::notify::focus_main_from_notify(app, window, session_id)
 }
 
 #[tauri::command]

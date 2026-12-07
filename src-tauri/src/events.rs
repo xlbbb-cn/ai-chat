@@ -498,7 +498,17 @@ pub const WORKSPACE_CHANGED: &str = "workspace-changed";
 pub const MARKDOWN_EDIT_OPEN: &str = "markdown-edit-open";
 pub const MARKDOWN_EDIT_ERROR: &str = "markdown-edit-error";
 pub const NOTIFY_SHOW: &str = "notify-show";
+/// A click on the notification card, relayed to the main window: the
+/// conversation the card was about comes to the front — including one that
+/// already sits in the history.
+pub const NOTIFY_OPEN_SESSION: &str = "notify-open-session";
 pub const MCP_SERVERS_CHANGED: &str = "mcp-servers-changed";
+
+/// Payload of [`NOTIFY_OPEN_SESSION`]: the conversation whose card was clicked.
+#[derive(Debug, Clone, Serialize)]
+pub struct NotifyOpen {
+    pub session_id: String,
+}
 
 /// Payload of `markdown-edit-open`: the file the OS opened (or the titlebar
 /// menu picked) and its full text.

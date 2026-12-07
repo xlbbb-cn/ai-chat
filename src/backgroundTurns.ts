@@ -78,8 +78,11 @@ export interface TurnSeed {
 /** App-provided hooks; the driver stays free of React and global state. */
 export interface DriverHost {
   translate: (key: string, vars?: Record<string, unknown>) => string;
-  notifySettled: (ok: boolean, body: string) => void;
-  notifyBlocked: (title: string, body: string, kind: string) => void;
+  /** The conversation is passed along: the desktop card records whose turn it
+   *  reports, and clicking it opens that conversation — the driver's own is
+   *  never the one on screen. */
+  notifySettled: (sessionId: string, ok: boolean, body: string) => void;
+  notifyBlocked: (sessionId: string, title: string, body: string, kind: string) => void;
   /** Undelivered injections become the session's next user turn. */
   onUndelivered: (sessionId: string, items: { text: string }[]) => void;
   /** A risky command awaiting the user (badge + dialog when visible). */
@@ -374,6 +377,7 @@ export class BackgroundTurnDriver {
         }
         this.host.onConfirm(this.sessionId, e.payload);
         this.host.notifyBlocked(
+          this.sessionId,
           this.host.translate("app.notify.confirmTitle"),
           e.payload.reason || e.payload.code.split("\n")[0] || "",
           "confirm"
@@ -911,13 +915,15 @@ export class BackgroundTurnDriver {
     }
 
     // A stopped turn notifies nothing — the user pressed Stop themselves.
-    // Done / error settle with the desktop card, like the foreground does.
+    // Done / error settle with the desktop card, like the foreground does —
+    // carrying this driver's session, so the click lands on this conversation
+    // even though it is the one the user has left.
     if (status !== "stopped") {
       const notifyLine =
         this.content
           .split("\n")
           .find((line) => line.trim() && !line.trim().startsWith("[System]")) ?? "";
-      this.host.notifySettled(!isError, isError ? err ?? "" : notifyLine);
+      this.host.notifySettled(this.sessionId, !isError, isError ? err ?? "" : notifyLine);
     }
 
     const deliveredInjections = this.injections;
