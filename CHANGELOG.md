@@ -9,6 +9,57 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.14.0](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.14.0) — 2026-12-07
+
+### 新增
+
+- **plugins**: edit the bridge policy from the manager panel ([`a43525e`](https://github.com/xlbbb-cn/ai-chat/commit/a43525ee3facedf5b22f27dcbacfe86171cea9cb))
+  - **只改一个字段，不重建 manifest**：命令读盘上的 `plugin.json`、替换 `ipc`、 写回。面板里的表单不渲染 tools / settings / description，若按整份 manifest 保存，那些字段会被静默丢掉。关闭且全默认时该块从文件里消失 （`skip_serializing_if`），不用桥的插件保持干净的 manifest。
+  - **改完即生效**：策略直接交给 `Bridge`，而 gate 每次调用都读策略，所以撤掉的 方法在插件下一次 `ipc/call` 就被拒，不用重启；未运行的插件照旧在 `ensure_started` 时读取。
+  - **`IpcPolicy::validate()`**：`*` 只能作后缀（`chat*reply` 永不匹配）、空项与 带空白或 `/` 的项一律拒。否则 manifest 里会躺一条 gate 永远不匹配的规则， 面板显示得像已授权。
+  - **catalog 重生成**：145 命令 / 35 条硬拒。`save_plugin_ipc` 属于「改应用自身」， 插件永远拿不到，覆盖测试双向仍然绿。
+  - **前端**：编辑期两个列表保持**文本**，否则每次按键把 `string[]` 回填会吞掉 用来开下一行的换行；未改动时保存按钮禁用（无谓的写入），保存后草稿清空， 于是段落显示的是后端真正存下的内容——被拒的规则也这样暴露出来。
+  - **i18n**：三语把只读标签（allowed / denied / none / 一行预算句）换成编辑提示。
+  - 手册与 `docs/agents/architecture.md` 各补一句：面板能改这块，改完下次调用生效。
+- **plugins**: an IPC bridge lets a plugin drive the app ([`3eff9d2`](https://github.com/xlbbb-cn/ai-chat/commit/3eff9d2bc5969e6ed783f90f53e0bef9d705f999))
+  - 方法面即 `src-tauri/src/ipc/` 的命令面：144 条按 57 read / 50 write / 3 turn 分级，另 34 条进 `HARD_DENY`——用户的确认闸（`confirm_command`、 `todo_ask_reply`）、改写应用自身（配置 / 工作区 / 备份 / 更新 / 插件包）、 写能力目录（技能、子 Agent、MCP、经验，那等于从侧面注入提示词）、以及需要 `Channel<T>` 的两条 `convert_*_mention`。分级不是注释而是闸门：manifest 的 `ipc.allow` 用前缀通配逐条放行，`ipc.turns: true` 才开 turn 级，硬拒名单 无论怎么写都开不了。
+  - `plugins/bridge/catalog.rs` 由 `scripts/gen-plugin-catalog.py` 从真实命令签名 生成（参数类型由调用点反推，不手抄；`focus_main_from_notify` 这类需要窗口的 参数只有手写臂）。`every_command_has_a_level` 与 `every_level_names_a_real_command` 双向盯住 `generate_handler!`：加一条命令 不定级，测试就红。
+  - 六个原生动词：`ipc.status`（自省：等级、allow、预算、硬拒）、 `chat.messages`、`chat.new`、`chat.append`、`chat.send`、`chat.stop`。前三个 补的前端独占行为——新建会话是窗口里的 `crypto.randomUUID()`，读一段对话 「模型看到的形状」根本没有命令。`plugins/transcript.rs` 把 `src/historyRows.ts::recordsToMessages` 的语义搬成 Rust：多模态 content 只在 能解析成数组时才还原，tool_calls / attachments / usage_meta 属于显示层， 不进 `ChatMessage`——否则插件读到的和用户发出去的会是两份东西。
+  - 回合归属（D8）：`chat.send` 先 `begin_turn_exclusive` 占位再写库。无 `session_id` 就新建并取首条消息前 40 字为标题；有 id 且空闲就写进那个会话； 有 id 且有活回合返回 `session_busy`，**一行不写**也不能把用户的回合顶掉—— `begin()` 原本会 `previous.stop()`，这正是需要另一条入口的原因。回合被 spawn 出去，reply 立刻返回 `turn_id`（形如 `ipc:<plugin>:<uuid>`， `TurnSnapshot` / `turn-state` 形状一字未改），tokens 走 `ipc/emit/chat-*`。
+  - 两个限速窗口：`calls_per_minute` 与 `turns_per_minute` 分开计数，且只对 「发起回合」的方法计 turn 费——`chat.stop` 是安全阀，预算花光时它必须仍然 可用。`ipc.status` 报告已用额度，插件不必靠撞墙来判断。
+  - `events::emit` 成为唯一出口：28 个文件、110 处 `app.emit` 收口到它，序列化 一次、先给 webview 再交给桥；`nothing_bypasses_the_emit_funnel` 扫源码盯着 这条规矩。`plugin-bus` / `plugin-ipc` 审计帧不再下发给插件自己（会泄露邻居 的 payload，也会自回声）。
+  - 前端：`history-changed` 让侧栏重读、空闲时重读正文（正在跑的回合拥有自己的 转写，不动）；插件面板多一段只读「IPC 桥接」，三份语言包各加 9 键。
+  - 文档：`docs/agents/architecture.md` 记桥接、分级、漏斗与「插件回合不直播进 已打开会话」这条限制；设计稿 §13 记下两处偏差——`ipc/state` 推送不做（自省 走 `ipc.status`），D8 写库那一段因缺 mock app 只测到决策层。
+  - 校验：`cargo test --lib` 816 passed（桥接 27 条）、`cargo check --all-targets` 零警告；`npx tsc --noEmit && npx vite build` 通过。
+
+### 修复
+
+- **plugins**: tie the event fan-out queue to its instance, not its label ([`f434ccd`](https://github.com/xlbbb-cn/ai-chat/commit/f434ccdf5844849b25f76fc0d4017bd4d9ee26d4))
+  - `Outbox` 记自增 id 与 `Weak<Instance>`；`deliver` 只在 channel 未关闭且 `Weak::ptr_eq` 命中当前实例时复用，否则重建队列并重启 writer。
+  - send 失败时删掉该条目、`dropped += 1`、写一条 IpcRecord（管理器 IPC 面板可见）， 下一帧自动重建，不再永久静音。
+  - `spawn_forwarder` 返回是否真的起得来；拿不到 runtime 就不把队列留在表里，writer 退出时按 id 自删，不会误删后继队列。
+  - `detach()` 清掉该插件前缀的所有队列，重启不再继承死通道。
+  - `instance::spawn` / `attach` 建好 Arc 就 `register`，修掉启动期 `ipc reply for 'ipc.status' dropped: ... is gone` 与随后 5 秒超时。
+  - 新增真实子进程回归测试 `an_event_reaches_a_plugin_across_a_restart`（投递 → 重启 → 再投递 → 再投递 → 未订阅事件不投递），修复前必失败。
+
+### 文档
+
+- **plugins**: teach the plugin manual the IPC bridge ([`56e117e`](https://github.com/xlbbb-cn/ai-chat/commit/56e117eb0de5b21b54eaec0ec55443084a2f8f5e))
+  - 新增 `## Calling the app: the IPC bridge`，位置在「Service plugins」之后、 「Settings」之前：先讲帧形状（调用就是总线上一帧普通 `event`，回复走 `ipc/reply` 定向回发起的实例，没有新帧类型、没有第二条连接），再讲清单。
+  - 清单 `ipc` 块给出 `enabled` / `allow` / `events` / `turns` / `calls_per_minute` / `turns_per_minute` 的含义与默认值，并写明 `allow` 与 `events` 共用一套名字语法（精确名或以 `*` 结尾的前缀，不引第二套 glob）。
+  - 明确「先问 `ipc.status`」：它免 allow、返回策略、`budget`、带 `level` 与 `allowed` 的 `methods[]` 和 `denied` 名单，比猜名字快。
+  - 五个原生动词给成表（`chat.messages` / `chat.new` / `chat.append` / `chat.send` / `chat.stop`），参数与返回值照实现写；`content` 支持 multimodal 片段数组的存取往返；`role` 只允许 `user` / `assistant`。
+  - `chat.send` 的三种归属写成契约：无 id 新建并按前 40 字命名、会话空闲则写入、 会话在跑则 `session_busy` 且**不写任何行**，插件回合永不顶掉用户的回合。
+  - 补上事件流与溯源：输出以 `ipc/emit/chat-token` / `chat-done` / `chat-error` 回来，`turn_id` 形如 `ipc:<plugin>:<uuid>`；同时点明已打开该会话的窗口不会 直播插件回合。
+  - 硬拒范围与三条规则（拒绝是数据不是异常、`id` 自己保证实例内唯一、只在用户 请求需要时 append）。
+  - 只写实现里真实存在的：`calls_per_minute` / `turns_per_minute` 的 `0` 即无 上限（设计稿里的「至少 10」从未落地，不写进手册）。
+
+### 杂项
+
+- bump version to 3.14.0 ([`56478fa`](https://github.com/xlbbb-cn/ai-chat/commit/56478fa3cee8bf2ed401374d7c278b5b4148bd2f))
+
+**完整对比**：[v3.13.7...v3.14.0](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.7...v3.14.0)
+
 ## [v3.13.7](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.7) — 2026-12-07
 
 ### 新增
