@@ -723,6 +723,27 @@ pub fn save_plugin(workspace: &Path, manifest: &PluginManifest) -> Result<Plugin
     })
 }
 
+/// Persist one plugin's `ipc` block, leaving the rest of the manifest alone.
+///
+/// The panel edits a section, not a file: this loads what is on disk, changes
+/// the one field and writes it back, so a save cannot drop a tool, a setting or
+/// a title. A closed default policy disappears from the file again
+/// (`skip_serializing_if`), so a plugin that never uses the bridge keeps a
+/// manifest with no `ipc` block in it.
+pub fn save_plugin_ipc(
+    workspace: &Path,
+    id: &str,
+    policy: &bridge::IpcPolicy,
+) -> Result<Plugin, String> {
+    let registry = load_plugins(workspace);
+    let plugin = registry
+        .get(id)
+        .ok_or_else(|| format!("unknown plugin '{id}'"))?;
+    let mut manifest = plugin.manifest.clone();
+    manifest.ipc = policy.clone();
+    save_plugin(workspace, &manifest)
+}
+
 /// Remove a plugin folder (manifest and its files) from the workspace.
 pub fn delete_plugin(workspace: &Path, id: &str) -> Result<bool, String> {
     let slug = slugify_segment(id);

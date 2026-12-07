@@ -82,7 +82,7 @@ pub struct IpcPolicy {
     #[serde(default)]
     pub allow: Vec<String>,
     /// Event names the bridge may push back (`chat-*`): the ceiling, see
-    /// `super::emit`'s fan-out. Unused while the fan-out is not wired.
+    /// `super::emit`'s fan-out. Same grammar as `allow`.
     #[serde(default)]
     pub events: Vec<String>,
     /// Allow turn-level methods (`chat_completion`, the bridge's own
@@ -121,6 +121,25 @@ impl IpcPolicy {
     /// default block would otherwise appear in every manifest the panel saves.
     pub fn is_default(&self) -> bool {
         self == &Self::default()
+    }
+
+    /// Reject a rule that could only disappoint: `*` is a *suffix* wildcard, so
+    /// `chat*reply` matches nothing, and an entry with stray whitespace is a
+    /// name nobody has. Called when the panel saves — a hand-edited manifest is
+    /// left alone, since `ipc.status` reports exactly what the gate will use.
+    pub fn validate(&self) -> Result<(), String> {
+        for (field, names) in [("ipc.allow", &self.allow), ("ipc.events", &self.events)] {
+            for name in names {
+                if name.is_empty() || name.trim() != name {
+                    return Err(format!("{field}: '{name}' has surrounding whitespace"));
+                }
+                let head = name.strip_suffix('*').unwrap_or(name);
+                if head.contains('*') || head.contains('/') || head.contains(' ') {
+                    return Err(format!("{field}: '{name}' may only use a trailing '*'"));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1682,6 +1701,31 @@ mod tests {
         // An old manifest has no `ipc` block at all: that must parse as closed.
         let legacy: IpcPolicy = serde_json::from_str("{}").unwrap();
         assert!(!legacy.enabled);
+    }
+
+    /// `*` is a *suffix* wildcard, so a name like `chat*reply` can never match
+    /// anything. Saving it would put a rule in the manifest that the gate
+    /// silently ignores — the panel refuses it instead.
+    #[test]
+    fn a_saved_policy_refuses_rules_that_cannot_match() {
+        let mut policy = IpcPolicy::default();
+        assert!(policy.validate().is_ok(), "a closed policy is fine");
+
+        for name in ["chat.append", "history.*", "*"] {
+            policy.allow = vec![name.to_string()];
+            assert!(policy.validate().is_ok(), "{name} should be accepted");
+        }
+
+        for name in ["", " chat.append", "chat.append ", "chat*reply", "chat/*", "chat app"] {
+            policy.allow = vec![name.to_string()];
+            let err = policy.validate().unwrap_err();
+            assert!(err.contains("ipc.allow"), "{name:?}: {err}");
+        }
+
+        // The event list is the same grammar and gets the same treatment.
+        policy.allow = vec!["history.*".to_string()];
+        policy.events = vec!["chat-*".to_string(), "*x".to_string()];
+        assert!(policy.validate().unwrap_err().contains("ipc.events"));
     }
 
     fn policy_map(entries: &[(&str, IpcPolicy)]) -> HashMap<String, Arc<IpcPolicy>> {

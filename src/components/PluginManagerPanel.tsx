@@ -24,6 +24,7 @@ import {
     reloadPlugins,
     resetPluginConfig,
     savePluginConfig,
+    savePluginIpc,
     startPlugin,
     stopPlugin,
 } from "../api";
@@ -34,6 +35,7 @@ import type {
     PluginEntry,
     PluginFieldError,
     PluginInstanceView,
+    PluginIpcPolicy,
     PluginLogEntry,
     PluginManagerState,
     PluginTransport,
@@ -91,12 +93,58 @@ function secretHint(field: PluginConfigField): string | null {
     return field.has_value ? "stored" : "empty";
 }
 
+/**
+ * The bridge policy as the editor holds it: the two lists stay *text* while the
+ * user types, because joining `string[]` back on every keystroke swallows the
+ * newline that was meant to start the next name.
+ */
+interface IpcDraft {
+    enabled: boolean;
+    allow: string;
+    events: string;
+    turns: boolean;
+    calls: number;
+    turnsPerMinute: number;
+}
+
+function ipcDraftFrom(policy: PluginIpcPolicy): IpcDraft {
+    return {
+        enabled: policy.enabled,
+        allow: policy.allow.join("\n"),
+        events: policy.events.join("\n"),
+        turns: policy.turns,
+        calls: policy.calls_per_minute,
+        turnsPerMinute: policy.turns_per_minute,
+    };
+}
+
+/** One name per line, blanks dropped — the shape the backend validates. */
+function namesOf(text: string): string[] {
+    return text
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+}
+
+function ipcPolicyFrom(draft: IpcDraft): PluginIpcPolicy {
+    return {
+        enabled: draft.enabled,
+        allow: namesOf(draft.allow),
+        events: namesOf(draft.events),
+        turns: draft.turns,
+        calls_per_minute: Math.max(0, Math.trunc(draft.calls) || 0),
+        turns_per_minute: Math.max(0, Math.trunc(draft.turnsPerMinute) || 0),
+    };
+}
+
 export function PluginManagerPanel() {
     const { t } = useI18n();
     const [state, setState] = useState<PluginManagerState | null>(null);
     const [selected, setSelected] = useState<string | null>(null);
     const [config, setConfig] = useState<PluginConfigView | null>(null);
     const [draft, setDraft] = useState<Record<string, unknown>>({});
+    /** `null` until the user edits: an untouched section owes the backend nothing. */
+    const [ipcDraft, setIpcDraft] = useState<IpcDraft | null>(null);
     const [errors, setErrors] = useState<PluginFieldError[]>([]);
     const [logs, setLogs] = useState<PluginLogEntry[]>([]);
     const [bus, setBus] = useState<PluginBusRecord[]>([]);
@@ -169,6 +217,8 @@ export function PluginManagerPanel() {
 
     // Load the selected plugin's settings page and log tail.
     useEffect(() => {
+        // A different plugin has a different policy; the edit is per selection.
+        setIpcDraft(null);
         if (!selected) {
             setConfig(null);
             setLogs([]);
@@ -203,6 +253,11 @@ export function PluginManagerPanel() {
     const instances = useMemo(
         () => state?.instances.filter((instance) => instance.plugin_id === selected) ?? [],
         [state, selected]
+    );
+    /** What the ipc section shows: the saved policy until the user touches it. */
+    const ipc = useMemo(
+        () => ipcDraft ?? (plugin ? ipcDraftFrom(plugin.ipc) : null),
+        [ipcDraft, plugin]
     );
     // The column is short, but a workspace may hold a few dozen plugins once
     // they are importable; filtering by name, id, description or tool name
@@ -254,6 +309,24 @@ export function PluginManagerPanel() {
             setConfig(view);
             setDraft(valuesFromForm(view));
             setErrors([]);
+            notify(t("plugins.saved"));
+            await refresh();
+        } catch (err) {
+            notify(String(err), "error");
+        } finally {
+            setBusy(null);
+        }
+    }
+
+    async function handleSaveIpc() {
+        if (!plugin || !ipc) return;
+        setBusy("ipc");
+        setNotice(null);
+        try {
+            await savePluginIpc(plugin.id, ipcPolicyFrom(ipc));
+            // Drop the draft: the section then shows what the backend stored,
+            // which is also how a rejected rule surfaces.
+            setIpcDraft(null);
             notify(t("plugins.saved"));
             await refresh();
         } catch (err) {
@@ -587,53 +660,149 @@ export function PluginManagerPanel() {
                                 )}
                             </section>
 
-                            {/* Read-only for now: the `ipc` block is a manifest
-                                field, and the panel only says what the app will
-                                enforce (defaults included) so a plugin's
-                                permissions can be checked without the file. */}
+                            {/* One section of the manifest, not the whole file:
+                                saving rewrites `ipc` and leaves tools and
+                                settings alone. The gate reads the policy per
+                                call, so a revoked method stops working on the
+                                plugin's next `ipc/call` — no restart. */}
                             <section className="pm-section">
                                 <h3>{t("plugins.ipcTitle")}</h3>
-                                {!plugin.ipc.enabled ? (
-                                    <p className="pm-hint">{t("plugins.ipcOff")}</p>
-                                ) : (
-                                    <table className="pm-instances">
-                                        <tbody>
-                                            <tr>
-                                                <th>{t("plugins.ipcAllow")}</th>
-                                                <td>
-                                                    <code>
-                                                        {plugin.ipc.allow.join("  ") ||
-                                                            t("plugins.ipcNone")}
-                                                    </code>
-                                                </td>
-                                            </tr>
-                                            <tr>
-                                                <th>{t("plugins.ipcEvents")}</th>
-                                                <td>
-                                                    <code>
-                                                        {plugin.ipc.events.join("  ") ||
-                                                            t("plugins.ipcNone")}
-                                                    </code>
-                                                </td>
-                                            </tr>
-                                            <tr>
-                                                <th>{t("plugins.ipcTurns")}</th>
-                                                <td>
-                                                    {plugin.ipc.turns
-                                                        ? t("plugins.ipcTurnsOn")
-                                                        : t("plugins.ipcTurnsDenied")}
-                                                </td>
-                                            </tr>
-                                        </tbody>
-                                    </table>
-                                )}
-                                {plugin.ipc.enabled && (
-                                    <p className="pm-hint">
-                                        {t("plugins.ipcBudget", {
-                                            calls: plugin.ipc.calls_per_minute,
-                                            turns: plugin.ipc.turns_per_minute,
-                                        })}
-                                    </p>
+                                {ipc && (
+                                    <>
+                                        <div className="pm-field">
+                                            <label className="pm-field-label">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={ipc.enabled}
+                                                    onChange={(event) =>
+                                                        setIpcDraft({
+                                                            ...ipc,
+                                                            enabled: event.target.checked,
+                                                        })
+                                                    }
+                                                />
+                                                {t("plugins.ipcEnable")}
+                                            </label>
+                                            <span className="pm-hint">
+                                                {t("plugins.ipcEnableHint")}
+                                            </span>
+                                        </div>
+                                        {ipc.enabled && (
+                                            <>
+                                                <div className="pm-field">
+                                                    <span className="pm-field-label">
+                                                        {t("plugins.ipcAllow")}
+                                                    </span>
+                                                    <span className="pm-hint">
+                                                        {t("plugins.ipcAllowHint")}
+                                                    </span>
+                                                    <textarea
+                                                        rows={5}
+                                                        spellCheck={false}
+                                                        value={ipc.allow}
+                                                        onChange={(event) =>
+                                                            setIpcDraft({
+                                                                ...ipc,
+                                                                allow: event.target.value,
+                                                            })
+                                                        }
+                                                    />
+                                                </div>
+                                                <div className="pm-field">
+                                                    <span className="pm-field-label">
+                                                        {t("plugins.ipcEvents")}
+                                                    </span>
+                                                    <span className="pm-hint">
+                                                        {t("plugins.ipcEventsHint")}
+                                                    </span>
+                                                    <textarea
+                                                        rows={3}
+                                                        spellCheck={false}
+                                                        value={ipc.events}
+                                                        onChange={(event) =>
+                                                            setIpcDraft({
+                                                                ...ipc,
+                                                                events: event.target.value,
+                                                            })
+                                                        }
+                                                    />
+                                                </div>
+                                                <div className="pm-field">
+                                                    <label className="pm-field-label">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={ipc.turns}
+                                                            onChange={(event) =>
+                                                                setIpcDraft({
+                                                                    ...ipc,
+                                                                    turns: event.target.checked,
+                                                                })
+                                                            }
+                                                        />
+                                                        {t("plugins.ipcTurns")}
+                                                    </label>
+                                                    <span className="pm-hint">
+                                                        {t("plugins.ipcTurnsHint")}
+                                                    </span>
+                                                </div>
+                                                <div className="pm-field">
+                                                    <span className="pm-field-label">
+                                                        {t("plugins.ipcCallsPerMinute")}
+                                                    </span>
+                                                    <input
+                                                        type="number"
+                                                        min={0}
+                                                        value={ipc.calls}
+                                                        onChange={(event) =>
+                                                            setIpcDraft({
+                                                                ...ipc,
+                                                                calls:
+                                                                    Number.parseInt(
+                                                                        event.target.value,
+                                                                        10
+                                                                    ) || 0,
+                                                            })
+                                                        }
+                                                    />
+                                                </div>
+                                                <div className="pm-field">
+                                                    <span className="pm-field-label">
+                                                        {t("plugins.ipcTurnsPerMinute")}
+                                                    </span>
+                                                    <input
+                                                        type="number"
+                                                        min={0}
+                                                        value={ipc.turnsPerMinute}
+                                                        onChange={(event) =>
+                                                            setIpcDraft({
+                                                                ...ipc,
+                                                                turnsPerMinute:
+                                                                    Number.parseInt(
+                                                                        event.target.value,
+                                                                        10
+                                                                    ) || 0,
+                                                            })
+                                                        }
+                                                    />
+                                                    <span className="pm-hint">
+                                                        {t("plugins.ipcBudgetHint")}
+                                                    </span>
+                                                </div>
+                                            </>
+                                        )}
+                                        <div className="pm-form-actions">
+                                            <button
+                                                type="button"
+                                                className="btn-primary pm-action"
+                                                onClick={() => void handleSaveIpc()}
+                                                disabled={busy !== null || ipcDraft === null}
+                                            >
+                                                {busy === "ipc"
+                                                    ? t("plugins.saving")
+                                                    : t("plugins.save")}
+                                            </button>
+                                        </div>
+                                    </>
                                 )}
                             </section>
 

@@ -92,6 +92,44 @@ fn manifest_needs_an_entry_or_a_command() {
     assert!(unknown_runtime.validate().is_err());
 }
 
+/// The panel saves a *section*, so what lands on disk must keep everything the
+/// form never showed (tools, description, id) — and a plugin that keeps the
+/// bridge closed must not grow an `ipc` block it never asked for.
+#[test]
+fn saving_the_ipc_block_touches_nothing_else() {
+    let root = std::env::temp_dir().join(format!("ai-chat-plugin-ipc-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let manifest: PluginManifest = serde_json::from_str(
+        r#"{"id":"clock","name":"Clock","entry":"server.js","description":"Ticks",
+            "tools":[{"name":"now","description":"The time"}]}"#,
+    )
+    .unwrap();
+    save_plugin(&root, &manifest).expect("the manifest is written");
+    let path = plugins_dir(&root).join("clock").join("plugin.json");
+
+    // A closed policy leaves no block behind: the file stays as it was.
+    save_plugin_ipc(&root, "clock", &bridge::IpcPolicy::default()).expect("a closed policy saves");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("\"ipc\""), "{text}");
+
+    // An open one appears, and the rest of the manifest survives the save.
+    let mut open = bridge::IpcPolicy::default();
+    open.enabled = true;
+    open.allow = vec!["chat.*".to_string()];
+    open.turns = true;
+    save_plugin_ipc(&root, "clock", &open).expect("an open policy saves");
+    let registry = load_plugins(&root);
+    let plugin = registry.get("clock").expect("the plugin is still there");
+    assert_eq!(plugin.manifest.ipc, open);
+    assert_eq!(plugin.manifest.description, "Ticks");
+    assert_eq!(plugin.manifest.tools.len(), 1);
+
+    // An unknown id is an error, not a new plugin folder on disk.
+    assert!(save_plugin_ipc(&root, "nope", &open).is_err());
+    assert!(!plugins_dir(&root).join("nope").exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // ─── Tool names ──────────────────────────────────────────────────────────────
 
 #[test]
@@ -436,6 +474,57 @@ fn the_creation_manual_settings_example_parses() {
             assert!(!field.key.is_empty(), "a field needs a key");
         }
     }
+}
+
+/// The manual is the only place a plugin author learns the bridge exists: if
+/// the section leaves, `ipc/call` is undiscoverable and the bridge becomes dead
+/// weight. Assert what a plugin actually types — and that the levels the manual
+/// prints are still the levels the bridge enforces.
+#[test]
+fn the_creation_manual_documents_the_ipc_bridge() {
+    let manual = crate::prompt::plugin_manual();
+    for needle in [
+        "## Calling the app: the IPC bridge",
+        crate::plugins::bridge::TOPIC_CALL,
+        crate::plugins::bridge::TOPIC_REPLY,
+        "ipc.status",
+        "session_busy",
+        "\"ipc\": {",
+    ] {
+        assert!(
+            manual.contains(needle),
+            "the manual no longer carries {needle}"
+        );
+    }
+    for (verb, level) in [
+        ("chat.messages", crate::plugins::bridge::Level::Read),
+        ("chat.new", crate::plugins::bridge::Level::Write),
+        ("chat.append", crate::plugins::bridge::Level::Write),
+        ("chat.send", crate::plugins::bridge::Level::Turn),
+        ("chat.stop", crate::plugins::bridge::Level::Turn),
+    ] {
+        assert!(manual.contains(verb), "the manual no longer names {verb}");
+        assert_eq!(
+            crate::plugins::bridge::level_of(verb),
+            Some(level),
+            "{verb} changed level, but the manual's table still says {level:?}"
+        );
+    }
+    assert_eq!(
+        crate::plugins::bridge::level_of("ipc.status"),
+        Some(crate::plugins::bridge::Level::Read)
+    );
+
+    // The block a plugin pastes into `plugin.json` has to load: a doc example
+    // that does not parse is exactly how `unknown field` reaches a user.
+    let start = manual.find("\"ipc\": {").expect("the manifest block");
+    let rest = &manual[start + "\"ipc\":".len()..];
+    let block = &rest[..rest.find("\n}").expect("the block closes") + 2];
+    let policy: crate::plugins::bridge::IpcPolicy =
+        serde_json::from_str(block).expect("the manual's ipc block parses");
+    assert!(policy.enabled, "an example that is off teaches nothing");
+    assert!(!policy.turns, "the example must not ask for turns");
+    assert!(policy.allow.iter().any(|name| name == "ipc.status"));
 }
 
 // ─── Host environment mount ──────────────────────────────────────────────────

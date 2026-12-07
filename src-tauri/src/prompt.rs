@@ -799,6 +799,81 @@ Every connection becomes one instance — connect N times for N workers, and a d
 only removes that instance. The app answers `{"type":"welcome","instance":"clock#link0",
 "config":{…}}`, then speaks the same protocol as above.
 
+## Calling the app: the IPC bridge
+
+A plugin can also act *on* the app — read a conversation, append a message, start a turn. The
+bridge is a participant on this same bus, so a call is an ordinary `event` frame and the answer
+comes back as one, addressed to the instance that asked. No new frame type, no second socket.
+
+```
+node -> {"type":"event","topic":"ipc/call","payload":{"id":"c1","method":"chat.append","args":{"session_id":"…","role":"assistant","content":"…"}}}
+host -> {"type":"event","topic":"ipc/reply","payload":{"id":"c1","method":"chat.append","ok":true,"result":{"session_id":"…","row_id":42}}}
+host -> {"type":"event","topic":"ipc/emit/chat-done","payload":{…}}   // an app event, if subscribed
+```
+
+It is off until the manifest says so — the plugin manager edits this block, and a running plugin
+sees a change on its next call — and it lives and dies with the plugin (every call is audited in
+the panel):
+
+```json
+"ipc": {
+  "enabled": true,
+  "allow": ["ipc.status", "chat.messages", "chat.append", "history.*"],
+  "events": ["chat-*", "turn-state"],
+  "turns": false
+}
+```
+
+`enabled` off (the default) refuses every call and leaves the plugin's own tools working. `allow`
+and `events` take exact names or a prefix ending in `*` — one grammar for both, no globs. `turns`
+must be `true` before `chat.send` / `chat.stop` are reachable. `calls_per_minute` (default 120)
+caps the whole surface and `turns_per_minute` (default 2) caps *new* turns, so answering every
+`chat-done` with another `chat.send` runs out; `0` disables either cap.
+
+**Start with `ipc.status`** — it needs no allow entry and answers what this plugin may do:
+`allow`, `events`, `turns`, `budget` (`calls_per_minute`, `turns_per_minute`,
+`used_this_minute`), `methods[]` with `level` (`read` / `write` / `turn`), a one-line `summary`
+and whether each is `allowed`, and the `denied` list. Read it instead of guessing a name.
+
+Apart from `ipc.status` and the five verbs below, every method is a `#[tauri::command]` name —
+the same string `src/api.ts` passes to `invoke`: history, folders, MCP, skills, agents, timers,
+evolution memory, background tasks. `ipc.status` prints all of them with a summary.
+
+| Method | Level | Arguments → result |
+| --- | --- | --- |
+| `chat.messages` | read | `{session_id}` → the session as the model sees it: `{count, messages[]}` of `{role, content, reasoning_content?}` |
+| `chat.new` | write | `{title?, session_id?}` → `{session_id, title}`; omit the id to mint one |
+| `chat.append` | write | `{session_id, role, content, reasoning_content?, tool_calls?, attachments?, status?}` → `{row_id}` |
+| `chat.send` | turn | `{session_id?, content, skill_ids?, model?}` → `{session_id, turn_id, created, row_id}`, at once |
+| `chat.stop` | turn | `{session_id}` → `{stopped}`; the other sessions keep running |
+
+`content` is a string, or a multimodal parts array (`[{"type":"text","text":"…"},
+{"type":"image_url","image_url":{"url":"data:…"}}]`) — an array is stored as its JSON text and
+`chat.messages` gives it back as an array, so a plugin's image message renders like a window-sent
+one. `role` is `user` or `assistant`, nothing else.
+
+`chat.send` is the one to be careful with, and its three cases are the contract: no
+`session_id` → a new session titled from the first 40 characters of `content`; a session that is
+idle → the message joins it; a session already running a turn → `session_busy: …` and **nothing
+is written**. A plugin's turn never supersedes the user's.
+
+The turn then runs in the background: its output arrives as `ipc/emit/chat-token`, `chat-done` /
+`chat-error` (subscribe with `"events": ["chat-*"]`) and its `turn_id` reads
+`ipc:<plugin>:<uuid>`, so the app knows where it came from. A window showing that session does
+not livestream a plugin turn — the user sees it when it settles.
+
+Never available, whatever `allow` says: the user's own gates (`confirm_command`,
+`todo_ask_reply`), anything that rewrites settings, the workspace, backups, updates or plugin
+packages, and the catalogue the model loads next turn (skills, sub-agents, MCP servers,
+experiences) — writing those is editing the model's prompt from the side.
+
+Rules:
+- A refusal is data, not an exception: `ok:false` with a reason naming the field (`ipc.allow`,
+  `ipc.turns`, "never available through the IPC bridge"). Log it once; never retry in a loop.
+- `id` is yours — keep it unique per instance so a late reply cannot be mistaken for another.
+- Only append what the user's request calls for: every row lands in their history and in the
+  prompt of the next turn.
+
 ## Settings (config.schema.yaml)
 
 The manager turns this file into a form; values are written to `config.yaml` beside it and

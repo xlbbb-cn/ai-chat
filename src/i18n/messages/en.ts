@@ -1416,14 +1416,20 @@ const en = {
     noInstances:
       "No instance is running. Start the plugin, or start its service so it attaches.",
     ipcTitle: "IPC bridge",
-    ipcOff: "Off — this plugin cannot call the app.",
+    ipcEnable: "Let this plugin call the app",
+    ipcEnableHint: "Off refuses every ipc/call; the plugin's own tools keep working.",
     ipcAllow: "Methods",
+    ipcAllowHint:
+        "One per line: an exact name, or a prefix ending in * (history.*). ipc.status always works.",
     ipcEvents: "Events",
-    ipcTurns: "Turns",
-    ipcTurnsOn: "allowed",
-    ipcTurnsDenied: "denied",
-    ipcBudget: "{calls} calls/min · {turns} turns/min",
-    ipcNone: "none",
+    ipcEventsHint:
+        "App events pushed back as ipc/emit/<name>, one per line (chat-*, turn-state).",
+    ipcTurns: "Allow turns (spends tokens)",
+    ipcTurnsHint: "chat.send / chat.stop and the turn-level commands.",
+    ipcCallsPerMinute: "Calls per minute",
+    ipcTurnsPerMinute: "Turns per minute",
+    ipcBudgetHint:
+        "0 means no limit. Changes apply on the plugin's next call — no restart needed.",
     stateStarting: "Starting",
     stateReady: "Ready",
     stateFailed: "Failed",
