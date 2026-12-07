@@ -825,27 +825,33 @@ the panel):
 ```
 
 `enabled` off (the default) refuses every call and leaves the plugin's own tools working. `allow`
-and `events` take exact names or a prefix ending in `*` — one grammar for both, no globs. `turns`
-must be `true` before `chat.send` / `chat.stop` are reachable. `calls_per_minute` (default 120)
-caps the whole surface and `turns_per_minute` (default 2) caps *new* turns, so answering every
-`chat-done` with another `chat.send` runs out; `0` disables either cap.
+and `events` take exact names or a prefix ending in `*` — one grammar for both, no globs, so
+`chat.*` names every chat verb below and `chat-*` every chat event. A method must be named in
+`allow`, and the two `turn` verbs need `turns: true` on top of that. `calls_per_minute` (default
+120) caps the whole surface and `turns_per_minute` (default 2) caps *new* turns, so answering
+every `chat-done` with another `chat.send` runs out; `0` disables either cap.
 
 **Start with `ipc.status`** — it needs no allow entry and answers what this plugin may do:
 `allow`, `events`, `turns`, `budget` (`calls_per_minute`, `turns_per_minute`,
 `used_this_minute`), `methods[]` with `level` (`read` / `write` / `turn`), a one-line `summary`
 and whether each is `allowed`, and the `denied` list. Read it instead of guessing a name.
 
-Apart from `ipc.status` and the five verbs below, every method is a `#[tauri::command]` name —
-the same string `src/api.ts` passes to `invoke`: history, folders, MCP, skills, agents, timers,
-evolution memory, background tasks. `ipc.status` prints all of them with a summary.
+Apart from `ipc.status` and the five `chat.*` verbs below, every method is a `#[tauri::command]`
+name — the same string `src/api.ts` passes to `invoke`: history, folders, MCP, skills, agents,
+timers, evolution memory, background tasks. `ipc.status` prints all of them with a summary.
 
 | Method | Level | Arguments → result |
 | --- | --- | --- |
 | `chat.messages` | read | `{session_id}` → the session as the model sees it: `{count, messages[]}` of `{role, content, reasoning_content?}` |
 | `chat.new` | write | `{title?, session_id?}` → `{session_id, title}`; omit the id to mint one |
-| `chat.append` | write | `{session_id, role, content, reasoning_content?, tool_calls?, attachments?, status?}` → `{row_id}` |
+| `chat.append` | write | `{session_id, role, content, reasoning_content?, tool_calls?, attachments?, status?}` → `{session_id, row_id}`; an unknown id is created, untitled |
 | `chat.send` | turn | `{session_id?, content, skill_ids?, model?}` → `{session_id, turn_id, created, row_id}`, at once |
-| `chat.stop` | turn | `{session_id}` → `{stopped}`; the other sessions keep running |
+| `chat.stop` | turn | `{session_id}` → `{session_id, stopped}`; the other sessions keep running |
+
+Those five are the whole family, and the split is the point: `chat.messages` reads;
+`chat.new` / `chat.append` write a row and start nothing, which is what a plugin wants when it
+already has the text it must record; `chat.send` writes one user message *and* starts the turn
+that answers it; `chat.stop` ends a turn that is already running.
 
 `content` is a string, or a multimodal parts array (`[{"type":"text","text":"…"},
 {"type":"image_url","image_url":{"url":"data:…"}}]`) — an array is stored as its JSON text and
@@ -857,10 +863,14 @@ one. `role` is `user` or `assistant`, nothing else.
 idle → the message joins it; a session already running a turn → `session_busy: …` and **nothing
 is written**. A plugin's turn never supersedes the user's.
 
-The turn then runs in the background: its output arrives as `ipc/emit/chat-token`, `chat-done` /
-`chat-error` (subscribe with `"events": ["chat-*"]`) and its `turn_id` reads
-`ipc:<plugin>:<uuid>`, so the app knows where it came from. A window showing that session does
-not livestream a plugin turn — the user sees it when it settles.
+That turn then runs in the background — the reply above is the whole answer, no text. Its output
+arrives as `ipc/emit/chat-token` (`{turn_id, text}`), `chat-done` (`{turn_id}`) or `chat-error`
+(`{turn_id, error}`), and its `turn_id` reads `ipc:<plugin>:<uuid>`, so the app knows where it
+came from. Note what those three do **not** carry: a `session_id`. `"events": ["chat-*"]` is the
+app's event stream, not this plugin's turn — it also delivers what the user's own windows and
+other plugins send, so keep the `turn_id` `chat.send` handed back and drop everything else.
+`ipc.events` needs no `subscriptions` entry: a match is pushed to every instance of the plugin. A
+window showing that session does not livestream a plugin turn; the user sees it when it settles.
 
 Never available, whatever `allow` says: the user's own gates (`confirm_command`,
 `todo_ask_reply`), anything that rewrites settings, the workspace, backups, updates or plugin

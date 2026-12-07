@@ -166,6 +166,56 @@ schema 解析失败时，管理器会把解析器原文显示在表单的位置�
 - 保存成功后**热推送** `{"type":"config","config":{…}}` 给所有就绪实例，不用重启；实例也能在 `welcome.config` 或自己的 `config.yaml` / `PLUGIN_DIR` 里拿到设置。
 - **模型没有写设置的入口**：`plugin` 工具刻意没有改配置的动作，避免被提示词注入的回合把插件指向别处。
 
+## 反向调用应用（IPC）
+
+前面几节都是「模型/宿主 → 插件」。IPC 桥是反方向：插件在自己进程里发一个**普通 `event` 帧**到 `ipc/call`，桥用同一种帧在 `ipc/reply` 上作答——没有新帧类型、没有第二条 socket，所以 `spawn` 与 `service` 都天然带它，`plugin` 动作 `publish` 还能手工重放一次调用。
+
+默认**关闭**。在设置 → 插件管理器的 IPC 分区按行填写：
+
+| 输入框 | 每行写什么 | 例子 |
+| --- | --- | --- |
+| 允许的方法 | 命令的 wire name，或以 `*` 结尾的前缀 | `ipc.status`、`load_session_*`、`chat.*` |
+| 订阅事件 | 应用事件名，或以 `*` 结尾的前缀；命中的帧以 `ipc/emit/<name>` 推给该插件的**所有**实例 | `chat-*`、`turn-state` |
+| 允许发起回合 | 开关；`chat.send` / `chat.stop` 除了在方法里点名，还要在这里打开 | — |
+
+`allow` 与 `events` 共用一条通配规则：**只认结尾的 `*`**（`chat.*` 即全部 chat 动词，`chat-*` 即全部 chat 事件），没有 `?`、没有中间通配。方法名就是 `#[tauri::command]` 的 wire name（与 `src/api.ts` 里 `invoke` 用的是同一个），另有六个桥自带动词：
+
+| 方法 | 等级 | 做什么 | 返回 |
+| --- | --- | --- | --- |
+| `ipc.status` | read | 这道门现在**实际**允许什么（始终可用，不必登记） | `{enabled, allow, events, turns, budget, methods[], denied[]}` |
+| `chat.messages` | read | 读一个会话，模型看到的形状 | `{session_id, count, messages}` |
+| `chat.new` | write | 建会话，或给已有 id 补标题 | `{session_id, title}` |
+| `chat.append` | write | 只记一条消息，不启回合；未知 id 会被建成无标题会话 | `{session_id, row_id}` |
+| `chat.send` | turn | 写一条 user 消息**并且**启回合 | `{session_id, turn_id, created, row_id}` |
+| `chat.stop` | turn | 停掉正在跑的那个回合 | `{session_id, stopped}` |
+
+五个动词按意图分工：`chat.messages` 只读；`chat.new` / `chat.append` 只写、不启任何东西（插件已经有文本时走这条，别用一个回合去「捎带」一句话）；`chat.send` 是唯一真让模型开口的方法；`chat.stop` 收尾。
+
+**`chat.send` 的三种情况就是契约**：不给 `session_id` 就新建一个（标题取 `content` 前 40 字）；会话空闲就接上；会话**正在跑**则回 `session_busy: …`，一个字节都不写——`TurnRegistry::begin_exclusive` 在同一把锁里判定，插件永远抢不走用户正在进行的回合。
+
+回答靠事件回来，`chat.send` 在第一个 token 出现之前就返回了：
+
+- `ipc/emit/chat-token` = `{turn_id, text}`、`chat-done` = `{turn_id}`、`chat-error` = `{turn_id, error}`；
+- 这三个帧里**没有 `session_id`**；
+- 它们是**整个应用的**事件流：`"events": ["chat-*"]` 同时送来用户自己窗口里的回合，以及 `chat-reasoning-token` / `chat-usage` / `chat-retry` / `chat-notice` / `chat-injected`——只认 `chat.send` 交给你的 `turn_id`（`ipc:<插件 id>:<uuid>`），其余直接丢；
+- `ipc.events` 不走总线：**无需在 `subscriptions` 里登记**，命中的帧直接推给该插件的每个实例。
+
+```js
+// 一次调用：普通 event 帧进，普通 event 帧出
+send({ type: "event", topic: "ipc/call",
+       payload: { id: "c1", method: "chat.send", args: { content: "…" } } });
+// <- { type: "event", topic: "ipc/reply",
+//      payload: { id: "c1", ok: true, result: { session_id, turn_id, … } } }
+```
+
+几条边界：
+
+- 限流两道：`calls_per_minute`（默认 120）管全部调用，`turns_per_minute`（默认 2）只管**发起**回合的方法；`chat.stop` 故意不占回合预算（预算用完时「停下」必须还能用），两个 `0` 都是关掉上限。
+- 每次调用进 200 条环形审计（事件名 `plugin-ipc`），管理器里能看。
+- 有些方法**永远不开放**，清单里写了也没用：需要用户当场作答的 `confirm_command` / `todo_ask_reply`，配置 / 工作区 / 备份 / 更新 / 插件包相关命令，以及一切写「模型下一轮才加载的能力清单」的入口（技能、子代理、MCP、经验、探针）。
+- 插件写的行会发 `history-changed`，历史列表与已打开的会话自动刷新；但**插件回合不直播到窗口**：token 只回到插件，用户在那个会话里看到的是回合结束后的结果。
+- 它不是沙箱：插件进程本来就有你的权限，IPC 只是「最小权限 + 全程审计」的那条路。
+
 ## 转换文档
 
 `@file` 提及会在**回合构建之前**被转成 Markdown，缓存在 `.data/tmp/doc/` 下，以文本形式内联——任何模型都能读，也不会产生 `file` part。内置四种容器（`.docx`、`.odt`、`.pptx`、`.xlsx`）；插件通过声明 converter 补上其余格式：

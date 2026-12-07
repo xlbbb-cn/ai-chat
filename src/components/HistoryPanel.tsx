@@ -631,45 +631,54 @@ export function HistoryPanel({
                       {title.length > 60 ? title.slice(0, 60) + "…" : title}
                     </span>
                   )}
-                  <div className="history-actions">
-                    <button
-                      className={`history-action-btn ${isFavorite ? "fav" : ""}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void patchMeta(sid, { favorite: !isFavorite });
-                      }}
-                      title={isFavorite ? t("history.removeFavorite") : t("history.addFavorite")}
-                    >
-                      <FontAwesomeIcon icon={isFavorite ? faStar : faStarOutline} />
-                    </button>
-                    <button
-                      className="history-action-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (!isRenaming) startRename(summary);
-                      }}
-                      title={t("history.rename")}
-                    >
-                      <FontAwesomeIcon icon={faPenToSquare} />
-                    </button>
-                    <button
-                      className={`history-action-btn ${isArchived ? "on" : ""}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void patchMeta(sid, { archived: !isArchived });
-                      }}
-                      title={isArchived ? t("history.unarchive") : t("history.archive")}
-                    >
-                      <FontAwesomeIcon icon={isArchived ? faBoxOpen : faBoxArchive} />
-                    </button>
-                    <button
-                      className="history-action-btn delete"
-                      onClick={(e) => handleDelete(e, sid)}
-                      title={t("history.delete")}
-                    >
-                      <FontAwesomeIcon icon={faTrash} />
-                    </button>
-                  </div>
+                  {/* A live row keeps its hands off. Archiving or deleting a
+                      turn that is still running pulls the row — and with it the
+                      driver and its transcript — out from under the reply, so
+                      the cluster appears when the turn is over. Rename and
+                      favourite ride along: one rule for a row that moves, and
+                      the row gains its full width for the title while it does
+                      (the actions are the only thing competing for it). */}
+                  {!isLive && (
+                    <div className="history-actions">
+                      <button
+                        className={`history-action-btn ${isFavorite ? "fav" : ""}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void patchMeta(sid, { favorite: !isFavorite });
+                        }}
+                        title={isFavorite ? t("history.removeFavorite") : t("history.addFavorite")}
+                      >
+                        <FontAwesomeIcon icon={isFavorite ? faStar : faStarOutline} />
+                      </button>
+                      <button
+                        className="history-action-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (!isRenaming) startRename(summary);
+                        }}
+                        title={t("history.rename")}
+                      >
+                        <FontAwesomeIcon icon={faPenToSquare} />
+                      </button>
+                      <button
+                        className={`history-action-btn ${isArchived ? "on" : ""}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void patchMeta(sid, { archived: !isArchived });
+                        }}
+                        title={isArchived ? t("history.unarchive") : t("history.archive")}
+                      >
+                        <FontAwesomeIcon icon={isArchived ? faBoxOpen : faBoxArchive} />
+                      </button>
+                      <button
+                        className="history-action-btn delete"
+                        onClick={(e) => handleDelete(e, sid)}
+                        title={t("history.delete")}
+                      >
+                        <FontAwesomeIcon icon={faTrash} />
+                      </button>
+                    </div>
+                  )}
                 </div>
                 <div className="history-footer">
                   <span className="history-meta">

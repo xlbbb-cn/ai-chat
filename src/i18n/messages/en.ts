@@ -1420,12 +1420,12 @@ const en = {
     ipcEnableHint: "Off refuses every ipc/call; the plugin's own tools keep working.",
     ipcAllow: "Methods",
     ipcAllowHint:
-        "One per line: an exact name, or a prefix ending in * (history.*). ipc.status always works.",
+        "One per line: name or * prefix (chat.* = every chat verb). ipc.status always works.",
     ipcEvents: "Events",
     ipcEventsHint:
-        "App events pushed back as ipc/emit/<name>, one per line (chat-*, turn-state).",
+        "Pushed as ipc/emit/<name>, no subscription entry: chat-* (all chats), turn-state.",
     ipcTurns: "Allow turns (spends tokens)",
-    ipcTurnsHint: "chat.send / chat.stop and the turn-level commands.",
+    ipcTurnsHint: "chat.send starts a turn and chat.stop ends one: both also need the verb allowed.",
     ipcCallsPerMinute: "Calls per minute",
     ipcTurnsPerMinute: "Turns per minute",
     ipcBudgetHint:

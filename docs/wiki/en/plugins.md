@@ -166,6 +166,56 @@ A schema that does not parse is shown **verbatim** in the manager instead of the
 - a successful save **hot-pushes** `{"type":"config","config":{…}}` to every ready instance — no restart. Instances also see the values in `welcome.config`, or read `config.yaml` / `PLUGIN_DIR` themselves.
 - **The model has no way to write settings**: the `plugin` tool deliberately has no action that edits config, so a prompt-injected turn cannot retarget a plugin.
 
+## Calling the app (IPC)
+
+Everything above is "model/host → plugin". The IPC bridge runs the other way: the plugin publishes an **ordinary `event` frame** on `ipc/call` and the bridge answers on `ipc/reply` with the same kind of frame — no new frame type, no second socket, so both transports (`spawn`, `service`) already carry it and `plugin` action `publish` can replay a call by hand.
+
+It is **off by default**. The manager's IPC section takes one entry per line:
+
+| Input | What a line is | Examples |
+| --- | --- | --- |
+| Allowed methods | a command wire name, or a prefix ending in `*` | `ipc.status`, `load_session_*`, `chat.*` |
+| Subscribed events | an app event name, or a prefix ending in `*`; a match is pushed as `ipc/emit/<name>` to **every** instance of the plugin | `chat-*`, `turn-state` |
+| Allow turns | a switch; `chat.send` / `chat.stop` must be named in the methods list *and* switched on here | — |
+
+`allow` and `events` share one wildcard rule — **only a trailing `*`** (`chat.*` is every chat verb, `chat-*` every chat event), no `?`, no wildcard in the middle. A method name is the `#[tauri::command]` wire name (`src/api.ts` passes the same string to `invoke`); six verbs are bridge-native:
+
+| Method | Level | What it does | Result |
+| --- | --- | --- | --- |
+| `ipc.status` | read | what this gate **actually** allows (always available, never listed) | `{enabled, allow, events, turns, budget, methods[], denied[]}` |
+| `chat.messages` | read | one session in the shape a turn sends upstream | `{session_id, count, messages}` |
+| `chat.new` | write | create a session, or title an existing id | `{session_id, title}` |
+| `chat.append` | write | record one message, start nothing; an unknown id becomes an untitled session | `{session_id, row_id}` |
+| `chat.send` | turn | write one user message **and** start the turn that answers it | `{session_id, turn_id, created, row_id}` |
+| `chat.stop` | turn | stop the turn that is running | `{session_id, stopped}` |
+
+The five verbs split by intent: `chat.messages` reads; `chat.new` / `chat.append` only write, and that is the path for text the plugin already has — do not smuggle a line through a whole turn; `chat.send` is the only one that makes the model speak; `chat.stop` closes.
+
+**The three cases of `chat.send` are the contract**: no `session_id` mints one (titled from the first 40 characters of `content`), an idle session takes the message, and a session already **running** answers `session_busy: …` with not a byte written — `TurnRegistry::begin_exclusive` decides under one lock, so a plugin can never supersede the user's turn.
+
+The answer arrives as events; `chat.send` returns before the first token exists:
+
+- `ipc/emit/chat-token` = `{turn_id, text}`, `chat-done` = `{turn_id}`, `chat-error` = `{turn_id, error}`;
+- none of the three carries a `session_id`;
+- they are the **app's** stream, not the plugin's own: `"events": ["chat-*"]` also delivers the user's window turns plus `chat-reasoning-token` / `chat-usage` / `chat-retry` / `chat-notice` / `chat-injected` — keep the `turn_id` `chat.send` handed you (`ipc:<plugin id>:<uuid>`) and drop the rest;
+- `ipc.events` is not the bus: **no `subscriptions` entry is involved**, a match is pushed straight to every instance.
+
+```js
+// one call: an ordinary event frame in, an ordinary event frame out
+send({ type: "event", topic: "ipc/call",
+       payload: { id: "c1", method: "chat.send", args: { content: "…" } } });
+// <- { type: "event", topic: "ipc/reply",
+//      payload: { id: "c1", ok: true, result: { session_id, turn_id, … } } }
+```
+
+Boundaries:
+
+- Two separate caps: `calls_per_minute` (120) for everything, `turns_per_minute` (2) only for the methods that *start* a turn; `chat.stop` is deliberately outside the turn budget (stopping has to work exactly when the budget is spent), and `0` disables either.
+- Every call lands in a 200-entry audit ring (event `plugin-ipc`) the manager shows.
+- Some methods **never open**, whatever the manifest says: the user's own decision gates (`confirm_command`, `todo_ask_reply`), everything that rewrites configuration / workspace / backups / updates / plugin packages, and every writer of the capability catalogue the model loads on its next turn (skills, sub-agents, MCP servers, experiences, probes).
+- Rows a plugin writes emit `history-changed` and the history list plus any open conversation refresh; but a plugin turn is **not livestreamed into the window** — tokens reach the plugin, and the user sees the settled result.
+- It is not a sandbox: the plugin process already runs with your privileges; the bridge is the least-privilege, audited path.
+
 ## Converting documents
 
 An `@file` mention is turned into Markdown *before* the turn is built, cached under `.data/tmp/doc/`, and inlined as text — so every model can read it and no `file` part is ever created. Four containers are built in (`.docx`, `.odt`, `.pptx`, `.xlsx`); a plugin adds the rest by declaring converters:
