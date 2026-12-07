@@ -357,6 +357,11 @@
 }
 
 .history-meta {
+  /* The footer is a two-column pair: this side gives way, the state column
+     (file / clock / waiting chip + timestamp) stays flush right. Without the
+     grow, an empty meta — a live row, or a row with a file badge — would let
+     `space-between` float the clock into the middle of the row. */
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -369,8 +374,8 @@
 /* A conversation whose turn is still running (foreground or background).
    Status, not decoration: the success tone rides a soft wash (like the
    `.agent-status-badge.done` / `.mcp-test-result.ok` state chips of the other
-   panels), and the figure beside it is this turn's elapsed time — tabular, so
-   the badge does not twitch as the counter advances. */
+   panels). The dot is the whole state; the badge's only text is this turn's
+   elapsed time — tabular, so it does not twitch as the counter advances. */
 .history-running-badge {
   flex-shrink: 0;
   display: inline-flex;
@@ -397,22 +402,6 @@
   background: var(--c-success);
 }
 
-/* The state reads first, the number second — same tone, lighter weight. */
-.history-running-time {
-  font-weight: 400;
-}
-
-/* The model the turn runs with. Truncated: the row also carries a message
-   count and a timestamp, and a long provider id must not push them out. */
-.history-running-model {
-  min-width: 0;
-  max-width: 88px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 400;
-}
-
 /* The file another conversation is working on. Provenance, not status: it
    says what the row is touching in the shared workspace, so it rides the
    neutral fill and the muted ink instead of a state tone (running is green,
@@ -420,9 +409,9 @@
    Truncated hard: a deep path must not push the counter and timestamp out of
    a sidebar row, and the full path stays in the tooltip. */
 .history-file-badge {
-  /* Shrinkable: the footer already carries the message count, the running
-     badge and the timestamp, so in a narrow sidebar the file name is the one
-     that must give way (its full path is in the tooltip). */
+  /* Shrinkable: the footer also carries the timestamp, so in a narrow sidebar
+     the file name is the one that gives way (its full path is in the
+     tooltip). Never rendered beside the clock: a live row shows the clock. */
   flex-shrink: 1;
   display: inline-flex;
   align-items: center;
@@ -487,6 +476,9 @@
   background: var(--c-accent);
 }
 
+/* The row's right edge holds one time, never two: the created-at stamp shows
+   while the turn is settled and steps aside for the running badge's clock —
+   the two never share the footer (see `isLive` in the panel). */
 .history-created {
   flex-shrink: 0;
   white-space: nowrap;

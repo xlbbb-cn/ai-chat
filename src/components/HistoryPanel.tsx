@@ -568,6 +568,11 @@ export function HistoryPanel({
             const waitingKind = waitingSessions?.[sid];
             const runningStartedAt = runningEntry?.started_at_ms;
             const isRunning = runningStartedAt !== undefined;
+            // The row is live as long as its turn is alive — running, or
+            // parked on the user. A live row carries one number only: this
+            // turn's elapsed time, standing exactly where the created-at
+            // stamp sits when the turn is over.
+            const isLive = isRunning || waitingKind !== undefined;
             const runningSeconds = runningStartedAt === undefined
               ? 0
               : Math.max(0, Math.floor((nowMs - runningStartedAt) / 1000));
@@ -668,20 +673,23 @@ export function HistoryPanel({
                 </div>
                 <div className="history-footer">
                   <span className="history-meta">
-                    {/* The file badge takes this slot: at a 320px sidebar the
-                        footer cannot hold the count, the file, the running
-                        badge and the timestamp legibly, and on a row that is
-                        touching a shared file the live fact is worth more than
-                        the row's size. The count is back the moment the badge
-                        is gone (see `peerFile`). */}
+                    {/* The left slot stays empty whenever something else
+                        speaks for the row — a file badge, or a live turn. A
+                        live row carries exactly one number: this turn's
+                        elapsed time, so the size steps aside while it counts
+                        and comes back the moment the turn is over. */}
                     {isLoading
                       ? t("history.loading")
-                      : peerFile
+                      : isLive || peerFile
                         ? ""
                         : t("history.messageCount", { count: summary.message_count })}
                     {isArchived ? t("history.archived") : ""}
                   </span>
-                  {peerFile && (
+                  {/* A live row shows the clock in this column, not the file:
+                      two live facts do not fit a 320px footer, and while a
+                      turn runs "what is it doing" outranks "what is it
+                      holding". The held file is back as soon as it settles. */}
+                  {peerFile && !isLive && (
                     <span
                       className="history-file-badge"
                       // The full path is the tooltip: the badge itself must
@@ -703,14 +711,12 @@ export function HistoryPanel({
                           : t("history.runningTitle")
                       }
                     >
-                      {/* The model keeps its own conversation visible here: a
-                          turn running in the background is not using whatever
-                          model this window has selected. */}
-                      {runningModel && (
-                        <span className="history-running-model">{runningModel}</span>
-                      )}
-                      {t("history.running")}
-                      <span className="history-running-time">{formatUptime(runningSeconds)}</span>
+                      {/* The badge carries this turn's elapsed time and
+                          nothing else: the dot already says it is running,
+                          the word repeated it, and the model (which matters —
+                          a background turn does not use this window's model)
+                          lives in the tooltip instead of eating the row. */}
+                      {formatUptime(runningSeconds)}
                     </span>
                   )}
                   {waitingKind && (
@@ -727,12 +733,17 @@ export function HistoryPanel({
                         : t("history.waitingAsk")}
                     </span>
                   )}
-                  <span
-                    className="history-created"
-                    title={formatHistoryTimestampFull(summary.created_at, locale)}
-                  >
-                    {createdAt}
-                  </span>
+                  {/* One time at the row's right edge, never two: the clock
+                      takes the column while the turn runs, and the created-at
+                      stamp returns once it stops. */}
+                  {!isLive && (
+                    <span
+                      className="history-created"
+                      title={formatHistoryTimestampFull(summary.created_at, locale)}
+                    >
+                      {createdAt}
+                    </span>
+                  )}
                 </div>
               </div>
             );

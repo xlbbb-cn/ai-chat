@@ -1228,7 +1228,6 @@ const en = {
     searchPlaceholder: "Search sessions by keyword",
     searchAria: "Search history sessions",
     clearSearch: "Clear search",
-    running: "Running",
     runningTitle:
       "A turn is still running in this conversation — it keeps working in the background",
     runningTitleWithModel: "Running in the background — {model} · {depth}",

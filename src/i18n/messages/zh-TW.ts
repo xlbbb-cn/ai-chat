@@ -1109,7 +1109,6 @@ const zhTW: Messages = {
     searchPlaceholder: "以關鍵字搜尋工作階段",
     searchAria: "搜尋歷史工作階段",
     clearSearch: "清除搜尋",
-    running: "執行中",
     runningTitle: "該工作階段的回覆仍在背景繼續生成",
     runningTitleWithModel: "背景繼續生成中 — {model} · {depth}",
     waitingConfirm: "等待授權",

@@ -1108,7 +1108,6 @@ const zhCN: Messages = {
     searchPlaceholder: "按关键词搜索会话",
     searchAria: "搜索历史会话",
     clearSearch: "清除搜索",
-    running: "运行中",
     runningTitle: "该会话的回复仍在后台继续生成",
     runningTitleWithModel: "后台继续生成中 — {model} · {depth}",
     waitingConfirm: "等待授权",
