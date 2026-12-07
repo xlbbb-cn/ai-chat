@@ -62,6 +62,7 @@ pub const HARD_DENY: &[&str] = &[
     "save_config",
     "save_mcp_server",
     "save_plugin_config",
+    "save_plugin_ipc",
     "save_plugin_manifest",
     "save_skill",
     "save_skills_status",

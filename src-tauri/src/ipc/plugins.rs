@@ -90,6 +90,29 @@ pub(crate) fn save_plugin_manifest(
     Ok(plugins::plugin_view(&plugin))
 }
 
+/// Save one plugin's bridge policy from the panel.
+///
+/// Separate from `save_plugin_manifest` on purpose: the panel edits a section,
+/// and a whole-manifest save from a form that only knows the permissions would
+/// drop everything the form does not render. The policy is then handed straight
+/// to the bridge, so a running instance sees the new `allow` / `events` /
+/// `turns` on its next call — no restart, because the gate reads the policy per
+/// call. A plugin that is not running gets the policy uploaded when it starts
+/// (`ensure_started` reads the manifest anyway).
+#[tauri::command]
+pub(crate) fn save_plugin_ipc(
+    state: State<'_, AppState>,
+    plugin_id: String,
+    ipc: plugins::bridge::IpcPolicy,
+) -> Result<plugins::PluginView, String> {
+    ipc.validate()?;
+    let workspace = state.workspace_dir.lock().unwrap().clone();
+    let plugin = plugins::save_plugin_ipc(&workspace, &plugin_id, &ipc)?;
+    state.plugins.bridge().attach(&plugin.manifest);
+    state.plugins.bump_revision();
+    Ok(plugins::plugin_view(&plugin))
+}
+
 #[tauri::command]
 pub(crate) fn delete_plugin(state: State<'_, AppState>, id: String) -> Result<bool, String> {
     let workspace = state.workspace_dir.lock().unwrap().clone();

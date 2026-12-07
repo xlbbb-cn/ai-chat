@@ -2946,6 +2946,7 @@ pub fn run() {
             ipc::plugins::start_plugin,
             ipc::plugins::stop_plugin,
             ipc::plugins::save_plugin_manifest,
+            ipc::plugins::save_plugin_ipc,
             ipc::plugins::delete_plugin,
             ipc::plugins::get_plugin_logs,
             ipc::plugins::clear_plugin_logs,

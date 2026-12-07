@@ -92,6 +92,44 @@ fn manifest_needs_an_entry_or_a_command() {
     assert!(unknown_runtime.validate().is_err());
 }
 
+/// The panel saves a *section*, so what lands on disk must keep everything the
+/// form never showed (tools, description, id) — and a plugin that keeps the
+/// bridge closed must not grow an `ipc` block it never asked for.
+#[test]
+fn saving_the_ipc_block_touches_nothing_else() {
+    let root = std::env::temp_dir().join(format!("ai-chat-plugin-ipc-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let manifest: PluginManifest = serde_json::from_str(
+        r#"{"id":"clock","name":"Clock","entry":"server.js","description":"Ticks",
+            "tools":[{"name":"now","description":"The time"}]}"#,
+    )
+    .unwrap();
+    save_plugin(&root, &manifest).expect("the manifest is written");
+    let path = plugins_dir(&root).join("clock").join("plugin.json");
+
+    // A closed policy leaves no block behind: the file stays as it was.
+    save_plugin_ipc(&root, "clock", &bridge::IpcPolicy::default()).expect("a closed policy saves");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("\"ipc\""), "{text}");
+
+    // An open one appears, and the rest of the manifest survives the save.
+    let mut open = bridge::IpcPolicy::default();
+    open.enabled = true;
+    open.allow = vec!["chat.*".to_string()];
+    open.turns = true;
+    save_plugin_ipc(&root, "clock", &open).expect("an open policy saves");
+    let registry = load_plugins(&root);
+    let plugin = registry.get("clock").expect("the plugin is still there");
+    assert_eq!(plugin.manifest.ipc, open);
+    assert_eq!(plugin.manifest.description, "Ticks");
+    assert_eq!(plugin.manifest.tools.len(), 1);
+
+    // An unknown id is an error, not a new plugin folder on disk.
+    assert!(save_plugin_ipc(&root, "nope", &open).is_err());
+    assert!(!plugins_dir(&root).join("nope").exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // ─── Tool names ──────────────────────────────────────────────────────────────
 
 #[test]

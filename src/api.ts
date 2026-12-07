@@ -53,6 +53,7 @@ import type {
   PluginExportReport,
   PluginImportReport,
   PluginConfigView,
+  PluginIpcPolicy,
   PluginLogEntry,
   PluginBusRecord,
 } from "./types";
@@ -1566,6 +1567,20 @@ export async function resetPluginConfig(
   pluginId: string,
 ): Promise<PluginConfigView> {
   return invoke("reset_plugin_config", { pluginId });
+}
+
+/**
+ * Save one plugin's IPC-bridge policy from the panel.
+ *
+ * A *section* save, not a manifest save: it rewrites the `ipc` block and leaves
+ * the rest of `plugin.json` exactly as the file has it. A running instance
+ * picks the new `allow` / `events` / `turns` up on its next call — no restart.
+ */
+export async function savePluginIpc(
+  pluginId: string,
+  ipc: PluginIpcPolicy,
+): Promise<PluginView> {
+  return invoke("save_plugin_ipc", { pluginId, ipc });
 }
 
 /** Top the instance pool up; resolves with the number of ready instances. */

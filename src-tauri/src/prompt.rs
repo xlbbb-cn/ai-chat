@@ -811,8 +811,9 @@ host -> {"type":"event","topic":"ipc/reply","payload":{"id":"c1","method":"chat.
 host -> {"type":"event","topic":"ipc/emit/chat-done","payload":{…}}   // an app event, if subscribed
 ```
 
-It is off until the manifest says so, and it lives and dies with the plugin (every call is audited
-in the panel):
+It is off until the manifest says so — the plugin manager edits this block, and a running plugin
+sees a change on its next call — and it lives and dies with the plugin (every call is audited in
+the panel):
 
 ```json
 "ipc": {
