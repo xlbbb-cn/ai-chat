@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, laz
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, getStartupMaintenanceState, onStartupMaintenance, setWindowVibrancy, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, todoAskReply, getPendingTodoAsk, getPendingConfirm, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, getActiveTodoList, newTurnId } from "./api";
+import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, getStartupMaintenanceState, onStartupMaintenance, setWindowVibrancy, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, getActiveTodoList, newTurnId } from "./api";
 import type { SessionActivityView } from "./api";
 import { recordsToMessages } from "./historyRows";
 import { pickTurnSettings, type TurnSettings } from "./turnSettings";
@@ -632,6 +632,64 @@ function notifyTurnBlocked(
   ).catch(() => {});
 }
 
+// ─── Blocking gates, one per conversation ────────────────────────────────────
+
+/** The one field both gate payloads share: the id that answers exactly this ask. */
+type GatePayload = { request_id: string };
+
+/**
+ * Which conversation a gate belongs to: its own `session_id`, or — for a
+ * payload that names none (the foreground path of an older caller) — the one
+ * that was on screen when it arrived.
+ */
+function gateKey(sessionId: string | null | undefined, fallback: string): string {
+  return sessionId ?? fallback;
+}
+
+/**
+ * Put a gate into the map of its conversation, or drop it (`null`). Returns
+ * the same object when nothing changes, so a repeated event never re-renders.
+ */
+function putGate<T extends GatePayload>(
+  gates: Record<string, T>,
+  key: string,
+  gate: T | null,
+): Record<string, T> {
+  if (gate) {
+    if (gates[key] === gate) return gates;
+    return { ...gates, [key]: gate };
+  }
+  if (!(key in gates)) return gates;
+  const next = { ...gates };
+  delete next[key];
+  return next;
+}
+
+/**
+ * Drop a gate by request id wherever it sits. The backend names the id when it
+ * closes a wait, and the conversation it belonged to may be any of them — the
+ * id is the only thing both sides agree on after a session switch.
+ */
+function dropGate<T extends GatePayload>(
+  gates: Record<string, T>,
+  requestId: string,
+): Record<string, T> {
+  const hit = Object.keys(gates).find((key) => gates[key].request_id === requestId);
+  return hit === undefined ? gates : putGate(gates, hit, null);
+}
+
+/** Restore every open gate after a webview reload, keyed by conversation. */
+function gatesBySession<T extends GatePayload>(
+  list: T[],
+  fallback: string,
+): Record<string, T> {
+  const gates: Record<string, T> = {};
+  for (const gate of list) {
+    gates[gateKey((gate as { session_id?: string | null }).session_id, fallback)] = gate;
+  }
+  return gates;
+}
+
 // ─── Delay timers ────────────────────────────────────────────────────────────
 
 /**
@@ -1115,18 +1173,23 @@ export default function App() {
    * conversation it belongs to: a risky command's approval and the
    * `todos ask` question form.
    *
-   * Both are app-level records, and both are *routed* rather than hosted: the
-   * gate (`gateKind` below) renders only the record whose `session_id` is the
-   * visible conversation, so a background session's ask can never appear over
-   * the chat being read — it shows as a History badge plus one notification
-   * and appears the moment the user switches to it.
+   * Both are app-level *maps* keyed by conversation, and both are routed
+   * rather than hosted: the gate (`gateKind` below) renders only the entry of
+   * the visible conversation, so a background session's ask can never appear
+   * over the chat being read — it shows as a History badge plus one
+   * notification and appears the moment the user switches to it.
    *
-   * The backend serializes each channel (`tool_lock` / `todo_ask_lock`), so a
-   * single record per kind is the whole state: there is never a second ask
-   * queued behind the one on screen.
+   * One entry per conversation, because the backend gates per conversation
+   * too (`ConfirmState::dialog` / `ask`): a single record here would let one
+   * chat's card erase another's, and the erased one is a turn nobody can see
+   * any more. Two chats may legitimately wait on the user at the same time;
+   * the same chat may not (its second ask queues in the backend).
    */
-  const [pendingConfirm, setPendingConfirm] = useState<ConfirmRequest | null>(null);
-  const [pendingAsk, setPendingAsk] = useState<TodoAskRequest | null>(null);
+  const [pendingConfirms, setPendingConfirms] = useState<Record<string, ConfirmRequest>>({});
+  const [pendingAsks, setPendingAsks] = useState<Record<string, TodoAskRequest>>({});
+  /** The gates of the conversation on screen — everything the UI renders. */
+  const pendingConfirm = pendingConfirms[sessionId] ?? null;
+  const pendingAsk = pendingAsks[sessionId] ?? null;
   const [backupExporting, setBackupExporting] = useState(false);
   const [backupExportPhase, setBackupExportPhase] = useState<"idle" | "preparing" | "status">("idle");
   const [backupExportStatus, setBackupExportStatus] = useState("");
@@ -2041,12 +2104,8 @@ export default function App() {
     // The driver only reports: the record is app-level and keyed by its own
     // `session_id`, so it survives the handoff without being copied around.
     onConfirm: (sid: string, payload: ConfirmRequest | null) => {
-      setPendingConfirm((current) =>
-        payload
-          ? payload
-          : current && (current.session_id ?? sid) === sid
-            ? null
-            : current
+      setPendingConfirms((current) =>
+        putGate(current, gateKey(payload?.session_id, sid), payload),
       );
     },
   }), [t]);
@@ -2067,9 +2126,10 @@ export default function App() {
       driversRef.current.set(sid, driver);
       driver.onSettled(() => {
         driversRef.current.delete(sid);
-        setPendingConfirm((current) =>
-          current && (current.session_id ?? sid) === sid ? null : current
-        );
+        // The turn is over, so its gate is gone with it (the backend answers
+        // any pending approval as "not confirmed" when the turn ends).
+        setPendingConfirms((current) => putGate(current, sid, null));
+        setPendingAsks((current) => putGate(current, sid, null));
         // The turn is over, so the badge must not wait for an event that may
         // already have been missed. A newer turn of the same session keeps its
         // own entry: the ids have to agree.
@@ -2104,9 +2164,8 @@ export default function App() {
       driver.dispose();
       if (driversRef.current.get(sid) === driver) driversRef.current.delete(sid);
       dropRunningSession(sid);
-      setPendingConfirm((current) =>
-        current && (current.session_id ?? sid) === sid ? null : current
-      );
+      setPendingConfirms((current) => putGate(current, sid, null));
+      setPendingAsks((current) => putGate(current, sid, null));
       bumpDrivers();
     },
     [bumpDrivers, dropRunningSession]
@@ -2391,6 +2450,19 @@ export default function App() {
     const id = window.setInterval(() => void reconcileTurns(), 10000);
     return () => window.clearInterval(id);
   }, [streaming, reconcileTurns]);
+
+  // …and the same for a conversation nobody is looking at. Nothing else would
+  // ever notice that a background turn lost its terminal event: no focus, no
+  // switch, no mount is coming for a chat that is not on screen, so its reply
+  // would stay half-written and its badge lit until the user happened to click
+  // it. Slow on purpose — a driver's own events keep it off this path, and a
+  // turn waiting on a tool is quiet for minutes by design.
+  const anyTurnRunning = Object.keys(runningSessions).length > 0;
+  useEffect(() => {
+    if (!anyTurnRunning || streaming) return;
+    const id = window.setInterval(() => void reconcileTurns(), 30000);
+    return () => window.clearInterval(id);
+  }, [anyTurnRunning, streaming, reconcileTurns]);
 
   // Peer presence: what the OTHER conversations are doing to this workspace's
   // files. There is no event to subscribe to — a write guard lives for
@@ -2743,7 +2815,11 @@ export default function App() {
         notifyWhenHiddenRef.current,
         askSession !== sessionIdRef.current
       );
-      setPendingConfirm(payload);
+      // Filed under the conversation it blocks, so another chat's open gate
+      // is never overwritten by this one.
+      setPendingConfirms((current) =>
+        putGate(current, gateKey(payload.session_id, sessionIdRef.current), payload),
+      );
       // The call that is asking is blocked on this card, not busy: say
       // "waiting for approval" on its row. Only this conversation's rows live
       // in `currentToolCallsRef`, so a card belonging to a background driver
@@ -2769,7 +2845,9 @@ export default function App() {
   // instead of leaving the assistant waiting on something invisible.
   useEffect(() => {
     const unlisten = listen<TodoAskRequest>("todo-ask", (e) => {
-      setPendingAsk(e.payload);
+      setPendingAsks((current) =>
+        putGate(current, gateKey(e.payload.session_id, sessionIdRef.current), e.payload),
+      );
       // The form blocks the turn until answered — cue a user who is not
       // looking at the app, or who is reading another conversation. The
       // mount-time `getPendingTodoAsk()` restore below deliberately stays
@@ -2787,18 +2865,14 @@ export default function App() {
     // The backend closes the form on timeout, Stop, or a reply that arrived
     // from another window — clear any copy that is still showing it. The
     // answering window already cleared its own.
-    const unlistenClosed = listen<{ request_id: string }>("todo-ask-closed", (e) => {
-      setPendingAsk((current) =>
-        current?.request_id === e.payload.request_id ? null : current
-      );
+    const unlistenClosed = listen<{ request_id: string; session_id?: string }>("todo-ask-closed", (e) => {
+      setPendingAsks((current) => dropGate(current, e.payload.request_id));
     });
     // The approval slot is the only truth: whoever ends the wait (a click, a
     // second window, the 120 s timeout, a cancelled turn) the backend closes it
     // and the card here goes with it.
-    const unlistenConfirmClosed = listen<{ request_id: string }>("confirm-closed", (e) => {
-      setPendingConfirm((current) =>
-        current?.request_id === e.payload.request_id ? null : current,
-      );
+    const unlistenConfirmClosed = listen<{ request_id: string; session_id?: string }>("confirm-closed", (e) => {
+      setPendingConfirms((current) => dropGate(current, e.payload.request_id));
       // The wait is over: the call runs now, or it was refused (a refusal
       // arrives as a failed `done`, which settles the row by itself). Only a
       // row that is still `waiting` goes back to running, so a `done` that
@@ -2809,16 +2883,28 @@ export default function App() {
         markToolCallStatus(callId, "running", "waiting");
       }
     });
-    getPendingTodoAsk()
+    getPendingTodoAsks()
       .then((pending) => {
-        if (pending) setPendingAsk(pending);
+        if (pending.length > 0) {
+          // Merge, live entries winning: an ask that arrived while the fetch
+          // was in flight is newer than the one it reports.
+          setPendingAsks((current) => ({
+            ...gatesBySession(pending, sessionIdRef.current),
+            ...current,
+          }));
+        }
       })
       .catch(() => {
         // No pending form (or the workspace is switching) — stay hidden.
       });
-    getPendingConfirm()
+    getPendingConfirms()
       .then((pending) => {
-        if (pending) setPendingConfirm(pending);
+        if (pending.length > 0) {
+          setPendingConfirms((current) => ({
+            ...gatesBySession(pending, sessionIdRef.current),
+            ...current,
+          }));
+        }
       })
       .catch(() => {
         // No pending approval — nothing to restore.
@@ -2948,12 +3034,12 @@ export default function App() {
   const respondToConfirm = useCallback(
     (confirmed: boolean, auth?: { username: string; password: string }) => {
       const request = pendingConfirm;
-      setPendingConfirm(null);
+      setPendingConfirms((current) => putGate(current, sessionId, null));
       if (request) {
         confirmCommand(request.request_id, confirmed, auth).catch(console.error);
       }
     },
-    [pendingConfirm]
+    [pendingConfirm, sessionId]
   );
 
   /**
@@ -2963,20 +3049,20 @@ export default function App() {
    */
   const submitTodoAsk = useCallback((answers: TodoAskAnswer[]) => {
     const request = pendingAsk;
-    setPendingAsk(null);
+    setPendingAsks((current) => putGate(current, sessionId, null));
     if (request) {
       todoAskReply(request.request_id, answers).catch(console.error);
     }
-  }, [pendingAsk]);
+  }, [pendingAsk, sessionId]);
 
   /** Dismiss the pending form without answering — the tool reports it. */
   const dismissTodoAsk = useCallback(() => {
     const request = pendingAsk;
-    setPendingAsk(null);
+    setPendingAsks((current) => putGate(current, sessionId, null));
     if (request) {
       todoAskReply(request.request_id, null).catch(console.error);
     }
-  }, [pendingAsk]);
+  }, [pendingAsk, sessionId]);
 
   // Startup timing anchor: React has mounted and committed. The deltas from
   // `main.tsx`'s `boot:main-entry` mark are the JS parse/execute + mount
@@ -4363,9 +4449,8 @@ export default function App() {
     driversRef.current.set(sessionId, driver);
     driver.onSettled(() => {
       driversRef.current.delete(sessionId);
-      setPendingConfirm((current) =>
-        current && (current.session_id ?? sessionId) === sessionId ? null : current
-      );
+      setPendingConfirms((current) => putGate(current, sessionId, null));
+      setPendingAsks((current) => putGate(current, sessionId, null));
       bumpDrivers();
     });
     // No transcript → bump: the token stream of a turn that now belongs to a
@@ -5896,20 +5981,21 @@ export default function App() {
   // card immediately — the record is already in state, nothing is re-fetched
   // or re-announced. Approval wins over the question form when both are
   // somehow pending (the risk came first, so it is answered first).
-  const gateKind: "confirm" | "ask" | null =
-    pendingConfirm && (pendingConfirm.session_id ?? sessionId) === sessionId
-      ? "confirm"
-      : pendingAsk && (pendingAsk.session_id ?? sessionId) === sessionId
-        ? "ask"
-        : null;
+  const gateKind: "confirm" | "ask" | null = pendingConfirm
+    ? "confirm"
+    : pendingAsk
+      ? "ask"
+      : null;
 
   /** Sessions waiting on the user: History badges + the toolbar's hint dot. */
   const waitingSessions = useMemo(() => {
     const waiting: Record<string, "confirm" | "ask"> = {};
-    if (pendingConfirm?.session_id) waiting[pendingConfirm.session_id] = "confirm";
-    if (pendingAsk?.session_id) waiting[pendingAsk.session_id] = "ask";
+    for (const sid of Object.keys(pendingConfirms)) waiting[sid] = "confirm";
+    for (const sid of Object.keys(pendingAsks)) {
+      if (!waiting[sid]) waiting[sid] = "ask";
+    }
     return waiting;
-  }, [pendingConfirm, pendingAsk]);
+  }, [pendingConfirms, pendingAsks]);
 
   /** The visible text a pending question form is asking *about*. The gate's
    *  scrim hides the transcript, so the card repeats the tail of the assistant
@@ -5972,12 +6058,8 @@ export default function App() {
     // pending approval as "not confirmed" and a pending question as
     // "cancelled", so drop this conversation's card here too. A gate that
     // belongs to another conversation is left alone.
-    setPendingConfirm((current) =>
-      current && (current.session_id ?? sessionId) === sessionId ? null : current,
-    );
-    setPendingAsk((current) =>
-      current && (current.session_id ?? sessionId) === sessionId ? null : current,
-    );
+    setPendingConfirms((current) => putGate(current, sessionId, null));
+    setPendingAsks((current) => putGate(current, sessionId, null));
     // A stopped turn cancels what it was doing — it is not a failure, and the
     // row must not keep spinning: `cancelled` says the user ended it, and a
     // step that never started stays `skipped` (see `settleInFlight`).

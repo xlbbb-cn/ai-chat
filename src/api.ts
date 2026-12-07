@@ -993,10 +993,23 @@ export async function todoAskReply(
 /**
  * The still-open `todos ask` form, if any — called on mount so a webview
  * reload restores the panel instead of leaving the assistant waiting on a
- * form nobody can see.
+ * form nobody can see. `sessionId` narrows it to one conversation; without it
+ * the call answers whatever form is open (what a plugin asking meant before
+ * the gates became per-conversation).
  */
-export async function getPendingTodoAsk(): Promise<TodoAskRequest | null> {
-  return invoke("get_pending_todo_ask");
+export async function getPendingTodoAsk(
+  sessionId?: string,
+): Promise<TodoAskRequest | null> {
+  return invoke("get_pending_todo_ask", { sessionId });
+}
+
+/**
+ * Every still-open `todos ask` form, one per conversation — what a reloading
+ * window restores so a background conversation's form still badges its History
+ * row while the user reads another chat.
+ */
+export async function getPendingTodoAsks(): Promise<TodoAskRequest[]> {
+  return invoke("get_pending_todo_asks");
 }
 
 /**
@@ -1004,8 +1017,15 @@ export async function getPendingTodoAsk(): Promise<TodoAskRequest | null> {
  * `getPendingTodoAsk`: a webview reload must land back on the gate that is
  * blocking the turn instead of waiting out the 120 s timeout.
  */
-export async function getPendingConfirm(): Promise<ConfirmRequest | null> {
-  return invoke("get_pending_confirm");
+export async function getPendingConfirm(
+  sessionId?: string,
+): Promise<ConfirmRequest | null> {
+  return invoke("get_pending_confirm", { sessionId });
+}
+
+/** Every still-open approval, one per conversation (see `getPendingTodoAsks`). */
+export async function getPendingConfirms(): Promise<ConfirmRequest[]> {
+  return invoke("get_pending_confirms");
 }
 
 /** Stop one background task; its whole process tree is terminated. */

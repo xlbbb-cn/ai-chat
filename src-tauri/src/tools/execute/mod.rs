@@ -80,12 +80,15 @@ pub(crate) async fn request_tool_confirmation(
         };
     }
 
-    // `confirm_sender` is a single slot, so two concurrent `execute_tool` calls
-    // (main agent + a background task, or two background tasks) would overwrite
-    // each other's dialog. Serialize here; the lock is held while the user
-    // decides, which is exactly the intended one-at-a-time behaviour.
+    // One dialog per conversation, held while the user decides: two asks of the
+    // same chat queue instead of overwriting each other's slot, and a
+    // background conversation never queues behind the dialog the user happens
+    // to be looking at (its timeout would read as "the user said no", with
+    // nothing on screen to say so). A request without a conversation keeps its
+    // own unnamed slot.
     let state = app.state::<crate::AppState>();
-    let _confirm_guard = state.confirm.tool_lock.lock().await;
+    let gate_key = session_id.unwrap_or_default().to_string();
+    let _confirm_guard = state.confirm.dialog(&gate_key).await.lock_owned().await;
 
     // Unique id ties the frontend's confirm/deny response back to THIS pending
     // request, so a stale response cannot approve a different command.
@@ -109,11 +112,15 @@ pub(crate) async fn request_tool_confirmation(
         // The payload is kept beside the sender: `get_pending_confirm` hands it
         // back after a webview reload.
         let stored = serde_json::to_value(&payload).unwrap_or(serde_json::Value::Null);
-        *state.confirm.sender.lock().unwrap() = Some(crate::ConfirmPending {
-            request_id: request_id.clone(),
-            payload: stored,
-            tx,
-        });
+        state.confirm.sender.lock().unwrap().insert(
+            gate_key.clone(),
+            crate::ConfirmPending {
+                request_id: request_id.clone(),
+                session_id: gate_key.clone(),
+                payload: stored,
+                tx,
+            },
+        );
     }
 
     crate::events::emit(&app, crate::events::CONFIRM_REQUIRED, payload);
@@ -145,9 +152,9 @@ pub(crate) async fn request_tool_confirmation(
     // Drop our own slot entry (timeout / cancellation). A late click then hits
     // an unknown request id and is ignored by `confirm_command`.
     {
-        let mut slot = state.confirm.sender.lock().unwrap();
-        if matches!(slot.as_ref(), Some(pending) if pending.request_id == request_id) {
-            *slot = None;
+        let mut slots = state.confirm.sender.lock().unwrap();
+        if matches!(slots.get(&gate_key), Some(pending) if pending.request_id == request_id) {
+            slots.remove(&gate_key);
         }
     }
 
@@ -158,6 +165,7 @@ pub(crate) async fn request_tool_confirmation(
         crate::events::CONFIRM_CLOSED,
         crate::events::ConfirmClosed {
             request_id: request_id.clone(),
+            session_id: session_id.map(str::to_string),
         },
     );
 

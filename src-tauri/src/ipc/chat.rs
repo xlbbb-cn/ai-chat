@@ -123,13 +123,29 @@ pub(crate) fn todo_ask_reply(
 }
 
 #[tauri::command]
-pub(crate) fn get_pending_todo_ask(state: State<'_, AppState>) -> Option<serde_json::Value> {
-    crate::get_pending_todo_ask(state)
+pub(crate) fn get_pending_todo_ask(
+    state: State<'_, AppState>,
+    session_id: Option<String>,
+) -> Option<serde_json::Value> {
+    crate::get_pending_todo_ask(state, session_id)
 }
 
 #[tauri::command]
-pub(crate) fn get_pending_confirm(state: State<'_, AppState>) -> Option<serde_json::Value> {
-    crate::get_pending_confirm(state)
+pub(crate) fn get_pending_todo_asks(state: State<'_, AppState>) -> Vec<serde_json::Value> {
+    crate::get_pending_todo_asks(state)
+}
+
+#[tauri::command]
+pub(crate) fn get_pending_confirm(
+    state: State<'_, AppState>,
+    session_id: Option<String>,
+) -> Option<serde_json::Value> {
+    crate::get_pending_confirm(state, session_id)
+}
+
+#[tauri::command]
+pub(crate) fn get_pending_confirms(state: State<'_, AppState>) -> Vec<serde_json::Value> {
+    crate::get_pending_confirms(state)
 }
 
 #[tauri::command]

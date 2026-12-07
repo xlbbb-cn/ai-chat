@@ -1177,35 +1177,43 @@ impl AppConfig {
 }
 
 /// Serialized user decisions: tool confirmation, the `todos ask` form and
-/// external-agent approval. Each slot has one sender, so a second request
+/// external-agent approval. Every slot has one sender, so a second request
 /// queues on the matching lock instead of overwriting the pending dialog.
+///
+/// The two conversational gates are keyed by conversation. They used to be
+/// app-wide, which meant a background turn's approval queued behind the dialog
+/// the user was looking at; its timeout then read as "the user said no", and
+/// nothing on screen ever said so. One conversation still has one dialog at a
+/// time — two prompts of the same chat would be two questions about the same
+/// screen — but two conversations never wait for each other.
 /// A pending approval: what the UI shows and how the answer travels back.
 /// The payload stays until the wait ends, so a webview reload can restore the
 /// gate (`get_pending_confirm`) instead of leaving the turn blocked on an
-/// invisible dialog until the 120 s timeout.
+/// invisible dialog until the timeout.
 pub struct ConfirmPending {
     pub request_id: String,
+    /// The conversation whose turn is blocked. The gate is routed by it, and a
+    /// stale answer can only ever consume its own request.
+    pub session_id: String,
     pub payload: serde_json::Value,
     pub tx: tokio::sync::oneshot::Sender<ToolConfirmation>,
 }
 
 pub struct ConfirmState {
     /// One-shot channel sender used to relay the user's confirm/deny response
-    /// back to a waiting `execute_tool` call. Stores the request_id alongside
-    /// the sender so a stale confirmation can never approve the wrong command.
-    pub sender: Mutex<Option<ConfirmPending>>,
-    /// Serializes tool confirmation dialogs: `sender` is one slot, so the main
-    /// agent and background tasks must queue instead of overwriting each
-    /// other's pending request.
-    pub tool_lock: tokio::sync::Mutex<()>,
+    /// back to a waiting `execute_tool` call, keyed by conversation. Stores the
+    /// request_id alongside the sender so a stale confirmation can never
+    /// approve the wrong command.
+    pub sender: Mutex<std::collections::HashMap<String, ConfirmPending>>,
+    /// The dialog lock of each conversation (see [`ConfirmState::dialog`]).
+    dialogs: tokio::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Pending `todos ask` form: the payload the UI shows (kept so a webview
     /// reload can restore the panel via `get_pending_todo_ask`) plus the
     /// one-shot sender that carries the user's answers back to the blocked
-    /// tool call. Addressed by `request_id` like `sender`.
-    pub todo_ask: Mutex<Option<TodoAskPending>>,
-    /// Serializes pending question forms: the UI shows one panel, so a second
-    /// `todos ask` waits here until the first is answered or torn down.
-    pub todo_ask_lock: tokio::sync::Mutex<()>,
+    /// tool call. Addressed by `request_id`, keyed by conversation.
+    pub todo_ask: Mutex<std::collections::HashMap<String, TodoAskPending>>,
+    /// The question-form lock of each conversation, same rule as `dialogs`.
+    asks: tokio::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// External-agent ids (`cli` / `cloud`) the user already approved in this
     /// app run. Each such agent asks once, then runs without prompting until
     /// restart — unless its `require_approval` switch is off.
@@ -1214,6 +1222,37 @@ pub struct ConfirmState {
     /// request at a time, so parallel agents must queue here instead of
     /// overwriting each other's dialog.
     pub external_lock: tokio::sync::Mutex<()>,
+}
+
+impl ConfirmState {
+    /// The approval-dialog lock of one conversation.
+    ///
+    /// Two prompts of the same chat still queue (a conversation asks one thing
+    /// at a time); another chat never waits for it.
+    pub async fn dialog(&self, session_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        per_conversation(&self.dialogs, session_id).await
+    }
+
+    /// The question-form lock of one conversation, same rule as [`Self::dialog`].
+    pub async fn ask(&self, session_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        per_conversation(&self.asks, session_id).await
+    }
+}
+
+/// Get (or create) the gate lock of one conversation, pruning the ones nothing
+/// holds any more.
+async fn per_conversation(
+    map: &tokio::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    session_id: &str,
+) -> Arc<tokio::sync::Mutex<()>> {
+    let mut map = map.lock().await;
+    // A lock only the map references belongs to a conversation with no dialog
+    // open: dropping it keeps the map from growing with every chat this run
+    // ever ran a tool in.
+    if map.len() > 32 {
+        map.retain(|_, lock| Arc::strong_count(lock) > 1);
+    }
+    Arc::clone(map.entry(session_id.to_string()).or_default())
 }
 
 pub struct AppState {
@@ -1698,13 +1737,16 @@ pub(crate) fn confirm_command(
     username: Option<String>,
     password: Option<String>,
 ) {
-    let mut guard = state.confirm.sender.lock().unwrap();
+    let mut slots = state.confirm.sender.lock().unwrap();
     // A stale answer must not take a newer request's slot: only the matching
-    // request id is consumed, everything else is left untouched.
-    if !matches!(guard.as_ref(), Some(pending) if pending.request_id == request_id) {
-        return;
-    }
-    if let Some(pending) = guard.take() {
+    // request id is consumed, everything else is left untouched. The scan is
+    // over the few conversations that have a dialog open right now.
+    let key = slots
+        .iter()
+        .find(|(_, pending)| pending.request_id == request_id)
+        .map(|(key, _)| key.clone());
+    let Some(key) = key else { return };
+    if let Some(pending) = slots.remove(&key) {
         let _ = pending.tx.send(ToolConfirmation {
             confirmed,
             username,
@@ -1713,17 +1755,33 @@ pub(crate) fn confirm_command(
     }
 }
 
-/// The still-open approval request, if any — a webview reload loses the
-/// listener and the dialog, so the restored UI fetches the pending payload the
-/// same way `get_pending_todo_ask` restores the question form.
-pub(crate) fn get_pending_confirm(state: State<'_, AppState>) -> Option<serde_json::Value> {
-    state
-        .confirm
-        .sender
-        .lock()
-        .ok()?
-        .as_ref()
-        .map(|pending| pending.payload.clone())
+/// The still-open approval request — a webview reload loses the listener and
+/// the dialog, so the restored UI fetches the pending payload the same way
+/// `get_pending_todo_ask` restores the question form.
+///
+/// `session_id` narrows it to one conversation, which is what a window that
+/// just switched to that chat needs. Without it any pending request answers,
+/// which is what a plugin asking "what is waiting for me?" meant before the
+/// gates became per-conversation.
+pub(crate) fn get_pending_confirm(
+    state: State<'_, AppState>,
+    session_id: Option<String>,
+) -> Option<serde_json::Value> {
+    let slots = state.confirm.sender.lock().ok()?;
+    match session_id {
+        Some(sid) => slots.get(&sid).map(|pending| pending.payload.clone()),
+        None => slots.values().next().map(|pending| pending.payload.clone()),
+    }
+}
+
+/// Every still-open approval, one per conversation — what a window restores on
+/// load, so a gate that belongs to a conversation the user is *not* looking at
+/// still badges its row in the History panel.
+pub(crate) fn get_pending_confirms(state: State<'_, AppState>) -> Vec<serde_json::Value> {
+    let Ok(slots) = state.confirm.sender.lock() else {
+        return Vec::new();
+    };
+    slots.values().map(|pending| pending.payload.clone()).collect()
 }
 
 /// The frontend's answer to a pending `todos ask` form. `answers` carries one
@@ -1735,21 +1793,41 @@ pub(crate) fn todo_ask_reply(
     request_id: String,
     answers: Option<Vec<todos::TodoAskAnswer>>,
 ) {
-    let mut slot = state.confirm.todo_ask.lock().unwrap();
-    if matches!(slot.as_ref(), Some(pending) if pending.request_id == request_id) {
-        if let Some(pending) = slot.take() {
-            if let Some(tx) = pending.tx {
-                let _ = tx.send(todos::TodoAskReply { answers });
-            }
+    let mut slots = state.confirm.todo_ask.lock().unwrap();
+    let key = slots
+        .iter()
+        .find(|(_, pending)| pending.request_id == request_id)
+        .map(|(key, _)| key.clone());
+    let Some(key) = key else { return };
+    if let Some(pending) = slots.remove(&key) {
+        if let Some(tx) = pending.tx {
+            let _ = tx.send(todos::TodoAskReply { answers });
         }
     }
 }
 
-/// The still-open `todos ask` form, if any — a webview reload loses the
-/// listener and the panel, so the restored UI fetches the pending payload the
-/// same way `get_evolution_maintenance_state` restores the napping face.
-pub(crate) fn get_pending_todo_ask(state: State<'_, AppState>) -> Option<serde_json::Value> {
-    state.confirm.todo_ask.lock().ok()?.as_ref().map(|p| p.payload.clone())
+/// The still-open `todos ask` form — a webview reload loses the listener and
+/// the panel, so the restored UI fetches the pending payload the same way
+/// `get_evolution_maintenance_state` restores the napping face. `session_id`
+/// narrows it to one conversation; without it, any pending form answers.
+pub(crate) fn get_pending_todo_ask(
+    state: State<'_, AppState>,
+    session_id: Option<String>,
+) -> Option<serde_json::Value> {
+    let slots = state.confirm.todo_ask.lock().ok()?;
+    match session_id {
+        Some(sid) => slots.get(&sid).map(|pending| pending.payload.clone()),
+        None => slots.values().next().map(|pending| pending.payload.clone()),
+    }
+}
+
+/// Every still-open question form, one per conversation (see
+/// [`get_pending_confirms`]).
+pub(crate) fn get_pending_todo_asks(state: State<'_, AppState>) -> Vec<serde_json::Value> {
+    let Ok(slots) = state.confirm.todo_ask.lock() else {
+        return Vec::new();
+    };
+    slots.values().map(|pending| pending.payload.clone()).collect()
 }
 
 pub(crate) fn get_workspace_dir(state: State<'_, AppState>) -> String {
@@ -2686,10 +2764,10 @@ pub fn run() {
                 evolution_maintenance: Mutex::new(None),
                 turn_seq: AtomicU64::new(1),
                 confirm: ConfirmState {
-                    sender: Mutex::new(None),
-                    tool_lock: tokio::sync::Mutex::new(()),
-                    todo_ask: Mutex::new(None),
-                    todo_ask_lock: tokio::sync::Mutex::new(()),
+                    sender: Mutex::new(Default::default()),
+                    dialogs: tokio::sync::Mutex::new(Default::default()),
+                    todo_ask: Mutex::new(Default::default()),
+                    asks: tokio::sync::Mutex::new(Default::default()),
                     external_confirmed: Mutex::new(Default::default()),
                     external_lock: tokio::sync::Mutex::new(()),
                 },
@@ -2975,7 +3053,9 @@ pub fn run() {
             ipc::chat::confirm_command,
             ipc::chat::todo_ask_reply,
             ipc::chat::get_pending_todo_ask,
-    ipc::chat::get_pending_confirm,
+            ipc::chat::get_pending_todo_asks,
+            ipc::chat::get_pending_confirm,
+            ipc::chat::get_pending_confirms,
             ipc::chat::get_active_todo_list,
             ipc::chat::list_background_tasks,
             ipc::chat::cancel_background_task,

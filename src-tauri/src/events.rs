@@ -296,6 +296,10 @@ pub struct ConfirmRequired {
 #[derive(Debug, Clone, Serialize)]
 pub struct ConfirmClosed {
     pub request_id: String,
+    /// The conversation whose gate ended, so a window sitting on another chat
+    /// drops just that entry instead of clearing the dialog of its own chat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
 }
 
 // ─── Todos ───────────────────────────────────────────────────────────────────

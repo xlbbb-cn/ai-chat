@@ -736,8 +736,11 @@ async fn ask_user(
     use std::sync::atomic::Ordering;
 
     let state = app.state::<AppState>();
-    // One form at a time — same rule as the confirmation dialogs.
-    let _queue_guard = state.confirm.todo_ask_lock.lock().await;
+    // One form per conversation — same rule as the confirmation dialogs: a
+    // parallel caller of the same chat waits its turn, another chat does not
+    // queue behind a form the user is not looking at. `session_id` is always
+    // present here, so every form gets its own named slot.
+    let _queue_guard = state.confirm.ask(session_id).await.lock_owned().await;
 
     let request_id = format!("todo-ask-{}", Uuid::new_v4());
     let payload = json!({
@@ -752,12 +755,14 @@ async fn ask_user(
     // find an empty slot and be dropped.
     let (tx, rx) = tokio::sync::oneshot::channel::<TodoAskReply>();
     {
-        let mut slot = state.confirm.todo_ask.lock().unwrap();
-        *slot = Some(crate::TodoAskPending {
-            request_id: request_id.clone(),
-            payload: payload.clone(),
-            tx: Some(tx),
-        });
+        state.confirm.todo_ask.lock().unwrap().insert(
+            session_id.to_string(),
+            crate::TodoAskPending {
+                request_id: request_id.clone(),
+                payload: payload.clone(),
+                tx: Some(tx),
+            },
+        );
     }
 
     crate::events::emit(&app, crate::events::TODO_ASK, payload);
@@ -792,15 +797,19 @@ async fn ask_user(
     // Drop our own slot entry (timeout / cancellation). A late submit then hits
     // an unknown request id and is ignored by `todo_ask_reply`.
     {
-        let mut slot = state.confirm.todo_ask.lock().unwrap();
-        if matches!(slot.as_ref(), Some(pending) if pending.request_id == request_id) {
-            *slot = None;
+        let mut slots = state.confirm.todo_ask.lock().unwrap();
+        if matches!(slots.get(session_id), Some(pending) if pending.request_id == request_id) {
+            slots.remove(session_id);
         }
     }
     // Tell every window the form is gone (timeout, Stop, or a reply that came
     // from another window): a stale panel would keep asking for answers nobody
     // reads any more. The answering window already cleared its own panel.
-    crate::events::emit(&app, crate::events::TODO_ASK_CLOSED, json!({ "request_id": request_id }));
+    crate::events::emit(
+        &app,
+        crate::events::TODO_ASK_CLOSED,
+        json!({ "request_id": request_id, "session_id": session_id }),
+    );
 
     match outcome {
         Some(reply) => match reply.answers {
