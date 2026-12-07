@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getActiveTodoList } from "../api";
 import type { TodoListSummary, TodoRecord, TodoStateEvent } from "../types";
@@ -100,7 +100,7 @@ function eventSessionId(event: TodoStateEvent): string | undefined {
     return event.summary?.session_id ?? event.todo?.session_id ?? event.session_id;
 }
 
-export function TodoList({ sessionId, active = false, todosEnabled = true }: TodoListProps) {
+function TodoListPanel({ sessionId, active = false, todosEnabled = true }: TodoListProps) {
     const { t } = useI18n();
     const [todoList, setTodoList] = useState<TodoListSummary | null>(null);
     const [open, setOpen] = useState(false);
@@ -288,3 +288,11 @@ export function TodoList({ sessionId, active = false, todosEnabled = true }: Tod
         </div>
     );
 }
+
+/**
+ * Memoised on purpose: this panel is mounted under a message row that
+ * re-renders on every streamed token, while its own inputs (a session id and
+ * two flags) never change during the stream — the list itself arrives through
+ * its `todo-state` subscription, not through props.
+ */
+export const TodoList = memo(TodoListPanel);

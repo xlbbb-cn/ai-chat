@@ -1,5 +1,5 @@
-import type { Message, ToolCallEntry, ToolCallStatus } from "../types";
-import { useEffect, useState } from "react";
+import type { ToolCallEntry, ToolCallStatus } from "../types";
+import { memo, useEffect, useState } from "react";
 import { useI18n, type MessageKey, type TranslateVars } from "../i18n";
 import { FontAwesomeIcon, faBan, faChevronDown, faTriangleExclamation } from "../icons";
 import { isActiveStatus, toolKind, toolKindLabelKey, type ToolKind } from "../toolKinds";
@@ -10,7 +10,14 @@ import "./ToolCallGroup.css";
 type Translate = (key: MessageKey, vars?: TranslateVars) => string;
 
 interface Props {
-  message: Message;
+  /**
+   * The tool calls to render — the array, not the message carrying it.
+   *
+   * A streaming reply rewrites its message object on every flush. Handing that
+   * object down made this card re-render with text it never reads, and defeated
+   * the `memo` at the bottom of this file. This is the only field used here.
+   */
+  toolCalls?: ToolCallEntry[];
   /** Stop a running background tool task (`run_in_background`). */
   onCancelBackground?: (taskId: string) => void;
 }
@@ -200,9 +207,9 @@ function resultLine(entry: ToolCallEntry): string {
   return summary ? lastLineOf(summary) : "";
 }
 
-export function ToolCallGroup({ message, onCancelBackground }: Props) {
+function ToolCallGroupRow({ toolCalls, onCancelBackground }: Props) {
   const { t } = useI18n();
-  const entries = message.tool_calls ?? [];
+  const entries = toolCalls ?? [];
   const [open, setOpen] = useState(false);
   // One-second tick while anything runs: "waiting 12s" / "thinking · 320 chars"
   // must keep counting even when the backend sends no tokens for a minute.
@@ -503,3 +510,10 @@ export function ToolCallGroup({ message, onCancelBackground }: Props) {
     </div>
   );
 }
+
+/**
+ * Memoised on purpose: the card hangs off a message row that re-renders on
+ * every streamed token, while the calls it draws change only when a tool
+ * actually starts, streams or settles.
+ */
+export const ToolCallGroup = memo(ToolCallGroupRow);

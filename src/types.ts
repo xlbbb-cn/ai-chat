@@ -206,6 +206,12 @@ export interface ServeProcessInfo {
   /** Script preview, clamped by the backend. */
   code: string;
   cwd: string;
+  /**
+   * The chat session whose turn spawned this process. The transcript's
+   * background panel renders only its own conversation's servers; the snapshot
+   * itself is global (several callers want the whole list).
+   */
+  session_id: string;
   /** `running`, `exited`, `lost`, `stopped` or `unknown`. */
   state: string;
   exit_code: number | null;

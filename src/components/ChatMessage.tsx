@@ -1900,7 +1900,7 @@ function ChatMessageRow({
         )}
         {isAssistant && (
           <ToolCallGroup
-            message={message}
+            toolCalls={message.tool_calls}
             onCancelBackground={onCancelBackground}
           />
         )}
@@ -1908,6 +1908,7 @@ function ChatMessageRow({
           <BackgroundTaskGroup
             tasks={backgroundTasks}
             waiting={backgroundWaiting ?? 0}
+            sessionId={sessionId}
             onCancelTask={onCancelBackground}
           />
         )}
