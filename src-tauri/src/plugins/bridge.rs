@@ -533,8 +533,15 @@ pub struct Bridge {
 /// One instance's event queue: the writing half of [`Bridge::publish`].
 #[derive(Clone)]
 struct Outbox {
+    /// Identity of the queue itself: the task that owns it drops exactly this
+    /// entry and never a successor's.
+    id: u64,
     tx: mpsc::UnboundedSender<Arc<Value>>,
     queued: Arc<AtomicUsize>,
+    /// The instance this queue belongs to. A label is reused by the next
+    /// generation of the same pool slot (`wechat_bridge#0`), so the label alone
+    /// cannot tell a live queue from a dead one — this can.
+    instance: Weak<Instance>,
 }
 
 impl Default for Bridge {
@@ -575,6 +582,15 @@ impl Bridge {
 
     pub fn detach(&self, plugin_id: &str) {
         self.policies.lock().unwrap().remove(plugin_id);
+        // The queues belong to the instances that are stopping. A label is
+        // reused by the next generation, so a surviving queue would hand the
+        // new instance a channel whose reader task is already gone — and every
+        // later event would then be swallowed without a trace.
+        let prefix = format!("{plugin_id}#");
+        self.outboxes
+            .lock()
+            .unwrap()
+            .retain(|label, _| !label.starts_with(&prefix));
     }
 
     /// Drop every policy and every instance reference (workspace switch, app
@@ -687,22 +703,48 @@ impl Bridge {
     }
 
     /// Queue one frame for one instance, creating its writer task on first use.
+    ///
+    /// The queue is bound to the *instance*, not to its label: a restarted pool
+    /// reuses `id#0`, and a queue whose instance died (or whose writer task gave
+    /// up) keeps its sender alive, so reusing it would swallow every later frame
+    /// without a trace. Anything that does not match the live instance is
+    /// replaced, which makes the fan-out heal itself after a restart.
     fn deliver(self: &Arc<Self>, instance: &Arc<Instance>, frame: Arc<Value>) {
         let outbox = {
             let mut outboxes = self.outboxes.lock().unwrap();
-            match outboxes.get(&instance.label) {
-                Some(outbox) => outbox.clone(),
+            let current = outboxes
+                .get(&instance.label)
+                .filter(|outbox| {
+                    !outbox.tx.is_closed()
+                        && Weak::ptr_eq(&outbox.instance, &Arc::downgrade(instance))
+                })
+                .cloned();
+            match current {
+                Some(outbox) => outbox,
                 None => {
                     let (tx, rx) = mpsc::unbounded_channel();
                     let queued = Arc::new(AtomicUsize::new(0));
-                    self.spawn_forwarder(
-                        Arc::downgrade(instance),
+                    let weak = Arc::downgrade(instance);
+                    let outbox = Outbox {
+                        id: self.next_seq(),
+                        tx,
+                        queued,
+                        instance: weak.clone(),
+                    };
+                    if !self.spawn_forwarder(
+                        weak,
+                        outbox.id,
                         rx,
-                        queued.clone(),
+                        outbox.queued.clone(),
                         instance.plugin_id.clone(),
                         instance.label.clone(),
-                    );
-                    let outbox = Outbox { tx, queued };
+                    ) {
+                        // No runtime to run the writer task on. Keeping the
+                        // queue would swallow every later frame instead.
+                        outboxes.remove(&instance.label);
+                        self.dropped.fetch_add(1, Ordering::Relaxed);
+                        return;
+                    }
                     outboxes.insert(instance.label.clone(), outbox.clone());
                     outbox
                 }
@@ -715,19 +757,45 @@ impl Bridge {
         outbox.queued.fetch_add(1, Ordering::Relaxed);
         if outbox.tx.send(frame).is_err() {
             outbox.queued.fetch_sub(1, Ordering::Relaxed);
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+            self.forget_outbox(&instance.label, outbox.id);
+            self.record_error(
+                &instance.plugin_id,
+                &instance.label,
+                TOPIC_EMIT_PREFIX,
+                "event frame dropped: the instance's writer task is gone",
+            );
         }
     }
 
+    /// Drop one queue, but only while it is still the one that ended: a racing
+    /// `deliver` may already have installed its successor.
+    fn forget_outbox(&self, label: &str, id: u64) {
+        let mut outboxes = self.outboxes.lock().unwrap();
+        let ended = outboxes
+            .get(label)
+            .map(|outbox| outbox.id == id)
+            .unwrap_or(false);
+        if ended {
+            outboxes.remove(label);
+        }
+    }
+
+    /// Start the one task that writes an instance's event frames, in order.
+    ///
+    /// Returns `false` when there is no runtime to run it on, so the caller can
+    /// avoid leaving a queue behind that nobody drains.
     fn spawn_forwarder(
         self: &Arc<Self>,
         instance: Weak<Instance>,
+        outbox: u64,
         mut rx: mpsc::UnboundedReceiver<Arc<Value>>,
         queued: Arc<AtomicUsize>,
         plugin: String,
         label: String,
-    ) {
+    ) -> bool {
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
-            return;
+            return false;
         };
         let bridge = self.clone();
         handle.spawn(async move {
@@ -755,7 +823,11 @@ impl Bridge {
                     ),
                 }
             }
+            // A queue outlives nothing: the next generation of this label must
+            // not inherit a channel nobody is reading.
+            bridge.forget_outbox(&label, outbox);
         });
+        true
     }
 
     fn record_error(&self, plugin: &str, instance: &str, method: &str, detail: &str) {

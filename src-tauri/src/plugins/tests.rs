@@ -454,6 +454,142 @@ async fn a_real_plugin_answers_over_the_bus() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// ─── End to end: the backend → plugin event fan-out ─────────────────────────
+
+const EVENT_SERVER: &str = r#"
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin });
+const send = (value) => process.stdout.write(JSON.stringify(value) + '\n');
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  let msg;
+  try { msg = JSON.parse(line); } catch { return; }
+  if (msg.type === 'hello') {
+    send({ type: 'ready', plugin: msg.plugin, version: '1.0.0' });
+    return;
+  }
+  if (msg.type === 'event') {
+    // Report every frame the host pushed, so the log ring proves delivery.
+    send({ type: 'log', level: 'info', message: 'frame ' + msg.topic });
+    return;
+  }
+  if (msg.type === 'shutdown') process.exit(0);
+});
+"#;
+
+fn write_event_plugin(dir: &Path) -> Plugin {
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("server.js"), EVENT_SERVER).unwrap();
+    std::fs::write(dir.join("plugin.json"), "{}").unwrap();
+    Plugin {
+        workspace: dir.to_path_buf(),
+        dir: dir.to_path_buf(),
+        manifest: PluginManifest {
+            id: "events".to_string(),
+            name: "Events".to_string(),
+            version: "1.0.0".to_string(),
+            description: "test plugin watching backend events".to_string(),
+            runtime: PluginRuntime::Node,
+            command: String::new(),
+            args: vec![],
+            entry: "server.js".to_string(),
+            env: Default::default(),
+            instances: 1,
+            enabled: true,
+            auto_start: true,
+            call_timeout_ms: 5_000,
+            tools: vec![],
+            subscriptions: vec![],
+            ipc: bridge::IpcPolicy {
+                enabled: true,
+                events: vec!["chat-*".to_string()],
+                ..Default::default()
+            },
+            source: String::new(),
+            ..Default::default()
+        },
+    }
+}
+
+/// What actually reached this plugin's stdin, as it reported back.
+fn frames_seen(host: &PluginHost) -> usize {
+    host.logs("events", 0)
+        .iter()
+        .filter(|entry| entry.message.contains("frame ipc/emit/chat-token"))
+        .count()
+}
+
+async fn wait_for_frames(host: &PluginHost, expected: usize) -> usize {
+    for _ in 0..80 {
+        let seen = frames_seen(host);
+        if seen >= expected {
+            return seen;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    frames_seen(host)
+}
+
+#[tokio::test]
+async fn an_event_reaches_a_plugin_across_a_restart() {
+    if crate::executable::resolve_executable("node").is_err() {
+        eprintln!("skipping: node is not on PATH");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("rabbit-plugin-events-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let plugin = write_event_plugin(&root);
+
+    let host = PluginHost::new(None);
+    host.start(&plugin).await.expect("the event plugin starts");
+
+    host.bridge()
+        .publish("chat-token", &json!({ "turn_id": "t1", "delta": "hi" }));
+    assert_eq!(
+        wait_for_frames(&host, 1).await,
+        1,
+        "the first instance must receive the fanned-out event: {:?}",
+        host.logs("events", 0)
+    );
+
+    // A restart reuses the label `events#0`. The queue belonged to the instance
+    // that died; inheriting it swallows every later frame without a trace —
+    // exactly why the WeChat bridge saw no `chat-token` after one restart.
+    host.stop("events").await;
+    host.start(&plugin).await.expect("the event plugin restarts");
+    host.bridge()
+        .publish("chat-token", &json!({ "turn_id": "t2", "delta": "again" }));
+    assert_eq!(
+        wait_for_frames(&host, 2).await,
+        2,
+        "a restarted instance must not inherit the dead queue: {:?}",
+        host.logs("events", 0)
+    );
+
+    // Delivery keeps working frame after frame, not only for the first one.
+    host.bridge()
+        .publish("chat-token", &json!({ "turn_id": "t2", "delta": " more" }));
+    assert_eq!(
+        wait_for_frames(&host, 3).await,
+        3,
+        "delivery must keep working after the queue was rebuilt: {:?}",
+        host.logs("events", 0)
+    );
+
+    // An event the manifest did not ask for is never delivered.
+    host.bridge().publish("agent-task", &json!({ "id": "x" }));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        frames_seen(&host),
+        3,
+        "ipc.events = [\"chat-*\"] must not deliver agent-task: {:?}",
+        host.logs("events", 0)
+    );
+
+    host.stop("events").await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The creation manual's settings example has to load: a doc that does not
 /// parse is exactly how `missing field 'key'` reaches a user.
 #[test]

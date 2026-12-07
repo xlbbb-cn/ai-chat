@@ -1072,9 +1072,10 @@ impl PluginHost {
             return Err(first_error.unwrap_or_else(|| "no instance could be started".to_string()));
         }
         let count = live.iter().filter(|instance| instance.is_ready()).count();
-        for instance in &live {
-            self.sink.bridge.register(instance);
-        }
+        // Registration happens in `instance::spawn` / `instance::attach`, the
+        // moment the instance exists: a child may call back before it reports
+        // ready, and a reply addressed to an unregistered instance is dropped
+        // ("the instance is gone").
         self.instances
             .lock()
             .await

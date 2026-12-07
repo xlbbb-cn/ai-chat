@@ -339,6 +339,10 @@ pub fn attach(
         tracked: Mutex::new(None),
         reader: Mutex::new(None),
     });
+    // Register as soon as the instance exists: the child may send `ipc.status`
+    // immediately after `ready`, and a reply addressed to an instance the
+    // bridge does not know yet is dropped ("the instance is gone").
+    sink.bridge.register(&instance);
     let reader_sink = sink.clone();
     let reader_instance: Weak<Instance> = Arc::downgrade(&instance);
     let label = instance.label.clone();
@@ -425,6 +429,11 @@ pub async fn spawn(sink: &Sink, plugin: &Plugin, index: u32, generation: u32) ->
         tracked: Mutex::new(Some(tracked)),
         reader: Mutex::new(None),
     });
+
+    // Registration belongs here, not to `PluginHost::ensure_started`: the child
+    // says `ready` and then calls straight away, so an instance that is only
+    // registered after the handshake has its first reply dropped.
+    sink.bridge.register(&instance);
 
     if let Some(stderr) = stderr {
         spawn_stderr_drain(stderr, sink.clone(), manifest.id.clone(), instance.label.clone());
