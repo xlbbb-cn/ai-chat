@@ -42,11 +42,11 @@ pub use progress::{
 };
 pub use registry::{
     default_max_concurrent_turns, ActiveTurnInfo, TurnRegistry, DEFAULT_MAX_CONCURRENT_TURNS,
-    MAX_CONCURRENT_TURNS,
+    MAX_CONCURRENT_TURNS, Refusal, StartRefused,
 };
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 /// How a turn ended — the same one-way transition that sets `announced`, kept
 /// separately because the transcript the backend stores on the way out has to
@@ -101,11 +101,42 @@ pub struct LlmTurn {
     announced: AtomicBool,
     /// See [`TurnEnding`].
     ending: AtomicU8,
+    /// Proof that something still works on this turn. See [`Liveness`].
+    liveness: Mutex<Liveness>,
     /// Private MCP stdio pool: this turn's server processes are never shared
     /// with another turn (or with the panel's warmup pool). Spawned lazily on
     /// the first `tools/list` / `tools/call`, killed at turn-end cleanup;
     /// `McpSession::Drop` is the safety net for unwind paths.
     pub mcp: tokio::sync::Mutex<crate::mcp::McpSession>,
+}
+
+/// Who is still working on this turn.
+///
+/// The registry entry is what admission counts and the turn's own cleanup is
+/// what removes it. A task that disappears any other way — a panic the backstop
+/// misses, a future dropped mid-await, a reservation nobody adopted — leaves
+/// the entry behind and with it a concurrency slot, held until the app exits.
+/// A few of those and every new conversation is refused ("too many running")
+/// with nothing running at all, which is exactly the failure this token makes
+/// impossible to hide: the owning task moves the `Arc` into its own future and
+/// keeps it for its whole life, so "no strong reference left" means "nothing
+/// will ever finish this turn".
+///
+/// The base holds the first copy, so a turn between `begin` and its task —
+/// the reservation window — still reads as alive.
+#[derive(Default)]
+struct Liveness {
+    /// Held here until the owning task claims it.
+    token: Option<Arc<()>>,
+    /// Set when the task claimed the token; `strong_count()` is the task's life.
+    claim: Weak<()>,
+}
+
+/// The decision behind [`LlmTurn::is_abandoned`], split out so the rule can be
+/// tested without an `AppHandle` (same reason as the registry's admission
+/// functions): alive until claimed, dead once the claim is gone.
+fn entry_is_abandoned(token_held: bool, task_alive: bool) -> bool {
+    !token_held && !task_alive
 }
 
 #[derive(Default)]
@@ -168,6 +199,10 @@ impl LlmTurn {
             budget: Mutex::new(budget),
             announced: AtomicBool::new(false),
             ending: AtomicU8::new(ENDING_UNANNOUNCED),
+            liveness: Mutex::new(Liveness {
+                token: Some(Arc::new(())),
+                claim: Weak::new(),
+            }),
             mcp: tokio::sync::Mutex::new(crate::mcp::McpSession::new()),
         }
     }
@@ -334,6 +369,40 @@ impl LlmTurn {
             Ordering::SeqCst,
             Ordering::SeqCst,
         );
+    }
+
+    // ── Liveness ────────────────────────────────────────────────────────────
+
+    /// Hand the owning task the token that says "this turn is still running".
+    ///
+    /// Called once, at the top of the future that runs the turn; the token is
+    /// dropped with that future, which is what [`Self::is_abandoned`] reads.
+    /// `None` means someone already claimed it (a second task for the same
+    /// turn), which never happens by construction.
+    pub fn claim_liveness(&self) -> Option<Arc<()>> {
+        let mut live = self.liveness.lock().ok()?;
+        let token = live.token.take()?;
+        live.claim = Arc::downgrade(&token);
+        Some(token)
+    }
+
+    /// Whether nothing can finish this turn any more: its task claimed the
+    /// token and has since dropped it, so the registry entry will never be
+    /// removed by the turn's own cleanup.
+    ///
+    /// A reservation (published, task not started yet) is NOT abandoned — the
+    /// base still holds the token.
+    pub fn is_abandoned(&self) -> bool {
+        let Ok(live) = self.liveness.lock() else {
+            return false;
+        };
+        entry_is_abandoned(live.token.is_some(), live.claim.strong_count() > 0)
+    }
+
+    /// The window handle this turn was built for. The registry needs it to log
+    /// what it reclaimed; the turn itself always emits to it.
+    pub fn app_handle(&self) -> tauri::AppHandle {
+        self.app.clone()
     }
 
     // ── Budget ──────────────────────────────────────────────────────────────

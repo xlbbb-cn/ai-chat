@@ -42,21 +42,119 @@ pub struct ActiveTurnInfo {
     pub phase: String,
 }
 
+/// Why a turn was refused a slot.
+///
+/// Typed, because the answer decides what the caller does next: an `Admission`
+/// refusal is transient — retry once a slot frees up — while `Busy` is a
+/// conversation that must be left alone. Reporting both as one opaque `String`
+/// forced every caller to read the message text to tell them apart.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// Every slot under `max_concurrent_turns` is taken.
+    Admission { running: usize, limit: u32 },
+    /// The session already runs a turn and this caller must not supersede it.
+    Busy,
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Refusal::Admission { limit, .. } => write!(
+                f,
+                "Too many conversations are running at once (limit {limit}). \
+                 Wait for one to finish, stop it, or raise the limit in Settings → Advanced."
+            ),
+            // The prefix is the wire contract: a caller outside the window
+            // matches on it instead of on prose (see `SESSION_BUSY`).
+            Refusal::Busy => write!(
+                f,
+                "{SESSION_BUSY}: a turn is already running in this session"
+            ),
+        }
+    }
+}
+
+/// Why [`TurnRegistry::begin`] produced no turn.
+#[derive(Clone, Debug)]
+pub enum StartRefused {
+    /// A rule said no: nothing ran, nothing was superseded, nothing to clean up.
+    Refused(Refusal),
+    /// The registry itself could not be read.
+    Internal(String),
+}
+
+impl std::fmt::Display for StartRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StartRefused::Refused(refusal) => refusal.fmt(f),
+            StartRefused::Internal(err) => f.write_str(err),
+        }
+    }
+}
+
 /// Admission decision of the registry: a turn of a session that already runs
 /// one supersedes it (always admitted, no new slot); a brand-new session needs
 /// a free slot under the concurrency limit (`0` = unlimited).
-fn admission(same_session: bool, running: usize, max_concurrent: u32) -> Result<(), String> {
+fn admission(same_session: bool, running: usize, max_concurrent: u32) -> Result<(), Refusal> {
     if same_session {
         return Ok(());
     }
     let limit = max_concurrent.min(MAX_CONCURRENT_TURNS);
     if limit > 0 && running as u32 >= limit {
-        return Err(format!(
-            "Too many conversations are running at once (limit {limit}). \
-             Wait for one to finish, stop it, or raise the limit in Settings → Advanced."
-        ));
+        return Err(Refusal::Admission { running, limit });
     }
     Ok(())
+}
+
+/// Drop the entries nothing can finish any more (see `LlmTurn::is_abandoned`)
+/// and say so in the app log.
+///
+/// Run on the admission path — the one moment a slot is wanted — so the
+/// registry heals itself instead of needing a sweeper that would have to poll
+/// every turn. An abandoned entry costs a concurrency slot for the rest of the
+/// session, and the symptom (new conversations refused while nothing runs) says
+/// nothing about the cause, which is why the reclaim is logged by name.
+///
+/// The registry lock is held here and the only other lock taken is the entry's
+/// own liveness token — never the database (the db layer reads the registry,
+/// so the reverse order would be an inversion).
+fn reap_abandoned(map: &mut HashMap<String, Arc<LlmTurn>>) {
+    let lost: Vec<(String, String)> = map
+        .iter()
+        .filter(|(_, turn)| turn.is_abandoned())
+        .map(|(session, turn)| (session.clone(), turn.turn_id.clone()))
+        .collect();
+    if lost.is_empty() {
+        return;
+    }
+    let app = map.values().next().map(|turn| turn.app_handle());
+    for (session, _) in &lost {
+        map.remove(session);
+    }
+    let sessions: Vec<&str> = lost.iter().map(|(session, _)| session.as_str()).collect();
+    if let Some(app) = app {
+        log_reclaimed(&app, &sessions);
+    }
+}
+
+/// One WARN line per reclaim pass: which conversations, and why it happened.
+fn log_reclaimed(app: &AppHandle, sessions: &[&str]) {
+    use tauri::Manager;
+    let Some(state) = app.try_state::<crate::AppState>() else {
+        return;
+    };
+    let Ok(logger) = state.logger.lock() else {
+        return;
+    };
+    logger.log(
+        "WARN",
+        &format!(
+            "Reclaimed {} abandoned turn(s): session_id={} — their owning task ended \
+             without cleanup, so the entry would have held a concurrency slot forever",
+            sessions.len(),
+            sessions.join(",")
+        ),
+    );
 }
 
 /// Stable error prefix for "this session already runs a turn".
@@ -65,6 +163,14 @@ fn admission(same_session: bool, running: usize, max_concurrent: u32) -> Result<
 /// supersede the user's turn: the answer is an error it can match on, not a
 /// silent takeover. A prefix, so the message can still explain itself.
 pub const SESSION_BUSY: &str = "session_busy";
+
+/// Terminal message of a turn that a newer turn of the same session replaced.
+///
+/// The superseded turn stops at its next boundary, which can be a foreground
+/// tool or a confirmation wait away; announcing it here is what keeps that
+/// window from showing a live bubble and a Stop button pointing at nothing.
+pub const SUPERSEDED: &str =
+    "A newer turn started in this conversation, so this reply stopped.";
 
 /// The exclusive variant of [`admission`]: a session that already runs a turn
 /// is refused, not superseded.
@@ -76,11 +182,9 @@ fn admission_exclusive(
     session_running: bool,
     running: usize,
     max_concurrent: u32,
-) -> Result<(), String> {
+) -> Result<(), Refusal> {
     if session_running {
-        return Err(format!(
-            "{SESSION_BUSY}: a turn is already running in this session"
-        ));
+        return Err(Refusal::Busy);
     }
     admission(false, running, max_concurrent)
 }
@@ -105,7 +209,7 @@ impl TurnRegistry {
         model: &str,
         config: AppConfig,
         max_concurrent: u32,
-    ) -> Result<Arc<LlmTurn>, String> {
+    ) -> Result<Arc<LlmTurn>, StartRefused> {
         let turn = Arc::new(LlmTurn::new(
             app,
             session_id,
@@ -117,11 +221,17 @@ impl TurnRegistry {
         let mut map = self
             .inner
             .lock()
-            .map_err(|_| "turn registry lock poisoned".to_string())?;
+            .map_err(|_| StartRefused::Internal("turn registry lock poisoned".to_string()))?;
+        reap_abandoned(&mut map);
         if let Some(previous) = map.get(session_id) {
             previous.stop();
+            // Tell the superseded window now instead of letting it guess: its
+            // cancel flag only takes effect at the next boundary, and its own
+            // terminal event may still be a tool call away. A frontend settles
+            // a turn once, so the late `chat-done` is ignored there.
+            previous.emit_error(SUPERSEDED);
         } else {
-            admission(false, map.len(), max_concurrent)?;
+            admission(false, map.len(), max_concurrent).map_err(StartRefused::Refused)?;
         }
         map.insert(session_id.to_string(), turn.clone());
         Ok(turn)
@@ -150,7 +260,7 @@ impl TurnRegistry {
         model: &str,
         config: AppConfig,
         max_concurrent: u32,
-    ) -> Result<Arc<LlmTurn>, String> {
+    ) -> Result<Arc<LlmTurn>, StartRefused> {
         let turn = Arc::new(LlmTurn::new(
             app,
             session_id,
@@ -162,8 +272,10 @@ impl TurnRegistry {
         let mut map = self
             .inner
             .lock()
-            .map_err(|_| "turn registry lock poisoned".to_string())?;
-        admission_exclusive(map.contains_key(session_id), map.len(), max_concurrent)?;
+            .map_err(|_| StartRefused::Internal("turn registry lock poisoned".to_string()))?;
+        reap_abandoned(&mut map);
+        admission_exclusive(map.contains_key(session_id), map.len(), max_concurrent)
+            .map_err(StartRefused::Refused)?;
         map.insert(session_id.to_string(), turn.clone());
         Ok(turn)
     }
@@ -285,11 +397,13 @@ mod tests {
         // New sessions need a free slot.
         assert!(admission(false, 3, 4).is_ok());
         let err = admission(false, 4, 4).unwrap_err();
-        assert!(err.contains("limit 4"), "{err}");
+        assert_eq!(err, Refusal::Admission { running: 4, limit: 4 });
+        assert!(err.to_string().contains("limit 4"), "{err}");
         // 0 means unlimited; the hard ceiling clamps a hand-edited config.
         assert!(admission(false, 100, 0).is_ok());
         let err = admission(false, 16, 999).unwrap_err();
-        assert!(err.contains("limit 16"), "{err}");
+        assert_eq!(err, Refusal::Admission { running: 16, limit: 16 });
+        assert!(err.to_string().contains("limit 16"), "{err}");
     }
 
     /// The three ownership rules, at the decision point `chat.send` relies on:
@@ -301,16 +415,33 @@ mod tests {
         assert!(admission_exclusive(false, 3, 4).is_ok());
 
         let err = admission_exclusive(true, 0, 4).unwrap_err();
-        assert!(err.starts_with(SESSION_BUSY), "{err}");
-        assert!(err.contains("already running"), "{err}");
+        assert_eq!(err, Refusal::Busy);
+        assert!(err.to_string().starts_with(SESSION_BUSY), "{err}");
+        assert!(err.to_string().contains("already running"), "{err}");
         // Busy wins over the limit: a plugin retrying a busy session must not
         // be told to raise a setting.
         let err = admission_exclusive(true, 99, 4).unwrap_err();
-        assert!(err.starts_with(SESSION_BUSY), "{err}");
+        assert_eq!(err, Refusal::Busy);
 
         // A free session still needs a slot.
         let err = admission_exclusive(false, 4, 4).unwrap_err();
-        assert!(err.contains("limit 4"), "{err}");
+        assert_eq!(err, Refusal::Admission { running: 4, limit: 4 });
         assert!(admission_exclusive(false, 100, 0).is_ok());
+    }
+
+    /// A turn whose task is gone must not keep its slot: it would be counted by
+    /// every later admission until the app exits, and the only symptom would be
+    /// "too many conversations are running" with nothing running.
+    #[test]
+    fn an_abandoned_entry_is_reclaimable_but_a_reservation_and_a_live_task_are_not() {
+        // Published, task not started yet (a reservation): the base holds the
+        // token, so this is alive — never reclaim it.
+        assert!(!super::super::entry_is_abandoned(true, false));
+        // Claimed, and the task still holds it: a running turn.
+        assert!(!super::super::entry_is_abandoned(false, true));
+        // Both alive at once cannot happen, but must never read as dead.
+        assert!(!super::super::entry_is_abandoned(true, true));
+        // Claimed and the token is gone: nothing will ever finish this turn.
+        assert!(super::super::entry_is_abandoned(false, false));
     }
 }

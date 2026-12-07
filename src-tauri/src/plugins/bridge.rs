@@ -1158,13 +1158,14 @@ fn chat_send(caller: &Caller, args: &Args) -> Result<Value, String> {
     state
         .begin_turn_exclusive(app.clone(), &session_id, &turn_id, &model_name, config)
         .map_err(|err| {
-        // Keep the prefix the caller matches on, but say whose session it is.
-        if err.starts_with(crate::turn::registry::SESSION_BUSY) {
-            format!("{err} — retry later, or call `chat.new` for a fresh session")
-        } else {
-            err
-        }
-    })?;
+            let err = err.to_string();
+            // Keep the prefix the caller matches on, but say whose session it is.
+            if err.starts_with(crate::turn::registry::SESSION_BUSY) {
+                format!("{err} — retry later, or call `chat.new` for a fresh session")
+            } else {
+                err
+            }
+        })?;
 
     // From here on the session is ours; a failure below must hand it back.
     let outcome = write_send(caller, &session_id, created, content, &turn_id);
@@ -1181,7 +1182,7 @@ fn chat_send(caller: &Caller, args: &Args) -> Result<Value, String> {
     let turn_for_task = turn_id.clone();
     tauri::async_runtime::spawn(async move {
         let state = app_for_task.state::<crate::AppState>();
-        let result = crate::llm_complete::chat_completion(
+        let started = crate::llm_complete::chat_completion(
             app_for_task.clone(),
             messages,
             skill_ids,
@@ -1194,21 +1195,28 @@ fn chat_send(caller: &Caller, args: &Args) -> Result<Value, String> {
             state,
         )
         .await;
-        if let Err(err) = result {
-            // The plugin hears the failure on `chat-error`; the app log is where
-            // a *spawned* turn's early death is otherwise invisible, and the
-            // reservation it left behind would keep the session busy forever.
-            let state = app_for_task.state::<crate::AppState>();
-            if let Ok(logger) = state.logger.lock() {
-                logger.log(
-                    LOG_WARN,
-                    &format!(
-                        "plugin ipc turn failed: session_id={session_for_task}, turn_id={turn_for_task}, error={err}"
-                    ),
-                );
-            }
-            state.turns.release(&session_for_task, &turn_for_task);
-        }
+        // `chat_completion` answers once the turn is admitted and runs it on a
+        // task of its own, so this is the one place the reservation can still
+        // have to be handed back: a refused turn would otherwise keep the
+        // session busy for good.
+        let refusal = match started {
+            Ok(crate::llm_complete::StartOutcome::Started { .. }) => return,
+            Ok(refusal) => refusal.refusal_message(),
+            Err(err) => err,
+        };
+        let state = app_for_task.state::<crate::AppState>();
+        state.release_turn(&session_for_task, &turn_for_task);
+        // The plugin hears the failure on `chat-error` too; the app log is where
+        // a turn that never ran is otherwise invisible.
+        match state.logger.lock() {
+            Ok(logger) => logger.log(
+                LOG_WARN,
+                &format!(
+                    "plugin ipc turn failed: session_id={session_for_task}, turn_id={turn_for_task}, error={refusal}"
+                ),
+            ),
+            Err(_) => (),
+        };
     });
 
     Ok(json!({

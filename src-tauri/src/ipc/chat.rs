@@ -22,7 +22,7 @@ pub(crate) async fn chat_completion(
     embedded_agent_ids: Option<Vec<String>>,
     turn_id: Option<String>,
     state: State<'_, AppState>,
-) -> Result<(), String> {
+) -> Result<crate::llm_complete::StartOutcome, String> {
     crate::llm_complete::chat_completion(
         app,
         messages,

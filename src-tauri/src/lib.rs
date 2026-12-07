@@ -1341,6 +1341,9 @@ impl AppState {
     /// session does not count as a new slot). The injection inbox is owned by
     /// the base, so a previous turn's undelivered items can never be drained
     /// by this one.
+    ///
+    /// The refusal is typed ([`turn::StartRefused`]): an admission refusal is
+    /// transient and the caller retries, which wire text alone could not say.
     pub fn begin_turn(
         &self,
         app: AppHandle,
@@ -1348,7 +1351,7 @@ impl AppState {
         turn_id: &str,
         model: &str,
         config: AppConfig,
-    ) -> Result<Arc<turn::LlmTurn>, String> {
+    ) -> Result<Arc<turn::LlmTurn>, turn::StartRefused> {
         let window_id = self
             .turn_seq
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1448,7 +1451,7 @@ impl AppState {
         turn_id: &str,
         model: &str,
         config: AppConfig,
-    ) -> Result<Arc<turn::LlmTurn>, String> {
+    ) -> Result<Arc<turn::LlmTurn>, turn::StartRefused> {
         let window_id = self
             .turn_seq
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);

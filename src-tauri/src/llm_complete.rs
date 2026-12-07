@@ -296,6 +296,40 @@ const BACKGROUND_HOLD_MAX_ROUNDS: u32 = 3;
 const BACKGROUND_RESULT_PREFIX: &str =
     "[BACKGROUND TASK RESULT — delivered automatically. This is the output of a tool you started earlier, NOT a new user request.]";
 
+/// What `chat_completion` answers once a turn was admitted.
+///
+/// The invoke used to stay pending for the whole turn, so its *rejection* was
+/// the only sign that nothing had started — a caller wanting to retry an
+/// automatic continuation could only infer that from an empty transcript. The
+/// start is its own answer now, in milliseconds, and the turn runs detached.
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum StartOutcome {
+    /// The turn is published and running; every `chat-*` event carries this id.
+    Started { turn_id: String },
+    /// `max_concurrent_turns` conversations are already running, so nothing
+    /// started and nothing was superseded: retry once a slot frees up.
+    ///
+    /// Carries the sentence the rejection used to say, so the wire keeps one
+    /// copy of that prose (here) instead of the webview writing a second one
+    /// that could drift from what the log and the CLI report.
+    Admission {
+        running: usize,
+        limit: u32,
+        message: String,
+    },
+}
+
+impl StartOutcome {
+    /// The sentence a refusing outcome would have been as a rejected invoke.
+    pub(crate) fn refusal_message(&self) -> String {
+        match self {
+            StartOutcome::Started { .. } => String::new(),
+            StartOutcome::Admission { message, .. } => message.clone(),
+        }
+    }
+}
+
 /// Thin command wrapper: the turn itself plus turn-end cleanup that must run
 /// on EVERY path — serve processes of THIS session are stopped and their
 /// whole process trees verified dead, so a `run_shell` serve child never
@@ -316,7 +350,7 @@ pub(crate) async fn chat_completion(
     // replaced it.
     turn_id: Option<String>,
     state: State<'_, AppState>,
-) -> Result<(), String> {
+) -> Result<StartOutcome, String> {
     let turn_id = turn_id.unwrap_or_default();
 
     // Publish the turn base BEFORE any side effect: this supersedes a previous
@@ -332,7 +366,69 @@ pub(crate) async fn chat_completion(
         .filter(|m| !m.is_empty())
         .unwrap_or(&config.model)
         .to_string();
-    let turn = state.begin_turn(app.clone(), &session_id, &turn_id, &model, config)?;
+    let turn = match state.begin_turn(app.clone(), &session_id, &turn_id, &model, config) {
+        Ok(turn) => turn,
+        // Nothing ran and nothing was cancelled: the caller retries when a slot
+        // is free. Every other refusal is an error, not an outcome.
+        Err(crate::turn::StartRefused::Refused(crate::turn::Refusal::Admission {
+            running,
+            limit,
+        })) => {
+            return Ok(StartOutcome::Admission {
+                running,
+                limit,
+                message: crate::turn::Refusal::Admission { running, limit }.to_string(),
+            });
+        }
+        Err(err) => return Err(err.to_string()),
+    };
+
+    // From here the turn runs on its own task: this call answers *whether* it
+    // started and the transcript arrives on the events. A webview that reloads
+    // mid-answer — or a plugin that asked and moved on — no longer decides
+    // whether the turn survives.
+    tauri::async_runtime::spawn(run_turn_task(
+        app,
+        messages,
+        skill_ids,
+        session_id,
+        model_override,
+        use_agents,
+        auto_plan,
+        embedded_agent_ids,
+        turn,
+        model,
+    ));
+    Ok(StartOutcome::Started { turn_id })
+}
+
+/// One turn's whole life, on the task that owns it.
+///
+/// This used to be the body of the `chat_completion` invoke; it is a function of
+/// its own so that invoke can answer immediately (see [`StartOutcome`]).
+async fn run_turn_task(
+    app: AppHandle,
+    messages: Vec<ChatMessage>,
+    skill_ids: Vec<String>,
+    session_id: String,
+    model_override: Option<String>,
+    use_agents: Option<bool>,
+    auto_plan: Option<bool>,
+    embedded_agent_ids: Option<Vec<String>>,
+    turn: std::sync::Arc<crate::turn::LlmTurn>,
+    model: String,
+) {
+    let state = app.state::<AppState>();
+    let turn_id = turn.turn_id.clone();
+    // From here on this future IS the turn: the token lives exactly as long as
+    // this task does, so a turn that dies without reaching its cleanup (a
+    // dropped future, a panic the backstop misses) is recognisable as
+    // abandoned and its concurrency slot can be reclaimed.
+    let _liveness = turn.claim_liveness();
+    // Backstop for the unpublish + terminal emit below, installed before
+    // anything else can panic: a base that outlives its work keeps a permanent
+    // Running badge, a Stop pointing at nothing and its concurrency slot.
+    let mut end_guard = crate::turn::TurnEndGuard::new(app.clone(), turn.clone());
 
     // The user's own turn always wins over the background evolution
     // maintenance pass: stop it before this turn starts working. The
@@ -415,11 +511,6 @@ pub(crate) async fn chat_completion(
         },
     );
 
-    // Backstop for the unpublish + terminal emit below: a panic in the turn
-    // unwinds past them, and the registry entry would outlive its work forever
-    // (permanent Running badge, Stop into the void, no output).
-    let mut end_guard = crate::turn::TurnEndGuard::new(app.clone(), turn.clone());
-
     let result = run_chat_turn(
         app.clone(),
         messages,
@@ -432,11 +523,13 @@ pub(crate) async fn chat_completion(
     )
     .await;
 
-    // A `Err` here rejects the `chat_completion` invoke, and the frontend
-    // settles the turn on that rejection: record it, so the guard's backstop
-    // does not announce a second failure for a turn the user already saw fail.
-    if result.is_err() {
-        turn.mark_announced();
+    // Nothing rejects an invoke any more, so a failure is announced here, on the
+    // same channel as every other terminal state. `emit_error` also records the
+    // announcement, which is what keeps the guard's backstop from reporting a
+    // second failure; a duplicate of a `chat-error` the engine already emitted
+    // for this turn is ignored by the webview, which settles a turn once.
+    if let Err(ref err) = result {
+        turn.emit_error(err);
     }
 
     crate::turn::end_turn_cleanup(&app, &turn).await;
@@ -446,5 +539,4 @@ pub(crate) async fn chat_completion(
     // is emitted in the same step (`TurnEndGuard::finish`).
     end_guard.finish();
     drop(sleep_guard);
-    result
 }

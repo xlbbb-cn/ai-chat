@@ -2090,6 +2090,28 @@ export default function App() {
     [bumpDrivers]
   );
 
+  /**
+   * Hand a conversation back when the turn a driver was armed for never
+   * started.
+   *
+   * The driver was armed before the request so no token could be missed; a
+   * refused turn is the one case where there was nothing to miss, and leaving
+   * the driver in `driversRef` would make this window believe the conversation
+   * is busy and block the retry for good.
+   */
+  const unwireDriver = useCallback(
+    (sid: string, driver: BackgroundTurnDriver) => {
+      driver.dispose();
+      if (driversRef.current.get(sid) === driver) driversRef.current.delete(sid);
+      dropRunningSession(sid);
+      setPendingConfirm((current) =>
+        current && (current.session_id ?? sid) === sid ? null : current
+      );
+      bumpDrivers();
+    },
+    [bumpDrivers, dropRunningSession]
+  );
+
   /** In-flight attaches, so a switch and a sweep never build two drivers. */
   const attachingRef = useRef(new Map<string, Promise<BackgroundTurnDriver | null>>());
 
@@ -5029,8 +5051,9 @@ export default function App() {
       text: string,
       /**
        * Called when nothing started, so the prompt keeps its place instead of
-       * vanishing with the call. A backend refusal never becomes a turn, which
-       * leaves the settle below (an empty error transcript) as its only trace.
+       * vanishing with the call. A refused turn produces no event and no row of
+       * its own: the refusal is the `admission` answer, and it is handed back
+       * here the moment it arrives.
        */
       onRefused: () => void
     ): Promise<"started" | "attached" | "failed"> => {
@@ -5134,20 +5157,12 @@ export default function App() {
         });
         wireDriver(sid, driver);
 
-        // A refusal (the admission cap, no model) never becomes a turn: it
-        // rejects the invoke, settles this driver with an empty transcript and
-        // stores no row. Report it, so the prompt is retried instead of being
-        // lost — a mid-turn failure is a real turn and needs no retry.
-        driver.onSettled((final) => {
-          const row = final.find((m) => m.id === assistantId);
-          if (row?.status !== "error") return;
-          const content = typeof row.content === "string" ? row.content.trim() : "";
-          if (content || row.reasoning_content?.trim() || (row.tool_calls?.length ?? 0) > 0) {
-            return;
-          }
-          onRefused();
-        });
-
+        // Nothing is inferred here any more: the backend answers whether the
+        // turn started. A refusal means no turn ever existed — no token, no
+        // row — so the driver armed for it is dropped and the user row written
+        // for the prompt is taken back; the retry then writes exactly one of
+        // each instead of leaving a phantom exchange behind.
+        let refusedAtStart = false;
         try {
           const handle = await chatCompletion(
             history,
@@ -5157,10 +5172,14 @@ export default function App() {
             {
               onToken() {},
               onDone() {},
-              onError(err: string) {
-                // Refused before it started (admission, no model): no event
-                // will ever settle this driver, so it settles itself and the
+              onStart(outcome) {
+                if (outcome.kind === "admission") refusedAtStart = true;
+              },
+              onError(err: string, wasRefused?: boolean) {
+                // A refusal has no turn to settle: the branch below hands it
+                // back. Anything else is a real turn dying mid-reply, and the
                 // conversation records why.
+                if (wasRefused) return;
                 driver.settleExternally("error", err);
               },
             },
@@ -5172,6 +5191,13 @@ export default function App() {
             // humanising cadence would be work nobody sees.
             true,
           );
+          if (refusedAtStart) {
+            unwireDriver(sid, driver);
+            if (dbId !== undefined) {
+              await deleteMessage(dbId).catch(() => undefined);
+            }
+            return refuse();
+          }
           // The driver settles the turn; this handle only holds the request's
           // own listeners, and they must not outlive it.
           if (driver.isSettled()) handle();
@@ -5192,7 +5218,15 @@ export default function App() {
         attachingRef.current.delete(sid);
       }
     },
-    [activeSkillIds, autoPlanEnabled, driverHost, ensureDriverFor, useAgentsEnabled, wireDriver]
+    [
+      activeSkillIds,
+      autoPlanEnabled,
+      driverHost,
+      ensureDriverFor,
+      unwireDriver,
+      useAgentsEnabled,
+      wireDriver,
+    ]
   );
 
   // Continue the conversation from a fired timer — or deliver an injection

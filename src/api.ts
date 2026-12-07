@@ -1076,6 +1076,13 @@ export interface StreamCallbacks {
   onToken: (token: string) => void;
   onReasoningToken?: (token: string) => void;
   /**
+   * The backend's answer about **whether** the turn started, delivered before
+   * anything can arrive on it. An admission refusal produces no event at all,
+   * so a caller that retries (an automatic continuation) reads the decision
+   * here instead of inferring it from an empty transcript.
+   */
+  onStart?: (outcome: StartOutcome) => void;
+  /**
    * The backend retried a failed streaming attempt. The payload is the exact
    * text the failed attempt had streamed — drop it from the running
    * accumulator so the retry's regenerated tokens are not appended after the
@@ -1083,7 +1090,12 @@ export interface StreamCallbacks {
    */
   onRetry?: (payload: { content: string; reasoning: string }) => void;
   onDone: () => void;
-  onError: (err: string) => void;
+  /**
+   * The turn produced no answer. `refused` marks the one case where nothing
+   * ever started: no token, no row and no terminal event belong to it, so a
+   * caller that retries must not settle what it opened as a failed reply.
+   */
+  onError: (err: string, refused?: boolean) => void;
   onAgentTaskStart?: (e: AgentTaskEvent) => void;
   onAgentTaskDone?: (e: AgentTaskEvent) => void;
   onAgentTaskError?: (e: AgentTaskEvent) => void;
@@ -1120,6 +1132,19 @@ export type TurnHandle = (() => void) & {
   /** Settle the turn locally as failed. No-op once it already settled. */
   abandon: (err: string) => void;
 };
+
+/**
+ * The backend's answer to "did this turn start?" — `chat_completion` resolves
+ * with it in milliseconds instead of staying pending for the whole turn.
+ *
+ * Two shapes only, because the question has two useful answers: the turn is
+ * running (and this is its id), or every concurrency slot was taken, so
+ * nothing ran and nothing was superseded — the caller waits and tries again.
+ * A permanent refusal (a broken configuration) is still a rejected invoke.
+ */
+export type StartOutcome =
+  | { kind: "started"; turn_id: string }
+  | { kind: "admission"; running: number; limit: number; message: string };
 
 export async function chatCompletion(
   messages: {
@@ -1195,14 +1220,14 @@ export async function chatCompletion(
   // (the same failure travels through both paths). Callbacks must run once per
   // turn — a doubled `onError` would persist the partial assistant row twice.
   let settled = false;
-  const finish = (error?: string) => {
+  const finish = (error?: string, refused?: boolean) => {
     if (settled) return;
     settled = true;
     if (error !== undefined) {
       // A failure must not wait for the cadence: the next attempt and the
       // persisted row both need the received text *now*.
       pacer?.flush();
-      callbacks.onError(error);
+      callbacks.onError(error, refused);
       cleanup();
       return;
     }
@@ -1298,23 +1323,39 @@ export async function chatCompletion(
     unAggDone,
   );
 
-  invoke("chat_completion", {
-    messages: messages.map((m) => ({
-      role: m.role,
-      content: m.content,
-      reasoning_content: m.reasoning_content,
-      loaded_skills: m.loaded_skills,
-    })),
-    skillIds,
-    sessionId,
-    modelOverride,
-    useAgents: useAgents ?? false,
-    autoPlan: autoPlan ?? true,
-    embeddedAgentIds: embeddedAgentIds ?? [],
-    turnId,
-  }).catch((err: string) => {
-    finish(err);
-  });
+  // The start is its own answer now: the turn runs detached on the backend, so
+  // this resolves as soon as the turn is published (or refused) and every
+  // `chat-*` event carries `turnId`. Awaiting it here is what makes "did it
+  // start?" a fact the caller can act on instead of something to infer from a
+  // transcript that stayed empty.
+  let started: StartOutcome | null = null;
+  try {
+    started = await invoke<StartOutcome>("chat_completion", {
+      messages: messages.map((m) => ({
+        role: m.role,
+        content: m.content,
+        reasoning_content: m.reasoning_content,
+        loaded_skills: m.loaded_skills,
+      })),
+      skillIds,
+      sessionId,
+      modelOverride,
+      useAgents: useAgents ?? false,
+      autoPlan: autoPlan ?? true,
+      embeddedAgentIds: embeddedAgentIds ?? [],
+      turnId,
+    });
+  } catch (err) {
+    finish(String(err));
+  }
+  if (started) {
+    callbacks.onStart?.(started);
+    // Every slot taken: nothing ran and nothing was superseded, so this is the
+    // same sentence a rejected invoke used to carry — reported on the error
+    // path, flagged so a caller that retries can tell it from a reply that
+    // died mid-stream.
+    if (started.kind === "admission") finish(started.message, true);
+  }
 
   // Mark the turn closed before removing listeners: a late invoke rejection
   // after Stop must not run the error path (and persist a second partial row).
