@@ -28,8 +28,9 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
+pub mod bridge;
 pub mod bus;
 pub mod config;
 pub mod instance;
@@ -39,6 +40,7 @@ pub mod package;
 #[cfg(test)]
 mod tests;
 pub mod tool;
+pub mod transcript;
 
 pub use bus::{BusRecord, PluginBus, Reply};
 pub use instance::{Instance, InstanceState};
@@ -174,6 +176,7 @@ impl Default for PluginManifest {
             config_schema: String::new(),
             config_page: String::new(),
             converters: Vec::new(),
+            ipc: bridge::IpcPolicy::default(),
         }
     }
 }
@@ -297,6 +300,11 @@ pub struct PluginManifest {
     /// format of your own. Empty for a plugin that only exposes tools.
     #[serde(default)]
     pub converters: Vec<PluginConverter>,
+    /// What the plugin may do through the IPC bridge (`plugins/bridge.rs`).
+    /// Absent → closed: the app's command surface opens only when the manifest
+    /// asks for it, and even then only for the names `allow` lists.
+    #[serde(default, skip_serializing_if = "bridge::IpcPolicy::is_default")]
+    pub ipc: bridge::IpcPolicy,
 }
 
 fn default_instances() -> u32 {
@@ -737,15 +745,19 @@ pub fn delete_plugin(workspace: &Path, id: &str) -> Result<bool, String> {
 pub struct Sink {
     app: Option<AppHandle>,
     pub bus: Arc<PluginBus>,
+    /// The plugin IPC bridge: the app's command surface, per-plugin gated.
+    pub bridge: Arc<bridge::Bridge>,
     logs: Arc<Mutex<HashMap<String, VecDeque<PluginLogEntry>>>>,
     events: Arc<Mutex<HashMap<String, VecDeque<PluginEvent>>>>,
 }
 
 impl Sink {
     fn new(app: Option<AppHandle>) -> Self {
+        let bridge = Arc::new(bridge::Bridge::new(app.clone()));
         Self {
             app,
             bus: Arc::new(PluginBus::new()),
+            bridge,
             logs: Arc::new(Mutex::new(HashMap::new())),
             events: Arc::new(Mutex::new(HashMap::new())),
         }
@@ -774,7 +786,8 @@ impl Sink {
             ring.push_back(entry.clone());
         }
         if let Some(app) = &self.app {
-            let _ = app.emit(
+            crate::events::emit(
+                &app,
                 crate::events::PLUGIN_LOG,
                 json!({
                     "plugin_id": plugin_id,
@@ -811,13 +824,14 @@ impl Sink {
 
     pub fn emit_bus(&self, record: &BusRecord) {
         if let Some(app) = &self.app {
-            let _ = app.emit(crate::events::PLUGIN_BUS, record);
+            crate::events::emit(&app, crate::events::PLUGIN_BUS, record);
         }
     }
 
     pub fn emit_state(&self, instance: &Instance, state: &str) {
         if let Some(app) = &self.app {
-            let _ = app.emit(
+            crate::events::emit(
+                &app,
                 crate::events::PLUGIN_STATE,
                 json!({
                     "plugin_id": instance.plugin_id,
@@ -832,6 +846,14 @@ impl Sink {
     /// An unsolicited event from an instance: queued for the model, recorded on
     /// the bus, emitted for the UI.
     pub fn instance_event(&self, plugin_id: &str, instance: &str, topic: &str, payload: Value) {
+        // The `ipc/` namespace belongs to the bridge: a call is answered by the
+        // bridge, never queued for the model (bridge traffic in `plugin events`
+        // would bury the events the model actually polls for).
+        if bridge::is_bridge_topic(topic) {
+            let caller = bridge::Caller::new(self.app.clone(), plugin_id, instance);
+            bridge::submit(self.bridge.clone(), self.clone(), caller, topic, payload);
+            return;
+        }
         let event = PluginEvent {
             plugin_id: plugin_id.to_string(),
             instance: instance.to_string(),
@@ -909,6 +931,12 @@ impl PluginHost {
         &self.sink.bus
     }
 
+    /// The IPC bridge: the policies of the started plugins, the audit ring and
+    /// the backend → plugin event fan-out.
+    pub fn bridge(&self) -> &Arc<bridge::Bridge> {
+        &self.sink.bridge
+    }
+
     /// Monotonic revision of the *effective* tool payload (plugins added,
     /// removed, enabled, disabled). A running turn rebuilds its tool list when
     /// it changes, exactly like the MCP revision.
@@ -981,6 +1009,9 @@ impl PluginHost {
         if !plugin.manifest.enabled {
             return Err(format!("plugin '{}' is disabled", plugin.manifest.id));
         }
+        // Starting a plugin is also starting its bridge: the policy lives in
+        // the bridge for exactly as long as the plugin has instances.
+        self.sink.bridge.attach(&plugin.manifest);
         if !plugin.manifest.spawns_process() {
             // A service plugin is started by its own supervisor: the app only
             // provides the endpoint, adopts what attached, and reports it.
@@ -1020,6 +1051,9 @@ impl PluginHost {
             return Err(first_error.unwrap_or_else(|| "no instance could be started".to_string()));
         }
         let count = live.iter().filter(|instance| instance.is_ready()).count();
+        for instance in &live {
+            self.sink.bridge.register(instance);
+        }
         self.instances
             .lock()
             .await
@@ -1039,6 +1073,7 @@ impl PluginHost {
     }
 
     pub async fn stop(&self, plugin_id: &str) -> usize {
+        self.sink.bridge.detach(plugin_id);
         let removed = {
             let mut map = self.instances.lock().await;
             map.remove(plugin_id).unwrap_or_default()
@@ -1056,6 +1091,7 @@ impl PluginHost {
 
     /// Retire every instance (workspace switch, app exit, plugin system off).
     pub async fn stop_all(&self) {
+        self.sink.bridge.detach_all();
         let all = {
             let mut map = self.instances.lock().await;
             std::mem::take(&mut *map)

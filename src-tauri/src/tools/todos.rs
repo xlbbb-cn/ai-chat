@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
 use super::emit_tool_progress;
@@ -760,7 +760,7 @@ async fn ask_user(
         });
     }
 
-    let _ = app.emit(crate::events::TODO_ASK, payload);
+    crate::events::emit(&app, crate::events::TODO_ASK, payload);
 
     // Wait for the reply, the turn's cancel flag, or the timeout — whichever
     // lands first. Cancellation is polled every 100 ms like the confirmation
@@ -800,7 +800,7 @@ async fn ask_user(
     // Tell every window the form is gone (timeout, Stop, or a reply that came
     // from another window): a stale panel would keep asking for answers nobody
     // reads any more. The answering window already cleared its own panel.
-    let _ = app.emit(crate::events::TODO_ASK_CLOSED, json!({ "request_id": request_id }));
+    crate::events::emit(&app, crate::events::TODO_ASK_CLOSED, json!({ "request_id": request_id }));
 
     match outcome {
         Some(reply) => match reply.answers {
@@ -1065,7 +1065,7 @@ pub(super) async fn handle_todos_tool(
                         "session_id": summary.session_id,
                         "summary": &summary,
                     });
-                    let _ = app.emit(crate::events::TODO_STATE, payload.clone());
+                    crate::events::emit(&app, crate::events::TODO_STATE, payload.clone());
                     serde_json::to_string_pretty(&summary).unwrap_or_else(|_| payload.to_string())
                 }
                 Err(err) => format!("Error: {err}"),
@@ -1092,7 +1092,8 @@ pub(super) async fn handle_todos_tool(
             );
             match update_todo_status(app, session_id, todo_id, status) {
                 Ok(record) => {
-                    let _ = app.emit(
+                    crate::events::emit(
+                        &app,
                         crate::events::TODO_STATE,
                         json!({
                             "type": "todo_updated",
@@ -1117,7 +1118,8 @@ pub(super) async fn handle_todos_tool(
             );
             match clear_completed(app, session_id) {
                 Ok(summary) => {
-                    let _ = app.emit(
+                    crate::events::emit(
+                        &app,
                         crate::events::TODO_STATE,
                         json!({
                             "type": "todo_cleared",
@@ -1154,7 +1156,8 @@ pub(super) async fn handle_todos_tool(
             // orphaned by the marker swap.
             match rotate_active_list(app, session_id, new_title) {
                 Ok(summary) => {
-                    let _ = app.emit(
+                    crate::events::emit(
+                        &app,
                         crate::events::TODO_STATE,
                         json!({
                             "type": "todo_list_changed",

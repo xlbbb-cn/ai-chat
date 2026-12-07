@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 use crate::db;
 
@@ -753,7 +753,8 @@ pub(crate) fn process_stream_chunk(
                 }
                 None => (None, None),
             };
-            let _ = app.emit(
+            crate::events::emit(
+                &app,
                 crate::events::CHAT_USAGE,
                 crate::events::ChatUsage {
                     prompt_tokens: *prompt_tokens,
@@ -804,7 +805,8 @@ pub(crate) fn process_stream_chunk(
         }
         if let Some(event) = opts.reasoning_event {
             if let Some(task_id) = opts.task_id {
-                let _ = app.emit(
+                crate::events::emit(
+                    &app,
                     event,
                     crate::events::AgentTaskToken {
                         task_id: task_id.to_string(),
@@ -813,7 +815,8 @@ pub(crate) fn process_stream_chunk(
                     },
                 );
             } else {
-                let _ = app.emit(
+                crate::events::emit(
+                    &app,
                     event,
                     crate::events::ChatToken {
                         turn_id: opts.turn_id.map(str::to_string),
@@ -864,7 +867,8 @@ pub(crate) fn process_stream_chunk(
         }
         if opts.emit_tokens {
             if let Some(task_id) = opts.task_id {
-                let _ = app.emit(
+                crate::events::emit(
+                    &app,
                     opts.token_event,
                     crate::events::AgentTaskToken {
                         task_id: task_id.to_string(),
@@ -873,7 +877,8 @@ pub(crate) fn process_stream_chunk(
                     },
                 );
             } else {
-                let _ = app.emit(
+                crate::events::emit(
+                    &app,
                     opts.token_event,
                     crate::events::ChatToken {
                         turn_id: opts.turn_id.map(str::to_string),
@@ -1179,7 +1184,8 @@ pub(crate) fn announce_stream_retry(
         if let Some(sink) = opts.progress {
             sink.rewind_attempt(content, reasoning);
         }
-        let _ = app.emit(
+        crate::events::emit(
+            &app,
             crate::events::CHAT_RETRY,
             crate::events::ChatRetry {
                 turn_id: opts.turn_id.map(str::to_string),
@@ -1562,7 +1568,8 @@ fn emit_request_error(app: &AppHandle, opts: &StreamOptions<'_>, err: &str) {
     if !opts.emit_errors {
         return;
     }
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::CHAT_ERROR,
         crate::events::ChatError {
             turn_id: opts.turn_id.map(str::to_string),

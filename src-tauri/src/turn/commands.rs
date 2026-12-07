@@ -4,7 +4,7 @@
 //! on instead of in `lib.rs`.
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, State};
 
 use super::progress::TurnSnapshot;
 use super::registry::ActiveTurnInfo;
@@ -40,9 +40,10 @@ pub(crate) fn stop_chat_completion(
     // so the UI would otherwise keep the row (and its cancel button) alive
     // for a task that is already dying.
     for snapshot in &cancelled {
-        let _ = app.emit(events::BACKGROUND_TASK_STATE, snapshot.clone());
+        crate::events::emit(&app, events::BACKGROUND_TASK_STATE, snapshot.clone());
     }
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         events::BACKGROUND_WAITING,
         events::BackgroundWaiting {
             session_id: session_id.clone(),
@@ -84,7 +85,8 @@ pub(crate) fn stop_chat_completion(
                     ),
                 );
             });
-            let _ = app.emit(
+            crate::events::emit(
+                &app,
                 events::TODO_STATE,
                 serde_json::json!({
                     // `TodoList.tsx` treats a summary in `todo_list_changed` as

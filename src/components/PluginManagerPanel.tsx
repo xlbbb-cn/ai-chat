@@ -587,6 +587,56 @@ export function PluginManagerPanel() {
                                 )}
                             </section>
 
+                            {/* Read-only for now: the `ipc` block is a manifest
+                                field, and the panel only says what the app will
+                                enforce (defaults included) so a plugin's
+                                permissions can be checked without the file. */}
+                            <section className="pm-section">
+                                <h3>{t("plugins.ipcTitle")}</h3>
+                                {!plugin.ipc.enabled ? (
+                                    <p className="pm-hint">{t("plugins.ipcOff")}</p>
+                                ) : (
+                                    <table className="pm-instances">
+                                        <tbody>
+                                            <tr>
+                                                <th>{t("plugins.ipcAllow")}</th>
+                                                <td>
+                                                    <code>
+                                                        {plugin.ipc.allow.join("  ") ||
+                                                            t("plugins.ipcNone")}
+                                                    </code>
+                                                </td>
+                                            </tr>
+                                            <tr>
+                                                <th>{t("plugins.ipcEvents")}</th>
+                                                <td>
+                                                    <code>
+                                                        {plugin.ipc.events.join("  ") ||
+                                                            t("plugins.ipcNone")}
+                                                    </code>
+                                                </td>
+                                            </tr>
+                                            <tr>
+                                                <th>{t("plugins.ipcTurns")}</th>
+                                                <td>
+                                                    {plugin.ipc.turns
+                                                        ? t("plugins.ipcTurnsOn")
+                                                        : t("plugins.ipcTurnsDenied")}
+                                                </td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                )}
+                                {plugin.ipc.enabled && (
+                                    <p className="pm-hint">
+                                        {t("plugins.ipcBudget", {
+                                            calls: plugin.ipc.calls_per_minute,
+                                            turns: plugin.ipc.turns_per_minute,
+                                        })}
+                                    </p>
+                                )}
+                            </section>
+
                             <section className="pm-section">
                                 <h3>{t("plugins.settings")}</h3>
                                 {globalError && <div className="pm-notice">{globalError.message}</div>}

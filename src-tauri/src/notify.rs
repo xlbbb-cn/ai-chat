@@ -31,7 +31,7 @@
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 pub const NOTIFY_WINDOW: &str = "notify";
 
@@ -162,8 +162,12 @@ pub(crate) async fn show_notify_card(
         eprintln!("notify: placement failed: {err}");
     }
     let _ = window.set_always_on_top(true);
-    app.emit_to(NOTIFY_WINDOW, crate::events::NOTIFY_SHOW, NotifyPayload { title, body, kind })
-        .map_err(|e| e.to_string())?;
+    crate::events::emit_to(
+        &app,
+        NOTIFY_WINDOW,
+        crate::events::NOTIFY_SHOW,
+        NotifyPayload { title, body, kind },
+    );
     // The card webview listens for `notify-show` to render; the window itself
     // is only the canvas. `show()` never activates it (tao uses
     // SW_SHOWNOACTIVATE, and the builder carries `focused: false`), so the

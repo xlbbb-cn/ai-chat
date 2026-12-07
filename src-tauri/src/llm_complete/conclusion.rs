@@ -97,7 +97,8 @@ pub(crate) fn record_conclusion_to_memory(
                     "INFO",
                     format!("conclusion distilled into evolution memory: {key}"),
                 );
-                let _ = app.emit(
+                crate::events::emit(
+                    &app,
                     crate::events::TOOL_CALL,
                     json!({
                         "session_id": session_id,
@@ -140,7 +141,8 @@ pub(crate) fn record_conclusion_to_memory(
                 "INFO",
                 format!("conclusion recorded to {scope} memory: {key}"),
             );
-            let _ = app.emit(
+            crate::events::emit(
+                &app,
                 crate::events::TOOL_CALL,
                 json!({
                     "session_id": session_id,

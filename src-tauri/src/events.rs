@@ -12,10 +12,51 @@
 //! call site, but their names still come from this module so a typo cannot
 //! silently split an event into two.
 //!
-//! This module deliberately has no dependency on any domain module: it must be
-//! safe to import from every layer, including from `ipc/`.
+//! This module has exactly one outbound dependency: `plugins::bridge`. A plugin
+//! may watch these events through the IPC bridge, so [`emit`] hands every
+//! payload to it after the webview — and `bridge` may not call back in here for
+//! anything but the name constants, or an event would echo forever. Everything
+//! else stays dependency-free, so this module is still safe to import from every
+//! layer, including from `ipc/`.
 
 use serde::Serialize;
+use tauri::{AppHandle, Emitter};
+
+/// The one way the backend speaks to the webview.
+///
+/// Every emit goes through here so the IPC bridge sees what the window sees:
+/// the payload is serialized once, handed to `app.emit` by reference, then to
+/// `plugins::bridge::publish`, which fans it out to the plugin instances whose
+/// `ipc.events` allow the name — a no-op when nobody asked, so a chat stream
+/// pays two cheap lock checks per token and nothing else.
+///
+/// A serialization failure falls back to letting Tauri serialize the value
+/// itself: an event must never be dropped because the bridge wanted a `Value`.
+pub fn emit<S: Serialize + Clone>(app: &AppHandle, name: &str, payload: S) {
+    match serde_json::to_value(&payload) {
+        Ok(value) => {
+            let _ = app.emit(name, &value);
+            crate::plugins::bridge::publish(app, name, &value);
+        }
+        Err(_) => {
+            let _ = app.emit(name, payload);
+        }
+    }
+}
+
+/// [`emit`] for one second window (`notify`, `plugin-manager`): that webview
+/// alone receives it, but the IPC bridge still sees it.
+pub fn emit_to<S: Serialize + Clone>(app: &AppHandle, target: &str, name: &str, payload: S) {
+    match serde_json::to_value(&payload) {
+        Ok(value) => {
+            let _ = app.emit_to(target, name, &value);
+            crate::plugins::bridge::publish(app, name, &value);
+        }
+        Err(_) => {
+            let _ = app.emit_to(target, name, payload);
+        }
+    }
+}
 
 // ─── Chat / turn ─────────────────────────────────────────────────────────────
 
@@ -31,6 +72,15 @@ pub const CHAT_INJECTED: &str = "chat-injected";
 /// badge without polling. `running: false` is emitted after the turn's
 /// cleanup, so a badge never outlives the work it marks.
 pub const TURN_STATE: &str = "turn-state";
+/// The stored history of a session changed from *outside* the window — right
+/// now, a write through the plugin IPC bridge (`chat.new`, `chat.append`).
+/// Payload: `{session_id, kind, job?, row_id?, role?}` with `kind` one of
+/// `created` / `append` / `delete`.
+///
+/// The window is the only writer in the normal path and refreshes itself, so
+/// this event exists for the other writer: the History list and the open
+/// conversation reload without the user closing and reopening them.
+pub const HISTORY_CHANGED: &str = "history-changed";
 pub const TOOL_CALL: &str = "tool-call";
 pub const SKILL_LOADED: &str = "skill-loaded";
 pub const CONFIRM_REQUIRED: &str = "confirm-required";
@@ -52,6 +102,12 @@ pub const PLUGIN_BUS: &str = "plugin-bus";
 /// One line for a plugin's own log ring. Payload:
 /// `{plugin_id, ts_ms, level, message}`.
 pub const PLUGIN_LOG: &str = "plugin-log";
+/// One call through the plugin IPC bridge (`ipc/call` → `ipc/reply`), allowed
+/// or refused. Payload is `plugins::bridge::IpcRecord`.
+pub const PLUGIN_IPC: &str = "plugin-ipc";
+/// Preselect one plugin in the manager panel when it is opened from a plugin's
+/// row. A window-targeted event, not a broadcast.
+pub const PLUGIN_MANAGER_SELECT: &str = "plugin-manager-select";
 
 /// One streamed content delta of the user's own chat turn.
 #[derive(Debug, Clone, Serialize)]
@@ -787,5 +843,45 @@ mod tests {
             serde_json::to_value(untouched).unwrap(),
             json!({ "phase": "idle", "bytes_before": 0, "bytes_after": 0 })
         );
+    }
+
+    /// The funnel is the contract: an emit that bypasses [`super::emit`] still
+    /// reaches the webview but never the IPC bridge, and nothing would say so.
+    /// A slipped `app.emit(...)` has to fail the build, not disappear.
+    #[test]
+    fn nothing_bypasses_the_emit_funnel() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut offenders = Vec::new();
+        walk(&src, &mut offenders);
+        assert!(
+            offenders.is_empty(),
+            "emit outside events.rs: {offenders:#?}"
+        );
+    }
+
+    fn walk(dir: &std::path::Path, offenders: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).expect("read_dir") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                walk(&path, offenders);
+                continue;
+            }
+            if path.extension().and_then(|value| value.to_str()) != Some("rs") {
+                continue;
+            }
+            if path.file_name().and_then(|value| value.to_str()) == Some("events.rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("read");
+            for (index, line) in text.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("");
+                let emit = code.contains(".emit(") || code.contains(".emit_to(");
+                // `self.emit(...)` is a domain method (the sleep lock tells its
+                // holders), not Tauri's `Emitter`.
+                if emit && !code.contains("self.emit(") {
+                    offenders.push(format!("{}:{}: {}", path.display(), index + 1, line.trim()));
+                }
+            }
+        }
     }
 }

@@ -4,7 +4,7 @@
 //! the dispatcher only forwards.
 
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 /// The four mission-ledger tools. Returns `None` for any other tool name, so
 /// dispatchers can chain it in front of the regular tool executor.
@@ -51,7 +51,7 @@ fn add_task(
                 "session_id": session_id,
                 "task": task,
             });
-            let _ = app.emit(crate::events::AGENT_TASK_STATE, payload.clone());
+            crate::events::emit(&app, crate::events::AGENT_TASK_STATE, payload.clone());
             serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string())
         }
         Err(err) => format!("Error: {err}"),
@@ -81,7 +81,7 @@ fn update_task_status(
                 "session_id": session_id,
                 "task": task,
             });
-            let _ = app.emit(crate::events::AGENT_TASK_STATE, payload.clone());
+            crate::events::emit(&app, crate::events::AGENT_TASK_STATE, payload.clone());
             serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string())
         }
         Err(err) => format!("Error: {err}"),
@@ -131,7 +131,7 @@ fn mark_mission_accomplished(
                 "status": "completed",
                 "final_report": final_report.unwrap_or(""),
             });
-            let _ = app.emit(crate::events::AGENT_TASK_STATE, payload.clone());
+            crate::events::emit(&app, crate::events::AGENT_TASK_STATE, payload.clone());
             serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string())
         }
         Err(err) => format!("Error: {err}"),

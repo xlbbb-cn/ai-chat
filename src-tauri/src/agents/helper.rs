@@ -247,7 +247,8 @@ async fn prepare_agent_run<'a>(
             Ok(db) => db,
             Err(err) => {
                 let error = format!("Failed to lock database for mission initialization: {err}");
-                let _ = app.emit(
+                crate::events::emit(
+                    &app,
                     crate::events::AGENT_TASK_ERROR,
                     crate::events::AgentTaskError {
                         task_id: task.id.clone(),
@@ -271,7 +272,8 @@ async fn prepare_agent_run<'a>(
         if let Err(err) =
             initialize_mission_state(&db, session_id, agent, task, mbus.map(|bus| bus.bus_id()))
         {
-            let _ = app.emit(
+            crate::events::emit(
+                &app,
                 crate::events::AGENT_TASK_ERROR,
                 crate::events::AgentTaskError {
                     task_id: task.id.clone(),
@@ -291,7 +293,8 @@ async fn prepare_agent_run<'a>(
             });
         }
     }
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::AGENT_TASK_STATE,
         json!({ "mission_id": mission_id, "session_id": session_id, "status": "running", "event": "initialized" }),
     );
@@ -513,7 +516,8 @@ fn finish_agent_run(
         .as_ref()
         .map(|mission| mission.mission_accomplished)
         .unwrap_or(false);
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::AGENT_TASK_DONE,
         crate::events::AgentTaskDone {
             task_id: task.id.clone(),
@@ -562,7 +566,8 @@ pub(crate) async fn run_llm_agent_body(
     mcp_session: &mut mcp::AgentMcpSession,
     mbus: Option<&mbus::MissionBus>,
 ) -> TaskResult {
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::AGENT_TASK_START,
         crate::events::AgentTaskStart {
             task_id: task.id.clone(),
@@ -680,7 +685,8 @@ pub(crate) async fn run_llm_agent_body(
                 Err(err) => {
                     let error =
                         format!("Failed to lock database while loading mission state: {err}");
-                    let _ = app.emit(
+                    crate::events::emit(
+                        &app,
                         crate::events::AGENT_TASK_ERROR,
                         crate::events::AgentTaskError {
                             task_id: task.id.clone(),
@@ -704,7 +710,8 @@ pub(crate) async fn run_llm_agent_body(
             match load_mission_state(&db, &mission_id) {
                 Ok(snapshot) => snapshot,
                 Err(err) => {
-                    let _ = app.emit(
+                    crate::events::emit(
+                        &app,
                         crate::events::AGENT_TASK_ERROR,
                         crate::events::AgentTaskError {
                             task_id: task.id.clone(),
@@ -748,14 +755,16 @@ pub(crate) async fn run_llm_agent_body(
                     let _ =
                         save_mission_summary(&db, &mission_id, &mission_snapshot.episodic_summary);
                 };
-                let _ = app.emit(
+                crate::events::emit(
+                    &app,
                     crate::events::AGENT_TASK_STATE,
                     json!({ "mission_id": mission_id, "session_id": session_id, "summary_updated": true }),
                 );
             }
             Ok(false) => {}
             Err(err) => {
-                let _ = app.emit(
+                crate::events::emit(
+                    &app,
                     crate::events::AGENT_TASK_ERROR,
                     crate::events::AgentTaskError {
                         task_id: task.id.clone(),
@@ -802,7 +811,8 @@ pub(crate) async fn run_llm_agent_body(
                         ),
                     }));
                 }
-                let _ = app.emit(
+                crate::events::emit(
+                    &app,
                     crate::events::AGENT_MBUS_DELIVERED,
                     json!({
                         "bus_id": bus.bus_id(),
@@ -952,7 +962,8 @@ pub(crate) async fn run_llm_agent_body(
                         },
                     ),
                 );
-                let _ = app.emit(
+                crate::events::emit(
+                    &app,
                     crate::events::AGENT_TASK_ERROR,
                     crate::events::AgentTaskError {
                         task_id: task.id.clone(),
@@ -1006,7 +1017,8 @@ pub(crate) async fn run_llm_agent_body(
                             Err(err) => {
                                 let error =
                                     format!("Failed to lock database after agent turn: {err}");
-                                let _ = app.emit(
+                                crate::events::emit(
+                                    &app,
                                     crate::events::AGENT_TASK_ERROR,
                                     crate::events::AgentTaskError {
                                         task_id: task.id.clone(),
@@ -1030,7 +1042,8 @@ pub(crate) async fn run_llm_agent_body(
                         match load_mission_state(&db, &mission_id) {
                             Ok(snapshot) => snapshot,
                             Err(err) => {
-                                let _ = app.emit(
+                                crate::events::emit(
+                                    &app,
                                     crate::events::AGENT_TASK_ERROR,
                                     crate::events::AgentTaskError {
                                         task_id: task.id.clone(),
@@ -1067,7 +1080,8 @@ pub(crate) async fn run_llm_agent_body(
                         }
 
                         let summary: String = final_content.chars().take(200).collect();
-                        let _ = app.emit(
+                        crate::events::emit(
+                            &app,
                             crate::events::AGENT_TASK_DONE,
                             crate::events::AgentTaskDone {
                                 task_id: task.id.clone(),
@@ -1361,7 +1375,8 @@ pub(crate) async fn run_llm_agent_body(
                                 failure_limit,
                                 true,
                             ));
-                            let _ = app.emit(
+                            crate::events::emit(
+                                &app,
                                 crate::events::CHAT_NOTICE,
                                 json!({
                                     "kind": "tool_disabled",
@@ -1511,7 +1526,8 @@ pub(crate) fn finalize_mission_task(
     }
 
     let summary: String = content.chars().take(200).collect();
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::AGENT_TASK_DONE,
         crate::events::AgentTaskDone {
             task_id: task.id.clone(),

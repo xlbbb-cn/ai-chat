@@ -3,7 +3,7 @@
 //! the bus endpoint, the instance pool and the settings files.
 
 use serde_json::Value;
-use tauri::{Emitter, Manager, State};
+use tauri::{Manager, State};
 
 use crate::plugins::config::FieldError;
 use crate::plugins::manager::{PluginConfigView, PluginManagerState};
@@ -119,7 +119,7 @@ pub(crate) async fn open_plugin_manager(
     }
     if let Some(id) = plugin_id {
         // Preselect the plugin the user came from; the panel may ignore it.
-        let _ = window.emit("plugin-manager-select", id);
+        crate::events::emit_to(&app, MANAGER_WINDOW, crate::events::PLUGIN_MANAGER_SELECT, id);
     }
     Ok(())
 }

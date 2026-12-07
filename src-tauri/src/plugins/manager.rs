@@ -26,6 +26,11 @@ pub struct PluginEntry {
     pub config_page: Option<String>,
     /// Instances that are ready to take a request right now.
     pub running: usize,
+    /// The manifest's `ipc` block: what this plugin may ask the bridge for.
+    ///
+    /// Shown as-is, defaults included, so the panel says what the app will
+    /// actually enforce rather than what the file happens to spell out.
+    pub ipc: super::bridge::IpcPolicy,
 }
 
 /// One plugin's settings page, as the window draws it.
@@ -138,6 +143,7 @@ impl PluginHost {
                 attachment.writer,
             );
             list.push(instance.clone());
+            self.sink.bridge.register(&instance);
             drop(pool);
             // The service learns its identity and its settings in one frame.
             let config = self.config_values(&plugin);
@@ -292,6 +298,7 @@ impl PluginHost {
                 config_mode: config_mode.to_string(),
                 config_page: page,
                 running,
+                ipc: plugin.manifest.ipc.clone(),
             });
         }
         PluginManagerState {

@@ -679,7 +679,8 @@ fn build_initial_messages(
             // the prompt block on purpose, and also for a finished list: the
             // panel must be able to disappear (or never appear) instead of
             // lingering at 100% from an earlier turn.
-            let _ = app.emit(
+            crate::events::emit(
+                &app,
                 crate::events::TODO_STATE,
                 json!({
                     "type": "todo_state",
@@ -1858,7 +1859,8 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
                             session_id, call.name, trip.failures, failure_limit
                         ),
                     );
-                let _ = app.emit(
+                crate::events::emit(
+                    &app,
                     crate::events::CHAT_NOTICE,
                     crate::events::ChatNotice::ToolDisabled {
                         session_id: session_id.to_string(),
@@ -2047,7 +2049,8 @@ fn deliver_background_results(
             "kind": item.kind,
         }));
     }
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::CHAT_INJECTED,
         crate::events::ChatInjected {
             session_id: session_id.to_string(),
@@ -2101,7 +2104,8 @@ fn deliver_injections(
     // conversation it started in (a foreground tool still running after Stop, a
     // confirmation timeout) must not announce its deliveries inside another
     // chat.
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::CHAT_INJECTED,
         crate::events::ChatInjected {
             session_id: session_id.to_string(),
@@ -2156,7 +2160,8 @@ fn announce_budget_stop(
             tool_calls
         ),
     );
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::CHAT_NOTICE,
         crate::events::ChatNotice::BudgetExhausted {
             session_id: session_id.to_string(),
@@ -3059,7 +3064,8 @@ pub(crate) async fn run_chat_turn(
                         session_id, pending, background_hold_rounds
                     ),
                 );
-                let _ = app.emit(
+                crate::events::emit(
+                    &app,
                     crate::events::BACKGROUND_WAITING,
                     crate::events::BackgroundWaiting {
                         session_id: session_id.clone(),
@@ -3090,7 +3096,7 @@ pub(crate) async fn run_chat_turn(
                 // Tell the UI now: these tasks never get a runner report the
                 // user could see (the turn is ending right after).
                 for snapshot in cancelled {
-                    let _ = app.emit(crate::events::BACKGROUND_TASK_STATE, snapshot);
+                    crate::events::emit(&app, crate::events::BACKGROUND_TASK_STATE, snapshot);
                 }
             }
 
@@ -3407,7 +3413,8 @@ fn load_skill_for_call(
     // winding-down turn must not record its skill inside another chat.
     // `call_id` ties the row to this call, so a parallel round can settle it
     // without touching the other running tools.
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::SKILL_LOADED,
         crate::events::SkillLoaded {
             session_id: session_id.to_string(),

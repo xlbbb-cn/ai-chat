@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::{agents, db, mcp, skills, todos, tools, turn_guard, AppState};
 
@@ -402,7 +402,8 @@ pub(crate) async fn chat_completion(
     }
 
     let started_at_ms = turn.started_at_ms;
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::TURN_STATE,
         crate::events::TurnState {
             session_id: session_id.clone(),

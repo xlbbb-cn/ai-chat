@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use rusqlite::OptionalExtension;
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
 use super::{
@@ -1716,7 +1716,7 @@ fn record_message(app: &AppHandle, bus: &MissionBus, message: &BusMessage, recip
         "recipients": recipients,
         "created_at_ms": message.created_at_ms,
     });
-    let _ = app.emit(crate::events::AGENT_MBUS_MESSAGE, payload);
+    crate::events::emit(&app, crate::events::AGENT_MBUS_MESSAGE, payload);
     log_agent_event(
         app,
         "INFO",

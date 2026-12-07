@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::util::now_ms;
 
@@ -660,7 +660,8 @@ impl SleepLock {
 
     #[cfg(not(test))]
     fn emit(&self, holders: u32) {
-        let _ = self.app.emit(
+        crate::events::emit(
+            &self.app,
             crate::events::SLEEP_LOCK,
             SleepLockState {
                 active: holders > 0,
@@ -880,7 +881,7 @@ impl TimerRegistry {
 /// Push the current timer list to the UI.
 fn emit_state(app: &AppHandle) {
     let list = app.state::<TimerRegistry>().list();
-    let _ = app.emit(crate::events::TIMER_STATE, list);
+    crate::events::emit(&app, crate::events::TIMER_STATE, list);
 }
 
 /// Wait until `entry.fire_at`, then fire it.
@@ -919,7 +920,7 @@ fn fire(app: &AppHandle, id: &str) {
         );
     }
 
-    let _ = app.emit(crate::events::TIMER_FIRED, entry);
+    crate::events::emit(&app, crate::events::TIMER_FIRED, entry);
 }
 
 /// Validate a requested delay, returning a user-facing error message.

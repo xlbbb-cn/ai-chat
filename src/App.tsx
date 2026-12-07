@@ -3072,6 +3072,32 @@ export default function App() {
     };
   }, [applyConfigToUi, resetConversation]);
 
+  // `history-changed` is reported by whoever stores a row: this webview (which
+  // already has the message in `messages`) and, through the IPC bridge, a
+  // plugin's `chat.append` / `chat.new` — a writer this window knows nothing
+  // about. The sidebar therefore re-reads its DB on every report, and an open
+  // conversation that is *not* the one in flight is re-read as well: a running
+  // turn owns its transcript (its rows are only the durable copy of what it
+  // already streams), so it is left alone.
+  useEffect(() => {
+    const unlisten = listen<{ session_id?: string }>("history-changed", async (event) => {
+      setHistoryRefreshKey((key) => key + 1);
+      const sid = event.payload?.session_id;
+      if (!sid || sid !== sessionIdRef.current) return;
+      if (streamingRef.current) return;
+      const driver = driversRef.current.get(sid);
+      if (driver && !driver.isSettled()) return;
+      const rows = await loadSessionMessages(sid).catch(() => null);
+      // The read is async: the user may have switched sessions meanwhile, and
+      // the transcript it would replace is no longer the visible one.
+      if (!rows || sessionIdRef.current !== sid) return;
+      setMessages(recordsToMessages(rows));
+    });
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, []);
+
   useEffect(() => {
     const unlisteners: Promise<() => void>[] = [];
     unlisteners.push(

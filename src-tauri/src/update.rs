@@ -16,7 +16,7 @@ use serde::Serialize;
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 use tokio::io::AsyncWriteExt;
 
@@ -518,7 +518,8 @@ pub(crate) async fn download_update(
         downloaded += chunk.len() as u64;
         if downloaded - last_emitted >= PROGRESS_STEP {
             last_emitted = downloaded;
-            let _ = app.emit(
+            crate::events::emit(
+                &app,
                 crate::events::UPDATE_DOWNLOAD_PROGRESS,
                 UpdateDownloadProgress {
                     asset_name: file_name.clone(),
@@ -533,7 +534,8 @@ pub(crate) async fn download_update(
         .await
         .map_err(|e| format!("Could not write {}: {e}", target.display()))?;
 
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::UPDATE_DOWNLOAD_PROGRESS,
         UpdateDownloadProgress {
             asset_name: file_name.clone(),

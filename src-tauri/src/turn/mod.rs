@@ -66,7 +66,7 @@ const ENDING_UNANNOUNCED: u8 = 0;
 const ENDING_ANSWERED: u8 = 1;
 const ENDING_FAILED: u8 = 2;
 
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
 use crate::{events, AppConfig};
 use guard::{BudgetStop, TurnBudget};
@@ -262,7 +262,8 @@ impl LlmTurn {
     /// through [`TurnProgressSink`] so there is one writer).
     pub fn emit_token(&self, text: String) {
         self.append_content(&text);
-        let _ = self.app.emit(
+        crate::events::emit(
+            &self.app,
             events::CHAT_TOKEN,
             events::ChatToken {
                 turn_id: Some(self.turn_id.clone()),
@@ -277,7 +278,8 @@ impl LlmTurn {
         self.close_inbox();
         self.announced.store(true, Ordering::SeqCst);
         self.ending.store(ENDING_ANSWERED, Ordering::SeqCst);
-        let _ = self.app.emit(
+        crate::events::emit(
+            &self.app,
             events::CHAT_DONE,
             events::ChatTurn {
                 turn_id: self.turn_id.clone(),
@@ -291,7 +293,8 @@ impl LlmTurn {
         self.close_inbox();
         self.announced.store(true, Ordering::SeqCst);
         self.ending.store(ENDING_FAILED, Ordering::SeqCst);
-        let _ = self.app.emit(
+        crate::events::emit(
+            &self.app,
             events::CHAT_ERROR,
             events::ChatError {
                 turn_id: Some(self.turn_id.clone()),
