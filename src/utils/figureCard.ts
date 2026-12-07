@@ -1322,6 +1322,22 @@ function prune(messageId: string, live: Set<string>): void {
  *
  * Called right after `innerHTML` is committed, before paint.
  */
+/**
+ * The cache key of one figure card.
+ *
+ * The source is part of it: an unfinished figure is a new version on every
+ * token and must be rebuilt, while a finished one keeps its canvas, its orbit
+ * angle and its "saved" line across rebuilds. The streaming flag is part of it
+ * too: a dynamic figure mounts differently before and after the reply settles
+ * (`buildHtmlCard`), so the settle commit must build a card rather than reuse
+ * the deferred one.
+ */
+function figureKey(spec: FigureSpec, index: number, options: MountFiguresOptions): string {
+  return `${options.messageId}|${index}|${options.streaming ? "s" : "c"}|${hashSource(
+    `${spec.kind}\u0000${spec.title}\u0000${spec.pending ? "1" : "0"}\u0000${spec.source}`,
+  )}`;
+}
+
 export function mountFigures(
   root: HTMLElement,
   figures: FigureSpec[],
@@ -1335,7 +1351,16 @@ export function mountFigures(
   const slots = expandSlots(root, SLOT_OPTIONS);
   if (slots.length === 0) return;
 
+  // Every figure this render produced stays live — not only the one whose
+  // placeholder is still a placeholder. The body is written block by block
+  // while a reply streams (`utils/replyBlocks.ts`), so a card mounted by an
+  // earlier flush has already consumed its slot; pruning by "slots still
+  // present" would release a canvas that is still on screen.
   const live = new Set<string>();
+  for (let index = 0; index < figures.length; index += 1) {
+    const spec = figures[index];
+    if (spec) live.add(figureKey(spec, index, options));
+  }
   for (const slot of slots) {
     const index = Number.parseInt(slot.dataset.figureSlot ?? "", 10);
     const spec = figures[index];
@@ -1343,16 +1368,7 @@ export function mountFigures(
       slot.remove();
       continue;
     }
-    // The source is part of the key: an unfinished figure is a new version on
-    // every token and must be rebuilt, while a finished one keeps its canvas,
-    // its orbit angle and its "saved" line across rebuilds.
-    // The streaming flag is part of it too: a dynamic figure mounts differently
-    // before and after the reply settles (`buildHtmlCard`), so the settle commit
-    // must build a card rather than reuse the deferred one.
-    const key = `${options.messageId}|${index}|${options.streaming ? "s" : "c"}|${hashSource(
-      `${spec.kind}\u0000${spec.title}\u0000${spec.pending ? "1" : "0"}\u0000${spec.source}`,
-    )}`;
-    live.add(key);
+    const key = figureKey(spec, index, options);
     let handle = cache.get(key);
     if (!handle) {
       // The slot's identity, not the card's: a placeholder keeps the same

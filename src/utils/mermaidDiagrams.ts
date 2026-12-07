@@ -583,7 +583,20 @@ export function mountDiagrams(
   if (slots.length === 0) return;
   ensureWatching();
 
+  // Every diagram this render produced stays live, not only the one whose
+  // placeholder is still a placeholder: the body is written block by block
+  // while a reply streams (`utils/replyBlocks.ts`), so a card painted by an
+  // earlier flush has already consumed its slot, and pruning by "slots still
+  // present" would release an SVG that is still on screen.
   const live = new Set<string>();
+  const diagramKey = (spec: DiagramSpec, index: number) =>
+    `${options.messageId}|${index}|${hashSource(
+      `${spec.title}\u0000${spec.pending ? "1" : "0"}\u0000${spec.source}`,
+    )}`;
+  for (let index = 0; index < diagrams.length; index += 1) {
+    const spec = diagrams[index];
+    if (spec) live.add(diagramKey(spec, index));
+  }
   for (const slot of slots) {
     const index = Number.parseInt(slot.dataset.mermaidSlot ?? "", 10);
     const spec = diagrams[index];
@@ -591,10 +604,7 @@ export function mountDiagrams(
       slot.remove();
       continue;
     }
-    const key = `${options.messageId}|${index}|${hashSource(
-      `${spec.title}\u0000${spec.pending ? "1" : "0"}\u0000${spec.source}`,
-    )}`;
-    live.add(key);
+    const key = diagramKey(spec, index);
     let handle = cache.get(key);
     const fresh = !handle;
     if (!handle) {
