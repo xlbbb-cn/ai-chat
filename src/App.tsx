@@ -6100,8 +6100,16 @@ export default function App() {
         );
       }
 
+      // The draft belongs to the conversation on screen *now*, so the key is
+      // read from the session ref, never from this callback's closure: a paste
+      // resolves after an `await`, and a memoised callback still holding the
+      // session it was created for spliced the new mention into the
+      // conversation the user had just left — so pasting a screenshot into an
+      // empty composer after "新建对话" (or a switch, when the model deps had not
+      // changed) dragged the previous conversation's mention back with it.
+      const draftSession = sessionIdRef.current;
       const el = textareaRef.current;
-      const draft = composerDraftRef.current.get(sessionId) ?? "";
+      const draft = composerDraftRef.current.get(draftSession) ?? "";
       const caret = el?.selectionStart ?? draft.length;
       const { value, caret: next } = insertMentionTokens(
         draft,
@@ -6110,7 +6118,7 @@ export default function App() {
       );
       // Mirror the new draft immediately: a second paste can land before React
       // commits this one, and it must splice into the text it just produced.
-      composerDraftRef.current.set(sessionId, value);
+      composerDraftRef.current.set(draftSession, value);
       setInput(value);
       closeMention();
       closeSlash();
