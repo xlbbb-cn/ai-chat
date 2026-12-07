@@ -1292,6 +1292,10 @@ function ChatMessageRow({
   const turnStopped =
     isAssistant &&
     (Boolean(noteSplit?.stopped) || message.status === "stopped");
+  // The app lost this turn's terminal event and settled the row itself, or the
+  // process went away mid-answer. Neither is the user pressing Stop, so the
+  // reply must not claim it was stopped — it reads as interrupted.
+  const turnInterrupted = isAssistant && message.status === "interrupted";
   // An attachment is named, never listed: every file is already called by the
   // accent `@name` token in the body (`highlightFileMentions`), so a chip row
   // underneath only repeats it — and repeated the machine path before the
@@ -2037,7 +2041,7 @@ function ChatMessageRow({
             last because it is what ended the turn. The card is a sibling (not
             part of `.message-content`), which also keeps it out of the PDF
             export and out of the markdown pipeline. */}
-        {isAssistant && (systemNotes.length > 0 || turnStopped) && (
+        {isAssistant && (systemNotes.length > 0 || turnStopped || turnInterrupted) && (
           <div className="message-system-notes" role="note">
             <div className="message-system-notes-head">
               <FontAwesomeIcon icon={faCircleInfo} aria-hidden="true" />
@@ -2050,6 +2054,9 @@ function ChatMessageRow({
             ))}
             {turnStopped && (
               <p className="message-system-note">{t("chat.stoppedNote")}</p>
+            )}
+            {turnInterrupted && (
+              <p className="message-system-note">{t("chat.interruptedNote")}</p>
             )}
           </div>
         )}

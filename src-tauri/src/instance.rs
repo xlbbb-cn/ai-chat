@@ -522,7 +522,7 @@ impl Drop for MainConfigLock {
 /// Values that cannot name a live process report `false`; on a platform without
 /// a probe the answer is `true` (assume alive), because a wrongly reclaimed lock
 /// would give the main config two owners.
-fn pid_is_alive(pid: u32) -> bool {
+pub(crate) fn pid_is_alive(pid: u32) -> bool {
     if pid == 0 || pid > i32::MAX as u32 {
         return false;
     }

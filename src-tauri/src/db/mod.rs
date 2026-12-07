@@ -111,6 +111,26 @@ fn init_schema(db: &Connection) -> rusqlite::Result<()> {
         "CREATE INDEX IF NOT EXISTS idx_history_session_id ON history (session_id, id)",
         [],
     )?;
+    // The turns running right now, on disk. The registry is memory-only, so
+    // this table is the only thing that outlives a killed process: the launch
+    // pass reads it to find the turns that never announced their end and marks
+    // their partial rows `interrupted` (see `reap_interrupted`). `owner` is the
+    // owning process id, so a second window sharing this database is never
+    // mistaken for a corpse.
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS open_turns (\
+            turn_id TEXT PRIMARY KEY, \
+            session_id TEXT NOT NULL, \
+            model TEXT NOT NULL DEFAULT '', \
+            owner INTEGER NOT NULL, \
+            started_at INTEGER NOT NULL\
+        )",
+        [],
+    )?;
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_open_turns_session ON open_turns (session_id)",
+        [],
+    )?;
     // Columns of `api_requests` are added after its `CREATE TABLE` below, not
     // here: an `ALTER` that runs before the table exists fails with "no such
     // table" on a fresh database, and the column then never exists at all.
@@ -393,6 +413,7 @@ fn verify_schema(db: &Connection) -> rusqlite::Result<()> {
         ),
         ("session_summaries", &["boundary_text"]),
         ("agent_missions", &["help_notes", "bus_id"]),
+        ("open_turns", &["turn_id", "session_id", "model", "owner", "started_at"]),
     ];
 
     for (table, columns) in REQUIRED {
@@ -445,10 +466,12 @@ pub fn lock_db(state: &crate::AppState) -> std::sync::MutexGuard<'_, Connection>
 mod history;
 mod logs;
 mod monitor;
+mod turns;
 
 pub(crate) use history::*;
 pub(crate) use logs::*;
 pub(crate) use monitor::*;
+pub(crate) use turns::*;
 
 
 /// The payload budget and the recording gate are process-global (the real call

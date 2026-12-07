@@ -292,9 +292,15 @@ pub(super) struct HistoryRow<'a> {
 pub(super) enum TurnConflict {
     /// No turn id: every write appends, exactly as before.
     Append,
-    /// The backend's own terminal write of a turn. It must never clobber a row
-    /// the webview stored: that one carries what the UI actually rendered.
-    KeepExisting,
+    /// The backend's terminal write when the webview may have got there first
+    /// with *less*. A turn whose terminal event never reached the UI is settled
+    /// there from a partial mirror, and under [`Self::KeepExisting`] that
+    /// truncated row then won the conflict for good — the complete text the
+    /// backend had was dropped. The longer text is the better account of the
+    /// same reply, so this replaces a row only when it strictly extends it;
+    /// equal lengths keep the webview's row, which carries the reasoning, tool
+    /// rows and usage the UI actually rendered.
+    Complete,
     /// The webview's write of a turn: it replaces the backend's provisional row.
     Overwrite,
 }
@@ -307,22 +313,29 @@ pub(super) fn insert_history_row(
     const COLUMNS: &str = "session_id, turn_id, role, content, tool_calls, \
         reasoning_content, attachments, injections, error, status, usage_meta, \
         tool_calls_packed, reasoning_packed";
+    // Every upsert writes the same columns; only the rule deciding *whether* it
+    // fires differs (see [`TurnConflict`]).
+    const UPDATABLE: &str = "content = excluded.content, \
+        tool_calls = excluded.tool_calls, \
+        tool_calls_packed = excluded.tool_calls_packed, \
+        reasoning_content = excluded.reasoning_content, \
+        reasoning_packed = excluded.reasoning_packed, \
+        attachments = excluded.attachments, \
+        injections = excluded.injections, \
+        error = excluded.error, \
+        status = excluded.status, \
+        usage_meta = excluded.usage_meta";
     let upsert = match conflict {
-        TurnConflict::Append => "",
-        TurnConflict::KeepExisting => " ON CONFLICT (session_id, turn_id, role) DO NOTHING",
-        TurnConflict::Overwrite => {
-            " ON CONFLICT (session_id, turn_id, role) DO UPDATE SET \
-                content = excluded.content, \
-                tool_calls = excluded.tool_calls, \
-                tool_calls_packed = excluded.tool_calls_packed, \
-                reasoning_content = excluded.reasoning_content, \
-                reasoning_packed = excluded.reasoning_packed, \
-                attachments = excluded.attachments, \
-                injections = excluded.injections, \
-                error = excluded.error, \
-                status = excluded.status, \
-                usage_meta = excluded.usage_meta"
-        }
+        TurnConflict::Append => String::new(),
+        TurnConflict::Overwrite => format!(
+            " ON CONFLICT (session_id, turn_id, role) DO UPDATE SET {}",
+            UPDATABLE
+        ),
+        TurnConflict::Complete => format!(
+            " ON CONFLICT (session_id, turn_id, role) DO UPDATE SET {} \
+             WHERE length(excluded.content) > length(history.content)",
+            UPDATABLE
+        ),
     };
     db.execute(
         &format!(
@@ -438,8 +451,11 @@ pub(crate) fn save_history(
 ///
 /// `Ok(None)` means there was nothing worth keeping — a turn that produced
 /// neither text nor a tool call. `Ok(Some(false))` means the turn already had a
-/// row (the webview got there first, or this runs twice on the same turn),
-/// which is the normal outcome on a healthy turn.
+/// row that says at least as much (the webview got there first, or this runs
+/// twice on the same turn), which is the normal outcome on a healthy turn.
+/// `Ok(Some(true))` on a turn that already had a row means it replaced a
+/// *truncated* one: the webview settled that turn from a partial mirror because
+/// its terminal event never arrived, and this is the complete text.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn save_turn_transcript(
     state: &crate::AppState,
@@ -475,7 +491,9 @@ pub(crate) fn save_turn_transcript(
             status,
             usage_meta,
         },
-        TurnConflict::KeepExisting,
+        // `Complete`, not `KeepExisting`: the webview's row wins when it is the
+        // fuller account, but a truncated one must not bury the real reply.
+        TurnConflict::Complete,
     )
     .map(|(_, written)| Some(written))
     .map_err(|e| e.to_string())

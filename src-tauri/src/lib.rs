@@ -1353,7 +1353,7 @@ impl AppState {
             .turn_seq
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let max_concurrent = config.max_concurrent_turns;
-        self.turns.begin(
+        let base = self.turns.begin(
             app,
             session_id,
             window_id,
@@ -1361,7 +1361,80 @@ impl AppState {
             model,
             config,
             max_concurrent,
-        )
+        )?;
+        self.note_open_turn(session_id, turn_id, model);
+        Ok(base)
+    }
+
+    /// Record a published turn in the on-disk ledger (`db::open_turns`).
+    ///
+    /// Best effort by design: the ledger exists so a *later* launch can tell
+    /// that the turn never ended, so a failed write costs that record and
+    /// nothing else — never the turn the user just started.
+    fn note_open_turn(&self, session_id: &str, turn_id: &str, model: &str) {
+        // No id, nothing to key on: an old client that never minted one simply
+        // goes unrecorded, exactly as before this ledger existed.
+        if turn_id.is_empty() {
+            return;
+        }
+        // The guard is dropped before anything logs: the logger and the database
+        // are independent locks and this module never nests them.
+        let failed = match self.db.lock() {
+            Ok(db) => db::open_turn(
+                &db,
+                turn_id,
+                session_id,
+                model,
+                std::process::id(),
+                util::now_ms(),
+            )
+            .err(),
+            // A poisoned connection is the caller's problem to report; the
+            // ledger simply does not learn about this turn.
+            Err(_) => return,
+        };
+        if let Some(err) = failed {
+            if let Ok(logger) = self.logger.lock() {
+                logger.log(
+                    "WARN",
+                    &format!(
+                        "could not record the open turn: session_id={session_id}, error={err}"
+                    ),
+                );
+            }
+        }
+    }
+
+    /// Forget a turn's ledger row (`db::open_turns`), warning if it cannot.
+    ///
+    /// Called from the one place a turn is unpublished, so the row and the
+    /// registry entry disappear together on every exit path.
+    pub(crate) fn close_open_turn(&self, turn_id: &str) {
+        if turn_id.is_empty() {
+            return;
+        }
+        let failed = match self.db.lock() {
+            Ok(db) => db::close_turn(&db, turn_id).err().map(|err| err.to_string()),
+            Err(_) => Some("database lock poisoned".to_string()),
+        };
+        if let Some(err) = failed {
+            if let Ok(logger) = self.logger.lock() {
+                logger.log(
+                    "WARN",
+                    &format!("could not close the open turn: turn_id={turn_id}, error={err}"),
+                );
+            }
+        }
+    }
+
+    /// Hand a reserved session back after a failure before the turn started.
+    ///
+    /// The registry entry and its ledger row go together: a turn that never ran
+    /// must not look, to the next launch, like one that was interrupted.
+    pub fn release_turn(&self, session_id: &str, turn_id: &str) {
+        if self.turns.release(session_id, turn_id) {
+            self.close_open_turn(turn_id);
+        }
     }
 
     /// [`Self::begin_turn`] for a caller that must not supersede the user's
@@ -1380,7 +1453,7 @@ impl AppState {
             .turn_seq
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let max_concurrent = config.max_concurrent_turns;
-        self.turns.begin_exclusive(
+        let base = self.turns.begin_exclusive(
             app,
             session_id,
             window_id,
@@ -1388,7 +1461,9 @@ impl AppState {
             model,
             config,
             max_concurrent,
-        )
+        )?;
+        self.note_open_turn(session_id, turn_id, model);
+        Ok(base)
     }
 }
 

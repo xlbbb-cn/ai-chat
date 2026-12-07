@@ -1999,7 +1999,7 @@ fn a_turn_is_one_row_however_many_writers_store_it() {
     let (provisional, inserted) = insert_history_row(
         &conn,
         &turn_row(Some("turn-1"), "half an ans", Some("error")),
-        TurnConflict::KeepExisting,
+        TurnConflict::Complete,
     )
     .unwrap();
     assert!(inserted, "the backend's write is the first row of this turn");
@@ -2025,25 +2025,61 @@ fn a_turn_is_one_row_however_many_writers_store_it() {
 }
 
 /// The backend's write is the safety net, never the authority: a turn the
-/// webview already stored keeps the webview's row.
+/// webview already stored with at least as much text keeps the webview's row,
+/// because that one carries what the UI actually rendered.
 #[test]
-fn the_backend_never_overwrites_the_webviews_row() {
+fn the_backend_keeps_a_row_that_says_at_least_as_much() {
     let conn = Connection::open_in_memory().unwrap();
     init_schema(&conn).unwrap();
     insert_history_row(
         &conn,
-        &turn_row(Some("turn-2"), "what the UI shows", None),
+        &turn_row(Some("turn-2"), "what the UI rendered, in full", None),
         TurnConflict::Overwrite,
     )
     .unwrap();
     let (_, replaced) = insert_history_row(
         &conn,
         &turn_row(Some("turn-2"), "what the backend saw", None),
-        TurnConflict::KeepExisting,
+        TurnConflict::Complete,
     )
     .unwrap();
-    assert!(!replaced, "a `DO NOTHING` collision writes nothing");
-    assert_eq!(history_state(&conn), (1, "what the UI shows".to_string()));
+    assert!(!replaced, "a shorter row must not replace the webview's");
+    assert_eq!(
+        history_state(&conn),
+        (1, "what the UI rendered, in full".to_string())
+    );
+}
+
+/// A turn settled from a partial mirror (its terminal event was lost) leaves a
+/// truncated row behind, and that row used to win the conflict for good. The
+/// complete text replaces it — status included, because the reply did finish
+/// and the `stopped` marker was the app's own guess.
+#[test]
+fn a_complete_row_replaces_a_truncated_one() {
+    let conn = Connection::open_in_memory().unwrap();
+    init_schema(&conn).unwrap();
+    insert_history_row(
+        &conn,
+        &turn_row(Some("turn-3"), "half an ans", Some("stopped")),
+        TurnConflict::Overwrite,
+    )
+    .unwrap();
+    let (_, replaced) = insert_history_row(
+        &conn,
+        &turn_row(Some("turn-3"), "the whole answer", None),
+        TurnConflict::Complete,
+    )
+    .unwrap();
+    assert!(replaced, "the complete text wins over the truncated one");
+    assert_eq!(history_state(&conn), (1, "the whole answer".to_string()));
+    let status: Option<String> = conn
+        .query_row(
+            "SELECT status FROM history WHERE turn_id = 'turn-3'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(status, None, "a finished turn carries no failure marker");
 }
 
 /// Every legacy row, and every user message, has no turn id — and must keep

@@ -706,6 +706,38 @@ fn run_launch_pass(app: &tauri::AppHandle) -> (MaintenancePhase, i64, i64) {
             );
         }
     }
+    // The turns the last run never finished: their owner is gone, so whatever
+    // they left on disk is a partial reply. Mark it before anything reads the
+    // transcript, so a killed turn reads as interrupted instead of as a normal
+    // answer that happens to stop mid-sentence. Cheap enough for every launch —
+    // the table holds the running turns and nothing else.
+    let reaped = match state.db.lock() {
+        Ok(db) => {
+            // This process has no turns yet — the pass runs before the window
+            // exists — so its own pid is not evidence that a row's owner is
+            // alive: a reused pid would otherwise hide a dead turn for a day.
+            let mine = std::process::id();
+            crate::db::reap_interrupted(&db, crate::util::now_ms(), &|pid| {
+                pid != mine && crate::instance::pid_is_alive(pid)
+            })
+        }
+        Err(_) => Ok(Default::default()),
+    };
+    match reaped {
+        Ok(report) if report.turns > 0 => state.logger.lock().unwrap().log(
+            "INFO",
+            &format!(
+                "Interrupted turns: closed {} turn(s) the last shutdown left open, {} row(s) marked",
+                report.turns, report.rows
+            ),
+        ),
+        Ok(_) => {}
+        Err(err) => state
+            .logger
+            .lock()
+            .unwrap()
+            .log("WARN", &format!("Could not close the turns left open: {err}")),
+    }
     let (size, reclaimable, prunable) = match state.db.lock() {
         Ok(db) => (
             db_size_bytes(&db),

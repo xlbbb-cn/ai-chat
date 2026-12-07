@@ -453,7 +453,7 @@ export class BackgroundTurnDriver {
    * proved it): its terminal event can never arrive, so the reply is persisted
    * from what the driver accumulated instead of being lost with the badge.
    */
-  settleExternally(status: "stopped" | "error" = "stopped", err?: string): void {
+  settleExternally(status: "interrupted" | "error" = "interrupted", err?: string): void {
     if (this.settled) return;
     this.settle(status, err);
   }
@@ -900,17 +900,26 @@ export class BackgroundTurnDriver {
     return meta;
   }
 
-  private settle(status: "done" | "error" | "stopped", err?: string): void {
+  private settle(
+    status: "done" | "error" | "stopped" | "interrupted",
+    err?: string
+  ): void {
     if (this.settled) return;
     this.settled = true;
 
     const turnUsage = this.settleTurnStats();
     const isError = status === "error";
+    // An interrupted turn is neither the model failing nor the user pressing
+    // Stop: it is the app losing the turn (a terminal event that never arrived,
+    // a process that went away). It is its own word in the transcript, and it
+    // still notifies — nothing else would tell the user the reply they left
+    // running has stopped.
+    const failed = isError || status === "interrupted";
     // The same rules as the foreground (`settleInFlight`): a stopped turn
     // cancels what it was doing, a step that never started stays skipped, and a
     // sub-agent torn down by Stop is not a failed sub-agent.
     const finalToolCalls = this.toolCalls.map((e) =>
-      settleInFlight(e, isError ? "error" : status === "stopped" ? "cancelled" : "done")
+      settleInFlight(e, isError ? "error" : status === "done" ? "done" : "cancelled")
     );
     this.content = stripControlMarkers(this.content);
     if (status === "stopped") {
@@ -929,7 +938,12 @@ export class BackgroundTurnDriver {
         this.content
           .split("\n")
           .find((line) => line.trim() && !line.trim().startsWith("[System]")) ?? "";
-      this.host.notifySettled(this.sessionId, !isError, isError ? err ?? "" : notifyLine);
+      const detail = isError
+        ? err ?? ""
+        : status === "interrupted"
+          ? err ?? this.host.translate("chat.interruptedNote")
+          : notifyLine;
+      this.host.notifySettled(this.sessionId, !failed, failed ? detail : notifyLine);
     }
 
     const deliveredInjections = this.injections;
@@ -951,7 +965,9 @@ export class BackgroundTurnDriver {
         undefined,
         deliveredInjections.length > 0 ? JSON.stringify(deliveredInjections) : undefined,
         isError ? err : undefined,
-        isError ? "error" : status === "stopped" ? "stopped" : undefined,
+        // The row's status is the settle reason itself: `done` carries none, and
+        // the other three are the distinct words the transcript renders.
+        status === "done" ? undefined : status,
         turnUsage,
         // The backend stored this turn's row when it ended; this one replaces it.
         this.turnId
@@ -975,6 +991,7 @@ export class BackgroundTurnDriver {
               streaming: false,
               ...(isError ? { error: err, status: "error" as const } : {}),
               ...(status === "stopped" ? { status: "stopped" as const } : {}),
+              ...(status === "interrupted" ? { status: "interrupted" as const } : {}),
               ...(finalToolCalls.length ? { tool_calls: finalToolCalls } : {}),
               ...(turnUsage ? { usage_meta: turnUsage } : {}),
             }

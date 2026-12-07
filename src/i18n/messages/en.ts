@@ -397,6 +397,7 @@ const en = {
     injected: "Added mid-turn",
     systemNotes: "System notes",
     stoppedNote: "Generation stopped",
+    interruptedNote: "Generation interrupted (cut off before it finished)",
     foldMore: "Show more",
     // A file path inside a reply: accent like a mention, click reveals.
     filePathRevealTitle: "Click to reveal this file in the file manager",

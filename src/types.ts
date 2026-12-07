@@ -315,7 +315,13 @@ export interface Message {
    * turns whose visible output stays usable but which should not be treated
    * as a completed reply. `undefined` means a normal completed turn.
    */
-  status?: "done" | "error" | "stopped";
+  /**
+   * `interrupted` is the app's own verdict, not the user's: the terminal event
+   * never arrived, or the process went away mid-answer, and the row was settled
+   * from what was on screen. It is kept apart from `stopped` so a reply the user
+   * ended never looks like one the app lost.
+   */
+  status?: "done" | "error" | "stopped" | "interrupted";
   /** Database row id from history table (only for persisted messages). */
   dbId?: number;
   /**

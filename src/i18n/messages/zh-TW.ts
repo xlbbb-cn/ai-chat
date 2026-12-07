@@ -350,6 +350,7 @@ const zhTW: Messages = {
     injected: "本輪內追加",
     systemNotes: "系統提示",
     stoppedNote: "生成已停止",
+    interruptedNote: "生成已中斷（未跑完就被切斷）",
     foldMore: "展開",
     // 回覆內文中的檔案路徑：與 @mention 同色強調，點擊在檔案總管中定位。
     filePathRevealTitle: "點擊在檔案總管中定位此檔案",

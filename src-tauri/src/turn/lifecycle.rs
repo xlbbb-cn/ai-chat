@@ -253,6 +253,13 @@ impl TurnEndGuard {
             .state::<AppState>()
             .turns
             .remove_if(self.turn.window_id);
+        // The on-disk ledger entry ends with the base. Keyed by the turn id, so
+        // a winding-down turn erases only its own row: the newer turn that took
+        // the session over keeps its own entry, and so does every turn of
+        // another session.
+        self.app
+            .state::<AppState>()
+            .close_open_turn(&self.turn.turn_id);
         crate::events::emit(
             &self.app,
             events::TURN_STATE,

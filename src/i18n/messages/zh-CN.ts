@@ -350,6 +350,7 @@ const zhCN: Messages = {
     injected: "本轮内追加",
     systemNotes: "系统提示",
     stoppedNote: "生成已停止",
+    interruptedNote: "生成已中断（未跑完就被切断）",
     foldMore: "展开",
     // 回复正文中的文件路径：与 @mention 同色强调，点击在文件管理器中定位。
     filePathRevealTitle: "点击在文件管理器中定位此文件",

@@ -2259,7 +2259,9 @@ export default function App() {
         const info = live.get(sid);
         if (info && info.turn_id === driver.turnId) continue;
         if (driver.idleFor() < 8000) continue;
-        driver.settleExternally("stopped");
+        // Not `stopped`: the user never pressed Stop, the app lost the turn's
+        // terminal event. The row says so, and keeps the reply it does have.
+        driver.settleExternally("interrupted");
       }
       // …and a running turn nobody drives gets a driver, so switching to it
       // shows the live output with a working Stop.
@@ -4424,8 +4426,18 @@ export default function App() {
       resetEmbeddedAgents();
 
       const lastMsg = msgs.length > 0 ? msgs[msgs.length - 1] : null;
-      if (lastMsg?.role === "user") {
-        setPendingRetryMessageId(lastMsg.id);
+      // A reply the app itself cut off leaves either nothing (the process died
+      // before a word was stored) or a bare interrupted marker. Both mean the
+      // user's last message never got its answer, so the retry affordance
+      // belongs on that message — retrying discards the marker with the rest of
+      // the cut-off attempt.
+      const cutOff =
+        lastMsg?.role === "assistant" &&
+        lastMsg.status === "interrupted" &&
+        !(typeof lastMsg.content === "string" ? lastMsg.content.trim() : "");
+      const retryTarget = cutOff ? msgs[msgs.length - 2] : lastMsg;
+      if (retryTarget?.role === "user") {
+        setPendingRetryMessageId(retryTarget.id);
       } else {
         setPendingRetryMessageId(null);
       }

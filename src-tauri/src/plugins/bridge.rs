@@ -1171,7 +1171,7 @@ fn chat_send(caller: &Caller, args: &Args) -> Result<Value, String> {
     let (row_id, messages) = match outcome {
         Ok(written) => written,
         Err(err) => {
-            state.turns.release(&session_id, &turn_id);
+            state.release_turn(&session_id, &turn_id);
             return Err(err);
         }
     };
