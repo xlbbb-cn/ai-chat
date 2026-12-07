@@ -438,6 +438,57 @@ fn the_creation_manual_settings_example_parses() {
     }
 }
 
+/// The manual is the only place a plugin author learns the bridge exists: if
+/// the section leaves, `ipc/call` is undiscoverable and the bridge becomes dead
+/// weight. Assert what a plugin actually types — and that the levels the manual
+/// prints are still the levels the bridge enforces.
+#[test]
+fn the_creation_manual_documents_the_ipc_bridge() {
+    let manual = crate::prompt::plugin_manual();
+    for needle in [
+        "## Calling the app: the IPC bridge",
+        crate::plugins::bridge::TOPIC_CALL,
+        crate::plugins::bridge::TOPIC_REPLY,
+        "ipc.status",
+        "session_busy",
+        "\"ipc\": {",
+    ] {
+        assert!(
+            manual.contains(needle),
+            "the manual no longer carries {needle}"
+        );
+    }
+    for (verb, level) in [
+        ("chat.messages", crate::plugins::bridge::Level::Read),
+        ("chat.new", crate::plugins::bridge::Level::Write),
+        ("chat.append", crate::plugins::bridge::Level::Write),
+        ("chat.send", crate::plugins::bridge::Level::Turn),
+        ("chat.stop", crate::plugins::bridge::Level::Turn),
+    ] {
+        assert!(manual.contains(verb), "the manual no longer names {verb}");
+        assert_eq!(
+            crate::plugins::bridge::level_of(verb),
+            Some(level),
+            "{verb} changed level, but the manual's table still says {level:?}"
+        );
+    }
+    assert_eq!(
+        crate::plugins::bridge::level_of("ipc.status"),
+        Some(crate::plugins::bridge::Level::Read)
+    );
+
+    // The block a plugin pastes into `plugin.json` has to load: a doc example
+    // that does not parse is exactly how `unknown field` reaches a user.
+    let start = manual.find("\"ipc\": {").expect("the manifest block");
+    let rest = &manual[start + "\"ipc\":".len()..];
+    let block = &rest[..rest.find("\n}").expect("the block closes") + 2];
+    let policy: crate::plugins::bridge::IpcPolicy =
+        serde_json::from_str(block).expect("the manual's ipc block parses");
+    assert!(policy.enabled, "an example that is off teaches nothing");
+    assert!(!policy.turns, "the example must not ask for turns");
+    assert!(policy.allow.iter().any(|name| name == "ipc.status"));
+}
+
 // ─── Host environment mount ──────────────────────────────────────────────────
 
 /// A plugin child gets the same host mount `run_shell` gets: the app-data
