@@ -2053,7 +2053,10 @@ export default function App() {
         });
         bumpDrivers();
       });
-      driver.onTranscript(() => bumpDrivers());
+      // Deliberately no `onTranscript → bumpDrivers` here: a driver's token
+      // stream must never re-render this window. The conversation the user is
+      // watching mirrors it through its own subscription (the driver-visible
+      // effect), and every other conversation needs nothing rendered at all.
       bumpDrivers();
     },
     [bumpDrivers]
@@ -2774,6 +2777,13 @@ export default function App() {
   // shows the driver's live transcript instead of the database snapshot; the
   // subscription streams its updates into the visible state until the turn
   // settles (the driver's `onSettled` handles the final commit).
+  //
+  // Two halves on purpose. Adopting a turn is a switch-sized event, so it may
+  // reset the foreground machinery and the composer; mirroring its transcript
+  // re-subscribes whenever the owner of the visible session changes, and must
+  // never touch what the user is typing.
+  //
+  // (1) Adopt the turn: same resets a history load performs.
   useEffect(() => {
     const driver = driversRef.current.get(sessionId);
     if (!driver) return;
@@ -2781,7 +2791,6 @@ export default function App() {
     // load performs: the driver owns this session's turn, so the foreground
     // machinery must not fight it.
     sessionIdRef.current = sessionId;
-    setMessages(driver.getMessages());
     setStreaming(false);
     setPendingRetryMessageId(null);
     setAgentStatuses({});
@@ -2801,10 +2810,23 @@ export default function App() {
     // holding, not whatever the previous chat left in the box.
     setInput(composerDraftRef.current.get(sessionId) ?? "");
     followBottomRef.current = true;
-    const unlisten = driver.onTranscript((next) => setMessages(next));
-    return () => {
-      unlisten();
-    };
+  }, [sessionId]);
+
+  // (2) Mirror its transcript — the only path a background turn has to this
+  // conversation's screen. Re-subscribed on ownership changes only: the driver
+  // coalesces its own notifications (see `EMIT_INTERVAL_MS`), so this is no
+  // longer driven by the token rate.
+  useEffect(() => {
+    const driver = driversRef.current.get(sessionId);
+    if (!driver) return;
+    setMessages(driver.getMessages());
+    setPendingInjections(driver.getPendingInjections());
+    return driver.onTranscript((next) => {
+      setMessages(next);
+      // Queued injections are driver state too: one appears (and is consumed)
+      // without any render of its own.
+      setPendingInjections(driver.getPendingInjections());
+    });
   }, [sessionId, driversVersion]);
 
   // ── Multi-session: the visible conversation's own model settings ─────────
@@ -3968,14 +3990,22 @@ export default function App() {
   }, [sessionId]);
 
   // Background tool tasks are turn-scoped, but a session switch (or a reloaded
-  // window) must never show another chat's tasks.
+  // window) must never show another chat's tasks. The read is cancelled on the
+  // next switch: two requests race, and the older one landing last used to
+  // paint the conversation the user just left over the one they opened.
   useEffect(() => {
     setBackgroundTasks([]);
     setBackgroundWaiting(0);
     if (!sessionId) return;
+    let cancelled = false;
     listBackgroundTasks(sessionId)
-      .then(setBackgroundTasks)
+      .then((tasks) => {
+        if (!cancelled) setBackgroundTasks(tasks);
+      })
       .catch((err) => console.error("Failed to load background tasks", err));
+    return () => {
+      cancelled = true;
+    };
   }, [sessionId]);
 
   // Safety net for the turn boundary. Tasks are turn-scoped, so once the turn
@@ -3985,14 +4015,18 @@ export default function App() {
   // them and zero the waiting chip, so a missed or late event can never leave
   // the panel spinning on work that is already gone.
   useEffect(() => {
-    if (streaming) return;
+    // A turn owned by a background driver is not `streaming` in this window,
+    // yet it is just as alive: its tasks (and the servers they started) live
+    // until the backend tears that turn down, so the net must not clear them.
+    const owner = driversRef.current.get(sessionId);
+    if (streaming || (owner && !owner.isSettled())) return;
     setBackgroundTasks((prev) =>
       prev.some((task) => task.status === "running")
         ? prev.filter((task) => task.status !== "running")
         : prev
     );
     setBackgroundWaiting(0);
-  }, [streaming]);
+  }, [streaming, sessionId, driversVersion]);
 
   // ── The plan, and how long this conversation has been quiet ────────────────
   // One read per (session, turn end): the resume strip above the composer and
@@ -4272,7 +4306,9 @@ export default function App() {
       );
       bumpDrivers();
     });
-    driver.onTranscript(() => bumpDrivers());
+    // No transcript → bump: the token stream of a turn that now belongs to a
+    // driver must not re-render the window the user switched to. Ownership
+    // changes are the only thing this state exists for.
     bumpDrivers();
 
     // Reset the foreground for the next conversation, like `clearChat`.
@@ -6982,7 +7018,11 @@ export default function App() {
               m.role === "user" && m.id === pendingRetryMessageId && !streaming;
             const newest = m.id === messages[messages.length - 1]?.id;
             return m.role === "tool_group" ? (
-              <ToolCallGroup key={m.id} message={m} onCancelBackground={handleCancelBackgroundTask} />
+              <ToolCallGroup
+                key={m.id}
+                toolCalls={m.tool_calls}
+                onCancelBackground={handleCancelBackgroundTask}
+              />
             ) : (
               // One row failing to render must not blank the transcript, so
               // every message gets its own boundary.

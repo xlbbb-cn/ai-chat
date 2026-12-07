@@ -43,6 +43,12 @@ import {
 } from "../utils/mermaidDiagrams";
 import { mentionDisplayName } from "../composerFiles";
 import { splitBubbles } from "../bubbles";
+import { renderMarkdownBlocks } from "../utils/markdownBlocks";
+import {
+  writeReplyBlocks,
+  writeReplyBulk,
+  type MountedBubble,
+} from "../utils/replyBlocks";
 import {
   openWorkspaceTarget,
   readWorkspaceImage,
@@ -233,6 +239,22 @@ function renderMarkdown(instance: MarkdownIt, source: string): string {
  */
 function renderPlainText(source: string): string {
   return `<div class="message-plain-text">${escapeHtml(source)}</div>`;
+}
+
+/**
+ * Render one bubble as the list of top-level blocks it is made of.
+ *
+ * Same contract as `renderMarkdown`: markdown-it, highlight.js and KaTeX are all
+ * driven by the message text, and a throw here must not blank the transcript, so
+ * a failure degrades to the escaped literal text as a single block.
+ */
+function renderMarkdownBlocksSafe(source: string): string[] {
+  try {
+    return renderMarkdownBlocks(md, source);
+  } catch (error) {
+    console.error("Markdown rendering failed", error);
+    return [`<pre class="markdown-fallback">${escapeHtml(source)}</pre>`];
+  }
 }
 
 /**
@@ -1311,14 +1333,18 @@ function ChatMessageRow({
   const replyStreaming = isAssistant && Boolean(message.streaming);
   const katexReady = useKatexReady();
   const rendered = useMemo<{
+    /** Per bubble, the html of each of its top-level blocks (`utils/replyBlocks.ts`). */
+    blocks: string[][] | null;
     html: string;
     figures: FigureSpec[];
     diagrams: DiagramSpec[];
   }>(() => {
     // The user's own text is rendered literally: no markdown rules at all, so
-    // a typed `**bold**` or `![a](b)` stays those characters.
+    // a typed `**bold**` or `![a](b)` stays those characters. It is written in
+    // one piece: a user turn never streams, so there is nothing to patch.
     if (!isAssistant) {
       return {
+        blocks: null,
         html: renderPlainText(streamedMainContent),
         figures: [],
         diagrams: [],
@@ -1329,25 +1355,34 @@ function ChatMessageRow({
     // its own, and the wrapper div is the only markup this file adds — the
     // stylesheet spaces two consecutive bubbles. A reply without the marker
     // yields exactly one block, so the ordinary case is unchanged.
+    //
+    // The markdown is rendered per *top-level block* rather than per bubble:
+    // while a reply streams only its last block can change (markdown is line
+    // oriented), so the body can be repainted a node at a time instead of being
+    // rewritten whole — see `utils/replyBlocks.ts`. Joining the blocks is
+    // byte-identical to one whole-pass render; `.data/scripts/blocks-probe.ps1`
+    // checks that across every construct this transcript draws.
     const figures: FigureSpec[] = [];
     const diagrams: DiagramSpec[] = [];
-    const html = splitBubbles(streamedMainContent)
-      .map((block) => {
-        const extracted = extractFigures(block, { streaming: replyStreaming });
-        // Mermaid runs second: an ordinary fence survives `extractFigures`
-        // verbatim, so both kinds of drawing can share one reply.
-        const drawn = extractDiagrams(extracted.markdown, {
-          streaming: replyStreaming,
-        });
-        figures.push(...extracted.figures);
-        diagrams.push(...drawn.diagrams);
-        return `<div class="reply-bubble">${renderMarkdown(md, drawn.markdown)}</div>`;
-      })
+    const blocks = splitBubbles(streamedMainContent).map((block) => {
+      const extracted = extractFigures(block, { streaming: replyStreaming });
+      // Mermaid runs second: an ordinary fence survives `extractFigures`
+      // verbatim, so both kinds of drawing can share one reply.
+      const drawn = extractDiagrams(extracted.markdown, {
+        streaming: replyStreaming,
+      });
+      figures.push(...extracted.figures);
+      diagrams.push(...drawn.diagrams);
+      return renderMarkdownBlocksSafe(drawn.markdown);
+    });
+    const html = blocks
+      .map((bubble) => `<div class="reply-bubble">${bubble.join("")}</div>`)
       .join("");
-    return { html, figures, diagrams };
+    return { blocks, html, figures, diagrams };
     // `katexReady` re-renders math that fell back to raw text while the module
     // was still loading.
   }, [streamedMainContent, replyStreaming, isAssistant, katexReady]);
+  const renderedBlocks = rendered.blocks;
   const renderedMainContent = rendered.html;
   const figures = rendered.figures;
   const diagrams = rendered.diagrams;
@@ -1454,6 +1489,8 @@ function ChatMessageRow({
   const contentRef = useRef<HTMLDivElement>(null);
   const streamedTextRef = useRef("");
   const renderedHtmlRef = useRef("");
+  /** What is in the body right now, so a flush can patch only the tail. */
+  const mountedBlocksRef = useRef<MountedBubble[]>([]);
   /** The streaming flag the mounted cards were built with (see the rebuild below). */
   const mountedStreamingRef = useRef(false);
   const appliedSkillNamesRef = useRef("");
@@ -1491,7 +1528,25 @@ function ChatMessageRow({
     // restarting on every token. Its slots only exist in a freshly written tree.
     const streamingChanged = mountedStreamingRef.current !== replyStreaming;
     if (htmlChanged || streamingChanged) {
-      el.innerHTML = renderedMainContent;
+      // The body is written a block at a time while a reply streams: only the
+      // tail block can change, so completed blocks keep their nodes — a text
+      // selection inside one survives the next token, and a mounted figure card
+      // is never swapped back in (an `iframe` card would reload its document).
+      // A settle repaints everything instead, because a dynamic figure draws
+      // differently once the turn is over.
+      if (renderedBlocks && streamingChanged) {
+        mountedBlocksRef.current = writeReplyBulk(el, renderedBlocks);
+      } else if (renderedBlocks) {
+        mountedBlocksRef.current = writeReplyBlocks(
+          el,
+          renderedBlocks,
+          mountedBlocksRef.current,
+        );
+      } else {
+        // A user turn is written once and never patched.
+        el.innerHTML = renderedMainContent;
+        mountedBlocksRef.current = [];
+      }
       renderedHtmlRef.current = renderedMainContent;
       mountedStreamingRef.current = replyStreaming;
       // A figure card is cached by its source hash, so the rebuild a streamed
@@ -1900,7 +1955,7 @@ function ChatMessageRow({
         )}
         {isAssistant && (
           <ToolCallGroup
-            message={message}
+            toolCalls={message.tool_calls}
             onCancelBackground={onCancelBackground}
           />
         )}
@@ -1908,6 +1963,7 @@ function ChatMessageRow({
           <BackgroundTaskGroup
             tasks={backgroundTasks}
             waiting={backgroundWaiting ?? 0}
+            sessionId={sessionId}
             onCancelTask={onCancelBackground}
           />
         )}

@@ -9,6 +9,44 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.13.7](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.7) — 2026-12-07
+
+### 新增
+
+- **figures**: save a Mermaid diagram as PNG ([`582fb0a`](https://github.com/xlbbb-cn/ai-chat/commit/582fb0a3599dce9dd9a747e34d0d1fd0fcd2fa43))
+  - figureCard 抽出 createCardFrame：frame / viewport / 标题栏 / 状态行 / 动作区 的骨架成为共享原语，mermaidDiagrams 不再自己搭一遍（两边一旦各搭一份， 「卡片是什么」就会慢慢分叉）；addButton / saveStatus 一并导出，另加 savePngAs 收掉 svg / carve / flow 三处逐字重复的保存代码。
+  - 按 viewBox 栅格化 2×、底色取 --c-surface：Mermaid 已把当前调色板烤进 SVG， 所以存下来的是屏幕上那张图，不是导出的打印色板。宽图在 scroll 模式下的 inline 宽度只作用于显示层，PNG 仍是完整图，不会被视口裁掉。
+  - 首帧渲染落定前按钮禁用，渲染失败保持禁用；png 在点击时才查 svg —— 主题切换 会把那个节点换掉，不能拿构建时的引用去栅格化；另设 saving 闸，重绘落在保存 途中也不会重复写文件。
+  - 文件名沿用同一个白名单（与 figures.rs::sanitize_slug 对齐）：围栏标题是纯 ASCII slug 就用它，否则 diagram-<n>；白名单从 figureSlug 抽成 slugOr 共用。
+  - 「保存全部图片」现在也覆盖图表：handles 换成 savers + registerFigureSave， 图表注册自己的保存动作，消息级按钮的显示条件补上 diagrams —— 否则一条只有 图表的回复会既没有按钮，也点不到任何东西。
+  - 文档：interface-design 的 Mermaid 一节由「Same frame, no save action」改成 同一套动作，并写明「保存跟屏幕、导出跟页面」这条分工；workflow 记下骨架只准 走 createCardFrame，modules 与 wiki 中英各补一句。
+  - 校验：`npx tsc --noEmit && npx vite build` 通过；真机保存一次得到 figures/diagram-1.png（1191×1662，奶油底，内容完整未裁切）。
+
+### 性能
+
+- **transcript**: repaint only the tail block of a streaming reply ([`0b3ec9a`](https://github.com/xlbbb-cn/ai-chat/commit/0b3ec9a7a6381ca27f1ee2c9d8390a5376642970))
+  - 新增 src/utils/markdownBlocks.ts：按 markdown-it 自己的顶层 token 分组逐块渲染， 而不是按空行切（列表、表格、围栏、引用里都有会被手写切分器切断的换行）。 blocks.join("") 与整段一次性渲染逐字节相同，这是增量写入成立的前提。
+  - 新增 src/utils/replyBlocks.ts：DOM 侧的增量写入（bulk / tail 两条路径）。气泡仍是 .reply-bubble、块元素仍是它的直接子节点，不加包装层，样式表零改动；只有从最后一个 变化的块起才重新解析并替换，其余节点原地保留。变化不在尾部（重试、编辑、重载）或 结构变化（块被合并/减少）时回落到整段重写。
+  - ChatMessage：渲染 memo 输出按块分组的 html，layout effect 经 replyBlocks 写入；settle 仍整段重画（动态图在回合结束后画法不同），用户消息仍一次性写入。
+  - figureCard / mermaidDiagrams：把"本轮渲染产生的每个 spec"都算作 live，而不是只看 "还留着占位符的那些"。增量写入之后，先前挂好的图已经没有占位符了，按旧口径 prune 会把仍在屏幕上的 canvas / SVG 释放掉。
+- **transcript**: per-session background work and cheaper streaming rows ([`248d9a2`](https://github.com/xlbbb-cn/ai-chat/commit/248d9a21d71a36d4c425f24e41a0cc5d7e46d9a8))
+  - backgroundTurns：transcript 通知合并到约 33ms 一次（EMIT_INTERVAL_MS）； arm / inject / settle 仍同步 emit，dispose 取消挂起定时器 —— 落库与终态一帧不丢。
+  - App：去掉 driver.onTranscript → bumpDrivers；bumpDrivers 只留在所有权变化处 （接管 / 结算 / 重挂），后台会话的 token 速率不再到达 App。
+  - App：adoption effect 拆成两半 —— [sessionId] 负责前台重置与草稿回填， [sessionId, driversVersion] 只负责订阅并镜像 transcript，重订阅不再碰输入框。
+  - serve.rs：ServeProcessInfo 增加 session_id（ServeProcess 本来就有），snapshot 带出； 补单测断言两个会话的进程互不覆盖。
+  - BackgroundTaskGroup：按 sessionId 过滤 serve 与 task，live 判定改用过滤后的集合； ChatMessage 把会话 id 传下去。
+  - App：listBackgroundTasks 加取消标志，切会话不再被旧请求覆盖；turn 边界安全网把 driver 拥有的 turn 也算活着；driver 订阅 background-task-state，切回时消息里的 任务行随 transcript 一起恢复。
+  - ToolCallGroup：prop 从整条 message 收窄为 tool_calls（流式时 message 每帧换新对象， prop 带上它会让 memo 永远失效），并 memo 化。
+  - BackgroundTaskGroup / TodoList：memo 化 —— 流式 flush 不再带动它们的子树，也不再 每次 flush 打断 BackgroundTaskGroup 的 serve 轮询与渲染。
+
+### 杂项
+
+- **gitignore**: ignore the workspace figures folder ([`b4e6b86`](https://github.com/xlbbb-cn/ai-chat/commit/b4e6b867d091ce34a14d63afceeb42dbea31eb46))
+  - 存图的落点是 <workspace>/figures/（figures.rs::figures_root），仓库本身当开发 工作区时这些图会直接写进根目录；与 .data/、docs/site/wiki/ 同类，是本地生成的 产物，不该进仓库。
+  - 顺手把根目录已经出现的那张测试图排除在外，文件本身没删。
+
+**完整对比**：[v3.13.6...v3.13.7](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.6...v3.13.7)
+
 ## [v3.13.6](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.6) — 2026-12-06
 
 ### 新增

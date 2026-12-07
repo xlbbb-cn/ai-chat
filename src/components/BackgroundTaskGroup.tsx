@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { FontAwesomeIcon, faChevronDown, faXmark } from "../icons";
 import { listServeProcesses, stopServeProcess } from "../api";
 import type { BackgroundTaskState, ServeProcessInfo } from "../types";
@@ -13,6 +13,11 @@ interface Props {
     tasks: BackgroundTaskState[];
     /** Rounds currently blocked waiting on a background result. */
     waiting: number;
+    /** The conversation this panel belongs to — it sits in that reply's
+     *  transcript, so it shows that conversation's servers and nothing else.
+     *  Absent only for a caller that has no session (then nothing is filtered:
+     *  hiding a server the user cannot stop would be worse). */
+    sessionId?: string;
     /** Stop a running task — its whole process tree is terminated. */
     onCancelTask?: (taskId: string) => void;
 }
@@ -29,17 +34,30 @@ const SLOW_POLL_MS = 5000;
  * to the model, and a stopped serve process is past tense — neither belongs in
  * a live monitor, so as the last of them ends the whole box unmounts.
  *
+ * Scoped to the one conversation the panel is rendered in: the tasks are
+ * filtered by `session_id` upstream and the serve processes here, because the
+ * panel sits inside that reply's transcript and must not report work that
+ * belongs to another chat.
+ *
  * (This is the only place either is shown: the composer and the tools panel no
  * longer list them.)
  */
-export function BackgroundTaskGroup({ tasks, waiting, onCancelTask }: Props) {
+function BackgroundTaskGroupCard({ tasks, waiting, sessionId, onCancelTask }: Props) {
     const { t } = useI18n();
     const [open, setOpen] = useState(false);
     const [serves, setServes] = useState<ServeProcessInfo[]>([]);
     const [stopping, setStopping] = useState<string | null>(null);
     const [now, setNow] = useState(() => Date.now());
 
-    const runningServes = serves.filter((process) => process.state === "running");
+    // The registry is global; this panel is not. A serve process lives until
+    // the turn that spawned it ends, so with several conversations running that
+    // turn outlives a switch away — and its server was listed here, inside the
+    // other conversation, as if it belonged to it.
+    const runningServes = serves.filter(
+        (process) =>
+            process.state === "running" &&
+            (!sessionId || process.session_id === sessionId),
+    );
     const runningTasks = tasks.filter((task) => task.status === "running");
     const hasRunningServe = runningServes.length > 0;
     const live = hasRunningServe || runningTasks.length > 0 || waiting > 0;
@@ -231,3 +249,12 @@ export function BackgroundTaskGroup({ tasks, waiting, onCancelTask }: Props) {
         </section>
     );
 }
+
+/**
+ * Memoised on purpose: mounted under the newest assistant row, which
+ * re-renders on every streamed token. Its inputs are the task list (a state
+ * array whose identity only changes with a real task event), the waiting
+ * count and two stable callbacks, so a text flush leaves this card alone —
+ * and with it the two-second serve poll and its own render work.
+ */
+export const BackgroundTaskGroup = memo(BackgroundTaskGroupCard);

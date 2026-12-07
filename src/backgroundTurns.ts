@@ -26,6 +26,7 @@ import {
 } from "./api";
 import type { TurnSnapshot } from "./api";
 import type {
+  BackgroundTaskState,
   ChatInjection,
   ConfirmRequest,
   Message,
@@ -34,6 +35,18 @@ import type {
 } from "./types";
 import { stripControlMarkers, stripTrailingControlMarkers } from "./turnMarkers";
 import { isActiveStatus, settleInFlight } from "./toolKinds";
+
+/**
+ * Longest gap between two transcript notifications of one driver.
+ *
+ * A background turn deliberately bypasses the foreground's `TokenPacer` (it
+ * streams at provider speed — see `pacing.ts`), so a fast endpoint hands it
+ * hundreds of patches a second and every patch used to notify the App, which
+ * re-rendered the whole window. Three conversations streaming at once meant
+ * hundreds of full renders per second and typing in the composer stalled behind
+ * them. ~30 notifications a second still reads as live text.
+ */
+const EMIT_INTERVAL_MS = 33;
 
 export interface TurnStats {
   started_at: number;
@@ -101,6 +114,8 @@ export class BackgroundTurnDriver {
   private pendingTerminal: { status: "done" | "error" | "stopped"; err?: string } | null = null;
   /** When this driver last consumed an event of its turn (0 = never). */
   private lastEventAt = 0;
+  /** Pending coalesced transcript notification (see `EMIT_INTERVAL_MS`). */
+  private emitTimer: number | null = null;
 
   private unlisteners: UnlistenFn[] = [];
   private transcriptListeners = new Set<TranscriptListener>();
@@ -286,6 +301,14 @@ export class BackgroundTurnDriver {
         if (!guard() || !forSession(e.payload)) return;
         this.onInjected(e.payload.items ?? []);
       }),
+      // A `run_in_background` row of this turn. The App's own listener paints
+      // the visible copy while the user watches this session; this one keeps
+      // the driver's transcript in step, so switching back to a turn that is
+      // still running shows the work it started instead of forgetting it.
+      listen<BackgroundTaskState>("background-task-state", (e) => {
+        if (!guard() || !forSession(e.payload)) return;
+        this.onBackgroundTask(e.payload);
+      }),
       // Sub-agent mission rows: terminal states + activity. Token streams are
       // appended to the row summary (capped) so a background mission still
       // shows progress without the foreground's 400 ms buffer machinery.
@@ -452,6 +475,7 @@ export class BackgroundTurnDriver {
 
   dispose(): void {
     this.settled = true;
+    this.cancelEmit();
     this.unlisteners.forEach((fn) => fn());
     this.unlisteners = [];
     this.transcriptListeners.clear();
@@ -482,7 +506,33 @@ export class BackgroundTurnDriver {
   }
 
   private emit(): void {
+    // An immediate notification supersedes a queued one: listeners always get
+    // the current transcript, so the timer has nothing left to say.
+    this.cancelEmit();
     for (const cb of this.transcriptListeners) cb(this.messages);
+  }
+
+  /**
+   * Notify listeners at most once per `EMIT_INTERVAL_MS`.
+   *
+   * The transcript is state on this object, not a rendering event, so dropping
+   * the in-between notifications loses nothing: a listener attached later reads
+   * `getMessages()`, and the one attached now gets the newest array when the
+   * timer fires.
+   */
+  private emitSoon(): void {
+    if (this.emitTimer !== null || this.transcriptListeners.size === 0) return;
+    this.emitTimer = window.setTimeout(() => {
+      this.emitTimer = null;
+      if (this.settled) return;
+      for (const cb of this.transcriptListeners) cb(this.messages);
+    }, EMIT_INTERVAL_MS);
+  }
+
+  private cancelEmit(): void {
+    if (this.emitTimer === null) return;
+    window.clearTimeout(this.emitTimer);
+    this.emitTimer = null;
   }
 
   // ── Transcript mutations ──────────────────────────────────────────────────
@@ -491,13 +541,20 @@ export class BackgroundTurnDriver {
     this.messages = this.messages.map((m) =>
       m.id === this.assistantId ? { ...m, ...patch } : m
     );
-    this.emit();
+    this.emitSoon();
   }
 
   private setToolCalls(next: ToolCallEntry[]): void {
     this.toolCalls = next;
+    // A background task is not the step the model is blocked on — it runs on
+    // its own and reports back through an injection — so it must never make
+    // the next token close its row.
     this.hasRunningTool = next.some(
-      (tc) => isActiveStatus(tc.status) && tc.kind !== "agent" && tc.kind !== "planner"
+      (tc) =>
+        isActiveStatus(tc.status) &&
+        tc.kind !== "agent" &&
+        tc.kind !== "planner" &&
+        !tc.background
     );
     this.patchAssistant({ tool_calls: next });
   }
@@ -526,7 +583,7 @@ export class BackgroundTurnDriver {
     let toolCalls = this.toolCalls;
     if (this.hasRunningTool) {
       toolCalls = toolCalls.map((e) =>
-        isActiveStatus(e.status) && e.kind !== "agent" && e.kind !== "planner"
+        isActiveStatus(e.status) && e.kind !== "agent" && e.kind !== "planner" && !e.background
           ? settleInFlight(e, "done")
           : e
       );
@@ -538,7 +595,7 @@ export class BackgroundTurnDriver {
         ? { ...m, content: this.content, tool_calls: toolCalls }
         : m
     );
-    this.emit();
+    this.emitSoon();
   }
 
   private onRetry(content: string, reasoning: string): void {
@@ -745,6 +802,38 @@ export class BackgroundTurnDriver {
         : m
     );
     this.emit();
+  }
+
+  /**
+   * Upsert a `run_in_background` row, keyed by the `bg-…` task id like the
+   * foreground's listener does, so a task keeps one row from start to finish.
+   */
+  private onBackgroundTask(task: BackgroundTaskState): void {
+    if (!task?.id) return;
+    const status: ToolCallEntry["status"] =
+      task.status === "running"
+        ? "running"
+        : task.status === "failed"
+          ? "error"
+          : task.status === "cancelled"
+            ? "cancelled"
+            : "done";
+    const entry: ToolCallEntry = {
+      task_id: task.id,
+      agent_name: this.host.translate("app.background.toolName"),
+      kind: "tool",
+      tool: task.tool,
+      description: task.label,
+      status,
+      summary: task.preview,
+      background: true,
+    };
+    const exists = this.toolCalls.some((tc) => tc.task_id === task.id);
+    this.setToolCalls(
+      exists
+        ? this.toolCalls.map((tc) => (tc.task_id === task.id ? { ...tc, ...entry } : tc))
+        : [...this.toolCalls, entry]
+    );
   }
 
   private upsertAgentRow(taskId: string, patch: Partial<ToolCallEntry>): void {

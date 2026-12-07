@@ -64,7 +64,7 @@ pub struct ServeProcess {
     status: Arc<Mutex<ServeStatus>>,
 }
 
-/// Snapshot of one serve process, consumed by the Tools panel monitor.
+/// Snapshot of one serve process, consumed by the frontend's live monitor.
 #[derive(Debug, Clone, Serialize)]
 pub struct ServeProcessInfo {
     pub id: String,
@@ -73,6 +73,15 @@ pub struct ServeProcessInfo {
     /// Script preview, clamped to [`CODE_PREVIEW_CHARS`].
     pub code: String,
     pub cwd: String,
+    /// The chat session whose turn spawned this process.
+    ///
+    /// The transcript's background panel lives inside one conversation, so it
+    /// has to know which processes belong to it: without this field a server
+    /// still alive in conversation A showed up in conversation B as well —
+    /// which only happens with several sessions, because a turn that ends kills
+    /// its own servers. The snapshot stays global (several callers want the
+    /// whole list); the filtering is the session-aware caller's job.
+    pub session_id: String,
     /// `running`, `exited`, `lost`, `stopped` or `unknown`.
     pub state: String,
     pub exit_code: Option<i32>,
@@ -317,6 +326,7 @@ impl ServeRegistry {
                     shell_type: process.shell_type.clone(),
                     code: truncate_with_trailing_ellipsis(&process.code, CODE_PREVIEW_CHARS),
                     cwd: process.cwd.display().to_string(),
+                    session_id: process.session_id.clone(),
                     state: if status.state.is_empty() {
                         "unknown".to_string()
                     } else {
@@ -687,6 +697,34 @@ mod tests {
         assert_eq!(entry.shell_type, "bash");
         assert!(entry.recent_output.contains("hello"));
         assert!(!entry.cwd.is_empty());
+        assert_eq!(entry.session_id, "test-session");
+    }
+
+    /// The transcript's background panel belongs to one conversation, so the
+    /// snapshot has to say whose turn started a server. Without it a server
+    /// still alive in conversation A was listed inside conversation B too.
+    #[test]
+    fn snapshot_carries_the_owning_session() {
+        let registry = ServeRegistry::default();
+        let mut first = finished_process("serve-a");
+        first.session_id = "session-a".to_string();
+        let mut second = finished_process("serve-b");
+        second.session_id = "session-b".to_string();
+        registry.insert(first);
+        registry.insert(second);
+
+        let snapshot = registry.snapshot();
+        assert_eq!(snapshot.len(), 2);
+        let owner = |id: &str| {
+            snapshot
+                .iter()
+                .find(|entry| entry.id == id)
+                .unwrap_or_else(|| panic!("{id} missing from the snapshot"))
+                .session_id
+                .clone()
+        };
+        assert_eq!(owner("serve-a"), "session-a");
+        assert_eq!(owner("serve-b"), "session-b");
     }
 
     #[test]
