@@ -408,6 +408,12 @@ export class BackgroundTurnDriver {
     this.hasRunningTool = this.toolCalls.some(
       (tc) => isActiveStatus(tc.status) && tc.kind !== "agent" && tc.kind !== "planner"
     );
+    // Arming is evidence of life: the snapshot was read a moment ago (attach)
+    // or the request is about to fire (a background resume). Without this
+    // stamp a driver that has not heard a token yet reports an infinite idle
+    // gap, and the reconcile sweep settles it the instant it looks — for a
+    // resume that is before the turn it is about to own exists in the registry.
+    this.lastEventAt = Date.now();
     this.armed = true;
     this.emit();
     // Replay a terminal event that arrived before we were armed.

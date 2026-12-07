@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, laz
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, getStartupMaintenanceState, onStartupMaintenance, setWindowVibrancy, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, todoAskReply, getPendingTodoAsk, getPendingConfirm, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, getActiveTodoList } from "./api";
+import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, getStartupMaintenanceState, onStartupMaintenance, setWindowVibrancy, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, todoAskReply, getPendingTodoAsk, getPendingConfirm, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, getActiveTodoList, newTurnId } from "./api";
 import type { SessionActivityView } from "./api";
 import { recordsToMessages } from "./historyRows";
 import { pickTurnSettings, type TurnSettings } from "./turnSettings";
@@ -738,12 +738,21 @@ interface MarkdownEditPayload {
 
 /** One auto-send prompt queued at a turn boundary: a fired timer's resume
  *  text or a mid-turn injection that never reached a request. `session_id` is
- *  the chat it belongs to — the auto-send consumes a prompt only while that
- *  chat is the active one. */
+ *  the chat it belongs to, and the send never leaves that chat: the active one
+ *  goes through the foreground, any other opens its own turn behind a driver. */
 interface PendingAutoPrompt {
   text: string;
   session_id: string;
 }
+
+/**
+ * How often one automatic resume is retried when nothing could be started for
+ * it. The refusal is usually transient (another turn held the admission slot),
+ * but a permanent one (no model configured) must not poke the endpoint for the
+ * rest of the session: after these attempts the conversation keeps the error
+ * row as the record and the prompt is dropped.
+ */
+const AUTO_RESUME_MAX_TRIES = 4;
 
 /**
  * Sidebar entrance/exit spring — the one animation in the app that is not
@@ -4125,11 +4134,15 @@ export default function App() {
       listen<TimerEntry>("timer-fired", (e) => {
         const timer = e.payload;
         if (!timer) return;
-        // A timer always resumes its own session. If the user moved on to
-        // another chat, hand the prompt over instead of hijacking it.
+        // A timer always resumes its own session, so the prompt is queued even
+        // when another chat is open — the flush effect opens that chat's own
+        // turn behind a driver. Returning here after the notice dropped the
+        // wake-up the goal loop suspended itself for ("the turn resumes when a
+        // timer fires", `llm_complete/engine.rs`): a conversation left in the
+        // background stopped for good, and the notice was the only copy of the
+        // prompt. The notice stays as the hint that another chat just woke up.
         if (timer.session_id && timer.session_id !== sessionIdRef.current) {
           setTimerNotice(timer);
-          return;
         }
         // Queue the resume prompt; the effect below sends it once the chat is
         // idle. Queuing (instead of sending directly) means a timer that fires
@@ -4956,33 +4969,294 @@ export default function App() {
     continueUnfinishedRef.current = continueUnfinishedReply;
   }, [continueUnfinishedReply]);
 
+  /** Sessions whose background resume failed: until when, and how often. */
+  const autoPromptBlockedRef = useRef(new Map<string, { until: number; tries: number }>());
+
+  /** Hold one session's resume back, with a widening gap between attempts. */
+  const blockAutoPrompt = useCallback(
+    (sid: string) => {
+      const tries = (autoPromptBlockedRef.current.get(sid)?.tries ?? 0) + 1;
+      if (tries > AUTO_RESUME_MAX_TRIES) {
+        autoPromptBlockedRef.current.delete(sid);
+        return;
+      }
+      autoPromptBlockedRef.current.set(sid, { until: Date.now() + 15000 * tries, tries });
+      window.setTimeout(() => {
+        autoPromptBlockedRef.current.delete(sid);
+        // Re-runs the flush effect: the prompt is still queued and its chat is
+        // no longer held back.
+        bumpDrivers();
+      }, 15000 * tries);
+    },
+    [bumpDrivers]
+  );
+
+  /**
+   * Open a turn in a conversation the user is not looking at.
+   *
+   * Every automatic continuation (a fired timer, an injection the model never
+   * saw) used to fire only for the active chat: the prompt waited in the queue
+   * for the user to come back, so a conversation that had suspended its goal
+   * for a timer simply stopped and the goal was never finished. The driver
+   * machinery already runs a turn nobody watches, so this joins the two: the
+   * driver is armed with the turn's id BEFORE the request fires (not one token
+   * can be missed), owns the transcript, and persists the reply exactly like
+   * the foreground would.
+   *
+   * `started`  — the request is out and a driver owns it.
+   * `attached` — a turn was already running there without an owner in this
+   *              webview; it is attached now, and the caller keeps the prompt
+   *              until that turn settles.
+   * `failed`   — nothing was started (no model, admission refused, the request
+   *              threw). A failure the backend did accept shows up as an error
+   *              row in that conversation instead.
+   */
+  const startBackgroundTurn = useCallback(
+    async (
+      sid: string,
+      text: string,
+      /**
+       * Called when nothing started, so the prompt keeps its place instead of
+       * vanishing with the call. A backend refusal never becomes a turn, which
+       * leaves the settle below (an empty error transcript) as its only trace.
+       */
+      onRefused: () => void
+    ): Promise<"started" | "attached" | "failed"> => {
+      const refuse = (): "failed" => {
+        onRefused();
+        return "failed";
+      };
+      const raw = text.trim();
+      if (!raw) return refuse();
+      // The visible chat is the foreground's business, and a session that
+      // already has an owner here must not get a second turn: an ordinary send
+      // stops the previous one, and this is not the user asking for that.
+      if (sid === sessionIdRef.current || driversRef.current.has(sid)) return refuse();
+      if (attachingRef.current.has(sid)) return "attached";
+
+      const task = (async (): Promise<"started" | "attached" | "failed"> => {
+        // A turn the backend still runs is mirrored, never superseded.
+        const live = await getTurnSnapshot(sid).catch(() => null);
+        if (live) {
+          return (await ensureDriverFor(sid).catch(() => null)) ? "attached" : refuse();
+        }
+
+        const rows = await loadSessionMessages(sid).catch(() => []);
+        const persisted = recordsToMessages(rows);
+        // The conversation's own model, not this window's pick: a resume has to
+        // run on the pair the conversation was started with (a pinned model
+        // refuses anything else). Only a chat this window has never seen needs
+        // the database for it.
+        let model = sessionSettingsRef.current.get(sid)?.model ?? "";
+        if (!model) {
+          model = (await getSessionModel(sid).catch(() => null)) ?? "";
+          if (model) {
+            sessionSettingsRef.current.set(sid, {
+              model,
+              effort: sessionSettingsRef.current.get(sid)?.effort ?? "",
+            });
+          }
+        }
+
+        const apiContent = partsForContent(raw, []);
+        const userMsg: Message = { id: crypto.randomUUID(), role: "user", content: apiContent };
+        const assistantId = crypto.randomUUID();
+        const assistantMsg: Message = {
+          id: assistantId,
+          role: "assistant",
+          content: "",
+          streaming: true,
+        };
+        // The user row is stored before the turn starts, exactly like a typed
+        // message: the conversation has to read as a real exchange afterwards.
+        const dbId = await saveHistory(sid, "user", serializeContentForDb(apiContent)).catch(
+          () => undefined
+        );
+        if (dbId !== undefined) userMsg.dbId = dbId;
+
+        const messagesForTurn = [...persisted, userMsg, assistantMsg];
+        const history = messagesForTurn
+          .filter((m) => !m.streaming && m.role !== "tool_group" && hasContextContent(m))
+          .flatMap((m) => {
+            const entry = {
+              role: m.role,
+              content: contextContent(m),
+              reasoning_content: m.reasoning_content,
+              loaded_skills: loadedSkillsOfMessage(m),
+            };
+            const injections = m.role === "assistant" ? m.injections ?? [] : [];
+            return [
+              ...injections.map((injection) => ({
+                role: "user" as const,
+                content: injection.text,
+                reasoning_content: undefined,
+                loaded_skills: undefined,
+              })),
+              entry,
+            ];
+          });
+
+        const turnId = newTurnId();
+        const driver = new BackgroundTurnDriver(driverHost, sid, turnId);
+        await driver.subscribe();
+        driver.arm({
+          sessionId: sid,
+          turnId,
+          assistantId,
+          messages: messagesForTurn,
+          content: "",
+          reasoning: "",
+          toolCalls: [],
+          injections: [],
+          pendingInjections: [],
+          stats: {
+            started_at: Date.now(),
+            prompt: 0,
+            completion: 0,
+            total: 0,
+            cached: 0,
+            cache_reported: false,
+            reasoning_ms: 0,
+            reasoning_reported: false,
+          },
+        });
+        wireDriver(sid, driver);
+
+        // A refusal (the admission cap, no model) never becomes a turn: it
+        // rejects the invoke, settles this driver with an empty transcript and
+        // stores no row. Report it, so the prompt is retried instead of being
+        // lost — a mid-turn failure is a real turn and needs no retry.
+        driver.onSettled((final) => {
+          const row = final.find((m) => m.id === assistantId);
+          if (row?.status !== "error") return;
+          const content = typeof row.content === "string" ? row.content.trim() : "";
+          if (content || row.reasoning_content?.trim() || (row.tool_calls?.length ?? 0) > 0) {
+            return;
+          }
+          onRefused();
+        });
+
+        try {
+          const handle = await chatCompletion(
+            history,
+            activeSkillIds,
+            sid,
+            model || undefined,
+            {
+              onToken() {},
+              onDone() {},
+              onError(err: string) {
+                // Refused before it started (admission, no model): no event
+                // will ever settle this driver, so it settles itself and the
+                // conversation records why.
+                driver.settleExternally("error", err);
+              },
+            },
+            useAgentsEnabled,
+            autoPlanEnabled,
+            undefined,
+            { current: turnId },
+            // The driver owns the transcript and no bubble is live, so the
+            // humanising cadence would be work nobody sees.
+            true,
+          );
+          // The driver settles the turn; this handle only holds the request's
+          // own listeners, and they must not outlive it.
+          if (driver.isSettled()) handle();
+          else driver.onSettled(() => handle());
+        } catch (err) {
+          driver.settleExternally("error", String(err));
+          return "failed";
+        }
+        return "started";
+      })();
+
+      // Reserve the session, so a switch or the reconcile sweep cannot build a
+      // second view of the same turn while this one is still being armed.
+      attachingRef.current.set(sid, task.then(() => null));
+      try {
+        return await task;
+      } finally {
+        attachingRef.current.delete(sid);
+      }
+    },
+    [activeSkillIds, autoPlanEnabled, driverHost, ensureDriverFor, useAgentsEnabled, wireDriver]
+  );
+
   // Continue the conversation from a fired timer — or deliver an injection
-  // that arrived after the turn's last request — once the chat is idle. The
-  // prompt goes out as a new user turn, so the assistant continues with the
-  // full history. Sending one at a time keeps the turn order intact when
-  // several prompts queue together.
+  // that arrived after the turn's last request — once its own chat is idle.
+  // The prompt goes out as a new user turn, so the assistant continues with the
+  // full history. One prompt at a time keeps the turn order intact when several
+  // queue together, and a prompt whose chat is not the active one opens that
+  // chat's own turn: waiting for the user to come back is exactly what made a
+  // background goal stop mid-way.
   useEffect(() => {
-    if (streaming || backupExporting || pendingAutoPrompts.length === 0) return;
-    // A prompt belongs to the chat it was made in (a timer resume or a
-    // mid-turn injection the model never saw). Sending it inside another
-    // session the user switched to would read as if the user had typed it
-    // there, so only the first prompt of the ACTIVE chat is consumed; the
-    // rest keep their place in the queue and fire when their session is
-    // active again.
-    const index = pendingAutoPrompts.findIndex(
-      (prompt) =>
-        prompt.session_id === sessionId &&
-        // Multi-session: a prompt for a conversation whose turn runs in a
-        // background driver waits until the driver settles — sending now
-        // would open a second turn in the same session and supersede the
-        // running one (the registry stops it).
-        !driversRef.current.has(prompt.session_id)
-    );
+    if (backupExporting || pendingAutoPrompts.length === 0) return;
+    const now = Date.now();
+    const index = pendingAutoPrompts.findIndex((prompt) => {
+      // A conversation whose turn runs here (foreground or driver) is busy:
+      // sending now would open a second turn and supersede the running one
+      // (the registry stops it).
+      if (driversRef.current.has(prompt.session_id)) return false;
+      // A start that just failed waits for its own retry, so this effect
+      // re-running on the queue change cannot spin on the same failure.
+      const blocked = autoPromptBlockedRef.current.get(prompt.session_id);
+      if (blocked && blocked.until > now) return false;
+      // The active chat still has to be idle; another chat's prompt leaves the
+      // reply the user is watching alone.
+      if (prompt.session_id === sessionId) return !streaming;
+      return true;
+    });
     if (index < 0) return;
     const next = pendingAutoPrompts[index];
+    // Consumed before the (async) start: one prompt must never open two turns.
     setPendingAutoPrompts((prev) => prev.filter((_, i) => i !== index));
-    void sendMessage(next.text);
-  }, [pendingAutoPrompts, streaming, backupExporting, sendMessage, sessionId]);
+
+    if (next.session_id === sessionId) {
+      void sendMessage(next.text);
+      return;
+    }
+
+    // A resume that started nothing puts the prompt back and holds it off for
+    // a while. A refusal that only shows up afterwards (the driver settling
+    // empty) comes through the same path, so both are handled in one place.
+    const requeue = () => {
+      setPendingAutoPrompts((prev) => (prev.includes(next) ? prev : [...prev, next]));
+      blockAutoPrompt(next.session_id);
+    };
+    void startBackgroundTurn(next.session_id, next.text, requeue).then((result) => {
+      if (result === "started") {
+        // The chat resumed on its own: the "a timer fired" card has done its
+        // job, and leaving it there would invite a manual send of the very
+        // prompt that just went out.
+        autoPromptBlockedRef.current.delete(next.session_id);
+        setTimerNotice((current) =>
+          current && (current.session_id ?? "") === next.session_id ? null : current
+        );
+        return;
+      }
+      // `attached`: a turn is already running there, so the prompt keeps its
+      // place and fires when that turn settles (which bumps the driver version,
+      // re-running this effect). `failed` already went through `requeue`.
+      if (result === "attached") {
+        setPendingAutoPrompts((prev) => (prev.includes(next) ? prev : [...prev, next]));
+      }
+    });
+    // `driversVersion` is in the deps because a prompt parked for a session
+    // whose turn runs in a driver only becomes sendable when that driver
+    // settles, and settling bumps the version without touching any of the
+    // other inputs — without it the queue kept the prompt forever.
+  }, [
+    pendingAutoPrompts,
+    streaming,
+    backupExporting,
+    sendMessage,
+    startBackgroundTurn,
+    blockAutoPrompt,
+    sessionId,
+    driversVersion,
+    bumpDrivers,
+  ]);
 
   const retryPendingUserMessage = useCallback(async () => {
     if (streaming || !pendingRetryMessageId || retryingRef.current) return;

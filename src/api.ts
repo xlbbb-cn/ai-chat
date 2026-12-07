@@ -1152,13 +1152,23 @@ export async function chatCompletion(
    * into the background driver so the running turn can be re-attached later.
    */
   turnIdHolder?: { current: string | null },
+  /**
+   * The caller owns the transcript (a background driver does): the typing
+   * cadence is skipped, because a turn nobody watches must not spend its
+   * humanising timers on characters no live bubble shows. Everything else
+   * stays wired — `done` / `error` are what close this handle.
+   */
+  headless?: boolean,
 ): Promise<TurnHandle> {
   const unlisteners: UnlistenFn[] = [];
 
   // One id for this turn: the backend echoes it on every `chat-*` payload, so
   // a turn that is still winding down after Stop (a foreground tool returning,
   // a sub-agent tearing down) can no longer drive *this* turn's transcript.
-  const turnId = newTurnId();
+  // A caller may pre-fill the holder with an id it already published: the
+  // background resume arms its driver BEFORE the request fires, and the driver
+  // keys on exactly this id, so minting another one here would orphan it.
+  const turnId = turnIdHolder?.current ?? newTurnId();
   if (turnIdHolder) turnIdHolder.current = turnId;
   /** Only a payload carrying our own id belongs to this turn. */
   const mine = (payload: { turn_id?: string } | null | undefined) =>
@@ -1179,7 +1189,7 @@ export async function chatCompletion(
   // over in one burst and a burst is what a machine does; the pacer releases it
   // in small jittered chunks with a hesitation behind the full stop. Reasoning
   // tokens stay unpaced — that block renders as thinking, not as speech.
-  const pacer = isPacingEnabled() ? new TokenPacer(callbacks.onToken) : null;
+  const pacer = !headless && isPacingEnabled() ? new TokenPacer(callbacks.onToken) : null;
 
   // `chat_completion` can both emit `chat-error` and reject the invoke promise
   // (the same failure travels through both paths). Callbacks must run once per
