@@ -1073,6 +1073,22 @@ export interface PluginEntry extends PluginView {
   config_page: string | null;
   /** Instances ready to take a request right now. */
   running: number;
+  /** The manifest's `ipc` block, defaults filled in (mirrors `IpcPolicy`). */
+  ipc: PluginIpcPolicy;
+}
+
+/** What a plugin may do through the IPC bridge. */
+export interface PluginIpcPolicy {
+  /** Master switch: `false` refuses every method, whatever `allow` says. */
+  enabled: boolean;
+  /** Method names, or prefixes ending in `*`. */
+  allow: string[];
+  /** Event names the bridge may push back (`chat-*`). */
+  events: string[];
+  /** Turn-level methods (`chat_completion`, `chat.send`). */
+  turns: boolean;
+  calls_per_minute: number;
+  turns_per_minute: number;
 }
 
 /** What one export wrote (mirrors `PluginExportReport` in Rust). */

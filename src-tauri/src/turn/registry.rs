@@ -59,6 +59,32 @@ fn admission(same_session: bool, running: usize, max_concurrent: u32) -> Result<
     Ok(())
 }
 
+/// Stable error prefix for "this session already runs a turn".
+///
+/// A caller *outside* the window (the IPC bridge, a background pass) must not
+/// supersede the user's turn: the answer is an error it can match on, not a
+/// silent takeover. A prefix, so the message can still explain itself.
+pub const SESSION_BUSY: &str = "session_busy";
+
+/// The exclusive variant of [`admission`]: a session that already runs a turn
+/// is refused, not superseded.
+///
+/// Split out from [`TurnRegistry::begin_exclusive`] so the rule can be tested
+/// without an `AppHandle` — the atomicity (check and insert under one lock, no
+/// `await` between) is by construction in the caller, the *decision* is here.
+fn admission_exclusive(
+    session_running: bool,
+    running: usize,
+    max_concurrent: u32,
+) -> Result<(), String> {
+    if session_running {
+        return Err(format!(
+            "{SESSION_BUSY}: a turn is already running in this session"
+        ));
+    }
+    admission(false, running, max_concurrent)
+}
+
 #[derive(Default)]
 pub struct TurnRegistry {
     inner: Mutex<HashMap<String, Arc<LlmTurn>>>,
@@ -99,6 +125,67 @@ impl TurnRegistry {
         }
         map.insert(session_id.to_string(), turn.clone());
         Ok(turn)
+    }
+
+    /// Construct and publish the base for a turn that must **not** supersede a
+    /// running one — a turn started from outside the window.
+    ///
+    /// [`Self::begin`] is the window's entry point and answers "start over in
+    /// this session"; here the answer is "the session is busy, come back
+    /// later". Check and insert share one lock, so two outsiders racing for the
+    /// same free session cannot both win — which is why the caller cannot write
+    /// this as `is_active()` followed by `begin()`. The concurrency limit still
+    /// applies.
+    ///
+    /// The published base is a **reservation**: the caller either keeps it (the
+    /// maintenance pass does) or hands the session to `chat_completion`, whose
+    /// own `begin()` supersedes it — same session, so no slot is spent twice
+    /// and nobody can have taken the session in between.
+    pub fn begin_exclusive(
+        &self,
+        app: AppHandle,
+        session_id: &str,
+        window_id: u64,
+        turn_id: &str,
+        model: &str,
+        config: AppConfig,
+        max_concurrent: u32,
+    ) -> Result<Arc<LlmTurn>, String> {
+        let turn = Arc::new(LlmTurn::new(
+            app,
+            session_id,
+            window_id,
+            turn_id,
+            model,
+            config,
+        ));
+        let mut map = self
+            .inner
+            .lock()
+            .map_err(|_| "turn registry lock poisoned".to_string())?;
+        admission_exclusive(map.contains_key(session_id), map.len(), max_concurrent)?;
+        map.insert(session_id.to_string(), turn.clone());
+        Ok(turn)
+    }
+
+    /// Drop the session's entry when it is still the turn with `turn_id`.
+    ///
+    /// Cleanup for a caller that reserved a session with
+    /// [`Self::begin_exclusive`] and then failed before — or inside — the turn
+    /// meant to replace the reservation. A different `turn_id` means the
+    /// session has since moved on to someone else's turn, which is never ours
+    /// to remove.
+    pub fn release(&self, session_id: &str, turn_id: &str) -> bool {
+        let Ok(mut map) = self.inner.lock() else {
+            return false;
+        };
+        match map.get(session_id) {
+            Some(turn) if turn.turn_id == turn_id => {
+                map.remove(session_id);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Stop the session's running turn (Stop button). Returns whether a turn
@@ -203,5 +290,27 @@ mod tests {
         assert!(admission(false, 100, 0).is_ok());
         let err = admission(false, 16, 999).unwrap_err();
         assert!(err.contains("limit 16"), "{err}");
+    }
+
+    /// The three ownership rules, at the decision point `chat.send` relies on:
+    /// a free session is admitted, a running one is `session_busy` (never
+    /// superseded), and an outside turn still respects the concurrency limit.
+    #[test]
+    fn exclusive_admission_refuses_a_running_session_instead_of_superseding_it() {
+        assert!(admission_exclusive(false, 0, 4).is_ok());
+        assert!(admission_exclusive(false, 3, 4).is_ok());
+
+        let err = admission_exclusive(true, 0, 4).unwrap_err();
+        assert!(err.starts_with(SESSION_BUSY), "{err}");
+        assert!(err.contains("already running"), "{err}");
+        // Busy wins over the limit: a plugin retrying a busy session must not
+        // be told to raise a setting.
+        let err = admission_exclusive(true, 99, 4).unwrap_err();
+        assert!(err.starts_with(SESSION_BUSY), "{err}");
+
+        // A free session still needs a slot.
+        let err = admission_exclusive(false, 4, 4).unwrap_err();
+        assert!(err.contains("limit 4"), "{err}");
+        assert!(admission_exclusive(false, 100, 0).is_ok());
     }
 }

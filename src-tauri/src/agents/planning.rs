@@ -168,7 +168,7 @@ pub(crate) fn emit_agent_tool_state(
     if let Some(ok) = ok {
         payload.ok = Some(ok);
     }
-    let _ = app.emit(crate::events::AGENT_TASK_TOOL, payload);
+    crate::events::emit(&app, crate::events::AGENT_TASK_TOOL, payload);
 }
 
 /// Provider balance/quota failures are terminal for this account: retrying or
@@ -617,7 +617,8 @@ pub(crate) fn derive_execution_mode(tasks: &[Task]) -> &'static str {
 }
 /// Announces the selector's decision to the UI (chip above the answer).
 pub(crate) fn emit_agent_selection(app: &AppHandle, session_id: &str, selection: &AgentSelection) {
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::AGENT_SELECTION,
         json!({
             "session_id": session_id,
@@ -702,7 +703,8 @@ pub async fn orchestrate(
     // Step 1: plan — and, on the ambiguous path, pick the participants in the
     // same model call. Stop pressed here aborts the mission before any
     // sub-agent is launched.
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::AGENT_PLAN_START,
         json!({ "task_count": 0, "session_id": session_id }),
     );
@@ -846,7 +848,8 @@ pub async fn orchestrate(
     } else {
         None
     };
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::AGENT_PLAN_START,
         json!({
             "task_count": plan.tasks.len(),
@@ -861,7 +864,8 @@ pub async fn orchestrate(
     // last task settles, so supervision never delays the final answer.
     let use_parallel = orchestration.mode != "sequential" && plan.execution_mode != "sequential";
     if let Some(bus) = &mission_bus {
-        let _ = app.emit(
+        crate::events::emit(
+            &app,
             crate::events::AGENT_PLANNER_ACTION,
             json!({
                 "session_id": session_id,
@@ -950,7 +954,8 @@ pub async fn orchestrate(
     // The aggregation itself is instantaneous (it only renders the report
     // below), so the event reports a *completed* step: a "start" event here
     // would leave the UI spinning until the whole final answer is streamed.
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::AGENT_AGGREGATE_DONE,
         crate::events::AgentAggregateDone {
             task_count: results.len(),

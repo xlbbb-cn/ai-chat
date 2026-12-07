@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use std::time::Instant;
 #[cfg(target_os = "macos")]
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -185,7 +185,7 @@ fn read_markdown_into_editor(app: &AppHandle, markdown_path: &Path) {
                 path: markdown_path.to_string_lossy().to_string(),
                 content,
             };
-            let _ = app.emit(events::MARKDOWN_EDIT_OPEN, payload);
+            crate::events::emit(&app, events::MARKDOWN_EDIT_OPEN, payload);
         }
         Err(err) => {
             let msg = format!("Failed to open markdown file: {err}");
@@ -194,7 +194,7 @@ fn read_markdown_into_editor(app: &AppHandle, markdown_path: &Path) {
                 .lock()
                 .unwrap()
                 .log("ERROR", &msg);
-            let _ = app.emit(events::MARKDOWN_EDIT_ERROR, msg);
+            crate::events::emit(&app, events::MARKDOWN_EDIT_ERROR, msg);
         }
     }
 }
@@ -523,7 +523,8 @@ pub(crate) fn apply_config(
         // The active skill list is workspace-scoped too: skills that came from
         // the old workspace may not exist in the new one. Notify the UI so it
         // can reload `skills.status` and re-validate the selection.
-        let _ = app.emit(
+        crate::events::emit(
+            &app,
             events::WORKSPACE_CHANGED,
             new_workspace_path.to_string_lossy().to_string(),
         );
@@ -1353,6 +1354,33 @@ impl AppState {
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let max_concurrent = config.max_concurrent_turns;
         self.turns.begin(
+            app,
+            session_id,
+            window_id,
+            turn_id,
+            model,
+            config,
+            max_concurrent,
+        )
+    }
+
+    /// [`Self::begin_turn`] for a caller that must not supersede the user's
+    /// turn: the session's existing turn is refused (`session_busy`) instead of
+    /// stopped. The IPC bridge uses this so a plugin cannot take a conversation
+    /// away from the person typing in it.
+    pub fn begin_turn_exclusive(
+        &self,
+        app: AppHandle,
+        session_id: &str,
+        turn_id: &str,
+        model: &str,
+        config: AppConfig,
+    ) -> Result<Arc<turn::LlmTurn>, String> {
+        let window_id = self
+            .turn_seq
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let max_concurrent = config.max_concurrent_turns;
+        self.turns.begin_exclusive(
             app,
             session_id,
             window_id,

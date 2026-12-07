@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::llm_client::{
     apply_completion_token_limit, build_stream_client, resolve_reasoning_effort,
@@ -93,7 +93,8 @@ fn phase_for_tool(name: &str) -> Option<&'static str> {
 /// drive the two-line status block that replaces the empty-state greeting
 /// while the pass runs. The terminal event (`running: false`) restores it.
 fn emit_progress(app: &AppHandle, phase: &str, round: u32, tool_calls: u32) {
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::EVOLUTION_MAINTENANCE_STATE,
         crate::events::EvolutionMaintenanceState {
             running: true,
@@ -293,7 +294,8 @@ pub(crate) fn start_evolution_maintenance(
         *slot = Some(cancel.clone());
     }
 
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::EVOLUTION_MAINTENANCE_STATE,
         crate::events::EvolutionMaintenanceState {
             running: true,
@@ -370,7 +372,7 @@ pub(crate) fn start_evolution_maintenance(
                 }
             }
         };
-        let _ = app_for_task.emit(crate::events::EVOLUTION_MAINTENANCE_STATE, payload);
+        crate::events::emit(&app_for_task, crate::events::EVOLUTION_MAINTENANCE_STATE, payload);
     });
 
     Ok(())

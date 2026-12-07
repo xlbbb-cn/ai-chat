@@ -236,6 +236,39 @@ fn instance_events_queue_and_drain() {
         .any(|record| record.kind == bus::BusKind::Event && record.topic == "echo/tick"));
 }
 
+/// A frame in the reserved `ipc/` namespace belongs to the bridge: it is
+/// answered (or refused) there and never queued for the model, or `plugin`
+/// action `events` would be flooded with bridge traffic.
+#[test]
+fn a_bridge_call_is_routed_and_never_queued_for_the_model() {
+    let host = PluginHost::new(None);
+    host.sink().instance_event(
+        "clock",
+        "clock#0",
+        "ipc/call",
+        json!({"id": "b1", "method": "ipc.status"}),
+    );
+    assert!(
+        host.sink().events("clock", false).is_empty(),
+        "bridge traffic must not reach the model"
+    );
+    // No policy is attached in this test (nothing was started), so the call is
+    // refused — and the refusal is audited instead of silently dropped.
+    let records = host.sink().bridge.records(0);
+    assert_eq!(records.len(), 1);
+    assert!(!records[0].ok);
+    assert!(
+        records[0].detail.contains("not attached"),
+        "{}",
+        records[0].detail
+    );
+
+    // The ordinary path is untouched: a normal topic still queues for the model.
+    host.sink()
+        .instance_event("clock", "clock#0", "clock/tick", json!({"n": 1}));
+    assert_eq!(host.sink().events("clock", false).len(), 1);
+}
+
 #[test]
 fn logs_are_ring_buffered() {
     let host = PluginHost::new(None);

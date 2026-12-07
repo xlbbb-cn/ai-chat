@@ -128,7 +128,8 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> String {
             .collect();
 
         // Emit syntax error event for frontend
-        let _ = app.emit(
+        crate::events::emit(
+            &app,
             crate::events::SYNTAX_ERROR,
             serde_json::json!({
                 "request_id": request_id,
@@ -177,7 +178,7 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> String {
         "requires_confirmation": !risk_level.is_auto_approvable(),
         "report": report,
     });
-    let _ = app.emit(crate::events::RISK_ASSESSMENT, risk_payload.clone());
+    crate::events::emit(&app, crate::events::RISK_ASSESSMENT, risk_payload.clone());
 
     // ── L5/L6: run directly (no confirmation) ────────────────────────
     if risk_level.is_auto_approvable() {

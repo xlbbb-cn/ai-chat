@@ -39,7 +39,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 use zip::{write::FileOptions, ZipArchive, ZipWriter};
 
@@ -164,7 +164,7 @@ fn safe_join(root: &Path, relative: &str) -> Option<PathBuf> {
 // ─── Export ──────────────────────────────────────────────────────────────────
 
 fn emit_backup_export_status(app: &AppHandle, status: &str) {
-    let _ = app.emit(crate::events::BACKUP_EXPORT_STATUS, status.to_string());
+    crate::events::emit(&app, crate::events::BACKUP_EXPORT_STATUS, status.to_string());
 }
 
 fn escape_sql_string(value: &str) -> String {
@@ -335,15 +335,15 @@ fn export_backup(app: &AppHandle, backup_path: &Path) -> Result<(), String> {
 /// `backup-export-*` events.
 pub(crate) fn spawn_backup_export(app: AppHandle, backup_path: PathBuf) {
     std::thread::spawn(move || {
-        let _ = app.emit(crate::events::BACKUP_EXPORT_START, ());
+        crate::events::emit(&app, crate::events::BACKUP_EXPORT_START, ());
         emit_backup_export_status(&app, "Preparing backup export...");
 
         match export_backup(&app, &backup_path) {
             Ok(()) => {
-                let _ = app.emit(crate::events::BACKUP_EXPORT_DONE, ());
+                crate::events::emit(&app, crate::events::BACKUP_EXPORT_DONE, ());
             }
             Err(err) => {
-                let _ = app.emit(crate::events::BACKUP_EXPORT_ERROR, err);
+                crate::events::emit(&app, crate::events::BACKUP_EXPORT_ERROR, err);
             }
         }
     });
@@ -867,7 +867,7 @@ pub(crate) fn import_backup(app: &AppHandle, backup_path: &Path) -> Result<(), S
     // definitions that are new to this machine.
     let _ = agents::load_configured_agents(&state.agents_config_path);
 
-    let _ = app.emit(crate::events::BACKUP_RESTORED, ());
+    crate::events::emit(&app, crate::events::BACKUP_RESTORED, ());
     state.logger.lock().unwrap().log(
         "INFO",
         &format!("Backup restored from {}", backup_path.display()),

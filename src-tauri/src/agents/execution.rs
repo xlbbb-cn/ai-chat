@@ -70,7 +70,8 @@ pub(crate) fn finish_skipped(
     if let Some(bus) = mbus {
         bus.mark_skipped(result);
     }
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::AGENT_TASK_SKIPPED,
         crate::events::AgentTaskSkipped {
             task_id: result.task_id.clone(),
@@ -309,7 +310,8 @@ pub(crate) async fn execute_parallel(
                         if let Some(bus) = &mbus {
                             bus.finish_task(&result);
                         }
-                        let _ = app.emit(
+                        crate::events::emit(
+                            &app,
                             crate::events::AGENT_TASK_ERROR,
                             crate::events::AgentTaskError {
                                 task_id: result.task_id.clone(),
@@ -463,7 +465,8 @@ pub async fn run_sub_agent(
     let task_cwd = match resolve_task_cwd(task.cwd.as_deref(), &workspace_dir) {
         Ok(cwd) => cwd,
         Err(err) => {
-            let _ = app.emit(
+            crate::events::emit(
+                &app,
                 crate::events::AGENT_TASK_START,
                 crate::events::AgentTaskStart {
                     task_id: task.id.clone(),
@@ -474,7 +477,8 @@ pub async fn run_sub_agent(
                     cwd: task.cwd.clone(),
                 },
             );
-            let _ = app.emit(
+            crate::events::emit(
+                &app,
                 crate::events::AGENT_TASK_ERROR,
                 crate::events::AgentTaskError {
                     task_id: task.id.clone(),
@@ -631,7 +635,8 @@ pub(crate) async fn run_external_agent(
     mbus: Option<&mbus::MissionBus>,
 ) -> TaskResult {
     let mission_id = mission_id_for_task(task).to_string();
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::AGENT_TASK_START,
         crate::events::AgentTaskStart {
             task_id: task.id.clone(),
@@ -649,7 +654,8 @@ pub(crate) async fn run_external_agent(
             Ok(db) => db,
             Err(err) => {
                 let error = format!("Failed to lock database for mission initialization: {err}");
-                let _ = app.emit(
+                crate::events::emit(
+                    &app,
                     crate::events::AGENT_TASK_ERROR,
                     crate::events::AgentTaskError {
                         task_id: task.id.clone(),
@@ -673,7 +679,8 @@ pub(crate) async fn run_external_agent(
         if let Err(err) =
             initialize_mission_state(&db, session_id, agent, task, mbus.map(|bus| bus.bus_id()))
         {
-            let _ = app.emit(
+            crate::events::emit(
+                &app,
                 crate::events::AGENT_TASK_ERROR,
                 crate::events::AgentTaskError {
                     task_id: task.id.clone(),
@@ -693,7 +700,8 @@ pub(crate) async fn run_external_agent(
             };
         }
     }
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::AGENT_TASK_STATE,
         json!({ "mission_id": mission_id, "session_id": session_id, "status": "running", "event": "initialized" }),
     );
@@ -734,7 +742,8 @@ pub(crate) async fn run_external_agent(
         if let Some(rejection) =
             request_external_agent_approval(app, agent, &prompt, backend, cli_run.as_ref()).await
         {
-            let _ = app.emit(
+            crate::events::emit(
+                &app,
                 crate::events::AGENT_TASK_ERROR,
                 crate::events::AgentTaskError {
                     task_id: task.id.clone(),
@@ -816,7 +825,8 @@ pub(crate) async fn run_external_agent(
             // the chat's tool-call group; the captured output still travels back
             // to the caller in `content`.
             if status == "error" {
-                let _ = app.emit(
+                crate::events::emit(
+                    &app,
                     crate::events::AGENT_TASK_ERROR,
                     crate::events::AgentTaskError {
                         task_id: task.id.clone(),
@@ -826,7 +836,8 @@ pub(crate) async fn run_external_agent(
                     },
                 );
             } else {
-                let _ = app.emit(
+                crate::events::emit(
+                    &app,
                     crate::events::AGENT_TASK_DONE,
                     crate::events::AgentTaskDone {
                         task_id: task.id.clone(),
@@ -858,7 +869,8 @@ pub(crate) async fn run_external_agent(
             } else {
                 "error"
             };
-            let _ = app.emit(
+            crate::events::emit(
+                &app,
                 crate::events::AGENT_TASK_ERROR,
                 crate::events::AgentTaskError {
                     task_id: task.id.clone(),

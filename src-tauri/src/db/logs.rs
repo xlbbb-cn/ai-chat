@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::events::{MaintenancePhase, StartupMaintenance};
-use tauri::Emitter;
 
 /// Mark a row whose text was pruned. The `payload` block the write path left in
 /// `metadata` (real character count + fingerprint) is kept, so the Monitor can
@@ -647,7 +646,7 @@ fn publish(app: &tauri::AppHandle, step: MaintenancePhase, bytes_before: i64, by
         }
         maintenance.snapshot()
     };
-    let _ = app.emit(crate::events::STARTUP_MAINTENANCE, payload);
+    crate::events::emit(&app, crate::events::STARTUP_MAINTENANCE, payload);
 }
 
 /// Reclaim what an over-long log left behind, once per launch.

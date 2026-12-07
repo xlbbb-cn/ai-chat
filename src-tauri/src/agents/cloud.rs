@@ -20,7 +20,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
 use super::exchange::{format_size, DeliverTarget};
 use super::{resolve_agent_timeout, KeyValue, SubAgent};
@@ -234,7 +234,8 @@ fn extract_text(value: &Value, path: &str) -> Result<String, String> {
 }
 
 fn emit_progress(app: &AppHandle, task_id: &str, session_id: &str, text: String) {
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::AGENT_TASK_TOKEN,
         crate::events::AgentTaskToken {
             task_id: task_id.to_string(),

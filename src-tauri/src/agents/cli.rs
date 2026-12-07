@@ -13,7 +13,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 
 use crate::process_guard::{kill_process_tree, track_child};
@@ -416,7 +416,8 @@ fn emit_chunk(
         // Same shape as the LLM runner: { task_id, session_id, token } on
         // `agent-task-token`. The session routes the token into the chat that
         // owns the turn.
-        let _ = app.emit(
+        crate::events::emit(
+            &app,
             crate::events::AGENT_TASK_TOKEN,
             crate::events::AgentTaskToken {
             task_id: task_id.to_string(),

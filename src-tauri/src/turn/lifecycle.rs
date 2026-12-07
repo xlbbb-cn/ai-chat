@@ -11,7 +11,7 @@
 //! That row is usually redundant — the webview writes the same turn from the
 //! terminal event — and it is the only copy when the webview never got to.
 
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 use super::LlmTurn;
 use crate::{events, AppState};
@@ -154,12 +154,13 @@ pub(crate) async fn end_turn_cleanup(app: &AppHandle, turn: &LlmTurn) {
     // the panel keeps rendering the last `running` state forever and the
     // transcript row keeps offering a cancel button for a task that is gone.
     for snapshot in removed {
-        let _ = app.emit(events::BACKGROUND_TASK_STATE, snapshot);
+        crate::events::emit(&app, events::BACKGROUND_TASK_STATE, snapshot);
     }
     // The waiting chip is driven by `background-waiting`; zero it on every turn
     // end so a hold that was cut short (Stop, error, budget) cannot leave it
     // counting down a turn that no longer exists.
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         events::BACKGROUND_WAITING,
         events::BackgroundWaiting {
             session_id: session_id.to_string(),
@@ -252,7 +253,8 @@ impl TurnEndGuard {
             .state::<AppState>()
             .turns
             .remove_if(self.turn.window_id);
-        let _ = self.app.emit(
+        crate::events::emit(
+            &self.app,
             events::TURN_STATE,
             events::TurnState {
                 session_id: self.turn.session_id.clone(),

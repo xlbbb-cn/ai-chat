@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 use self::paths::{build_workspace_scoped_shell_code, with_root_header};
 use self::risk::{generate_risk_report, score_to_risk_level};
@@ -79,7 +79,8 @@ pub(crate) fn emit_tool_progress<'a>(
     let session_id = session_id.into();
     match mission_id {
         Some(task_id) => {
-            let _ = app.emit(
+            crate::events::emit(
+                &app,
                 crate::events::AGENT_TASK_TOOL,
                 crate::events::AgentTaskTool {
                     task_id: task_id.to_string(),
@@ -99,7 +100,8 @@ pub(crate) fn emit_tool_progress<'a>(
             // apply the line to the row of *this* call: with a parallel round
             // several rows are open at once, and "the newest running row" is
             // no longer necessarily the one that emitted this step.
-            let _ = app.emit(
+            crate::events::emit(
+                &app,
                 crate::events::TOOL_CALL,
                 json!({
                     "session_id": session_id,
@@ -138,7 +140,8 @@ pub(crate) fn emit_tool_call_done(
     outcome: &outcome::ToolOutcome,
 ) {
     let outcome = outcome::for_transcript(outcome.clone());
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::TOOL_CALL,
         json!({
             "session_id": session_id,
@@ -167,7 +170,8 @@ fn emit_tool_call_row(
     label: &str,
     phase: &str,
 ) {
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::TOOL_CALL,
         crate::events::ToolCall {
             session_id: session_id.to_string(),
@@ -238,7 +242,8 @@ pub(crate) fn emit_tool_call_blocked(
     label: &str,
     reason: &str,
 ) {
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::TOOL_CALL,
         crate::events::ToolCall {
             session_id: session_id.to_string(),

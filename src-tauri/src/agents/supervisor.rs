@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use reqwest::Client;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
 use super::mbus::{self, ActivityEvent, BusMessage, MissionBus, PLANNER_ID};
 use super::{log_agent_event, preview_text, Task};
@@ -587,7 +587,8 @@ fn emit_planner_action(
     target: &str,
     detail: &str,
 ) {
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::AGENT_PLANNER_ACTION,
         json!({
             "session_id": bus.session_id(),
@@ -853,7 +854,8 @@ fn emit_state(
     activity: &str,
     task_count: usize,
 ) {
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::AGENT_PLANNER_STATE,
         json!({
             "session_id": session_id,

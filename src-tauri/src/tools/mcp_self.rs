@@ -41,7 +41,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 use super::paths::{resolve_input_path, resolve_safe_path};
 use super::request_tool_confirmation;
@@ -856,7 +856,8 @@ async fn ask_confirmation(
 }
 
 fn emit_changed(app: &AppHandle, server: &mcp::McpServer, action: &str) {
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::MCP_SERVERS_CHANGED,
         crate::events::McpServersChanged {
             id: server.id.clone(),

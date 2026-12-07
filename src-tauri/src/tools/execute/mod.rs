@@ -116,7 +116,7 @@ pub(crate) async fn request_tool_confirmation(
         });
     }
 
-    let _ = app.emit(crate::events::CONFIRM_REQUIRED, payload);
+    crate::events::emit(&app, crate::events::CONFIRM_REQUIRED, payload);
 
     let await_reply = async {
         match cancel {
@@ -153,7 +153,8 @@ pub(crate) async fn request_tool_confirmation(
 
     // Tell the UI the wait is over (answered, timed out, or the turn was
     // cancelled) so a gate that is no longer backed by this slot closes itself.
-    let _ = app.emit(
+    crate::events::emit(
+        &app,
         crate::events::CONFIRM_CLOSED,
         crate::events::ConfirmClosed {
             request_id: request_id.clone(),
