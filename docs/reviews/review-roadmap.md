@@ -257,6 +257,30 @@ graph LR
 | CI job（PR） | 0 | 4 |
 | topic 实现份数 | 2（语义分叉） | 1 |
 
+## 11. P3 进度（机械收敛）
+
+已完成 3 项：
+
+| 项 | 提交 | 结果 |
+|---|---|---|
+| MB3 topic 语法归一 | `ca058ef` | 两份实现合一（−138/+27），四处语义分叉消失，其中"大小写"那条是可达 bug |
+| MB4 `PendingRequest` RAII | `e4d91d1` | `Drop` 里 expire；防御性（本轮找不到可达的 drop 路径，理由写在提交里） |
+| AB6 MCP 客户端收回 | `5106ec1` | 第四个 policy `build_mcp_client`；`http_post_jsonrpc` 不再每次工具调用重握手 |
+
+**降级不做：`Ring<T>`。** 8 处环（`mbus` ×2、`plugins/bus`、`plugins/bridge`、`plugins/mod` ×2、`mcp` ×2、`session_activity`）逐处检查过，全部是
+`if len >= MAX { pop_front() } push_back`，**没有一处有 bug**；抽出来只是外观统一，却要改
+`mcp`/`plugins`/`mbus` 的热路径类型。按本轮自己的判据——差异是"参数"才抽，"契约"不抽——
+这属于参数化重复 3 行，收益低于动热路径的风险。（`image_compress` 的淘汰是按字节预算，
+本来就不是同一个模式，别并进来。）
+
+剩余 3 项：
+
+| 项 | 估时 | 注意 |
+|---|---|---|
+| C3 `lock_recover`（197 处 `.lock().unwrap()`） | 1 天 | 机械但面大；语义从"panic"变"恢复毒化"，需一处 `util::lock_recover` + 编译器逐处确认；建议单独一个 PR，不与其他改动混 |
+| AB6 剩余：`cloud.rs` ×2、`update.rs` ×1 | 0.5 天 | 它们的超时是"按请求"不是"按用途"，要挪到 `RequestBuilder`（`http.rs` 注释里已给出做法）；`planning.rs` 已经用对了 |
+| CP1 去掉 `tools/mod.rs` 的 glob 再导出 | 0.5 天 | 会级联出一批 `use` 修正，diff 大但纯机械；做完 `tools` 才第一次有内部边界 |
+
 ## 12. 与 turn-lifecycle 计划的关系（不要重复做）
 
 已落地、本轮**不重复**：
