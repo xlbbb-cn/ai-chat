@@ -172,7 +172,7 @@ The session's working plan is mirrored under the **newest** assistant reply and 
 
 ### Goal loop
 
-An unfinished list is not decoration: while the list still has `pending` / `in_progress` items, the end of a reply does **not** end the turn. The backend re-injects the fresh list (rendered from the current state, not the snapshot taken at turn start) with an instruction to keep working, and the model continues — up to **4 continuations** per turn, then the loop stops so a confused model cannot spin forever.
+An unfinished list is not decoration: while the list still has `pending` / `in_progress` items, the end of a reply does **not** end the turn. The backend re-injects the fresh list (rendered from the current state, not the snapshot taken at turn start) with an instruction to keep working, and the model continues — up to **4 continuations** per turn, then the loop stops so a confused model cannot spin forever — and it says so: the transcript carries `Goal loop stopped: N item(s) are still unfinished … reply to continue` and `app.log` a `WARN` line, so a bounded pause never reads as a turn that died.
 
 Two things end the turn without forcing the goal:
 
@@ -275,7 +275,7 @@ A typical long task:
 | An entry disappeared from the prompt after `apply` | It was archived under `.data/memory/evolution/archive/<skill>/`; use `phase: "restore"` to bring it back |
 | Todo card not updating | Is the Todos tool enabled? Did the model call `todos`? |
 | The turn keeps going after a "final" answer | The list still has open items — that is the goal loop; finish or cancel them, or wait via a timer / `[WAIT_EVT]` |
-| Turn ends even though items are open | A timer is pending, the answer declared `[WAIT_EVT: …]`, or the 4-continuation budget ran out |
+| Turn ends even though items are open | A timer is pending, the answer declared `[WAIT_EVT: …]`, or the 4-continuation budget ran out — the transcript and `app.log` say which |
 | The turn seems stuck with a form open | That is `todos ask` waiting for your answers — fill the form in the assistant's reply (or above the input box) and submit, or press Stop; it also ends by itself after 15 minutes |
 | Timer did not fire | Is the app running? Does `<workspace>/.data/timers.json` exist? Was the session deleted? Did the workspace switch since it was set? |
 | Timer fired in another session | Normal; use **Insert into input** in the notice |

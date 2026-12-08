@@ -3215,6 +3215,34 @@ only when every item is done, or when you are blocked and need the user.\n\n{wai
                         continue;
                     }
                 }
+            } else if todos_tool_enabled && !sr.content.contains(GOAL_DONE_MARKER) {
+                // The bound, not the goal, stopped the loop. Falling through
+                // silently left a normal-looking answer over a half-finished
+                // plan and nothing running — the "it stopped for no reason"
+                // failure again, this time with a counter nobody can see. Say
+                // it in the transcript and in the log; the next message
+                // resumes the plan, so the bound stays a pause, not a dead end.
+                let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+                let unfinished = todos::active_list_snapshot(&workspace_dir, &session_id)
+                    .ok()
+                    .flatten()
+                    .map(|list| list.pending + list.in_progress)
+                    .unwrap_or(0);
+                if unfinished > 0 {
+                    turn.emit_token(format!(
+                        "\n\n[System] Goal loop stopped: {unfinished} item(s) are still unfinished \
+after {GOAL_LOOP_MAX_NUDGES} continuations in this turn. Nothing is running now — reply to \
+continue, and the plan resumes on the next turn.\n\n"
+                    ));
+                    log_event(
+                        &state,
+                        "WARN",
+                        format!(
+                            "goal loop bound reached: session_id={session_id}, \
+nudges={goal_nudges}, unfinished={unfinished}"
+                        ),
+                    );
+                }
             }
 
             // ── Deliverable reminder ────────────────────────────────────────
