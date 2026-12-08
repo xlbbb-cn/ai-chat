@@ -253,26 +253,51 @@ impl TurnEndGuard {
             .state::<AppState>()
             .turns
             .remove_if(self.turn.window_id);
-        // The on-disk ledger entry ends with the base. Keyed by the turn id, so
-        // a winding-down turn erases only its own row: the newer turn that took
-        // the session over keeps its own entry, and so does every turn of
-        // another session.
-        self.app
-            .state::<AppState>()
-            .close_open_turn(&self.turn.turn_id);
-        crate::events::emit(
-            &self.app,
-            events::TURN_STATE,
-            events::TurnState {
-                session_id: self.turn.session_id.clone(),
-                turn_id: self.turn.turn_id.clone(),
-                running: false,
-                started_at_ms: self.turn.started_at_ms,
-                model: self.turn.model.clone(),
-                reasoning_effort: self.turn.reasoning_effort(),
-            },
-        );
+        announce_end(&self.app, &self.turn);
     }
+}
+
+/// The tail every exit path shares: forget the on-disk ledger row and tell the
+/// UI the turn is over.
+///
+/// Always after [`persist_transcript`]: an entry that disappears before its row
+/// exists leaves a window in which the conversation looks idle with nothing on
+/// disk to show for it.
+fn announce_end(app: &AppHandle, turn: &LlmTurn) {
+    let state = app.state::<AppState>();
+    // Keyed by the turn id, so a winding-down turn erases only its own row: the
+    // newer turn that took the session over keeps its own entry, and so does
+    // every turn of another session.
+    state.close_open_turn(&turn.turn_id);
+    crate::events::emit(
+        app,
+        events::TURN_STATE,
+        events::TurnState {
+            session_id: turn.session_id.clone(),
+            turn_id: turn.turn_id.clone(),
+            running: false,
+            started_at_ms: turn.started_at_ms,
+            model: turn.model.clone(),
+            reasoning_effort: turn.reasoning_effort(),
+        },
+    );
+}
+
+/// Finish a turn whose owning task disappeared (see
+/// [`super::LlmTurn::is_abandoned`]), after the registry took its slot away.
+///
+/// Dropping the entry alone trades a leaked slot for a lost answer: the partial
+/// reply that already streamed exists nowhere else, and the ledger row left
+/// behind would make the NEXT launch explain an interruption this process
+/// already knew about, while the History badge kept its running clock until a
+/// sweep happened to look. So this runs the same tail the guard runs, minus
+/// unpublishing — the registry did that on its way in.
+pub(crate) fn reclaim_abandoned(turn: &LlmTurn) {
+    let app = turn.app_handle();
+    // The guard's order, minus unpublishing — the registry did that on its way
+    // in: the row first, then the ledger and the event.
+    persist_transcript(&app.state::<AppState>(), turn);
+    announce_end(&app, turn);
 }
 
 impl Drop for TurnEndGuard {

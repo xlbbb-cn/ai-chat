@@ -330,6 +330,21 @@ impl StartOutcome {
     }
 }
 
+/// How the turn's base is published, i.e. what the caller may do to a session
+/// that already runs a turn.
+///
+/// The window's own turn starts over in its session. A caller from outside the
+/// window (the IPC bridge) reserved the session first with
+/// `begin_turn_exclusive` and may only replace **that reservation**: a
+/// different turn in the session means the person typing there got there first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Startup {
+    /// The window's own turn: a turn of the same session is superseded.
+    Window,
+    /// A turn that already reserved the session under this turn id.
+    Reserved,
+}
+
 /// Thin command wrapper: the turn itself plus turn-end cleanup that must run
 /// on EVERY path — serve processes of THIS session are stopped and their
 /// whole process trees verified dead, so a `run_shell` serve child never
@@ -349,16 +364,21 @@ pub(crate) async fn chat_completion(
     // that is still winding down after Stop cannot drive the turn that
     // replaced it.
     turn_id: Option<String>,
+    // Who is starting this turn — see [`Startup`]. Passed positionally, not on
+    // the wire: the command wrapper in `ipc::chat` is the only `Window` caller.
+    startup: Startup,
     state: State<'_, AppState>,
 ) -> Result<StartOutcome, String> {
     let turn_id = turn_id.unwrap_or_default();
 
     // Publish the turn base BEFORE any side effect: this supersedes a previous
-    // turn of the SAME session (its cancel flag goes permanently true) and
-    // enforces the concurrency limit. A refused turn must not cancel the
-    // maintenance pass or claim the sleep lock. Turns of OTHER sessions are
-    // never touched — they keep running in the background. The configuration
-    // is frozen into the base here; the turn never re-reads live config.
+    // turn of the SAME session (its cancel flag goes permanently true) — or, for
+    // `Startup::Reserved`, replaces this caller's own reservation and refuses a
+    // session somebody else took — and enforces the concurrency limit. A refused
+    // turn must not cancel the maintenance pass or claim the sleep lock. Turns of
+    // OTHER sessions are never touched — they keep running in the background.
+    // The configuration is frozen into the base here; the turn never re-reads
+    // live config.
     let config = state.config.lock().unwrap().clone();
     let model = model_override
         .as_deref()
@@ -366,7 +386,11 @@ pub(crate) async fn chat_completion(
         .filter(|m| !m.is_empty())
         .unwrap_or(&config.model)
         .to_string();
-    let turn = match state.begin_turn(app.clone(), &session_id, &turn_id, &model, config) {
+    let started = match startup {
+        Startup::Window => state.begin_turn(app.clone(), &session_id, &turn_id, &model, config),
+        Startup::Reserved => state.adopt_turn(app.clone(), &session_id, &turn_id, &model, config),
+    };
+    let turn = match started {
         Ok(turn) => turn,
         // Nothing ran and nothing was cancelled: the caller retries when a slot
         // is free. Every other refusal is an error, not an outcome.

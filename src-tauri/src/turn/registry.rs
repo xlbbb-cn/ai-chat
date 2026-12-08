@@ -106,8 +106,8 @@ fn admission(same_session: bool, running: usize, max_concurrent: u32) -> Result<
     Ok(())
 }
 
-/// Drop the entries nothing can finish any more (see `LlmTurn::is_abandoned`)
-/// and say so in the app log.
+/// Take the entries nothing can finish any more (see `LlmTurn::is_abandoned`)
+/// out of the map and hand them to the caller.
 ///
 /// Run on the admission path — the one moment a slot is wanted — so the
 /// registry heals itself instead of needing a sweeper that would have to poll
@@ -115,25 +115,41 @@ fn admission(same_session: bool, running: usize, max_concurrent: u32) -> Result<
 /// session, and the symptom (new conversations refused while nothing runs) says
 /// nothing about the cause, which is why the reclaim is logged by name.
 ///
-/// The registry lock is held here and the only other lock taken is the entry's
-/// own liveness token — never the database (the db layer reads the registry,
-/// so the reverse order would be an inversion).
-fn reap_abandoned(map: &mut HashMap<String, Arc<LlmTurn>>) {
-    let lost: Vec<(String, String)> = map
+/// Only the map is touched here, and the only other lock taken is the entry's
+/// own liveness token: finishing the turn ([`reclaim_abandoned`]) writes to the
+/// database, which the db layer does under the registry lock, so it has to
+/// happen after the caller released it.
+fn reap_abandoned(map: &mut HashMap<String, Arc<LlmTurn>>) -> Vec<Arc<LlmTurn>> {
+    let lost: Vec<(String, Arc<LlmTurn>)> = map
         .iter()
         .filter(|(_, turn)| turn.is_abandoned())
-        .map(|(session, turn)| (session.clone(), turn.turn_id.clone()))
+        .map(|(session, turn)| (session.clone(), turn.clone()))
         .collect();
-    if lost.is_empty() {
-        return;
-    }
-    let app = map.values().next().map(|turn| turn.app_handle());
     for (session, _) in &lost {
         map.remove(session);
     }
-    let sessions: Vec<&str> = lost.iter().map(|(session, _)| session.as_str()).collect();
-    if let Some(app) = app {
-        log_reclaimed(&app, &sessions);
+    lost.into_iter().map(|(_, turn)| turn).collect()
+}
+
+/// Finish the turns a vanished task left behind, now that the slot is free.
+///
+/// Dropping the entry alone would trade a leaked slot for a lost answer: the
+/// partial reply that had already streamed exists nowhere else, the on-disk
+/// ledger row would make the NEXT launch explain an interruption this process
+/// knew about, and the History badge would keep its running clock until a
+/// sweep happened to look. So the reclaim runs the same tail the guard would
+/// have run (see [`super::lifecycle::reclaim_abandoned`]).
+fn reclaim_abandoned(turns: Vec<Arc<LlmTurn>>) {
+    if turns.is_empty() {
+        return;
+    }
+    let sessions: Vec<&str> = turns
+        .iter()
+        .map(|turn| turn.session_id.as_str())
+        .collect();
+    log_reclaimed(&turns[0].app_handle(), &sessions);
+    for turn in &turns {
+        super::lifecycle::reclaim_abandoned(turn);
     }
 }
 
@@ -172,21 +188,65 @@ pub const SESSION_BUSY: &str = "session_busy";
 pub const SUPERSEDED: &str =
     "A newer turn started in this conversation, so this reply stopped.";
 
-/// The exclusive variant of [`admission`]: a session that already runs a turn
-/// is refused, not superseded.
+/// What a caller is allowed to do to a session that already has a turn.
 ///
-/// Split out from [`TurnRegistry::begin_exclusive`] so the rule can be tested
-/// without an `AppHandle` — the atomicity (check and insert under one lock, no
-/// `await` between) is by construction in the caller, the *decision* is here.
-fn admission_exclusive(
-    session_running: bool,
+/// Three kinds of caller race for the same session and they must not share one
+/// rule: the window starts a turn over whatever ran there, an outside caller
+/// (the IPC bridge, a maintenance pass) must leave a running conversation
+/// alone, and the same outside caller later replaces the reservation it
+/// published itself.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Takeover {
+    /// The window's own rule: the running turn of this session is stopped.
+    Supersede,
+    /// A running session is `session_busy`; it is never touched.
+    Refuse,
+    /// Replace this caller's own reservation, and refuse when the session moved
+    /// on to a different turn in the meantime.
+    Replace,
+}
+
+/// What publishing the new base does to the previous one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TakeoverEffect {
+    /// The session was idle: a slot was free and is now spent.
+    Fresh,
+    /// A previous turn is stopped and told it was superseded.
+    Supersede,
+    /// The previous base is this caller's own reservation: it never ran, so
+    /// nothing is stopped and nothing is announced on its turn id.
+    Adopt,
+}
+
+/// The ownership decision behind [`TurnRegistry::publish`], split out so the
+/// rule can be tested without an `AppHandle`: the atomicity (decide and insert
+/// under one lock) is by construction in the caller, the *decision* is here.
+fn takeover_effect(
+    existing: Option<&str>,
+    turn_id: &str,
+    rule: Takeover,
     running: usize,
     max_concurrent: u32,
-) -> Result<(), Refusal> {
-    if session_running {
-        return Err(Refusal::Busy);
+) -> Result<TakeoverEffect, Refusal> {
+    let Some(existing) = existing else {
+        admission(false, running, max_concurrent)?;
+        return Ok(TakeoverEffect::Fresh);
+    };
+    // `Refuse` is excluded even here: an outsider is answered `session_busy`
+    // whatever id it brought, so a second caller that invented a colliding id
+    // can never be mistaken for the owner of the published base.
+    if existing == turn_id && rule != Takeover::Refuse {
+        // Our own reservation — or the very same turn started twice. Publishing
+        // over it is not a supersede: no work has started on that base, and the
+        // turn id it carries is the one the new base is about to use.
+        return Ok(TakeoverEffect::Adopt);
     }
-    admission(false, running, max_concurrent)
+    match rule {
+        Takeover::Supersede => Ok(TakeoverEffect::Supersede),
+        // An outsider, and the `Replace` caller whose reservation is gone: the
+        // session belongs to somebody else now.
+        Takeover::Refuse | Takeover::Replace => Err(Refusal::Busy),
+    }
 }
 
 #[derive(Default)]
@@ -210,31 +270,16 @@ impl TurnRegistry {
         config: AppConfig,
         max_concurrent: u32,
     ) -> Result<Arc<LlmTurn>, StartRefused> {
-        let turn = Arc::new(LlmTurn::new(
+        self.publish(
             app,
             session_id,
             window_id,
             turn_id,
             model,
             config,
-        ));
-        let mut map = self
-            .inner
-            .lock()
-            .map_err(|_| StartRefused::Internal("turn registry lock poisoned".to_string()))?;
-        reap_abandoned(&mut map);
-        if let Some(previous) = map.get(session_id) {
-            previous.stop();
-            // Tell the superseded window now instead of letting it guess: its
-            // cancel flag only takes effect at the next boundary, and its own
-            // terminal event may still be a tool call away. A frontend settles
-            // a turn once, so the late `chat-done` is ignored there.
-            previous.emit_error(SUPERSEDED);
-        } else {
-            admission(false, map.len(), max_concurrent).map_err(StartRefused::Refused)?;
-        }
-        map.insert(session_id.to_string(), turn.clone());
-        Ok(turn)
+            max_concurrent,
+            Takeover::Supersede,
+        )
     }
 
     /// Construct and publish the base for a turn that must **not** supersede a
@@ -249,8 +294,9 @@ impl TurnRegistry {
     ///
     /// The published base is a **reservation**: the caller either keeps it (the
     /// maintenance pass does) or hands the session to `chat_completion`, whose
-    /// own `begin()` supersedes it — same session, so no slot is spent twice
-    /// and nobody can have taken the session in between.
+    /// `adopt()` replaces it — same turn id, so no slot is spent twice.
+    /// Adoption re-checks that the entry is still this reservation instead of
+    /// trusting the order of two registry calls.
     pub fn begin_exclusive(
         &self,
         app: AppHandle,
@@ -260,6 +306,71 @@ impl TurnRegistry {
         model: &str,
         config: AppConfig,
         max_concurrent: u32,
+    ) -> Result<Arc<LlmTurn>, StartRefused> {
+        self.publish(
+            app,
+            session_id,
+            window_id,
+            turn_id,
+            model,
+            config,
+            max_concurrent,
+            Takeover::Refuse,
+        )
+    }
+
+    /// Adopt the reservation [`Self::begin_exclusive`] published under
+    /// `turn_id`.
+    ///
+    /// A reservation holds the session but does not lock it: a `begin` of the
+    /// same session — the user pressing Send in that very conversation — is
+    /// legal and supersedes the reservation. So "the session is still ours" has
+    /// to be **checked here**, under the same lock that publishes, instead of
+    /// being assumed from the order of two registry calls. A session that moved
+    /// on is refused (`session_busy`) rather than taken back: it belongs to the
+    /// turn the user started.
+    ///
+    /// A reservation released in the meantime (see [`Self::release`]) is an
+    /// ordinary fresh start, so the concurrency limit applies to it.
+    pub fn adopt(
+        &self,
+        app: AppHandle,
+        session_id: &str,
+        window_id: u64,
+        turn_id: &str,
+        model: &str,
+        config: AppConfig,
+        max_concurrent: u32,
+    ) -> Result<Arc<LlmTurn>, StartRefused> {
+        self.publish(
+            app,
+            session_id,
+            window_id,
+            turn_id,
+            model,
+            config,
+            max_concurrent,
+            Takeover::Replace,
+        )
+    }
+
+    /// The one place a base becomes the session's turn.
+    ///
+    /// The decision ([`takeover_effect`]), the stop of the base it replaces and
+    /// the insert happen under ONE lock — the replaced turn is told and the
+    /// turns reaped on the way in are finished after it is released, because
+    /// both reach the database or emit events.
+    #[allow(clippy::too_many_arguments)]
+    fn publish(
+        &self,
+        app: AppHandle,
+        session_id: &str,
+        window_id: u64,
+        turn_id: &str,
+        model: &str,
+        config: AppConfig,
+        max_concurrent: u32,
+        takeover: Takeover,
     ) -> Result<Arc<LlmTurn>, StartRefused> {
         let turn = Arc::new(LlmTurn::new(
             app,
@@ -273,10 +384,43 @@ impl TurnRegistry {
             .inner
             .lock()
             .map_err(|_| StartRefused::Internal("turn registry lock poisoned".to_string()))?;
-        reap_abandoned(&mut map);
-        admission_exclusive(map.contains_key(session_id), map.len(), max_concurrent)
-            .map_err(StartRefused::Refused)?;
-        map.insert(session_id.to_string(), turn.clone());
+        // Free the slots nothing can finish any more first, so an entry leaked
+        // by a dead task cannot make this very admission fail.
+        let reclaimed = reap_abandoned(&mut map);
+        let effect = takeover_effect(
+            map.get(session_id).map(|turn| turn.turn_id.as_str()),
+            turn_id,
+            takeover,
+            map.len(),
+            max_concurrent,
+        );
+        let previous = map.get(session_id).cloned();
+        if effect.is_ok() {
+            // Stop before publishing, and for both effects that replace a base:
+            // a turn that is about to be replaced must not get another token or
+            // another tool call out. On a reservation `stop()` lands on a base
+            // no task runs, which is why it costs nothing there.
+            if let Some(previous) = previous.as_ref() {
+                previous.stop();
+            }
+            map.insert(session_id.to_string(), turn.clone());
+        }
+        drop(map);
+        // Both of these write to the database or emit an event: never under the
+        // registry lock (the db layer reads the registry, so that is the
+        // inversion this module is careful about).
+        reclaim_abandoned(reclaimed);
+        let effect = effect.map_err(StartRefused::Refused)?;
+        if effect == TakeoverEffect::Supersede {
+            if let Some(previous) = previous {
+                // Tell the superseded window now instead of letting it guess:
+                // its cancel flag only takes effect at the next boundary, and
+                // its own terminal event may still be a tool call away. A
+                // frontend settles a turn once, so the late `chat-done` is
+                // ignored there.
+                previous.emit_error(SUPERSEDED);
+            }
+        }
         Ok(turn)
     }
 
@@ -410,23 +554,74 @@ mod tests {
     /// a free session is admitted, a running one is `session_busy` (never
     /// superseded), and an outside turn still respects the concurrency limit.
     #[test]
-    fn exclusive_admission_refuses_a_running_session_instead_of_superseding_it() {
-        assert!(admission_exclusive(false, 0, 4).is_ok());
-        assert!(admission_exclusive(false, 3, 4).is_ok());
+    fn exclusive_takeover_refuses_a_running_session_instead_of_superseding_it() {
+        assert_eq!(
+            takeover_effect(None, "t1", Takeover::Refuse, 0, 4).unwrap(),
+            TakeoverEffect::Fresh
+        );
+        assert_eq!(
+            takeover_effect(None, "t1", Takeover::Refuse, 3, 4).unwrap(),
+            TakeoverEffect::Fresh
+        );
 
-        let err = admission_exclusive(true, 0, 4).unwrap_err();
+        let err = takeover_effect(Some("user"), "t1", Takeover::Refuse, 0, 4).unwrap_err();
         assert_eq!(err, Refusal::Busy);
         assert!(err.to_string().starts_with(SESSION_BUSY), "{err}");
         assert!(err.to_string().contains("already running"), "{err}");
         // Busy wins over the limit: a plugin retrying a busy session must not
         // be told to raise a setting.
-        let err = admission_exclusive(true, 99, 4).unwrap_err();
-        assert_eq!(err, Refusal::Busy);
+        assert_eq!(
+            takeover_effect(Some("user"), "t1", Takeover::Refuse, 99, 4).unwrap_err(),
+            Refusal::Busy
+        );
 
         // A free session still needs a slot.
-        let err = admission_exclusive(false, 4, 4).unwrap_err();
-        assert_eq!(err, Refusal::Admission { running: 4, limit: 4 });
-        assert!(admission_exclusive(false, 100, 0).is_ok());
+        assert_eq!(
+            takeover_effect(None, "t1", Takeover::Refuse, 4, 4).unwrap_err(),
+            Refusal::Admission { running: 4, limit: 4 }
+        );
+        assert_eq!(
+            takeover_effect(None, "t1", Takeover::Refuse, 100, 0).unwrap(),
+            TakeoverEffect::Fresh
+        );
+    }
+
+    /// A reservation is not a running turn: replacing it announces nothing. And
+    /// a session the user took in the gap belongs to them — refusing is the
+    /// whole point, because the reservation itself never locked anything.
+    #[test]
+    fn adopting_a_reservation_is_not_a_supersede_and_losing_it_is_busy() {
+        // Still our reservation: replace it, tell nobody.
+        assert_eq!(
+            takeover_effect(Some("t1"), "t1", Takeover::Replace, 0, 4).unwrap(),
+            TakeoverEffect::Adopt
+        );
+        // The same turn started twice is the same situation.
+        assert_eq!(
+            takeover_effect(Some("t1"), "t1", Takeover::Supersede, 0, 4).unwrap(),
+            TakeoverEffect::Adopt
+        );
+        // Somebody else took the session between reserve and adopt.
+        assert_eq!(
+            takeover_effect(Some("user"), "t1", Takeover::Replace, 0, 4).unwrap_err(),
+            Refusal::Busy
+        );
+        // An outsider is refused even when it brought the published turn's id:
+        // only the two callers that own that base may replace it.
+        assert_eq!(
+            takeover_effect(Some("t1"), "t1", Takeover::Refuse, 0, 4).unwrap_err(),
+            Refusal::Busy
+        );
+        // Released meanwhile: an ordinary fresh start, limit included.
+        assert_eq!(
+            takeover_effect(None, "t1", Takeover::Replace, 0, 4).unwrap(),
+            TakeoverEffect::Fresh
+        );
+        // The window's own rule still supersedes another turn.
+        assert_eq!(
+            takeover_effect(Some("older"), "newer", Takeover::Supersede, 99, 4).unwrap(),
+            TakeoverEffect::Supersede
+        );
     }
 
     /// A turn whose task is gone must not keep its slot: it would be counted by

@@ -1511,6 +1511,39 @@ impl AppState {
         self.note_open_turn(session_id, turn_id, model);
         Ok(base)
     }
+
+    /// [`Self::begin_turn`] for the caller that reserved this session with
+    /// [`Self::begin_turn_exclusive`]: it replaces **that** reservation, and a
+    /// session somebody else took in the meantime is refused (`session_busy`)
+    /// instead of stopped.
+    ///
+    /// The reservation never locked the session — a `begin_turn` from the window
+    /// supersedes it legitimately — so "still ours" is decided under the
+    /// registry lock inside `adopt`, not by the order of two calls here.
+    pub fn adopt_turn(
+        &self,
+        app: AppHandle,
+        session_id: &str,
+        turn_id: &str,
+        model: &str,
+        config: AppConfig,
+    ) -> Result<Arc<turn::LlmTurn>, turn::StartRefused> {
+        let window_id = self
+            .turn_seq
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let max_concurrent = config.max_concurrent_turns;
+        let base = self.turns.adopt(
+            app,
+            session_id,
+            window_id,
+            turn_id,
+            model,
+            config,
+            max_concurrent,
+        )?;
+        self.note_open_turn(session_id, turn_id, model);
+        Ok(base)
+    }
 }
 
 /// The answer to an approval gate.

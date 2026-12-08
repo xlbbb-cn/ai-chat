@@ -1192,6 +1192,11 @@ fn chat_send(caller: &Caller, args: &Args) -> Result<Value, String> {
             None,
             None,
             Some(turn_for_task.clone()),
+            // The session is already reserved above, and only *that*
+            // reservation may be replaced: if the user started a turn here in
+            // the meantime, the session is theirs and this answers
+            // `session_busy` instead of stopping it.
+            crate::llm_complete::Startup::Reserved,
             state,
         )
         .await;
@@ -1206,8 +1211,19 @@ fn chat_send(caller: &Caller, args: &Args) -> Result<Value, String> {
         };
         let state = app_for_task.state::<crate::AppState>();
         state.release_turn(&session_for_task, &turn_for_task);
-        // The plugin hears the failure on `chat-error` too; the app log is where
-        // a turn that never ran is otherwise invisible.
+        // The caller already has the turn id — `chat.send` answered with it — so
+        // a turn that never ran has to say so on `chat-error`, or the plugin
+        // waits for tokens that can never arrive. The base that would normally
+        // emit it was never published (a refused start), or was handed back.
+        crate::events::emit(
+            &app_for_task,
+            crate::events::CHAT_ERROR,
+            crate::events::ChatError {
+                turn_id: Some(turn_for_task.clone()),
+                error: refusal.clone(),
+            },
+        );
+        // The app log is where a turn that never ran is otherwise invisible.
         match state.logger.lock() {
             Ok(logger) => logger.log(
                 LOG_WARN,

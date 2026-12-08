@@ -33,6 +33,8 @@ pub(crate) async fn chat_completion(
         auto_plan,
         embedded_agent_ids,
         turn_id,
+        // The webview's own turn: a Send in that conversation starts over.
+        crate::llm_complete::Startup::Window,
         state,
     )
     .await
