@@ -28,6 +28,28 @@ fn log(state: &AppState, level: &str, message: String) {
     let _ = state.logger.lock().map(|logger| logger.log(level, &message));
 }
 
+/// The status the transcript gives a turn that ends this way.
+///
+/// These are the three words the transcript already renders markers for, so a
+/// row written here reads like one the webview wrote: `stopped` is "Generation
+/// stopped", `interrupted` is "cut off before it finished", and a turn with
+/// neither a cancellation nor an answer is a failure. Getting this wrong is
+/// visible, because the row nothing else settles — a background or plugin turn,
+/// which has no window to write one — carries no `error` text: a bare `error`
+/// shows the truncated reply with no marker at all.
+fn transcript_status(ending: super::TurnEnding, cancelled: bool) -> Option<&'static str> {
+    match ending {
+        // A completed answer leaves no marker.
+        super::TurnEnding::Answered => None,
+        // Somebody asked this turn to stop: the Stop button, a newer turn
+        // taking the conversation, the app closing. It did not fail.
+        _ if cancelled => Some("stopped"),
+        // Nothing ever announced the end — the guard unwound. That is not a Stop.
+        super::TurnEnding::Unannounced => Some("interrupted"),
+        super::TurnEnding::Failed => Some("error"),
+    }
+}
+
 /// Store this turn's terminal assistant row before the turn base disappears.
 ///
 /// The webview writes the row it renders once the terminal event reaches it.
@@ -67,12 +89,7 @@ fn persist_transcript(state: &AppState, turn: &LlmTurn) {
         }
         meta.to_string()
     });
-    let status = match turn.ending() {
-        super::TurnEnding::Answered => None,
-        // `Failed`, and `Unannounced` — the unwind path, where the guard emits
-        // its failure right after this. Either way the row is a partial one.
-        _ => Some("error"),
-    };
+    let status = transcript_status(turn.ending(), turn.is_cancelled());
     let reasoning = (!snapshot.reasoning.is_empty()).then_some(snapshot.reasoning.as_str());
     match crate::db::save_turn_transcript(
         state,
@@ -319,5 +336,30 @@ impl Drop for TurnEndGuard {
             self.turn.emit_error(TURN_INTERRUPTED);
         }
         self.finish();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::transcript_status;
+    use crate::turn::TurnEnding;
+
+    /// The three markers the transcript knows, and which ending earns which. The
+    /// interesting case is a cancelled turn that also unwound: it is still a
+    /// stop, so it must not read as a crash.
+    #[test]
+    fn a_stopped_turn_is_not_labelled_a_failure() {
+        assert_eq!(transcript_status(TurnEnding::Answered, false), None);
+        assert_eq!(transcript_status(TurnEnding::Answered, true), None);
+        assert_eq!(transcript_status(TurnEnding::Failed, true), Some("stopped"));
+        assert_eq!(
+            transcript_status(TurnEnding::Unannounced, true),
+            Some("stopped")
+        );
+        assert_eq!(
+            transcript_status(TurnEnding::Unannounced, false),
+            Some("interrupted")
+        );
+        assert_eq!(transcript_status(TurnEnding::Failed, false), Some("error"));
     }
 }
