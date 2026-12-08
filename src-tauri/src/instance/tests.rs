@@ -52,6 +52,46 @@ fn a_dead_owner_is_reclaimed() {
     fs::remove_dir_all(root).ok();
 }
 
+/// A lock written by an older install holds the pid alone (`8254\n`). It still
+/// names its owner, so a running old build keeps the primary role and a dead
+/// one is reclaimed instead of being mistaken for an unreadable file.
+#[test]
+fn a_pid_only_lock_is_read_as_its_owner() {
+    let root = temp_root("claim-legacy");
+    fs::create_dir_all(root.join(SHADOW_DIR)).unwrap();
+    let lock = root.join(SHADOW_DIR).join(PRIMARY_LOCK_FILE);
+    fs::write(&lock, "4244\n").unwrap();
+
+    let owner = read_owner(&lock).expect("the bare pid names an owner");
+    assert_eq!(owner.pid, 4244);
+    assert_eq!(owner.started_at_ms, 0, "a legacy lock has no start time");
+
+    // An old build still running is the primary: this process stays a shadow.
+    let instance = Instance::claim_with(root.clone(), &|pid| pid == 4244);
+    assert_eq!(instance.role(), Role::Shadow);
+    fs::remove_dir_all(root).ok();
+}
+
+/// A lock nothing can attribute (a truncated write, a format no build reads)
+/// must not demote every later launch: it would make the *first* window a
+/// shadow on a throwaway config, with the title and the Settings note saying
+/// so, and only a manual delete would clear it.
+#[test]
+fn an_unreadable_lock_is_reclaimed_instead_of_demoting_every_launch() {
+    let root = temp_root("claim-unreadable");
+    fs::create_dir_all(root.join(SHADOW_DIR)).unwrap();
+    let lock = root.join(SHADOW_DIR).join(PRIMARY_LOCK_FILE);
+    fs::write(&lock, "{not an owner").unwrap();
+
+    // Even when *every* pid looks alive: an unreadable file names nobody, so
+    // there is no owner to protect by staying out of the way.
+    let instance = Instance::claim_with(root.clone(), &|_| true);
+    assert_eq!(instance.role(), Role::Primary);
+    let owner = read_owner(&lock).expect("the lock names its new owner");
+    assert_eq!(owner.pid, std::process::id());
+    fs::remove_dir_all(root).ok();
+}
+
 /// The shadow copy is a fork: its `workspace_dir` points into its own
 /// directory, the shared config is left alone, and `prepare` is idempotent.
 #[test]

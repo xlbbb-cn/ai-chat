@@ -419,9 +419,25 @@ fn write_owner(dir: &Path, pid: u32) -> Result<(), String> {
         .map_err(|e| format!("failed to write '{OWNER_FILE}': {e}"))
 }
 
+/// Read the owner a lock file records, in either format that exists on disk.
+///
+/// The JSON `Owner` this build writes, or the bare pid an older install left
+/// behind (`8254\n`). A file that names no owner at all is `None`: the caller
+/// decides whether that means "a sibling is between `create_new` and its pid
+/// write" or "nothing can ever read this".
 fn read_owner(path: &Path) -> Option<Owner> {
     let raw = fs::read_to_string(path).ok()?;
-    serde_json::from_str(&raw).ok()
+    let raw = raw.trim();
+    if let Ok(owner) = serde_json::from_str::<Owner>(raw) {
+        return Some(owner);
+    }
+    // Legacy format, pid only. Its start time was never recorded, so a pid
+    // this process number was recycled to cannot be told apart from the
+    // original owner — `0` marks that, and liveness falls back to the number.
+    raw.parse::<u32>().ok().map(|pid| Owner {
+        pid,
+        started_at_ms: 0,
+    })
 }
 
 /// Whether a directory was last touched long enough ago to be an interrupted
@@ -436,6 +452,32 @@ fn is_stale(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Write this process into `path`, creating it exclusively.
+///
+/// `Ok(None)` — the file already exists, so somebody else claimed it (or left
+/// it behind). `Err` — the file system refused the attempt.
+fn create_lock_file(path: &Path) -> io::Result<Option<fs::File>> {
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        Ok(mut file) => {
+            let owner = Owner {
+                pid: std::process::id(),
+                started_at_ms: now_ms(),
+            };
+            if let Ok(json) = serde_json::to_string(&owner) {
+                let _ = file.write_all(json.as_bytes());
+                let _ = file.flush();
+            }
+            Ok(Some(file))
+        }
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
 /// Create `path` exclusively, reclaiming it when its recorded owner is dead.
 ///
 /// `Ok(true)` — this process created (or reclaimed) the file. `Ok(false)` — a
@@ -446,48 +488,41 @@ fn claim_file(
     delay: Duration,
     is_alive: &dyn Fn(u32) -> bool,
 ) -> io::Result<bool> {
-    for attempt in 1..=attempts.max(1) {
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-        {
-            Ok(mut file) => {
-                let owner = Owner {
-                    pid: std::process::id(),
-                    started_at_ms: now_ms(),
-                };
-                if let Ok(json) = serde_json::to_string(&owner) {
-                    let _ = file.write_all(json.as_bytes());
-                    let _ = file.flush();
-                }
-                return Ok(true);
-            }
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-                match read_owner(path) {
-                    Some(owner) if is_alive(owner.pid) && owner.pid != std::process::id() => {
-                        if attempt == attempts.max(1) {
-                            return Ok(false);
-                        }
-                    }
-                    // A dead owner — or our own pid recycled from a crashed run,
-                    // which cannot name a *different* live process.
-                    Some(_) => {
-                        let _ = fs::remove_file(path);
-                    }
-                    // Between `create_new` and the owner write.
-                    None => {
-                        if attempt == attempts.max(1) {
-                            return Ok(false);
-                        }
-                    }
-                }
-                std::thread::sleep(delay);
-            }
-            Err(err) => return Err(err),
+    let attempts = attempts.max(1);
+    for attempt in 1..=attempts {
+        if create_lock_file(path)?.is_some() {
+            return Ok(true);
         }
+        match read_owner(path) {
+            Some(owner) if is_alive(owner.pid) && owner.pid != std::process::id() => {
+                if attempt == attempts {
+                    return Ok(false);
+                }
+            }
+            // A dead owner — or our own pid recycled from a crashed run,
+            // which cannot name a *different* live process.
+            Some(_) => {
+                let _ = fs::remove_file(path);
+            }
+            // Nothing readable yet. A sibling sits between `create_new` and
+            // its pid write for microseconds, so give it the retry window.
+            None if attempt < attempts => {}
+            None => {
+                // Still nothing after the whole window: no live writer is that
+                // slow, so this is a leftover this build cannot read — an older
+                // install's pid-only file, or a truncated write. A lock nobody
+                // can attribute must not hold the primary role forever: every
+                // later launch would come up as a shadow on a throwaway config,
+                // and nothing but a manual delete would ever clear it. Drop it
+                // and take the role.
+                let _ = fs::remove_file(path);
+            }
+        }
+        std::thread::sleep(delay);
     }
-    Ok(false)
+    // The last round only removed an unattributable file; claim it now. If a
+    // sibling got there first, this is a shadow after all.
+    Ok(create_lock_file(path)?.is_some())
 }
 
 /// Short-lived exclusive lock around writes to the shared config.
