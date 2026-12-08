@@ -1191,29 +1191,29 @@ pub struct ConfirmPending {
 
 /// Serialized user decisions: tool confirmation, the `todos ask` form and
 /// external-agent approval. Every slot holds one sender, so a second request
-/// queues on the matching lock instead of overwriting the pending dialog.
+/// queues on the gate instead of overwriting the pending dialog.
 ///
-/// The two conversational gates are keyed by conversation. They used to be
-/// app-wide, which meant a background turn's approval queued behind the dialog
-/// the user was looking at; its timeout then read as "the user said no", and
-/// nothing on screen ever said so. One conversation still has one dialog at a
-/// time — two prompts of the same chat would be two questions about the same
-/// screen — but two conversations never wait for each other.
+/// The gates are keyed by conversation and shared by all three kinds. They used
+/// to be app-wide, which meant a background turn's approval queued behind the
+/// dialog the user was looking at; its timeout then read as "the user said no",
+/// and nothing on screen ever said so. They were also one lock per *kind*, so a
+/// question form and an approval card could be open in the same conversation at
+/// once — the transcript renders one gate per conversation, so one of the two
+/// was invisible until its ceiling. A conversation asks one thing at a time,
+/// whatever the kind; two conversations never wait for each other.
 pub struct ConfirmState {
     /// One-shot channel sender used to relay the user's confirm/deny response
     /// back to a waiting `execute_tool` call, keyed by conversation. Stores the
     /// request_id alongside the sender so a stale confirmation can never
     /// approve the wrong command.
     pub sender: Mutex<std::collections::HashMap<String, ConfirmPending>>,
-    /// The dialog lock of each conversation (see [`ConfirmState::dialog`]).
-    dialogs: tokio::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// The gate lock of each conversation (see [`ConfirmState::gate`]).
+    gates: tokio::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Pending `todos ask` form: the payload the UI shows (kept so a webview
     /// reload can restore the panel via `get_pending_todo_ask`) plus the
     /// one-shot sender that carries the user's answers back to the blocked
     /// tool call. Addressed by `request_id`, keyed by conversation.
     pub todo_ask: Mutex<std::collections::HashMap<String, TodoAskPending>>,
-    /// The question-form lock of each conversation, same rule as `dialogs`.
-    asks: tokio::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// External-agent ids (`cli` / `cloud`) the user already approved in this
     /// app run. Each such agent asks once, then runs without prompting until
     /// restart — unless its `require_approval` switch is off.
@@ -1221,17 +1221,14 @@ pub struct ConfirmState {
 }
 
 impl ConfirmState {
-    /// The approval-dialog lock of one conversation.
+    /// The single gate of one conversation: an approval card, a `todos ask`
+    /// form and an external-agent approval all queue here.
     ///
-    /// Two prompts of the same chat still queue (a conversation asks one thing
-    /// at a time); another chat never waits for it.
-    pub async fn dialog(&self, session_id: &str) -> Arc<tokio::sync::Mutex<()>> {
-        per_conversation(&self.dialogs, session_id).await
-    }
-
-    /// The question-form lock of one conversation, same rule as [`Self::dialog`].
-    pub async fn ask(&self, session_id: &str) -> Arc<tokio::sync::Mutex<()>> {
-        per_conversation(&self.asks, session_id).await
+    /// The queue *is* the point — the transcript shows one gate per
+    /// conversation, so two open at once would hide one of them. Another
+    /// conversation never waits for it.
+    pub async fn gate(&self, session_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        per_conversation(&self.gates, session_id).await
     }
 }
 
@@ -1239,9 +1236,8 @@ impl Default for ConfirmState {
     fn default() -> Self {
         Self {
             sender: Mutex::new(std::collections::HashMap::new()),
-            dialogs: tokio::sync::Mutex::new(std::collections::HashMap::new()),
+            gates: tokio::sync::Mutex::new(std::collections::HashMap::new()),
             todo_ask: Mutex::new(std::collections::HashMap::new()),
-            asks: tokio::sync::Mutex::new(std::collections::HashMap::new()),
             external_confirmed: Mutex::new(std::collections::HashSet::new()),
         }
     }
@@ -3548,41 +3544,40 @@ mod tests {
         assert_eq!(history, vec!["D:\\projects\\beta"]);
     }
 
-    /// Two conversations must never queue behind each other's dialog. That
-    /// shared queue is exactly what refused a background turn's tool: it waited
-    /// behind the card the user was looking at, and its own timeout then read as
-    /// "the user said no" — a refusal nobody was ever shown.
+    /// A gate belongs to one conversation, and every kind of question shares it.
+    ///
+    /// The first half is what refused a background turn's tool: approvals were
+    /// one app-wide queue, so a card in another chat waited behind the dialog
+    /// the user was looking at and its timeout read as "the user said no". The
+    /// second half is what hid a question form behind an approval card of the
+    /// same chat — the transcript renders one gate per conversation, so two
+    /// waiting at once means one of them is invisible until it expires.
     #[tokio::test]
-    async fn a_dialog_lock_belongs_to_one_conversation() {
+    async fn a_gate_belongs_to_one_conversation() {
         let confirm = ConfirmState::default();
 
-        let a = confirm.dialog("chat-a").await;
+        let a = confirm.gate("chat-a").await;
         assert!(
-            Arc::ptr_eq(&a, &confirm.dialog("chat-a").await),
-            "one conversation keeps one dialog lock, or its own prompts would not queue"
+            Arc::ptr_eq(&a, &confirm.gate("chat-a").await),
+            "one conversation keeps one gate, or its own prompts would not queue"
         );
-        let b = confirm.dialog("chat-b").await;
-        assert!(!Arc::ptr_eq(&a, &b), "two conversations must not share a lock");
+        let b = confirm.gate("chat-b").await;
+        assert!(!Arc::ptr_eq(&a, &b), "two conversations must not share a gate");
 
-        // Holding chat A's dialog leaves chat B free to ask…
+        // Holding chat A's gate leaves chat B free to ask…
         let held = Arc::clone(&a).lock_owned().await;
         assert!(
             b.try_lock().is_ok(),
-            "another conversation must not wait for the open dialog"
+            "another conversation must not wait for the open gate"
         );
 
         // …while a second prompt of chat A still queues, as it must: one
         // conversation shows one question at a time.
         assert!(
             a.try_lock().is_err(),
-            "the same conversation queues on its own dialog"
+            "the same conversation queues on its own gate"
         );
         drop(held);
-        assert!(a.try_lock().is_ok(), "the answer releases the dialog");
-
-        // The question forms follow the same rule, and independently of the
-        // tool dialogs — a `todos ask` is not an approval.
-        assert!(!Arc::ptr_eq(&confirm.ask("chat-a").await, &confirm.ask("chat-b").await));
-        assert!(!Arc::ptr_eq(&confirm.ask("chat-a").await, &confirm.dialog("chat-a").await));
+        assert!(a.try_lock().is_ok(), "the answer releases the gate");
     }
 }

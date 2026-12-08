@@ -736,11 +736,10 @@ async fn ask_user(
     use std::sync::atomic::Ordering;
 
     let state = app.state::<AppState>();
-    // One form per conversation — same rule as the confirmation dialogs: a
-    // parallel caller of the same chat waits its turn, another chat does not
-    // queue behind a form the user is not looking at. `session_id` is always
-    // present here, so every form gets its own named slot.
-    let _queue_guard = state.confirm.ask(session_id).await.lock_owned().await;
+    // The conversation's one gate: this form queues behind an approval card of
+    // the same chat (the transcript shows one gate at a time) and never behind
+    // another chat's. `session_id` is always present here.
+    let _queue_guard = state.confirm.gate(session_id).await.lock_owned().await;
 
     let request_id = format!("todo-ask-{}", Uuid::new_v4());
     let payload = json!({

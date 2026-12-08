@@ -1002,10 +1002,10 @@ pub(crate) async fn request_external_agent_approval(
         return None;
     }
 
-    // One gate per conversation, like every other approval: parallel agents of
-    // the same chat queue here instead of overwriting each other's card, and an
-    // agent started in another chat never waits for the card on screen.
-    let gate = state.confirm.dialog(session_id).await;
+    // The conversation's one gate: an agent approval queues behind that chat's
+    // approval card or question form (the transcript shows one gate at a time),
+    // and never behind the card of a chat the user is reading.
+    let gate = state.confirm.gate(session_id).await;
     let _guard = gate.lock_owned().await;
 
     if state

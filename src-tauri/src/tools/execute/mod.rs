@@ -79,15 +79,16 @@ pub(crate) async fn request_tool_confirmation(
         };
     }
 
-    // One dialog per conversation, held while the user decides: two asks of the
-    // same chat queue instead of overwriting each other's slot, and a
-    // background conversation never queues behind the dialog the user happens
-    // to be looking at (its timeout would read as "the user said no", with
-    // nothing on screen to say so). A request without a conversation keeps its
-    // own unnamed slot.
+    // The conversation's one gate, held while the user decides: two asks of the
+    // same chat queue instead of overwriting each other's slot (an approval and
+    // a `todos ask` form share it, because the transcript shows one gate at a
+    // time), and a background conversation never queues behind the dialog the
+    // user happens to be looking at (its timeout would read as "the user said
+    // no", with nothing on screen to say so). A request without a conversation
+    // keeps its own unnamed slot.
     let state = app.state::<crate::AppState>();
     let gate_key = session_id.unwrap_or_default().to_string();
-    let _confirm_guard = state.confirm.dialog(&gate_key).await.lock_owned().await;
+    let _confirm_guard = state.confirm.gate(&gate_key).await.lock_owned().await;
 
     // Unique id ties the frontend's confirm/deny response back to THIS pending
     // request, so a stale response cannot approve a different command.
