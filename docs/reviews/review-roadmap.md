@@ -67,7 +67,25 @@
 
 **这条路径没有自动化测试**，写在这里免得下轮误以为漏了：`run_tool_round` 需要真实的 `AppHandle` + `AppState`，而 crate 既没启用 `tauri/test` 也没有 mock harness。要测"取消发生在两个调用之间"，得先把调用执行抽成可注入的 runner，或者搭 mock app 的集成测试（与 P5 的 `run_chat_turn` 集成测试同批）。现在的证据是编译、838 条既有测试、以及代码路径推演。
 
-**P1 剩余**：C2 非法 JSON → MB2 落库告警。
+**P1 止血 —— 第 4 项完成（C2 非法 JSON 参数）**
+
+`execute_tool` 原来是 `serde_json::from_str(args).unwrap_or_default()`：非法 JSON 变成 `Value::Null`，之后每个 handler 用 `args["path"].as_str().unwrap_or("")` 判空，于是模型收到 `Error: 'path' is required` —— 它明明写过 path，被告知缺参数，就去补一个不缺的东西。
+
+- 抽成纯函数 `parse_tool_arguments`，三种输入分开说：空串（provider 对无参调用发 `""`）→ `{}`；解析失败 → 解析器原话 + 收到的原文（截 300 字符）；解析成功但不是对象 → `must be a JSON object, got an array`
+- `tool_call.rs` 的交互日志不再把非法参数记成 `null`，改为保留原文 —— `null` 恰好藏掉了唯一值得回看的情况
+
+验证：`cargo test --lib` **839 passed**（838 + 1 新增），clippy exit 0；新测试覆盖空串、纯空白、合法对象、缺右括号、数组。
+
+**P1 止血 —— 第 5 项完成（MB2 消息落库静默）**
+
+Mission 面板的读路径**只有** sqlite：7 个事件全部只触发重查 `list_mission_bus_messages`，不追加 payload。所以 `record_message` 里 `let _ = save_bus_message_row(...)` 一旦失败，就是"子代理收到了、面板里没有、日志里也没有"。
+
+- 三条静默路径都改成往 agent 日志写一条 `WARN`：取不到 app state、锁毒化、insert 失败，带 session_id / bus_id / message_id 和真实错误
+- **没有加计数器**：现在没有任何界面消费它，加了只是再挖一个看不见的坑；WARN 落在 Mission 面板本来就会显示的 agent 日志里，这是唯一有人会看的地方
+
+验证：`cargo test --lib` 839 passed，clippy exit 0。同样没有单元测试（`record_message` 需要 AppHandle）。
+
+**P1 全部完成 —— 5 项 / 5 个提交。** `cargo test` 835 → 839，`npm test` 0 → 64，`tsc` 保持 0 error。剩下的是 P2（`ToolResult` 结构体，一处抽象打通四处）。
 
 ## 0. 排序原则（为什么不是"按严重度排"）
 
