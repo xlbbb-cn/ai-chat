@@ -54,7 +54,20 @@
 
 验证：`npm test` **64 passed**（57 + 7 新增），`npx tsc --noEmit` 0 error；全仓只剩 `App.tsx:5830` 一处整份写入，它在同一函数里先 `getConfig()` 再写，符合规则。
 
-**P1 剩余**：C1 Stop 段内检查 → C2 非法 JSON → MB2 落库告警。
+**P1 止血 —— 第 3 项完成（C1 Stop 段内不生效）**
+
+取消标志原本只在**段之间**轮询。而 `parallel_tools = false`（或并发设成 1）时整轮就是**一个段**：模型发 10 个 `run_shell`，用户点 Stop 之后剩下的照跑，`run_shell` 又没有总超时 —— "Stop 之后还跑了三分钟"是可达的。
+
+- `engine.rs` 顺序分支：每个调用前查 `turn_cancelled`，命中即 `break`
+- 并发分支：每个 chunk 前查一次（已经在飞的几个跑完，后面的不再启动）
+- 没启动的调用在 `results` 里保持 `None`，settle 循环读到就 `break`，不发伪造的 `tool` 消息。这条是安全的：取消后主循环在下一个请求边界 `break`，这一轮不会再发请求，所以不存在"半答的 tool_call 对"
+- 前端不用改：`stopStreaming()` 已经用 `settleInFlight(e, "cancelled")` 把在飞的行收成 `cancelled`、`queued` 收成 `skipped`，并把 `status: "stopped"` 写进持久化的 assistant 行
+
+验证：`cargo test --lib` **838 passed** / 2 ignored，clippy `-D clippy::correctness` exit 0。
+
+**这条路径没有自动化测试**，写在这里免得下轮误以为漏了：`run_tool_round` 需要真实的 `AppHandle` + `AppState`，而 crate 既没启用 `tauri/test` 也没有 mock harness。要测"取消发生在两个调用之间"，得先把调用执行抽成可注入的 runner，或者搭 mock app 的集成测试（与 P5 的 `run_chat_turn` 集成测试同批）。现在的证据是编译、838 条既有测试、以及代码路径推演。
+
+**P1 剩余**：C2 非法 JSON → MB2 落库告警。
 
 ## 0. 排序原则（为什么不是"按严重度排"）
 

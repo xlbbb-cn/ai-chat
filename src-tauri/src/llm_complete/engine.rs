@@ -1723,6 +1723,18 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
         // who set the concurrency to 1 (fully sequential).
         if runnable.len() == 1 || max_parallel == 1 {
             for &index in &runnable {
+                // Stop is honoured between calls, not only between segments.
+                // With the concurrency at 1 (or `parallel_tools` off) a round is
+                // one segment however many calls the model emitted, so without
+                // this a user who pressed Stop still waits for the whole queue —
+                // ten `run_shell` calls, minutes of work nobody wants any more.
+                // A call that never starts keeps `None` in `results`, and a
+                // cancelled turn sends no further request (the loop breaks at
+                // the top), so nothing is left half-answered: the window has
+                // already settled its rows as `cancelled`/`skipped`.
+                if turn_cancelled.load(Ordering::SeqCst) {
+                    break;
+                }
                 let call = &planned[index];
                 let started = std::time::Instant::now();
                 let result = if call.name == "use_skill" {
@@ -1770,6 +1782,11 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
         }
 
         for chunk in runnable.chunks(max_parallel) {
+            // Same rule between chunks: the calls already in flight finish (they
+            // were started before the click), the rest never start.
+            if turn_cancelled.load(Ordering::SeqCst) {
+                break;
+            }
             let futures = chunk.iter().map(|&index| {
                 let call = &planned[index];
                 timed(run_tool_call(
