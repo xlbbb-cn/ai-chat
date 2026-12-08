@@ -1694,10 +1694,31 @@ impl PublishedMessage {
 
 /// Persist one published message for the Mission panel and emit the live event.
 fn record_message(app: &AppHandle, bus: &MissionBus, message: &BusMessage, recipients: &[BusPeer]) {
-    if let Some(state) = app.try_state::<AppState>() {
-        if let Ok(db) = state.db.lock() {
-            let _ = save_bus_message_row(&db, bus, message, recipients);
-        }
+    // The Mission panel replays this table and nothing else: its event handler
+    // only triggers a re-read of `list_mission_bus_messages`, it does not append
+    // the payload. So a failed insert hides a message the agents really did
+    // receive — the panel shows a conversation with a hole in it and the log
+    // said nothing. Three ways it can fail, all of them were silent: no app
+    // state, a poisoned lock, and the insert itself.
+    let persist_error = match app.try_state::<AppState>() {
+        None => Some("app state unavailable".to_string()),
+        Some(state) => match state.db.lock() {
+            Err(err) => Some(format!("db lock poisoned: {err}")),
+            Ok(db) => save_bus_message_row(&db, bus, message, recipients).err(),
+        },
+    };
+    if let Some(error) = persist_error {
+        log_agent_event(
+            app,
+            "WARN",
+            format!(
+                "mbus message not persisted — the agents have it, the Mission panel will not: \
+                 session_id={}, bus_id={}, message_id={}, error={error}",
+                bus.session_id(),
+                bus.bus_id(),
+                message.id
+            ),
+        );
     }
 
     let recipients: Vec<Value> = recipients
