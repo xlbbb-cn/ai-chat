@@ -33,13 +33,29 @@ pub(crate) mod timer;
 pub(crate) mod todos;
 pub(crate) mod background;
 
-// Re-exports for the agent runners (`crate::agents::cli` / `cloud`) and tests.
+// The tool layer's surface, listed rather than globbed.
+//
+// Everything below is something *outside* `tools` actually reaches for, and
+// adding a name is a decision somebody has to make. It used to be
+// `use self::execute::*` + `use self::schema::*`, which made every new `pub`
+// helper in those two modules crate-visible by accident — 26k lines across 27
+// files with no boundary at all, so "which file owns this" was answerable only
+// from `docs/agents/modules.md`.
+//
+// Kept for the agent runners (`crate::agents::cli` / `cloud`), the IPC layer
+// and the test module.
 pub(crate) use self::paths::resolve_safe_path;
 pub(crate) use self::file_actions::{reset_deliverable_turn, turn_needs_deliverable_reminder};
-pub(crate) use self::execute::*;
 pub(crate) use self::process::{decode_process_bytes, OutputDecodeHint};
 pub(crate) use self::result::ToolResult;
-pub(crate) use self::schema::*;
+pub(crate) use self::execute::{
+    execute_tool, machine_label, request_tool_confirmation, truncate_tool_output,
+    RUN_SHELL_LANGUAGE, RUN_SHELL_TYPE,
+};
+pub(crate) use self::schema::{
+    get_agent_task_tools, get_all_tools, get_skill_read_tool, get_use_skill_tool,
+    prune_unreachable_background_control,
+};
 
 // Re-exports for the test module below: `mod tests` still reaches the moved
 // items through `super::name`, so those names must exist in this namespace.

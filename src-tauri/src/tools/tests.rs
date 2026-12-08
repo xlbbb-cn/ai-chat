@@ -251,6 +251,8 @@ fn background_flag_and_control_tool_are_only_advertised_when_enabled() {
 
 #[test]
 fn background_control_tool_needs_a_tool_that_accepts_the_flag() {
+    use super::schema::advertises_background;
+
     // Switched on, but nothing selected can be backgrounded: the control tool
     // is pruned from the payload instead of naming a capability nothing offers.
     let mut idle = super::get_all_tools(&["memory".to_string()], false, true, false);
@@ -259,7 +261,7 @@ fn background_control_tool_needs_a_tool_that_accepts_the_flag() {
             .any(|tool| tool["function"]["name"] == "background_task"),
         "the switch alone still pushes the control tool"
     );
-    assert!(!super::advertises_background(&idle));
+    assert!(!advertises_background(&idle));
     super::prune_unreachable_background_control(&mut idle);
     assert!(
         !idle
@@ -270,7 +272,7 @@ fn background_control_tool_needs_a_tool_that_accepts_the_flag() {
 
     // One backgroundable tool is enough to keep it.
     let mut runs = super::get_all_tools(&["run_shell".to_string()], false, true, false);
-    assert!(super::advertises_background(&runs));
+    assert!(advertises_background(&runs));
     super::prune_unreachable_background_control(&mut runs);
     assert!(
         runs.iter()
@@ -1094,7 +1096,7 @@ fn test_syntax_gate_leaves_control_flow_to_the_shell() {
 #[test]
 fn test_parse_tool_arguments_names_the_real_problem() {
     use serde_json::json;
-    use super::parse_tool_arguments;
+    use super::execute::parse_tool_arguments;
 
     // No arguments at all is legitimate — providers send "" for a no-arg call.
     assert_eq!(parse_tool_arguments("").unwrap(), json!({}));
