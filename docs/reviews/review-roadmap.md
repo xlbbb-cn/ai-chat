@@ -284,11 +284,18 @@ graph LR
 > `.lock()` / `.unwrap()` 两行，两个模式一开始都够不到（第一版转换器还因此漏报）。
 > 真实总数 **230**。
 
-**剩余 1 项**
+**最后一项 `d5697b1`**
 
-| 项 | 估时 | 注意 |
-|---|---|---|
-| CP1 去掉 `tools/mod.rs` 的 glob 再导出 | 0.5 天 | 会级联出一批 `use` 修正，diff 大但纯机械；做完 `tools` 才第一次有内部边界 |
+| 项 | 结果 |
+|---|---|
+| CP1 `tools` 的对外面 | 两行 glob（`execute::*` / `schema::*`）换成显式清单。编译器把外部引用点列了一遍：真实对外面只有 **15 个名字**，比预想窄得多 —— 说明"顺手泄漏"的实际影响面一直很小，但**边界本身**此前并不存在。其中 `parse_tool_arguments` / `advertises_background` 只被 `tools/tests.rs` 用到，属测试面而非 crate 面，让测试走真实路径（`super::execute::` / `super::schema::`）后清单更短 |
+
+**P3 完成。** 6 项：5 项落地，1 项（`Ring<T>`）逐处检查后判为不做。累计 5 个提交，
+`cargo test` 839 → **843**、clippy warning 308 → **303**、模块边 163（+13，全部指向
+`util` 这个叶子，没有新增环）。
+
+**P4 的两个前置已就位**：前端纯函数测试（P0 的 vitest）与 `ToolResult`（P2）。P4 要改的
+`App.tsx` settle 段用的正是 `outcome` 字段，先做 P2 的顺序在这里兑现。
 
 ## 12. 与 turn-lifecycle 计划的关系（不要重复做）
 
