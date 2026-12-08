@@ -1421,12 +1421,10 @@ impl SseSession {
         use tokio::time::{timeout, Duration};
 
         let url = server.url.trim();
-        let client = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            // No overall request timeout: the stream must stay open for the
-            // whole session. Per-read timeouts are applied by the callers.
-            .build()
-            .map_err(|e| format!("HTTP client: {e}"))?;
+        // One cached client per process: the stream needs exactly this policy
+        // (connect timeout, no per-read or total deadline), and the plain
+        // JSON-RPC POST below is otherwise a fresh TLS handshake per tool call.
+        let client = crate::http::build_mcp_client()?;
 
         let mut req = client
             .get(url)
@@ -1710,10 +1708,7 @@ async fn http_post_jsonrpc(
 ) -> Result<serde_json::Value, String> {
     use tokio::time::{timeout, Duration};
 
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|e| format!("HTTP client: {e}"))?;
+    let client = crate::http::build_mcp_client()?;
     let mut req = client
         .post(server.url.trim())
         .header("Accept", "application/json")
@@ -1752,10 +1747,7 @@ struct StreamHttpSession {
 
 impl StreamHttpSession {
     fn new(server: &McpServer) -> Result<Self, String> {
-        let client = reqwest::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(10))
-            .build()
-            .map_err(|e| format!("HTTP client: {e}"))?;
+        let client = crate::http::build_mcp_client()?;
         Ok(Self {
             url: server.url.trim().to_string(),
             auth_token: server.auth_token.clone(),

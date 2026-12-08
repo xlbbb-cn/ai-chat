@@ -95,6 +95,7 @@ llm_complete -> workspace
 manuals -> figures
 manuals -> prompt
 manuals -> tools
+mcp -> http
 mcp -> process_guard
 mcp -> tools
 mcp -> turn

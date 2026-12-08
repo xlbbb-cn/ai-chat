@@ -126,6 +126,28 @@ pub(crate) fn build_agent_client() -> Result<Client, String> {
     })
 }
 
+/// Client for the MCP transports (SSE stream, plain JSON-RPC POST, streamable
+/// HTTP), process-wide for the same reason as the others: a POST per tool call
+/// with a fresh client is a TLS handshake per tool call.
+///
+/// Deliberately *not* [`build_stream_client`]: that one enforces liveness with
+/// `read_timeout`, which is right for a model stream and wrong for an MCP
+/// session — a server may legitimately say nothing for minutes between events,
+/// and a read timeout would tear down a healthy session. Deadlines here belong
+/// to the caller (`STDIO_REQUEST_TIMEOUT_SECS`, `wait_cancelled`, the tool
+/// timeout), which is where they already are.
+pub(crate) fn build_mcp_client() -> Result<Client, String> {
+    static MCP: OnceLock<Client> = OnceLock::new();
+    cached(&MCP, || {
+        Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .pool_idle_timeout(Duration::from_secs(90))
+            .tcp_keepalive(Duration::from_secs(60))
+            .build()
+            .map_err(|e| format!("HTTP client: {e}"))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Client, APP_USER_AGENT};
@@ -177,5 +199,6 @@ mod tests {
         assert!(super::build_stream_client().is_ok());
         assert!(super::build_http_client().is_ok());
         assert!(super::build_agent_client().is_ok());
+        assert!(super::build_mcp_client().is_ok());
     }
 }
