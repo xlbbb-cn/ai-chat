@@ -24,7 +24,6 @@ use tauri::AppHandle;
 
 use super::exchange::{format_size, DeliverTarget};
 use super::{resolve_agent_timeout, KeyValue, SubAgent};
-use crate::http::APP_USER_AGENT;
 
 /// Timeout for the panel's connectivity probe.
 const PROBE_TIMEOUT_SECS: u64 = 30;
@@ -736,13 +735,14 @@ pub async fn probe(
         return Err("The endpoint must start with http:// or https://".to_string());
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(PROBE_TIMEOUT_SECS))
-        .user_agent(APP_USER_AGENT)
-        .build()
-        .map_err(|e| e.to_string())?;
+    // The shared agent client: one warm pool and the agent User-Agent for every
+    // cloud call. This probe's own deadline rides on the request — `http.rs`
+    // keeps one client per *purpose* and expects per-call timeouts on the
+    // RequestBuilder rather than a client variant per caller.
+    let client = crate::http::build_agent_client()?;
 
-    let request = apply_headers(client.get(trimmed), token, headers);
+    let request =
+        apply_headers(client.get(trimmed), token, headers).timeout(Duration::from_secs(PROBE_TIMEOUT_SECS));
     match request.send().await {
         Ok(response) => {
             let status = response.status();
@@ -807,11 +807,7 @@ pub async fn run(
     } else {
         REQUEST_TIMEOUT_SECS
     };
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(request_timeout))
-        .user_agent(APP_USER_AGENT)
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::http::build_agent_client()?;
 
     // Input images are loaded (and sandbox-checked) before anything is sent;
     // a bad path fails the run with a reason instead of shipping a template
@@ -837,6 +833,7 @@ pub async fn run(
     emit_progress(app, task_id, session_id, format!("POST {endpoint}\n"));
     let request = apply_headers(client.post(endpoint), &settings.token, &settings.headers)
         .header("Content-Type", "application/json")
+        .timeout(Duration::from_secs(request_timeout))
         .json(&body);
 
     let response = request

@@ -76,16 +76,11 @@ pub struct UpdateDownloadProgress {
     pub done: bool,
 }
 
-fn build_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        // GitHub rejects requests without a User-Agent; the shared one names
-        // the release that asked (`rabbit-chat-studio/<version>`).
-        .user_agent(APP_USER_AGENT)
-        .connect_timeout(Duration::from_secs(12))
-        .timeout(Duration::from_secs(120))
-        .build()
-        .map_err(|e| format!("Failed to build HTTP client: {e}"))
-}
+/// Deadline for one update request — the API call and each download attempt.
+///
+/// Tighter than the shared short-request policy on purpose: an update that
+/// cannot get an answer in two minutes is better retried later than waited on.
+const UPDATE_REQUEST_TIMEOUT_SECS: u64 = 120;
 
 fn platform_tag() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
@@ -292,9 +287,14 @@ fn api_error_message(status: reqwest::StatusCode, headers: &reqwest::header::Hea
 
 /// GET the published release list, mapping HTTP failures to readable messages.
 async fn fetch_releases() -> Result<Vec<serde_json::Value>, String> {
-    let response = build_client()?
+    let response = crate::http::build_http_client()?
         .get(RELEASES_URL)
         .header("Accept", "application/vnd.github+json")
+        // GitHub rejects a request with no User-Agent, and the shared one names
+        // the release that asked. The tighter deadline is a property of *this*
+        // request, so it belongs here rather than on a client of its own.
+        .header(reqwest::header::USER_AGENT, APP_USER_AGENT)
+        .timeout(Duration::from_secs(UPDATE_REQUEST_TIMEOUT_SECS))
         .send()
         .await
         .map_err(|e| format!("Could not reach the GitHub Releases API: {e}"))?;
@@ -464,13 +464,15 @@ pub(crate) async fn download_update(
         &format!("update download started: {file_name} -> {}", target.display()),
     );
 
-    let client = build_client()?;
+    let client = crate::http::build_http_client()?;
     let mut response = None;
     let mut last_error = String::new();
     for candidate in download_candidates(&download_url, prefer_mirror) {
         match client
             .get(&candidate)
             .header("Accept", "application/octet-stream")
+            .header(reqwest::header::USER_AGENT, APP_USER_AGENT)
+            .timeout(Duration::from_secs(UPDATE_REQUEST_TIMEOUT_SECS))
             .send()
             .await
         {
