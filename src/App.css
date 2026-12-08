@@ -1123,6 +1123,41 @@ body {
   line-height: 1.4;
 }
 
+/* Every window opens with a mark, never a word: the `[shadow]` suffix beside
+   the wordmark read as part of the app's name, and the leading glyph is where a
+   titlebar states which window this is. The primary window gets the house
+   (`faHouse`) — the one whose settings and history are the real ones — and the
+   shadow window the copy glyph (`faClone`), a temporary config riding the
+   shared history. Both roles carry one, so the wordmark starts at the same x in
+   either window.
+
+   The mark is its own 10px box, centred by the row exactly like
+   `.titlebar-workspace-icon`, so the title's 12px × 1.4 line box (the one that
+   lands the cluster on the bar's centre) never moves: measured, the title's box
+   is 16.8px tall and its ink centre 15.99px with either glyph in place.
+
+   10px, not the folder glyph's 11px: both glyphs' ink fills its em box, so 11px
+   of the copy mark measured 11–22px — a head taller than the wordmark's 8.7px
+   caps and 2px under the baseline. At 10px both measure 11–21px: top on the cap
+   line, 1px under the baseline, the same kind of overhang the accepted folder
+   glyph has (`faFolder`'s ink is 9px, measured 11.67–20.67px). Both boxes' ink
+   centres sit on the bar's centre line (16.00px), so no nudge is needed.
+
+   It is a mark, not a control: muted ink keeps the wordmark the only `--c-text`
+   run, and it carries no fill, ring or hover. The gap is the folder glyph's
+   5px rather than the row's 8px — the mark belongs to the word beside it, hence
+   the negative margin on that side. */
+.titlebar-window-mark {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: -3px; /* row gap 8px → 5px off the wordmark */
+  font-size: 10px;
+  line-height: 1;
+  color: var(--c-muted);
+}
+
 /* The only elastic item in the title cluster: when the window narrows, the
    workspace name ellipsizes while the title and the sleep badge stay intact.
    The red hairline marks the active workspace — see docs/agents/interface-design.md → Window chrome.

@@ -9,8 +9,10 @@ import {
 import {
     FontAwesomeIcon,
     faBolt,
+    faClone,
     faEllipsis,
     faFolder,
+    faHouse,
     faTrash,
     faWindowMaximize,
     faWindowMinimize,
@@ -471,14 +473,29 @@ export function TitleBar({
         <header className="titlebar" data-tauri-drag-region>
             {IS_MAC && macControls}
             <div className="titlebar-drag" data-tauri-drag-region>
-                {/* A shadow window edits a temporary config copy that is
-                   deleted when it closes, so the title has to say which window
-                   this is before the user saves into it. Suffix inside the same
-                   span: the 12px × 1.4 line box that keeps the left cluster on
-                   one ink line (interface-design.md, Window chrome) is the
-                   span's, and a second element would move it. */}
+                {/* Every window opens with a mark, never a word: the `[shadow]`
+                    suffix welded to the wordmark read as part of the app's name,
+                    and the leading glyph is where a titlebar states which window
+                    this is — before the user saves settings that will not
+                    survive. Primary window: the house, the one whose settings
+                    and history are the real ones. Shadow window: the copy glyph,
+                    a temporary config riding the shared history. One 10px box,
+                    centred by this row the way the workspace folder glyph is, so
+                    the title's own 12px × 1.4 line box — the one that lands the
+                    left cluster on one ink line (interface-design.md, Window
+                    chrome) — never moves, and the wordmark starts at the same x
+                    in both roles. The words live in the tooltip. */}
+                <span
+                    className="titlebar-window-mark"
+                    role="img"
+                    aria-label={t(shadow ? "app.workspaceShadowNote" : "app.workspacePrimaryNote")}
+                    title={t(shadow ? "app.workspaceShadowNote" : "app.workspacePrimaryNote")}
+                    data-tauri-drag-region
+                >
+                    <FontAwesomeIcon icon={shadow ? faClone : faHouse} />
+                </span>
                 <span className="titlebar-title" data-tauri-drag-region>
-                    {shadow ? "Rabbit Chat Studio[shadow]" : "Rabbit Chat Studio"}
+                    {"Rabbit Chat Studio"}
                 </span>
                 {workspace && (
                     <div className="titlebar-workspace-wrap" ref={workspaceMenuRef}>

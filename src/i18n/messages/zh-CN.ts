@@ -68,6 +68,7 @@ const zhCN: Messages = {
     workspacePickTitle: "选择工作区文件夹",
     workspaceBusy: "回复仍在进行，回合结束后可切换。",
     workspaceShadowNote: "本窗口用自己的设置，历史记录共用，关闭后设置丢失。",
+    workspacePrimaryNote: "主窗口：各窗口启动时读取的设置与共享历史记录，都保存在这里。",
 
     dream: {
       hint: "点击让我小憩一下",

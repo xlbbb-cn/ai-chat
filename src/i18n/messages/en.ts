@@ -81,6 +81,8 @@ const en = {
     workspaceBusy: "A reply is still streaming — switch when the turn ends.",
     workspaceShadowNote:
       "This window keeps its own settings and shares the history — both are lost when it closes.",
+    workspacePrimaryNote:
+      "Main window — the settings every window starts from, and the shared history, are saved here.",
 
     dream: {
       hint: "Click to let me take a short nap",

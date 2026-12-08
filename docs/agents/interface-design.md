@@ -2060,7 +2060,8 @@ every other surface — no shadow, one hairline, one accent.
 |---|---|
 | Bar | `--titlebar-h` (32px), `--glass-backdrop` + `blur(var(--glass-blur))`, 1px `--c-border` bottom, `user-select: none` |
 | Drag region | The bar **and** its filler carry `data-tauri-drag-region` (the attribute does not inherit); buttons never do |
-| Left cluster — app title · workspace label · sleep badge | One optical line. All three read at weight 500 and share the same 12px × 1.4 = 16.8px line box, so their ink centres land within 0.06px of each other and of the bar's centre. A flex row centres *boxes*, so a run whose line-height is `normal` (15px at 12px type) sits ~0.9px off the one beside it — the title carries `line-height: 1.4` for exactly that reason, and the 11px badge keeps the same ink line because its own 1.45 leading only moves it 0.06px. A **shadow window** appends `[shadow]` to the app title — inside that same span, so the suffix rides the shared line box instead of adding a second one, and the title stays the only part of the cluster with `--c-text` ink |
+| Left cluster — window mark · app title · workspace label · sleep badge | One optical line. All three *text* runs read at weight 500 and share the same 12px × 1.4 = 16.8px line box, so their ink centres land within 0.06px of each other and of the bar's centre. A flex row centres *boxes*, so a run whose line-height is `normal` (15px at 12px type) sits ~0.9px off the one beside it — the title carries `line-height: 1.4` for exactly that reason, and the 11px badge keeps the same ink line because its own 1.45 leading only moves it 0.06px. Every window opens with a **window mark** before the app title: its own 10px box, centred by the row the way the workspace's folder glyph is, so the title's shared line box never moves — and the mark's muted ink keeps the title the only part of the cluster with `--c-text` ink. Both roles carry one, so the wordmark starts at the same x (measured 29.5px) in either window |
+| Window mark | A 10px box in `--c-muted`, leading the wordmark at a 5px gap. Primary window: `faHouse` — the one whose settings and history are the real ones. Shadow window: `faClone` — a copy of the app, a second process on a temporary config. A mark, not a control: no fill, ring or hover, and `title` / `aria-label` carry the sentence (`app.workspacePrimaryNote` / `app.workspaceShadowNote`). 10px and not the folder glyph's 11px because both glyphs' ink fills their em box — at 11px `faClone` measured 11–22px, a head over the 8.7px caps and 2px under the baseline, while at 10px both measure 11–21px: top on the cap line, 1px under the baseline, the overhang the folder glyph already has (11.67–20.67px). Both ink centres sit on the bar's centre (box 16.00px), so no nudge is needed. It *leads*, so the bar's 12px inset is where the cluster begins in every window, and it is the only thing that differs between the two roles |
 | Window buttons | Windows/Linux: 34×28, 4px radius, `--c-muted` glyph at 12px; hover `--c-hover` + `--c-text`; active `--c-active`. macOS: traffic lights — 12px dots on an 8px gap, `50%` radius (the shape, not a radius token), colours fixed by the platform in `--c-traffic-close` / `--c-traffic-minimize` / `--c-traffic-maximize` with a `--c-traffic-edge` hairline; a dot carries no hover fill, no ring and no size change — `:active` is `brightness(.88)` |
 | Window button glyphs, macOS | The native drawing inside the dot in `--c-traffic-glyph`: `×`, `−`, and the green dot's two solid triangles. Invisible until `.titlebar-lights:hover` or `:focus-visible` |
 | Close button | Windows/Linux only: destructive variant — hover is `--c-danger-soft` fill + `--c-danger` glyph. On macOS the red dot *is* the close button |
@@ -2567,7 +2568,7 @@ The chrome now says so in the two places a save is actually made.
 
 | Surface | Mark | Why there |
 | --- | --- | --- |
-| Titlebar, app title | `Rabbit Chat Studio[shadow]` | The window's *identity*: it is a different window, not a different setting. The suffix rides the title's own span, so the 12px × 1.4 line box that lands the left cluster on the bar's centre never moves — measured at an ink-centre offset of 0.01px with and without it |
+| Titlebar, app title | `Rabbit Chat Studio` + a window mark (10px, `--c-muted`, 5px off the word: `faHouse` primary, `faClone` shadow) | The window's *identity*: it is a different window, not a different setting. A `[shadow]` suffix rode the title's own span and never moved the 12px × 1.4 line box that lands the left cluster on the bar's centre (measured ink-centre offset 0.01px) — but as text it read as part of the app's name; the mark is a glyph in its own box before the title now (PATCH v2.4) |
 | Settings header | a 6px `--t-warning` dot, then the words in `--t-body` at 12px, 3px under the subtitle | Above every field, before the first edit. The header grows 20px and the Close / Save Changes pair stays centred inside it |
 
 **The tone rides the dot, not the words.** `--c-warning` as 12px text is 3.9:1 on
@@ -2587,6 +2588,41 @@ itself (`workflow.md`, *A shadow window's settings are temporary*): a shadow's
 `workspace_dir` points at its own fork, so a shared write would move the other
 window's workspace. If settings have to survive, the answer is the
 `single_instance` switch, not a merge.
+
+## PATCH v2.4 — every window opens with a mark, never a word
+
+`Rabbit Chat Studio[shadow]` said the right thing in the wrong register: a
+bracketed word welded to the wordmark reads as part of the app's name — the
+window looked like it was *called* that. The mark is a glyph now, and it is
+there in both roles: the leading slot of a titlebar is where a window says which
+one it is.
+
+| Part | Rule | Why |
+| --- | --- | --- |
+| Mark | A 10px box in `--c-muted` leading the wordmark at a 5px gap, `role="img"` with `title` / `aria-label`: primary window `faHouse` / `app.workspacePrimaryNote`, shadow window `faClone` / `app.workspaceShadowNote` (all three locales) | Which window you are typing into. The house is the one whose settings and history are the real ones; the copy glyph is a second process on `shadow/config-<ts>-<id>/config.json`. The glyph states the identity, the tooltip states the consequence, and neither prints words into the chrome |
+| Placement | Its own box in the left cluster, centred by the row like the workspace folder glyph — not a run inside the title span. Measured at 3×: mark 12→24.5px (12.5 × 10px box), wordmark 29.5px, workspace label 168.8px; title box 16.8px / ink centre 15.99px; bar centre 16px — the same numbers in both roles, because both carry a mark | The title's 12px × 1.4 line box is what lands the cluster on the bar's centre, and a sibling box cannot move it; the mark's muted ink keeps the title the only `--c-text` run. A mark in one role only would move the wordmark 17.5px between windows (measured, in the first cut where only a shadow had one) — the app's name is not a thing that should jump because of which window you opened |
+| Size | 10px, not the folder glyph's 11px | Both glyphs' ink fills its em box: at 11px `faClone` measured 11–22px — a head taller than the wordmark's 8.7px caps and 2px under the baseline. At 10px both measure 11–21px: top on the cap line, 1px under the baseline, the overhang the accepted folder glyph already has (`faFolder`'s ink is 9px, measured 11.67–20.67px). 10px is also the size at which the copy glyph's seam still reads at 1× |
+| Ink line | No nudge: the box is centred by the row | Measured ink bands at 3× — mark 11–21px (centre 16.0), folder 11.67–20.67px (16.17), title 10.67–20px, bar centre 16px. A sub-pixel `top` nudge was measured at 1× and 3× and moved nothing, so it was dropped |
+
+**Refused: `faWindowRestore`** (two overlapping windows — the most literal
+"another window"). It is the restore button's own glyph at 12px in the same
+32px strip, so a maximized window would show one shape twice with two meanings.
+
+**Refused: the Settings note's 6px `--c-warning` dot.** The dot works there
+because the sentence sits beside it; alone in the chrome it is an amber speck in
+a bar whose only colour is the workspace's `--c-danger` underline. PATCH v2.3
+drew that line already: the title carries *identity*, Settings carries the
+lifetime — and the amber that reads as "careful" at 6px in a sheet reads as
+"unread" at 6px in the chrome.
+
+**Refused: `faCrown`, or a bare square, for the primary window.** At 10px the
+crown's spikes merge into a trapezoid, and one square means nothing standing
+alone in the chrome — the house is the only candidate that reads "main" as a
+silhouette.
+
+**Refused: keeping the words.** `shadow` is the internal role name
+(`instance.rs`); what the person needs is *which window they are typing into*.
+The mark states it in one glyph, and the tooltip spells out the consequence.
 
 ## Do's and Don'ts
 
@@ -2642,7 +2678,7 @@ window's workspace. If settings have to survive, the answer is the
 | `src/components/SettingsPanel.css` | Settings page (`--t-*` are aliases of `--c-*`) |
 | `src/components/Dropdown.tsx` | The one select / listbox (trigger, portal, keyboard contract) — the only dropdown in the app |
 | `src/components/ModelSelect.css` | Model picker: the trigger's width cap and the capability badges, on the shared dropdown primitive |
-| `src/components/TitleBar.tsx` | Custom window chrome: drag region, window controls, `⋯` app menu (styles in `App.css`) |
+| `src/components/TitleBar.tsx` | Custom window chrome: drag region, the window mark, window controls, `⋯` app menu and the workspace switcher (styles in `App.css`) |
 | `src/components/DotMatrix.tsx` | The particle icon's React seat (props, mask identity, reduced-motion subscription) — masks, patterns and the light bleed live in `src/utils/dotMatrixPainter.ts`; `DotMatrix.css` only sets the box |
 | `src/utils/dotMatrixPainter.ts` | The 9×9 lattice itself: `mountDotMatrix(canvas, frame) → stop`, patterns, ink, halo bleed, rAF loop — shared by the status lights and the undrawn-figure placeholder |
 | `src/components/StartScreen.tsx` | The boot veil: the glass band, the app's mark at 48px, the one status line, the removal of `index.html`'s pre-bundle frame (styles in `StartScreen.css`, which also owns `.boot-veil`) |

@@ -68,6 +68,7 @@ const zhTW: Messages = {
     workspacePickTitle: "選擇工作區資料夾",
     workspaceBusy: "回覆仍在進行，回合結束後可切換。",
     workspaceShadowNote: "本視窗用自己的設定，歷史記錄共用，關閉後設定遺失。",
+    workspacePrimaryNote: "主視窗：各視窗啟動時讀取的設定與共享歷史記錄，都儲存在這裡。",
 
     dream: {
       hint: "點擊讓我小憩一下",
