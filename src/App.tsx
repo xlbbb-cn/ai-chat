@@ -10,6 +10,7 @@ import { pickTurnSettings, type TurnSettings } from "./turnSettings";
 import { ChatMessageBoundary } from "./components/ChatMessageBoundary";
 import { stripControlMarkers, stripTrailingControlMarkers } from "./turnMarkers";
 import { isActiveStatus, settleInFlight } from "./toolKinds";
+import { notifyTitle, settleToolCalls, shouldPersistPartial } from "./turnSettle";
 import { BackgroundTurnDriver } from "./backgroundTurns";
 import {
   dropGate,
@@ -4779,18 +4780,14 @@ export default function App() {
         // must never carry a live entry into the history (it would spin, or sit
         // "queued", forever once the chat is reloaded) — `settleInFlight` says
         // what each state becomes.
-        const finalToolCalls = currentToolCallsRef.current.map((e) => settleInFlight(e, "done"));
+        const finalToolCalls = settleToolCalls(currentToolCallsRef.current, "done");
         // Control markers never reach the transcript or the persisted row
         // (belt and braces — `onToken` already drops the trailing form).
         accumulatedContent = stripControlMarkers(accumulatedContent);
         // The user may be elsewhere (minimized, another window): settle the
         // turn with a desktop notification card. A `[System]` status line is
         // not the reply — never let it become the notification's title.
-        const notifyLine =
-          accumulatedContent
-            .split("\n")
-            .find((line) => line.trim() && !line.trim().startsWith("[System]")) ?? "";
-        notifyTurnSettled(true, notifyLine, notifyWhenHiddenRef.current, sessionId);
+        notifyTurnSettled(true, notifyTitle(accumulatedContent), notifyWhenHiddenRef.current, sessionId);
         // Deliveries are stored on the assistant row: one turn is one row, and
         // the reply was generated after the model saw them.
         const deliveredInjections = currentInjectionsRef.current;
@@ -4843,7 +4840,7 @@ export default function App() {
         // settle it so the group does not keep a spinner spinning forever.
         // A task killed by a failing turn is not itself a failed task, and a
         // step that never started is not a failure either (see `settleInFlight`).
-        const settledToolCalls = currentToolCallsRef.current.map((e) => settleInFlight(e, "error"));
+        const settledToolCalls = settleToolCalls(currentToolCallsRef.current, "error");
         // The transcript holds no failure row any more, so a turn that can
         // still be pushed forward offers "continue" from the notice.
         // Control markers are signals; never persist them or seed the
@@ -4881,7 +4878,7 @@ export default function App() {
         // session does not discard what was already generated. The error text
         // is stored separately and is never replayed as model content.
         const deliveredInjections = currentInjectionsRef.current;
-        if (accumulatedContent.trim() || accumulatedReasoning.trim() || settledToolCalls.length > 0) {
+        if (shouldPersistPartial(accumulatedContent, accumulatedReasoning, settledToolCalls)) {
           pendingTurnWriteRef.current = saveHistory(
             sessionId,
             "assistant",
@@ -5496,18 +5493,14 @@ export default function App() {
         const turnUsage = settleTurnStats();
         // A continuation settles its own turn's steps the same way the first
         // turn does: live rows never reach the persisted transcript.
-        const finalToolCalls = currentToolCallsRef.current.map((e) => settleInFlight(e, "done"));
+        const finalToolCalls = settleToolCalls(currentToolCallsRef.current, "done");
         // Control markers never reach the transcript or the persisted row
         // (belt and braces — `onToken` already drops the trailing form).
         accumulatedContent = stripControlMarkers(accumulatedContent);
         // The user may be elsewhere (minimized, another window): settle the
         // turn with a desktop notification card. A `[System]` status line is
         // not the reply — never let it become the notification's title.
-        const notifyLine =
-          accumulatedContent
-            .split("\n")
-            .find((line) => line.trim() && !line.trim().startsWith("[System]")) ?? "";
-        notifyTurnSettled(true, notifyLine, notifyWhenHiddenRef.current, sessionId);
+        notifyTurnSettled(true, notifyTitle(accumulatedContent), notifyWhenHiddenRef.current, sessionId);
         // Deliveries are stored on the assistant row: one turn is one row, and
         // the reply was generated after the model saw them.
         const deliveredInjections = currentInjectionsRef.current;
@@ -5559,7 +5552,7 @@ export default function App() {
         // A task killed by a failing turn is not itself a failed task, and a
         // step that never started is not a failure either (see
         // `settleInFlight`).
-        const settledToolCalls = currentToolCallsRef.current.map((e) => settleInFlight(e, "error"));
+        const settledToolCalls = settleToolCalls(currentToolCallsRef.current, "error");
         // Same as the first-turn handler: the failure is reported through the
         // notice, and the notice carries the resume action when there is
         // anything left to resume.
@@ -5597,7 +5590,7 @@ export default function App() {
         // Same as the first-turn handler: keep the partial reply on disk so a
         // reload or continuation can use it; the error itself stays UI-only.
         const deliveredInjections = currentInjectionsRef.current;
-        if (accumulatedContent.trim() || accumulatedReasoning.trim() || settledToolCalls.length > 0) {
+        if (shouldPersistPartial(accumulatedContent, accumulatedReasoning, settledToolCalls)) {
           pendingTurnWriteRef.current = saveHistory(
             sessionId,
             "assistant",

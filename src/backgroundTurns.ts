@@ -35,6 +35,7 @@ import type {
 } from "./types";
 import { stripControlMarkers, stripTrailingControlMarkers } from "./turnMarkers";
 import { isActiveStatus, settleInFlight } from "./toolKinds";
+import { notifyTitle } from "./turnSettle";
 
 /**
  * Longest gap between two transcript notifications of one driver.
@@ -934,10 +935,7 @@ export class BackgroundTurnDriver {
     // carrying this driver's session, so the click lands on this conversation
     // even though it is the one the user has left.
     if (status !== "stopped") {
-      const notifyLine =
-        this.content
-          .split("\n")
-          .find((line) => line.trim() && !line.trim().startsWith("[System]")) ?? "";
+      const notifyLine = notifyTitle(this.content);
       const detail = isError
         ? err ?? ""
         : status === "interrupted"
