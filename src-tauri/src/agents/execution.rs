@@ -739,9 +739,16 @@ pub(crate) async fn run_external_agent(
     };
 
     if agent.require_approval {
-        if let Some(rejection) =
-            request_external_agent_approval(app, session_id, agent, &prompt, backend, cli_run.as_ref())
-                .await
+        if let Some(rejection) = request_external_agent_approval(
+            app,
+            session_id,
+            agent,
+            &prompt,
+            backend,
+            cli_run.as_ref(),
+            Some(&cancelled),
+        )
+        .await
         {
             crate::events::emit(
                 &app,
@@ -991,6 +998,10 @@ pub(crate) async fn request_external_agent_approval(
     prompt: &str,
     backend: ExternalBackend,
     cli_run: Option<&CliRunContext>,
+    // The cancel flag of the turn / task that is waiting. Without it a Stop
+    // leaves this wait holding the conversation's gate (and with it the turn's
+    // concurrency slot) until the prompt's own ceiling, which is minutes.
+    cancelled: Option<&Arc<AtomicBool>>,
 ) -> Option<String> {
     let state = app.state::<AppState>();
     if state
@@ -1050,7 +1061,8 @@ pub(crate) async fn request_external_agent_approval(
         "none",
         // An external agent carries no command risk report of its own.
         None,
-        None,
+        // Stop ends the wait instead of leaving the gate held for the ceiling.
+        cancelled,
         None,
     )
     .await;

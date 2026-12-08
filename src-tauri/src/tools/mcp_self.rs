@@ -142,18 +142,21 @@ pub async fn handle(
     app: &AppHandle,
     args: &Value,
     workspace_dir: &Path,
+    // The conversation whose turn is asking. The approval card belongs to that
+    // chat's gate, not to whichever chat the user happens to be looking at.
+    session_id: Option<&str>,
     cancel: Option<&Arc<AtomicBool>>,
 ) -> String {
     let action = args["action"].as_str().unwrap_or("list").trim().to_string();
     let result = match action.as_str() {
         "list" => list(app),
-        "write" => write(app, args, workspace_dir, cancel).await,
-        "enable" => set_enabled(app, args, true, cancel).await,
-        "disable" => set_enabled(app, args, false, cancel).await,
+        "write" => write(app, args, workspace_dir, session_id, cancel).await,
+        "enable" => set_enabled(app, args, true, session_id, cancel).await,
+        "disable" => set_enabled(app, args, false, session_id, cancel).await,
         "test" => test(app, args).await,
         "restart" => restart(app, args).await,
         "logs" => read_logs(app, args),
-        "remove" => remove(app, args, workspace_dir, cancel).await,
+        "remove" => remove(app, args, workspace_dir, session_id, cancel).await,
         other => Err(format!(
             "unknown action '{other}'; use list | write | enable | disable | test | restart | logs | remove"
         )),
@@ -208,6 +211,7 @@ async fn write(
     app: &AppHandle,
     args: &Value,
     workspace_dir: &Path,
+    session_id: Option<&str>,
     cancel: Option<&Arc<AtomicBool>>,
 ) -> Result<Value, String> {
     let name = args["name"]
@@ -359,7 +363,7 @@ async fn write(
         return Ok(server_report(&state, &server, &[]));
     }
 
-    let outcome = ask_confirmation(app, &server, &code, cancel).await;
+    let outcome = ask_confirmation(app, &server, &code, session_id, cancel).await;
     if !outcome.confirmed {
         return Err(gate_refusal(
             &outcome,
@@ -377,6 +381,7 @@ async fn set_enabled(
     app: &AppHandle,
     args: &Value,
     enabled: bool,
+    session_id: Option<&str>,
     cancel: Option<&Arc<AtomicBool>>,
 ) -> Result<Value, String> {
     let state = app.state::<AppState>();
@@ -390,7 +395,7 @@ async fn set_enabled(
         return Ok(server_report(&state, &server, &[]));
     }
 
-    let outcome = ask_confirmation(app, &server, "", cancel).await;
+    let outcome = ask_confirmation(app, &server, "", session_id, cancel).await;
     if !outcome.confirmed {
         return Err(gate_refusal(&outcome, &server, "start", ""));
     }
@@ -455,12 +460,13 @@ async fn remove(
     app: &AppHandle,
     args: &Value,
     workspace_dir: &Path,
+    session_id: Option<&str>,
     cancel: Option<&Arc<AtomicBool>>,
 ) -> Result<Value, String> {
     let state = app.state::<AppState>();
     let server = require_self_built(&state, args)?;
 
-    let outcome = ask_confirmation(app, &server, "", cancel).await;
+    let outcome = ask_confirmation(app, &server, "", session_id, cancel).await;
     if !outcome.confirmed {
         return Err(gate_refusal(&outcome, &server, "remove", ""));
     }
@@ -822,6 +828,7 @@ async fn ask_confirmation(
     app: &AppHandle,
     server: &mcp::McpServer,
     code: &str,
+    session_id: Option<&str>,
     cancel: Option<&Arc<AtomicBool>>,
 ) -> crate::ToolConfirmation {
     let command = if server.args.is_empty() {
@@ -840,10 +847,12 @@ async fn ask_confirmation(
     };
     let outcome = request_tool_confirmation(
         app,
-        // The roster changes either from a chat turn or from the panel; the
-        // panel has no chat session, so `None` routes the dialog wherever the
-        // user is (its historical behaviour).
-        None,
+        // The card waits in the asking conversation's slot and queues behind
+        // that chat's other gate (an approval and a `todos ask` form share it).
+        // `None` — a call with no conversation behind it — keeps the unnamed
+        // slot instead of landing in whichever chat is on screen, where
+        // answering it would approve a turn the user is not looking at.
+        session_id,
         reason,
         "mcp_self".to_string(),
         preview,

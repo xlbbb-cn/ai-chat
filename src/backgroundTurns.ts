@@ -943,7 +943,9 @@ export class BackgroundTurnDriver {
         : status === "interrupted"
           ? err ?? this.host.translate("chat.interruptedNote")
           : notifyLine;
-      this.host.notifySettled(this.sessionId, !failed, failed ? detail : notifyLine);
+      // `detail` already *is* the line for each outcome: the error, the
+      // interruption note, or the first line of the answer.
+      this.host.notifySettled(this.sessionId, !failed, detail);
     }
 
     const deliveredInjections = this.injections;

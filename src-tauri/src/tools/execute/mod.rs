@@ -420,7 +420,7 @@ pub async fn execute_tool(
                     return err;
                 }
             }
-            return self::mcp_self::handle(app, &args, &workspace_dir, cancel).await;
+            return self::mcp_self::handle(app, &args, &workspace_dir, session_id, cancel).await;
         }
         "memory" => {
             memory::handle_memory_tool(

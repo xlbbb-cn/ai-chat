@@ -634,8 +634,11 @@ function notifyTurnBlocked(
 
 // ─── Blocking gates, one per conversation ────────────────────────────────────
 
-/** The one field both gate payloads share: the id that answers exactly this ask. */
-type GatePayload = { request_id: string };
+/**
+ * What every gate payload carries for routing: the id that answers exactly this
+ * ask, and — when the backend knows it — the conversation the ask came from.
+ */
+type GatePayload = { request_id: string; session_id?: string | null };
 
 /**
  * Which conversation a gate belongs to: its own `session_id`, or — for a
@@ -685,7 +688,7 @@ function gatesBySession<T extends GatePayload>(
 ): Record<string, T> {
   const gates: Record<string, T> = {};
   for (const gate of list) {
-    gates[gateKey((gate as { session_id?: string | null }).session_id, fallback)] = gate;
+    gates[gateKey(gate.session_id, fallback)] = gate;
   }
   return gates;
 }
