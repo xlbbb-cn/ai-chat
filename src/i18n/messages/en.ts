@@ -80,7 +80,7 @@ const en = {
     workspacePickTitle: "Choose a workspace folder",
     workspaceBusy: "A reply is still streaming — switch when the turn ends.",
     workspaceShadowNote:
-      "This window keeps its own settings; the history is shared.",
+      "This window keeps its own settings and shares the history — both are lost when it closes.",
 
     dream: {
       hint: "Click to let me take a short nap",
@@ -535,6 +535,7 @@ const en = {
     aria: "Settings",
     title: "Settings",
     subtitle: "Manage appearance, API and runtime options.",
+    shadowNote: "Shadow window — settings saved here are lost on the next launch.",
     navAria: "Settings sections",
 
     sections: {

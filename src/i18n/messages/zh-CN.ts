@@ -67,7 +67,7 @@ const zhCN: Messages = {
     workspacePickOther: "选择其他文件夹…",
     workspacePickTitle: "选择工作区文件夹",
     workspaceBusy: "回复仍在进行，回合结束后可切换。",
-    workspaceShadowNote: "本窗口用自己的设置，历史记录共用。",
+    workspaceShadowNote: "本窗口用自己的设置，历史记录共用，关闭后设置丢失。",
 
     dream: {
       hint: "点击让我小憩一下",
@@ -469,6 +469,7 @@ const zhCN: Messages = {
     aria: "设置",
     title: "设置",
     subtitle: "管理外观、API 与运行时选项。",
+    shadowNote: "shadow 窗口 保存在下次启动会失效",
     navAria: "设置分区",
 
     sections: {

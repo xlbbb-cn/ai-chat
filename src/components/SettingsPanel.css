@@ -46,6 +46,7 @@
   --t-accent-text: var(--c-accent-text);
   --t-accent-soft: var(--c-accent-soft);
   --t-danger: var(--c-danger);
+  --t-warning: var(--c-warning);
 }
 
 .settings-page {
@@ -94,6 +95,31 @@ body:has(> .settings-overlay) .sidebar {
   margin: 2px 0 0;
   font-size: 13px;
   color: var(--t-muted);
+}
+
+/* A shadow window (a second instance while `single_instance` is off) saves into
+   a temporary config copy that is deleted on exit, so the page says so in the
+   header — above every field — instead of letting `Save Changes` look durable.
+   The warning tone rides the dot, not the words: `--c-warning` as 12px text is
+   3.9:1 on the light sheet (the same measurement that keeps the log-maintenance
+   status' message in `--t-body`), so only the mark is tinted. */
+.settings-page-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--t-body);
+}
+
+.settings-page-note::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--t-warning);
 }
 
 .settings-page-actions {

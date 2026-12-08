@@ -67,7 +67,7 @@ const zhTW: Messages = {
     workspacePickOther: "選擇其他資料夾…",
     workspacePickTitle: "選擇工作區資料夾",
     workspaceBusy: "回覆仍在進行，回合結束後可切換。",
-    workspaceShadowNote: "本視窗用自己的設定，歷史記錄共用。",
+    workspaceShadowNote: "本視窗用自己的設定，歷史記錄共用，關閉後設定遺失。",
 
     dream: {
       hint: "點擊讓我小憩一下",
@@ -469,6 +469,7 @@ const zhTW: Messages = {
     aria: "設定",
     title: "設定",
     subtitle: "管理外觀、API 與執行階段選項。",
+    shadowNote: "shadow 視窗 儲存在下次啟動會失效",
     navAria: "設定分區",
 
     sections: {

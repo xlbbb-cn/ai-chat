@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { clearChatBackground, clearLogs, compactDatabase, fetchModels, fetchModelMetadata, getAppVersion, getConfig, isDebugBuild, openPluginManager, readSoul, saveConfig, saveSoul, setChatBackground, useDefaultChatBackground } from "../api";
+import { clearChatBackground, clearLogs, compactDatabase, fetchModels, fetchModelMetadata, getAppVersion, getConfig, getInstanceInfo, isDebugBuild, openPluginManager, readSoul, saveConfig, saveSoul, setChatBackground, useDefaultChatBackground } from "../api";
 import type { AppConfig, GlassEffect, ModelMetadata, ModelSettings, Palette, RequestHeader, VoiceConfig } from "../types";
 import { LOCALE_LABELS, LOCALES, useI18n, type Locale, type MessageKey } from "../i18n";
 import { matchModelCatalog, isDeepSeekModel } from "../utils/modelMetadata";
@@ -265,6 +265,10 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
   const [showUpdatePanel, setShowUpdatePanel] = useState(false);
   const [appVersion, setAppVersion] = useState("");
   const [debugBuild, setDebugBuild] = useState(false);
+  /** A second instance: this window's settings live in a temporary copy that
+   *  is deleted when it closes (`instance.rs`), so `Save Changes` here is
+   *  durable only until the next launch. */
+  const [shadow, setShadow] = useState(false);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const [activeSection, setActiveSection] = useState<string>(SETTINGS_SECTIONS[0].id);
 
@@ -293,6 +297,15 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
   // The log-output switch is only meaningful where the logger runs at all.
   useEffect(() => {
     isDebugBuild().then(setDebugBuild).catch(console.error);
+  }, []);
+
+  // Which window this is decides whether the page warns that a save will not
+  // survive the next launch. The role never changes while the app runs, so one
+  // read at mount is enough.
+  useEffect(() => {
+    getInstanceInfo()
+      .then((info) => setShadow(info.role === "shadow"))
+      .catch(console.error);
   }, []);
 
   useEffect(() => {
@@ -749,6 +762,7 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
         <div className="settings-page-heading">
           <h2>{t("settings.title")}</h2>
           <p>{t("settings.subtitle")}</p>
+          {shadow && <span className="settings-page-note">{t("settings.shadowNote")}</span>}
         </div>
         <div className="settings-page-actions">
           <button type="button" className="settings-btn" onClick={onClose}>

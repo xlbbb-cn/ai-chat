@@ -471,8 +471,14 @@ export function TitleBar({
         <header className="titlebar" data-tauri-drag-region>
             {IS_MAC && macControls}
             <div className="titlebar-drag" data-tauri-drag-region>
+                {/* A shadow window edits a temporary config copy that is
+                   deleted when it closes, so the title has to say which window
+                   this is before the user saves into it. Suffix inside the same
+                   span: the 12px × 1.4 line box that keeps the left cluster on
+                   one ink line (interface-design.md, Window chrome) is the
+                   span's, and a second element would move it. */}
                 <span className="titlebar-title" data-tauri-drag-region>
-                    Rabbit Chat Studio
+                    {shadow ? "Rabbit Chat Studio[shadow]" : "Rabbit Chat Studio"}
                 </span>
                 {workspace && (
                     <div className="titlebar-workspace-wrap" ref={workspaceMenuRef}>

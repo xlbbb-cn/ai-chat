@@ -2060,7 +2060,7 @@ every other surface — no shadow, one hairline, one accent.
 |---|---|
 | Bar | `--titlebar-h` (32px), `--glass-backdrop` + `blur(var(--glass-blur))`, 1px `--c-border` bottom, `user-select: none` |
 | Drag region | The bar **and** its filler carry `data-tauri-drag-region` (the attribute does not inherit); buttons never do |
-| Left cluster — app title · workspace label · sleep badge | One optical line. All three read at weight 500 and share the same 12px × 1.4 = 16.8px line box, so their ink centres land within 0.06px of each other and of the bar's centre. A flex row centres *boxes*, so a run whose line-height is `normal` (15px at 12px type) sits ~0.9px off the one beside it — the title carries `line-height: 1.4` for exactly that reason, and the 11px badge keeps the same ink line because its own 1.45 leading only moves it 0.06px |
+| Left cluster — app title · workspace label · sleep badge | One optical line. All three read at weight 500 and share the same 12px × 1.4 = 16.8px line box, so their ink centres land within 0.06px of each other and of the bar's centre. A flex row centres *boxes*, so a run whose line-height is `normal` (15px at 12px type) sits ~0.9px off the one beside it — the title carries `line-height: 1.4` for exactly that reason, and the 11px badge keeps the same ink line because its own 1.45 leading only moves it 0.06px. A **shadow window** appends `[shadow]` to the app title — inside that same span, so the suffix rides the shared line box instead of adding a second one, and the title stays the only part of the cluster with `--c-text` ink |
 | Window buttons | Windows/Linux: 34×28, 4px radius, `--c-muted` glyph at 12px; hover `--c-hover` + `--c-text`; active `--c-active`. macOS: traffic lights — 12px dots on an 8px gap, `50%` radius (the shape, not a radius token), colours fixed by the platform in `--c-traffic-close` / `--c-traffic-minimize` / `--c-traffic-maximize` with a `--c-traffic-edge` hairline; a dot carries no hover fill, no ring and no size change — `:active` is `brightness(.88)` |
 | Window button glyphs, macOS | The native drawing inside the dot in `--c-traffic-glyph`: `×`, `−`, and the green dot's two solid triangles. Invisible until `.titlebar-lights:hover` or `:focus-visible` |
 | Close button | Windows/Linux only: destructive variant — hover is `--c-danger-soft` fill + `--c-danger` glyph. On macOS the red dot *is* the close button |
@@ -2555,6 +2555,38 @@ and `save_history` stores that blob on the row — so a reloaded conversation
 prints exactly what the live card printed. A turn that never reasoned, and a row
 written before this existed, carry no field; the card then shows no clock rather
 than borrowing the turn duration.
+
+## PATCH v2.3 — a second window says so
+
+`single_instance` off means every launch after the first is a **shadow** window:
+it edits a temporary copy of the config that is deleted when it closes, so a
+setting saved there is gone at the next launch. That lived in `workflow.md` and
+nowhere the person saving could see it, which is how "settings often fail to
+save, and reopening reverts them" arrives with nothing on screen to explain it.
+The chrome now says so in the two places a save is actually made.
+
+| Surface | Mark | Why there |
+| --- | --- | --- |
+| Titlebar, app title | `Rabbit Chat Studio[shadow]` | The window's *identity*: it is a different window, not a different setting. The suffix rides the title's own span, so the 12px × 1.4 line box that lands the left cluster on the bar's centre never moves — measured at an ink-centre offset of 0.01px with and without it |
+| Settings header | a 6px `--t-warning` dot, then the words in `--t-body` at 12px, 3px under the subtitle | Above every field, before the first edit. The header grows 20px and the Close / Save Changes pair stays centred inside it |
+
+**The tone rides the dot, not the words.** `--c-warning` as 12px text is 3.9:1 on
+the white sheet (`#B07500`) — the same measurement that already keeps the
+log-maintenance status' message in `--t-body` while its dot carries the state.
+`--t-body` is 11.1:1 light / 10.5:1 dark, and a 6px dot only has to be *seen*.
+`--t-warning` is the sheet's own alias of `--c-warning`, like every other `--t-*`
+in that file.
+
+**Refused: hiding `Save Changes` in a shadow window.** The window is fully
+usable — its settings do take effect for the session, its workspace is real and
+its history is shared. A dead button would refuse work that works; it states the
+lifetime instead.
+
+**Refused: letting a shadow write the shared config.** That is the role split
+itself (`workflow.md`, *A shadow window's settings are temporary*): a shadow's
+`workspace_dir` points at its own fork, so a shared write would move the other
+window's workspace. If settings have to survive, the answer is the
+`single_instance` switch, not a merge.
 
 ## Do's and Don'ts
 
