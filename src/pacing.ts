@@ -101,6 +101,12 @@ export class TokenPacer {
       clearTimeout(this.timer);
       this.timer = null;
     }
+    // A pending `drain` is *superseded*, not fired: the text it described is on
+    // screen already, and the caller that flushes has its own terminal path
+    // (error / retry) which settles the turn itself. Leaving the callback here
+    // would fire it on the next `push` — during the retry's stream — so a turn
+    // would be settled early and half of it persisted.
+    this.drainDone = null;
     if (!this.buffer) return;
     const text = this.buffer;
     this.buffer = "";
