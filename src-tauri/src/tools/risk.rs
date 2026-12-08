@@ -263,8 +263,26 @@ fn l0_regex_set() -> &'static regex::RegexSet {
 
 // ─── Syntax Gate ─────────────────────────────────────────────────
 
-/// Check if script has syntax errors using simple heuristic analysis.
-/// Returns SyntaxCheckResult with error details if syntax is invalid.
+/// The two defects that make a shell *wait* instead of failing — and nothing
+/// else.
+///
+/// An unterminated quote is not an error to bash or pwsh: the shell answers
+/// with its continuation prompt and blocks until the tool call times out, so
+/// the model gets no result at all. A NUL byte means the payload arrived
+/// corrupted, and the shell would silently truncate at it. Both are worth
+/// refusing before anything runs.
+///
+/// A real syntax error is not: the shell reports it with a non-zero exit and a
+/// line number, and `run_shell` already hands that back as `Exit code: N`.
+///
+/// This function used to also count `if`/`fi`, `for`/`done` and `{`/`}` as
+/// substrings. Counting words is not parsing: `echo "searching for the line"`
+/// and any comment carrying an apostrophe were refused, while a genuinely
+/// unclosed `if` sailed through as soon as the word "fix" appeared later in the
+/// script (its `fi` satisfied the count). A wrong refusal costs the model a
+/// round and a rewrite, so the counters are gone. What the quote scan does know
+/// is the three constructs that make prose look unbalanced — `#` comments,
+/// here-document bodies, and quote escapes.
 pub fn syntax_gate_check(code: &str, shell_type: &str) -> SyntaxCheckResult {
     let mut errors = Vec::new();
 
@@ -279,122 +297,19 @@ pub fn syntax_gate_check(code: &str, shell_type: &str) -> SyntaxCheckResult {
         });
     }
 
-    // Check for unclosed quotes
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut line_num = 1;
-    let mut col_num = 0;
-    let mut single_quote_line = 0;
-    let mut single_quote_col = 0;
-    let mut double_quote_line = 0;
-    let mut double_quote_col = 0;
-
-    for ch in code.chars() {
-        col_num += 1;
-        if ch == '\n' {
-            line_num += 1;
-            col_num = 0;
-            continue;
-        }
-
-        match ch {
-            '\'' if !in_double => {
-                if !in_single {
-                    single_quote_line = line_num;
-                    single_quote_col = col_num;
-                }
-                in_single = !in_single;
-            }
-            '"' if !in_single => {
-                if !in_double {
-                    double_quote_line = line_num;
-                    double_quote_col = col_num;
-                }
-                in_double = !in_double;
-            }
-            _ => {}
-        }
-    }
-
-    if in_single {
+    if let Some(open) = unterminated_quote(code, shell_type) {
+        let kind = if open.quote == '\'' { "single" } else { "double" };
         errors.push(SyntaxError {
-            line: single_quote_line,
-            column: single_quote_col,
+            line: open.line,
+            column: open.column,
             error_type: "unclosed_quote".to_string(),
-            message: "Unclosed single quote".to_string(),
+            message: format!("Unclosed {kind} quote"),
             suggestion: format!(
-                "Add closing single quote at line {} column {}",
-                single_quote_line, single_quote_col
+                "Close the {kind} quote opened at line {} column {}, or escape it — the \
+                 shell would wait here and the call would never finish",
+                open.line, open.column
             ),
         });
-    }
-
-    if in_double {
-        errors.push(SyntaxError {
-            line: double_quote_line,
-            column: double_quote_col,
-            error_type: "unclosed_quote".to_string(),
-            message: "Unclosed double quote".to_string(),
-            suggestion: format!(
-                "Add closing double quote at line {} column {}",
-                double_quote_line, double_quote_col
-            ),
-        });
-    }
-
-    // Shell-specific syntax checks
-    match shell_type {
-        "bash" | "sh" => {
-            // Check for unclosed if/for/while statements
-            let if_count = code.matches("if ").count();
-            let fi_count = code.matches("fi").count();
-            if if_count > fi_count {
-                errors.push(SyntaxError {
-                    line: 0,
-                    column: 0,
-                    error_type: "unclosed_if".to_string(),
-                    message: format!(
-                        "Unclosed if statement: {} 'if' but only {} 'fi'",
-                        if_count, fi_count
-                    ),
-                    suggestion: "Add missing 'fi' to close if statement".to_string(),
-                });
-            }
-
-            // Check for unclosed for loops
-            let for_count = code.matches("for ").count();
-            let done_count = code.matches("done").count();
-            if for_count > done_count {
-                errors.push(SyntaxError {
-                    line: 0,
-                    column: 0,
-                    error_type: "unclosed_for".to_string(),
-                    message: format!(
-                        "Unclosed for loop: {} 'for' but only {} 'done'",
-                        for_count, done_count
-                    ),
-                    suggestion: "Add missing 'done' to close for loop".to_string(),
-                });
-            }
-        }
-        "powershell" | "pwsh" => {
-            // Check for unclosed braces
-            let open_braces = code.matches('{').count();
-            let close_braces = code.matches('}').count();
-            if open_braces != close_braces {
-                errors.push(SyntaxError {
-                    line: 0,
-                    column: 0,
-                    error_type: "unclosed_brace".to_string(),
-                    message: format!(
-                        "Mismatched braces: {} open but {} close",
-                        open_braces, close_braces
-                    ),
-                    suggestion: "Balance opening and closing braces".to_string(),
-                });
-            }
-        }
-        _ => {}
     }
 
     SyntaxCheckResult {
@@ -405,6 +320,228 @@ pub fn syntax_gate_check(code: &str, shell_type: &str) -> SyntaxCheckResult {
         },
         syntax_errors: errors,
     }
+}
+
+/// An opening quote still open at the end of the script.
+struct OpenQuote {
+    quote: char,
+    line: usize,
+    column: usize,
+}
+
+/// The first quote left open at end of input, read with the shell's own rules
+/// for what counts as literal text.
+///
+/// Three constructs make a script that merely *mentions* a quote look
+/// unbalanced, and all three are ordinary English:
+///
+/// - `#` starts a comment only at the start of a word, so `a#b`, `$#` and
+///   `${#arr}` keep their `#` while `# don't` is prose;
+/// - a here-document body is literal until its terminator line, so a quote
+///   inside one can never unbalance the script — but a *real* open quote after
+///   the terminator still does;
+/// - inside double quotes (and inside `$'…'`) the escape character protects the
+///   next byte, which is the difference between `echo "a\"b"` (fine) and
+///   `echo "a"b` (an open quote).
+fn unterminated_quote(code: &str, shell_type: &str) -> Option<OpenQuote> {
+    // `RUN_SHELL_TYPE` is only ever `bash` or `pwsh`, but the crate's other
+    // entry points (scripts library, mcp_self) name their interpreter too.
+    let posix = matches!(shell_type, "bash" | "sh" | "zsh");
+    let escape = match shell_type {
+        "powershell" | "pwsh" => Some('`'),
+        "bash" | "sh" | "zsh" => Some('\\'),
+        // `cmd` has no string escape at all; nothing else is ours to judge.
+        _ => None,
+    };
+
+    let chars: Vec<char> = code.chars().collect();
+    let mut i = 0usize;
+    let mut line = 1usize;
+    let mut column = 0usize;
+
+    // The quote currently open, with the position to report.
+    let mut open: Option<(char, usize, usize)> = None;
+    // `$'…'` honours backslash escapes; a plain `'…'` does not.
+    let mut ansi_c = false;
+    let mut skip_next = false;
+    // A here-document announced on this line; its body starts on the next one.
+    let mut pending: Option<(String, bool)> = None;
+    // Inside a body: terminator, whether `<<-` eats leading tabs, line so far.
+    let mut body: Option<(String, bool, String)> = None;
+
+    while i < chars.len() {
+        let ch = chars[i];
+        column += 1;
+        if ch == '\n' {
+            line += 1;
+            column = 0;
+        }
+        if skip_next {
+            skip_next = false;
+            i += 1;
+            continue;
+        }
+
+        // ── here-document body: literal text until the terminator ────
+        if body.is_some() {
+            let mut finished = false;
+            {
+                let (terminator, strip_tabs, text) = body.as_mut().expect("body is Some");
+                if ch == '\n' {
+                    let candidate = if *strip_tabs {
+                        text.trim_start_matches('\t')
+                    } else {
+                        text.as_str()
+                    };
+                    finished = candidate == terminator.as_str();
+                    if !finished {
+                        text.clear();
+                    }
+                } else if ch != '\r' {
+                    text.push(ch);
+                }
+            }
+            if finished {
+                body = None;
+            }
+            i += 1;
+            continue;
+        }
+
+        // ── inside a quote: only the closing byte matters ────────────
+        if let Some((quote, _, _)) = open {
+            let escaped = matches!(escape, Some(esc) if ch == esc) && (quote == '"' || ansi_c);
+            if escaped {
+                skip_next = true;
+            } else if ch == quote {
+                open = None;
+                ansi_c = false;
+            }
+            i += 1;
+            continue;
+        }
+
+        // ── plain text ───────────────────────────────────────────────
+        if ch == '\n' {
+            if let Some((terminator, strip_tabs)) = pending.take() {
+                body = Some((terminator, strip_tabs, String::new()));
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(esc) = escape {
+            if ch == esc {
+                skip_next = true;
+                i += 1;
+                continue;
+            }
+        }
+        if ch == '\'' {
+            open = Some(('\'', line, column));
+            ansi_c = i > 0 && chars[i - 1] == '$';
+            i += 1;
+            continue;
+        }
+        if ch == '"' {
+            open = Some(('"', line, column));
+            ansi_c = false;
+            i += 1;
+            continue;
+        }
+        if ch == '#' && starts_comment(&chars, i) {
+            while i < chars.len() && chars[i] != '\n' {
+                column += 1;
+                i += 1;
+            }
+            continue;
+        }
+        if posix && ch == '<' {
+            if let Some((terminator, strip_tabs, consumed)) = parse_heredoc(&chars, i) {
+                pending = Some((terminator, strip_tabs));
+                column += consumed.saturating_sub(1);
+                i += consumed;
+                continue;
+            }
+        }
+        i += 1;
+    }
+
+    open.map(|(quote, line, column)| OpenQuote {
+        quote,
+        line,
+        column,
+    })
+}
+
+/// Does the `#` at `at` begin a comment? In both bash and pwsh it has to start
+/// a word: `a#b` is one word, `$#` is the argument count and `${#arr}` is a
+/// length, while ` # note` and `;# note` are comments.
+fn starts_comment(chars: &[char], at: usize) -> bool {
+    match at.checked_sub(1).and_then(|prev| chars.get(prev)) {
+        None => true,
+        Some(&prev) => matches!(
+            prev,
+            ' ' | '\t' | '\r' | '\n' | ';' | '|' | '&' | '(' | ')' | '<' | '>'
+        ),
+    }
+}
+
+/// Read a `<<` / `<<-` here-document announcement at `start`.
+///
+/// Returns the terminator, whether leading tabs are stripped, and how many
+/// chars the announcement occupies. `<<<` is a here-string (one line, no body)
+/// and a delimiter beginning with a digit is arithmetic (`$((1<<2))`), so both
+/// are rejected — misreading them would swallow the rest of the script as body
+/// text and hide a genuine open quote.
+fn parse_heredoc(chars: &[char], start: usize) -> Option<(String, bool, usize)> {
+    if chars.get(start) != Some(&'<') || chars.get(start + 1) != Some(&'<') {
+        return None;
+    }
+    let mut j = start + 2;
+    if chars.get(j) == Some(&'<') {
+        return None;
+    }
+    let mut strip_tabs = false;
+    if chars.get(j) == Some(&'-') {
+        strip_tabs = true;
+        j += 1;
+    }
+    while let Some(&c) = chars.get(j) {
+        if c == ' ' || c == '\t' {
+            j += 1;
+        } else {
+            break;
+        }
+    }
+    let quote = match chars.get(j) {
+        Some(&q) if q == '\'' || q == '"' => {
+            j += 1;
+            Some(q)
+        }
+        _ => None,
+    };
+    let word_start = j;
+    while let Some(&c) = chars.get(j) {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            j += 1;
+        } else {
+            break;
+        }
+    }
+    if j == word_start {
+        return None;
+    }
+    let word: String = chars[word_start..j].iter().collect();
+    if quote.is_none() && word.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    if let Some(q) = quote {
+        if chars.get(j) != Some(&q) {
+            return None;
+        }
+        j += 1;
+    }
+    Some((word, strip_tabs, j - start))
 }
 
 // ─── Risk Score Calculation ─────────────────────────────────────────────────

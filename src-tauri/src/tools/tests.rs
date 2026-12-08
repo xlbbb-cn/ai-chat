@@ -929,6 +929,105 @@ fn test_syntax_gate_nul_character() {
         .any(|e| e.error_type == "nul_character"));
 }
 
+/// Every one of these was refused by the substring counters that used to live
+/// in `syntax_gate_check`. None of them is a syntax error — a shell runs them
+/// all — and each refusal cost the caller a round plus a rewrite.
+#[test]
+fn test_syntax_gate_accepts_ordinary_text() {
+    use super::syntax_gate_check;
+
+    let accepted = [
+        // English prose inside a string: the word `for` is not a loop.
+        "echo \"searching for the line\"",
+        // An apostrophe in a comment: `#` runs to end of line.
+        "echo \"hello\" # don't",
+        "grep -n 'if (x)' src/main.rs  # don't be clever",
+        // A quote inside a here-document body is literal text.
+        "cat <<'EOF'\ndon't stop\nfor x in 1 2 3; do echo $x; done\nEOF",
+        // An escaped quote does not close the string.
+        "echo \"a\\\"b\"",
+        "printf '%s\\n' \"it's done\"",
+        // `$'…'` honours escapes; a plain `'…'` does not, so `'C:\'` is closed.
+        "echo $'it\\'s'",
+        "echo 'C:\\'",
+        // `#` that starts a word is not a comment.
+        "echo a#b",
+        "echo $#",
+    ];
+    for code in accepted {
+        let result = syntax_gate_check(code, "bash");
+        assert_eq!(
+            result.status, "passed",
+            "refused ordinary script {code:?}: {:?}",
+            result.syntax_errors
+        );
+    }
+}
+
+/// The one thing the gate is for: an open quote makes bash/pwsh wait for more
+/// input instead of failing, so the call never returns.
+#[test]
+fn test_syntax_gate_catches_what_would_hang() {
+    use super::syntax_gate_check;
+
+    let refused = [
+        "echo 'hello",
+        "echo \"hello",
+        // A real open quote *after* a well-formed here-document.
+        "cat <<EOF\ntext\nEOF\necho 'x",
+        // Backslash is literal inside '…', so this leaves a quote open.
+        "echo 'it\\'s'",
+    ];
+    for code in refused {
+        let result = syntax_gate_check(code, "bash");
+        assert_eq!(
+            result.status, "failed",
+            "accepted a script that would hang: {code:?}"
+        );
+        assert_eq!(result.syntax_errors[0].error_type, "unclosed_quote");
+    }
+
+    // PowerShell quotes with a backtick, so the same text is fine there.
+    assert_eq!(
+        syntax_gate_check("Write-Host \"a`\"b\"", "pwsh").status,
+        "passed"
+    );
+    assert_eq!(
+        syntax_gate_check("Write-Host \"a`\"b", "pwsh").status,
+        "failed"
+    );
+}
+
+/// Control flow is the shell's business now. It reports a real syntax error
+/// with a non-zero exit and a line number; guessing from substring counts only
+/// produced wrong answers in both directions.
+#[test]
+fn test_syntax_gate_leaves_control_flow_to_the_shell() {
+    use super::syntax_gate_check;
+
+    // All four are unbalanced by word count, and all four are fine to hand to
+    // the shell (the first two fail there, loudly, with an exit code).
+    let passed = [
+        "if [ 1 = 1 ]; then\n  echo hi\n# fix this later",
+        "for x in 1 2 3; do echo $x",
+        "python3 -c \"import sys; print('OK' if sys.argv else 'EMPTY')\"",
+        "grep -n 'matches(\"if \")' src/tools/risk.rs",
+    ];
+    for code in passed {
+        assert_eq!(
+            syntax_gate_check(code, "bash").status,
+            "passed",
+            "still counting words in {code:?}"
+        );
+    }
+
+    // A brace inside a string is a brace inside a string.
+    assert_eq!(
+        syntax_gate_check("Write-Host \"}\"", "pwsh").status,
+        "passed"
+    );
+}
+
 #[test]
 fn test_risk_score_calculation() {
     use super::calculate_risk_score;
