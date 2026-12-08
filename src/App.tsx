@@ -11,6 +11,14 @@ import { ChatMessageBoundary } from "./components/ChatMessageBoundary";
 import { stripControlMarkers, stripTrailingControlMarkers } from "./turnMarkers";
 import { isActiveStatus, settleInFlight } from "./toolKinds";
 import { BackgroundTurnDriver } from "./backgroundTurns";
+import {
+  dropGate,
+  gatesBySession,
+  gateKey,
+  mergeRunningSessions,
+  putGate,
+  type RunningSession,
+} from "./turnBookkeeping";
 import { configurePacing } from "./pacing";
 import {
   INITIATIVE_RULES,
@@ -632,66 +640,8 @@ function notifyTurnBlocked(
   ).catch(() => {});
 }
 
-// ─── Blocking gates, one per conversation ────────────────────────────────────
-
-/**
- * What every gate payload carries for routing: the id that answers exactly this
- * ask, and — when the backend knows it — the conversation the ask came from.
- */
-type GatePayload = { request_id: string; session_id?: string | null };
-
-/**
- * Which conversation a gate belongs to: its own `session_id`, or — for a
- * payload that names none (the foreground path of an older caller) — the one
- * that was on screen when it arrived.
- */
-function gateKey(sessionId: string | null | undefined, fallback: string): string {
-  return sessionId ?? fallback;
-}
-
-/**
- * Put a gate into the map of its conversation, or drop it (`null`). Returns
- * the same object when nothing changes, so a repeated event never re-renders.
- */
-function putGate<T extends GatePayload>(
-  gates: Record<string, T>,
-  key: string,
-  gate: T | null,
-): Record<string, T> {
-  if (gate) {
-    if (gates[key] === gate) return gates;
-    return { ...gates, [key]: gate };
-  }
-  if (!(key in gates)) return gates;
-  const next = { ...gates };
-  delete next[key];
-  return next;
-}
-
-/**
- * Drop a gate by request id wherever it sits. The backend names the id when it
- * closes a wait, and the conversation it belonged to may be any of them — the
- * id is the only thing both sides agree on after a session switch.
- */
-function dropGate<T extends GatePayload>(
-  gates: Record<string, T>,
-  requestId: string,
-): Record<string, T> {
-  const hit = Object.keys(gates).find((key) => gates[key].request_id === requestId);
-  return hit === undefined ? gates : putGate(gates, hit, null);
-}
-
-/** Restore every open gate after a webview reload, keyed by conversation. */
-function gatesBySession<T extends GatePayload>(
-  list: T[],
-  fallback: string,
-): Record<string, T> {
-  const gates: Record<string, T> = {};
-  for (const gate of list) {
-    gates[gateKey(gate.session_id, fallback)] = gate;
-  }
-  return gates;
-}
+// Blocking gates and the reconcile merge decide in `./turnBookkeeping`, where
+// a probe can check them without starting the app.
 
 // ─── Delay timers ────────────────────────────────────────────────────────────
 
@@ -1382,19 +1332,7 @@ export default function App() {
    * running badges read this; composer gating reads it for the visible one.
    */
   const [runningSessions, setRunningSessions] = useState<
-    Record<
-      string,
-      {
-        turn_id: string;
-        started_at_ms: number;
-        /** Model this turn runs with (the backend freezes it); absent until a
-         *  `turn-state` carrying it arrives. */
-        model?: string;
-        /** Thinking depth it actually runs with; absent before the backend
-         *  publishes it (and when the provider default applies). */
-        effort?: string;
-      }
-    >
+    Record<string, RunningSession>
   >({});
   /**
    * What each conversation is doing to the shared workspace, keyed by session
@@ -2304,24 +2242,7 @@ export default function App() {
             "",
         });
       }
-      setRunningSessions((prev) => {
-        const next: typeof prev = {};
-        for (const [sid, entry] of Object.entries(prev)) {
-          if (!live.has(sid) && entry.started_at_ms < askedAt) continue;
-          next[sid] = entry;
-        }
-        for (const turn of turns) {
-          if (!next[turn.session_id]) {
-            next[turn.session_id] = {
-              turn_id: turn.turn_id,
-              started_at_ms: turn.started_at_ms,
-              model: turn.model,
-              effort: turn.reasoning_effort ?? undefined,
-            };
-          }
-        }
-        return next;
-      });
+      setRunningSessions((prev) => mergeRunningSessions(prev, turns, askedAt));
       // The visible session's turn has no driver, so a terminal event that was
       // lost leaves it streaming with nothing behind it. Same rule as the
       // drivers get: absent from the registry (re-checked after a grace
