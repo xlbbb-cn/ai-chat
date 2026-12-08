@@ -1,0 +1,206 @@
+# 优化路线图 —— 合并 review001 / 002 / 003
+
+- 输入：`review001.md`（结构+耦合+逻辑，18 条）、`review002.md`（抽象层第二轮，13 条）、`review003-message-bus.md`（消息层专项，6 条）
+- 去重后 **35 条发现**，归并成 **32 个可独立合并的动作**，分 7 阶段（P0–P6）
+- 同时对齐既有 `.data/plans/turn-lifecycle-stability.md`：那份计划**已落地**的部分本轮不再重复做（见 §6）
+
+## 进度
+
+**P0 安全带 —— 已完成**（本次改动，尚未提交）
+
+| 项 | 产物 | 验证 |
+|---|---|---|
+| PR 门禁 | `.github/workflows/ci.yml` — `frontend`（tsc + vitest）、`rust`（test + clippy correctness）、`contracts`（三张契约表） | 三个 job 的命令在本地全绿；`cargo test` 835 passed / 2 ignored（7.6s），clippy `--lib -D clippy::correctness` exit 0，`tsc` 0 error，`npm test` 57 断言（3s）。样式 warning 的条数随缓存命中在 300–308 之间浮动（被缓存的 path 依赖不重放 warning），所以**没有**把它做成硬门禁 |
+| 契约表棘轮 | `scripts/ipc-check.py`、`scripts/event-drift.py`、`scripts/module-graph.py` + `scripts/baselines/{plugin-only-events,module-edges}.txt` | 147 注册 / 142 调用 / **0 漂移**；60 事件 / 6 声明 / **0 未声明**；150 条模块边 / **0 新增**（25 模块强连通已入基线）；三个 gate 都用故意破坏的输入验证过会 `exit 1`，恢复后回到 OK |
+| 前端回归网 | `vitest.config.ts` + `src/{turnMarkers,pacing,toolKinds,historyRows,fileMention}.test.ts` | 57 断言全绿，`tsc --noEmit` 仍 0 error；测试覆盖的是 P4 拆 `App.tsx` 时要复用的那 5 个纯函数 |
+
+这条棘轮的用法要记住：删边永远允许，**新增**模块边会让 CI 变红，直到有人跑 `--update-baseline` 并在提交信息里说明为什么 —— 那正是该问"这条依赖是不是有意的"的时刻。
+
+**P1 止血 —— 第 1 项完成（AB1 语法闸门）**
+
+`tools/risk.rs::syntax_gate_check` 现在只拒绝两件事：NUL 字节，和真正没有闭合的引号。`if`/`fi`、`for`/`done`、`{`/`}` 的子串计数删掉了 —— 计数不是解析。
+
+| 变化 | 内容 |
+|---|---|
+| 保留 | NUL（载荷损坏）；未闭合引号（bash/pwsh 不会报错，而是停在续行提示上等输入，调用一直挂到超时 —— 这是唯一"会挂住"的形态） |
+| 删除 | `matches("if ")`/`matches("fi")`、`matches("for ")`/`matches("done")`、`{`/`}` 计数。前者假阳性到 `echo "searching for the line"`，后者假阴性到"脚本里出现 fix，其 `fi` 就算配平" |
+| 新增 | 引号扫描认识三件事：`#` 注释（按 bash 的"词首才算"规则，`a#b`、`$#`、`${#arr}` 都不算）、here-doc 正文（到终止行为止都是字面量）、转义（bash `\`、pwsh `` ` ``、`$'…'`） |
+| 测试 | 5 个，其中 3 个新增：10 个"普通文本必须通过"、4 个"必须拒绝的会挂住形态"、4 个"控制流交给 shell" |
+
+行为对比（同一批输入）：
+
+| 输入 | 改前 | 改后 | 真实 shell |
+|---|---|---|---|
+| `echo "searching for the line"` | 拒绝 | 通过 | 正常 |
+| `echo "hello" # don't` | 拒绝 | 通过 | 正常 |
+| `python3 -c "... if x ..."` | 拒绝 | 通过 | 正常 |
+| `if …; then …`（缺 `fi`） | 通过（`fix` 提供了 `fi`） | 通过 | 报错 + 非零退出 |
+| `echo 'hello` | 拒绝 | 拒绝 | 挂起 |
+
+验证：`cargo test` **838 passed**（835 + 3 新增）/ 2 ignored，clippy `--lib` exit 0，`risk.rs` 自身 warning 归零。
+
+**注意**：改的是库代码，正在运行的 app 仍是旧二进制 —— 重启应用才生效。
+
+**P1 剩余**：CP3 配置 5 份合并（含 `selected_tools` 回滚）→ C1 Stop 段内检查 → C2 非法 JSON → MB2 落库告警。
+
+## 0. 排序原则（为什么不是"按严重度排"）
+
+按 P0/P1/P2 严重度排会得到一份错误的顺序，因为：
+
+1. **先装安全带，再动手术。** 后面 30 多天全是重构，而仓库今天**没有任何 PR 门禁**（`release.yml` 只在打 tag 时跑 `tauri build`，`cargo test` 从未在任何 workflow 里出现过；`tsc` 靠 `beforeBuildCommand: npm run build` 顺带跑，出错是"发布失败"而不是"PR 红"）。
+2. **先修"今天就在错"的，再修"结构不好看"的。** AB1 语法闸门、CP3 配置回滚、C1 Stop 失效、MB2 消息静默丢失 —— 这五条都是用户在正常操作里撞得到的，加起来不到 4 天。
+3. **一处抽象打通五处 → 优先。** `ToolResult` 一个结构体能同时消掉 AB2、C2、AB3 的截断检测、`outcome` 的文本反解、`file_locks` 的写入判定。杠杆比最高的单点。
+4. **大文件拆分必须排在抽象之后**，否则同样的地方要拆两遍（App.tsx 拆完又因为 settle 统一再改一次）。
+5. **高扇出重构最后做**（`AppState` 465 处、`plugins→ipc` 117 处），且必须有棘轮（新越界边直接失败）兜着。
+
+## 1. 阶段总览
+
+```mermaid
+graph LR
+  P0["P0 安全带<br/>1.5 人日"] --> P1["P1 止血<br/>4 人日"]
+  P0 --> P3["P3 机械收敛<br/>4 人日"]
+  P1 --> P2["P2 ToolResult<br/>3 人日"]
+  P2 --> P4["P4 回合驱动<br/>6 人日"]
+  P2 --> P5["P5 分层拆解<br/>12 人日"]
+  P3 --> P5
+  P4 --> P6["P6 棘轮收紧<br/>持续"]
+  P5 --> P6
+```
+
+| 阶段 | 主题 | 动作数 | 估时 | 风险 | 一句话收益 |
+|---|---|---|---|---|---|
+| P0 | 安全带 | 3 | 1.5d | 极低 | 之后每一步都有回归网 |
+| P1 | 止血 | 5 | 4d | 低 | 用户/模型今天就撞得到的错消失 |
+| P2 | `ToolResult` | 4 | 3d | 中低 | 消灭"文本即状态"，一次修 4 处 |
+| P3 | 机械收敛 | 6 | 4d | 低 | 重复实现清空，纯函数化 |
+| P4 | 回合驱动收口 | 3 | 6d | 中 | `App.tsx` 去掉两套流水线 |
+| P5 | 分层拆解 | 5 | 12d | 中高 | 三个最大文件有结构，MCP 有 trait |
+| P6 | 棘轮与打磨 | 6 | 持续 | 低 | 不再退化 |
+
+**32 个动作合计约 25–40 人日**（一个人全职 5–8 周）。
+
+## 2. P0 安全带（1.5 人日，先做）
+
+| # | 动作 | 细节 | 验收 |
+|---|---|---|---|
+| 1 | **CI 门禁** | 新增 `.github/workflows/check.yml`，触发 `pull_request` + `push`(main)：`cargo test -p rabbit-chat-studio`、`npx tsc --noEmit`、`cargo clippy --lib -- -D clippy::correctness` | 故意写坏一个断言 → PR 红 |
+| 2 | **度量脚本固化** | 把 `.data/tmp/` 里的 `depgraph.py` / `rs_longfns.py` / `ipc_check.py` / `event_drift.py` / `ts_struct.py` / `refs.py` / `topic_divergence.rs` 迁进 `scripts/`，各带 `@description/@usage` 头 | `python3 scripts/depgraph.py` 三条命令可跑 |
+| 3 | **前端测试网** | `vitest` + 5 个纯函数测试：`turnMarkers` / `toolKinds` / `pacing` / `historyRows` / `fileMention`（都不依赖 DOM） | `npm test` 通过；P4 拆 App.tsx 前必须有 |
+
+> 只用半天也有价值：没有第 1 项，P1–P5 全是"改完不知道坏没坏"。
+
+## 3. P1 止血 —— 今天就在错的（4 人日）
+
+| # | 编号 | 问题 | 今天怎么撞到 | 量级 |
+|---|---|---|---|---|
+| 4 | **AB1** | 语法闸门用 `matches("for ")`/`matches("fi")` 判 shell 语法 | 含英文 ` for ` 的命令、含撇号的注释、含 `if ` 的 grep 模式全被拒（5 次实测） | 0.5d |
+| 5 | **CP3** | 配置整文档覆盖，5 份手写合并其中 1 份漏 `selected_tools` | 改系统提示词 → 工具开关被回滚 | 1d |
+| 6 | **C1** | Stop 只在 segment 边界生效 | 点 Stop 后一段 10 个 `run_shell` 照跑完 | 0.5d |
+| 7 | **C2** | 非法 JSON 参数静默降级成 `{}` | 模型收到"缺 path"而不是"JSON 非法"，越补越偏 | 0.2d（止血版） |
+| 8 | **MB2** | `let _ =` + 三处静默 → 消息落库失败无人知 | Mission 面板少一条，日志里没有 | 0.2d |
+
+**AB1 的具体删法**（只删不猜）：去掉 `risk.rs:349-395` 的 if/fi、for/done、`{}` 三段计数；引号检查改成状态机（跳 `#` 注释、`\` 转义、`<<'EOF'`）；真语法错误交给 shell 自己的非零退出 + 既有 `Exit code: N`。验收：4 个已有的复现输入 + 2 个真错误，共 6 个 fixture。
+
+**CP3 的两条路**：① 短期 —— 5 份合并收敛成 `saveOwned(mine, OWNED_KEYS)`，补 735 的漏字段；② 正解 —— Rust 加 `set_config_patch`（JSON Merge Patch）并返回新配置，前端不再提交整文档。建议先 ① 止血，② 进 P6。
+
+## 4. P2 一处抽象打通五处（3 人日）
+
+| # | 编号 | 动作 |
+|---|---|---|
+| 9 | **AB2** | `struct ToolResult { text, is_error, exit_code, truncated }`，dispatcher 填，5 个消费者改读字段 |
+| 10 | AB3 | `truncated` 变成字段，不再靠 `result.contains("...[truncated ")`（`outcome.rs:96` 只认其中一种标记） |
+| 11 | — | `outcome.rs:104 exit_code_of` 的文本反解删除（`run_shell` 已有 `output.status.code()`） |
+| 12 | — | `file_locks.rs:214` 的写入判定改读 `is_error` |
+
+**为什么排这里**：它同时是 P4（settle 里要读 outcome）和 P5（工具注册表）的前置；再晚做，前面两步都要为它返工。
+
+**验收**：`starts_with("Error")` 归零；新增 3 个测试 —— 读取首行 `Error` 的文件不算失败、非法 JSON 返回结构化错误、非零退出 `exit_code` 有值。
+
+## 5. P3 机械收敛（4 人日，每项独立可评审）
+
+| # | 编号 | 动作 | 收益 |
+|---|---|---|---|
+| 13 | **MB3** | 抽 `Topic`/`Filter`，两份 MQTT 实现合一 | 修掉今天可达的 bug：`Build/Web` 与 `build/web` 永不相遇（实测 4 处分叉） |
+| 14 | **Ring<T>**（6 处） | 有界环抽一个类型 | 6 处各 5 行 → 1 行 |
+| 15 | **C3** | `lock_recover()` 统一 197 处 `.lock().unwrap()` | 一次 panic 不再级联成全应用不可用 |
+| 16 | **MB4** | `PendingRequest` 加 `Drop` 里 expire | 5 行，堵住"取消 256 次后插件总线永久饱和"的潜在硬故障 |
+| 17 | **AB6** | 7 处 `Client::builder()` 收回 `http.rs` | 连接池/代理/UA 只在一处定义 |
+| 18 | **CP1** | 去掉 `tools/mod.rs:38-41` 的 `use ...::*` | `tools` 第一次有内部边界，编译器指出真实跨界 |
+
+## 6. P4 回合驱动收口（6 人日）
+
+| # | 编号 | 动作 |
+|---|---|---|
+| 19 | **CP4** | 前台把 `BackgroundTurnDriver` 的模式搬过来：`ForegroundTurnDriver` |
+| 20 | **A1** | 两份 0.90 相同的 settle（`App.tsx:4773-4920` vs `5492-5635`）合成一条路径 |
+| 21 | **CP5** | 6 个 `ref` 影子（`sessionIdRef` 4 写、`pendingInjectionsRef` 8 写）随驱动一起消失 |
+
+**注意**：这条的**行为风险已被 turn-lifecycle 计划降掉了**（`open_turns` 账本 + 终态单写权 + `StartOutcome` 类型化已落地），所以它现在是**可维护性**问题而不是正确性问题 —— 这正是它排在 P1/P2 之后的原因。
+
+**验收**：`git grep -c notifyTurnSettled` = 1；`App.tsx` ≤ 5,000 行；`ref` 影子 ≤ 1。
+
+## 7. P5 分层拆解（12 人日）
+
+| # | 编号 | 动作 | 前置 |
+|---|---|---|---|
+| 22 | **A5** | `tools/memory.rs` 6,939 → `memory/{model,store,rank,render,consolidate,sweep,tool}.rs`；`run_chat_turn` 1,123 行拆 4 段 | P2 |
+| 23 | **AB4** | `trait McpTransport`，4 传输各一个 impl，超时/取消/审计提到外层 | — |
+| 24 | **AB5** | 工具注册表：先做"三份清单（16/24/7）互相覆盖"的 CI 校验，再谈 `trait Tool` | P2 |
+| 25 | **A4** | `ToolEnv`/`AgentEnv` 消化 31 个 `too_many_arguments` | P2 |
+| 26 | **MB1** | 消息投递回执：`take_inbox` 改 peek + commit，任务成功才提交 | 先写设计（会动 supervisor/mission 语义） |
+
+## 8. P6 棘轮与打磨（持续）
+
+| # | 编号 | 动作 |
+|---|---|---|
+| 27 | **A3** | `plugins→ipc` 117 处下沉：3 个真逻辑函数先搬，再改 `catalog.rs` 的引用，最后 `plugins/bridge/api.rs` 成为 ABI 层 |
+| 28 | **A6** | `AppState` 先加窄访问器（`config()/db()/logger()`），禁止业务代码直接 `.config.lock()`；**不**拆结构体 |
+| 29 | **A2** | `depgraph` 白名单进 CI，只允许"不新增越界边"，逐季收紧 |
+| 30 | **RB2** | IPC 错误从 `String` 改成 `{ code, message }` —— 现成先例是 `StartOutcome`/`Refusal`（turn-lifecycle P1 已证明可行） |
+| 31 | **B2** | `api.ts`(2,051)/`types.ts`(1,799) 按域拆文件，行为零变化 |
+| 32 | 打磨批 | C4 同步命令审计、C5 摘要边界、C6 `reads` LRU、C7 事件分层标注、B3 三处重复、B4 上帝组件、B5 事件名生成、MB5 锁策略对齐、MB6 seq 透出 |
+
+## 9. 三条时间线
+
+| 档位 | 覆盖 | 结果 |
+|---|---|---|
+| **3 天** | P0 + P1 | 用户可见的 5 个错清掉，从此有 CI 门禁。ROI 最高的一档 |
+| **2 周** | P0–P3（约 12 人日） | 可见错误全清 + 机械债清空 + `ToolResult` 落地。**推荐给任何团队** |
+| **一个季度** | 全部 | `App.tsx` ≤5,000、`memory.rs` 6 文件、`tools` 有边界、MCP 有 trait、插件 ABI 不再依赖 ipc |
+
+**只有一天**：上午 AB1（半天），下午开 CI（半天）。
+
+## 10. 明确不做（附理由）
+
+| 不做 | 理由（证据） |
+|---|---|
+| 统一 MQTT broker | 三套背压是三种产品决策（丢帧计数 / `Err` 给模型 / pending 256），`MissionBus::publish` 300 行里约 60% 是 pair-budget/escalation 策略，`PluginBus` 明写"永不落库"、`MissionBus` 每 mission 一个 —— 合并必丢保证（review003 §5/§6） |
+| 一次性拆 `AppState` | 465 处引用，风险远大于收益；只加访问器 |
+| 全局换 `parking_lot` | `lock_recover` 已达同样效果且 diff 更小；换库留作可选后续 |
+| 全量上 `tauri-specta` | 先做 `ipc_check` 棘轮（已有脚本），生成器是第二步 |
+| 给 `MissionBus` 加"至少一次"投递 | 会动 supervisor/mission 语义，必须先写设计；边改边试会破坏 mission 稳定性 |
+| 顺手拆 `api.ts`/`types.ts` | 机械但污染 diff，单独一批做 |
+
+## 11. 基线 → 目标
+
+| 指标 | 基线（本轮实测） | 目标 |
+|---|---|---|
+| `cargo test --lib` | 835 passed | ≥ 870 |
+| `npx tsc --noEmit` | 0 error | 0 |
+| `cargo clippy --lib` warning | 304（无 correctness） | ≤ 250 |
+| `.lock().unwrap()` | 197 | 0 |
+| `App.tsx` | 7,812 行 | ≤ 5,000 |
+| `tools/memory.rs` | 6,939 行 | ≤ 900 × 6 文件 |
+| `tools/mod.rs` glob 再导出 | 2 | 0 |
+| 前端测试文件 | 0 | ≥ 5 |
+| CI job（PR） | 0 | 4 |
+| topic 实现份数 | 2（语义分叉） | 1 |
+
+## 12. 与 turn-lifecycle 计划的关系（不要重复做）
+
+已落地、本轮**不重复**：
+- 三份真相的行为面（`open_turns` 账本、终态单写权 `TurnConflict::Complete`、启动 `reap_interrupted`）
+- `chat_completion` 返回 `StartOutcome`（**这就是 RB2 想要的类型化错误的现成模板**）
+- per-session 确认/提问门控、30s reconcile sweep
+
+因此：A1/CP4 由"正确性问题"降为"可维护性问题"（排 P4）；turn 相关唯一遗留是 **C1**（排 P1）。
