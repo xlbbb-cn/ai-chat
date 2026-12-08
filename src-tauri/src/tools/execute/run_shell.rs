@@ -240,8 +240,16 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> String {
     .await;
 
     if !confirm.confirmed {
+        // A gate that closed with nobody answering is not a refusal. Saying
+        // "rejected by user" here would end the goal on a sentence the user
+        // never said, and the transcript would look like a decision they made.
+        let verdict = if confirm.unanswered {
+            "No answer: the approval prompt was not answered, so the command did not run. Say so, and ask the user before trying it again."
+        } else {
+            "Execution rejected by user"
+        };
         return format!(
-            "Error: Execution rejected by user\n\n\
+            "Error: {verdict}\n\n\
             Risk level: {}\n\
             Risk score: {}\n\
             Disposition: {}\n\n\

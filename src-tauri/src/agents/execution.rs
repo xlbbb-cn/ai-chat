@@ -740,7 +740,8 @@ pub(crate) async fn run_external_agent(
 
     if agent.require_approval {
         if let Some(rejection) =
-            request_external_agent_approval(app, agent, &prompt, backend, cli_run.as_ref()).await
+            request_external_agent_approval(app, session_id, agent, &prompt, backend, cli_run.as_ref())
+                .await
         {
             crate::events::emit(
                 &app,
@@ -985,6 +986,7 @@ pub(crate) fn resolve_task_cwd(cwd: Option<&str>, workspace_dir: &Path) -> Resul
 /// standing authorization).
 pub(crate) async fn request_external_agent_approval(
     app: &AppHandle,
+    session_id: &str,
     agent: &SubAgent,
     prompt: &str,
     backend: ExternalBackend,
@@ -1000,10 +1002,11 @@ pub(crate) async fn request_external_agent_approval(
         return None;
     }
 
-    // Only one confirmation dialog can be pending at a time (single
-    // `confirm_sender`), so parallel agents must queue here instead of
-    // overwriting each other's request.
-    let _guard = state.confirm.external_lock.lock().await;
+    // One gate per conversation, like every other approval: parallel agents of
+    // the same chat queue here instead of overwriting each other's card, and an
+    // agent started in another chat never waits for the card on screen.
+    let gate = state.confirm.dialog(session_id).await;
+    let _guard = gate.lock_owned().await;
 
     if state
         .confirm.external_confirmed
@@ -1031,7 +1034,10 @@ pub(crate) async fn request_external_agent_approval(
 
     let confirm = crate::tools::request_tool_confirmation(
         app,
-        None,
+        // The card belongs to the conversation whose task is starting, so it
+        // waits in that chat's slot and its gate — not wherever the user
+        // happens to be.
+        Some(session_id),
         format!(
             "The {} agent '{}' is about to run.\n\n{}",
             backend.label(),
@@ -1050,6 +1056,15 @@ pub(crate) async fn request_external_agent_approval(
     .await;
 
     if !confirm.confirmed {
+        // Nobody answering and the user declining are two different events, and
+        // the model must not be told the second when the first happened.
+        if confirm.unanswered {
+            return Some(format!(
+                "Error: Nobody answered the confirmation to run the {} agent '{}', so it did not start. Say so, and ask the user how to proceed.",
+                backend.label(),
+                agent.name
+            ));
+        }
         return Some(format!(
             "Error: The user rejected running the {} agent '{}'. Do not retry it; ask the user how to proceed or do the work with the available tools.",
             backend.label(),

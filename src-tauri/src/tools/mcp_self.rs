@@ -359,11 +359,13 @@ async fn write(
         return Ok(server_report(&state, &server, &[]));
     }
 
-    let confirmed = ask_confirmation(app, &server, &code, cancel).await;
-    if !confirmed {
-        return Err(format!(
-            "the user declined to run '{}'; the script is saved and registered but stays disabled",
-            server.name
+    let outcome = ask_confirmation(app, &server, &code, cancel).await;
+    if !outcome.confirmed {
+        return Err(gate_refusal(
+            &outcome,
+            &server,
+            "run",
+            "; the script is saved and registered but stays disabled",
         ));
     }
 
@@ -388,8 +390,9 @@ async fn set_enabled(
         return Ok(server_report(&state, &server, &[]));
     }
 
-    if !ask_confirmation(app, &server, "", cancel).await {
-        return Err(format!("the user declined to start '{}'", server.name));
+    let outcome = ask_confirmation(app, &server, "", cancel).await;
+    if !outcome.confirmed {
+        return Err(gate_refusal(&outcome, &server, "start", ""));
     }
     start_server(app, &state, server).await
 }
@@ -457,8 +460,9 @@ async fn remove(
     let state = app.state::<AppState>();
     let server = require_self_built(&state, args)?;
 
-    if !ask_confirmation(app, &server, "", cancel).await {
-        return Err(format!("the user declined to remove '{}'", server.name));
+    let outcome = ask_confirmation(app, &server, "", cancel).await;
+    if !outcome.confirmed {
+        return Err(gate_refusal(&outcome, &server, "remove", ""));
     }
 
     mcp::stop_stdio_process(&state, &server.id).await;
@@ -819,7 +823,7 @@ async fn ask_confirmation(
     server: &mcp::McpServer,
     code: &str,
     cancel: Option<&Arc<AtomicBool>>,
-) -> bool {
+) -> crate::ToolConfirmation {
     let command = if server.args.is_empty() {
         server.command.clone()
     } else {
@@ -852,7 +856,27 @@ async fn ask_confirmation(
         None,
     )
     .await;
-    outcome.confirmed
+    outcome
+}
+
+/// What to tell the model when the gate produced no approval.
+///
+/// "declined" is a decision the user made; "nobody answered" is not one, and
+/// reporting the second as the first ends a goal on a sentence nobody said.
+fn gate_refusal(
+    outcome: &crate::ToolConfirmation,
+    server: &mcp::McpServer,
+    verb: &str,
+    tail: &str,
+) -> String {
+    if outcome.unanswered {
+        format!(
+            "nobody answered the confirmation to {verb} '{}'{tail} — say so, and ask the user before trying again",
+            server.name
+        )
+    } else {
+        format!("the user declined to {verb} '{}'{tail}", server.name)
+    }
 }
 
 fn emit_changed(app: &AppHandle, server: &mcp::McpServer, action: &str) {

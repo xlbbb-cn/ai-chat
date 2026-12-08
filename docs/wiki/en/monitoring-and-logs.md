@@ -160,7 +160,7 @@ Notes:
 1. Is there a `tool_output` entry?
 2. None: the model did not call a tool. Check the tool toggle and whether the model supports tools.
 3. Present but wrong: inspect the tool input/output, paths, arguments and permissions.
-4. Stuck: is a confirmation dialog waiting? L0–L3 commands time out after 120 seconds.
+4. Stuck: is a confirmation dialog waiting? An unanswered L0–L3 prompt ends after 15 minutes — `approval … reached the 900s ceiling with no answer` in app.log — and the tool result says no answer came, not that the user refused.
 
 ### MCP tool unavailable
 

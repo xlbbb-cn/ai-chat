@@ -1257,7 +1257,7 @@ same card in the same layer. `TurnGate` owns the frame; `ConfirmGate` and
   (`get_pending_confirm` / `get_pending_todo_ask`); a reloaded window must never
   leave a turn waiting behind a card nobody can see.
 - **Closing:** the backend owns the wait, so it also ends the card — `confirm-closed`
-  (a click, a second window's answer, the 120 s timeout, a cancelled turn) and
+  (a click, a second window's answer, the 15-minute ceiling, a cancelled turn) and
   `todo-ask-closed` clear it, and the owning turn settling clears what is left.
 
 #### Question form (`todos ask`)

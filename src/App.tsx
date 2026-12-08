@@ -2869,7 +2869,7 @@ export default function App() {
       setPendingAsks((current) => dropGate(current, e.payload.request_id));
     });
     // The approval slot is the only truth: whoever ends the wait (a click, a
-    // second window, the 120 s timeout, a cancelled turn) the backend closes it
+    // second window, the 15-minute ceiling, a cancelled turn) the backend closes it
     // and the card here goes with it.
     const unlistenConfirmClosed = listen<{ request_id: string; session_id?: string }>("confirm-closed", (e) => {
       setPendingConfirms((current) => dropGate(current, e.payload.request_id));

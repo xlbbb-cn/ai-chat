@@ -87,7 +87,7 @@ Look up the symptom. Each entry gives the most likely cause first, then the next
 | Symptom | Cause / fix |
 | --- | --- |
 | Model never calls tools | Tool disabled; model lacks tool support; system prompt forbids it |
-| Confirmation dialog never appears / hangs | Check for a pending `ConfirmDialog`; after 120 seconds it counts as denied |
+| Confirmation dialog never appears / hangs | Check for a pending `ConfirmDialog`; a prompt nobody answers ends after 15 minutes and is reported as `no answer`, not as a denial |
 | Confirmed but still not executed | Read the tool result; a path or allowlist may have blocked it |
 | `Path ... outside the workspace` | `file_actions` cannot leave the workspace; use `run_shell` |
 | `.data/chat.db` write rejected | The workspace database is protected — the file tools could only truncate or delete it |

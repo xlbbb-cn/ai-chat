@@ -1015,7 +1015,7 @@ export async function getPendingTodoAsks(): Promise<TodoAskRequest[]> {
 /**
  * The still-open approval request, if any — same reason as
  * `getPendingTodoAsk`: a webview reload must land back on the gate that is
- * blocking the turn instead of waiting out the 120 s timeout.
+ * blocking the turn instead of waiting out the gate's ceiling.
  */
 export async function getPendingConfirm(
   sessionId?: string,

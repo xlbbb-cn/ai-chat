@@ -1176,16 +1176,6 @@ impl AppConfig {
     }
 }
 
-/// Serialized user decisions: tool confirmation, the `todos ask` form and
-/// external-agent approval. Every slot has one sender, so a second request
-/// queues on the matching lock instead of overwriting the pending dialog.
-///
-/// The two conversational gates are keyed by conversation. They used to be
-/// app-wide, which meant a background turn's approval queued behind the dialog
-/// the user was looking at; its timeout then read as "the user said no", and
-/// nothing on screen ever said so. One conversation still has one dialog at a
-/// time — two prompts of the same chat would be two questions about the same
-/// screen — but two conversations never wait for each other.
 /// A pending approval: what the UI shows and how the answer travels back.
 /// The payload stays until the wait ends, so a webview reload can restore the
 /// gate (`get_pending_confirm`) instead of leaving the turn blocked on an
@@ -1199,6 +1189,16 @@ pub struct ConfirmPending {
     pub tx: tokio::sync::oneshot::Sender<ToolConfirmation>,
 }
 
+/// Serialized user decisions: tool confirmation, the `todos ask` form and
+/// external-agent approval. Every slot holds one sender, so a second request
+/// queues on the matching lock instead of overwriting the pending dialog.
+///
+/// The two conversational gates are keyed by conversation. They used to be
+/// app-wide, which meant a background turn's approval queued behind the dialog
+/// the user was looking at; its timeout then read as "the user said no", and
+/// nothing on screen ever said so. One conversation still has one dialog at a
+/// time — two prompts of the same chat would be two questions about the same
+/// screen — but two conversations never wait for each other.
 pub struct ConfirmState {
     /// One-shot channel sender used to relay the user's confirm/deny response
     /// back to a waiting `execute_tool` call, keyed by conversation. Stores the
@@ -1218,10 +1218,6 @@ pub struct ConfirmState {
     /// app run. Each such agent asks once, then runs without prompting until
     /// restart — unless its `require_approval` switch is off.
     pub external_confirmed: Mutex<std::collections::HashSet<String>>,
-    /// Serializes external-agent approval requests: `sender` holds one pending
-    /// request at a time, so parallel agents must queue here instead of
-    /// overwriting each other's dialog.
-    pub external_lock: tokio::sync::Mutex<()>,
 }
 
 impl ConfirmState {
@@ -1236,6 +1232,18 @@ impl ConfirmState {
     /// The question-form lock of one conversation, same rule as [`Self::dialog`].
     pub async fn ask(&self, session_id: &str) -> Arc<tokio::sync::Mutex<()>> {
         per_conversation(&self.asks, session_id).await
+    }
+}
+
+impl Default for ConfirmState {
+    fn default() -> Self {
+        Self {
+            sender: Mutex::new(std::collections::HashMap::new()),
+            dialogs: tokio::sync::Mutex::new(std::collections::HashMap::new()),
+            todo_ask: Mutex::new(std::collections::HashMap::new()),
+            asks: tokio::sync::Mutex::new(std::collections::HashMap::new()),
+            external_confirmed: Mutex::new(std::collections::HashSet::new()),
+        }
     }
 }
 
@@ -1509,9 +1517,16 @@ impl AppState {
     }
 }
 
-#[derive(Clone, Debug)]
+/// The answer to an approval gate.
+#[derive(Clone, Debug, Default)]
 pub struct ToolConfirmation {
     pub confirmed: bool,
+    /// The gate closed with **nobody answering**: the prompt hit its ceiling, or
+    /// the turn was stopped while it was open. Not a refusal, and it must never
+    /// be reported as one — "the user said no" puts a decision in the user's
+    /// mouth that they never made, and a goal that reads it ends for no visible
+    /// reason. Every caller says which of the two happened.
+    pub unanswered: bool,
     pub username: Option<String>,
     pub password: Option<String>,
 }
@@ -1747,8 +1762,10 @@ pub(crate) fn confirm_command(
         .map(|(key, _)| key.clone());
     let Some(key) = key else { return };
     if let Some(pending) = slots.remove(&key) {
+        // The user answered: this is a decision, so `unanswered` stays false.
         let _ = pending.tx.send(ToolConfirmation {
             confirmed,
+            unanswered: false,
             username,
             password,
         });
@@ -2763,14 +2780,7 @@ pub fn run() {
                 turns: turn::TurnRegistry::default(),
                 evolution_maintenance: Mutex::new(None),
                 turn_seq: AtomicU64::new(1),
-                confirm: ConfirmState {
-                    sender: Mutex::new(Default::default()),
-                    dialogs: tokio::sync::Mutex::new(Default::default()),
-                    todo_ask: Mutex::new(Default::default()),
-                    asks: tokio::sync::Mutex::new(Default::default()),
-                    external_confirmed: Mutex::new(Default::default()),
-                    external_lock: tokio::sync::Mutex::new(()),
-                },
+                confirm: ConfirmState::default(),
                 mcp_logs: std::sync::Arc::new(Mutex::new(Default::default())),
                 mcp_cancelled_tests: std::sync::Arc::new(Mutex::new(Default::default())),
                 mcp_children: std::sync::Arc::new(tokio::sync::Mutex::new(Default::default())),
@@ -3536,5 +3546,43 @@ mod tests {
         // A trailing separator / different case still matches the same row.
         assert!(forget_workspace_entry(&mut history, "/home/leonard/acme/"));
         assert_eq!(history, vec!["D:\\projects\\beta"]);
+    }
+
+    /// Two conversations must never queue behind each other's dialog. That
+    /// shared queue is exactly what refused a background turn's tool: it waited
+    /// behind the card the user was looking at, and its own timeout then read as
+    /// "the user said no" — a refusal nobody was ever shown.
+    #[tokio::test]
+    async fn a_dialog_lock_belongs_to_one_conversation() {
+        let confirm = ConfirmState::default();
+
+        let a = confirm.dialog("chat-a").await;
+        assert!(
+            Arc::ptr_eq(&a, &confirm.dialog("chat-a").await),
+            "one conversation keeps one dialog lock, or its own prompts would not queue"
+        );
+        let b = confirm.dialog("chat-b").await;
+        assert!(!Arc::ptr_eq(&a, &b), "two conversations must not share a lock");
+
+        // Holding chat A's dialog leaves chat B free to ask…
+        let held = Arc::clone(&a).lock_owned().await;
+        assert!(
+            b.try_lock().is_ok(),
+            "another conversation must not wait for the open dialog"
+        );
+
+        // …while a second prompt of chat A still queues, as it must: one
+        // conversation shows one question at a time.
+        assert!(
+            a.try_lock().is_err(),
+            "the same conversation queues on its own dialog"
+        );
+        drop(held);
+        assert!(a.try_lock().is_ok(), "the answer releases the dialog");
+
+        // The question forms follow the same rule, and independently of the
+        // tool dialogs — a `todos ask` is not an approval.
+        assert!(!Arc::ptr_eq(&confirm.ask("chat-a").await, &confirm.ask("chat-b").await));
+        assert!(!Arc::ptr_eq(&confirm.ask("chat-a").await, &confirm.dialog("chat-a").await));
     }
 }

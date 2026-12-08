@@ -81,7 +81,7 @@ Notes:
 | L5 | 10–24 | Runs directly |
 | L6 | 0–9 | Runs directly |
 
-The dialog shows the level, score, matched rules and penalty items. Waiting more than **120 seconds** counts as a denial. A script that fails the syntax gate is rejected before it is scored at all.
+The dialog shows the level, score, matched rules and penalty items. An unanswered prompt waits up to **15 minutes**, and running out is reported as `no answer` rather than a denial. A script that fails the syntax gate is rejected before it is scored at all.
 
 ### Auto-accept risk
 

@@ -75,8 +75,7 @@ pub(crate) async fn request_tool_confirmation(
 
         return crate::ToolConfirmation {
             confirmed: true,
-            username: None,
-            password: None,
+            ..Default::default()
         };
     }
 
@@ -144,10 +143,30 @@ pub(crate) async fn request_tool_confirmation(
         }
     };
 
-    let outcome = tokio::time::timeout(std::time::Duration::from_secs(120), await_reply)
-        .await
-        .ok()
-        .flatten();
+    // How long the app waits for a human. Two minutes used to be the whole
+    // story, and a card in a conversation the user was not looking at then
+    // became a refusal nobody made. The wait now runs until the user answers or
+    // the turn is stopped, with this ceiling as the last resort — the same
+    // number as the `todos ask` form, so "how long the app waits for a person"
+    // has one answer.
+    let waited = tokio::time::timeout(
+        std::time::Duration::from_secs(GATE_TIMEOUT_SECS),
+        await_reply,
+    )
+    .await;
+    let outcome = match waited {
+        Ok(reply) => reply,
+        Err(_) => {
+            state.logger.lock().unwrap().log(
+                "WARN",
+                &format!(
+                    "approval {} for '{}' reached the {GATE_TIMEOUT_SECS}s ceiling with no answer; the tool does not run",
+                    request_id, gate_key
+                ),
+            );
+            None
+        }
+    };
 
     // Drop our own slot entry (timeout / cancellation). A late click then hits
     // an unknown request id and is ignored by `confirm_command`.
@@ -171,10 +190,19 @@ pub(crate) async fn request_tool_confirmation(
 
     outcome.unwrap_or(crate::ToolConfirmation {
         confirmed: false,
-        username: None,
-        password: None,
+        // Nobody answered: `unanswered` is what keeps every caller from telling
+        // the model "the user rejected it".
+        unanswered: true,
+        ..Default::default()
     })
 }
+
+/// Ceiling on an approval prompt nobody answers, in seconds.
+///
+/// It is not a "deny after N" timer: whatever ends the wait without an answer
+/// is reported as `unanswered`, and the turn stops waiting for the user instead
+/// of putting a decision in their mouth. Matches `todos::ASK_TIMEOUT_SECS`.
+const GATE_TIMEOUT_SECS: u64 = 900;
 
 /// Hard cap on tool result text fed back into the LLM context. Huge outputs
 /// (build logs, large file reads, broad searches) would otherwise flood the

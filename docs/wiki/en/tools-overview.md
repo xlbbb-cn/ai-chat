@@ -137,7 +137,7 @@ L0–L3 trigger a frontend confirmation:
 
 - The dialog shows the risk level, score, matched rules and penalty items.
 - Choose **Allow** or **Deny**.
-- Waiting more than **120 seconds** is treated as a denial.
+- The prompt waits for you: **15 minutes** at most. Running out is reported to the model as `no answer`, never as a denial — an unanswered prompt is not a decision you made.
 - A denial returns `⛔ Execution rejected by user`; the model sees the reason.
 - Some commands show an inline allow/deny row in the tool-call card instead of a dialog.
 
