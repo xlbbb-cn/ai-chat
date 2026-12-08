@@ -50,6 +50,7 @@ mod security;
 mod skills;
 mod system_locale;
 mod takeover;
+mod topic;
 mod tools;
 mod turn;
 mod update;

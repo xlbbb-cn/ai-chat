@@ -12,6 +12,7 @@ agents -> llm_client
 agents -> process_guard
 agents -> skills
 agents -> tools
+agents -> topic
 agents -> util
 agents -> workspace
 backup -> background
@@ -118,6 +119,7 @@ plugins -> notify
 plugins -> process_guard
 plugins -> prompt
 plugins -> tools
+plugins -> topic
 plugins -> turn
 plugins -> util
 plugins -> workspace

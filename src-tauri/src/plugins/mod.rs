@@ -1257,7 +1257,7 @@ impl PluginHost {
                 .manifest
                 .effective_subscriptions()
                 .iter()
-                .any(|filter| bus::topic_matches(filter, &topic));
+                .any(|filter| crate::topic::matches(filter, &topic));
             if !subscribed {
                 continue;
             }

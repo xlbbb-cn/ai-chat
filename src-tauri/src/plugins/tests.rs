@@ -11,18 +11,9 @@ use serde_json::json;
 use std::time::Duration;
 
 // ─── Topics ──────────────────────────────────────────────────────────────────
-
-#[test]
-fn topic_wildcards_follow_mqtt_rules() {
-    assert!(bus::topic_matches("clock/#", "clock/tick"));
-    assert!(bus::topic_matches("clock/#", "clock"));
-    assert!(bus::topic_matches("#", "anything/at/all"));
-    assert!(bus::topic_matches("clock/+", "clock/tick"));
-    assert!(!bus::topic_matches("clock/+", "clock/tick/extra"));
-    assert!(!bus::topic_matches("clock/+", "clock"));
-    assert!(!bus::topic_matches("clock/tick", "clock/tock"));
-    assert!(bus::topic_matches("Clock/Tick", "clock/tick"));
-}
+// Matching — wildcards and case — is grammar and is tested in
+// `crate::topic::tests`, next to the one implementation. What is checked here is
+// this bus's own character policy.
 
 #[test]
 fn normalize_topic_rejects_junk() {

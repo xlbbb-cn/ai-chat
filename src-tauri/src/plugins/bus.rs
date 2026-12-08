@@ -313,32 +313,19 @@ impl PluginBus {
     }
 }
 
-/// Normalise a topic: lowercase, `/`-separated, `[a-z0-9._-]` per level.
+/// Normalise a topic: lowercase, `/`-separated, `[A-Za-z0-9._-]` per level.
 ///
-/// `allow_wildcards` is on for subscriptions (`+` / `#` levels) and off for a
-/// published topic — publishing *to* a wildcard would fan out to an arbitrary
-/// set of peers, which is what `publish` already does explicitly.
+/// The shape — levels, wildcard placement, length — is the grammar both in-app
+/// buses share and comes from `crate::topic`. What stays here is this bus's
+/// character policy: a plugin topic is an identifier, not model prose, so a
+/// space or a stray punctuation mark is a mistake worth naming. `allow_wildcards`
+/// is on for subscriptions (`+` / `#` levels) and off for a published topic —
+/// publishing *to* a wildcard would fan out to an arbitrary set of peers, which
+/// is what `publish` already does explicitly.
 pub fn normalize_topic(raw: &str, allow_wildcards: bool) -> Result<String, String> {
-    let trimmed = raw.trim().trim_matches('/');
-    if trimmed.is_empty() {
-        return Err("The topic is empty.".to_string());
-    }
-    if trimmed.len() > 120 {
-        return Err("The topic is longer than 120 characters.".to_string());
-    }
-    let mut levels: Vec<String> = Vec::new();
-    for level in trimmed.split('/') {
-        let level = level.trim();
-        if level.is_empty() {
-            return Err(format!("Topic '{raw}' has an empty level."));
-        }
+    let levels = crate::topic::levels(raw, allow_wildcards)?;
+    for level in &levels {
         if level == "+" || level == "#" {
-            if !allow_wildcards {
-                return Err(format!(
-                    "Topic '{raw}' must be concrete; wildcards belong in a subscription."
-                ));
-            }
-            levels.push(level.to_string());
             continue;
         }
         if !level
@@ -349,32 +336,6 @@ pub fn normalize_topic(raw: &str, allow_wildcards: bool) -> Result<String, Strin
                 "Topic level '{level}' may only use letters, digits, '.', '_' and '-'."
             ));
         }
-        levels.push(level.to_ascii_lowercase());
     }
     Ok(levels.join("/"))
-}
-
-/// MQTT-style filter match: `+` matches exactly one level, a terminal `#`
-/// matches the rest (including nothing).
-pub fn topic_matches(filter: &str, topic: &str) -> bool {
-    if filter == "#" {
-        return true;
-    }
-    let filter_levels: Vec<&str> = filter.split('/').collect();
-    let topic_levels: Vec<&str> = topic.split('/').collect();
-    let mut index = 0;
-    for (position, level) in filter_levels.iter().enumerate() {
-        if *level == "#" {
-            // `#` is terminal; a non-terminal `#` still matches greedily.
-            return position + 1 == filter_levels.len();
-        }
-        let Some(candidate) = topic_levels.get(index) else {
-            return false;
-        };
-        if *level != "+" && !level.eq_ignore_ascii_case(candidate) {
-            return false;
-        }
-        index += 1;
-    }
-    index == topic_levels.len()
 }

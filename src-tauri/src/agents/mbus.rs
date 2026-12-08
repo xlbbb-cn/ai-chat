@@ -51,7 +51,6 @@ const MAX_MESSAGES_PER_PEER: usize = 8;
 const PLANNER_MAX_MESSAGES: usize = 16;
 const MAX_INBOX: usize = 16;
 const MAX_SUBSCRIPTIONS: usize = 16;
-const MAX_TOPIC_LEN: usize = 120;
 const MAX_HISTORY: usize = 200;
 const MAX_ACTIVITY: usize = 200;
 const MAX_TOOL_RESULT_BYTES: usize = 16_000;
@@ -670,7 +669,7 @@ impl MissionBus {
                         if !peer
                             .subscriptions
                             .iter()
-                            .any(|filter| topic_matches(filter, &topic))
+                            .any(|filter| crate::topic::matches(filter, &topic))
                         {
                             continue;
                         }
@@ -935,7 +934,7 @@ impl MissionBus {
             }
             if let Some(filter) = &normalized_topic {
                 let topic_hit = if message.target_kind == "topic" {
-                    topic_matches(filter, &message.topic)
+                    crate::topic::matches(filter, &message.topic)
                 } else {
                     false
                 };
@@ -1295,74 +1294,19 @@ fn viewer_can_see(message: &BusMessage, viewer: Option<&PeerState>) -> bool {
     viewer
         .subscriptions
         .iter()
-        .any(|filter| topic_matches(filter, &message.topic))
+        .any(|filter| crate::topic::matches(filter, &message.topic))
 }
 
-/// Validate a topic / subscription filter. Publication topics may not contain
-/// MQTT wildcards; subscriptions may.
+/// Validate a topic / subscription filter and return its canonical spelling.
+///
+/// `all` and `*` are the mission bus's own name for the shared channel —
+/// vocabulary rather than grammar, which is why they live here and not in
+/// `crate::topic`. The rest of the walk is the grammar both in-app buses share.
 pub fn normalize_topic(raw: &str, allow_wildcards: bool) -> Result<String, String> {
-    let topic = raw.trim();
-    if topic.is_empty() {
-        return Err("topic cannot be empty".to_string());
-    }
-    if topic.len() > MAX_TOPIC_LEN {
-        return Err(format!(
-            "topic is too long ({} chars, max {MAX_TOPIC_LEN})",
-            topic.len()
-        ));
-    }
-    if matches!(topic, "all" | "*") {
+    if matches!(raw.trim(), "all" | "*") {
         return Ok("broadcast".to_string());
     }
-    if topic.starts_with('/')
-        || topic.ends_with('/')
-        || topic.split('/').any(|part| part.is_empty())
-    {
-        return Err("topic segments cannot be empty".to_string());
-    }
-    for (index, part) in topic.split('/').enumerate() {
-        if part == "#" {
-            if !allow_wildcards {
-                return Err("'#' is only valid in a subscription filter".to_string());
-            }
-            if topic.split('/').count() != index + 1 {
-                return Err("'#' must be the last subscription segment".to_string());
-            }
-        } else if part == "+" {
-            if !allow_wildcards {
-                return Err("'+' is only valid in a subscription filter".to_string());
-            }
-        } else if part.contains('#') || part.contains('+') {
-            return Err("wildcards must occupy a whole topic segment".to_string());
-        }
-    }
-    Ok(topic.to_string())
-}
-
-/// MQTT-style topic matching (`+` = one segment, `#` = the remaining segments).
-pub fn topic_matches(filter: &str, topic: &str) -> bool {
-    let filter_parts: Vec<&str> = filter.split('/').collect();
-    let topic_parts: Vec<&str> = topic.split('/').collect();
-    let mut fi = 0;
-    let mut ti = 0;
-    while fi < filter_parts.len() {
-        match filter_parts[fi] {
-            "#" => return true,
-            "+" => {
-                if ti >= topic_parts.len() {
-                    return false;
-                }
-            }
-            literal => {
-                if ti >= topic_parts.len() || literal != topic_parts[ti] {
-                    return false;
-                }
-            }
-        }
-        fi += 1;
-        ti += 1;
-    }
-    ti == topic_parts.len()
+    Ok(crate::topic::levels(raw, allow_wildcards)?.join("/"))
 }
 
 // ─── Tools ────────────────────────────────────────────────────────────────────
@@ -2091,16 +2035,6 @@ mod tests {
             &[task("t1", "a1"), task("t2", "a2")],
             &[agent("a1", "Alpha", "llm"), agent("a2", "Beta", "llm")],
         )
-    }
-
-    #[test]
-    fn topic_matching_supports_mqtt_wildcards() {
-        assert!(topic_matches("broadcast", "broadcast"));
-        assert!(topic_matches("build/+", "build/web"));
-        assert!(!topic_matches("build/+", "build/web/x"));
-        assert!(topic_matches("build/#", "build/web/x"));
-        assert!(!topic_matches("build/#", "other/web"));
-        assert!(!topic_matches("build/web", "build"));
     }
 
     #[test]
