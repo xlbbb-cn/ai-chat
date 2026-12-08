@@ -172,7 +172,7 @@ pub async fn handle(
 /// Every self-built server, with its script state. Cheap: never spawns.
 fn list(app: &AppHandle) -> Result<Value, String> {
     let state = app.state::<AppState>();
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     let servers: Vec<Value> = mcp::load_workspace_servers(&workspace_dir)
         .into_iter()
         .map(|server| {
@@ -486,7 +486,7 @@ async fn remove(
             }
         }
     }
-    state.mcp_logs.lock().unwrap().remove(&server.id);
+    crate::util::lock_recover(&state.mcp_logs).remove(&server.id);
     emit_changed(app, &server, "removed");
 
     Ok(json!({
@@ -541,7 +541,7 @@ async fn start_server(
 
 /// The JSON description of one server returned to the model.
 fn server_report(state: &AppState, server: &mcp::McpServer, tools: &[Value]) -> Value {
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     let script = script_of(&workspace_dir, &server);
 
     let advertised: Vec<Value> = tools
@@ -606,7 +606,7 @@ fn find_self_built(
 ) -> Option<mcp::McpServer> {
     // The workspace roster *is* this tool's set: `.data/mcp.conf` only ever
     // holds servers the assistant built (the panel owns `mcp_servers.json`).
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     let servers = mcp::load_workspace_servers(&workspace_dir);
     if let Some(id) = id.map(str::trim).filter(|value| !value.is_empty()) {
         if let Some(found) = servers.iter().find(|server| server.id == id) {

@@ -686,7 +686,7 @@ pub fn startup_maintenance(app: tauri::AppHandle) {
 fn run_launch_pass(app: &tauri::AppHandle) -> (MaintenancePhase, i64, i64) {
     let state = app.state::<crate::AppState>();
     let (db_path, days, cap_kb, payload_days) = {
-        let config = state.config.lock().unwrap();
+        let config = crate::util::lock_recover(&state.config);
         (
             state.db_path(),
             config.log_retention_days as i64,
@@ -700,7 +700,7 @@ fn run_launch_pass(app: &tauri::AppHandle) -> (MaintenancePhase, i64, i64) {
             Err(_) => 0,
         };
         if removed > 0 {
-            state.logger.lock().unwrap().log(
+            crate::util::lock_recover(&state.logger).log(
                 "INFO",
                 &format!("Attachment store: removed {removed} orphaned payload file(s)"),
             );
@@ -724,7 +724,7 @@ fn run_launch_pass(app: &tauri::AppHandle) -> (MaintenancePhase, i64, i64) {
         Err(_) => Ok(Default::default()),
     };
     match reaped {
-        Ok(report) if report.turns > 0 => state.logger.lock().unwrap().log(
+        Ok(report) if report.turns > 0 => crate::util::lock_recover(&state.logger).log(
             "INFO",
             &format!(
                 "Interrupted turns: closed {} turn(s) the last shutdown left open, {} row(s) marked",
@@ -732,10 +732,7 @@ fn run_launch_pass(app: &tauri::AppHandle) -> (MaintenancePhase, i64, i64) {
             ),
         ),
         Ok(_) => {}
-        Err(err) => state
-            .logger
-            .lock()
-            .unwrap()
+        Err(err) => crate::util::lock_recover(&state.logger)
             .log("WARN", &format!("Could not close the turns left open: {err}")),
     }
     let (size, reclaimable, prunable) = match state.db.lock() {
@@ -760,23 +757,20 @@ fn run_launch_pass(app: &tauri::AppHandle) -> (MaintenancePhase, i64, i64) {
     };
     match purged {
         Ok(0) => {}
-        Ok(removed) => state.logger.lock().unwrap().log(
+        Ok(removed) => crate::util::lock_recover(&state.logger).log(
             "INFO",
             &format!(
                 "Log payload retention: dropped the text of {removed} row(s) older than {payload_days} day(s)"
             ),
         ),
-        Err(err) => state
-            .logger
-            .lock()
-            .unwrap()
+        Err(err) => crate::util::lock_recover(&state.logger)
             .log("WARN", &format!("Log payload retention failed: {err}")),
     }
     if !should_startup_vacuum(size, reclaimable, cap_kb, prunable) {
         return (MaintenancePhase::Done, size, size);
     }
     if state.turns.any() {
-        state.logger.lock().unwrap().log(
+        crate::util::lock_recover(&state.logger).log(
             "INFO",
             "Log maintenance deferred to the next launch: a turn is running",
         );
@@ -787,7 +781,7 @@ fn run_launch_pass(app: &tauri::AppHandle) -> (MaintenancePhase, i64, i64) {
     publish(app, MaintenancePhase::Compacting, size, size);
     match compact_logs_at(&db_path, days, cap_kb, payload_days) {
         Ok(result) => {
-            state.logger.lock().unwrap().log(
+            crate::util::lock_recover(&state.logger).log(
                 "INFO",
                 &format!(
                     "Log maintenance: dropped the text of {} expired log row(s), rewrote {} oversized row(s), chained {} prompt row(s), deflated {} log payload row(s) and {} transcript payload row(s), moved {} attachment payload(s) out of the transcript, compacted {} → {} bytes",
@@ -808,10 +802,7 @@ fn run_launch_pass(app: &tauri::AppHandle) -> (MaintenancePhase, i64, i64) {
             )
         }
         Err(err) => {
-            state
-                .logger
-                .lock()
-                .unwrap()
+            crate::util::lock_recover(&state.logger)
                 .log("WARN", &format!("Log maintenance failed: {err}"));
             (MaintenancePhase::Failed, size, size)
         }
@@ -908,7 +899,7 @@ pub(crate) async fn compact_database(
 ) -> Result<CompactResult, String> {
     let db_path = state.db_path();
     let (days, cap_kb, payload_days) = {
-        let config = state.config.lock().unwrap();
+        let config = crate::util::lock_recover(&state.config);
         (
             config.log_retention_days as i64,
             config.log_payload_max_kb,

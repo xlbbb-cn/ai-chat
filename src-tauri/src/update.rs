@@ -317,15 +317,12 @@ pub(crate) async fn check_update(
 ) -> Result<UpdateInfo, String> {
     let include_prerelease = match include_prerelease {
         Some(value) => value,
-        None => state.config.lock().unwrap().include_prerelease_updates,
+        None => crate::util::lock_recover(&state.config).include_prerelease_updates,
     };
     let current_version = app.package_info().version.to_string();
 
     if is_store_packaged() {
-        state
-            .logger
-            .lock()
-            .unwrap()
+        crate::util::lock_recover(&state.logger)
             .log("info", "update check skipped: MSIX/Store build");
         return Ok(UpdateInfo {
             latest_version: current_version.clone(),
@@ -354,7 +351,7 @@ pub(crate) async fn check_update(
     let has_update = compare_versions(&parse_version(&latest_version), &parse_version(&current_version))
         == Ordering::Greater;
 
-    state.logger.lock().unwrap().log(
+    crate::util::lock_recover(&state.logger).log(
         "info",
         &format!(
             "update check: current={current_version} latest={latest_version} has_update={has_update} assets={} startup={}ms",
@@ -452,10 +449,7 @@ pub(crate) async fn download_update(
     // The panel reports the live interface language; `None` (any other caller)
     // falls back to the one persisted in the config at startup.
     let prefer_mirror = prefer_mirror.unwrap_or_else(|| {
-        state
-            .config
-            .lock()
-            .unwrap()
+        crate::util::lock_recover(&state.config)
             .language
             .as_deref()
             .is_some_and(is_mirror_locale)
@@ -465,7 +459,7 @@ pub(crate) async fn download_update(
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
     let target = dir.join(&file_name);
 
-    state.logger.lock().unwrap().log(
+    crate::util::lock_recover(&state.logger).log(
         "info",
         &format!("update download started: {file_name} -> {}", target.display()),
     );
@@ -481,10 +475,7 @@ pub(crate) async fn download_update(
             .await
         {
             Ok(found) if found.status().is_success() => {
-                state
-                    .logger
-                    .lock()
-                    .unwrap()
+                crate::util::lock_recover(&state.logger)
                     .log("info", &format!("update download source: {candidate}"));
                 response = Some(found);
                 break;
@@ -495,7 +486,7 @@ pub(crate) async fn download_update(
             Err(e) => last_error = format!("network error: {e}"),
         }
         // Keep the reason in the log: the panel only shows the last failure.
-        state.logger.lock().unwrap().log(
+        crate::util::lock_recover(&state.logger).log(
             "warn",
             &format!("update download failed via {candidate}: {last_error}"),
         );
@@ -545,10 +536,7 @@ pub(crate) async fn download_update(
         },
     );
 
-    state
-        .logger
-        .lock()
-        .unwrap()
+    crate::util::lock_recover(&state.logger)
         .log("info", &format!("update download finished: {}", target.display()));
 
     Ok(target.to_string_lossy().into_owned())

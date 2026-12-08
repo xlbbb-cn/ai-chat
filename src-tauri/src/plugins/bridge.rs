@@ -500,7 +500,7 @@ fn take_slot(windows: &Mutex<HashMap<String, Window>>, plugin_id: &str, limit: u
         return true;
     }
     let now = crate::util::now_ms_u64();
-    let mut windows = windows.lock().unwrap();
+    let mut windows = crate::util::lock_recover(&windows);
     let window = windows
         .entry(plugin_id.to_string())
         .or_insert_with(|| Window {
@@ -590,22 +590,18 @@ impl Bridge {
     }
 
     pub fn set_policy(&self, plugin_id: &str, policy: IpcPolicy) {
-        self.policies
-            .lock()
-            .unwrap()
+        crate::util::lock_recover(&self.policies)
             .insert(plugin_id.to_string(), Arc::new(policy));
     }
 
     pub fn detach(&self, plugin_id: &str) {
-        self.policies.lock().unwrap().remove(plugin_id);
+        crate::util::lock_recover(&self.policies).remove(plugin_id);
         // The queues belong to the instances that are stopping. A label is
         // reused by the next generation, so a surviving queue would hand the
         // new instance a channel whose reader task is already gone — and every
         // later event would then be swallowed without a trace.
         let prefix = format!("{plugin_id}#");
-        self.outboxes
-            .lock()
-            .unwrap()
+        crate::util::lock_recover(&self.outboxes)
             .retain(|label, _| !label.starts_with(&prefix));
     }
 
@@ -613,19 +609,19 @@ impl Bridge {
     /// exit). Without it the previous workspace's allow list would outlive the
     /// workspace itself.
     pub fn detach_all(&self) {
-        self.policies.lock().unwrap().clear();
-        self.instances.lock().unwrap().clear();
-        self.outboxes.lock().unwrap().clear();
-        self.windows.lock().unwrap().clear();
+        crate::util::lock_recover(&self.policies).clear();
+        crate::util::lock_recover(&self.instances).clear();
+        crate::util::lock_recover(&self.outboxes).clear();
+        crate::util::lock_recover(&self.windows).clear();
     }
 
     pub fn policy_of(&self, plugin_id: &str) -> Option<Arc<IpcPolicy>> {
-        self.policies.lock().unwrap().get(plugin_id).cloned()
+        crate::util::lock_recover(&self.policies).get(plugin_id).cloned()
     }
 
     /// Remember a live instance so a reply can be delivered to it.
     pub fn register(&self, instance: &Arc<Instance>) {
-        let mut all = self.instances.lock().unwrap();
+        let mut all = crate::util::lock_recover(&self.instances);
         all.retain(|weak| weak.strong_count() > 0);
         let known = all
             .iter()
@@ -636,7 +632,7 @@ impl Bridge {
     }
 
     fn instance_of(&self, label: &str) -> Option<Arc<Instance>> {
-        let mut all = self.instances.lock().unwrap();
+        let mut all = crate::util::lock_recover(&self.instances);
         all.retain(|weak| weak.strong_count() > 0);
         all.iter()
             .find_map(|weak| weak.upgrade().filter(|i| i.label == label))
@@ -654,7 +650,7 @@ impl Bridge {
     fn record(&self, mut record: IpcRecord) {
         record.seq = self.next_seq();
         {
-            let mut ring = self.records.lock().unwrap();
+            let mut ring = crate::util::lock_recover(&self.records);
             if ring.len() >= MAX_RECORDS {
                 ring.pop_front();
             }
@@ -666,7 +662,7 @@ impl Bridge {
     }
 
     pub fn records(&self, limit: usize) -> Vec<IpcRecord> {
-        let ring = self.records.lock().unwrap();
+        let ring = crate::util::lock_recover(&self.records);
         let all: Vec<IpcRecord> = ring.iter().cloned().collect();
         if limit == 0 || limit >= all.len() {
             return all;
@@ -675,7 +671,7 @@ impl Bridge {
     }
 
     pub fn clear_records(&self) -> usize {
-        let mut ring = self.records.lock().unwrap();
+        let mut ring = crate::util::lock_recover(&self.records);
         let count = ring.len();
         ring.clear();
         count
@@ -692,7 +688,7 @@ impl Bridge {
     /// else's stream.
     pub fn publish(self: &Arc<Self>, name: &str, payload: &Value) {
         let plugins = {
-            let policies = self.policies.lock().unwrap();
+            let policies = crate::util::lock_recover(&self.policies);
             subscribers(&policies, name)
         };
         if plugins.is_empty() {
@@ -706,7 +702,7 @@ impl Bridge {
             "payload": payload,
         }));
         let targets: Vec<Arc<Instance>> = {
-            let mut all = self.instances.lock().unwrap();
+            let mut all = crate::util::lock_recover(&self.instances);
             all.retain(|weak| weak.strong_count() > 0);
             all.iter()
                 .filter_map(Weak::upgrade)
@@ -727,7 +723,7 @@ impl Bridge {
     /// replaced, which makes the fan-out heal itself after a restart.
     fn deliver(self: &Arc<Self>, instance: &Arc<Instance>, frame: Arc<Value>) {
         let outbox = {
-            let mut outboxes = self.outboxes.lock().unwrap();
+            let mut outboxes = crate::util::lock_recover(&self.outboxes);
             let current = outboxes
                 .get(&instance.label)
                 .filter(|outbox| {
@@ -787,7 +783,7 @@ impl Bridge {
     /// Drop one queue, but only while it is still the one that ended: a racing
     /// `deliver` may already have installed its successor.
     fn forget_outbox(&self, label: &str, id: u64) {
-        let mut outboxes = self.outboxes.lock().unwrap();
+        let mut outboxes = crate::util::lock_recover(&self.outboxes);
         let ended = outboxes
             .get(label)
             .map(|outbox| outbox.id == id)
@@ -948,7 +944,7 @@ impl Bridge {
     }
 
     fn window_of(&self, plugin_id: &str) -> (u32, u64) {
-        let windows = self.windows.lock().unwrap();
+        let windows = crate::util::lock_recover(&self.windows);
         match windows.get(plugin_id) {
             Some(window) => (window.count, window.started_ms),
             None => (0, 0),

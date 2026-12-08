@@ -379,7 +379,7 @@ pub(crate) async fn chat_completion(
     // OTHER sessions are never touched — they keep running in the background.
     // The configuration is frozen into the base here; the turn never re-reads
     // live config.
-    let config = state.config.lock().unwrap().clone();
+    let config = crate::util::lock_recover(&state.config).clone();
     let model = model_override
         .as_deref()
         .map(str::trim)

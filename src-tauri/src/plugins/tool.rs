@@ -137,7 +137,7 @@ pub async fn handle(
     call_id: Option<&str>,
 ) -> String {
     let state = app.state::<crate::AppState>();
-    let workspace = state.workspace_dir.lock().unwrap().clone();
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
     let registry = plugins::load_plugins(&workspace);
 
     if name != "plugin" {
@@ -389,7 +389,7 @@ async fn render_list(state: &crate::AppState, registry: &PluginRegistry) -> Stri
         "policy": "Instances are started on demand: a plugin with no running instance is spawned by the first `call` / `start`.",
     });
     if plugins.is_empty() {
-        let workspace = state.workspace_dir.lock().unwrap().clone();
+        let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
         return saw_no_plugins(&workspace);
     }
     serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string())

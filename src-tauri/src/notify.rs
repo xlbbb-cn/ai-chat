@@ -299,7 +299,7 @@ pub fn apply_notify_backdrop(app: &AppHandle) -> Option<String> {
     round_window(&window);
     let (level, dark) = {
         let state = app.try_state::<crate::AppState>()?;
-        let config = state.config.lock().unwrap();
+        let config = crate::util::lock_recover(&state.config);
         (
             config
                 .glass_effect

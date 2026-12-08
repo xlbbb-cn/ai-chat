@@ -4,6 +4,7 @@
 #   python3 scripts/module-graph.py --update-baseline
 (root) -> events
 (root) -> tools
+(root) -> util
 agents -> db
 agents -> events
 agents -> executable
@@ -15,10 +16,12 @@ agents -> tools
 agents -> topic
 agents -> util
 agents -> workspace
+background -> util
 backup -> background
 backup -> db
 backup -> events
 backup -> mcp
+backup -> util
 backup -> workspace
 db -> events
 db -> instance
@@ -42,6 +45,7 @@ evolution_maintenance -> experience
 evolution_maintenance -> llm_client
 evolution_maintenance -> skills
 evolution_maintenance -> tools
+evolution_maintenance -> util
 evolution_maintenance -> workspace
 figures -> tools
 http -> update
@@ -78,6 +82,7 @@ llm_client -> events
 llm_client -> http
 llm_client -> image_compress
 llm_client -> turn
+llm_client -> util
 llm_complete -> agents
 llm_complete -> db
 llm_complete -> env
@@ -91,6 +96,7 @@ llm_complete -> prompt
 llm_complete -> security
 llm_complete -> tools
 llm_complete -> turn
+llm_complete -> util
 llm_complete -> workspace
 manuals -> figures
 manuals -> prompt
@@ -103,6 +109,7 @@ mcp -> util
 mcp -> workspace
 model_metadata -> http
 notify -> events
+notify -> util
 notify -> webview_menu
 open_target -> tools
 pdf_mentions -> mention_cache
@@ -128,6 +135,8 @@ prompt -> figures
 security -> db
 security -> llm_client
 security -> llm_complete
+security -> util
+skills -> util
 skills -> workspace
 tools -> agents
 tools -> db
@@ -151,6 +160,7 @@ turn -> llm_complete
 turn -> mcp
 update -> events
 update -> http
+update -> util
 workspace_files -> agents
 workspace_files -> pdf_mentions
 workspace_files -> tools

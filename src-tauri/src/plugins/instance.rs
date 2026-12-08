@@ -127,14 +127,14 @@ pub struct Instance {
 
 impl Instance {
     pub fn state(&self) -> InstanceState {
-        self.state.lock().unwrap().clone()
+        crate::util::lock_recover(&self.state).clone()
     }
 
     pub fn set_state(&self, next: InstanceState) {
         if let InstanceState::Failed(reason) = &next {
-            *self.last_error.lock().unwrap() = Some(reason.clone());
+            *crate::util::lock_recover(&self.last_error) = Some(reason.clone());
         }
-        *self.state.lock().unwrap() = next;
+        *crate::util::lock_recover(&self.state) = next;
     }
 
     pub fn pid(&self) -> Option<u32> {
@@ -143,7 +143,7 @@ impl Instance {
     }
 
     pub fn last_error(&self) -> Option<String> {
-        self.last_error.lock().unwrap().clone()
+        crate::util::lock_recover(&self.last_error).clone()
     }
 
     pub fn restarts(&self) -> u32 {
@@ -179,7 +179,7 @@ impl Instance {
         if self.is_ready() {
             return true;
         }
-        let mut child = self.child.lock().unwrap();
+        let mut child = crate::util::lock_recover(&self.child);
         match child.as_mut() {
             Some(child) => match child.try_wait() {
                 Ok(Some(_)) => false,
@@ -240,7 +240,7 @@ impl Instance {
         if self.owner == InstanceOwner::External {
             // An attached service owns its process: dropping the socket is the
             // whole shutdown.
-            if let Some(handle) = self.reader.lock().unwrap().take() {
+            if let Some(handle) = crate::util::lock_recover(&self.reader).take() {
                 handle.abort();
             }
             return;
@@ -249,17 +249,17 @@ impl Instance {
             crate::process_guard::kill_process_tree(Some(pid));
         }
         {
-            let mut child = self.child.lock().unwrap();
+            let mut child = crate::util::lock_recover(&self.child);
             if let Some(child) = child.as_mut() {
                 let _ = child.start_kill();
                 let _ = child.try_wait();
             }
             *child = None;
         }
-        if let Some(handle) = self.reader.lock().unwrap().take() {
+        if let Some(handle) = crate::util::lock_recover(&self.reader).take() {
             handle.abort();
         }
-        *self.tracked.lock().unwrap() = None;
+        *crate::util::lock_recover(&self.tracked) = None;
     }
 
     pub fn view(&self) -> super::InstanceView {
@@ -369,7 +369,7 @@ pub fn attach(
             reader_sink.emit_state(&instance, "failed");
         }
     });
-    *instance.reader.lock().unwrap() = Some(handle);
+    *crate::util::lock_recover(&instance.reader) = Some(handle);
     instance.set_state(InstanceState::Ready);
     sink.emit_state(&instance, "ready");
     instance
@@ -472,7 +472,7 @@ pub async fn spawn(sink: &Sink, plugin: &Plugin, index: u32, generation: u32) ->
                 reader_sink.emit_state(&instance, instance.state().name());
             }
         });
-        *instance.reader.lock().unwrap() = Some(handle);
+        *crate::util::lock_recover(&instance.reader) = Some(handle);
     }
 
     let hello = json!({

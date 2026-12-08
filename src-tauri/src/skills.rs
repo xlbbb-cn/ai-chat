@@ -676,7 +676,7 @@ fn refresh_skill_status(status: &mut SkillsStatus, skills_root: &Path) -> bool {
 /// opens. The merged view is persisted (best effort) so newly discovered
 /// skills keep their metadata; entries are never removed here.
 pub(crate) fn get_skills_status(state: State<'_, AppState>) -> SkillsStatus {
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     let status_path = crate::workspace::skills_status_path(&workspace_dir);
     let mut status = load_status_file(&status_path);
 
@@ -705,7 +705,7 @@ pub(crate) fn save_skills_status(
     state: State<'_, AppState>,
     status: SkillsStatus,
 ) -> Result<(), String> {
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     let status_path = crate::workspace::skills_status_path(&workspace_dir);
     let stored = load_status_file(&status_path);
     let now = now_rfc3339();
@@ -775,7 +775,7 @@ fn mark_skill_source(workspace_dir: &Path, name: &str, source: &str) {
 }
 
 pub(crate) fn list_skills(state: State<'_, AppState>) -> Vec<Skill> {
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     let skills_root = crate::workspace::skills_root(&workspace_dir);
 
     // `.data/skills` is created on demand (Skills panel, self-evolution), so a
@@ -789,10 +789,7 @@ pub(crate) fn list_skills(state: State<'_, AppState>) -> Vec<Skill> {
             Ok(skill) => skills.push(skill),
             // A broken frontmatter must not vanish without a trace — that is
             // undiagnosable from the UI (the skill just does not exist).
-            Err(err) => state
-                .logger
-                .lock()
-                .unwrap()
+            Err(err) => crate::util::lock_recover(&state.logger)
                 .log("WARN", &format!("Skill '{folder}' skipped: {err}")),
         }
     }
@@ -801,7 +798,7 @@ pub(crate) fn list_skills(state: State<'_, AppState>) -> Vec<Skill> {
 
 pub(crate) fn save_skill(state: State<'_, AppState>, skill: Skill) -> Result<(), String> {
     let md = skill_to_md(&skill)?;
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     let skill_dir = crate::workspace::skills_root(&workspace_dir).join(&skill.name);
     fs::create_dir_all(&skill_dir).map_err(|e| e.to_string())?;
     fs::write(skill_dir.join("skill.md"), md).map_err(|e| e.to_string())?;
@@ -919,7 +916,7 @@ pub fn enable_skill_for_workspace(workspace_dir: &Path, name: &str) -> Result<()
 }
 
 pub(crate) fn delete_skill(state: State<'_, AppState>, name: String) -> Result<(), String> {
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     let skill_dir = crate::workspace::skills_root(&workspace_dir).join(&name);
     fs::remove_dir_all(skill_dir).map_err(|e| e.to_string())
 }
@@ -949,7 +946,7 @@ pub(crate) fn filter_existing_skills(state: State<'_, AppState>, names: Vec<Stri
         return names;
     }
 
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     let skills_root = crate::workspace::skills_root(&workspace_dir);
 
     names

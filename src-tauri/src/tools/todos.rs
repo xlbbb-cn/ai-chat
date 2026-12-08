@@ -754,7 +754,7 @@ async fn ask_user(
     // find an empty slot and be dropped.
     let (tx, rx) = tokio::sync::oneshot::channel::<TodoAskReply>();
     {
-        state.confirm.todo_ask.lock().unwrap().insert(
+        crate::util::lock_recover(&state.confirm.todo_ask).insert(
             session_id.to_string(),
             crate::TodoAskPending {
                 request_id: request_id.clone(),
@@ -796,7 +796,7 @@ async fn ask_user(
     // Drop our own slot entry (timeout / cancellation). A late submit then hits
     // an unknown request id and is ignored by `todo_ask_reply`.
     {
-        let mut slots = state.confirm.todo_ask.lock().unwrap();
+        let mut slots = crate::util::lock_recover(&state.confirm.todo_ask);
         if matches!(slots.get(session_id), Some(pending) if pending.request_id == request_id) {
             slots.remove(session_id);
         }
@@ -818,7 +818,7 @@ async fn ask_user(
                 // note — the panel enforces completeness, so this is defensive
                 // only and must not poison the tool-failure guard.
                 Err(err) => {
-                    state.logger.lock().unwrap().log(
+                    crate::util::lock_recover(&state.logger).log(
                         "WARN",
                         &format!("todo ask '{request_id}': invalid submission — {err}"),
                     );

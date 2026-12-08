@@ -158,8 +158,8 @@ fn install(
     fs::write(&target, bytes).map_err(|e| format!("Cannot save the background: {e}"))?;
     let relative = format!("{BACKGROUND_DIR}/{file_name}");
 
-    let previous = state.config.lock().unwrap().chat_background.clone();
-    let mut live = state.config.lock().unwrap().clone();
+    let previous = crate::util::lock_recover(&state.config).chat_background.clone();
+    let mut live = crate::util::lock_recover(&state.config).clone();
     live.chat_background = Some(relative.clone());
     if let Err(err) = crate::apply_config(app, state, live) {
         // The config still points at the old photo; this copy has no owner.
@@ -235,11 +235,11 @@ pub(crate) fn use_default(app: &AppHandle, state: &AppState) -> Result<ChatBackg
 
 /// Drop the stored photo: clear the config field first, then delete the file.
 pub(crate) fn clear(app: &AppHandle, state: &AppState) -> Result<(), String> {
-    let previous = state.config.lock().unwrap().chat_background.clone();
+    let previous = crate::util::lock_recover(&state.config).chat_background.clone();
     if previous.is_none() {
         return Ok(());
     }
-    let mut live = state.config.lock().unwrap().clone();
+    let mut live = crate::util::lock_recover(&state.config).clone();
     live.chat_background = None;
     crate::apply_config(app, state, live)?;
 
@@ -254,11 +254,11 @@ pub(crate) fn clear(app: &AppHandle, state: &AppState) -> Result<(), String> {
 /// The stored background as a `data:` URL, or `None` when there is none / the
 /// file has gone missing (an old backup, a cleaned app-data folder).
 pub(crate) fn read(app: &AppHandle, state: &AppState) -> Option<String> {
-    let relative = state.config.lock().unwrap().chat_background.clone()?;
+    let relative = crate::util::lock_recover(&state.config).chat_background.clone()?;
     let app_data = app.path().app_data_dir().ok()?;
     let data_url = read_data_url(&app_data, &relative);
     if data_url.is_none() {
-        state.logger.lock().unwrap().log(
+        crate::util::lock_recover(&state.logger).log(
             "WARN",
             &format!("Chat background is missing or unreadable: {relative}"),
         );

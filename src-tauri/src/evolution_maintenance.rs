@@ -267,7 +267,7 @@ pub(crate) fn start_evolution_maintenance(
     state: State<'_, AppState>,
     model_override: Option<String>,
 ) -> Result<(), String> {
-    let config = state.config.lock().unwrap().clone();
+    let config = crate::util::lock_recover(&state.config).clone();
     if !config.self_evolution_mode {
         return Err(
             "Self-evolution mode is off. Enable it in Settings → Workspace first.".to_string(),
@@ -287,7 +287,7 @@ pub(crate) fn start_evolution_maintenance(
 
     let cancel = Arc::new(AtomicBool::new(false));
     {
-        let mut slot = state.evolution_maintenance.lock().unwrap();
+        let mut slot = crate::util::lock_recover(&state.evolution_maintenance);
         if slot.is_some() {
             return Err("Evolution maintenance is already running.".to_string());
         }
@@ -402,7 +402,7 @@ async fn run_inner(
     model_override: Option<String>,
     cancel: Arc<AtomicBool>,
 ) -> Result<String, String> {
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     let skills_root = workspace::skills_root(&workspace_dir);
     let model = model_override
         .map(|value| value.trim().to_string())

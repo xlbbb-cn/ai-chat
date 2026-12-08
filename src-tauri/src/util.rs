@@ -7,6 +7,7 @@
 //! purpose instead of inheriting whichever copy its module happened to hold.
 
 use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, MutexGuard};
 
 /// Milliseconds since the Unix epoch (0 if the clock predates it).
 pub(crate) fn now_ms() -> i64 {
@@ -81,6 +82,39 @@ pub(crate) fn slugify(text: &str, max: usize) -> String {
     out.trim_matches('-').to_string()
 }
 
+/// Take a `std::sync::Mutex` lock, recovering from poisoning.
+///
+/// Poisoning is permanent: once any thread panics while holding a lock, *every*
+/// later `.lock().unwrap()` on it panics too, for the life of the process. That
+/// is how one `expect` or one failed allocation inside a locked block becomes
+/// "this panel crashes the app until restart", with no hint about where the
+/// original panic was.
+///
+/// The data behind the lock is still perfectly readable, so take it and carry
+/// on. Five modules (`agents::mbus`, `tools::{todos,memory,search}`, `notify`)
+/// had already worked this out and written `unwrap_or_else(|p| p.into_inner())`
+/// by hand; this is the same policy in one place so the other two hundred call
+/// sites stop inheriting the panic.
+///
+/// The warning prints once per poisoning, not once per lock: `clear_poison`
+/// below makes the next caller take the fast path again, so a recovered mutex
+/// does not turn into a stderr flood.
+pub(crate) fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            // The panic itself was already reported by the thread that hit it.
+            // This line exists so the *consequence* is not silent.
+            eprintln!(
+                "warning: recovered a poisoned mutex — a thread panicked while holding it, \
+                 the data behind it is being reused"
+            );
+            mutex.clear_poison();
+            poisoned.into_inner()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,5 +135,32 @@ mod tests {
         assert_eq!(slugify("天气 工具", 0), "天气-工具");
         assert_eq!(slugify("  --  ", 0), "");
         assert_eq!(slugify("abcdefghij", 4), "abcd");
+    }
+
+    #[test]
+    fn a_poisoned_lock_is_recovered_and_cleared() {
+        use std::sync::Arc;
+
+        let mutex = Arc::new(Mutex::new(7usize));
+        let held = Arc::clone(&mutex);
+        // A thread that panics while holding the lock is the only way to poison
+        // one; silence the hook so the expected panic does not look like a
+        // failing test in the output.
+        let hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let _ = std::thread::spawn(move || {
+            let _guard = held.lock().unwrap();
+            panic!("poison it");
+        })
+        .join();
+        std::panic::set_hook(hook);
+
+        assert!(mutex.is_poisoned(), "the mutex must be poisoned for this test");
+        // Readable, writable, and no longer poisoned: the next caller takes the
+        // ordinary path instead of recovering again.
+        assert_eq!(*lock_recover(&mutex), 7);
+        assert!(!mutex.is_poisoned());
+        *lock_recover(&mutex) = 9;
+        assert_eq!(*lock_recover(&mutex), 9);
     }
 }

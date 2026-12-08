@@ -1610,7 +1610,7 @@ pub async fn stream_llm_request(
     // see `image_compress`.
     let compression = app
         .try_state::<crate::AppState>()
-        .map(|state| crate::image_compress::Settings::from_config(&state.config.lock().unwrap()))
+        .map(|state| crate::image_compress::Settings::from_config(&crate::util::lock_recover(&state.config)))
         .unwrap_or_default();
     // A large photo costs a few hundred milliseconds of transcoding, and the
     // async worker has a stream to drive, so the pass runs on a blocking thread

@@ -292,7 +292,7 @@ pub(crate) async fn run_injection_probe(
     custom_headers: Option<Vec<crate::RequestHeader>>,
     include_dump: bool,
 ) -> Result<InjectionProbe, String> {
-    let mut config = state.config.lock().unwrap().clone();
+    let mut config = crate::util::lock_recover(&state.config).clone();
     if let Some(base_url) = api_base_url {
         config.api_base_url = base_url;
     }
@@ -474,9 +474,9 @@ pub(crate) fn user_injection_report(
 ) -> Result<UserInjectionReport, String> {
     let threshold = threshold
         .filter(|value| *value > 0)
-        .unwrap_or_else(|| state.config.lock().unwrap().security.user_injection_threshold)
+        .unwrap_or_else(|| crate::util::lock_recover(&state.config).security.user_injection_threshold)
         .clamp(8, 100_000);
-    let enabled = state.config.lock().unwrap().security.user_injection_check;
+    let enabled = crate::util::lock_recover(&state.config).security.user_injection_check;
     let limit = limit.unwrap_or(20).clamp(2, 200);
 
     let db = crate::db::lock_db(state);

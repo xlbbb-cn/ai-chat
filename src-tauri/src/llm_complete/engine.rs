@@ -48,7 +48,7 @@ fn build_prompt_bundle(
     session_id: &str,
     subagents_enabled: bool,
 ) -> PromptBundle {
-    let workspace_dir_for_roots = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir_for_roots = crate::util::lock_recover(&state.workspace_dir).clone();
 
     // 1. Skills already loaded earlier in this session. The UI records the
     // names explicitly on each message (`loaded_skills`) — explicit state
@@ -553,7 +553,7 @@ fn build_initial_messages(
     }
 
     if !loaded_skills_content.is_empty() {
-        let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+        let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
         let workspace_root_display = workspace_dir.display().to_string();
         // Generic sandbox rules live in the tool descriptions (always sent);
         // only skill-specific notes are repeated here.
@@ -770,7 +770,7 @@ fn build_initial_messages(
                 .iter()
                 .any(|tool| tool == "memory")
         {
-            let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+            let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
             // A bare follow-up ("继续", "把它改一下") carries no topic of its
             // own, so `hint_query` folds in the previous message for it — and
             // only for it, a real question keeps its own keywords.
@@ -1020,7 +1020,7 @@ pub(crate) async fn build_turn_tools(
     // this segment sits in the cached request prefix, so its order must not
     // depend on directory enumeration.
     if config.plugins_enabled {
-        let workspace = state.workspace_dir.lock().unwrap().clone();
+        let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
         let registry = crate::plugins::load_plugins(&workspace);
         tools_list.extend(crate::plugins::tool::adapted_tools(&registry));
     }
@@ -1223,7 +1223,7 @@ fn write_request_round(
     // actually sent: `request_body` is not persisted, so a later report could
     // never rebuild these numbers. Off leaves the three columns NULL, which
     // the report reads as "not recorded" rather than "nothing sent".
-    let record_accounting = state.config.lock().unwrap().security.user_injection_check;
+    let record_accounting = crate::util::lock_recover(&state.config).security.user_injection_check;
     // Encoding the prompt costs a few milliseconds, so it only runs when the
     // switch is on.
     let (user_chars, body_chars, prompt_estimate) = match record_accounting
@@ -1442,7 +1442,7 @@ fn record_turn_conclusion(
             && should_record_conclusion(&answer)
             && looks_like_conclusion(&answer)
         {
-            let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+            let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
             let scope = if config.self_evolution_mode {
                 crate::tools::memory::EVOLUTION_SCOPE
             } else {
@@ -1687,7 +1687,7 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
         })
         .collect();
     let segments = tools::batch::plan_segments(&modes);
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
 
     for segment in segments {
         if turn_cancelled.load(Ordering::SeqCst) {
@@ -3131,7 +3131,7 @@ pub(crate) async fn run_chat_turn(
                 && !sr.content.contains(GOAL_DONE_MARKER)
                 && goal_nudges < GOAL_LOOP_MAX_NUDGES
             {
-                let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+                let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
                 let fresh_list = todos::active_list_snapshot(&workspace_dir, &session_id)
                     .ok()
                     .flatten();
@@ -3241,7 +3241,7 @@ only when every item is done, or when you are blocked and need the user.\n\n{wai
                 // failure again, this time with a counter nobody can see. Say
                 // it in the transcript and in the log; the next message
                 // resumes the plan, so the bound stays a pause, not a dead end.
-                let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+                let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
                 let unfinished = todos::active_list_snapshot(&workspace_dir, &session_id)
                     .ok()
                     .flatten()

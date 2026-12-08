@@ -177,7 +177,7 @@ impl PluginBus {
     pub fn begin(&self, plugin: &str, instance: &str, topic: &str, tool: &str) -> Option<PendingRequest> {
         let (tx, rx) = oneshot::channel();
         let id = format!("p{}", self.next_seq());
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::util::lock_recover(&self.inner);
         if inner.pending.len() >= MAX_PENDING_REQUESTS {
             return None;
         }
@@ -225,14 +225,14 @@ impl PluginBus {
     /// when the id is unknown (a reply that arrived after the caller gave up).
     pub fn complete(&self, id: &str, reply: Reply) -> Option<BusRecord> {
         let entry = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = crate::util::lock_recover(&self.inner);
             inner.pending.remove(id)
         }?;
         let duration_ms = entry.started.elapsed().as_millis() as u64;
         let ok = reply.ok;
         let tx = entry.tx;
         let _ = tx.send(reply);
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::util::lock_recover(&self.inner);
         let record = BusRecord {
             seq: self.next_seq(),
             ts_ms: crate::util::now_ms_u64(),
@@ -254,11 +254,11 @@ impl PluginBus {
     /// this id is discarded by [`PluginBus::complete`] returning `None`.
     pub fn expire(&self, id: &str) -> Option<BusRecord> {
         let entry = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = crate::util::lock_recover(&self.inner);
             inner.pending.remove(id)
         }?;
         let duration_ms = entry.started.elapsed().as_millis() as u64;
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::util::lock_recover(&self.inner);
         let record = BusRecord {
             seq: self.next_seq(),
             ts_ms: crate::util::now_ms_u64(),
@@ -297,7 +297,7 @@ impl PluginBus {
             recipients: recipients.to_vec(),
             detail,
         };
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::util::lock_recover(&self.inner);
         self.push_record_locked(&mut inner, record.clone());
         record
     }
@@ -317,7 +317,7 @@ impl PluginBus {
             recipients: vec![],
             detail,
         };
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = crate::util::lock_recover(&self.inner);
         self.push_record_locked(&mut inner, record.clone());
         record
     }
@@ -331,7 +331,7 @@ impl PluginBus {
 
     /// Newest-last slice of the audit ring (`limit` = 0 → everything).
     pub fn records(&self, limit: usize) -> Vec<BusRecord> {
-        let inner = self.inner.lock().unwrap();
+        let inner = crate::util::lock_recover(&self.inner);
         let all: Vec<BusRecord> = inner.records.iter().cloned().collect();
         if limit == 0 || limit >= all.len() {
             return all;
@@ -340,7 +340,7 @@ impl PluginBus {
     }
 
     pub fn pending_len(&self) -> usize {
-        self.inner.lock().unwrap().pending.len()
+        crate::util::lock_recover(&self.inner).pending.len()
     }
 }
 

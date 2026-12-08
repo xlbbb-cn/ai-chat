@@ -799,7 +799,7 @@ impl Sink {
             message: message.into(),
         };
         {
-            let mut logs = self.logs.lock().unwrap();
+            let mut logs = crate::util::lock_recover(&self.logs);
             let ring = logs.entry(plugin_id.to_string()).or_default();
             if ring.len() >= MAX_LOG_ENTRIES {
                 ring.pop_front();
@@ -821,7 +821,7 @@ impl Sink {
     }
 
     pub fn logs(&self, plugin_id: &str, limit: usize) -> Vec<PluginLogEntry> {
-        let logs = self.logs.lock().unwrap();
+        let logs = crate::util::lock_recover(&self.logs);
         let Some(ring) = logs.get(plugin_id) else {
             return vec![];
         };
@@ -833,7 +833,7 @@ impl Sink {
     }
 
     pub fn clear_logs(&self, plugin_id: &str) {
-        self.logs.lock().unwrap().remove(plugin_id);
+        crate::util::lock_recover(&self.logs).remove(plugin_id);
     }
 
     /// Resolve a pending bus request; emits the `reply` record.
@@ -883,7 +883,7 @@ impl Sink {
             ts_ms: crate::util::now_ms_u64(),
         };
         {
-            let mut events = self.events.lock().unwrap();
+            let mut events = crate::util::lock_recover(&self.events);
             let ring = events.entry(plugin_id.to_string()).or_default();
             if ring.len() >= MAX_INSTANCE_EVENTS {
                 ring.pop_front();
@@ -900,7 +900,7 @@ impl Sink {
     }
 
     pub fn events(&self, plugin_id: &str, drain: bool) -> Vec<PluginEvent> {
-        let mut events = self.events.lock().unwrap();
+        let mut events = crate::util::lock_recover(&self.events);
         let Some(ring) = events.get_mut(plugin_id) else {
             return vec![];
         };

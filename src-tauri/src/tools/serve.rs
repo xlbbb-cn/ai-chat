@@ -577,7 +577,7 @@ pub async fn start(
 
 fn log_start(app: &AppHandle, id: &str, pid: u32, shell_type: &str, code: &str, cwd: &PathBuf) {
     if let Some(state) = app.try_state::<crate::AppState>() {
-        state.logger.lock().unwrap().log(
+        crate::util::lock_recover(&state.logger).log(
             "INFO",
             &format!(
                 "Started serve process {id} (pid {pid}, shell {shell_type}, cwd {}): {}",

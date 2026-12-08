@@ -65,7 +65,7 @@ pub(crate) async fn request_tool_confirmation(
     if auto_accept_enabled {
         // Leaves a trace in app.log so "the box is checked but the dialog still
         // pops up" can be diagnosed from the log instead of the source.
-        app.state::<crate::AppState>().logger.lock().unwrap().log(
+        crate::util::lock_recover(&app.state::<crate::AppState>().logger).log(
             "INFO",
             &format!(
                 "Auto-accepted confirmation (kind: {}, type: {}) via auto_accept_confirm_kinds",
@@ -112,7 +112,7 @@ pub(crate) async fn request_tool_confirmation(
         // The payload is kept beside the sender: `get_pending_confirm` hands it
         // back after a webview reload.
         let stored = serde_json::to_value(&payload).unwrap_or(serde_json::Value::Null);
-        state.confirm.sender.lock().unwrap().insert(
+        crate::util::lock_recover(&state.confirm.sender).insert(
             gate_key.clone(),
             crate::ConfirmPending {
                 request_id: request_id.clone(),
@@ -158,7 +158,7 @@ pub(crate) async fn request_tool_confirmation(
     let outcome = match waited {
         Ok(reply) => reply,
         Err(_) => {
-            state.logger.lock().unwrap().log(
+            crate::util::lock_recover(&state.logger).log(
                 "WARN",
                 &format!(
                     "approval {} for '{}' reached the {GATE_TIMEOUT_SECS}s ceiling with no answer; the tool does not run",
@@ -172,7 +172,7 @@ pub(crate) async fn request_tool_confirmation(
     // Drop our own slot entry (timeout / cancellation). A late click then hits
     // an unknown request id and is ignored by `confirm_command`.
     {
-        let mut slots = state.confirm.sender.lock().unwrap();
+        let mut slots = crate::util::lock_recover(&state.confirm.sender);
         if matches!(slots.get(&gate_key), Some(pending) if pending.request_id == request_id) {
             slots.remove(&gate_key);
         }

@@ -713,7 +713,7 @@ pub async fn orchestrate(
     }
     // The planner needs the workspace root to name task directories: the main
     // agent decides *where* each delegated task runs, not the agent definition.
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     // The batch root is reserved before planning so the planner can reference
     // the deliverable exchange area in task context. The directory itself is
     // created only when the planner actually delegates.

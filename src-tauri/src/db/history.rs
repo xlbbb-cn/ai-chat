@@ -786,7 +786,7 @@ pub(crate) fn delete_history(
         let mut db = lock_db(&state);
         purge_session_rows(&mut db, &session_id)?
     };
-    state.logger.lock().unwrap().log(
+    crate::util::lock_recover(&state.logger).log(
         "INFO",
         &format!(
             "Deleted session '{session_id}': {} history row(s), {} summary/meta row(s), {} log row(s), {} mission/bus/task row(s)",
@@ -802,7 +802,7 @@ pub(crate) fn delete_history(
     // lists are the plan it wrote (`<ws>/.data/todos/<session-id>/`). Both are
     // plain directories, so a failure is logged and never blocks deleting the
     // conversation.
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     for (label, dir) in [
         (
             "deliverables",
@@ -818,7 +818,7 @@ pub(crate) fn delete_history(
         let Ok(dir) = dir else { continue };
         if let Err(err) = std::fs::remove_dir_all(&dir) {
             if err.kind() != std::io::ErrorKind::NotFound {
-                state.logger.lock().unwrap().log(
+                crate::util::lock_recover(&state.logger).log(
                     "WARN",
                     &format!(
                         "Could not delete session {label} '{}': {err}",
@@ -835,7 +835,7 @@ pub(crate) fn delete_history(
     // gone from the registry.
     let cancelled = crate::tools::timer::cancel_for_session(&app, &session_id);
     if cancelled > 0 {
-        state.logger.lock().unwrap().log(
+        crate::util::lock_recover(&state.logger).log(
             "INFO",
             &format!("Cancelled {cancelled} pending timer(s) of the deleted session"),
         );
@@ -846,10 +846,10 @@ pub(crate) fn delete_history(
     // so without this the file keeps its size until the next "Compact DB".
     // `compact_logs_at` opens its own connection and rewrites on a blocking
     // thread, so this command returns at once and the chat keeps working.
-    if state.config.lock().unwrap().vacuum_after_session_delete {
+    if crate::util::lock_recover(&state.config).vacuum_after_session_delete {
         let reclaimable = reclaimable_bytes(&lock_db(&state));
         if reclaimable < MIN_AUTO_VACUUM_BYTES {
-            state.logger.lock().unwrap().log(
+            crate::util::lock_recover(&state.logger).log(
                 "INFO",
                 &format!(
                     "Skipped the post-delete compaction: only {reclaimable} bytes are free"
@@ -858,7 +858,7 @@ pub(crate) fn delete_history(
         } else {
             let path = state.db_path();
             let (days, cap_kb, payload_days) = {
-                let config = state.config.lock().unwrap();
+                let config = crate::util::lock_recover(&state.config);
                 (
                     config.log_retention_days as i64,
                     config.log_payload_max_kb,
@@ -875,24 +875,21 @@ pub(crate) fn delete_history(
                 // Skipping costs the free pages until a later compaction;
                 // running would cost a turn.
                 if state.turns.any() {
-                    state.logger.lock().unwrap().log(
+                    crate::util::lock_recover(&state.logger).log(
                         "INFO",
                         "Skipped the post-delete compaction: a conversation is running",
                     );
                     return;
                 }
                 match compact_logs_at(&path, days, cap_kb, payload_days) {
-                    Ok(result) => state.logger.lock().unwrap().log(
+                    Ok(result) => crate::util::lock_recover(&state.logger).log(
                         "INFO",
                         &format!(
                             "Compacted after deleting a session: {} → {} bytes",
                             result.bytes_before, result.bytes_after
                         ),
                     ),
-                    Err(err) => state
-                        .logger
-                        .lock()
-                        .unwrap()
+                    Err(err) => crate::util::lock_recover(&state.logger)
                         .log("WARN", &format!("Post-delete compaction failed: {err}")),
                 }
             });

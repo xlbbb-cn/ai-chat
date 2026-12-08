@@ -196,7 +196,7 @@ fn export_backup(app: &AppHandle, backup_path: &Path) -> Result<(), String> {
     let mut zip = ZipWriter::new(file);
 
     emit_backup_export_status(app, "Writing config.json");
-    let config_json = serde_json::to_string_pretty(&state.config.lock().unwrap().clone())
+    let config_json = serde_json::to_string_pretty(&crate::util::lock_recover(&state.config).clone())
         .map_err(|e| e.to_string())?;
     write_text_entry(&mut zip, "config.json", &config_json)?;
 
@@ -255,7 +255,7 @@ fn export_backup(app: &AppHandle, backup_path: &Path) -> Result<(), String> {
 
     // Workspace-scoped state lives in the hidden `<workspace>/.data`
     // directory, so it is packed as `workspace/<name>/...`.
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     for (dir_name, dir_path) in workspace_backup_dirs(&workspace_dir) {
         if !dir_path.is_dir() {
             continue;
@@ -324,7 +324,7 @@ fn export_backup(app: &AppHandle, backup_path: &Path) -> Result<(), String> {
     db_result?;
 
     zip.finish().map_err(|e| e.to_string())?;
-    state.logger.lock().unwrap().log(
+    crate::util::lock_recover(&state.logger).log(
         "INFO",
         &format!("Backup saved to {}", backup_path.display()),
     );
@@ -362,7 +362,7 @@ fn restore_workspace_dirs(
     state: &AppState,
     archive: &mut ZipArchive<fs::File>,
 ) -> Result<(), String> {
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
 
     for (dir_name, target_root) in workspace_backup_dirs(&workspace_dir) {
         let zip_prefix = format!("workspace/{dir_name}/");
@@ -401,7 +401,7 @@ fn restore_workspace_dirs(
             std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
         }
 
-        state.logger.lock().unwrap().log(
+        crate::util::lock_recover(&state.logger).log(
             "INFO",
             &format!("Restored workspace/{dir_name} from backup archive"),
         );
@@ -418,7 +418,7 @@ fn restore_workspace_dirs(
             .read_to_end(&mut contents)
             .map_err(|e| e.to_string())?;
         fs::write(&status_path, contents).map_err(|e| e.to_string())?;
-        state.logger.lock().unwrap().log(
+        crate::util::lock_recover(&state.logger).log(
             "INFO",
             "Restored workspace/skills.status from backup archive",
         );
@@ -441,15 +441,12 @@ fn restore_workspace_dirs(
             }
             fs::write(&conf_path, text).map_err(|e| e.to_string())?;
             state.bump_mcp_revision();
-            state.logger.lock().unwrap().log(
+            crate::util::lock_recover(&state.logger).log(
                 "INFO",
                 "Restored workspace/mcp.conf from backup archive",
             );
         } else {
-            state
-                .logger
-                .lock()
-                .unwrap()
+            crate::util::lock_recover(&state.logger)
                 .log("WARN", "Ignored an unreadable workspace/mcp.conf in the backup archive");
         }
     }
@@ -464,7 +461,7 @@ fn restore_workspace_dirs(
             .map_err(|e| e.to_string())?;
         let text = String::from_utf8_lossy(&contents).to_string();
         crate::workspace::write_soul(&workspace_dir, &text)?;
-        state.logger.lock().unwrap().log(
+        crate::util::lock_recover(&state.logger).log(
             "INFO",
             "Restored workspace/soul.md from backup archive",
         );
@@ -518,10 +515,7 @@ fn restore_agent_files(
         std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
     }
 
-    state
-        .logger
-        .lock()
-        .unwrap()
+    crate::util::lock_recover(&state.logger)
         .log("INFO", "Restored agents/ from backup archive");
     Ok(())
 }
@@ -577,10 +571,7 @@ fn restore_experience_files(
         std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
     }
 
-    state
-        .logger
-        .lock()
-        .unwrap()
+    crate::util::lock_recover(&state.logger)
         .log("INFO", "Restored experiences/ from backup archive");
     Ok(())
 }
@@ -639,10 +630,7 @@ fn restore_backgrounds(
         std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
     }
 
-    state
-        .logger
-        .lock()
-        .unwrap()
+    crate::util::lock_recover(&state.logger)
         .log("INFO", "Restored backgrounds/ from backup archive");
     Ok(())
 }
@@ -718,7 +706,7 @@ fn restore_chat_db(state: &AppState, archive: &mut ZipArchive<fs::File>) -> Resu
     let Ok(mut entry) = archive.by_name("chat.db") else {
         // Archives from before the database was part of the export, and
         // hand-made ones: not an error, the rest of the restore still applies.
-        state.logger.lock().unwrap().log(
+        crate::util::lock_recover(&state.logger).log(
             "WARN",
             "Backup archive carries no chat.db; the history was left as it is",
         );
@@ -766,7 +754,7 @@ fn restore_chat_db(state: &AppState, archive: &mut ZipArchive<fs::File>) -> Resu
     match crate::db::open_db(&db_path) {
         Ok(db) => {
             *crate::db::lock_db(state) = db;
-            state.logger.lock().unwrap().log(
+            crate::util::lock_recover(&state.logger).log(
                 "INFO",
                 &format!(
                     "Restored chat.db from backup archive (previous database kept at {})",
@@ -840,7 +828,7 @@ pub(crate) fn import_backup(app: &AppHandle, backup_path: &Path) -> Result<(), S
                 }
             });
         } else {
-            state.logger.lock().unwrap().log(
+            crate::util::lock_recover(&state.logger).log(
                 "WARN",
                 "Ignored mcp_servers.json from backup archive: not a valid servers file",
             );
@@ -868,7 +856,7 @@ pub(crate) fn import_backup(app: &AppHandle, backup_path: &Path) -> Result<(), S
     let _ = agents::load_configured_agents(&state.agents_config_path);
 
     crate::events::emit(&app, crate::events::BACKUP_RESTORED, ());
-    state.logger.lock().unwrap().log(
+    crate::util::lock_recover(&state.logger).log(
         "INFO",
         &format!("Backup restored from {}", backup_path.display()),
     );

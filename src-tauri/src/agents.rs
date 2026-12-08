@@ -634,7 +634,7 @@ pub(crate) fn list_deliverables(
     state: State<'_, AppState>,
     session_id: String,
 ) -> Result<Vec<exchange::DeliverableBatch>, String> {
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     exchange::list_session_deliverables(&workspace_dir, &session_id)
 }
 

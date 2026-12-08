@@ -290,7 +290,7 @@ mod platform {
 
         pub fn apply(on: bool) -> Result<(), String> {
             let slot = ASSERTION.get_or_init(|| Mutex::new(None));
-            let mut slot = slot.lock().unwrap();
+            let mut slot = crate::util::lock_recover(&slot);
             if on {
                 if slot.is_some() {
                     return Ok(()); // already asserted
@@ -630,7 +630,7 @@ impl SleepLock {
     #[must_use]
     pub fn acquire(&self) -> SleepGuard {
         let holders = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = crate::util::lock_recover(&self.state);
             *state += 1;
             if *state == 1 {
                 if let Err(err) = self.backend.acquire() {
@@ -646,7 +646,7 @@ impl SleepLock {
     /// Drop one hold. Runs when a [`SleepGuard`] is dropped.
     fn release_one(&self) {
         let holders = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = crate::util::lock_recover(&self.state);
             *state = state.saturating_sub(1);
             if *state == 0 {
                 if let Err(err) = self.backend.release() {
@@ -677,7 +677,7 @@ impl SleepLock {
     /// changes, and the webview may subscribe after the lock was taken at
     /// startup — e.g. restored timers).
     pub fn snapshot(&self) -> SleepLockState {
-        let holders = *self.state.lock().unwrap();
+        let holders = *crate::util::lock_recover(&self.state);
         SleepLockState {
             active: holders > 0,
             holders,
@@ -745,8 +745,8 @@ impl TimerRegistry {
     /// at least one timer is pending, dropped once the set empties. Idempotent
     /// and cheap, so callers can invoke it after any mutation.
     fn sync_sleep_guard(&self) {
-        let has_timers = !self.timers.lock().unwrap().is_empty();
-        let mut slot = self.sleep_guard.lock().unwrap();
+        let has_timers = !crate::util::lock_recover(&self.timers).is_empty();
+        let mut slot = crate::util::lock_recover(&self.sleep_guard);
         if has_timers {
             if slot.is_none() {
                 *slot = Some(self.sleep_lock.acquire());
@@ -762,14 +762,14 @@ impl TimerRegistry {
         let mut list: Vec<&TimerEntry> = timers.values().collect();
         list.sort_by_key(|entry| entry.fire_at);
         if let Ok(json) = serde_json::to_string_pretty(&list) {
-            let path = self.path.lock().unwrap();
+            let path = crate::util::lock_recover(&self.path);
             let _ = std::fs::write(&*path, json);
         }
     }
 
     /// Every pending timer, soonest first.
     pub fn list(&self) -> Vec<TimerEntry> {
-        let guard = self.timers.lock().unwrap();
+        let guard = crate::util::lock_recover(&self.timers);
         let mut list: Vec<TimerEntry> = guard.values().cloned().collect();
         list.sort_by_key(|entry| entry.fire_at);
         list
@@ -779,9 +779,7 @@ impl TimerRegistry {
     /// reads this: a session that armed a timer is waiting for that
     /// notification, so unfinished todos must not force another round.
     pub fn count_for_session(&self, session_id: &str) -> usize {
-        self.timers
-            .lock()
-            .unwrap()
+        crate::util::lock_recover(&self.timers)
             .values()
             .filter(|entry| entry.session_id == session_id)
             .count()
@@ -795,7 +793,7 @@ impl TimerRegistry {
     /// up in the registry when they wake up and become no-ops.
     pub fn remove_for_session(&self, session_id: &str) -> usize {
         let removed = {
-            let mut guard = self.timers.lock().unwrap();
+            let mut guard = crate::util::lock_recover(&self.timers);
             let ids: Vec<String> = guard
                 .values()
                 .filter(|entry| entry.session_id == session_id)
@@ -822,9 +820,7 @@ impl TimerRegistry {
         label: &str,
         message: &str,
     ) -> Option<TimerEntry> {
-        self.timers
-            .lock()
-            .unwrap()
+        crate::util::lock_recover(&self.timers)
             .values()
             .find(|entry| {
                 entry.session_id == session_id
@@ -835,7 +831,7 @@ impl TimerRegistry {
     }
 
     fn insert(&self, entry: TimerEntry) {
-        let mut guard = self.timers.lock().unwrap();
+        let mut guard = crate::util::lock_recover(&self.timers);
         guard.insert(entry.id.clone(), entry);
         self.persist(&guard);
         drop(guard);
@@ -844,7 +840,7 @@ impl TimerRegistry {
 
     fn remove(&self, id: &str) -> Option<TimerEntry> {
         let removed = {
-            let mut guard = self.timers.lock().unwrap();
+            let mut guard = crate::util::lock_recover(&self.timers);
             let removed = guard.remove(id);
             if removed.is_some() {
                 self.persist(&guard);
@@ -868,12 +864,12 @@ impl TimerRegistry {
     /// mechanism `cancel` relies on.
     fn rebase(&self, path: PathBuf) {
         {
-            let guard = self.timers.lock().unwrap();
+            let guard = crate::util::lock_recover(&self.timers);
             self.persist(&guard);
         }
         let loaded = read_entries(&path);
-        *self.timers.lock().unwrap() = loaded;
-        *self.path.lock().unwrap() = path;
+        *crate::util::lock_recover(&self.timers) = loaded;
+        *crate::util::lock_recover(&self.path) = path;
         self.sync_sleep_guard();
     }
 }

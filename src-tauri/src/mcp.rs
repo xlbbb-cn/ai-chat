@@ -102,7 +102,7 @@ pub const MAX_MCP_LOG_ENTRIES: usize = 200;
 /// Append an entry to the per-server ring buffer. No-op if `state` is
 /// somehow not initialised (defensive — should never happen in practice).
 pub fn append_mcp_log(state: &AppState, id: &str, level: McpLogLevel, message: String) {
-    let mut map = state.mcp_logs.lock().unwrap();
+    let mut map = crate::util::lock_recover(&state.mcp_logs);
     let buf = map
         .entry(id.to_string())
         .or_insert_with(|| VecDeque::with_capacity(MAX_MCP_LOG_ENTRIES));
@@ -227,7 +227,7 @@ async fn spawn_stdio_process(
     let prefix = owner_prefix(owner);
     // Children must start in the active workspace, never in the app's own
     // launch directory (see `build_stdio_cmd`).
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
 
     // Pre-flight validation: check command exists BEFORE spawning
     if !command_exists(&server.command) {
@@ -549,7 +549,7 @@ pub fn merge_rosters(panel: Vec<McpServer>, workspace: Vec<McpServer>) -> Vec<Mc
 
 /// The complete roster: app-data entries first, then the workspace file.
 pub fn load_effective_servers(state: &AppState) -> Vec<McpServer> {
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     merge_rosters(
         load_servers(&state.mcp_servers_path),
         load_workspace_servers(&workspace_dir),
@@ -559,7 +559,7 @@ pub fn load_effective_servers(state: &AppState) -> Vec<McpServer> {
 /// Persist one assistant-built server into the workspace roster and bump the
 /// registry revision (the panel path for the same change is [`upsert_server`]).
 pub fn upsert_workspace_server(state: &AppState, server: McpServer) -> Result<(), String> {
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     let mut servers = load_workspace_servers(&workspace_dir);
     if let Some(existing) = servers.iter_mut().find(|s| s.id == server.id) {
         *existing = server;
@@ -573,7 +573,7 @@ pub fn upsert_workspace_server(state: &AppState, server: McpServer) -> Result<()
 
 /// Remove one assistant-built server from the workspace roster.
 pub fn remove_workspace_server(state: &AppState, id: &str) -> Result<bool, String> {
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     let mut servers = load_workspace_servers(&workspace_dir);
     let before = servers.len();
     servers.retain(|s| s.id != id);
@@ -600,7 +600,7 @@ pub fn migrate_self_built_servers(state: &AppState) -> Result<usize, String> {
         return Ok(0);
     }
 
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     let mut roster = load_workspace_servers(&workspace_dir);
     let mut changed = false;
     // The workspace side can hold the same legacy spelling (an absolute or
@@ -713,7 +713,7 @@ pub(crate) fn save_mcp_server(state: State<'_, AppState>, server: McpServer) -> 
     // living there (editing it from the panel must not fork a second copy into
     // the app-data file), everything else is a normal panel server.
     let mut server = server;
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     let in_workspace_roster = load_workspace_servers(&workspace_dir)
         .iter()
         .any(|s| s.id == server.id);
@@ -755,7 +755,7 @@ pub(crate) fn delete_mcp_server(state: State<'_, AppState>, id: String) -> Resul
     if save_result.is_ok() {
         append_mcp_log(&state, &id, McpLogLevel::Info, "Server deleted".to_string());
         // Drop the log buffer for the removed server.
-        state.mcp_logs.lock().unwrap().remove(&id);
+        crate::util::lock_recover(&state.mcp_logs).remove(&id);
     }
     save_result
 }
@@ -791,10 +791,7 @@ pub async fn stop_all_stdio_processes(state: &AppState) {
 
 /// Return the most recent diagnostic log entries for a server.
 pub(crate) fn get_mcp_logs(state: State<'_, AppState>, id: String) -> Vec<McpLogEntry> {
-    state
-        .mcp_logs
-        .lock()
-        .unwrap()
+    crate::util::lock_recover(&state.mcp_logs)
         .get(&id)
         .map(|buf| buf.iter().cloned().collect())
         .unwrap_or_default()
@@ -802,7 +799,7 @@ pub(crate) fn get_mcp_logs(state: State<'_, AppState>, id: String) -> Vec<McpLog
 
 /// Clear the diagnostic log for a server.
 pub(crate) fn clear_mcp_logs(state: State<'_, AppState>, id: String) {
-    state.mcp_logs.lock().unwrap().remove(&id);
+    crate::util::lock_recover(&state.mcp_logs).remove(&id);
 }
 
 
@@ -1193,7 +1190,7 @@ fn spawn_stderr_drain<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
                     if trimmed.is_empty() {
                         continue;
                     }
-                    let mut map = state.lock().unwrap();
+                    let mut map = crate::util::lock_recover(&state);
                     let buf = map
                         .entry(id.clone())
                         .or_insert_with(|| VecDeque::with_capacity(MAX_MCP_LOG_ENTRIES));
@@ -2288,7 +2285,7 @@ pub async fn invoke_mcp_tool_isolated(
     );
     let timeout_secs = timeout_secs.max(1);
     let timeout = std::time::Duration::from_secs(timeout_secs);
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
 
     let work = async {
         match server.transport {

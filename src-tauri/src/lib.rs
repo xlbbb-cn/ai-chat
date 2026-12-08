@@ -155,11 +155,7 @@ fn open_app_data_dir(app: &AppHandle) {
 /// The live `AppState.workspace_dir` is authoritative (it moves when the user
 /// switches workspaces), so the command and the native menu share this helper.
 fn open_workspace_dir(app: &AppHandle) -> Result<(), String> {
-    let dir = app
-        .state::<AppState>()
-        .workspace_dir
-        .lock()
-        .unwrap()
+    let dir = crate::util::lock_recover(&app.state::<AppState>().workspace_dir)
         .clone();
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     app.opener()
@@ -190,10 +186,7 @@ fn read_markdown_into_editor(app: &AppHandle, markdown_path: &Path) {
         }
         Err(err) => {
             let msg = format!("Failed to open markdown file: {err}");
-            app.state::<AppState>()
-                .logger
-                .lock()
-                .unwrap()
+            crate::util::lock_recover(&app.state::<AppState>().logger)
                 .log("ERROR", &msg);
             crate::events::emit(&app, events::MARKDOWN_EDIT_ERROR, msg);
         }
@@ -203,10 +196,7 @@ fn read_markdown_into_editor(app: &AppHandle, markdown_path: &Path) {
 /// Restore a backup archive and log failures without interrupting the caller.
 fn import_backup_archive(app: &AppHandle, backup_path: &Path) {
     if let Err(err) = backup::import_backup(app, backup_path) {
-        app.state::<AppState>()
-            .logger
-            .lock()
-            .unwrap()
+        crate::util::lock_recover(&app.state::<AppState>().logger)
             .log("ERROR", &format!("Restore backup failed: {err}"));
     }
 }
@@ -226,11 +216,7 @@ pub(crate) fn app_open_workspace_dir(app: AppHandle) -> Result<(), String> {
 /// It holds the PDF conversion cache (expires on its own) and the composer
 /// pastes (24 h). Sub-agent deliverables live in `.data/deliver` instead.
 pub(crate) fn app_open_workspace_tmp_dir(app: AppHandle) -> Result<(), String> {
-    let workspace = app
-        .state::<AppState>()
-        .workspace_dir
-        .lock()
-        .unwrap()
+    let workspace = crate::util::lock_recover(&app.state::<AppState>().workspace_dir)
         .clone();
     let dir = workspace::tmp_root(&workspace);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -241,11 +227,7 @@ pub(crate) fn app_open_workspace_tmp_dir(app: AppHandle) -> Result<(), String> {
 
 /// Open `<workspace>/.data/` — the root of every session's deliverables.
 pub(crate) fn app_open_ws_data_dir(app: AppHandle) -> Result<(), String> {
-    let workspace = app
-        .state::<AppState>()
-        .workspace_dir
-        .lock()
-        .unwrap()
+    let workspace = crate::util::lock_recover(&app.state::<AppState>().workspace_dir)
         .clone();
     let dir = workspace::data_root(&workspace);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -259,11 +241,7 @@ pub(crate) fn app_open_ws_data_dir(app: AppHandle) -> Result<(), String> {
 /// The session id is validated by `workspace::session_deliver_root`, so the
 /// command cannot be pointed at an arbitrary directory.
 pub(crate) fn app_open_session_deliver_dir(app: AppHandle, session_id: String) -> Result<(), String> {
-    let workspace = app
-        .state::<AppState>()
-        .workspace_dir
-        .lock()
-        .unwrap()
+    let workspace = crate::util::lock_recover(&app.state::<AppState>().workspace_dir)
         .clone();
     let dir = workspace::session_deliver_root(&workspace, &session_id)?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -353,7 +331,7 @@ fn resolve_workspace_path(
 /// Create the hidden `<workspace>/.data` layout (best effort, logged on error).
 fn ensure_workspace_data_layout(state: &AppState, workspace_dir: &PathBuf) {
     if let Err(err) = workspace::ensure_data_layout(workspace_dir) {
-        state.logger.lock().unwrap().log(
+        crate::util::lock_recover(&state.logger).log(
             "WARN",
             &format!(
                 "Failed to create workspace data directory '{}': {err}",
@@ -374,31 +352,25 @@ fn reopen_workspace_db(state: &AppState, workspace_dir: &PathBuf) -> Result<(), 
     let db_path = workspace::db_path(workspace_dir);
     let db = db::open_db(&db_path)
         .map_err(|e| format!("failed to open database '{}': {e}", db_path.display()))?;
-    let retention_days = state.config.lock().unwrap().log_retention_days as i64;
+    let retention_days = crate::util::lock_recover(&state.config).log_retention_days as i64;
     match db::prune_old_logs(&db, retention_days) {
         Ok(0) => {}
-        Ok(removed) => state.logger.lock().unwrap().log(
+        Ok(removed) => crate::util::lock_recover(&state.logger).log(
             "INFO",
             &format!("Log retention: removed {removed} rows older than {retention_days} days"),
         ),
-        Err(err) => state
-            .logger
-            .lock()
-            .unwrap()
+        Err(err) => crate::util::lock_recover(&state.logger)
             .log("WARN", &format!("Log retention failed: {err}")),
     }
     // Same repair as at startup: a database written by an older build (or
     // edited by hand) can hold log rows of sessions that no longer exist.
     match db::prune_orphan_session_rows(&db, db::ORPHAN_ROW_MIN_AGE_MINUTES) {
         Ok(0) => {}
-        Ok(removed) => state.logger.lock().unwrap().log(
+        Ok(removed) => crate::util::lock_recover(&state.logger).log(
             "INFO",
             &format!("Removed {removed} row(s) of deleted sessions from the log tables"),
         ),
-        Err(err) => state
-            .logger
-            .lock()
-            .unwrap()
+        Err(err) => crate::util::lock_recover(&state.logger)
             .log("WARN", &format!("Orphan session sweep failed: {err}")),
     }
     // Swapping the connection in is exactly where a poisoned lock would strand
@@ -448,7 +420,7 @@ pub(crate) fn apply_config(
     // the old value: raising the limit is how a user un-breaks a session
     // without restarting the app.
     let (previous_failure_limit, log_payload_max_kb, log_interactions) = {
-        let mut current = state.config.lock().unwrap();
+        let mut current = crate::util::lock_recover(&state.config);
         let previous = current.tool_failure_limit;
         *current = config;
         (
@@ -460,13 +432,10 @@ pub(crate) fn apply_config(
     db::set_log_payload_max_kb(log_payload_max_kb);
     db::set_log_interactions(log_interactions);
     let failure_limit_changed =
-        previous_failure_limit != state.config.lock().unwrap().tool_failure_limit;
+        previous_failure_limit != crate::util::lock_recover(&state.config).tool_failure_limit;
     if failure_limit_changed {
         state.tool_guard.reset_all();
-        state
-            .logger
-            .lock()
-            .unwrap()
+        crate::util::lock_recover(&state.logger)
             .log("INFO", "Tool failure guard reset (limit changed)");
     }
 
@@ -475,7 +444,7 @@ pub(crate) fn apply_config(
     // discovered by scanning; a missing folder simply yields no workspace
     // skills until the Skills panel (or self-evolution) creates one.
     let previous_workspace_path = std::mem::replace(
-        &mut *state.workspace_dir.lock().unwrap(),
+        &mut *crate::util::lock_recover(&state.workspace_dir),
         new_workspace_path.clone(),
     );
 
@@ -483,7 +452,7 @@ pub(crate) fn apply_config(
     // started in. A switch or turning self-evolution off cancels it, so it can
     // never keep writing into a workspace the user just left.
     if previous_workspace_path != new_workspace_path
-        || !state.config.lock().unwrap().self_evolution_mode
+        || !crate::util::lock_recover(&state.config).self_evolution_mode
     {
         evolution_maintenance::cancel(state);
     }
@@ -538,7 +507,7 @@ pub(crate) fn apply_config(
         let _ = win.set_title(&title);
     }
 
-    let mut logger = state.logger.lock().unwrap();
+    let mut logger = crate::util::lock_recover(&state.logger);
     logger.set_output(logger_output);
     logger.log("INFO", "Configuration updated");
 
@@ -1353,17 +1322,17 @@ pub struct AppState {
 impl AppState {
     /// Hidden workspace state root (`<workspace>/.data`).
     pub fn data_dir(&self) -> PathBuf {
-        workspace::data_root(&self.workspace_dir.lock().unwrap())
+        workspace::data_root(&crate::util::lock_recover(&self.workspace_dir))
     }
 
     /// Active workspace SQLite database (`<workspace>/.data/chat.db`).
     pub fn db_path(&self) -> PathBuf {
-        workspace::db_path(&self.workspace_dir.lock().unwrap())
+        workspace::db_path(&crate::util::lock_recover(&self.workspace_dir))
     }
 
     /// Active workspace skill status file (`<workspace>/.data/skills.status`).
     pub fn skills_status_path(&self) -> PathBuf {
-        workspace::skills_status_path(&self.workspace_dir.lock().unwrap())
+        workspace::skills_status_path(&crate::util::lock_recover(&self.workspace_dir))
     }
 
     /// Current MCP registry revision (see `AppState::mcp_revision`).
@@ -1574,7 +1543,7 @@ pub struct TodoAskPending {
 // ─── Config commands ──────────────────────────────────────────────────────────
 
 pub(crate) fn get_config(state: State<'_, AppState>) -> AppConfig {
-    let mut config = state.config.lock().unwrap().clone();
+    let mut config = crate::util::lock_recover(&state.config).clone();
     // Retired tool ids are dropped on the way out too, so the UI never renders
     // a switch for a tool that no longer exists.
     config.strip_retired_tools();
@@ -1612,7 +1581,7 @@ pub(crate) fn set_model_context_length(
         return Err("A model id is required to store a context window.".to_string());
     }
 
-    let mut config = state.config.lock().unwrap().clone();
+    let mut config = crate::util::lock_recover(&state.config).clone();
     match context_length.filter(|value| *value > 0) {
         Some(value) => {
             config.model_context_lengths.insert(model, value);
@@ -1633,7 +1602,7 @@ pub(crate) async fn fetch_models(
     // The settings panel must be able to list the models of an endpoint it has
     // not saved yet, so the caller may override the connection fields. `None`
     // keeps the saved configuration, and nothing here is ever written back.
-    let mut config = state.config.lock().unwrap().clone();
+    let mut config = crate::util::lock_recover(&state.config).clone();
     if let Some(base_url) = api_base_url {
         config.api_base_url = base_url;
     }
@@ -1782,7 +1751,7 @@ pub(crate) fn confirm_command(
     username: Option<String>,
     password: Option<String>,
 ) {
-    let mut slots = state.confirm.sender.lock().unwrap();
+    let mut slots = crate::util::lock_recover(&state.confirm.sender);
     // A stale answer must not take a newer request's slot: only the matching
     // request id is consumed, everything else is left untouched. The scan is
     // over the few conversations that have a dialog open right now.
@@ -1840,7 +1809,7 @@ pub(crate) fn todo_ask_reply(
     request_id: String,
     answers: Option<Vec<todos::TodoAskAnswer>>,
 ) {
-    let mut slots = state.confirm.todo_ask.lock().unwrap();
+    let mut slots = crate::util::lock_recover(&state.confirm.todo_ask);
     let key = slots
         .iter()
         .find(|(_, pending)| pending.request_id == request_id)
@@ -1878,10 +1847,7 @@ pub(crate) fn get_pending_todo_asks(state: State<'_, AppState>) -> Vec<serde_jso
 }
 
 pub(crate) fn get_workspace_dir(state: State<'_, AppState>) -> String {
-    state
-        .workspace_dir
-        .lock()
-        .unwrap()
+    crate::util::lock_recover(&state.workspace_dir)
         .to_string_lossy()
         .to_string()
 }
@@ -1936,15 +1902,12 @@ pub(crate) fn set_workspace_dir(
         workspace::prepare_workspace(Path::new(dir))?;
     }
 
-    let mut config = state.config.lock().unwrap().clone();
+    let mut config = crate::util::lock_recover(&state.config).clone();
     config.workspace_dir = workspace_dir
         .map(|dir| dir.trim().to_string())
         .filter(|dir| !dir.is_empty());
     apply_config(&app, &state, config)?;
-    Ok(state
-        .workspace_dir
-        .lock()
-        .unwrap()
+    Ok(crate::util::lock_recover(&state.workspace_dir)
         .to_string_lossy()
         .to_string())
 }
@@ -1969,8 +1932,8 @@ pub(crate) struct WorkspaceHistoryEntry {
 /// never rebuilds it from `AppConfig`: that only knows `workspace_dir: None`
 /// for the default workspace, not the path it resolves to.
 pub(crate) fn workspace_history_entries(state: State<'_, AppState>) -> Vec<WorkspaceHistoryEntry> {
-    let current = state.workspace_dir.lock().unwrap().to_string_lossy().to_string();
-    let config = state.config.lock().unwrap();
+    let current = crate::util::lock_recover(&state.workspace_dir).to_string_lossy().to_string();
+    let config = crate::util::lock_recover(&state.config);
     config
         .workspace_history
         .iter()
@@ -2000,10 +1963,7 @@ pub(crate) fn forget_workspace(
     if target.is_empty() {
         return Err("A workspace path is required.".to_string());
     }
-    let current = state
-        .workspace_dir
-        .lock()
-        .unwrap()
+    let current = crate::util::lock_recover(&state.workspace_dir)
         .to_string_lossy()
         .to_string();
     if same_workspace_path(target, &current) {
@@ -2012,7 +1972,7 @@ pub(crate) fn forget_workspace(
         );
     }
 
-    let mut config = state.config.lock().unwrap().clone();
+    let mut config = crate::util::lock_recover(&state.config).clone();
     if !forget_workspace_entry(&mut config.workspace_history, target) {
         return Ok(()); // no such row — nothing to persist
     }
@@ -2214,7 +2174,7 @@ fn apply_window_backdrop(
         window
             .app_handle()
             .try_state::<crate::AppState>()
-            .and_then(|state| state.config.lock().unwrap().theme.clone())
+            .and_then(|state| crate::util::lock_recover(&state.config).theme.clone())
             .as_deref(),
         Some("dark") | Some("light")
     );
@@ -2859,7 +2819,7 @@ pub fn run() {
             if let Some(win) = app.get_webview_window("main") {
                 let (level, dark) = {
                     let state = app.state::<AppState>();
-                    let config = state.config.lock().unwrap();
+                    let config = crate::util::lock_recover(&state.config);
                     (
                         config
                             .glass_effect
@@ -2892,13 +2852,13 @@ pub fn run() {
                 if let Some(state) = managed.as_deref() {
                     match mcp::migrate_self_built_servers(state) {
                         Ok(0) => {}
-                        Ok(moved) => state.logger.lock().unwrap().log(
+                        Ok(moved) => crate::util::lock_recover(&state.logger).log(
                             "INFO",
                             &format!(
                                 "Moved {moved} self-built MCP server(s) into <workspace>/.data/mcp.conf"
                             ),
                         ),
-                        Err(err) => state.logger.lock().unwrap().log(
+                        Err(err) => crate::util::lock_recover(&state.logger).log(
                             "WARN",
                             &format!("Could not move self-built MCP servers into the workspace: {err}"),
                         ),
@@ -2931,7 +2891,7 @@ pub fn run() {
             // the update check's `startup=` figure and the frontend's
             // `[startup]` console marks.
             if let Some(state) = app.try_state::<AppState>() {
-                state.logger.lock().unwrap().log(
+                crate::util::lock_recover(&state.logger).log(
                     "INFO",
                     &format!("Startup: setup finished at {}ms", startup_elapsed_ms()),
                 );
@@ -2950,10 +2910,7 @@ pub fn run() {
                 let _ = tauri::async_runtime::spawn_blocking(move || {
                     if let Err(err) = notify::ensure_notify_window(&notify_handle) {
                         if let Some(state) = notify_handle.try_state::<AppState>() {
-                            state
-                                .logger
-                                .lock()
-                                .unwrap()
+                            crate::util::lock_recover(&state.logger)
                                 .log("WARN", &format!("Notify card prewarm failed: {err}"));
                         }
                     }
@@ -2981,10 +2938,7 @@ pub fn run() {
                         // close a window.
                         if let Some(state) = window.app_handle().try_state::<AppState>() {
                             if let Some(warning) = state.instance.shutdown() {
-                                state
-                                    .logger
-                                    .lock()
-                                    .unwrap()
+                                crate::util::lock_recover(&state.logger)
                                     .log("WARN", &format!("Multi-instance: {warning}"));
                             }
                         }
@@ -3223,7 +3177,7 @@ pub fn run() {
                     match db::purge_orphaned_logs_at(&state.db_path()) {
                         Ok(purged) => {
                             if purged.removed_interactions > 0 || purged.removed_api_requests > 0 {
-                                state.logger.lock().unwrap().log(
+                                crate::util::lock_recover(&state.logger).log(
                                     "INFO",
                                     &format!(
                                         "Log purge: removed {} interaction(s) and {} API row(s) of deleted conversations, {:.2} MB to reclaim at the next launch",
@@ -3235,17 +3189,14 @@ pub fn run() {
                             }
                         }
                         Err(e) => {
-                            state.logger.lock().unwrap().log(
+                            crate::util::lock_recover(&state.logger).log(
                                 "WARN",
                                 &format!("Log purge failed: {e}"),
                             );
                         }
                     }
                     if let Some(warning) = state.instance.shutdown() {
-                        state
-                            .logger
-                            .lock()
-                            .unwrap()
+                        crate::util::lock_recover(&state.logger)
                             .log("WARN", &format!("Multi-instance: {warning}"));
                     }
                 }

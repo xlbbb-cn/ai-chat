@@ -15,7 +15,7 @@ use crate::AppState;
 pub(crate) async fn get_plugin_manager_state(
     state: State<'_, AppState>,
 ) -> Result<PluginManagerState, String> {
-    let workspace = state.workspace_dir.lock().unwrap().clone();
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
     Ok(state.plugins.manager_state(&workspace).await)
 }
 
@@ -25,7 +25,7 @@ pub(crate) fn get_plugin_config(
     state: State<'_, AppState>,
     plugin_id: String,
 ) -> Result<PluginConfigView, String> {
-    let workspace = state.workspace_dir.lock().unwrap().clone();
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
     let registry = plugins::load_plugins(&workspace);
     let plugin = registry
         .plugins
@@ -45,7 +45,7 @@ pub(crate) async fn save_plugin_config(
     plugin_id: String,
     values: Value,
 ) -> Result<PluginConfigView, Vec<FieldError>> {
-    let workspace = state.workspace_dir.lock().unwrap().clone();
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
     let registry = plugins::load_plugins(&workspace);
     let plugin = registry
         .plugins
@@ -67,7 +67,7 @@ pub(crate) async fn reset_plugin_config(
     state: State<'_, AppState>,
     plugin_id: String,
 ) -> Result<PluginConfigView, Vec<FieldError>> {
-    let workspace = state.workspace_dir.lock().unwrap().clone();
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
     let registry = plugins::load_plugins(&workspace);
     let plugin = registry
         .plugins

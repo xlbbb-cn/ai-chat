@@ -40,7 +40,7 @@ pub(crate) fn set_model_context_length(
 /// long definition is still a single small string on the wire.
 #[tauri::command]
 pub(crate) fn read_soul(state: State<'_, AppState>) -> String {
-    let workspace = state.workspace_dir.lock().unwrap().clone();
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
     crate::workspace::read_soul(&workspace)
 }
 
@@ -48,7 +48,7 @@ pub(crate) fn read_soul(state: State<'_, AppState>) -> String {
 /// the only writer — the model reaches the same file through `file_actions`.
 #[tauri::command]
 pub(crate) fn save_soul(state: State<'_, AppState>, content: String) -> Result<(), String> {
-    let workspace = state.workspace_dir.lock().unwrap().clone();
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
     crate::workspace::write_soul(&workspace, &content)
 }
 

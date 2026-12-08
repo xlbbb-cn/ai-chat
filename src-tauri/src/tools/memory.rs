@@ -3603,7 +3603,7 @@ pub fn noise_candidates(workspace_dir: &Path) -> Vec<NoiseCandidate> {
 /// Returns `<session>:<key>` for every entry removed.
 pub fn prune_session_noise(state: &crate::AppState) -> Vec<String> {
     let mut removed: Vec<String> = Vec::new();
-    let mut memories = state.session_memories.lock().unwrap();
+    let mut memories = crate::util::lock_recover(&state.session_memories);
     for (session_id, entries) in memories.iter_mut() {
         entries.retain(|key, value| {
             let content = value
@@ -3896,7 +3896,7 @@ pub(super) async fn handle_memory_tool(
     if scope == "session" {
         let session_id = session_id.unwrap_or("default");
         let state = app.state::<crate::AppState>();
-        let mut memories = state.session_memories.lock().unwrap();
+        let mut memories = crate::util::lock_recover(&state.session_memories);
         let session_mem = memories.entry(session_id.to_string()).or_default();
 
         match action {
@@ -4662,7 +4662,7 @@ pub fn evolution_memory_view(workspace_dir: &Path) -> Vec<EvolutionMemoryView> {
 }
 
 pub(crate) fn list_evolution_memory(state: State<'_, crate::AppState>) -> Vec<EvolutionMemoryView> {
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     let _ = persist_evolution_migration(&workspace_dir);
     evolution_memory_view(&workspace_dir)
 }
@@ -4671,7 +4671,7 @@ pub(crate) fn read_evolution_entry(
     state: State<'_, crate::AppState>,
     key: String,
 ) -> Result<String, String> {
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     let ranked = ranked_evolution_entries(&workspace_dir);
     if let Some(index) = resolve_entry_index(
         &ranked.iter().map(|scored| scored.entry.clone()).collect::<Vec<_>>(),
@@ -4686,7 +4686,7 @@ pub(crate) fn read_evolution_entry(
 }
 
 pub(crate) fn list_archived_skills(state: State<'_, crate::AppState>) -> Vec<ArchivedSkill> {
-    let workspace_dir = state.workspace_dir.lock().unwrap().clone();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     collect_archived_skills(&workspace_dir)
 }
 

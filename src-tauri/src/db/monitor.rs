@@ -422,7 +422,7 @@ pub(crate) fn get_session_stats(
     // completion holds `config` while it locks `db`, so nesting them the other
     // way round could deadlock two threads.
     stats.context_window = {
-        let config = state.config.lock().unwrap();
+        let config = crate::util::lock_recover(&state.config);
         let model = if model.is_empty() {
             config.model.clone()
         } else {

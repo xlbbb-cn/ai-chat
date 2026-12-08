@@ -271,7 +271,7 @@ pub(crate) fn note_successful_command(workspace_dir: &Path, command: &str) -> u3
         workspace_dir.to_string_lossy().to_string(),
         command.trim().to_string(),
     );
-    let mut hits = command_hits().lock().unwrap();
+    let mut hits = crate::util::lock_recover(&command_hits());
     if hits.len() > 512 {
         hits.clear();
     }

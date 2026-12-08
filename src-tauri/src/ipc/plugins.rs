@@ -11,7 +11,7 @@ use tauri::State;
 
 #[tauri::command]
 pub(crate) fn list_plugins(state: State<'_, AppState>) -> Vec<plugins::PluginView> {
-    let workspace = state.workspace_dir.lock().unwrap().clone();
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
     plugins::load_plugins(&workspace)
         .plugins
         .iter()
@@ -23,7 +23,7 @@ pub(crate) fn list_plugins(state: State<'_, AppState>) -> Vec<plugins::PluginVie
 pub(crate) async fn get_plugin_diagnostics(
     state: State<'_, AppState>,
 ) -> Result<plugins::PluginDiagnostics, String> {
-    let workspace = state.workspace_dir.lock().unwrap().clone();
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
     let registry = plugins::load_plugins(&workspace);
     Ok(plugins::PluginDiagnostics {
         plugins: registry.plugins.iter().map(plugins::plugin_view).collect(),
@@ -35,7 +35,7 @@ pub(crate) async fn get_plugin_diagnostics(
 
 #[tauri::command]
 pub(crate) async fn start_plugin(state: State<'_, AppState>, id: String) -> Result<usize, String> {
-    let workspace = state.workspace_dir.lock().unwrap().clone();
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
     let registry = plugins::load_plugins(&workspace);
     let plugin = registry
         .get(&id)
@@ -59,7 +59,7 @@ pub(crate) async fn stop_plugin(state: State<'_, AppState>, id: String) -> Resul
 pub(crate) async fn reload_plugins(
     state: State<'_, AppState>,
 ) -> Result<plugins::PluginDiagnostics, String> {
-    let workspace = state.workspace_dir.lock().unwrap().clone();
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
     let registry = plugins::load_plugins(&workspace);
     for view in state.plugins.status().await {
         let keep = registry
@@ -84,7 +84,7 @@ pub(crate) fn save_plugin_manifest(
     state: State<'_, AppState>,
     manifest: plugins::PluginManifest,
 ) -> Result<plugins::PluginView, String> {
-    let workspace = state.workspace_dir.lock().unwrap().clone();
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
     let plugin = plugins::save_plugin(&workspace, &manifest)?;
     state.plugins.bump_revision();
     Ok(plugins::plugin_view(&plugin))
@@ -106,7 +106,7 @@ pub(crate) fn save_plugin_ipc(
     ipc: plugins::bridge::IpcPolicy,
 ) -> Result<plugins::PluginView, String> {
     ipc.validate()?;
-    let workspace = state.workspace_dir.lock().unwrap().clone();
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
     let plugin = plugins::save_plugin_ipc(&workspace, &plugin_id, &ipc)?;
     state.plugins.bridge().attach(&plugin.manifest);
     state.plugins.bump_revision();
@@ -115,7 +115,7 @@ pub(crate) fn save_plugin_ipc(
 
 #[tauri::command]
 pub(crate) fn delete_plugin(state: State<'_, AppState>, id: String) -> Result<bool, String> {
-    let workspace = state.workspace_dir.lock().unwrap().clone();
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
     let removed = plugins::delete_plugin(&workspace, &id)?;
     if removed {
         state.plugins.bump_revision();
@@ -168,7 +168,7 @@ pub(crate) fn export_plugin_package(
     id: String,
     path: String,
 ) -> Result<plugins::package::PluginExportReport, String> {
-    let workspace = state.workspace_dir.lock().unwrap().clone();
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
     plugins::package::export_plugin(&workspace, &id, Path::new(&path))
 }
 
@@ -183,7 +183,7 @@ pub(crate) async fn import_plugin_package(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<plugins::package::PluginImportReport, String> {
-    let workspace = state.workspace_dir.lock().unwrap().clone();
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
     let source = Path::new(&path);
     let replaced = plugins::package::package_id(source);
     let was_running = match replaced.as_deref() {

@@ -454,7 +454,7 @@ pub fn snapshot(app: &AppHandle, state: &AppState, viewer: Option<&str>) -> Vec<
     }
     order.truncate(MAX_VIEW_SESSIONS);
 
-    let workspace = state.workspace_dir.lock().unwrap().clone();
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
     let mut views: Vec<SessionActivityView> = order
         .into_iter()
         .map(|session_id| {
@@ -583,7 +583,7 @@ pub fn describe_session(app: &AppHandle, session: &str) -> String {
 /// through unchanged.
 fn resolve(app: &AppHandle, raw: &str) -> PathBuf {
     let state = app.state::<AppState>();
-    let root = state.workspace_dir.lock().unwrap().clone();
+    let root = crate::util::lock_recover(&state.workspace_dir).clone();
     let path = Path::new(raw.trim());
     if path.is_absolute() {
         normalize_path(path)
