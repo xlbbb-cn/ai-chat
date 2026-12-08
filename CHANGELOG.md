@@ -9,6 +9,121 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.14.1](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.14.1) — 2026-12-08
+
+### 新增
+
+- **ui**: mark a second window as a shadow in the title and above the settings ([`6defb9d`](https://github.com/xlbbb-cn/ai-chat/commit/6defb9d0cf649f8a62c72ad76dc8c7191f01c68f))
+  - 标题栏在 shadow 实例下渲染为 `Rabbit Chat Studio[shadow]`，后缀沿用标题自身的 span，12px × 1.4 行盒不变（实测墨心仍为 −0.01px）
+  - 设置页标题下新增 `.settings-page-note`：6px `--t-warning` 圆点 + 12px `--t-body` 文案「shadow 窗口 保存在下次启动会失效」，页头只增高约 20px，动作按钮仍在框内居中
+  - 色调落在圆点而非文字：`--c-warning` 作 12px 文字在浅色纸上只有 3.9:1，正文墨是 11.1:1(light) / 10.5:1(dark)，与日志维护状态同一条判定
+  - 三语新增 `settings.shadowNote`，并把 `app.workspaceShadowNote` 补成「…关闭后设置丢失」，`--t-warning` 加进设置页的 token 别名表
+  - 文档同步：interface-design.md 新增 PATCH v2.3（记录「不给 shadow 隐藏保存按钮」「不让 shadow 写共享配置」两处拒绝），workflow.md / architecture.md 补上 UI 标注的位置
+- **plugins**: chat.send appends to a turn this plugin is answering ([`2b85396`](https://github.com/xlbbb-cn/ai-chat/commit/2b8539636cbe20491dd56e6dec8160c7cf6f750e))
+  - a chat client sends again while the answer is still streaming; refusing with `session_busy` there is the wrong answer, and the window's own composer already injects instead of waiting for the turn to end
+  - `chat.send` aimed at a session whose running turn is this plugin's own (`ipc:<plugin>:<uuid>`) queues the text as a mid-turn injection and answers `{appended: true, turn_id, injection_id}`: no second user row, delivery at the next request boundary, `chat-injected` reports it by id
+  - only that turn. A window turn or another plugin's is not ours to steer — its tokens go to its owner's stream, so the caller would never get an answer — and that case keeps `session_busy`
+  - a lost race (the turn ended and closed its inbox between the lookup and the inject) wrote nothing, so the ordinary start runs instead
+  - `chat.send` leaves the gate's turn charge and pays it once it knows it starts a turn: a client's burst of follow-up messages must not be refused by `turns_per_minute` exactly when appending is what the user meant
+  - `content_text` / `owns_turn` / `turn_budget_error` keep one copy of the payload rule and one wording for a spent budget
+- **turns**: the start is an answer, not a pending request ([`2c25990`](https://github.com/xlbbb-cn/ai-chat/commit/2c25990ce4487ee91a655d460607d03b245cd1e3))
+  - chat_completion returns StartOutcome::{Started, Admission} in milliseconds and runs the turn on a task of its own, so a webview reload no longer decides whether a turn survives
+  - Refusal/StartRefused are typed: admission and busy are told apart without reading message text, and the refusal sentence has one source (Rust)
+  - the frontend awaits that outcome (onStart); a refused background resume drops the driver it armed, takes the user row back and requeues the prompt — the "empty transcript means refused" guess is gone
+  - a leaked registry entry is reclaimed on the admission path: the owning task moves a liveness token into its future, so "no strong reference left" means nothing will ever finish that turn (a heartbeat cannot tell a dead task from a legal 900s wait, and killing a live turn is worse than the leak)
+  - a superseded turn is announced instead of leaving its window to guess until the next reconcile sweep
+- **turns**: resume a background conversation on its own ([`41bef0e`](https://github.com/xlbbb-cn/ai-chat/commit/41bef0e7773cceb78c722ea525f6bec6d68e120c))
+  - 起不来的启动退避重试（15s × 次数，4 次后丢弃），不对着没有模型的会话反复打
+  - 那个会话已有 turn 在跑时只做 attach，提示词留在队列等它结算
+  - driver arm 时盖一次 lastEventAt，否则一次还没吐 token 的 resume 会被 reconcile 立刻判死
+  - chatCompletion 支持 headless（跳过打字节奏）和预置 turn_id，供 driver 接管自己的回合
+- **notify**: clicking the card opens the conversation it is about ([`b14ec1d`](https://github.com/xlbbb-cn/ai-chat/commit/b14ec1d0c9d2a41a8aaa5c6541e0ea483e9ee705))
+  - 打开走历史列表同一条 openSessionInFrame：那个会话还在跑就先 ensureDriverFor 重新挂上，否则用户看到的是一份没有输出、也没有 Stop 的死记录
+  - 卡片说的就是眼前这个会话时什么都不做，不为一次点击拆掉正在流的回复
+  - 会话已被删（一行都拉不到）只把窗口还回来，不打开空聊天
+  - 后台 driver 的 notifySettled / notifyBlocked 带上自己的 sessionId， 它才是「历史里那个会话」的来源
+
+### 修复
+
+- **pacing**: a flush supersedes a pending drain instead of leaking it ([`74f9344`](https://github.com/xlbbb-cn/ai-chat/commit/74f9344c531a5805e79c0c15b36456f89d6117ed))
+  - `flush()` cleared the timer and emptied the buffer but left the pending `drain` callback in `drainDone`, so the next `push` ticked with a stale callback and a stale deadline: the buffered text went out in one block, and on the tick after that the old `done` fired
+  - in `api.ts` that callback settles the turn and persists the accumulator, so a retry (which pushes into the same pacer) could be settled mid-answer with half of it written
+  - the callback belonged to text that was already on screen, so it is dropped: the caller that flushes has its own terminal path (error / retry) and settles the turn itself
+  - `./.data/scripts/pacing-probe` drives the pacer on a fake clock: no character lost or reordered, the first chunk carries no latency, a drain stays inside its budget, `discard` keeps exactly the shown prefix, and this leak. Removing the one line makes that check fail
+- **turns**: a stopped turn is stored as stopped, not as a failure ([`fa2da99`](https://github.com/xlbbb-cn/ai-chat/commit/fa2da995448d55397401000fbc1bad3f88934696))
+  - `persist_transcript` wrote `status = 'error'` for every ending it did not answer, so the row a stopped turn left behind read as a failure. On a background or plugin turn — where no window writes a row of its own — that row is the only account of the turn there is
+  - the transcript knows three markers and the frontend renders each: `stopped` is "Generation stopped", `interrupted` is "cut off before it finished", `error` is the failure banner. A bare `error` carries no text (the backend stores no error copy), so the truncated reply showed no marker at all
+  - `transcript_status` maps the ending onto that vocabulary: an answer leaves none, a cancellation is `stopped` (the Stop button, a newer turn taking the conversation, the app closing), an unwind nobody announced is `interrupted`, and a real failure stays `error`
+  - the frontend already wrote `stopped` for the same situation, so the two writers can no longer disagree about why a reply ends mid-sentence
+- **tools**: every approval waits in the conversation that asked ([`7f742b9`](https://github.com/xlbbb-cn/ai-chat/commit/7f742b97f4da1d92f89a1ee30b1642ecaaaa29db))
+  - `mcp_self` passed `None` as the asking session, so its card bypassed the per-conversation gate and was routed by "whichever chat is on screen": an approval for a background turn could appear in an unrelated conversation, and answering it approved work the user was not looking at. It also meant an approval card and a `todos ask` form could be open in one chat at once — the bug that one gate per conversation was introduced to remove
+  - the external-agent approval passed no cancel flag, so Stop left the wait holding the conversation gate (and with it the turn concurrency slot) until the 900 s ceiling instead of ending it
+  - `GatePayload` carries `session_id`, so `gatesBySession` no longer casts, and `notifySettled` drops a ternary that already repeated `detail`
+  - modules.md records the two rules this round established: one gate per conversation, whoever asks; a reservation is adopted, not superseded — and a reclaim finishes the turn rather than only freeing the slot
+- **turns**: a reservation is adopted, not superseded ([`ccd7d8c`](https://github.com/xlbbb-cn/ai-chat/commit/ccd7d8c381b9ae7276ece30b1cd13ebc78a14ff5))
+  - `begin_exclusive` held the session but did not lock it: a `begin` from the window legitimately supersedes the reservation (the user pressed Send in that very conversation), and the bridge's `chat_completion` then superseded *that* turn — a plugin took a conversation away from the person typing in it, which is exactly what the reservation exists to prevent
+  - `TurnRegistry::adopt` re-checks under the publishing lock that the entry still carries the same `turn_id`; anything else is `session_busy`. It also stops announcing `SUPERSEDED` on its own turn id, which failed a turn that had not started yet
+  - the three rules live in `Takeover` / `takeover_effect`, so the decision is testable without an `AppHandle`, and `publish` is the one place a base becomes the session's turn (`begin` and `begin_exclusive` were 25 duplicated lines)
+  - `Startup` on `chat_completion` says which of the two the caller is
+  - a reclaimed entry now finishes its turn instead of only freeing the slot: the partial transcript, the `open_turns` row and the `turn-state` event ran nowhere else, so the reply that had already streamed was lost and the next launch explained an interruption this process already knew about
+  - a refused bridge turn emits `chat-error`: `chat.send` had already answered with the turn id, so the plugin waited for tokens that could never arrive
+- **engine**: the goal loop says when it hit its bound ([`68e3ba3`](https://github.com/xlbbb-cn/ai-chat/commit/68e3ba3cf06f4fe5df96319c5c60ca4c0c9b78b6))
+  - the 4-continuation cap used to end the loop by falling through: the user saw a normal answer, the plan still open and nothing running — a bound nobody can see is indistinguishable from a turn that died
+  - reaching it with items still open now says so in the transcript and logs a WARN; the next message resumes the plan, so the bound stays a pause
+  - docs (en/zh) and the architecture note stop describing that stop as silent
+- **turns**: a gate nobody answered is not a refusal ([`ab8f6b4`](https://github.com/xlbbb-cn/ai-chat/commit/ab8f6b4f3a04f6240819183e5e7359e75ff98164))
+  - the approval wait no longer denies after 120 s: it waits for the user, up to the same 900 s ceiling as the `todos ask` form, and whatever ends it without an answer comes back as `ToolConfirmation { unanswered: true }`
+  - `run_shell`, the external cli/cloud agents and `mcp_self` now say "nobody answered" instead of "the user rejected it" — the model was reading a decision the user never made, and a goal ended on that sentence
+  - an external agent's approval joins its own conversation's gate (the global `external_lock` is gone) and the card is filed under that chat instead of wherever the user happens to be
+  - `ConfirmState` gained `Default` and a unit test: two conversations hold different dialog locks, one conversation still queues on its own
+  - the wiki pages and the architecture/interface notes stop teaching "120 s counts as denied"
+- **turns**: one approval slot per conversation, not one for the whole app ([`d22adf5`](https://github.com/xlbbb-cn/ai-chat/commit/d22adf5c7671c7ed4942b4ec842b24d6cf53ddc3))
+  - `ConfirmState` keys `sender` and `todo_ask` by session, each with its own dialog lock: two prompts of one chat still queue, two chats never wait for each other
+  - that shared queue was how a background turn's tool got refused — it blocked behind the dialog the user was looking at, and its 120 s timeout then read as "the user said no"; nothing was ever shown for it
+  - the frontend keeps gates in a map keyed by conversation (`putGate` / `dropGate` / `gatesBySession`), so a second chat's card can no longer overwrite the one on screen, and the history panel badges every conversation that is waiting
+  - `get_pending_confirms` / `get_pending_todo_asks` restore them all after a reload; the single-slot commands keep their old meaning for plugin callers
+  - `confirm-required` / `todo-ask-closed` now carry the session id
+- **turns**: a turn that dies leaves a marker, not a truncated answer ([`0d7db4d`](https://github.com/xlbbb-cn/ai-chat/commit/0d7db4de34974962272df726f57860ff31dbe982))
+  - open_turns is a disk ledger of the running turns: begin_turn and begin_turn_exclusive insert a row after admission, TurnEndGuard::finish and the pre-empted turn's own teardown delete their own row. The launch pass (db::reap_interrupted) marks a turn whose owner process is gone — or whose row is older than 12h, for a reused pid — as interrupted, and writes an empty marker row when the process died before a word was stored. The app's own pid is not evidence of life: at launch it has no turns yet.
+  - save_turn_transcript no longer keeps the first writer: a terminal row wins over a status-less one, and a longer body wins over a shorter one (TurnConflict::Complete replaces KeepExisting). The backend's complete transcript is no longer buried by the truncated copy the UI settled from.
+  - Frontend: interrupted joins done / error / stopped, with a note in en / zh-CN / zh-TW. stopped means the user pressed Stop again — not the app's guess that a turn went quiet — and when only a bare marker row survived, the retry affordance moves to the user message it belongs to.
+- **history**: a live row shows its clock and nothing else ([`f250e81`](https://github.com/xlbbb-cn/ai-chat/commit/f250e818724283491c75c913a1d9eb73899543a5))
+  - 模型名与「运行中」字样移进悬停提示，徽章只留状态点和计时
+  - 消息条数、文件徽章、创建时间在运行期间全部让位，停下后一起回来
+  - 等确认 / 等询问的行也算「还在跑」，同样只显示状态标签
+  - 左侧 meta 加了 flex: 1，状态列因此贴住右端，计时器不会飘到行中间
+- **composer**: key a paste's draft by the current session, not a stale one ([`80a2830`](https://github.com/xlbbb-cn/ai-chat/commit/80a28304df544cc81307302cd983d237631744a0))
+  - 会话键改从 `sessionIdRef.current` 取（本文件其它事件回调的既有做法），读写同源。
+  - 浏览器里跑整个 App 的回归路径（vite + tauri stub）：粘贴 → 新建对话 → 粘贴， 修复前得到 `@@screenshot-2.png @@screenshot.png`，修复后只有 `@@screenshot-2.png`。
+  - 同一会话内 粘贴 → 发送 → 粘贴 不受影响：每条消息仍只带自己那张图。
+  - `docs/agents/modules.md` 的 composer 附件条目补上这条约束。
+
+### 重构
+
+- **ui**: move the turn decisions out of App into turnBookkeeping ([`10353d9`](https://github.com/xlbbb-cn/ai-chat/commit/10353d99fc98f2b0b4f3a78a6ad22a378ba5063a))
+  - the gate rules (one blocking gate per conversation: `gateKey` / `putGate` / `dropGate` / `gatesBySession`) and the reconcile merge leave the 7.8k-line component for a module a probe can bundle without React
+  - the merge returns `prev` when a sweep changed nothing: it runs every 10 s while a turn streams, and a fresh object re-rendered the whole window each time for no change. Kept entries are the same objects, so identity per key is an exact comparison
+  - `./.data/scripts/turn-bookkeeping-probe` (esbuild + node, 9 checks) covers what the review checked by hand: one gate per conversation, an empty-string session id is a real conversation the fallback must not swallow, a turn that started mid-sweep survives it, and an unchanged sweep returns the same object
+  - App.tsx keeps its state shape through the exported `RunningSession` type and loses the duplicated entry type; the local helper block is now one pointer comment
+- **turns**: one gate per conversation, whatever the question ([`026fbad`](https://github.com/xlbbb-cn/ai-chat/commit/026fbad8cfd880b36bc5375ff5d2d89443617f05))
+  - the approval card and the `todos ask` form had a lock each, so a background task could open both in one conversation; the transcript renders one gate at a time, so the loser sat there invisible until its ceiling
+  - `ConfirmState::gate` is now the single per-conversation lock shared by tool approvals, question forms and external-agent approvals (the two maps merge into one)
+  - the queue is unchanged otherwise: the same conversation waits its turn, two conversations never wait for each other
+
+### 文档
+
+- **plugins**: the ipc bridge answers with where the row landed ([`cc5b8d6`](https://github.com/xlbbb-cn/ai-chat/commit/cc5b8d6a961e798b9efb18ae975ecab44eb16a47))
+  - `chat.append` → `{session_id, row_id}`, `chat.stop` → `{session_id, stopped}`, and `chat.send` says the reply is the whole answer: the turn runs detached
+  - the turn's events carry a `turn_id`, not a session id — `chat-*` is the app's stream and also carries other windows' traffic, so keep the id that came back
+  - `allow` must name the method; `events` needs no `subscriptions` entry
+  - panel: a live row hides its action cluster until the turn is over (archiving or deleting it would pull the row out from under the reply)
+
+### 杂项
+
+- bump version to 3.14.1 ([`6c36bcc`](https://github.com/xlbbb-cn/ai-chat/commit/6c36bcc626397f052a3d2e92fbac8bd58e2a2fc8))
+
+**完整对比**：[v3.14.0...v3.14.1](https://github.com/xlbbb-cn/ai-chat/compare/v3.14.0...v3.14.1)
+
 ## [v3.14.0](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.14.0) — 2026-12-07
 
 ### 新增
