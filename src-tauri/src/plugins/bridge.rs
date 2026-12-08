@@ -213,7 +213,7 @@ const NATIVE: &[MethodInfo] = &[
         name: "chat.send",
         level: Level::Turn,
         bridged: true,
-        summary: "Write a user message and start the turn that answers it; streams back as chat-*.",
+        summary: "Write a user message and start the turn that answers it; a turn of this plugin's own takes it mid-turn (`appended: true`).",
     },
     MethodInfo {
         name: "chat.stop",
@@ -241,8 +241,24 @@ fn native_info(method: &str) -> Option<&'static MethodInfo> {
 /// plugin that hit its budget unable to stop the runaway turn it caused.
 /// `inject_user_message` likewise adds to a running turn rather than opening
 /// one.
+///
+/// `chat.send` is **not** here: whether it starts a turn depends on the session,
+/// which the gate cannot see. It charges itself in [`chat_send`]
+/// ([`Bridge::charge_turn`]), so a `chat.send` that joins a turn the plugin is
+/// still answering costs no turn slot — a chat client's burst of follow-up
+/// messages must not be refused by the turn budget exactly when appending is
+/// what the user meant.
 fn starts_a_turn(method: &str) -> bool {
-    matches!(method, "chat.send" | "chat_completion")
+    matches!(method, "chat_completion")
+}
+
+/// One wording for a spent turn budget: the gate and [`Bridge::charge_turn`]
+/// answer the same way, because to a plugin they are the same wall.
+fn turn_budget_error(limit: u32) -> String {
+    format!(
+        "the plugin exceeded its turn budget ({limit} turn(s) per minute); \
+         wait before starting another"
+    )
 }
 
 /// Level of one method name, or `None` when nothing knows it.
@@ -896,11 +912,7 @@ impl Bridge {
         // fund. Only *starting* a turn is counted — `chat.stop` is the safety
         // valve and must stay usable exactly when the budget is spent.
         if starts_a_turn(method) && !self.take_turn(plugin_id, policy.turns_per_minute) {
-            return Err(format!(
-                "the plugin exceeded its turn budget ({} turn(s) per minute); \
-                 wait before starting another",
-                policy.turns_per_minute
-            ));
+            return Err(turn_budget_error(policy.turns_per_minute));
         }
         if !self.take_call(plugin_id, policy.calls_per_minute) {
             return Err(format!(
@@ -909,6 +921,19 @@ impl Bridge {
             ));
         }
         Ok(level)
+    }
+
+    /// Charge one started turn for a method that cannot be charged at the gate
+    /// (see [`starts_a_turn`]): `chat.send` only knows once it has looked at the
+    /// session whether it starts anything at all.
+    pub fn charge_turn(&self, plugin_id: &str) -> Result<(), String> {
+        let policy = self.policy_of(plugin_id).ok_or_else(|| {
+            format!("the IPC bridge is not attached for '{plugin_id}' (is the plugin started?)")
+        })?;
+        if self.take_turn(plugin_id, policy.turns_per_minute) {
+            return Ok(());
+        }
+        Err(turn_budget_error(policy.turns_per_minute))
     }
 
     /// Charge one call to the current one-minute window.
@@ -1060,11 +1085,7 @@ fn chat_append(caller: &Caller, args: &Args) -> Result<Value, String> {
         ));
     }
     let content: Value = args.req("content")?;
-    let content = match content {
-        Value::String(text) => text,
-        other => serde_json::to_string(&other)
-            .map_err(|err| format!("content could not be encoded: {err}"))?,
-    };
+    let content = content_text(&content)?;
     // `INSERT OR IGNORE`: a plugin may append to a session id it minted itself,
     // and the row has to exist for History to list it.
     crate::ipc::history::update_session_meta(
@@ -1110,14 +1131,29 @@ fn chat_append(caller: &Caller, args: &Args) -> Result<Value, String> {
 /// |---|---|
 /// | absent | a new session is minted, titled from the message, `created: true` |
 /// | present, idle | the message joins that session, `created: false` |
-/// | present, busy | `session_busy`, and **nothing is written** |
+/// | present, running **this plugin's** turn | appended to that turn, `appended: true` |
+/// | present, running anyone else's turn | `session_busy`, and **nothing is written** |
+///
+/// The append row is how a chat *client* behaves: someone who sends a second
+/// message while the answer is still streaming expects it to steer the answer,
+/// not to bounce off a busy conversation. The text takes the path the window's
+/// own composer takes mid-turn ([`crate::turn::LlmTurn::inject`]) — no second
+/// user row, delivered at the next request boundary, recorded on the assistant
+/// row — and the answer still arrives on the turn this plugin owns.
+///
+/// Only that turn. A turn the window or another plugin started is not this
+/// plugin's to steer: its tokens go to its owner's stream, so the caller would
+/// get no answer back, and pushing text into the user's own conversation from
+/// the side is what `session_busy` exists to prevent.
 ///
 /// The order below is the rule: the session is reserved *before* a single row
 /// is stored, so a refused call can never leave a stray user message inside a
 /// conversation that is mid-turn. The reservation is
 /// [`crate::AppState::begin_turn_exclusive`], which refuses a running session
 /// instead of superseding it — `begin_turn` would have stopped the user's own
-/// turn, which is exactly what a plugin must not be able to do.
+/// turn, which is exactly what a plugin must not be able to do. An append that
+/// loses that race (its turn ended and closed its inbox between the lookup and
+/// the inject) wrote nothing, so the ordinary start below runs instead.
 ///
 /// The turn is *spawned*, not awaited: the reply says where it lives and its
 /// tokens arrive as `ipc/emit/chat-*`, like any other turn. `turn_id` is
@@ -1134,16 +1170,25 @@ fn chat_send(caller: &Caller, args: &Args) -> Result<Value, String> {
 
     let created = requested.is_none();
     let session_id = requested.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let turn_id = format!(
-        "ipc:{}:{}",
-        caller.plugin,
-        uuid::Uuid::new_v4()
-    );
     let app = caller.app()?;
+    let state = caller.state()?;
+
+    // A turn of this plugin's own that is still answering takes the text
+    // mid-turn. `None` = there was nothing to append to, so the ordinary start
+    // below decides the outcome (`session_busy`, or a fresh turn if it ended).
+    if !created {
+        if let Some(appended) = append_to_running_turn(caller, &state, &session_id, &content)? {
+            return Ok(appended);
+        }
+    }
+
+    let turn_id = format!("ipc:{}:{}", caller.plugin, uuid::Uuid::new_v4());
+    // Only now is it known that this call starts a turn, so the turn budget is
+    // charged here rather than at the gate (the append above started nothing).
+    state.plugins.bridge().charge_turn(&caller.plugin)?;
 
     // Reserve first (see the table above). A failure here is `session_busy` and
     // leaves the session exactly as it was.
-    let state = caller.state()?;
     let config = state
         .config
         .lock()
@@ -1161,7 +1206,10 @@ fn chat_send(caller: &Caller, args: &Args) -> Result<Value, String> {
             let err = err.to_string();
             // Keep the prefix the caller matches on, but say whose session it is.
             if err.starts_with(crate::turn::registry::SESSION_BUSY) {
-                format!("{err} — retry later, or call `chat.new` for a fresh session")
+                format!(
+                    "{err} — that turn is not this plugin's to append to: retry when it ends, \
+                     or call `chat.new` for a fresh session"
+                )
             } else {
                 err
             }
@@ -1243,6 +1291,66 @@ fn chat_send(caller: &Caller, args: &Args) -> Result<Value, String> {
     }))
 }
 
+/// The text of a message payload: a string as it is, a multimodal parts array as
+/// its JSON text — which is what
+/// [`crate::plugins::transcript::parse_stored_content`] reads back, so an array
+/// renders like a window-sent message.
+fn content_text(content: &Value) -> Result<String, String> {
+    match content {
+        Value::String(text) => Ok(text.clone()),
+        other => serde_json::to_string(other)
+            .map_err(|err| format!("content could not be encoded: {err}")),
+    }
+}
+
+/// Does `turn_id` name a turn this plugin started?
+///
+/// Bridge turns are minted as `ipc:<plugin>:<uuid>` ([`chat_send`]), and the
+/// colon is what keeps plugin ids that share a prefix (`chat` /
+/// `chat-bridge`) apart.
+fn owns_turn(turn_id: &str, plugin: &str) -> bool {
+    if plugin.is_empty() {
+        return false;
+    }
+    turn_id
+        .strip_prefix("ipc:")
+        .and_then(|rest| rest.strip_prefix(plugin))
+        .is_some_and(|rest| rest.starts_with(':'))
+}
+
+/// Hand `content` to the turn this plugin already has running in `session_id`.
+///
+/// `Ok(None)` means nothing was appended and the caller starts a turn the
+/// ordinary way. That one value covers every "not mine to answer" case: no turn
+/// running, a turn owned by someone else, and an inbox that closed between the
+/// lookup and the inject — the last is a turn that is winding down, where a
+/// fresh turn is the right answer and the reservation decides whether it may
+/// start.
+fn append_to_running_turn(
+    caller: &Caller,
+    state: &crate::AppState,
+    session_id: &str,
+    content: &Value,
+) -> Result<Option<Value>, String> {
+    let Some(running) = state.turns.get(session_id) else {
+        return Ok(None);
+    };
+    if !owns_turn(&running.turn_id, &caller.plugin) {
+        return Ok(None);
+    }
+    let injection_id = format!("ipc:{}:{}", caller.plugin, uuid::Uuid::new_v4());
+    if !running.inject(injection_id.clone(), content_text(content)?) {
+        return Ok(None);
+    }
+    Ok(Some(json!({
+        "session_id": session_id,
+        "turn_id": running.turn_id.clone(),
+        "created": false,
+        "appended": true,
+        "injection_id": injection_id,
+    })))
+}
+
 /// The writes `chat.send` performs once the session is reserved: title (new
 /// sessions only), the user row, the refresh hint, and the transcript the turn
 /// will send. Split out so the reservation has exactly one release point.
@@ -1253,11 +1361,7 @@ fn write_send(
     content: Value,
     turn_id: &str,
 ) -> Result<(i64, Vec<crate::llm_client::ChatMessage>), String> {
-    let text = match content {
-        Value::String(text) => text,
-        other => serde_json::to_string(&other)
-            .map_err(|err| format!("content could not be encoded: {err}"))?,
-    };
+    let text = content_text(&content)?;
     // Always touch the meta row: it is `INSERT OR IGNORE`, so this either names a
     // new session or merely guarantees that a session a plugin named itself
     // exists at all — `chat.send` into an id nobody created must still appear in
@@ -1663,8 +1767,8 @@ mod tests {
     }
 
     /// A turn budget is not the call budget. The failure it prevents is a
-    /// plugin that answers every `chat-done` with another `chat.send` — 120
-    /// calls a minute would fund that loop for a long time.
+    /// plugin that answers every `chat-done` with another turn — 120 calls a
+    /// minute would fund that loop for a long time.
     #[test]
     fn the_turn_budget_is_separate_from_the_call_budget() {
         let bridge = Bridge::new(None);
@@ -1673,8 +1777,10 @@ mod tests {
         policy.calls_per_minute = 0; // unlimited: the call budget is not the guard
         bridge.set_policy("clock", policy);
 
-        assert_eq!(bridge.gate("clock", "chat.send"), Ok(Level::Turn));
-        let err = bridge.gate("clock", "chat.send").unwrap_err();
+        // A raw `chat_completion` starts a turn unconditionally, so the gate
+        // charges it.
+        assert_eq!(bridge.gate("clock", "chat_completion"), Ok(Level::Turn));
+        let err = bridge.gate("clock", "chat_completion").unwrap_err();
         assert!(err.contains("turn budget"), "{err}");
 
         // A spent turn slot must not close the call window, and stopping the
@@ -1682,6 +1788,13 @@ mod tests {
         assert!(bridge.gate("clock", "chat.messages").is_ok());
         assert!(bridge.gate("clock", "chat.append").is_ok());
         assert_eq!(bridge.gate("clock", "chat.stop"), Ok(Level::Turn));
+
+        // `chat.send` is outside the gate charge: it may join a turn the plugin
+        // already has running, which starts nothing. Charging itself is what
+        // bounds the loop.
+        assert_eq!(bridge.gate("clock", "chat.send"), Ok(Level::Turn));
+        let err = bridge.charge_turn("clock").unwrap_err();
+        assert!(err.contains("turn budget"), "{err}");
     }
 
     #[test]
@@ -1879,5 +1992,29 @@ mod tests {
         assert!(subscribers(&map, crate::events::PLUGIN_BUS).is_empty());
         assert!(subscribers(&map, crate::events::PLUGIN_IPC).is_empty());
         assert_eq!(subscribers(&map, "plugin-state"), vec!["clock".to_string()]);
+    }
+
+    /// A `chat.send` aimed at a session this plugin is still answering becomes
+    /// an injection, and only its own turn qualifies: the window's turn (a
+    /// frontend-minted id) and another plugin's are both somebody else's.
+    #[test]
+    fn only_the_plugin_that_started_a_turn_may_append_to_it() {
+        assert!(owns_turn("ipc:clock:4b1f", "clock"));
+        // Ids that share a prefix are not the same plugin.
+        assert!(!owns_turn("ipc:clock-work:4b1f", "clock"));
+        assert!(!owns_turn("ipc:clock:4b1f", "clock-work"));
+        // A window turn is minted by the frontend, never under `ipc:`.
+        assert!(!owns_turn("m1700000000000-r7", "clock"));
+        // Nothing owns a turn under an empty plugin name, and the separator is
+        // what decides — not a prefix glued straight onto the id.
+        assert!(!owns_turn("ipc::4b1f", ""));
+        assert!(!owns_turn("ipc:clock4b1f", "clock"));
+    }
+
+    #[test]
+    fn content_text_keeps_a_parts_array_as_json_text() {
+        assert_eq!(content_text(&json!("hi")).unwrap(), "hi");
+        let parts = json!([{ "type": "text", "text": "hi" }]);
+        assert_eq!(content_text(&parts).unwrap(), parts.to_string());
     }
 }
