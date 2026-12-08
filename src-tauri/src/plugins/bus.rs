@@ -106,6 +106,29 @@ pub struct PendingRequest {
     pub rx: oneshot::Receiver<Reply>,
 }
 
+/// Expires a pending request when it goes out of scope unanswered.
+///
+/// `complete` and `expire` cover the paths that run to the end. This covers the
+/// one that does not: the caller's future being dropped — a cancelled turn, a
+/// torn-down task, a panic at an `await` point — or the reply channel closing
+/// without a reply. Without it such a request keeps one of
+/// `MAX_PENDING_REQUESTS` slots until the process exits, and enough of them
+/// leave the bus permanently saturated: every plugin tool call would then
+/// answer "bus saturated" until the app restarts.
+///
+/// Dropping the guard for an id the bus already resolved is a no-op, so the
+/// normal paths are unaffected.
+pub struct PendingGuard<'a> {
+    bus: &'a PluginBus,
+    id: String,
+}
+
+impl Drop for PendingGuard<'_> {
+    fn drop(&mut self) {
+        self.bus.expire(&self.id);
+    }
+}
+
 struct PendingEntry {
     tx: oneshot::Sender<Reply>,
     plugin: String,
@@ -188,6 +211,14 @@ impl PluginBus {
             topic: topic.to_string(),
             rx,
         })
+    }
+
+    /// A scope guard that expires `request` if its reply never arrives.
+    pub fn guard<'a>(&'a self, request: &PendingRequest) -> PendingGuard<'a> {
+        PendingGuard {
+            bus: self,
+            id: request.id.clone(),
+        }
     }
 
     /// Resolve a pending request. Returns the audit record to emit, or `None`

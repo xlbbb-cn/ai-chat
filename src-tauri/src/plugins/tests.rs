@@ -224,6 +224,45 @@ async fn bus_expire_removes_the_slot() {
     assert!(pending.rx.await.is_err());
 }
 
+/// The path nothing else covers: the future that owns the request is dropped
+/// without a reply — a cancelled turn, a torn-down task.
+#[test]
+fn a_dropped_request_gives_its_slot_back() {
+    let bus = PluginBus::new();
+    {
+        let pending = bus.begin("echo", "echo#0", "echo", "echo").unwrap();
+        let _guard = bus.guard(&pending);
+        assert_eq!(bus.pending_len(), 1);
+    }
+    assert_eq!(bus.pending_len(), 0);
+    // The drop is recorded as a timeout, so the audit ring explains the gap.
+    assert!(bus
+        .records(0)
+        .iter()
+        .any(|record| record.kind == bus::BusKind::Timeout));
+}
+
+#[test]
+fn a_resolved_request_is_not_expired_twice() {
+    let bus = PluginBus::new();
+    let pending = bus.begin("echo", "echo#0", "echo", "echo").unwrap();
+    {
+        let _guard = bus.guard(&pending);
+        assert!(bus
+            .complete(
+                &pending.id,
+                Reply {
+                    ok: true,
+                    result: json!("hi"),
+                    error: None,
+                },
+            )
+            .is_some());
+    }
+    // Request + Reply, and no third record from the guard.
+    assert_eq!(bus.records(0).len(), 2);
+}
+
 #[test]
 fn bus_records_are_bounded() {
     let bus = PluginBus::new();

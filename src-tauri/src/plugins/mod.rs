@@ -1184,6 +1184,11 @@ impl PluginHost {
                     "the plugin message bus is saturated (too many requests in flight)".to_string(),
                 );
             };
+            // Covers the one path that reaches neither `complete` nor the
+            // explicit expires below: this future being dropped. `pending.id`
+            // moves into the frame on the next line, so the guard takes its own
+            // copy here.
+            let _pending_guard = self.sink.bus.guard(&pending);
             let _inflight = instance.mark_inflight();
             let request = json!({
                 "type": "request",
