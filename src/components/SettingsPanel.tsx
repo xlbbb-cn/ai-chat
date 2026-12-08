@@ -4,6 +4,7 @@ import type { AppConfig, GlassEffect, ModelMetadata, ModelSettings, Palette, Req
 import { LOCALE_LABELS, LOCALES, useI18n, type Locale, type MessageKey } from "../i18n";
 import { matchModelCatalog, isDeepSeekModel } from "../utils/modelMetadata";
 import { formatBytes } from "../utils/format";
+import { mergeConfigSave } from "../configSave";
 import { FontAwesomeIcon, faCaretDown, faCheck, faImages, faSpinner, faXmark } from "../icons";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -445,25 +446,26 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
   async function handleSave() {
     setSaving(true);
     try {
-      // `selected_tools` is owned by the tools panel and `workspace_dir` by the
-      // titlebar switcher — neither belongs to this form. Re-read both before
-      // saving so that toggling a tool or switching workspace while this panel
-      // was open is never rolled back by "Save Changes". The background photo
-      // is written by its own row, so a pick made after this form was opened
-      // must not be undone by a stale copy either.
+      // Re-read what this form does not own before writing the whole document
+      // back — the ownership list and the reasoning live in `configSave.ts`.
       const persisted = await getConfig();
-      const normalized: AppConfig = {
-        ...config,
-        workspace_dir: persisted.workspace_dir,
-        chat_background: persisted.chat_background ?? null,
-        conversation_id_header: normalizeConversationHeader(config.conversation_id_header),
-        custom_headers: normalizeCustomHeaders(config.custom_headers),
-        model_catalog: modelCatalog,
-        selected_tools: withSelfEvolutionTools(
-          persisted.selected_tools ?? [],
-          config.self_evolution_mode ?? false
-        ),
-      };
+      const normalized: AppConfig = mergeConfigSave(
+        {
+          ...config,
+          conversation_id_header: normalizeConversationHeader(config.conversation_id_header),
+          custom_headers: normalizeCustomHeaders(config.custom_headers),
+          model_catalog: modelCatalog,
+        },
+        persisted,
+        {
+          // This form owns `self_evolution_mode`, so the tools it forces apply
+          // to the *persisted* selection rather than to our stale one.
+          selected_tools: withSelfEvolutionTools(
+            persisted.selected_tools ?? [],
+            config.self_evolution_mode ?? false
+          ),
+        }
+      );
       await saveConfig(normalized);
       setConfig(normalized);
       // The personality file has its own writer: only an edited field is
@@ -498,17 +500,15 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
     setConfig((prev) => ({ ...prev, language: next }));
     try {
       const persisted = await getConfig();
-      const normalized: AppConfig = {
-        ...config,
-        language: next,
-        // Owned by the titlebar switcher — never roll a switch back.
-        workspace_dir: persisted.workspace_dir,
-        chat_background: persisted.chat_background ?? null,
-        conversation_id_header: normalizeConversationHeader(config.conversation_id_header),
-        custom_headers: normalizeCustomHeaders(config.custom_headers),
-        // Owned by the tools panel — never roll those back.
-        selected_tools: persisted.selected_tools ?? [],
-      };
+      const normalized: AppConfig = mergeConfigSave(
+        {
+          ...config,
+          language: next,
+          conversation_id_header: normalizeConversationHeader(config.conversation_id_header),
+          custom_headers: normalizeCustomHeaders(config.custom_headers),
+        },
+        persisted
+      );
       await saveConfig(normalized);
       setConfig(normalized);
       setSaved(true);
@@ -534,16 +534,15 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
     setConfig((prev) => ({ ...prev, vacuum_after_session_delete: next }));
     try {
       const persisted = await getConfig();
-      const normalized: AppConfig = {
-        ...config,
-        vacuum_after_session_delete: next,
-        // Owned by the titlebar switcher / tools panel — never roll those back.
-        workspace_dir: persisted.workspace_dir,
-        chat_background: persisted.chat_background ?? null,
-        selected_tools: persisted.selected_tools ?? [],
-        conversation_id_header: normalizeConversationHeader(config.conversation_id_header),
-        custom_headers: normalizeCustomHeaders(config.custom_headers),
-      };
+      const normalized: AppConfig = mergeConfigSave(
+        {
+          ...config,
+          vacuum_after_session_delete: next,
+          conversation_id_header: normalizeConversationHeader(config.conversation_id_header),
+          custom_headers: normalizeCustomHeaders(config.custom_headers),
+        },
+        persisted
+      );
       await saveConfig(normalized);
       setConfig(normalized);
       onConfigSaved?.(normalized);
@@ -568,15 +567,14 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
     if (!next) setShowMonitor(false);
     try {
       const persisted = await getConfig();
-      const normalized: AppConfig = {
-        ...optimistic,
-        // Owned by the titlebar switcher / tools panel - never roll those back.
-        workspace_dir: persisted.workspace_dir,
-        chat_background: persisted.chat_background ?? null,
-        selected_tools: persisted.selected_tools ?? [],
-        conversation_id_header: normalizeConversationHeader(config.conversation_id_header),
-        custom_headers: normalizeCustomHeaders(config.custom_headers),
-      };
+      const normalized: AppConfig = mergeConfigSave(
+        {
+          ...optimistic,
+          conversation_id_header: normalizeConversationHeader(config.conversation_id_header),
+          custom_headers: normalizeCustomHeaders(config.custom_headers),
+        },
+        persisted
+      );
       await saveConfig(normalized);
       setConfig(normalized);
       onConfigSaved?.(normalized);
@@ -732,16 +730,16 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
         setTimeout(() => setSaved(false), 2000);
       } else {
         const persisted = await getConfig();
-        const normalized: AppConfig = {
-          ...config,
-          // Owned by the titlebar switcher — never roll a switch back.
-          workspace_dir: persisted.workspace_dir,
-          chat_background: persisted.chat_background ?? null,
-          conversation_id_header: normalizeConversationHeader(config.conversation_id_header),
-          custom_headers: normalizeCustomHeaders(config.custom_headers),
-          system_message: promptDraft,
-          model_catalog: modelCatalog,
-        };
+        const normalized: AppConfig = mergeConfigSave(
+          {
+            ...config,
+            conversation_id_header: normalizeConversationHeader(config.conversation_id_header),
+            custom_headers: normalizeCustomHeaders(config.custom_headers),
+            system_message: promptDraft,
+            model_catalog: modelCatalog,
+          },
+          persisted
+        );
         await saveConfig(normalized);
         setConfig(normalized);
         setSaved(true);

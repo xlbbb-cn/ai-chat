@@ -6,7 +6,7 @@
 
 ## 进度
 
-**P0 安全带 —— 已完成**（本次改动，尚未提交）
+**P0 安全带 —— 已完成**（提交 `eee3bf4` + `5214910`）
 
 | 项 | 产物 | 验证 |
 |---|---|---|
@@ -41,7 +41,20 @@
 
 **注意**：改的是库代码，正在运行的 app 仍是旧二进制 —— 重启应用才生效。
 
-**P1 剩余**：CP3 配置 5 份合并（含 `selected_tools` 回滚）→ C1 Stop 段内检查 → C2 非法 JSON → MB2 落库告警。
+**P1 止血 —— 第 2 项完成（CP3 配置回滚）**
+
+配置的每次保存都是"读整份 → 改 → 写整份"，而三个界面各自持有一份不同时刻读到的副本。原先只有 Settings 在写之前重读，而且五处各写一遍"保留别人的字段"，其中 `applyPromptEditor` 漏了 `selected_tools`；工具面板则根本不重读。
+
+- 新增 `src/configSave.ts`：`CONFIG_FIELDS_OWNED_ELSEWHERE`（`workspace_dir` / `chat_background` / `selected_tools`）把"谁拥有什么"收成一处。`mergeConfigSave(mine, persisted, overrides)` 给拥有**多数**字段的表单用，`patchConfigSave(owned, persisted)` 给只拥有**一两个**字段的面板用 —— 共同点是都不写"早先读到的副本"
+- SettingsPanel 的 5 处合并收敛成 `mergeConfigSave`，`applyPromptEditor` 因此自动补回 `selected_tools`
+- ToolsPanel 的 3 处（勾选工具 / 自动接受 / 并行设置）改成先 `getConfig()` 再 `patchConfigSave`，并把结果写回本地状态，后续操作都基于最新文档
+- 新增 7 条断言，其中一条由导出的列表驱动：**给列表加一个字段而忘了在合并函数里处理，测试直接红**，不必等用户丢设置才发现
+
+范围内的发现（比报告里写的大）：CP3 原记作"Settings 里 5 份合并、1 份漏字段"，实际是**两个写者都不安全** —— ToolsPanel 拿着挂载时读到的副本整份写回，等于把"在 Settings 改过系统提示词、再回去勾一个工具"这条路径上的提示词回滚掉。
+
+验证：`npm test` **64 passed**（57 + 7 新增），`npx tsc --noEmit` 0 error；全仓只剩 `App.tsx:5830` 一处整份写入，它在同一函数里先 `getConfig()` 再写，符合规则。
+
+**P1 剩余**：C1 Stop 段内检查 → C2 非法 JSON → MB2 落库告警。
 
 ## 0. 排序原则（为什么不是"按严重度排"）
 

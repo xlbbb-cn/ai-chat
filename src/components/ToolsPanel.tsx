@@ -4,6 +4,7 @@ import type { AppConfig, AutoAcceptKind, ConfirmKind } from "../types";
 import { useI18n, type MessageKey } from "../i18n";
 import { FontAwesomeIcon, faAnglesLeft, faChevronDown, faChevronUp } from "../icons";
 import { toolKind, toolKindLabelKey } from "../toolKinds";
+import { patchConfigSave } from "../configSave";
 import "./ToolsPanel.css";
 
 interface Props {
@@ -160,25 +161,28 @@ export function ToolsPanel({ onClose, onToolsChange }: Props) {
             ? current.filter(t => t !== toolId)
             : [...current, toolId];
 
-        const newConfig = { ...config, selected_tools: updated };
-        setConfig(newConfig);
-        await saveConfig(newConfig);
+        // Read the document back before writing it: this panel holds the copy it
+        // loaded on mount, and spreading that would undo anything saved since —
+        // the system prompt, for one. See `configSave.ts`.
+        const saved = patchConfigSave({ selected_tools: updated }, await getConfig());
+        setConfig(saved);
+        await saveConfig(saved);
         onToolsChange(updated);
     }
 
     async function persistAutoAcceptKinds(kinds: AutoAcceptKind[]) {
         if (!config) return;
-        const newConfig = { ...config, auto_accept_confirm_kinds: kinds };
-        setConfig(newConfig);
-        await saveConfig(newConfig);
+        const saved = patchConfigSave({ auto_accept_confirm_kinds: kinds }, await getConfig());
+        setConfig(saved);
+        await saveConfig(saved);
     }
 
     /** Persist one footer setting (parallel tool calls) without touching the rest. */
     async function persistConfig(patch: Partial<AppConfig>) {
         if (!config) return;
-        const newConfig = { ...config, ...patch };
-        setConfig(newConfig);
-        await saveConfig(newConfig);
+        const saved = patchConfigSave(patch, await getConfig());
+        setConfig(saved);
+        await saveConfig(saved);
     }
 
     /** Commit the count field: one write, clamped to 1–8. */
