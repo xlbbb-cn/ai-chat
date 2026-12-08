@@ -1,0 +1,106 @@
+# PR 上的门禁：类型、单元测试、后端测试、三张契约表。
+#
+# 在此之前只有 release.yml，而它在打 tag 时才跑 —— 也就是说 `cargo test` 从未在
+# CI 里执行过，`tsc` 只作为 `tauri build` 的 beforeBuildCommand 顺带跑（类型错的
+# 后果是发布失败，而不是 PR 红）。这里把三者提到 PR 上，并把 scripts/ 里的三张
+# 契约表变成会失败的检查：
+#
+#   ipc-check.py    generate_handler! ↔ invoke()    调用了没注册 = 运行时 command not found
+#   event-drift.py  events.rs ↔ 前端监听            6 个事件是只面向插件总线的，已在 baseline 里声明
+#   module-graph.py Rust 顶层模块依赖边             只拦「新增」的边，删除永远允许
+#
+# 三张表都是字符串/文本约定，tsc 和 rustc 都看不见它们 —— 这是它们值得单独成 job 的原因。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# 同一分支的旧运行直接取消：门禁只要最后一次提交的结论
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend (types + unit tests)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24.20.0'
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      # 5 个纯函数模块（turnMarkers / pacing / toolKinds / historyRows / fileMention）。
+      # 拆 App.tsx 之前，这 57 个断言是唯一的自动回归网。
+      - name: Unit tests
+        run: npm test
+
+  rust:
+    name: Rust (tests + clippy correctness)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # 仓库里的 .cargo/config.toml 把 crates-io 指向 rsproxy.cn（国内加速），
+      # GitHub Runner 上没必要走该镜像。
+      - name: Use official crates.io
+        run: rm -f .cargo/config.toml
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          components: clippy
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential curl wget file \
+            libxdo-dev libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev patchelf
+
+      - name: Test
+        run: cargo test --manifest-path src-tauri/Cargo.toml -p rabbit-chat-studio
+
+      # 样式的 300 多条 warning 不设 budget（toolchain 一升级计数就漂），
+      # 只把 correctness 组升级成硬错误 —— 那组本来就是 deny 级，这一行是让它
+      # 在 CI 里显式可见。
+      - name: Clippy (correctness only)
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --lib -- -D clippy::correctness
+
+  contracts:
+    name: Contracts (commands / events / module edges)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Every invoke() resolves to a registered command
+        run: python3 scripts/ipc-check.py
+
+      - name: Every emitted event has a listener or a declaration
+        run: python3 scripts/event-drift.py
+
+      - name: No new module dependency edge
+        run: python3 scripts/module-graph.py

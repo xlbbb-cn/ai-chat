@@ -1,0 +1,11 @@
+# Events the backend emits for the plugin bus only: `events::emit` fans
+# out to `plugins::bridge::publish`, and no webview listens for these.
+# Adding one here is a decision, not a cleanup — a *new* entry means a
+# listener is missing somewhere. Regenerate with:
+#   python3 scripts/event-drift.py --update
+AGENT_PLANNER_TOKEN
+EVOLUTION_MAINTENANCE_TOKEN
+PLUGIN_IPC
+PLUGIN_LOG
+RISK_ASSESSMENT
+SYNTAX_ERROR
