@@ -998,6 +998,66 @@ fn test_syntax_gate_catches_what_would_hang() {
     );
 }
 
+/// A tool's verdict is a field, not the first word of its output.
+///
+/// `file_actions read` returns the file's text, so a log whose first line is
+/// `Error: connection refused` used to come back as a *failed* call: a red row
+/// in the transcript, and for a sub-agent one count against its failure budget.
+#[test]
+fn test_tool_result_verdict_is_not_read_from_the_text() {
+    use serde_json::json;
+    use super::outcome;
+    use super::ToolResult;
+
+    // Reading such a log succeeded. The text starts with "Error", the call did
+    // not fail, and the transcript row keeps no error line.
+    let content = ToolResult::output("Error: connection refused\nrest of the log");
+    assert!(!content.failed());
+    assert!(!content.counts_as_failure(false));
+    let measured = outcome::measure("file_actions", &json!({"action": "read"}), &content, 12);
+    assert!(measured.error.is_none(), "{:?}", measured.error);
+
+    // The same text, because this time the call really failed.
+    let failed = ToolResult::error("Error: no such file");
+    assert!(failed.failed());
+    assert!(failed.counts_as_failure(false));
+    // A cancelled turn must not spend the tool's failure budget.
+    assert!(!failed.counts_as_failure(true));
+    let measured = outcome::measure("file_actions", &json!({"action": "read"}), &failed, 12);
+    assert_eq!(measured.error.as_deref(), Some("Error: no such file"));
+
+    // A process that exits non-zero failed, whatever its stdout says.
+    let exited = ToolResult::process("(no output)", Some(3), false);
+    assert!(exited.failed());
+    let measured = outcome::measure("run_shell", &json!({}), &exited, 5);
+    assert_eq!(measured.exit_code, Some(3));
+    assert!(measured.error.is_some());
+
+    // Report-style tools keep the `Error:` convention, decided in one place.
+    assert!(ToolResult::report("Error: 'path' is required").is_error);
+    assert!(!ToolResult::report("Successfully wrote to a.txt").is_error);
+
+    // "Clipped" is recorded by the budget, not found by searching the text for
+    // the marker of whichever producer happened to write it.
+    let clipped = ToolResult::output("x".repeat(9_000)).clipped_to_budget();
+    assert!(clipped.truncated);
+    assert!(outcome::measure("file_actions", &json!({}), &clipped, 1).truncated);
+
+    // A Stop interrupts running tools, and their result then reads like an
+    // error. That must never disable the tool for the rest of the session — it
+    // did, and the next turn had no tools left to continue the plan with.
+    let cancelled = ToolResult::report("Error: f_ab12cd34_shell failed: cancelled by the user");
+    let guard = crate::turn_guard::ToolFailureGuard::default();
+    for _ in 0..5 {
+        let failed = cancelled.counts_as_failure(true);
+        assert!(!failed);
+        assert_eq!(guard.record("s1", "f_ab12cd34_shell", failed, 3), None);
+    }
+    assert!(guard.disabled_tools("s1").is_empty());
+    // The very same result outside a cancelled turn is a real failure.
+    assert!(cancelled.counts_as_failure(false));
+}
+
 /// Control flow is the shell's business now. It reports a real syntax error
 /// with a non-zero exit and a line number; guessing from substring counts only
 /// produced wrong answers in both directions.

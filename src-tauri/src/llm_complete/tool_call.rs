@@ -47,7 +47,7 @@ pub(crate) async fn run_tool_call(
     // The turn base: MCP calls go through its PRIVATE stdio pool, never the
     // shared panel pool or another turn's processes.
     turn: &crate::turn::LlmTurn,
-) -> String {
+) -> crate::tools::ToolResult {
     let ToolCall {
         id,
         name,
@@ -57,7 +57,9 @@ pub(crate) async fn run_tool_call(
 
     // ── Background task control (`list` / `wait` / `get` / `cancel`) ────────
     if name == BACKGROUND_TOOL_NAME {
-        return handle_background_task_tool(app, state, session_id, parsed).await;
+        return crate::tools::ToolResult::report(
+            handle_background_task_tool(app, state, session_id, parsed).await,
+        );
     }
 
     // ── Background routing ──────────────────────────────────────────────────
@@ -97,8 +99,8 @@ pub(crate) async fn run_tool_call(
                 mcp_args,
                 &label,
             ) {
-                Ok(placeholder) => placeholder,
-                Err(err) => format!("Error: {err}"),
+                Ok(placeholder) => crate::tools::ToolResult::report(placeholder),
+                Err(err) => crate::tools::ToolResult::error(format!("Error: {err}")),
             };
         }
         if background_supported(name, parsed) {
@@ -119,20 +121,22 @@ pub(crate) async fn run_tool_call(
                 skill_evolution_root.map(|path| path.to_path_buf()),
                 active_skill_dirs,
             ) {
-                Ok(placeholder) => placeholder,
-                Err(err) => format!("Error: {err}"),
+                Ok(placeholder) => crate::tools::ToolResult::report(placeholder),
+                Err(err) => crate::tools::ToolResult::error(format!("Error: {err}")),
             };
         }
-        return format!(
+        return crate::tools::ToolResult::error(format!(
             "Error: `run_in_background` is not supported by the tool '{name}'. \
              Use it only with `run_shell` (run_type \"direct\"), \
              `file_actions` action \"search\", MCP tools and `call_subagent`."
-        );
+        ));
     }
 
     // ── Sub-agent delegation ────────────────────────────────────────────────
     if name == "call_subagent" {
-        return call_subagent(app, config, session_id, workspace_dir, parsed, enabled_agents, subagents_enabled, skill_evolution_root, turn_cancelled).await;
+        return crate::tools::ToolResult::report(
+            call_subagent(app, config, session_id, workspace_dir, parsed, enabled_agents, subagents_enabled, skill_evolution_root, turn_cancelled).await,
+        );
     }
 
     // ── Explicit sub-agent creation (self-evolution) ────────────────────────
@@ -141,9 +145,10 @@ pub(crate) async fn run_tool_call(
     // sub-agent mission cannot mutate the roster.
     if name == "agent_admin" {
         if !subagents_enabled || !config.self_evolution_mode {
-            return "Error: `agent_admin` is only available while the sub-agent system and \
-                    self-evolution mode are both enabled."
-                .to_string();
+            return crate::tools::ToolResult::error(
+                "Error: `agent_admin` is only available while the sub-agent system and \
+                 self-evolution mode are both enabled.",
+            );
         }
         // Same authoring gate as `mcp_self write`: the manual is announced in
         // the pointer block and has to be read before the first `save`.
@@ -155,10 +160,12 @@ pub(crate) async fn run_tool_call(
                 workspace_dir,
                 crate::manuals::Manual::CreateSubagent,
             ) {
-                return err;
+                return crate::tools::ToolResult::error(err);
             }
         }
-        return tools::agent_admin::handle(app, state, Some(id), parsed).await;
+        return crate::tools::ToolResult::report(
+            tools::agent_admin::handle(app, state, Some(id), parsed).await,
+        );
     }
 
     // ── MCP tool ────────────────────────────────────────────────────────────
@@ -218,7 +225,7 @@ pub(crate) async fn run_tool_call(
                         None,
                     );
                 });
-                result.clone()
+                crate::tools::ToolResult::report(result.clone())
             }
             Err(e) => {
                 with_interaction_db(state, |db| {
@@ -235,7 +242,7 @@ pub(crate) async fn run_tool_call(
                         None,
                     );
                 });
-                format!("MCP tool error: {e}")
+                crate::tools::ToolResult::error(format!("MCP tool error: {e}"))
             }
         };
     }
@@ -248,7 +255,7 @@ pub(crate) async fn run_tool_call(
     let tool_result = if let Some(result) =
         crate::agents::mission_tools::handle(app, name, None, Some(session_id), parsed)
     {
-        result
+        crate::tools::ToolResult::report(result)
     } else {
         tools::execute_tool(
             app,
@@ -271,7 +278,7 @@ pub(crate) async fn run_tool_call(
     // Log tool execution. With recording off this neither writes a row nor
     // takes the writer connection.
     with_interaction_db(state, |db| {
-        let is_error = turn_guard::tool_output_is_error(&tool_result);
+        let is_error = tool_result.is_error;
         log_interaction(
             db,
             session_id,
@@ -284,9 +291,9 @@ pub(crate) async fn run_tool_call(
                 .ok()
                 .and_then(|parsed| serde_json::to_string(&parsed).ok())
                 .unwrap_or_else(|| args.to_string()),
-            tool_result.clone(),
+            tool_result.text.clone(),
             if is_error {
-                Some(tool_result.clone())
+                Some(tool_result.text.clone())
             } else {
                 None
             },

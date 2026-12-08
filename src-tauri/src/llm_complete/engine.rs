@@ -1495,9 +1495,9 @@ struct ToolRound<'a> {
 /// creation (`FnMut`, one at a time) instead of moving the reference into an
 /// `async move`. Timing here — rather than around `join_all` — is what keeps a
 /// concurrent segment from charging every call for the slowest sibling.
-async fn timed<F>(future: F) -> (String, u64)
+async fn timed<F>(future: F) -> (crate::tools::ToolResult, u64)
 where
-    F: std::future::Future<Output = String>,
+    F: std::future::Future<Output = crate::tools::ToolResult>,
 {
     let started = std::time::Instant::now();
     let result = future.await;
@@ -1664,7 +1664,7 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
     // like the whole round did before batching. Results are written back
     // by index, so the `tool` messages below keep the order the model
     // emitted whatever order the calls finished in.
-    let mut results: Vec<Option<String>> = vec![None; planned.len()];
+    let mut results: Vec<Option<crate::tools::ToolResult>> = vec![None; planned.len()];
     // Per-call time. A concurrent segment would otherwise charge every call for
     // the slowest sibling, and the row would report a duration the tool never
     // took.
@@ -1751,7 +1751,7 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
                     if let Some(context) = context {
                         pending_skill_context_messages.push(context);
                     }
-                    text
+                    crate::tools::ToolResult::report(text)
                 } else {
                     run_tool_call(
                         &app,
@@ -1827,7 +1827,10 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
         // neither means the turn was cancelled before it ran — nothing is
         // sent any more (the loop breaks at the top), and a fabricated
         // `tool` message would claim work that never happened.
-        let Some(mut result) = results[index].take().or_else(|| call.blocked.clone()) else {
+        let Some(mut result) = results[index]
+            .take()
+            .or_else(|| call.blocked.clone().map(crate::tools::ToolResult::report))
+        else {
             break;
         };
 
@@ -1848,9 +1851,8 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
         if call.blocked.is_none() {
             // A cancelled turn's tool results read like failures
             // ("cancelled by the user"), but the tool did nothing wrong:
-            // see `turn_guard::counts_as_failure`.
-            let failed =
-                turn_guard::counts_as_failure(&result, turn_cancelled.load(Ordering::SeqCst));
+            // see `ToolResult::counts_as_failure`.
+            let failed = result.counts_as_failure(turn_cancelled.load(Ordering::SeqCst));
             settled_ok = !failed;
             // Only MCP tools reach the breaker (see `turn_guard`). A
             // background-routed call has not run yet either: its placeholder is
@@ -1949,7 +1951,7 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
         all_messages.push(json!({
             "role": "tool",
             "tool_call_id": &call.id,
-            "content": result,
+            "content": result.text,
         }));
     }
 

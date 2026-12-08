@@ -85,7 +85,24 @@ Mission 面板的读路径**只有** sqlite：7 个事件全部只触发重查 `
 
 验证：`cargo test --lib` 839 passed，clippy exit 0。同样没有单元测试（`record_message` 需要 AppHandle）。
 
-**P1 全部完成 —— 5 项 / 5 个提交。** `cargo test` 835 → 839，`npm test` 0 → 64，`tsc` 保持 0 error。剩下的是 P2（`ToolResult` 结构体，一处抽象打通四处）。
+**P1 全部完成 —— 5 项 / 5 个提交。** `cargo test` 835 → 839，`npm test` 0 → 64，`tsc` 保持 0 error。
+
+**P2 —— 已完成（`ToolResult`，一处抽象打通四处）**
+
+工具的成功/失败原先由**结果文本的第一个词**决定（`starts_with("Error")`），而有两个工具返回的**就是载荷本身**：`file_actions read` 返回文件内容，`run_shell` 返回 stdout。读一个首行是 `Error: connection refused` 的日志会被记成一次**失败**调用 —— transcript 里一行红的，子代理那边还扣一次失败预算。
+
+- 新增 `tools/result.rs`：`ToolResult { text, is_error, exit_code, truncated }`，四个构造器把话说清楚 —— `output`（成功）、`error`（失败）、`process`（退出码即判决）、`report`（尚未改造的报告式工具，沿用 `Error:` 约定，且只在这一处判断）
+- `file_actions` 按"内容动作 / 报告动作"拆开：`read` 走 `read_action -> ToolResult`，其余保持报告式。在此之前，读到一个以 `Error` 开头的文件与真失败共用同一条通道，无法区分
+- `format_process_output` / `run_command*` / `run_shell::handle` 全程携带真实退出码；`maybe_save_script_hint` 改用 `failed()` —— 非零退出的脚本不再被建议"保存到脚本库"
+- `outcome::measure` 读字段而不是读文本：`exit_code` 不再从 `Exit code: N` 尾巴解析；`truncated` 不再靠 `contains("...[truncated ")`（那条标记只有 `truncate_tool_output` 会写，另外几个截断实现写的标记它认不出）
+- `counts_as_failure` 从 `turn_guard` 移到 `ToolResult` 上 —— 规则跟着类型走；`turn_guard::counts_as_failure(&str, bool)` 和 `outcome::exit_code_of` 删除
+- 8 个调用点（engine / helper / tool_call / background / evolution_maintenance / memory）携带 `ToolResult`，需要文本的地方读 `.text`
+
+验证：`cargo test --lib` **839 passed** / 2 ignored；`cargo clippy --lib` 0 correctness；三张契约表全绿（模块边 **0 新增**）；`npm test` 64 passed、`tsc` 0 error。新增 `test_tool_result_verdict_is_not_read_from_the_text`：以 `Error` 开头的**成功**内容不产生 error 行、同样文本的真失败会产生、非零退出即失败、取消的回合不扣预算、截断标记来自预算而不是文本搜索。
+
+代价：clippy warning 307 → **308** —— 函数拆成两个多参数函数，多一条 `too_many_arguments`；正解是 P5 的 `ToolEnv`（A4）。
+
+**没有一起改的**：`file_locks.rs:214` 仍用 `Error:` 前缀判断"写入是否成功"，但它只跑在 `write` / `patch` 的报告式返回上，前缀在那里是准确的；`agents/cli.rs` 的 `output:` 字段属于另一条（CLI 子代理）通路。两者都记在 P6 的打磨批里。
 
 ## 0. 排序原则（为什么不是"按严重度排"）
 

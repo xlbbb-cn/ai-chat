@@ -244,6 +244,7 @@ pub(crate) fn start_background_tool_call(
                 None,
             )
             .await
+            .text
         },
     )
 }

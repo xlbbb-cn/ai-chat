@@ -2,6 +2,7 @@
 //! hand-off it produces.
 
 use super::*;
+use crate::tools::ToolResult;
 
 /// Drop the self-evolution `mcp_self` tool from a sub-agent's tool list.
 ///
@@ -1209,7 +1210,7 @@ pub(crate) async fn run_llm_agent_body(
                     });
                 }
 
-                let mut results: Vec<Option<String>> = vec![None; planned.len()];
+                let mut results: Vec<Option<ToolResult>> = vec![None; planned.len()];
                 let max_parallel = if config.parallel_tools {
                     config
                         .max_parallel_tools
@@ -1254,9 +1255,9 @@ pub(crate) async fn run_llm_agent_body(
                         Some(session_id),
                         &parsed,
                     ) {
-                        result
+                        ToolResult::report(result)
                     } else if call.name == "mbus" {
-                                match mbus {
+                        ToolResult::report(match mbus {
                                     Some(bus) => {
                                         let parsed: Value =
                                             serde_json::from_str(&call.args).unwrap_or_default();
@@ -1266,7 +1267,7 @@ pub(crate) async fn run_llm_agent_body(
                                         "Error: the mission bus is not available for this task."
                                             .to_string()
                                     }
-                                }
+                                })
                             } else if let Some((mcp_server, actual_tool_name)) =
                                 mcp_tool_map.get(call.name.as_str())
                             {
@@ -1274,7 +1275,7 @@ pub(crate) async fn run_llm_agent_body(
                                 let arguments: Value =
                                     serde_json::from_str(&call.args).unwrap_or_else(|_| json!({}));
                                 let owner = format!("agent:{}", agent.name);
-                                match mcp::invoke_mcp_tool_in(
+                                ToolResult::report(match mcp::invoke_mcp_tool_in(
                                     &state,
                                     mcp_session,
                                     mcp_server,
@@ -1289,7 +1290,7 @@ pub(crate) async fn run_llm_agent_body(
                                         mcp_server.name, actual_tool_name, text
                                     ),
                                     Err(err) => format!("MCP tool error: {err}"),
-                                }
+                                })
                             } else {
                                 tools::execute_tool(
                                     app,
@@ -1346,14 +1347,16 @@ pub(crate) async fn run_llm_agent_body(
                     // A blocked call never ran: its notice *is* the result. A
                     // call with neither means the turn was cancelled before it
                     // ran, and nothing more is sent.
-                    let Some(mut result) = results[index].take().or_else(|| call.blocked.clone())
+                    let Some(mut result) = results[index]
+                        .take()
+                        .or_else(|| call.blocked.clone().map(ToolResult::report))
                     else {
                         break;
                     };
-                    let failed = crate::turn_guard::counts_as_failure(
-                        &result,
-                        cancelled.load(Ordering::SeqCst),
-                    );
+                    // A cancelled turn's result reads like an error ("cancelled
+                    // by the user"), which is not the tool failing — see
+                    // `ToolResult::counts_as_failure`.
+                    let failed = result.counts_as_failure(cancelled.load(Ordering::SeqCst));
                     // Only MCP tools reach the breaker (`turn_guard`); `failed`
                     // still colours the task row for everyone.
                     let trip = if mcp_tool_map.contains_key(call.name.as_str()) {
@@ -1394,7 +1397,7 @@ pub(crate) async fn run_llm_agent_body(
                         &task.id,
                         "done",
                         &call.name,
-                        result_excerpt(&result),
+                        result_excerpt(&result.text),
                         Some(call.started.elapsed().as_millis()),
                         Some(!failed),
                     );
@@ -1410,7 +1413,7 @@ pub(crate) async fn run_llm_agent_body(
                             &task.id,
                             &call.name,
                             &call.args,
-                            &result,
+                            &result.text,
                             failed,
                             mcp_tool_map.contains_key(call.name.as_str()),
                             call.started.elapsed().as_millis() as i64,
@@ -1424,12 +1427,12 @@ pub(crate) async fn run_llm_agent_body(
                             task.id,
                             agent.name,
                             call.name,
-                            result.chars().count(),
-                            preview_text(&result, 160)
+                            result.text.chars().count(),
+                            preview_text(&result.text, 160)
                         ),
                     );
                     working_memory.push(
-                        json!({ "role": "tool", "tool_call_id": &call.id, "content": result }),
+                        json!({ "role": "tool", "tool_call_id": &call.id, "content": result.text }),
                     );
                 }
             }

@@ -770,9 +770,9 @@ async fn run_inner(
             }
 
             let tool_result = if !ALLOWED_TOOLS.contains(&name.as_str()) {
-                format!(
+                crate::tools::ToolResult::error(format!(
                     "Error: tool '{name}' is not available in the evolution maintenance turn. Use memory, file_actions or skill_merge."
-                )
+                ))
             } else if name == "file_actions" {
                 match file_action_guard(&workspace_dir, &skills_root, args) {
                     Ok(()) => {
@@ -792,7 +792,7 @@ async fn run_inner(
                         )
                         .await
                     }
-                    Err(error) => error,
+                    Err(error) => crate::tools::ToolResult::error(error),
                 }
             } else {
                 tools::execute_tool(
@@ -817,13 +817,13 @@ async fn run_inner(
                 "INFO",
                 format!(
                     "evolution maintenance tool {tool_calls_count}: {name} → {}",
-                    clip(&tool_result, 300)
+                    clip(&tool_result.text, 300)
                 ),
             );
             working_memory.push(json!({
                 "role": "tool",
                 "tool_call_id": id,
-                "content": tool_result,
+                "content": tool_result.text,
             }));
         }
 

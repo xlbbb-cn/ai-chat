@@ -15,7 +15,7 @@
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::turn_guard::tool_output_is_error;
+use super::result::ToolResult;
 
 /// Head of the result kept for the expandable output block.
 const PREVIEW_LINES: usize = 12;
@@ -88,24 +88,35 @@ fn is_false(value: &bool) -> bool {
 }
 
 /// Measure one finished call. Pure: no IO, no clock.
-pub(crate) fn measure(tool: &str, args: &Value, result: &str, duration_ms: u64) -> ToolOutcome {
+///
+/// Everything that used to be read back out of the text — the exit code from
+/// its `Exit code: N` trailer, the clipped flag from the marker
+/// `truncate_tool_output` writes, the verdict from the first word — is a field
+/// on `ToolResult` now, so a tool whose output happens to start with "Error" is
+/// still a successful call.
+pub(crate) fn measure(
+    tool: &str,
+    args: &Value,
+    result: &ToolResult,
+    duration_ms: u64,
+) -> ToolOutcome {
     let mut outcome = ToolOutcome {
         tool: tool.to_string(),
-        lines: Some(result.lines().count() as u64),
-        bytes: Some(result.len() as u64),
-        truncated: result.contains("...[truncated "),
+        lines: Some(result.text.lines().count() as u64),
+        bytes: Some(result.text.len() as u64),
+        truncated: result.truncated,
         duration_ms,
-        preview: preview_of(result),
-        last_line: last_line_of(result),
+        preview: preview_of(&result.text),
+        last_line: last_line_of(&result.text),
         ..ToolOutcome::default()
     };
 
     // A process that exited non-zero failed even though its text does not start
-    // with "Error": `format_process_output` ends such a result with `Exit code: N`.
-    outcome.exit_code = exit_code_of(result);
+    // with "Error"; the handler reports the status, it is not read off the tail.
+    outcome.exit_code = result.exit_code;
     let process_failed = outcome.exit_code.is_some_and(|code| code != 0);
-    if tool_output_is_error(result) || process_failed {
-        outcome.error = Some(error_excerpt(result));
+    if result.is_error || process_failed {
+        outcome.error = Some(error_excerpt(&result.text));
     }
 
     // Per-tool fields the generic rules cannot read off the text.
@@ -120,7 +131,7 @@ pub(crate) fn measure(tool: &str, args: &Value, result: &str, duration_ms: u64) 
             outcome.line_to = Some(from + outcome.lines.unwrap_or(1).saturating_sub(1));
         }
         ("file_actions", "search") => {
-            let (matches, files) = count_search_rows(result);
+            let (matches, files) = count_search_rows(&result.text);
             outcome.matches = Some(matches);
             outcome.files = Some(files);
         }
@@ -138,7 +149,7 @@ pub(crate) fn measure(tool: &str, args: &Value, result: &str, duration_ms: u64) 
             outcome.removed = Some(removed);
         }
         ("file_actions", "diff") => {
-            let (added, removed) = count_patch_lines(result);
+            let (added, removed) = count_patch_lines(&result.text);
             outcome.added = Some(added);
             outcome.removed = Some(removed);
         }
@@ -253,17 +264,6 @@ fn error_excerpt(result: &str) -> String {
         None => lines.first().copied().unwrap_or("(no output)"),
     };
     clip(picked, ERROR_CHARS)
-}
-
-/// `Exit code: 1` — the trailer `format_process_output` appends to a failure.
-fn exit_code_of(result: &str) -> Option<i32> {
-    result.lines().rev().find_map(|line| {
-        line.trim()
-            .strip_prefix("Exit code: ")?
-            .trim()
-            .parse()
-            .ok()
-    })
 }
 
 /// Head of the result for the expander.
@@ -420,6 +420,13 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// A result that did what it was asked — what most of these sentences are
+    /// about. The verdict is part of the value now, so a caller says which one
+    /// it means instead of leaving it to be read off the text.
+    fn ok(result: &str) -> ToolResult {
+        ToolResult::output(result)
+    }
+
     /// The preview is result text and the row it lands on is stored in
     /// `history`, so it follows the interaction-recording switch. The numbers,
     /// the duration and the error line survive either way — a failure still
@@ -429,18 +436,23 @@ mod tests {
         let _guard = crate::db::budget_guard();
         let raw = "alpha\nbeta";
         crate::db::set_log_interactions(true);
-        let recorded = for_transcript(measure("run_shell", &json!({}), raw, 7));
+        let recorded = for_transcript(measure("run_shell", &json!({}), &ok(raw), 7));
         assert_eq!(recorded.preview.as_deref(), Some(raw));
 
         crate::db::set_log_interactions(false);
-        let quiet = for_transcript(measure("run_shell", &json!({}), raw, 7));
+        let quiet = for_transcript(measure("run_shell", &json!({}), &ok(raw), 7));
         assert_eq!(quiet.preview, None);
         assert_eq!(quiet.last_line, None);
         assert_eq!(quiet.lines, Some(2));
         assert_eq!(quiet.bytes, Some(raw.len() as u64));
         assert_eq!(quiet.duration_ms, 7);
 
-        let failed = for_transcript(measure("run_shell", &json!({}), "Error: boom", 3));
+        let failed = for_transcript(measure(
+            "run_shell",
+            &json!({}),
+            &ToolResult::error("Error: boom"),
+            3,
+        ));
         assert_eq!(failed.preview, None);
         assert_eq!(failed.error.as_deref(), Some("Error: boom"));
     }
@@ -450,24 +462,29 @@ mod tests {
     /// above it is what a reader gets.
     #[test]
     fn the_last_line_is_the_tail_of_the_result() {
-        let outcome = measure("run_shell", &json!({}), "first\nsecond\n\nthird\n", 5);
+        let outcome = measure("run_shell", &json!({}), &ok("first\nsecond\n\nthird\n"), 5);
         assert_eq!(outcome.last_line.as_deref(), Some("third"));
 
         let failed = measure(
             "run_shell",
             &json!({}),
-            "partial\nSTDERR:\nboom\nExit code: 1",
+            &ToolResult::process("partial\nSTDERR:\nboom\nExit code: 1", Some(1), false),
             5,
         );
         assert_eq!(failed.last_line.as_deref(), Some("boom"));
         assert_eq!(failed.exit_code, Some(1));
 
         // Nothing came back: no line at all, not an empty string.
-        assert_eq!(measure("run_shell", &json!({}), "  \n\n", 5).last_line, None);
+        assert_eq!(
+            measure("run_shell", &json!({}), &ok("  \n\n"), 5).last_line,
+            None
+        );
         // A trailer on its own has no line above it to prefer.
         assert_eq!(
-            measure("run_shell", &json!({}), "Exit code: 2", 5).last_line.as_deref(),
-            Some("Exit code: 2")
+            measure("run_shell", &json!({}), &ok("Exit code: 2"), 5)
+                .last_line
+                .as_deref(),
+            Some("Exit code: 2"),
         );
     }
 
@@ -476,7 +493,7 @@ mod tests {
         let outcome = measure(
             "file_actions",
             &json!({ "action": "read", "path": "src/a.ts", "start_line": 40, "end_line": 80 }),
-            "line forty\nline forty-one",
+            &ok("line forty\nline forty-one"),
             12,
         );
         assert_eq!(outcome.line_from, Some(40));
@@ -493,7 +510,7 @@ mod tests {
         let outcome = measure(
             "file_actions",
             &json!({ "action": "read", "path": "a.ts" }),
-            "a\nb\nc",
+            &ok("a\nb\nc"),
             0,
         );
         assert_eq!(outcome.line_from, Some(1));
@@ -505,7 +522,7 @@ mod tests {
         let outcome = measure(
             "file_actions",
             &json!({ "action": "search", "query": "needle" }),
-            "src/a.ts:4:needle here\nsrc/a.ts:9:needle again\nsrc/b.rs:1:needle\n",
+            &ok("src/a.ts:4:needle here\nsrc/a.ts:9:needle again\nsrc/b.rs:1:needle\n"),
             3,
         );
         assert_eq!(outcome.matches, Some(3));
@@ -517,7 +534,7 @@ mod tests {
         let outcome = measure(
             "file_actions",
             &json!({ "action": "search", "query": "x" }),
-            "src/a.ts:4:x\n\nstopped early at the 20-match limit — narrow the path\n",
+            &ok("src/a.ts:4:x\n\nstopped early at the 20-match limit — narrow the path\n"),
             0,
         );
         assert_eq!(outcome.matches, Some(1));
@@ -528,7 +545,7 @@ mod tests {
         let outcome = measure(
             "run_shell",
             &json!({ "code": "npm run build" }),
-            "STDERR:\nboom: missing dependency\n\nExit code: 1",
+            &ToolResult::process("STDERR:\nboom: missing dependency\n\nExit code: 1", Some(1), false),
             812,
         );
         assert_eq!(outcome.error.as_deref(), Some("boom: missing dependency"));
@@ -540,7 +557,7 @@ mod tests {
 
     #[test]
     fn a_successful_call_has_no_error() {
-        let outcome = measure("run_shell", &json!({ "code": "true" }), "ok", 5);
+        let outcome = measure("run_shell", &json!({ "code": "true" }), &ok("ok"), 5);
         assert!(outcome.error.is_none());
         assert!(outcome.exit_code.is_none());
         assert_eq!(outcome.lines, Some(1));
@@ -548,11 +565,10 @@ mod tests {
 
     #[test]
     fn a_huge_result_is_clipped_and_flagged() {
-        let raw = format!(
-            "{}\n\n...[truncated 9000 of 17000 chars — output too large]...\n\ntail",
-            "x".repeat(20_000)
-        );
-        let outcome = measure("run_shell", &json!({ "code": "dump" }), &raw, 1);
+        // The flag comes from the budget that clipped it, not from searching
+        // the text for the marker.
+        let clipped = ToolResult::output("x".repeat(20_000)).clipped_to_budget();
+        let outcome = measure("run_shell", &json!({ "code": "dump" }), &clipped, 1);
         assert!(outcome.truncated);
         let preview = outcome.preview.unwrap();
         assert!(preview.chars().count() <= PREVIEW_CHARS + 1, "{preview}");
@@ -561,7 +577,12 @@ mod tests {
     #[test]
     fn patch_reports_added_and_removed_lines() {
         let patch = "--- a/x\n+++ b/x\n@@ -1,2 +1,3 @@\n-old\n+new\n+extra\n same\n";
-        let outcome = measure("file_actions", &json!({ "action": "patch", "patch": patch }), "Successfully patched x", 3);
+        let outcome = measure(
+            "file_actions",
+            &json!({ "action": "patch", "patch": patch }),
+            &ok("Successfully patched x"),
+            3,
+        );
         assert_eq!(outcome.added, Some(2));
         assert_eq!(outcome.removed, Some(1));
     }
@@ -571,7 +592,7 @@ mod tests {
         let outcome = measure(
             "file_actions",
             &json!({ "action": "write", "path": "a.ts", "content": "0123456789" }),
-            "Successfully wrote to a.ts",
+            &ok("Successfully wrote to a.ts"),
             1,
         );
         assert_eq!(outcome.bytes, Some(10));

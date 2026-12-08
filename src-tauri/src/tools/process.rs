@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::truncate_tool_output;
+use super::result::ToolResult;
 
 #[derive(Clone, Copy)]
 pub(crate) enum OutputDecodeHint {
@@ -192,7 +192,7 @@ fn pwsh_program() -> &'static str {
     })
 }
 
-fn format_process_output(output: std::process::Output, hint: OutputDecodeHint) -> String {
+fn format_process_output(output: std::process::Output, hint: OutputDecodeHint) -> ToolResult {
     let stdout = decode_process_bytes(&output.stdout, hint);
     let stderr = decode_process_bytes(&output.stderr, hint);
 
@@ -207,16 +207,21 @@ fn format_process_output(output: std::process::Output, hint: OutputDecodeHint) -
         result.push_str("STDERR:\n");
         result.push_str(&stderr);
     }
+    // The exit status is the verdict. Nothing above looked at whether stdout
+    // begins with "Error" — a `grep -h Error app.log` that found its lines is a
+    // successful call whose output happens to start with the word.
+    let exit_code = output.status.code();
+    let success = output.status.success();
     if !output.status.success() {
         result.push_str(&format!(
             "\nExit code: {}",
-            output.status.code().unwrap_or(-1)
+            exit_code.unwrap_or(-1)
         ));
     }
     if result.is_empty() {
         result = "(no output)".to_string();
     }
-    truncate_tool_output(result)
+    ToolResult::process(result, exit_code, success).clipped_to_budget()
 }
 
 pub(crate) fn decode_hint_for_shell(cmd_type: &str) -> OutputDecodeHint {
@@ -393,7 +398,7 @@ pub async fn run_command(
     code: String,
     cwd: Option<PathBuf>,
     mounts: Mounts<'_>,
-) -> Result<String, String> {
+) -> Result<ToolResult, String> {
     let decode_hint = decode_hint_for_shell(&cmd_type);
     let mut cmd = build_command_with_path(&cmd_type, &code, cwd, mounts)?;
     let output = cmd.output().await.map_err(|e| e.to_string())?;
@@ -420,7 +425,7 @@ pub(crate) async fn run_command_timed(
     timeout_secs: u64,
     cancel: Option<Arc<AtomicBool>>,
     mounts: Mounts<'_>,
-) -> String {
+) -> ToolResult {
     match cancel {
         Some(flag) => {
             run_command_cancellable(cmd_type, code, cwd, timeout_secs, flag, mounts).await
@@ -430,8 +435,13 @@ pub(crate) async fn run_command_timed(
             run_command(cmd_type, code, cwd, mounts),
         )
         .await
-        .unwrap_or_else(|_| Ok(format!("Command timed out after {} seconds.", timeout_secs)))
-        .unwrap_or_else(|e| format!("Error: {}", e)),
+        .unwrap_or_else(|_| {
+            Ok(ToolResult::error(format!(
+                "Command timed out after {} seconds.",
+                timeout_secs
+            )))
+        })
+        .unwrap_or_else(|e| ToolResult::error(format!("Error: {}", e))),
     }
 }
 
@@ -443,11 +453,11 @@ async fn run_command_cancellable(
     timeout_secs: u64,
     cancel: Arc<AtomicBool>,
     mounts: Mounts<'_>,
-) -> String {
+) -> ToolResult {
     let decode_hint = decode_hint_for_shell(&cmd_type);
     let cmd = match build_command_with_path(&cmd_type, &code, cwd, mounts) {
         Ok(cmd) => cmd,
-        Err(err) => return format!("Error: {err}"),
+        Err(err) => return ToolResult::error(format!("Error: {err}")),
     };
     let label = format!("background {cmd_type} tool");
     run_prepared_cancellable(cmd, timeout_secs, cancel, decode_hint, label).await
@@ -461,14 +471,14 @@ async fn run_prepared_cancellable(
     cancel: Arc<AtomicBool>,
     decode_hint: OutputDecodeHint,
     label: String,
-) -> String {
+) -> ToolResult {
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
 
     let child = match cmd.spawn() {
         Ok(child) => child,
-        Err(err) => return format!("Error: failed to start command: {err}"),
+        Err(err) => return ToolResult::error(format!("Error: failed to start command: {err}")),
     };
     let pid = child.id();
     // Registered for app-exit cleanup even though this task is turn-scoped:
@@ -500,11 +510,17 @@ async fn run_prepared_cancellable(
 
     match outcome {
         Some(Some(output)) => format_process_output(output, decode_hint),
-        Some(None) => "Error: the command could not be awaited (process handle lost).".to_string(),
+        Some(None) => ToolResult::error(
+            "Error: the command could not be awaited (process handle lost).".to_string(),
+        ),
         None if cancel.load(Ordering::SeqCst) => {
-            "Error: Background task cancelled — the process tree was terminated.".to_string()
+            ToolResult::error(
+                "Error: Background task cancelled — the process tree was terminated.".to_string(),
+            )
         }
-        None => format!("Command timed out after {timeout_secs} seconds."),
+        None => ToolResult::error(format!(
+            "Command timed out after {timeout_secs} seconds."
+        )),
     }
 }
 

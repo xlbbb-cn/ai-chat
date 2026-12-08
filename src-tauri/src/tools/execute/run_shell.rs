@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> String {
+pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
     let app = ctx.app;
     let workspace_dir = ctx.workspace_dir.to_path_buf();
     let mission_id = ctx.mission_id;
@@ -30,10 +30,10 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> String {
         .unwrap_or_else(|| workspace_dir.clone());
 
     if !matches!(run_type.as_str(), "direct" | "serve") {
-        return format!(
+        return ToolResult::error(format!(
             "Error: unsupported run_type '{}'. Supported: direct, serve",
             run_type
-        );
+        ));
     }
 
     // Serve management is about processes this app started, not about
@@ -42,7 +42,7 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> String {
     if run_type == "serve" {
         match action.as_str() {
             "list" => {
-                return app.state::<crate::AppState>().serve_processes.list();
+                return ToolResult::report(app.state::<crate::AppState>().serve_processes.list());
             }
             "stop" => {
                 let serve_id = args["serve_id"]
@@ -52,32 +52,34 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> String {
                     .trim()
                     .to_string();
                 if serve_id.is_empty() {
-                    return "Error: serve 'stop' requires 'serve_id' — the id a previous serve \
-                            start returned, or \"all\"."
-                        .to_string();
+                    return ToolResult::error(
+                        "Error: serve 'stop' requires 'serve_id' — the id a previous serve \
+                         start returned, or \"all\".",
+                    );
                 }
-                return app
-                    .state::<crate::AppState>()
-                    .serve_processes
-                    .stop(&serve_id);
+                return ToolResult::report(
+                    app.state::<crate::AppState>()
+                        .serve_processes
+                        .stop(&serve_id),
+                );
             }
             "start" => {}
             other => {
-                return format!(
+                return ToolResult::error(format!(
                     "Error: unsupported serve action '{}'. Supported: start, stop, list",
                     other
-                );
+                ));
             }
         }
     } else if action != "start" {
-        return format!(
+        return ToolResult::error(format!(
             "Error: action '{}' is only valid with run_type 'serve'. Use run_type 'direct' to run a script.",
             action
-        );
+        ));
     }
 
     if let Err(err) = validate_args(&run_type, &action, args) {
-        return err;
+        return ToolResult::error(err);
     }
 
     let code = args["code"].as_str().unwrap_or("").to_string();
@@ -140,7 +142,7 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> String {
             }),
         );
 
-        return format!(
+        return ToolResult::error(format!(
             "Error: Syntax gate blocked: the script is syntactically invalid and will not run\n\n\
             Error details:\n{}\n\n\
             Fix suggestions:\n{}\n\n\
@@ -154,7 +156,7 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> String {
                 .collect::<Vec<_>>()
                 .join("\n"),
             serde_json::to_string_pretty(&report).unwrap_or_default()
-        );
+        ));
     }
 
     let risk_level = score_to_risk_level(report.risk_score);
@@ -248,7 +250,7 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> String {
         } else {
             "Execution rejected by user"
         };
-        return format!(
+        return ToolResult::error(format!(
             "Error: {verdict}\n\n\
             Risk level: {}\n\
             Risk score: {}\n\
@@ -258,7 +260,7 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> String {
             report.risk_score,
             report.disposition,
             serde_json::to_string_pretty(&report).unwrap_or_default()
-        );
+        ));
     }
 
     // ── Execute after user confirmation ───────────────────────────────
@@ -366,9 +368,10 @@ async fn execute_script(
     workspace_dir: &Path,
     session_id: Option<&str>,
     cancel: Option<&std::sync::Arc<std::sync::atomic::AtomicBool>>,
-) -> String {
+) -> ToolResult {
     if run_type == "serve" {
-        return serve::start(
+        return ToolResult::report(
+            serve::start(
             app,
             shell_type,
             code,
@@ -376,8 +379,9 @@ async fn execute_script(
             cwd,
             mounts,
             session_id.unwrap_or(""),
-        )
-        .await;
+            )
+            .await,
+        );
     }
 
     let output = process::run_command_timed(
@@ -393,16 +397,21 @@ async fn execute_script(
 }
 
 /// After the same script succeeds twice, suggest saving it to the library.
-fn maybe_save_script_hint(workspace_dir: &Path, code: &str, output: String) -> String {
-    if crate::turn_guard::tool_output_is_error(&output) {
+fn maybe_save_script_hint(workspace_dir: &Path, code: &str, output: ToolResult) -> ToolResult {
+    // `failed()` rather than the `Error:` prefix: a command that exits non-zero
+    // did not succeed whatever its stdout says, and suggesting "save this
+    // script" for one that fails is the opposite of useful.
+    if output.failed() {
         return output;
     }
     if scripts::note_successful_command(workspace_dir, code.trim()) == 2 {
-        return format!(
-            "{output}\n\nHint: this script has now succeeded twice — save it as \
+        let mut hinted = output;
+        hinted.push_str(
+            "\n\nHint: this script has now succeeded twice — save it as \
              `./.data/scripts/<name>.ps1` (header `@description:` / `@usage:`) and call \
-             `& ./.data/scripts/<name>.ps1` next time instead of rewriting it."
+             `& ./.data/scripts/<name>.ps1` next time instead of rewriting it.",
         );
+        return hinted;
     }
     output
 }

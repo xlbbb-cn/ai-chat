@@ -335,10 +335,10 @@ pub async fn execute_tool(
     // (a sub-agent mission's task directory). Only process launches use it —
     // `file_actions` / memory / todos stay rooted at `workspace_dir`.
     working_dir: Option<&Path>,
-) -> String {
+) -> ToolResult {
     let args: Value = match parse_tool_arguments(args_str) {
         Ok(args) => args,
-        Err(message) => return message,
+        Err(message) => return ToolResult::error(message),
     };
     let ctx = ToolContext {
         app,
@@ -350,11 +350,44 @@ pub async fn execute_tool(
         cancel,
         working_dir,
     };
+
+    // The two tools whose result *is* the payload — file text and process
+    // output — decide their own verdict, so nothing downstream has to read the
+    // first word of the output to guess. Every other tool answers with a
+    // one-line report ("Wrote 12 lines to …", a JSON payload, "Timer set"),
+    // where the `Error:` prefix is an accurate failure channel, and stays on the
+    // text return below (`ToolResult::report`). Do not add a content tool to
+    // that list.
+    match name {
+        "file_actions" => {
+            return file_actions::handle_file_actions(
+                app,
+                &args,
+                &workspace_dir,
+                protected_skill_root,
+                mission_id,
+                session_id,
+                call_id,
+                config.self_evolution_mode,
+                cancel,
+            )
+            .await
+            .clipped_to_budget();
+        }
+        "run_shell" => {
+            return run_shell::handle(&ctx, &args)
+                .await
+                .clipped_to_budget();
+        }
+        _ => {}
+    }
+
     let tool_output = match name {
         "timer_set" => {
             let Some(session_id) = session_id else {
-                return "Error: timer_set is only available in an interactive chat session."
-                    .to_string();
+                return ToolResult::error(
+                    "Error: timer_set is only available in an interactive chat session.",
+                );
             };
             // Accept both a JSON number and a numeric string — some models send
             // "1800" instead of 1800.
@@ -424,7 +457,7 @@ pub async fn execute_tool(
         "timer_cancel" => {
             let timer_id = args["timer_id"].as_str().unwrap_or("").trim();
             if timer_id.is_empty() {
-                return "Error: 'timer_id' is required for timer_cancel.".to_string();
+                return ToolResult::error("Error: 'timer_id' is required for timer_cancel.");
             }
             match crate::timer::cancel(app, timer_id) {
                 Ok(entry) => {
@@ -450,7 +483,9 @@ pub async fn execute_tool(
         // call without the advertised capability is refused.
         "mcp_self" => {
             if !config.self_evolution_mode {
-                return "Error: mcp_self is only available in self-evolution mode.".to_string();
+                return ToolResult::error(
+                    "Error: mcp_self is only available in self-evolution mode.",
+                );
             }
             // Authoring gate: the pointer block announces the manual, this makes
             // "announced" mean "read" for the one action that writes a server.
@@ -462,10 +497,12 @@ pub async fn execute_tool(
                     &workspace_dir,
                     crate::manuals::Manual::CreateMcpServer,
                 ) {
-                    return err;
+                    return ToolResult::error(err);
                 }
             }
-            return self::mcp_self::handle(app, &args, &workspace_dir, session_id, cancel).await;
+            return ToolResult::report(
+                self::mcp_self::handle(app, &args, &workspace_dir, session_id, cancel).await,
+            );
         }
         "memory" => {
             memory::handle_memory_tool(
@@ -500,28 +537,14 @@ pub async fn execute_tool(
         // activity feed, this reads it back.
         "session_activity" => session_activity::handle(app, &args, session_id),
         "skill_read" => skill_read::handle(&ctx, &args).await,
-        "run_shell" => return run_shell::handle(&ctx, &args).await,
         // `run_cmd` was merged into `run_shell`. A call replayed from an older
         // transcript (or hallucinated from an old prompt) gets a pointer
         // instead of a bare "unknown tool".
         "run_cmd" => {
-            return "Error: `run_cmd` has been merged into `run_shell` — pass the whole script as \
-                    `\"code\"` (every run now goes through the fixed shell of this build)."
-                .to_string()
-        }
-        "file_actions" => {
-            file_actions::handle_file_actions(
-                app,
-                &args,
-                &workspace_dir,
-                protected_skill_root,
-                mission_id,
-                session_id,
-                call_id,
-                config.self_evolution_mode,
-                cancel,
+            return ToolResult::error(
+                "Error: `run_cmd` has been merged into `run_shell` — pass the whole script as \
+                 `\"code\"` (every run now goes through the fixed shell of this build).",
             )
-            .await
         }
         "skill_merge" => {
             // Maintenance-only: the tool is advertised solely by the evolution
@@ -571,5 +594,5 @@ pub async fn execute_tool(
         _ => format!("Unknown tool: {}", name),
     };
 
-    truncate_tool_output(tool_output)
+    ToolResult::report(tool_output).clipped_to_budget()
 }

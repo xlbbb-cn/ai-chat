@@ -14,6 +14,7 @@ use tauri::Manager;
 use super::emit_tool_progress;
 use super::patch::apply_unified_patch;
 use super::paths::{ensure_mutation_target_allowed, resolve_input_path, with_root_header};
+use super::result::ToolResult;
 use super::search::{
     is_probably_binary, run_integrated_search, SearchOptions, SEARCH_MAX_MATCHES,
 };
@@ -129,7 +130,170 @@ pub(crate) fn turn_needs_deliverable_reminder(session_id: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Entry point for the `file_actions` tool.
+///
+/// Split in two because the actions do not answer with the same kind of text.
+/// `read` returns the file itself, so its result can begin with anything —
+/// including the word "Error" — and only the read path can say whether the call
+/// failed. Every other action answers with a report *about* the call ("Wrote 12
+/// lines to …", "Found 3 matches", a root-header-wrapped listing), where the
+/// `Error:` prefix is an accurate failure channel, so those stay on the plain
+/// text return and the report bridge converts them.
+///
+/// Before the split, reading a log whose first line was `Error: connection
+/// refused` came back as a *failed* call: a red row in the transcript, and for
+/// a sub-agent one count against its failure budget.
 pub(super) async fn handle_file_actions(
+    app: &AppHandle,
+    args: &Value,
+    workspace_dir: &Path,
+    protected_skill_root: Option<&Path>,
+    mission_id: Option<&str>,
+    session_id: Option<&str>,
+    call_id: Option<&str>,
+    self_evolution: bool,
+    cancel: Option<&std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) -> ToolResult {
+    if args["action"].as_str().unwrap_or("") == "read" {
+        return read_action(
+            app,
+            args,
+            workspace_dir,
+            mission_id,
+            session_id,
+            call_id,
+            self_evolution,
+        )
+        .await;
+    }
+    ToolResult::report(
+        handle_other_actions(
+            app,
+            args,
+            workspace_dir,
+            protected_skill_root,
+            mission_id,
+            session_id,
+            call_id,
+            cancel,
+        )
+        .await,
+    )
+}
+
+/// `file_actions read`: the result is the file, so the verdict is decided here.
+async fn read_action(
+    app: &AppHandle,
+    args: &Value,
+    workspace_dir: &Path,
+    mission_id: Option<&str>,
+    session_id: Option<&str>,
+    call_id: Option<&str>,
+    self_evolution: bool,
+) -> ToolResult {
+    let path_str = args["path"].as_str().unwrap_or("");
+    let root_dir = workspace_dir.to_path_buf();
+    let locks = &app.state::<crate::AppState>().file_locks;
+    let start_line = args["start_line"].as_i64();
+    let end_line = args["end_line"].as_i64();
+    // The range belongs in the label: "Reading a file" says nothing about
+    // *which* part of it this call was asked for.
+    let _ = emit_tool_progress(
+        app,
+        mission_id,
+        session_id,
+        call_id,
+        format!(
+            "*Reading {}{}*\n\n",
+            path_str,
+            super::outcome::line_range_suffix(start_line, end_line)
+        ),
+    );
+    match resolve_file_action_path(path_str, &root_dir, true) {
+        Ok(p) => {
+            match fs::metadata(&p) {
+                Ok(metadata) if metadata.is_dir() => {
+                    return ToolResult::error(format!("Error: {} is a directory", path_str));
+                }
+                Err(e) => {
+                    return ToolResult::error(format!("Error reading file metadata: {}", e));
+                }
+                _ => {}
+            }
+            // The session has now seen the file's current content; later writes
+            // compare against this stamp.
+            locks.record_read(session_id, &p);
+
+            if start_line.is_none() && end_line.is_none() {
+                return match fs::read_to_string(&p) {
+                    // The content is the answer, whatever it starts with.
+                    Ok(text) => ToolResult::output(truncate_tool_output(text)),
+                    Err(err) => {
+                        // Program-side resolution: the experience registry
+                        // answers by extension/magic bytes, so this never
+                        // depends on the model guessing.
+                        let hint = if self_evolution {
+                            super::experience::unsupported_hint(app, &p)
+                        } else {
+                            None
+                        };
+                        match hint {
+                            Some(hint) => {
+                                ToolResult::error(format!("Error reading file: {err}\n\n{hint}"))
+                            }
+                            None => ToolResult::error(format!("Error reading file: {}", err)),
+                        }
+                    }
+                };
+            }
+
+            let start = start_line.unwrap_or(1);
+            let end = end_line.unwrap_or(i64::MAX);
+            if start <= 0 || end < start {
+                return ToolResult::error(
+                    "Error: invalid line range. start_line must be >= 1 and end_line must be >= start_line.",
+                );
+            }
+
+            match fs::File::open(&p) {
+                Ok(file) => {
+                    let reader = BufReader::new(file);
+                    let mut result = String::new();
+                    for (index, line) in reader.lines().enumerate() {
+                        let line_num = (index + 1) as i64;
+                        if line_num < start {
+                            continue;
+                        }
+                        if line_num > end {
+                            break;
+                        }
+                        match line {
+                            Ok(text) => {
+                                if !result.is_empty() {
+                                    result.push('\n');
+                                }
+                                result.push_str(&text);
+                            }
+                            Err(e) => {
+                                return ToolResult::error(format!("Error reading file: {}", e));
+                            }
+                        }
+                    }
+                    if result.is_empty() {
+                        ToolResult::output("(no matching lines)")
+                    } else {
+                        ToolResult::output(result)
+                    }
+                }
+                Err(e) => ToolResult::error(format!("Error opening file: {}", e)),
+            }
+        }
+        Err(e) => ToolResult::error(format_file_action_error(e)),
+    }
+}
+
+/// Every action except `read`: these answer with a report about the call.
+async fn handle_other_actions(
     app: &AppHandle,
     args: &Value,
     workspace_dir: &Path,
@@ -143,10 +307,6 @@ pub(super) async fn handle_file_actions(
     // `tool_call.id` of the call being executed, so a progress line lands on
     // that call's row when several run in parallel.
     call_id: Option<&str>,
-    // Self-evolution mode: enables the global experience registry to answer
-    // "which capability claims this file?" when a read fails on binary bytes.
-    // Off = plain `Error reading file: …`, exactly like before.
-    self_evolution: bool,
     // Background-task cancel flag. Only `search` observes it; every other
     // action is short enough to run to completion.
     cancel: Option<&std::sync::Arc<std::sync::atomic::AtomicBool>>,
@@ -166,99 +326,6 @@ pub(super) async fn handle_file_actions(
     // is told to re-read instead of silently overwriting.
     let locks = &app.state::<crate::AppState>().file_locks;
     match action {
-        "read" => {
-            let start_line = args["start_line"].as_i64();
-            let end_line = args["end_line"].as_i64();
-            // The range belongs in the label: "Reading a file" says nothing
-            // about *which* part of it this call was asked for.
-            let _ = emit_tool_progress(
-                app,
-                mission_id,
-                session_id,
-                call_id,
-                format!(
-                    "*Reading {}{}*\n\n",
-                    path_str,
-                    super::outcome::line_range_suffix(start_line, end_line)
-                ),
-            );
-            match resolve_file_action_path(path_str, &root_dir, true) {
-                Ok(p) => {
-                    match fs::metadata(&p) {
-                        Ok(metadata) if metadata.is_dir() => {
-                            return format!("Error: {} is a directory", path_str);
-                        }
-                        Err(e) => {
-                            return format!("Error reading file metadata: {}", e);
-                        }
-                        _ => {}
-                    }
-                    // The session has now seen the file's current content;
-                    // later writes compare against this stamp.
-                    locks.record_read(session_id, &p);
-
-                    if start_line.is_none() && end_line.is_none() {
-                        return match fs::read_to_string(&p) {
-                            Ok(text) => truncate_tool_output(text),
-                            Err(err) => {
-                                // Program-side resolution: the experience
-                                // registry answers by extension/magic bytes, so
-                                // this never depends on the model guessing.
-                                let hint = if self_evolution {
-                                    super::experience::unsupported_hint(app, &p)
-                                } else {
-                                    None
-                                };
-                                match hint {
-                                    Some(hint) => format!("Error reading file: {err}\n\n{hint}"),
-                                    None => format!("Error reading file: {}", err),
-                                }
-                            }
-                        };
-                    }
-
-                    let start = start_line.unwrap_or(1);
-                    let end = end_line.unwrap_or(i64::MAX);
-                    if start <= 0 || end < start {
-                        return "Error: invalid line range. start_line must be >= 1 and end_line must be >= start_line.".to_string();
-                    }
-
-                    match fs::File::open(&p) {
-                        Ok(file) => {
-                            let reader = BufReader::new(file);
-                            let mut result = String::new();
-                            for (index, line) in reader.lines().enumerate() {
-                                let line_num = (index + 1) as i64;
-                                if line_num < start {
-                                    continue;
-                                }
-                                if line_num > end {
-                                    break;
-                                }
-                                match line {
-                                    Ok(text) => {
-                                        if !result.is_empty() {
-                                            result.push('\n');
-                                        }
-                                        result.push_str(&text);
-                                    }
-                                    Err(e) => {
-                                        return format!("Error reading file: {}", e);
-                                    }
-                                }
-                            }
-                            if result.is_empty() {
-                                "(no matching lines)".to_string()
-                            } else {
-                                result
-                            }
-                        }
-                        Err(e) => format!("Error opening file: {}", e),
-                    }
-                }
-                Err(e) => format_file_action_error(e),
-            }
-        }
         "write" => {
             let content_str = args["content"].as_str().unwrap_or("");
             let _ = emit_tool_progress(app, mission_id, session_id, call_id, format!("*Writing {}*\n\n", path_str));

@@ -3881,7 +3881,7 @@ pub(super) async fn handle_memory_tool(
                 None,
             ))
             .await;
-            sections.push(format!("### {}\n{}", sub_scope, result));
+            sections.push(format!("### {}\n{}", sub_scope, result.text));
         }
 
         let merged = format!(

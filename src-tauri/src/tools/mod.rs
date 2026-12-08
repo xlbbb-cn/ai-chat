@@ -18,6 +18,7 @@ pub(crate) mod file_locks;
 pub(crate) mod memory;
 pub(crate) mod mcp_self;
 pub(crate) mod outcome;
+pub(crate) mod result;
 pub(crate) mod skill_admin;
 mod patch;
 pub(crate) mod paths;
@@ -37,6 +38,7 @@ pub(crate) use self::paths::resolve_safe_path;
 pub(crate) use self::file_actions::{reset_deliverable_turn, turn_needs_deliverable_reminder};
 pub(crate) use self::execute::*;
 pub(crate) use self::process::{decode_process_bytes, OutputDecodeHint};
+pub(crate) use self::result::ToolResult;
 pub(crate) use self::schema::*;
 
 // Re-exports for the test module below: `mod tests` still reaches the moved
