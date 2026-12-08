@@ -273,12 +273,21 @@ graph LR
 这属于参数化重复 3 行，收益低于动热路径的风险。（`image_compress` 的淘汰是按字节预算，
 本来就不是同一个模式，别并进来。）
 
-剩余 3 项：
+**已完成（本轮）**
+
+| 项 | 结果 |
+|---|---|
+| C3 `lock_recover` | **230 处**全部改走 `util::lock_recover`：毒化即恢复并 `clear_poison`（一次毒化只警告一次，不会每次取锁刷屏）。`cargo check` 零错误零告警；模块边 +13，全部是 `X -> util`，`util` 是叶子，强连通分量仍是 25 个模块 |
+| AB6 剩余 | `cloud.rs` ×2 / `update.rs` ×1 改用共享 client，期限挪到 `RequestBuilder`；`update.rs` 的 `build_client()` 整个删掉；模块边无变化 |
+
+> 计数更正：评审里写的 "197 处" 是 `rg` 的单行计数。另有 33 处链式调用被折成
+> `.lock()` / `.unwrap()` 两行，两个模式一开始都够不到（第一版转换器还因此漏报）。
+> 真实总数 **230**。
+
+**剩余 1 项**
 
 | 项 | 估时 | 注意 |
 |---|---|---|
-| C3 `lock_recover`（197 处 `.lock().unwrap()`） | 1 天 | 机械但面大；语义从"panic"变"恢复毒化"，需一处 `util::lock_recover` + 编译器逐处确认；建议单独一个 PR，不与其他改动混 |
-| AB6 剩余：`cloud.rs` ×2、`update.rs` ×1 | 0.5 天 | 它们的超时是"按请求"不是"按用途"，要挪到 `RequestBuilder`（`http.rs` 注释里已给出做法）；`planning.rs` 已经用对了 |
 | CP1 去掉 `tools/mod.rs` 的 glob 再导出 | 0.5 天 | 会级联出一批 `use` 修正，diff 大但纯机械；做完 `tools` 才第一次有内部边界 |
 
 ## 12. 与 turn-lifecycle 计划的关系（不要重复做）
