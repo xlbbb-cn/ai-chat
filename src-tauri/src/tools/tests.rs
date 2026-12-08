@@ -1028,6 +1028,34 @@ fn test_syntax_gate_leaves_control_flow_to_the_shell() {
     );
 }
 
+/// A malformed argument blob must not reach the handlers as `Null`: every one
+/// of them answers "... is required", which sends the model looking for an
+/// argument it already wrote.
+#[test]
+fn test_parse_tool_arguments_names_the_real_problem() {
+    use serde_json::json;
+    use super::parse_tool_arguments;
+
+    // No arguments at all is legitimate — providers send "" for a no-arg call.
+    assert_eq!(parse_tool_arguments("").unwrap(), json!({}));
+    assert_eq!(parse_tool_arguments("  \n ").unwrap(), json!({}));
+    assert_eq!(
+        parse_tool_arguments(r#"{"path":"a.txt"}"#).unwrap(),
+        json!({"path": "a.txt"})
+    );
+
+    let broken = parse_tool_arguments(r#"{"path": "a.txt}"#).unwrap_err();
+    assert!(
+        broken.starts_with("Error: tool arguments are not valid JSON"),
+        "{broken}"
+    );
+    // The text it received comes back with the error, not just a verdict.
+    assert!(broken.contains(r#"{"path": "a.txt}"#), "{broken}");
+
+    let wrong_shape = parse_tool_arguments("[1,2]").unwrap_err();
+    assert!(wrong_shape.contains("must be a JSON object"), "{wrong_shape}");
+}
+
 #[test]
 fn test_risk_score_calculation() {
     use super::calculate_risk_score;

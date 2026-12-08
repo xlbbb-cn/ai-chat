@@ -266,6 +266,48 @@ pub(crate) const RUN_SHELL_LANGUAGE: &str = "PowerShell (pwsh)";
 #[cfg(not(windows))]
 pub(crate) const RUN_SHELL_LANGUAGE: &str = "bash";
 
+/// Parse the `arguments` blob the model attached to a tool call.
+///
+/// Every handler indexes it by key (`args["path"]`), and the ones that find
+/// nothing answer with their own "… is required". That made a malformed blob
+/// indistinguishable from an omitted argument: the model was told a parameter
+/// it had already written was missing, so it went looking for the wrong
+/// problem and usually guessed wrong again. Naming the real defect is both
+/// true and cheaper to recover from.
+///
+/// An empty blob is not an error: providers send `""` rather than `{}` for a
+/// call that takes no arguments.
+pub(crate) fn parse_tool_arguments(args_str: &str) -> Result<Value, String> {
+    let trimmed = args_str.trim();
+    if trimmed.is_empty() {
+        return Ok(Value::Object(serde_json::Map::new()));
+    }
+    let parsed: Value = serde_json::from_str(trimmed).map_err(|err| {
+        format!(
+            "Error: tool arguments are not valid JSON: {err}. Send them again as one JSON \
+             object. Received: {}",
+            crate::util::truncate_with_ellipsis(trimmed, 300)
+        )
+    })?;
+    if parsed.is_object() {
+        return Ok(parsed);
+    }
+    // Parses, but not an object, so key lookup is Null whatever the handler
+    // asks for — same dead end as broken JSON, different cause.
+    let kind = match &parsed {
+        Value::Null => "null",
+        Value::Bool(_) => "a boolean",
+        Value::Number(_) => "a number",
+        Value::String(_) => "a string",
+        Value::Array(_) => "an array",
+        Value::Object(_) => "an object",
+    };
+    Err(format!(
+        "Error: tool arguments must be a JSON object, got {kind}. Received: {}",
+        crate::util::truncate_with_ellipsis(trimmed, 300)
+    ))
+}
+
 pub async fn execute_tool(
     app: &AppHandle,
     name: &str,
@@ -294,7 +336,10 @@ pub async fn execute_tool(
     // `file_actions` / memory / todos stay rooted at `workspace_dir`.
     working_dir: Option<&Path>,
 ) -> String {
-    let args: Value = serde_json::from_str(args_str).unwrap_or_default();
+    let args: Value = match parse_tool_arguments(args_str) {
+        Ok(args) => args,
+        Err(message) => return message,
+    };
     let ctx = ToolContext {
         app,
         workspace_dir: &workspace_dir,

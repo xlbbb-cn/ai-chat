@@ -278,8 +278,12 @@ pub(crate) async fn run_tool_call(
             if is_error { "tool_error" } else { "tool_output" },
             "tool_executor",
             name,
-            serde_json::to_string(&serde_json::from_str::<Value>(args).unwrap_or_default())
-                .unwrap_or_default(),
+            // Normalise valid JSON; keep the raw text when it does not parse —
+            // `null` in the log hides exactly the case worth reading back later.
+            serde_json::from_str::<Value>(args)
+                .ok()
+                .and_then(|parsed| serde_json::to_string(&parsed).ok())
+                .unwrap_or_else(|| args.to_string()),
             tool_result.clone(),
             if is_error {
                 Some(tool_result.clone())
