@@ -1018,6 +1018,9 @@ build produced.
    (`npm install --omit=dev` in the folder) declares, then starts the instances. Declare the
    dependencies in those files: the static import scan is not trusted (`import yaml` names
    PyYAML only by convention), so nothing is installed from it.
+   Importing the plugin's `.zip` in the plugin manager does the same runtime check and install,
+   so a dependency it declares is in place before the first start; a problem it reports means
+   the plugin is installed but stays stopped until that line is fixed.
 
 ## Rules
 

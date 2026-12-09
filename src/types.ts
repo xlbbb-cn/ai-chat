@@ -1110,6 +1110,9 @@ export interface PluginExportReport {
   bytes: number;
   /** Files left out: hidden ones, editor backups, settings without a schema. */
   skipped: number;
+  /** Paths (relative to the plugin folder) of the hidden files, editor backups
+   * and symlinks left out; a trailing `/` marks a folder. Absent on older backends. */
+  skipped_names?: string[];
   /** Secret values removed from the packed config.yaml. */
   secrets_removed: number;
   /** Whether the archive carries the plugin's settings at all. */
@@ -1126,6 +1129,21 @@ export interface PluginImportReport {
   bytes: number;
   /** Where the copy this import replaced was moved; `null` for a fresh install. */
   replaced: string | null;
+  /**
+   * What the runtime check found once the files were in place: the interpreter
+   * and the declared dependencies, installed. `null` when nothing was checked
+   * (no app-data environment). A non-empty `problems` means the plugin is
+   * installed but cannot start until each line is addressed.
+   */
+  runtime: PluginRuntimeReport | null;
+}
+
+/** One runtime preparation pass (mirrors `RuntimeReport` in Rust). */
+export interface PluginRuntimeReport {
+  /** One line per finding or command, in the order they were attempted. */
+  lines: string[];
+  /** What still has to happen before the plugin can start; each names its fix. */
+  problems: string[];
 }
 
 export type PluginInstanceState = "starting" | "ready" | "failed" | "stopped";

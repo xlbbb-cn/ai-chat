@@ -459,7 +459,9 @@ export function PluginManagerPanel() {
     /**
      * Import a `.zip` package. The backend stages the folder, validates the
      * manifest, stops the instances of a plugin it replaces and keeps the old
-     * copy under `.data/plugin-backups/` — the window only reports it.
+     * copy under `.data/plugin-backups/`. It then checks the runtime the way a
+     * spawn would (interpreter, declared dependencies) and installs what the
+     * folder declares, so the notice says whether the plugin can start.
      */
     async function handleImport() {
         setBusy("import");
@@ -483,6 +485,18 @@ export function PluginManagerPanel() {
             ];
             if (report.replaced) {
                 parts.push(t("plugins.package.importReplace", { dir: report.replaced }));
+            }
+            const runtime = report.runtime;
+            if (runtime && runtime.problems.length > 0) {
+                // Installed, but not startable: list every problem (each carries
+                // its fix) and make the notice an error so it is not missed.
+                parts.push(t("plugins.package.runtimeNotReady"));
+                parts.push(...runtime.problems);
+                notify(parts.join(" · "), "error");
+                return;
+            }
+            if (runtime) {
+                parts.push(t("plugins.package.runtimeReady"));
             }
             notify(parts.join(" · "));
         } catch (err) {
@@ -519,6 +533,19 @@ export function PluginManagerPanel() {
                 );
             } else if (!report.settings_exported) {
                 parts.push(t("plugins.package.exportedNoSettings"));
+            }
+            // Hidden files, editor backups and symlinks never travel; say which,
+            // so nobody assumes a `.env` went with the package.
+            const leftOut = report.skipped_names ?? [];
+            if (leftOut.length > 0) {
+                parts.push(
+                    t("plugins.package.exportedSkipped", {
+                        names: leftOut.join(" · "),
+                    })
+                );
+                if (leftOut.some((name) => /(^|\/)\.env($|\.)/.test(name))) {
+                    parts.push(t("plugins.package.exportedSkippedEnv"));
+                }
             }
             notify(parts.join(" · "));
         } catch (err) {
@@ -604,7 +631,7 @@ export function PluginManagerPanel() {
                     >
                         <FontAwesomeIcon icon={faBoxOpen} aria-hidden="true" />
                         {busy === "import"
-                            ? t("plugins.package.importing")
+                            ? t("plugins.package.importPreparing")
                             : t("plugins.package.import")}
                     </button>
                     <button

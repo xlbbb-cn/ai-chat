@@ -21,6 +21,7 @@ use super::{
     config, load_plugins, plugin_view, plugins_dir, slugify_segment, Plugin, PluginManifest,
     PluginView, MAX_PLUGINS,
 };
+use super::runtime::RuntimeReport;
 use serde::Serialize;
 use std::fs;
 use std::io::{Read, Write};
@@ -60,6 +61,11 @@ pub struct PluginExportReport {
     pub bytes: u64,
     /// Files left out: hidden ones, editor backups, `config.yaml` without a schema.
     pub skipped: usize,
+    /// Paths (relative to the plugin folder, `/`-separated) of the hidden files,
+    /// editor backups and symlinks left out; `config.yaml` is not listed here —
+    /// `settings_note` explains that one. A trailing `/` marks a directory.
+    #[serde(default)]
+    pub skipped_names: Vec<String>,
     /// Secret values removed from the packed `config.yaml`.
     pub secrets_removed: usize,
     /// Whether the archive carries settings at all.
@@ -77,6 +83,12 @@ pub struct PluginImportReport {
     pub bytes: u64,
     /// Where the copy this import replaced was moved; `None` for a fresh install.
     pub replaced: Option<String>,
+    /// What the runtime check found after the files landed: the interpreter the
+    /// manifest asks for and the dependencies the folder declares, installed.
+    /// `None` when the import ran without an app-data environment (the
+    /// experience-package path prepares on its own) or nothing was checked.
+    #[serde(default)]
+    pub runtime: Option<RuntimeReport>,
 }
 
 // ─── Paths and small helpers ─────────────────────────────────────────────────
@@ -116,8 +128,15 @@ pub(crate) fn is_noise(name: &str) -> bool {
     name.starts_with('.') || name.contains(".bak.")
 }
 
-/// Every file under `dir`, minus dependencies, caches and noise.
-fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
+/// Every file under `dir`, minus dependencies, caches and noise. What is left
+/// out by name (hidden files, `.bak.*`, symlinks) is recorded in `skipped`,
+/// relative to `prefix`.
+fn collect_files(
+    dir: &Path,
+    prefix: &str,
+    out: &mut Vec<PathBuf>,
+    skipped: &mut Vec<String>,
+) -> Result<(), String> {
     let entries = fs::read_dir(dir).map_err(|err| format!("read {}: {err}", dir.display()))?;
     for entry in entries {
         let entry = entry.map_err(|err| format!("read {}: {err}", dir.display()))?;
@@ -125,17 +144,24 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
         let name = entry.file_name().to_string_lossy().to_string();
         let meta =
             fs::symlink_metadata(&path).map_err(|err| format!("stat {}: {err}", path.display()))?;
+        let relative = format!("{prefix}{name}");
         // A symlink can point outside the plugin; packing it would smuggle that in.
         if meta.file_type().is_symlink() {
+            skipped.push(relative);
             continue;
         }
         if meta.is_dir() {
             if is_noise(&name) || SKIP_DIRS.iter().any(|skip| name.eq_ignore_ascii_case(skip)) {
+                if is_noise(&name) {
+                    skipped.push(format!("{relative}/"));
+                }
                 continue;
             }
-            collect_files(&path, out)?;
+            collect_files(&path, &format!("{relative}/"), out, skipped)?;
         } else if meta.is_file() && !is_noise(&name) {
             out.push(path);
+        } else if meta.is_file() {
+            skipped.push(relative);
         }
     }
     Ok(())
@@ -252,7 +278,8 @@ pub fn export_plugin(
     let (settings, secrets_removed, settings_note) = exportable_settings(plugin);
 
     let mut paths = Vec::new();
-    collect_files(&plugin.dir, &mut paths)?;
+    let mut skipped_names = Vec::new();
+    collect_files(&plugin.dir, "", &mut paths, &mut skipped_names)?;
     let mut payload: Vec<(String, PathBuf)> = Vec::new();
     let mut skipped = 0usize;
     let mut unpacked =
@@ -332,6 +359,7 @@ pub fn export_plugin(
         files,
         bytes,
         skipped,
+        skipped_names,
         secrets_removed,
         settings_exported: settings.is_some(),
         settings_note,
@@ -631,7 +659,9 @@ fn staging_root(workspace: &Path) -> Result<PathBuf, String> {
 /// after a folder has already filled the disk.
 pub(crate) fn copy_payload(source: &Path, staging: &Path) -> Result<(usize, u64), String> {
     let mut sources: Vec<PathBuf> = Vec::new();
-    collect_files(source, &mut sources)?;
+    // The archive path reports what it left out; the folder copy does not.
+    let mut skipped_names = Vec::new();
+    collect_files(source, "", &mut sources, &mut skipped_names)?;
     if sources.len() > MAX_PACKAGE_FILES {
         return Err(format!(
             "the plugin folder holds {} files; a package carries at most {MAX_PACKAGE_FILES}",
@@ -744,6 +774,7 @@ fn install_staged(
         files,
         bytes,
         replaced: backup.map(|path| path.to_string_lossy().to_string()),
+        runtime: None,
     })
 }
 
@@ -875,6 +906,16 @@ mod tests {
         // `config.yaml` is replaced by the stripped copy, not skipped.
         assert_eq!(report.skipped, 0);
         assert!(report.files >= 4);
+        // What stayed behind is named, so the panel can tell the user.
+        assert_eq!(report.skipped_names, vec![".env", "main.py.bak.1"]);
+        assert!(
+            !report
+                .skipped_names
+                .iter()
+                .any(|name| name.starts_with("node_modules")),
+            "dependency folders are not reported: {:?}",
+            report.skipped_names
+        );
 
         let names = zip_names(&dest);
         for expected in [
@@ -924,6 +965,45 @@ mod tests {
     }
 
     #[test]
+    fn export_names_the_symlinks_and_hidden_folders_it_leaves_out() {
+        let workspace = workspace("skipped-names");
+        let dir = plugins_dir(&workspace).join("links");
+        write(
+            &dir.join(MANIFEST_FILE),
+            &json!({ "id": "links", "entry": "main.js" }).to_string(),
+        );
+        write(&dir.join("main.js"), "console.log(1)\n");
+        write(&dir.join(".git/config"), "[core]\n");
+        write(&dir.join("docs/.DS_Store"), "x");
+        write(&dir.join("docs/notes.md"), "notes\n");
+        // A symlink to a file outside the plugin: never packed, and reported.
+        let outside = workspace.join("outside.txt");
+        write(&outside, "secret\n");
+        let link = dir.join("docs/link.txt");
+        if std::os::windows::fs::symlink_file(&outside, &link).is_err() {
+            // Creating symlinks needs a privilege on Windows; cover the rest.
+            return assert_eq!(
+                export_plugin(&workspace, "links", &workspace.join("links.zip"))
+                    .unwrap()
+                    .skipped_names,
+                vec![".git/", "docs/.DS_Store"]
+            );
+        }
+
+        let dest = workspace.join("links.zip");
+        let report = export_plugin(&workspace, "links", &dest).unwrap();
+        let mut names = report.skipped_names.clone();
+        names.sort();
+        assert_eq!(names, vec![".git/", "docs/.DS_Store", "docs/link.txt"]);
+        let packed = zip_names(&dest);
+        assert!(packed.iter().any(|name| name == "docs/notes.md"));
+        assert!(
+            !packed.iter().any(|name| name == "docs/link.txt"),
+            "a symlink was packed"
+        );
+    }
+
+    #[test]
     fn export_rejects_an_unknown_plugin() {
         let workspace = workspace("unknown");
         let err = export_plugin(&workspace, "nope", &workspace.join("x.zip")).unwrap_err();
@@ -952,6 +1032,21 @@ mod tests {
         let backup = second.replaced.expect("a replaced copy is kept");
         assert!(Path::new(&backup).join(MANIFEST_FILE).is_file());
         assert!(load_plugins(&workspace).get("demo").is_some());
+    }
+
+    /// The manager window reads `runtime` after a zip import; the field is
+    /// `None` until the IPC layer prepares the environment, and it is always
+    /// present on the wire so the window can tell "not checked" from "ready".
+    #[test]
+    fn import_report_serializes_the_runtime_slot() {
+        let workspace = workspace("runtime-slot");
+        demo_plugin(&workspace);
+        let archive = workspace.join("demo.zip");
+        export_plugin(&workspace, "demo", &archive).unwrap();
+        let report = import_plugin(&workspace, &archive).unwrap();
+        assert!(report.runtime.is_none());
+        let value = serde_json::to_value(&report).unwrap();
+        assert!(value.get("runtime").is_some_and(|v| v.is_null()));
     }
 
     #[test]

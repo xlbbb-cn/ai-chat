@@ -25,6 +25,7 @@
 //! command fixes it.
 
 use super::{Plugin, PluginRuntime};
+use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -38,7 +39,7 @@ const INSTALL_TIMEOUT_SECS: u64 = 240;
 const OUTPUT_TAIL_CHARS: usize = 1200;
 
 /// What one preparation step found and did.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Serialize)]
 pub struct RuntimeReport {
     /// One line per finding or command, in the order they were attempted.
     pub lines: Vec<String>,
@@ -432,5 +433,20 @@ mod tests {
         assert!(report.is_ready(), "{:?}", report.problems);
         assert!(report.lines[0].contains("exec"), "{:?}", report.lines);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The wire shape the plugin manager reads after a zip import: two plain
+    /// arrays, no derived fields.
+    #[test]
+    fn runtime_report_serializes_lines_and_problems() {
+        let mut report = RuntimeReport::default();
+        report.line("runtime: python → C:\\env\\python.exe");
+        report.problem("python deps: `requirements.txt` declares 1 package(s)");
+        let value = serde_json::to_value(&report).unwrap();
+        assert_eq!(value["lines"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            value["problems"].as_array().unwrap()[0],
+            "python deps: `requirements.txt` declares 1 package(s)"
+        );
     }
 }

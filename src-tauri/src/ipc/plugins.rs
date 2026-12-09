@@ -178,6 +178,14 @@ pub(crate) fn export_plugin_package(
 /// an instance keeps the old directory open, and Windows refuses the rename
 /// while it does. Stopping it afterwards covers a package whose id only the
 /// import could resolve.
+///
+/// Once the files are in place the runtime is prepared the way a spawn would
+/// hit it: the interpreter the manifest names, then the dependencies the folder
+/// declares (`requirements.txt`, `package.json`), installed into the mounted
+/// environment. A plugin that was running before the import is started again
+/// only when that check is clean; otherwise its instances stay stopped and
+/// `report.runtime.problems` names the fix — the same rule the experience
+/// package's `install` follows.
 #[tauri::command]
 pub(crate) async fn import_plugin_package(
     state: State<'_, AppState>,
@@ -190,7 +198,7 @@ pub(crate) async fn import_plugin_package(
         Some(id) => state.plugins.stop(id).await > 0,
         None => false,
     };
-    let report = match plugins::package::import_plugin(&workspace, source) {
+    let mut report = match plugins::package::import_plugin(&workspace, source) {
         Ok(report) => report,
         Err(err) => {
             // An import that failed must not also leave offline the plugin it
@@ -206,6 +214,26 @@ pub(crate) async fn import_plugin_package(
         }
     };
     state.plugins.stop(&report.plugin.id).await;
+
+    // Check and install the runtime against the same environment a spawn sees.
+    // No app-data directory (tests, a host without an app handle) keeps the
+    // old behaviour: files on disk, nothing checked.
+    if let Some(data_dir) = state.plugins.sink().data_dir() {
+        let registry = plugins::load_plugins(&workspace);
+        if let Some(plugin) = registry.get(&report.plugin.id) {
+            report.runtime = Some(plugins::runtime::prepare(plugin, &data_dir, true).await);
+        }
+    }
+    let ready = report.runtime.as_ref().is_none_or(|rt| rt.is_ready());
+
+    // Restore the state the import found: a plugin that was running before is
+    // started again once its runtime is clean; one that was stopped stays so.
+    if was_running && ready {
+        let registry = plugins::load_plugins(&workspace);
+        if let Some(plugin) = registry.get(&report.plugin.id) {
+            let _ = state.plugins.start(plugin).await;
+        }
+    }
     state.plugins.bump_revision();
     Ok(report)
 }
