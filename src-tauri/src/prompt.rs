@@ -1005,6 +1005,13 @@ build produced.
    `{"plugin":"<id>","tool":"<name>","args":{…}}`.
 4. The system must be enabled first (`plugins_enabled`, Settings → Run), otherwise no plugin
    tool reaches the model.
+5. A plugin that should travel: `experience` action `pack` with `{"plugin":"<id>"}` puts it in
+   a portable package, and `install` on the other machine lands it at `.data/plugins/<manifest
+   id>/`, resolves the interpreter through the app-data environment, installs what
+   `requirements.txt` (`uv pip install --python <venv python> -r …`) or `package.json`
+   (`npm install --omit=dev` in the folder) declares, then starts the instances. Declare the
+   dependencies in those files: the static import scan is not trusted (`import yaml` names
+   PyYAML only by convention), so nothing is installed from it.
 
 ## Rules
 

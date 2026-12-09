@@ -1,18 +1,23 @@
 //! The `experience` tool: query the global store and *install* a package into the
 //! workspace, where the ordinary tools run it.
 //!
-//! There is deliberately no execution here. A package is a portable folder; `install`
-//! copies its parts into `<workspace>/.data/{skills,scripts,mcp}` and from then on
-//! `use_skill`, `run_shell` and `mcp_self` do the running — the same audited
-//! paths as any other workspace artifact. `requires` is metadata for whoever installs
-//! the dependencies (the model or the user), never something this code executes.
+//! A package is a portable folder. `install` copies the `skill/`, `scripts/` and
+//! `mcp/` parts into `<workspace>/.data/{skills,scripts,mcp}`, where `use_skill`,
+//! `run_shell` and `mcp_self` do the running — the same audited paths as any other
+//! workspace artifact. The `plugin/` part is the exception that proves the rule: a
+//! plugin only works on a machine whose environment can host it, so installing one
+//! also *prepares its runtime* (`plugins::runtime` — resolve the interpreter,
+//! install the dependencies the folder declares) and starts its instances, so
+//! `plugin_<id>_<tool>` is callable in the same turn. Nothing else executes
+//! anything: `requires` stays advisory metadata for the caller.
 
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use crate::experience::{self, Experience};
+use crate::plugins;
 use crate::AppConfig;
 
 pub(crate) fn tool_definition() -> Value {
@@ -20,7 +25,7 @@ pub(crate) fn tool_definition() -> Value {
         "type": "function",
         "function": {
             "name": "experience",
-            "description": "Global experience packages (app-data, survives every workspace switch): a portable folder with a `guide.md` method, optional skill/script/MCP parts and the environment it needs; this tool never runs it. Use `search` before solving a familiar problem from scratch, `load` to read the method, `install` to copy the parts into this workspace — then run them with the ordinary tools (`use_skill`, `run_shell`, `mcp_self`). `pack` snapshots workspace artifacts into a package, `distill` folds several into one, `forget` archives one. Available only while self-evolution mode is on.",
+            "description": "Global experience packages (app-data, survives every workspace switch): a portable folder with a `guide.md` method, optional skill / scripts / MCP / plugin parts and the environment it needs. Use `search` before solving a familiar problem from scratch, `load` to read the method, `install` to put the parts into this workspace: `skill` → `.data/skills/<slug>/` (`use_skill`), `scripts` → `.data/scripts/` (`run_shell`), `mcp` → `.data/mcp/<slug>/` (register with `mcp_self`), and `plugin` → `.data/plugins/<id>/`, whose runtime `install` prepares (interpreter resolved through the app-data environment, the dependencies its `requirements.txt` / `package.json` declare installed) and whose instances it starts, so `plugin_<id>_<tool>` is callable in the same turn. `prepare_env: false` reports the install commands instead of running them, `start: false` leaves the instances stopped. `pack` snapshots workspace artifacts into a package, `distill` folds several into one, `forget` archives one. Available only while self-evolution mode is on.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -66,6 +71,18 @@ pub(crate) fn tool_definition() -> Value {
                     "mcp": {
                         "type": "string",
                         "description": "pack: workspace MCP server folder name under .data/mcp."
+                    },
+                    "plugin": {
+                        "type": "string",
+                        "description": "pack: workspace plugin folder name under .data/plugins (packed as the package's `plugin/` part, dependency noise excluded and the settings values it declares `secret` stripped)."
+                    },
+                    "prepare_env": {
+                        "type": "boolean",
+                        "description": "install: prepare the added plugin's runtime — resolve its interpreter and install the dependencies its `requirements.txt` / `package.json` declare (default true; false only reports the exact commands)."
+                    },
+                    "start": {
+                        "type": "boolean",
+                        "description": "install: start the added plugin's instances so its tools are callable at once (default true)."
                     },
                     "sources": {
                         "type": "array",
@@ -116,7 +133,7 @@ pub(crate) async fn handle(
             args["ext"].as_str().unwrap_or(""),
         ),
         "load" => load_action(&store, args["slug"].as_str().unwrap_or("").trim()),
-        "install" => install(&store, args, workspace_dir),
+        "install" => install(Some(app), &store, args, workspace_dir).await,
         "pack" => pack(&store, args, workspace_dir),
         "distill" => distill(&store, args),
         "forget" => forget(&store, args["slug"].as_str().unwrap_or("").trim()),
@@ -161,17 +178,19 @@ fn search(store: &Path, query: &str, ext: &str) -> String {
     }
 }
 
-/// Parts of a package, as they exist on disk: `skill/`, `scripts/`, `mcp/`.
+/// Parts of a package, as they exist on disk: `skill/`, `scripts/`, `mcp/`,
+/// `plugin/`.
 fn parts_of(package: &Experience) -> Vec<&'static str> {
     let mut parts = Vec::new();
-    if package.dir.join("skill").is_dir() {
-        parts.push("skill");
-    }
-    if package.dir.join("scripts").is_dir() {
-        parts.push("scripts");
-    }
-    if package.dir.join("mcp").is_dir() {
-        parts.push("mcp");
+    for (folder, name) in [
+        ("skill", "skill"),
+        ("scripts", "scripts"),
+        ("mcp", "mcp"),
+        ("plugin", "plugin"),
+    ] {
+        if package.dir.join(folder).is_dir() {
+            parts.push(name);
+        }
     }
     parts
 }
@@ -210,7 +229,18 @@ fn load_action(store: &Path, slug: &str) -> String {
     out
 }
 
-fn install(store: &Path, args: &Value, workspace_dir: &Path) -> String {
+/// Copy the parts into the workspace, then — for the `plugin/` part only — prepare
+/// the runtime it needs and start it.
+///
+/// `app` is `None` from the unit tests alone: with no app-data root there is no
+/// environment to prepare and no host to start an instance on, so the file copy is
+/// all such a run can do.
+async fn install(
+    app: Option<&AppHandle>,
+    store: &Path,
+    args: &Value,
+    workspace_dir: &Path,
+) -> String {
     let slug = args["slug"].as_str().unwrap_or("").trim();
     let Some(package) = experience::load(store, slug) else {
         return format!("Error: no experience package named '{slug}' in the store.");
@@ -231,7 +261,12 @@ fn install(store: &Path, args: &Value, workspace_dir: &Path) -> String {
                     "skill `{slug}` → `.data/skills/{slug}/` (load with `use_skill`, or read its \
                      `skill.md` with `file_actions` where `use_skill` is not offered)"
                 )),
-                Err(err) => return format!("Error: cannot install the skill part: {err}"),
+                Err(err) => {
+                    return format!(
+                        "Error: cannot install the skill part: {err}{}",
+                        partial_note(&done)
+                    )
+                }
             }
         }
     }
@@ -266,7 +301,10 @@ fn install(store: &Path, args: &Value, workspace_dir: &Path) -> String {
                     let _ = fs::rename(&target, next_backup_path(&target));
                 }
                 if let Err(err) = fs::copy(&source, &target) {
-                    return format!("Error: cannot install the script `{name}`: {err}");
+                    return format!(
+                        "Error: cannot install the script `{name}`: {err}{}",
+                        partial_note(&done)
+                    );
                 }
                 done.push(format!(
                     "script `{name}` → `.data/scripts/{name}` (then `run_shell {name} …`)"
@@ -287,7 +325,58 @@ fn install(store: &Path, args: &Value, workspace_dir: &Path) -> String {
                 Ok(()) => done.push(format!(
                     "mcp `{slug}` → `.data/mcp/{slug}/` (then register it with `mcp_self`)"
                 )),
-                Err(err) => return format!("Error: cannot install the mcp part: {err}"),
+                Err(err) => {
+                    return format!(
+                        "Error: cannot install the mcp part: {err}{}",
+                        partial_note(&done)
+                    )
+                }
+            }
+        }
+    }
+
+    // Plugin part → `.data/plugins/<id>/`, where the *manifest* names the folder (a
+    // plugin id has nothing to do with the package slug). A plugin is the one part
+    // that cannot simply be dropped in place: it only starts on a machine that can
+    // host its runtime, so the block below prepares that runtime and starts it.
+    let plugin_source = package.dir.join("plugin");
+    let mut plugin_id: Option<String> = None;
+    if plugin_source.is_dir() {
+        let Some(id) = plugins::package::dir_plugin_id(&plugin_source) else {
+            return format!(
+                "Error: cannot install the plugin part: `plugin.json` declares no usable id \
+                 (set `id`, or `name`).{}",
+                partial_note(&done)
+            );
+        };
+        let target = plugins::plugins_dir(workspace_dir).join(&id);
+        if target.exists() && !overwrite {
+            // Not clobbered, but still prepared and started below: re-running
+            // `install` is how a plugin whose environment was missing gets fixed.
+            conflicts.push(format!(
+                "plugin `{id}` (left as it is; its runtime is checked below)"
+            ));
+            plugin_id = Some(id);
+        } else {
+            match plugins::package::install_dir(workspace_dir, &plugin_source, overwrite) {
+                Ok(installed) => {
+                    let replaced = installed
+                        .replaced
+                        .as_ref()
+                        .map(|path| format!(", the copy it replaced is kept at {path}"))
+                        .unwrap_or_default();
+                    done.push(format!(
+                        "plugin `{id}` → `.data/plugins/{id}/` ({} file(s){replaced})",
+                        installed.files
+                    ));
+                    plugin_id = Some(id);
+                }
+                Err(err) => {
+                    return format!(
+                        "Error: cannot install the plugin part: {err}{}",
+                        partial_note(&done)
+                    )
+                }
             }
         }
     }
@@ -295,8 +384,66 @@ fn install(store: &Path, args: &Value, workspace_dir: &Path) -> String {
     if done.is_empty() && conflicts.is_empty() {
         return format!(
             "Error: package '{slug}' has no installable parts \
-             (expected `skill/`, `scripts/` or `mcp/` next to experience.json)."
+             (expected `skill/`, `scripts/`, `mcp/` or `plugin/` next to experience.json)."
         );
+    }
+
+    // The plugin's runtime, in the order a spawn would hit it: the interpreter the
+    // manifest asks for, then the dependencies the folder declares. A `problem`
+    // means the folder loads but cannot start, and the report names the fix.
+    let mut runtime_lines: Vec<String> = Vec::new();
+    let mut problems: Vec<String> = Vec::new();
+    let mut started = false;
+    if let Some(id) = &plugin_id {
+        let prepare_env = args["prepare_env"].as_bool().unwrap_or(true);
+        let start = args["start"].as_bool().unwrap_or(true);
+        match app.and_then(|app| app_data_root(app).map(|dir| (app, dir))) {
+            None => runtime_lines
+                .push("runtime: not prepared (this run has no app-data environment)".to_string()),
+            Some((app, data_dir)) => {
+                let registry = plugins::load_plugins(workspace_dir);
+                match registry.get(id) {
+                    None => problems.push(format!(
+                        "the installed plugin `{id}` does not load from `.data/plugins/{id}/`"
+                    )),
+                    Some(plugin) => {
+                        let prepared =
+                            plugins::runtime::prepare(plugin, &data_dir, prepare_env).await;
+                        // Starting a plugin whose interpreter or packages are missing
+                        // only produces a second, less useful error: say what is wrong
+                        // once, and let the caller start it after fixing that.
+                        let ready = prepared.is_ready();
+                        runtime_lines.extend(prepared.lines);
+                        problems.extend(prepared.problems);
+                        if !ready {
+                            runtime_lines.push(format!(
+                                "instances not started — the runtime above is not ready; \
+                                 `plugin {{\"action\":\"start\",\"id\":\"{id}\"}}` once it is"
+                            ));
+                        } else if start {
+                            match app.state::<crate::AppState>().plugins.start(plugin).await {
+                                Ok(count) => {
+                                    started = true;
+                                    runtime_lines.push(format!(
+                                        "started {count} instance(s) — tools: {}",
+                                        plugin_tool_names(id, plugin)
+                                    ));
+                                }
+                                Err(err) => problems.push(format!(
+                                    "start: {err} — fix the cause, then \
+                                     `plugin {{\"action\":\"start\",\"id\":\"{id}\"}}`"
+                                )),
+                            }
+                        } else {
+                            runtime_lines.push(format!(
+                                "instances left stopped (`start: false`): \
+                                 `plugin {{\"action\":\"start\",\"id\":\"{id}\"}}` starts them"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
     }
 
     let mut report = String::new();
@@ -315,12 +462,62 @@ fn install(store: &Path, args: &Value, workspace_dir: &Path) -> String {
     }
     if !package.manifest.requires.is_empty() {
         report.push_str(&format!(
-            "\nEnvironment (install it yourself, the package does not): {}\n",
+            "\nEnvironment the package declares (advisory; only a plugin's own \
+             `requirements.txt` / `package.json` is acted on): {}\n",
             package.manifest.requires.summary()
         ));
     }
-    report.push_str("\nNothing was executed — run it with the tools named above.");
+    if !runtime_lines.is_empty() {
+        report.push_str("\nRuntime:\n");
+        for line in &runtime_lines {
+            report.push_str(&format!("- {line}\n"));
+        }
+    }
+    if !problems.is_empty() {
+        report.push_str(
+            "\nNot ready — the folder is installed and loads, but it cannot start yet:\n",
+        );
+        for problem in &problems {
+            report.push_str(&format!("- {problem}\n"));
+        }
+        report.push_str(
+            "\nFix the item(s) above, then `plugin {\"action\":\"start\"}` (or re-run \
+             `install` with `overwrite: true`).\n",
+        );
+    } else if plugin_id.is_some() {
+        report.push_str(if started {
+            "\nThe instances are running — call `plugin_<id>_<tool>` now.\n"
+        } else {
+            "\nStart it with `plugin {\"action\":\"start\"}`.\n"
+        });
+    } else {
+        report.push_str("\nNothing was executed — run it with the tools named above.");
+    }
     report
+}
+
+/// Parts already copied when a later one fails: a one-line error must not read as
+/// "nothing happened".
+fn partial_note(done: &[String]) -> String {
+    if done.is_empty() {
+        return String::new();
+    }
+    format!("\nAlready in place before the failure:\n- {}", done.join("\n- "))
+}
+
+/// The function names the model may call once an instance is up.
+fn plugin_tool_names(id: &str, plugin: &plugins::Plugin) -> String {
+    let names: Vec<String> = plugin
+        .manifest
+        .tools
+        .iter()
+        .map(|tool| plugins::adapt_tool_name(id, &tool.name))
+        .collect();
+    if names.is_empty() {
+        "none declared".to_string()
+    } else {
+        names.join(", ")
+    }
 }
 
 fn pack(store: &Path, args: &Value, workspace_dir: &Path) -> String {
@@ -336,6 +533,7 @@ fn pack(store: &Path, args: &Value, workspace_dir: &Path) -> String {
     let data = workspace_dir.join(".data");
     let skill = args["skill"].as_str().unwrap_or("").trim();
     let mcp = args["mcp"].as_str().unwrap_or("").trim();
+    let plugin = args["plugin"].as_str().unwrap_or("").trim();
     let scripts: Vec<String> = args["scripts"]
         .as_array()
         .map(|list| {
@@ -349,6 +547,8 @@ fn pack(store: &Path, args: &Value, workspace_dir: &Path) -> String {
 
     let skill_source = if skill.is_empty() { None } else { Some(data.join("skills").join(skill)) };
     let mcp_source = if mcp.is_empty() { None } else { Some(data.join("mcp").join(mcp)) };
+    let plugin_source =
+        if plugin.is_empty() { None } else { Some(data.join("plugins").join(plugin)) };
     if let Some(source) = &skill_source {
         if !source.is_dir() {
             return format!("Error: no workspace skill `{}` (expected {})", skill, source.display());
@@ -359,14 +559,30 @@ fn pack(store: &Path, args: &Value, workspace_dir: &Path) -> String {
             return format!("Error: no workspace mcp folder `{}` (expected {})", mcp, source.display());
         }
     }
+    // A plugin folder is only a plugin when the loader would accept it; packing a
+    // folder it refuses would ship something no machine can start.
+    if let Some(source) = &plugin_source {
+        if !source.is_dir() {
+            return format!(
+                "Error: no workspace plugin folder `{plugin}` (expected {})",
+                source.display()
+            );
+        }
+        if plugins::package::dir_plugin_id(source).is_none() {
+            return format!(
+                "Error: `{plugin}` carries no usable `plugin.json` (the loader needs `id` or `name`)"
+            );
+        }
+    }
     for name in &scripts {
         if !data.join("scripts").join(name).is_file() {
             return format!("Error: no workspace script `{name}` under `.data/scripts`.");
         }
     }
-    if skill_source.is_none() && mcp_source.is_none() && scripts.is_empty() {
-        return "Error: `pack` needs at least one of `skill`, `scripts`, `mcp` — a package with \
-                no payload is a note, not an experience."
+    if skill_source.is_none() && mcp_source.is_none() && plugin_source.is_none() && scripts.is_empty()
+    {
+        return "Error: `pack` needs at least one of `skill`, `scripts`, `mcp`, `plugin` — a \
+                package with no payload is a note, not an experience."
             .to_string();
     }
 
@@ -398,6 +614,27 @@ fn pack(store: &Path, args: &Value, workspace_dir: &Path) -> String {
         if let Err(err) = copy_directory(source, &staging.join("mcp")) {
             let _ = fs::remove_dir_all(&staging);
             return format!("Error: cannot copy the mcp folder: {err}");
+        }
+    }
+    // The plugin travels with the same rules a plugin package applies: dependency
+    // and build folders (`node_modules`, `__pycache__`, `.venv`) stay behind, so a
+    // package is the plugin and not the machine it grew on.
+    let mut settings_note: Option<String> = None;
+    if let Some(source) = &plugin_source {
+        let payload = staging.join("plugin");
+        if let Err(err) = plugins::package::copy_payload(source, &payload) {
+            let _ = fs::remove_dir_all(&staging);
+            return format!("Error: cannot copy the plugin folder: {err}");
+        }
+        // A package is shared the way an export is, so its values file may not
+        // carry a value the schema marks `secret`.
+        let schema_file = plugins::package::dir_schema_file(source);
+        match plugins::package::strip_settings(&payload, schema_file.as_deref()) {
+            Ok(note) => settings_note = note,
+            Err(err) => {
+                let _ = fs::remove_dir_all(&staging);
+                return format!("Error: cannot pack the plugin settings: {err}");
+            }
         }
     }
 
@@ -476,21 +713,34 @@ fn pack(store: &Path, args: &Value, workspace_dir: &Path) -> String {
         .as_ref()
         .map(|package| package.manifest.requires.summary())
         .unwrap_or_default();
-    let mut report = format!(
-        "Packed `{slug}` ({}):\n",
-        if skill_source.is_some() {
-            format!("skill, {} script(s), mcp", scripts.len())
-        } else if mcp_source.is_some() {
-            format!("{} script(s), mcp", scripts.len())
-        } else {
-            format!("{} script(s)", scripts.len())
-        }
-    );
+    let mut parts: Vec<String> = Vec::new();
+    if skill_source.is_some() {
+        parts.push("skill".to_string());
+    }
+    if !scripts.is_empty() {
+        parts.push(format!("{} script(s)", scripts.len()));
+    }
+    if mcp_source.is_some() {
+        parts.push("mcp".to_string());
+    }
+    if plugin_source.is_some() {
+        parts.push("plugin".to_string());
+    }
+    let mut report = format!("Packed `{slug}` ({}):\n", parts.join(", "));
     if let Some(package) = &installed {
         report.push_str(&format!("- store: {}\n", package.dir.display()));
     }
     if !summary.is_empty() {
         report.push_str(&format!("- requires: {summary}\n"));
+    }
+    if plugin_source.is_some() {
+        if let Some(note) = &settings_note {
+            report.push_str(&format!("- {note}\n"));
+        }
+        report.push_str(
+            "- the plugin's runtime and the dependencies it declares travel inside `plugin/`; \
+             `install` prepares and starts them on the other machine\n",
+        );
     }
     report.push_str("- share it by copying the folder; `requires` tells the other machine what to install");
     report
@@ -541,6 +791,8 @@ fn distill(store: &Path, args: &Value) -> String {
     let mut script_names: Vec<String> = Vec::new();
     let mut has_skill = false;
     let mut has_mcp = false;
+    let mut has_plugin = false;
+    let mut plugin_notes: Vec<String> = Vec::new();
     let mut copied_scripts: Vec<String> = Vec::new();
 
     if let Some(text) = args["guide_md"].as_str() {
@@ -616,6 +868,33 @@ fn distill(store: &Path, args: &Value) -> String {
             }
             has_mcp = true;
         }
+        // A plugin is a whole program with its own id and runtime: two of them do
+        // not compose into one part the way scripts do.
+        let plugin_source = package.dir.join("plugin");
+        if plugin_source.is_dir() {
+            if has_plugin {
+                let _ = fs::remove_dir_all(&staging);
+                return "Error: only one package with a `plugin/` part can anchor a distillation"
+                    .to_string();
+            }
+            let payload = staging.join("plugin");
+            if let Err(err) = plugins::package::copy_payload(&plugin_source, &payload) {
+                let _ = fs::remove_dir_all(&staging);
+                return format!("Error: cannot copy the plugin of '{}': {err}", package.slug());
+            }
+            // A source may hold a values file that never went through `pack`;
+            // the distilled package must not carry it further.
+            let schema_file = plugins::package::dir_schema_file(&plugin_source);
+            match plugins::package::strip_settings(&payload, schema_file.as_deref()) {
+                Ok(Some(note)) => plugin_notes.push(note),
+                Ok(None) => {}
+                Err(err) => {
+                    let _ = fs::remove_dir_all(&staging);
+                    return format!("Error: cannot clean the plugin settings: {err}");
+                }
+            }
+            has_plugin = true;
+        }
     }
 
     if let Err(err) = fs::write(staging.join("guide.md"), format!("{}\n", guide.trim())) {
@@ -655,7 +934,8 @@ fn distill(store: &Path, args: &Value) -> String {
         }
     }
     let mut report = format!(
-        "Distilled `{target_slug}` from {} package(s):\n- skill: {}\n- scripts: {}\n- mcp: {}\n",
+        "Distilled `{target_slug}` from {} package(s):\n- skill: {}\n- scripts: {}\n- mcp: {}\n\
+         - plugin: {}\n",
         sources.len(),
         if has_skill { "yes" } else { "no" },
         if copied_scripts.is_empty() {
@@ -664,6 +944,7 @@ fn distill(store: &Path, args: &Value) -> String {
             copied_scripts.join(", ")
         },
         if has_mcp { "yes" } else { "no" },
+        if has_plugin { "yes" } else { "no" },
     );
     if script_names.is_empty() {
         report.push_str("- every script name was unique\n");
@@ -672,6 +953,9 @@ fn distill(store: &Path, args: &Value) -> String {
             "- dropped duplicate script names (first package wins): {}\n",
             script_names.join(", ")
         ));
+    }
+    for note in &plugin_notes {
+        report.push_str(&format!("- {note}\n"));
     }
     report.push_str(&format!(
         "- state: `draft` — run it once in a workspace, then `pack` it again as `{target_slug}` \
@@ -774,12 +1058,47 @@ fn replace_directory(
     copy_directory(source, target)
 }
 
+/// File names a package ships in `scripts/` — the flat part `install` copies, so
+/// the panel can say which of them are already here.
+fn script_names(package: &Experience) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(package.dir.join("scripts"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().is_file())
+                .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+                .filter(|name| !name.starts_with('.') && !name.contains(".bak."))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+/// Which of this package's parts the given workspace already holds.
+fn installed_parts(package: &Experience, workspace: &Path, scripts: &[String]) -> Value {
+    let data = workspace.join(".data");
+    let skill = data.join("skills").join(package.slug()).is_dir();
+    let mcp = data.join("mcp").join(package.slug()).is_dir();
+    // A plugin installs under its manifest id, not under the package slug.
+    let plugin = plugins::package::dir_plugin_id(&package.dir.join("plugin"))
+        .map(|id| plugins::plugins_dir(workspace).join(id).is_dir())
+        .unwrap_or(false);
+    let present: Vec<&String> = scripts
+        .iter()
+        .filter(|name| data.join("scripts").join(name.as_str()).is_file())
+        .collect();
+    json!({ "skill": skill, "scripts": present, "mcp": mcp, "plugin": plugin })
+}
+
 pub(crate) fn list_experiences(app: AppHandle) -> Result<Value, String> {
     let store = store_root(&app).ok_or_else(|| "the app-data directory is unavailable".to_string())?;
+    let workspace = crate::util::lock_recover(&app.state::<crate::AppState>().workspace_dir).clone();
     let rows: Vec<Value> = experience::scan(&store)
         .into_iter()
         .map(|package| {
             let parts = parts_of(&package);
+            let scripts = script_names(&package);
             json!({
                 "slug": package.slug(),
                 "title": package.manifest.title,
@@ -794,6 +1113,8 @@ pub(crate) fn list_experiences(app: AppHandle) -> Result<Value, String> {
                 "requires": package.manifest.requires,
                 "requires_summary": package.manifest.requires.summary(),
                 "parts": parts.clone(),
+                "scripts": scripts,
+                "installed": installed_parts(&package, &workspace, &scripts),
             })
         })
         .collect();
@@ -842,34 +1163,42 @@ mod tests {
         .unwrap();
     }
 
-    #[test]
-    fn install_copies_parts_into_the_workspace_and_refuses_to_clobber() {
+    #[tokio::test]
+    async fn install_copies_parts_into_the_workspace_and_refuses_to_clobber() {
         let (store, workspace) = workspace("install");
         write_package(&store, "docx-text");
 
-        let report = install(&store, &json!({ "action": "install", "slug": "docx-text" }), &workspace);
+        // `None` = no app: the copy is all a test run can do, and it must still be
+        // the same copy.
+        let report =
+            install(None, &store, &json!({ "action": "install", "slug": "docx-text" }), &workspace)
+                .await;
         assert!(report.contains("Installed `docx-text`"), "{report}");
         assert!(workspace.join(".data/skills/docx-text/skill.md").is_file());
         assert!(workspace.join(".data/scripts/docx2text.py").is_file());
         assert!(workspace.join(".data/mcp/docx-text/server.js").is_file());
 
         // A second run must not overwrite the workspace copy without `overwrite`.
-        let again = install(&store, &json!({ "action": "install", "slug": "docx-text" }), &workspace);
+        let again =
+            install(None, &store, &json!({ "action": "install", "slug": "docx-text" }), &workspace)
+                .await;
         assert!(again.contains("Already present"), "{again}");
         assert!(again.contains("script `docx2text.py`"), "{again}");
 
         // `overwrite` replaces and keeps the previous copy as `.bak.1`.
         let forced = install(
+            None,
             &store,
             &json!({ "action": "install", "slug": "docx-text", "overwrite": true }),
             &workspace,
-        );
+        )
+        .await;
         assert!(forced.contains("Installed `docx-text`"), "{forced}");
         let _ = fs::remove_dir_all(workspace.parent().unwrap());
     }
 
-    #[test]
-    fn pack_snapshots_workspace_artifacts_into_the_store() {
+    #[tokio::test]
+    async fn pack_snapshots_workspace_artifacts_into_the_store() {
         let (store, workspace) = workspace("pack");
         fs::create_dir_all(workspace.join(".data/skills/docx-text")).unwrap();
         fs::write(workspace.join(".data/skills/docx-text/skill.md"), "---\nname: docx-text\n---").unwrap();
@@ -908,7 +1237,7 @@ mod tests {
         // And installing it back into a fresh workspace restores the same layout.
         let other = workspace.parent().unwrap().join("ws2");
         fs::create_dir_all(other.join(".data")).unwrap();
-        let installed = install(&store, &json!({ "slug": "docx-text" }), &other);
+        let installed = install(None, &store, &json!({ "slug": "docx-text" }), &other).await;
         assert!(installed.contains("Installed `docx-text`"), "{installed}");
         assert!(other.join(".data/scripts/docx2text.py").is_file());
         let _ = fs::remove_dir_all(workspace.parent().unwrap());
@@ -931,6 +1260,211 @@ mod tests {
         assert!(merged.dir.join("skill/skill.md").is_file());
         assert!(merged.dir.join("mcp/server.js").is_file());
         assert_eq!(merged.manifest.when, vec!["ext:docx".to_string()]);
+        let _ = fs::remove_dir_all(store.parent().unwrap());
+    }
+
+    /// A plugin folder under `.data/plugins` packs as the `plugin/` part, minus the
+    /// dependency noise the loader would never ship.
+    #[test]
+    fn pack_carries_a_plugin_without_its_dependency_noise() {
+        let (store, workspace) = workspace("pack-plugin");
+        let source = workspace.join(".data/plugins/echo");
+        fs::create_dir_all(source.join("node_modules/left-pad")).unwrap();
+        fs::write(
+            source.join("plugin.json"),
+            json!({
+                "id": "echo",
+                "name": "Echo",
+                "runtime": "python",
+                "entry": "main.py"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(source.join("main.py"), "import os\n").unwrap();
+        fs::write(source.join("requirements.txt"), "pyyaml\n").unwrap();
+        fs::write(source.join("node_modules/left-pad/index.js"), "// dep").unwrap();
+
+        let report = pack(
+            &store,
+            &json!({ "action": "pack", "slug": "echo", "plugin": "echo" }),
+            &workspace,
+        );
+        assert!(report.contains("Packed `echo` (plugin)"), "{report}");
+
+        let package = experience::load(&store, "echo").expect("package");
+        assert!(package.dir.join("plugin/plugin.json").is_file());
+        assert!(package.dir.join("plugin/requirements.txt").is_file());
+        assert!(!package.dir.join("plugin/node_modules").exists());
+        assert!(package
+            .manifest
+            .requires
+            .tools
+            .iter()
+            .any(|tool| tool == "python"));
+        let _ = fs::remove_dir_all(workspace.parent().unwrap());
+    }
+
+    /// A package is shared the way an export is: the values file may not carry a
+    /// value the schema marks `secret`.
+    #[test]
+    fn pack_strips_secret_settings_out_of_the_plugin() {
+        let (store, workspace) = workspace("pack-plugin-secrets");
+        let source = workspace.join(".data/plugins/echo");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(
+            source.join("plugin.json"),
+            json!({ "id": "echo", "runtime": "python", "entry": "main.py" }).to_string(),
+        )
+        .unwrap();
+        fs::write(source.join("main.py"), "print(1)\n").unwrap();
+        fs::write(
+            source.join("config.schema.yaml"),
+            r#"version: 1
+title: Echo
+sections:
+  - key: main
+    title: Main
+    fields:
+      - key: token
+        type: secret
+        title: Token
+      - key: greeting
+        type: text
+        title: Greeting
+"#,
+        )
+        .unwrap();
+        fs::write(source.join("config.yaml"), "token: s3cr3t\ngreeting: hi\n").unwrap();
+
+        let report = pack(
+            &store,
+            &json!({ "action": "pack", "slug": "echo", "plugin": "echo" }),
+            &workspace,
+        );
+        assert!(report.contains("secret setting(s) removed"), "{report}");
+
+        let text = fs::read_to_string(store.join("echo/plugin/config.yaml")).expect("values");
+        assert!(!text.contains("s3cr3t"), "{text}");
+        assert!(text.contains("hi"), "{text}");
+        let _ = fs::remove_dir_all(workspace.parent().unwrap());
+    }
+
+    #[tokio::test]
+    async fn install_lands_a_plugin_under_its_manifest_id_and_refuses_to_clobber() {
+        let (store, workspace) = workspace("install-plugin");
+        let dir = store.join("echo");
+        fs::create_dir_all(dir.join("plugin")).unwrap();
+        fs::write(dir.join("guide.md"), "echo it").unwrap();
+        fs::write(
+            dir.join("plugin/plugin.json"),
+            json!({
+                "id": "echo-tool",
+                "name": "Echo",
+                "runtime": "python",
+                "entry": "main.py"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(dir.join("plugin/main.py"), "print('x')\n").unwrap();
+        fs::write(
+            dir.join(experience::MANIFEST_FILE),
+            json!({ "slug": "echo" }).to_string(),
+        )
+        .unwrap();
+
+        let report = install(None, &store, &json!({ "slug": "echo" }), &workspace).await;
+        // The folder is named by the manifest (slugified, as the loader does), never
+        // by the package slug.
+        assert!(
+            report.contains("plugin `echo_tool` → `.data/plugins/echo_tool/`"),
+            "{report}"
+        );
+        assert!(workspace.join(".data/plugins/echo_tool/plugin.json").is_file());
+        assert!(!workspace.join(".data/plugins/echo").exists());
+        // No app, no environment: the report says so instead of claiming a start.
+        assert!(report.contains("runtime: not prepared"), "{report}");
+        assert!(!report.contains("Nothing was executed"), "{report}");
+
+        let again = install(None, &store, &json!({ "slug": "echo" }), &workspace).await;
+        assert!(again.contains("Already present"), "{again}");
+        assert!(again.contains("plugin `echo_tool`"), "{again}");
+        // A conflict skips the copy but not the runtime check: re-running `install`
+        // is how a plugin whose environment was missing gets fixed.
+        assert!(again.contains("runtime: not prepared"), "{again}");
+
+        let forced = install(
+            None,
+            &store,
+            &json!({ "slug": "echo", "overwrite": true }),
+            &workspace,
+        )
+        .await;
+        assert!(forced.contains("the copy it replaced is kept at"), "{forced}");
+        let _ = fs::remove_dir_all(workspace.parent().unwrap());
+    }
+
+    /// A `plugin/` folder nobody can identify must not be copied: the loader would
+    /// refuse it afterwards, on a machine that has no idea where it came from.
+    #[tokio::test]
+    async fn a_plugin_part_the_loader_would_refuse_installs_nothing() {
+        let (store, workspace) = workspace("install-bad-plugin");
+        let dir = store.join("nameless");
+        fs::create_dir_all(dir.join("plugin")).unwrap();
+        fs::write(dir.join("plugin/plugin.json"), "{ \"id\": \"\" }").unwrap();
+        fs::write(
+            dir.join(experience::MANIFEST_FILE),
+            json!({ "slug": "nameless" }).to_string(),
+        )
+        .unwrap();
+
+        let report = install(None, &store, &json!({ "slug": "nameless" }), &workspace).await;
+        assert!(report.starts_with("Error: cannot install the plugin part"), "{report}");
+        assert!(!workspace.join(".data/plugins").exists());
+        let _ = fs::remove_dir_all(workspace.parent().unwrap());
+    }
+
+    /// Two plugins are two programs with their own ids and runtimes: they do not
+    /// fold together the way scripts do.
+    #[test]
+    fn distill_accepts_one_plugin_part_and_carries_it() {
+        let (store, _workspace) = workspace("distill-plugin");
+        write_package(&store, "docx-text");
+        write_package(&store, "pdf-text");
+        for (slug, id) in [("docx-text", "docx"), ("pdf-text", "pdf")] {
+            let dir = store.join(slug).join("plugin");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("plugin.json"),
+                json!({ "id": id, "runtime": "python", "entry": "main.py" }).to_string(),
+            )
+            .unwrap();
+            fs::write(dir.join("main.py"), "print(1)\n").unwrap();
+        }
+        // Only one MCP server may survive, so drop one before testing the plugin rule.
+        let _ = fs::remove_dir_all(store.join("pdf-text/mcp"));
+
+        let blocked = distill(
+            &store,
+            &json!({ "slug": "both", "sources": ["docx-text", "pdf-text"] }),
+        );
+        assert!(
+            blocked.contains("only one package with a `plugin/` part"),
+            "{blocked}"
+        );
+        // Both sources are still there: a refused distillation moves nothing.
+        assert!(store.join("docx-text/plugin/plugin.json").is_file());
+
+        let _ = fs::remove_dir_all(store.join("pdf-text/plugin"));
+        let _ = fs::remove_dir_all(store.join("docx-text/mcp"));
+        let report = distill(
+            &store,
+            &json!({ "slug": "with-plugin", "sources": ["docx-text", "pdf-text"] }),
+        );
+        assert!(report.contains("- plugin: yes"), "{report}");
+        assert!(store.join("with-plugin/plugin/plugin.json").is_file());
+        assert!(store.join("with-plugin/plugin/main.py").is_file());
         let _ = fs::remove_dir_all(store.parent().unwrap());
     }
 }

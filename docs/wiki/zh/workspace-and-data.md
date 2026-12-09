@@ -110,7 +110,7 @@ Windows 上该目录带隐藏属性；macOS/Linux 靠点前缀隐藏。
 | `sub_agents.json` | 子智能体与编排 |
 | `agents/` | `llm` 智能体定义（Markdown）+ `index.yaml` 发现清单 |
 | `backgrounds/` | 聊天区背景照片（从原图复制进来，按 `chat-background-<id>` 命名，内置壁纸也在这里） |
-| `experiences/` | 全局经验包 `experiences/<slug>/`：`guide.md` + 可选的 skill / scripts / mcp 部件，跨工作区保留 |
+| `experiences/` | 全局经验包 `experiences/<slug>/`：`guide.md` + 可选的 skill / scripts / mcp / plugin 部件，跨工作区保留 |
 | `shadow/` | 主实例锁 + 每个额外窗口一份分叉配置 |
 | `app-<日期>.log` | Debug 构建日志，一天一个文件（Release 默认不写） |
 | `workspace/` | 默认工作区 |

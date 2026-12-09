@@ -162,20 +162,22 @@ experiences/<slug>/
   skill/        optional skill part (usable with use_skill once installed)
   scripts/      optional scripts (on the `run_shell` PATH once installed in .data/scripts)
   mcp/          optional MCP server (served by mcp_self once in .data/mcp)
+  plugin/       optional plugin (a whole `.data/plugins/<id>/` folder, started by install)
 ```
 
-The `experience` tool (self-evolution mode only) drives it and **never executes anything**:
+The `experience` tool (self-evolution mode only) drives it. Nothing executes except the
+`plugin/` part, which the app starts because a plugin has no other way to run:
 
 | Action | What it does |
 | --- | --- |
 | `search` | Match titles and matchers (`ext:docx`, `mime:…`, `magic:…`, `name:*.pdf`, `tag:…`) — search before solving from scratch |
 | `load` | Read `guide.md` — the method itself, no execution |
-| `install` | Copy the parts into the current workspace's `.data/{skills,scripts,mcp}` (a same-name part is replaced and the old copy kept as `.bak.n`); `use_skill` / `run_shell` / `mcp_self` then run them like any other workspace artifact |
-| `pack` | Snapshot workspace skills / scripts / an MCP server into a package |
+| `install` | Copy the parts into the current workspace's `.data/{skills,scripts,mcp}` (a same-name part is replaced and the old copy kept as `.bak.n`); `use_skill` / `run_shell` / `mcp_self` then run them like any other workspace artifact. A `plugin/` part goes to `.data/plugins/<manifest id>/`, and its runtime is prepared there: the interpreter its `plugin.json` asks for is resolved through the app-data environment, whatever its `requirements.txt` / `package.json` declares is installed, and its instances are started, so `plugin_<id>_<tool>` answers immediately (`prepare_env: false` only prints those commands, `start: false` leaves it stopped) |
+| `pack` | Snapshot workspace skills / scripts / an MCP server / a plugin into a package (a plugin travels without `node_modules`, `__pycache__` or `.venv`) |
 | `distill` | Fold several packages into one (sources are archived unless `keep_sources`) |
 | `forget` | Archive a package |
 
-The panel is **Settings → Debug → Monitors → Experience packages** (it exists only while self-evolution mode is on). Each row shows the parts (skill / scripts / mcp), matchers, tool count, source workspace, `requires` (the packing machine's snapshot), and a **this-machine** check that reports how many dependencies are missing — installing them is your job, because a package never runs a check itself. Packages can also be **archived** here.
+The panel is **Settings → Debug → Monitors → Experience packages** (it exists only while self-evolution mode is on). Each row shows the parts (skill / scripts / mcp / plugin), which of them are already installed in this workspace, matchers, tool count, source workspace, `requires` (the packing machine's snapshot), and a **this-machine** check that reports how many dependencies are missing — installing those is your job, except for a plugin's own declared dependency files, which `install` acts on. Packages can also be **archived** here.
 
 Relation to skills: a package may **contain** a skill, but the two are not the same thing — a skill has no cross-workspace location, a package does.
 

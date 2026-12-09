@@ -22,7 +22,9 @@ pub(crate) mod result;
 pub(crate) mod skill_admin;
 mod patch;
 pub(crate) mod paths;
-mod process;
+// Visible to the plugin runtime, which installs a plugin's declared
+// dependencies through the same shell + mounts `run_shell` uses.
+pub(crate) mod process;
 mod risk;
 mod schema;
 mod search;

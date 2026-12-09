@@ -903,6 +903,7 @@ const en = {
     installedNone: "not installed in this workspace",
     partSkill: "skill",
     partMcp: "mcp",
+    partPlugin: "plugin",
     labelRequires: "Requires",
     requiresNone: "none recorded",
     requiresFrom: "snapshot from {host}",

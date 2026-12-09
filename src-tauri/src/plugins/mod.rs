@@ -37,6 +37,7 @@ pub mod instance;
 pub mod link;
 pub mod manager;
 pub mod package;
+pub mod runtime;
 #[cfg(test)]
 mod tests;
 pub mod tool;

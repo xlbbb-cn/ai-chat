@@ -205,7 +205,7 @@ mcp_servers.json        MCP 服务器
 sub_agents.json         子智能体 + 编排
 agents/...              `llm` 智能体定义（应用级，Markdown）
 backgrounds/...         聊天区背景照片（应用级）
-experiences/...         全局经验包（应用级，`guide.md` + 可选的 skill/scripts/mcp 部件）
+experiences/...         全局经验包（应用级，`guide.md` + 可选的 skill/scripts/mcp/plugin 部件）
 workspace/memory/...    当前工作区记忆
 workspace/todos/...     当前工作区待办
 workspace/skills/...    当前工作区技能

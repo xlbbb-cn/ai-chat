@@ -74,6 +74,7 @@ export function ExperiencePanel({ onClose, refreshKey = 0 }: Props) {
     const done: string[] = [];
     if (row.installed?.skill) done.push(t("experiencePanel.partSkill"));
     if (row.installed?.mcp) done.push(t("experiencePanel.partMcp"));
+    if (row.installed?.plugin) done.push(t("experiencePanel.partPlugin"));
     for (const name of row.installed?.scripts ?? []) done.push(name);
     return done.length > 0 ? done.join(" · ") : t("experiencePanel.installedNone");
   }

@@ -802,6 +802,7 @@ const zhTW: Messages = {
     installedNone: "目前工作區未安裝",
     partSkill: "技能",
     partMcp: "MCP",
+    partPlugin: "外掛",
     labelRequires: "環境需求",
     requiresNone: "未記錄",
     requiresFrom: "快照來自 {host}",

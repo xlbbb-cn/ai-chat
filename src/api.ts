@@ -629,7 +629,7 @@ export interface ExperienceRow {
   /** Script file names the package ships in `scripts/`. */
   scripts: string[];
   /** Which parts `experience install` already copied into the current workspace. */
-  installed: { skill: boolean; scripts: string[]; mcp: boolean };
+  installed: { skill: boolean; scripts: string[]; mcp: boolean; plugin: boolean };
 }
 
 export interface ExperienceRegistry {

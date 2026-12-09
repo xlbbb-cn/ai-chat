@@ -205,7 +205,7 @@ mcp_servers.json        MCP servers
 sub_agents.json         sub-agents + orchestration
 agents/...              `llm` agent definitions (app-wide, Markdown)
 backgrounds/...         chat background photo (app-wide)
-experiences/...         global experience packages (app-wide: `guide.md` + optional skill/scripts/mcp parts)
+experiences/...         global experience packages (app-wide: `guide.md` + optional skill/scripts/mcp/plugin parts)
 workspace/memory/...    current workspace memory
 workspace/todos/...     current workspace todos
 workspace/skills/...    current workspace skills

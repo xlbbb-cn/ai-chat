@@ -347,6 +347,16 @@ pub fn self_evolution_prompt(
          for the server."
     };
 
+    // The plugin part is the one `install` leaves running, so both audiences are
+    // told to call its tools instead of starting anything themselves.
+    let experience_plugin = "The `plugin/` part is the exception: `install` resolves the \
+        interpreter its manifest asks for through the app-data environment, installs what its \
+        `requirements.txt` / `package.json` declares and starts the instances, so \
+        `plugin_<id>_<tool>` answers in the same turn (`prepare_env: false` only reports those \
+        commands, `start: false` leaves them stopped). A report line starting with `Not ready` \
+        means the folder is installed but cannot start: fix what it names, then `plugin` action \
+        `start`.";
+
     // The hint claim must agree with the request pipeline: with `memory_hint`
     // off, no titles are prepended and the text must not say they are.
     let hint_clause = if memory_hint {
@@ -405,13 +415,14 @@ pub fn self_evolution_prompt(
         out.push_str(&format!(
             "EXPERIENCE PACKAGES (global, app-data top level): `experience` reaches \
          `<app_data>/experiences/<slug>/` — a portable folder with a `guide.md` plus optional \
-         `skill/`, `scripts/` and `mcp/` parts, and it survives every workspace switch. The tool \
-         never executes anything. `search` before re-solving a familiar problem from scratch, \
-         `load` to read the method, `install` to copy the parts into this workspace — {experience_run} \
-         `pack` snapshots workspace artifacts into a package, `distill` folds several into one, \
-         `forget` archives one. Matchers are program-side (`ext:docx`, `magic:504b0304:word/`, \
-         `mime:…`, `name:…`, `tag:…`). `requires` lists what the machine needs — installing it is \
-         your job, and the package never runs anything to find out.\n\n",
+         `skill/`, `scripts/`, `mcp/` and `plugin/` parts, and it survives every workspace switch. \
+         `search` before re-solving a familiar problem from scratch, `load` to read the method, \
+         `install` to copy the parts into this workspace — {experience_run} {experience_plugin} \
+         `pack` snapshots workspace artifacts into a package (`skill`, `scripts`, `mcp`, \
+         `plugin`), `distill` folds several into one, `forget` archives one. Matchers are \
+         program-side (`ext:docx`, `magic:504b0304:word/`, `mime:…`, `name:…`, `tag:…`). \
+         `requires` lists what the machine needs — for anything but a plugin's own declared \
+         dependencies, installing it is your job and nothing runs a probe to find out.\n\n",
         ));
     }
 

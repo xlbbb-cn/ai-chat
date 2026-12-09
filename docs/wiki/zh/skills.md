@@ -162,20 +162,21 @@ experiences/<slug>/
   skill/        可选的技能部件（装进工作区后 use_skill 可用）
   scripts/      可选脚本（装进 .data/scripts 后位于 `run_shell` 的 PATH 上）
   mcp/          可选 MCP 服务器（装进 .data/mcp 后由 mcp_self 托管）
+  plugin/       可选插件（一个完整的 `.data/plugins/<id>/` 目录，由 install 负责启动）
 ```
 
-`experience` 工具（只在自我进化模式下出现）负责它，且**从不执行任何东西**：
+`experience` 工具（只在自我进化模式下出现）负责它。除了 `plugin/` 部件，它不执行任何东西；插件之所以例外，是因为插件没有别的运行方式：
 
 | 动作 | 作用 |
 | --- | --- |
 | `search` | 按标题与 matchers（`ext:docx`、`mime:…`、`magic:…`、`name:*.pdf`、`tag:…`）搜索，先搜再动手 |
 | `load` | 读 `guide.md`——方法本身，不含任何执行 |
-| `install` | 把部件复制进当前工作区的 `.data/{skills,scripts,mcp}`（同名覆盖时旧副本留 `.bak.n`），之后由 `use_skill` / `run_shell` / `mcp_self` 照常运行 |
-| `pack` | 把工作区里已有的技能 / 脚本 / MCP 服务器快照成一个包 |
+| `install` | 把部件复制进当前工作区的 `.data/{skills,scripts,mcp}`（同名覆盖时旧副本留 `.bak.n`），之后由 `use_skill` / `run_shell` / `mcp_self` 照常运行。`plugin/` 部件落到 `.data/plugins/<manifest 的 id>/` 并就地准备运行时：按 `plugin.json` 声明的解释器经应用数据环境解析，安装它 `requirements.txt` / `package.json` 里声明的依赖，然后启动实例，`plugin_<id>_<tool>` 当场可调（`prepare_env: false` 只打印这些命令，`start: false` 不启动） |
+| `pack` | 把工作区里已有的技能 / 脚本 / MCP 服务器 / 插件快照成一个包（插件打包不带 `node_modules`、`__pycache__`、`.venv`） |
 | `distill` | 把几个包折成一个（默认归档源包，`keep_sources` 可保留） |
 | `forget` | 归档一个包 |
 
-面板在 **设置 → 调试 → 监视器 → 全局经验包**（只在自我进化模式开着时出现）。每行给出部件（skill / scripts / mcp）、matchers、工具数、来源工作区、`requires`（打包那台机器的快照）以及「本机」检查：缺依赖时显示差几项，而依赖装不装是你的活——包自己从不跑检查。这里也能**归档**一个包。
+面板在 **设置 → 调试 → 监视器 → 全局经验包**（只在自我进化模式开着时出现）。每行给出部件（skill / scripts / mcp / plugin）、其中哪些已经装进当前工作区、matchers、工具数、来源工作区、`requires`（打包那台机器的快照）以及「本机」检查：缺依赖时显示差几项——这些依赖装不装是你的活，只有插件自己声明的依赖文件是 `install` 会动手的部分。这里也能**归档**一个包。
 
 与技能的关系：包可以**包含**技能，但两者不是一回事——技能没有跨工作区的位置，经验包才有。
 

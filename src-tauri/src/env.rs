@@ -132,7 +132,18 @@ fn python_file_name() -> &'static str {
 
 /// The interpreter a venv exposes on this platform.
 pub fn venv_python(env_root: &Path) -> PathBuf {
-    venv_bin_dir(&venv_dir(env_root)).join(python_file_name())
+    venv_interpreter(&venv_dir(env_root))
+}
+
+/// The interpreter *inside* a venv directory (what [`mounted_venv`] and
+/// [`flagged_venv`] return), for a caller that holds the venv itself rather
+/// than the `<env root>` [`venv_python`] takes.
+///
+/// A package that has to be installed into the mounted environment (`uv pip
+/// install --python <this>`) names this path, so it must be the same
+/// interpreter the shells and plugin children get.
+pub fn venv_interpreter(venv: &Path) -> PathBuf {
+    venv_bin_dir(venv).join(python_file_name())
 }
 
 /// The version recorded in the venv's `pyvenv.cfg` (`version_info = 3.13.13`).

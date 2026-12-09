@@ -1,9 +1,11 @@
 //! Experience packages: the global, portable store at `<app_data>/experiences/<slug>/`.
 //!
-//! A package is **data**, not an execution engine: `experience.json` (metadata), `guide.md`
-//! (the method) and the optional payload folders `skill/`, `scripts/`, `mcp/`. The
-//! `experience` tool only searches, loads and copies parts into a workspace; the ordinary
-//! tools (`use_skill`, `run_shell`, `mcp_self`) then run them. Nothing here spawns a process.
+//! A package is **data**: `experience.json` (metadata), `guide.md` (the method) and the
+//! optional payload folders `skill/`, `scripts/`, `mcp/`, `plugin/`. The `experience` tool
+//! searches, loads and copies parts into a workspace; the ordinary tools (`use_skill`,
+//! `run_shell`, `mcp_self`) then run them, and the one part the app starts itself — a
+//! plugin, through `plugins::runtime` and `PluginHost::start` — is handed to the plugin
+//! subsystem rather than spawned here. Nothing in this module starts a process.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

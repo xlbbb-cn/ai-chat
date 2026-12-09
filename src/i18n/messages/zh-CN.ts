@@ -802,6 +802,7 @@ const zhCN: Messages = {
     installedNone: "当前工作区未安装",
     partSkill: "技能",
     partMcp: "MCP",
+    partPlugin: "插件",
     labelRequires: "环境需求",
     requiresNone: "未记录",
     requiresFrom: "快照来自 {host}",
