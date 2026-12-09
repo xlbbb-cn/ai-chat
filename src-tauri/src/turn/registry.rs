@@ -249,6 +249,22 @@ fn takeover_effect(
     }
 }
 
+/// Whether a registered base still counts as *working* for the interface: its
+/// answer is still streaming and nobody has asked it to stop.
+///
+/// The entry outlives both facts on purpose — it owns the turn-end teardown
+/// (background tasks, serve processes, the private MCP pool) and it is what
+/// `is_active` / `streaming` / the transcript guards read. What it must not do
+/// is keep the History badge, its running clock or a re-attach alive after the
+/// turn is over for the user. A turn that announced `chat-done` is only cleaning
+/// up; a turn the user stopped is waiting for its last request or a blocking
+/// tool to return. Either can take minutes, and the whole time the composer is
+/// back to Send — a badge counting through that is the interface claiming
+/// something is still happening.
+fn turn_is_running(announced: bool, cancelled: bool) -> bool {
+    !announced && !cancelled
+}
+
 #[derive(Default)]
 pub struct TurnRegistry {
     inner: Mutex<HashMap<String, Arc<LlmTurn>>>,
@@ -514,19 +530,32 @@ impl TurnRegistry {
             .unwrap_or(false)
     }
 
-    /// Running turns, oldest first — the History panel's badge source.
+    /// The turns still working in this window, oldest first — the History
+    /// panel's badge source.
+    ///
+    /// A base that announced its end or was stopped is left out (see
+    /// [`turn_is_running`]): it may still be unwinding, but there is nothing
+    /// left to watch, stop or re-attach to.
     pub fn list(&self) -> Vec<ActiveTurnInfo> {
         let Ok(map) = self.inner.lock() else {
             return Vec::new();
         };
-        let mut turns: Vec<ActiveTurnInfo> = map.values().map(|turn| turn.info()).collect();
+        let mut turns: Vec<ActiveTurnInfo> = map
+            .values()
+            .filter(|turn| turn_is_running(turn.announced(), turn.is_cancelled()))
+            .map(|turn| turn.info())
+            .collect();
         turns.sort_by_key(|turn| turn.started_at_ms);
         turns
     }
 
-    /// Full live snapshot of one session's running turn, or `None`.
+    /// Full live snapshot of one session's running turn, or `None` — also when
+    /// that turn is only unwinding. Re-attaching to a turn the user stopped
+    /// would give the conversation a live bubble and a Stop button pointing at
+    /// nothing (see [`turn_is_running`]).
     pub fn snapshot(&self, session_id: &str) -> Option<TurnSnapshot> {
-        Some(self.get(session_id)?.snapshot())
+        let turn = self.get(session_id)?;
+        turn_is_running(turn.announced(), turn.is_cancelled()).then(|| turn.snapshot())
     }
 }
 
@@ -638,5 +667,22 @@ mod tests {
         assert!(!super::super::entry_is_abandoned(true, true));
         // Claimed and the token is gone: nothing will ever finish this turn.
         assert!(super::super::entry_is_abandoned(false, false));
+    }
+
+    /// A Stop — or an answered turn — ends the badge at that instant, even
+    /// though the base stays published until its in-flight request or tool
+    /// returns: `list_active_turns`, the reconcile merge and
+    /// `get_turn_snapshot` all go through this rule, so no running clock can
+    /// outlive the click that ended the turn.
+    #[test]
+    fn a_stopped_or_answered_turn_is_no_longer_running_for_the_interface() {
+        // Still working: the only case the badge may count for.
+        assert!(turn_is_running(false, false));
+        // Stop pressed — the turn may still sit inside a provider request.
+        assert!(!turn_is_running(false, true));
+        // Answered, now only tearing down its own resources.
+        assert!(!turn_is_running(true, false));
+        // Answered and stopped: nothing is left to report either way.
+        assert!(!turn_is_running(true, true));
     }
 }

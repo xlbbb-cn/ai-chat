@@ -421,7 +421,6 @@ pub(crate) async fn chat_completion(
         auto_plan,
         embedded_agent_ids,
         turn,
-        model,
     ));
     Ok(StartOutcome::Started { turn_id })
 }
@@ -440,10 +439,8 @@ async fn run_turn_task(
     auto_plan: Option<bool>,
     embedded_agent_ids: Option<Vec<String>>,
     turn: std::sync::Arc<crate::turn::LlmTurn>,
-    model: String,
 ) {
     let state = app.state::<AppState>();
-    let turn_id = turn.turn_id.clone();
     // From here on this future IS the turn: the token lives exactly as long as
     // this task does, so a turn that dies without reaching its cleanup (a
     // dropped future, a panic the backstop misses) is recognisable as
@@ -521,19 +518,7 @@ async fn run_turn_task(
         }
     }
 
-    let started_at_ms = turn.started_at_ms;
-    crate::events::emit(
-        &app,
-        crate::events::TURN_STATE,
-        crate::events::TurnState {
-            session_id: session_id.clone(),
-            turn_id: turn_id.clone(),
-            running: true,
-            started_at_ms,
-            model: model.clone(),
-            reasoning_effort: turn.reasoning_effort(),
-        },
-    );
+    crate::events::emit(&app, crate::events::TURN_STATE, turn.turn_state(true));
 
     let result = run_chat_turn(
         app.clone(),

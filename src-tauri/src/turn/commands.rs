@@ -26,11 +26,26 @@ pub(crate) fn stop_chat_completion(
     state: State<'_, AppState>,
     session_id: String,
 ) -> bool {
+    // The base this click stops, read before the cancel: a newer turn may take
+    // the session over while this one unwinds, and the terminal event below has
+    // to name the turn the user actually stopped.
+    let stopping = state.turns.get(&session_id);
     // `false` = no turn was published for this session. The UI uses that to
     // drop a badge whose turn is already gone instead of pressing Stop into an
     // empty registry forever. The teardown below still runs: whatever a dying
     // turn left behind (background tasks, a hold, a half-done plan) must go.
     let found = state.turns.cancel(&session_id);
+    // Tell the interface the turn is over NOW, not when it finishes unwinding.
+    // Cancel only raises a flag the turn polls at its next loop boundary, and
+    // the boundary it can be sitting in is minutes wide — a provider response to
+    // a large request, a foreground tool call. Until this event the History
+    // badge (fed by `list_active_turns`), its running clock and the snapshot a
+    // window re-attaches to all kept reporting the turn as running, while the
+    // composer was already back to Send. The turn's own terminal event repeats
+    // this payload; the webview settles an entry once, so the repeat is a no-op.
+    if let Some(turn) = stopping.filter(|_| found) {
+        crate::events::emit(&app, events::TURN_STATE, turn.turn_state(false));
+    }
     // Background tasks must die immediately, not at the next loop iteration:
     // a foreground tool may still be blocking the turn. Only this session's
     // tasks are touched.

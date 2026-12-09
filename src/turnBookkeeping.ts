@@ -110,11 +110,18 @@ export type ReconciledTurn = {
  * An entry the list agrees about keeps its object identity, and an unchanged
  * merge returns `prev` itself: this runs every 10 s while a turn streams, and a
  * fresh object would re-render the whole window each time for no change.
+ *
+ * `stopped` maps a conversation to the turn id the user pressed Stop on. The
+ * backend keeps that turn in its registry until it unwinds — a provider request
+ * or a blocking tool can take minutes — and a list asked *before* the click
+ * still names it. Neither may hand the turn back to the interface: the badge,
+ * its clock and the Stop button were dropped by the click itself.
  */
 export function mergeRunningSessions(
   prev: Record<string, RunningSession>,
   turns: ReconciledTurn[],
   askedAt: number,
+  stopped?: Map<string, string>,
 ): Record<string, RunningSession> {
   const live = new Set(turns.map((turn) => turn.session_id));
   const next: Record<string, RunningSession> = {};
@@ -125,6 +132,8 @@ export function mergeRunningSessions(
   for (const turn of turns) {
     // The local entry wins: it is the one the turn's own events keep updating.
     if (next[turn.session_id]) continue;
+    // A turn the user stopped stays stopped, whatever the registry still holds.
+    if (stopped?.get(turn.session_id) === turn.turn_id) continue;
     next[turn.session_id] = {
       turn_id: turn.turn_id,
       started_at_ms: turn.started_at_ms,
@@ -146,4 +155,28 @@ export function mergeRunningSessions(
     if (same) return prev;
   }
   return next;
+}
+
+/**
+ * Forget the Stop marks the backend no longer lists.
+ *
+ * A mark has to survive exactly as long as the registry keeps publishing the
+ * turn it names: once that turn is gone (or the session moved on to a different
+ * turn id) the mark can hide nothing, and keeping it would grow the map by one
+ * entry per stopped turn of the session. Returns `stopped` itself when nothing
+ * changed, so the caller's ref never churns for free.
+ */
+export function pruneStoppedTurns(
+  stopped: Map<string, string>,
+  turns: ReconciledTurn[],
+): Map<string, string> {
+  if (stopped.size === 0) return stopped;
+  const listed = new Map(turns.map((turn) => [turn.session_id, turn.turn_id]));
+  let next: Map<string, string> | null = null;
+  for (const [sessionId, turnId] of stopped) {
+    if (listed.get(sessionId) === turnId) continue;
+    next ??= new Map(stopped);
+    next.delete(sessionId);
+  }
+  return next ?? stopped;
 }

@@ -286,18 +286,11 @@ fn announce_end(app: &AppHandle, turn: &LlmTurn) {
     // newer turn that took the session over keeps its own entry, and so does
     // every turn of another session.
     state.close_open_turn(&turn.turn_id);
-    crate::events::emit(
-        app,
-        events::TURN_STATE,
-        events::TurnState {
-            session_id: turn.session_id.clone(),
-            turn_id: turn.turn_id.clone(),
-            running: false,
-            started_at_ms: turn.started_at_ms,
-            model: turn.model.clone(),
-            reasoning_effort: turn.reasoning_effort(),
-        },
-    );
+    // The same payload the Stop button already sent when the user pressed it
+    // (see `turn::commands::stop_chat_completion`): a turn that is only
+    // unwinding keeps its registry entry, and this is the step that closes the
+    // window's running entry for good.
+    crate::events::emit(app, events::TURN_STATE, turn.turn_state(false));
 }
 
 /// Finish a turn whose owning task disappeared (see

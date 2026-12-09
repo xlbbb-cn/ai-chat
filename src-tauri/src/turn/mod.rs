@@ -292,6 +292,25 @@ impl LlmTurn {
 
     // ── Turn-scoped emission ────────────────────────────────────────────────
 
+    /// The `turn-state` payload for this turn: `running: true` when it starts,
+    /// `false` when it settles.
+    ///
+    /// One constructor for every publisher — the start in `llm_complete`, the
+    /// end in [`super::lifecycle`], and the Stop button in [`super::commands`] —
+    /// because the webview pairs the two halves by `turn_id` and settles an
+    /// entry once: a terminal payload whose id, model or start disagreed with
+    /// the running one would leave the entry (and its clock) standing.
+    pub fn turn_state(&self, running: bool) -> events::TurnState {
+        events::TurnState {
+            session_id: self.session_id.clone(),
+            turn_id: self.turn_id.clone(),
+            running,
+            started_at_ms: self.started_at_ms,
+            model: self.model.clone(),
+            reasoning_effort: self.reasoning_effort(),
+        }
+    }
+
     /// Emit a `chat-token` delta, accumulating it into the live snapshot on
     /// the way out (system notices take this path; streamed model tokens go
     /// through [`TurnProgressSink`] so there is one writer).

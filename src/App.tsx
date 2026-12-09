@@ -17,6 +17,7 @@ import {
   gatesBySession,
   gateKey,
   mergeRunningSessions,
+  pruneStoppedTurns,
   putGate,
   type RunningSession,
 } from "./turnBookkeeping";
@@ -2062,6 +2063,26 @@ export default function App() {
     });
   }, []);
 
+  /**
+   * Conversation → the turn id the user pressed Stop on.
+   *
+   * Stop ends the turn for this window at the click, but the backend keeps the
+   * turn published until it unwinds, and a reconcile asked *before* the click
+   * still names it. Without this mark the merge would hand the turn straight
+   * back — restoring a badge whose clock counts through a turn the user already
+   * ended. A mark is forgotten as soon as the backend stops listing that very
+   * turn id (`pruneStoppedTurns`), so it can never hide a newer turn.
+   */
+  const stoppedTurnsRef = useRef(new Map<string, string>());
+
+  /** Remember a user-initiated stop so no sweep can resurrect its badge. */
+  const markTurnStopped = useCallback(
+    (sid: string, turnId: string | null | undefined) => {
+      if (turnId) stoppedTurnsRef.current.set(sid, turnId);
+    },
+    []
+  );
+
   /** Make `driver` the owner of `sid`'s turn for the rest of its life. */
   const wireDriver = useCallback(
     (sid: string, driver: BackgroundTurnDriver) => {
@@ -2243,7 +2264,12 @@ export default function App() {
             "",
         });
       }
-      setRunningSessions((prev) => mergeRunningSessions(prev, turns, askedAt));
+      // Prune before merging: a stop the backend has also forgotten must not be
+      // carried into the merge below, and the ref must not grow by one entry
+      // per stopped turn.
+      const stopped = stoppedTurnsRef.current;
+      stoppedTurnsRef.current = pruneStoppedTurns(stopped, turns);
+      setRunningSessions((prev) => mergeRunningSessions(prev, turns, askedAt, stopped));
       // The visible session's turn has no driver, so a terminal event that was
       // lost leaves it streaming with nothing behind it. Same rule as the
       // drivers get: absent from the registry (re-checked after a grace
@@ -2302,6 +2328,10 @@ export default function App() {
       const { session_id, turn_id, running, started_at_ms, model, reasoning_effort } = e.payload;
       if (!session_id) return;
       if (running) {
+        // A `turn-state` that was already on its way when the user pressed Stop
+        // must not publish the turn again: the badge, its clock and the Stop
+        // button were dropped by that click.
+        if (stoppedTurnsRef.current.get(session_id) === turn_id) return;
         // The backend owns this turn's identity, so its model wins over
         // whatever this webview has selected: remember it for the switch back
         // (the foreground wrote the same pair at send time; this refines it
@@ -5946,14 +5976,23 @@ export default function App() {
   ).length;
 
   async function stopStreaming() {
+    // The turn this click ends, read before the invoke: the registry may forget
+    // it while the answer is on its way.
+    const stoppingTurnId =
+      runningSessions[sessionId]?.turn_id ?? currentTurnIdRef.current;
     try {
-      const found = await stopChatCompletion(sessionId);
-      // No turn published for this session: nothing will ever arrive for it, so
-      // the Running badge must not outlive the click.
-      if (!found) dropRunningSession(sessionId);
+      await stopChatCompletion(sessionId);
     } catch (err) {
       setError(String(err));
     }
+    // Stop is terminal for this window whatever the backend is still doing with
+    // the turn: a cancel only takes effect at the turn's next loop boundary, and
+    // the boundary it can be sitting in (a provider response to a large request,
+    // a foreground tool) is minutes wide. The badge and its running clock must
+    // not count through that, so the entry goes now — and the mark keeps the
+    // reconcile sweep from handing it back until the backend agrees.
+    markTurnStopped(sessionId, stoppingTurnId);
+    dropRunningSession(sessionId);
 
     if (cleanupRef.current) {
       cleanupRef.current();
@@ -7764,6 +7803,9 @@ export default function App() {
                     return;
                   }
                   if (visibleDriver && !visibleDriver.isSettled()) {
+                    // Same rule as the foreground Stop: the driver settles on
+                    // the click, and the sweep must not restore the badge.
+                    markTurnStopped(sessionId, visibleDriver.turnId);
                     void visibleDriver.stop();
                     return;
                   }

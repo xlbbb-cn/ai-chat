@@ -19,7 +19,6 @@
  */
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import {
-  getTurnSnapshot,
   injectUserMessage,
   saveHistory,
   stopChatCompletion,
@@ -425,23 +424,27 @@ export class BackgroundTurnDriver {
     }
   }
 
-  /** Stop this turn (the backend cancels; the terminal event settles it). */
+  /**
+   * Stop this turn — for the interface, at the click.
+   *
+   * The backend's cancel only raises a flag its turn loop polls at the next
+   * boundary, and the boundary it can sit in is minutes wide: a provider
+   * response to a large request, a foreground tool call. Waiting for the
+   * terminal event therefore kept the Stop button, the composer and (through
+   * the running entry) the History badge with its running clock alive for that
+   * whole stretch, though the user had already ended the turn. So this settles
+   * here and keeps the reply it accumulated, marked `stopped`. The backend's own
+   * terminal row for this turn is keyed by `turn_id`, which the row stored here
+   * already owns.
+   */
   async stop(): Promise<void> {
     this.stopping = true;
     try {
-      const found = await stopChatCompletion(this.sessionId);
-      // No turn is published for this session any more: the badge came from an
-      // end this driver never heard, and waiting for it would keep the Stop
-      // button (and the reply) hanging forever. Confirm with the snapshot — a
-      // turn that finished a moment ago is gone there too — then settle here so
-      // the partial reply is persisted and the composer returns to Send.
-      if (!found && !this.settled) {
-        const snapshot = await getTurnSnapshot(this.sessionId).catch(() => null);
-        if (!snapshot && !this.settled) this.settle("stopped");
-      }
+      await stopChatCompletion(this.sessionId);
     } catch {
-      // The turn may have already settled; the terminal event still arrives.
+      // The click is the user's answer whatever the invoke says: settle below.
     }
+    if (!this.settled) this.settle("stopped");
   }
 
   /** How long this driver has been without an event from its turn. */
@@ -456,7 +459,10 @@ export class BackgroundTurnDriver {
    */
   settleExternally(status: "interrupted" | "error" = "interrupted", err?: string): void {
     if (this.settled) return;
-    this.settle(status, err);
+    // A driver the user pressed Stop on is not an app-side loss. `stop` settles
+    // on the click, so this is nearly unreachable — but if a sweep gets here
+    // first, the verdict must not contradict the click.
+    this.settle(this.stopping ? "stopped" : status, err);
   }
 
   /** Push a user message into the running turn (the composer's Enter path). */
