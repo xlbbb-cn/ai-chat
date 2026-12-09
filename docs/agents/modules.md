@@ -90,10 +90,14 @@ src/                       # React 19 + TS frontend
   bubbles.ts               # `¶` → two or three message bubbles in one reply
   initiative.ts            # the voice layer's proactive half: when to speak
                            # first, and every reason not to
+  pluginForm.ts            # plugin settings draft + validation: the client-side
+                           # copy of `plugins/config.rs`'s rules, DOM-free
   components/              # ChatMessage, HistoryPanel, SettingsPanel,
                            # SkillsPanel, ToolsPanel, McpPanel, AgentsPanel,
                            # AgentMissionPanel, MonitorPanel, SecurityCheckCard,
                            # MarkdownPreview, ResumeStrip, TodoList,
+                           # PluginManagerPanel (with PluginField, one settings
+                           # control per schema kind),
                            # ToolCallGroup, Portal,
                            # TitleBar, DotMatrix (the React seat over the
                            # particle painter — running / thinking /

@@ -125,7 +125,7 @@ Two ways, pick one:
 
 | Mode | How | UI |
 | --- | --- | --- |
-| Declarative form | Add `config.schema.yaml` (`sections[] → fields[]`) | The manager renders the field types: `text` / `multiline` / `number` / `integer` / `boolean` / `enum` / `path` / `secret` / `json`, with `default`, `required`, `min` / `max` / `max_length`, `options`, `advanced`, `reveal_when` |
+| Declarative form | Add `config.schema.yaml` (`sections[] → fields[]`) | The manager renders the field types below, with `default`, `required`, `min` / `max` / `step` / `max_length` / `max_items`, `options`, `advanced`, `reveal_when` and `presentation` |
 | Custom page | Set `config_page` to an HTML file in the plugin folder | The manager embeds that page |
 
 **Every section and every field carries `key`** — it is the name stored in `config.yaml` and the anchor in the form; `title` is the text a user reads. This is a shape that loads:
@@ -158,11 +158,36 @@ A schema that does not parse is shown **verbatim** in the manager instead of the
 | --- | --- |
 | `sections[0]: missing field 'key'` | The first section object has no `key:` line |
 | `sections[1].fields[2]: missing field 'key'` | That field has no `key`; `title` alone is not an identity |
-| `... .type: unknown variant 'textbox'` | `type` is not one of the nine above |
+| `... .type: unknown variant 'textbox'` | `type` is not one of the types above |
 | `... .options: invalid type: string` | `options` is a list of `{value, label}` mappings |
 | `did not find expected key` | YAML indentation: two spaces per level, `fields:` under its section, no tabs |
 
 `label` / `help` are accepted as aliases of `title` / `description`.
+
+### Field types
+
+| `type` | Control | Stored as |
+| --- | --- | --- |
+| `text` | one-line box (`max_length` caps it) | string |
+| `multiline` | textarea (`presentation: textarea` does the same to a `text` field) | string |
+| `code` | monospace, unwrapped textarea — a snippet, not prose | string |
+| `number` / `integer` | number box honouring `min` / `max` / `step`; `presentation: slider` adds a track (it needs both bounds) | number |
+| `boolean` | the app's 36×20 switch | `true` / `false` |
+| `enum` | chips when there are at most three options, the app dropdown otherwise; `presentation: dropdown` forces the popup | one `options[].value` |
+| `multiselect` | the same chips, toggled; `max_items` caps the count | array of `options[].value` |
+| `path` | box + picker; `presentation: directory` picks a folder instead of a file | string |
+| `url` | box + "open in the browser"; must start with `http://` or `https://` | string |
+| `secret` | password box, eye toggle, × to remove the stored value; never reads back | string, masked |
+| `json` | monospace textarea with a **Format** button | any JSON value |
+| `list` | tag editor: Enter or `,` adds, Backspace removes the last, × removes one | `["a", "b"]` |
+| `keyvalue` | name/value rows with add and remove; a name may appear once | `{name: value}`, in name order |
+| `color` | swatch + hex box; `#abc` is accepted and stored as `#aabbcc` | `#rrggbb` |
+
+A `list` / `multiselect` field also accepts one typed `a, b, c` line when the file is edited by hand: the manager splits it, trims each item and drops duplicates. A `keyvalue` field accepts a mapping, `name=value` lines, or the rows the form holds.
+
+Section hints, all optional: `columns: 2` pairs fields up (a field sets `span: 2` to stay full width), `collapsed: true` starts the section folded, and `note:` is a static line under the description.
+
+The reference **`echo`** plugin ships one field of every type in a folded *Field showcase* section — open it in the manager to see what each control looks like.
 
 - Values live in `config.yaml` inside the plugin folder, so a plugin stays **self-contained and copyable**;
 - a `secret` field reads back as a mask after saving; submitting the same mask means "unchanged";

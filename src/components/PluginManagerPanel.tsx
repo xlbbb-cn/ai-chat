@@ -41,12 +41,34 @@ import type {
     PluginTransport,
 } from "../types";
 import { useI18n, type MessageKey } from "../i18n";
-import { FontAwesomeIcon, faBookOpen, faBoxOpen, faFileArrowDown } from "../icons";
+import {
+    FontAwesomeIcon,
+    faBookOpen,
+    faBoxOpen,
+    faChevronDown,
+    faChevronRight,
+    faFileArrowDown,
+} from "../icons";
+// Draft values, the `reveal_when` gate and the client-side copy of the Rust
+// validator all live in `pluginForm.ts`, where `npm test` can reach them.
+import {
+    defaultsFromForm,
+    dirtyKeys,
+    draftIssues,
+    fieldsOf,
+    firstIssueKey,
+    reveals,
+    sameValue,
+    valuesFromForm,
+} from "../pluginForm";
 import { PluginHelpSheet } from "./PluginHelpSheet";
+import { PluginField } from "./PluginField";
 import "./PluginManagerPanel.css";
 
 /** Bus audit ring shown in the footer. */
 const BUS_LIMIT = 24;
+/** Remembered fold state of the bus strip: a debugging view, not a default. */
+const BUS_OPEN_KEY = "ai-chat.plugin-bus-open";
 /** Log lines kept for the selected plugin. */
 const LOG_LIMIT = 160;
 
@@ -68,29 +90,6 @@ function timeOf(ts: number): string {
     const d = new Date(ts);
     const pad = (n: number, w = 2) => String(n).padStart(w, "0");
     return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
-}
-
-/** Draft values for one settings page; secrets start empty (kept unless typed). */
-function valuesFromForm(view: PluginConfigView | null): Record<string, unknown> {
-    const out: Record<string, unknown> = {};
-    if (!view?.form) return out;
-    for (const section of view.form.sections) {
-        for (const field of section.fields) {
-            out[field.key] = field.type === "secret" ? null : field.value;
-        }
-    }
-    return out;
-}
-
-function reveals(field: PluginConfigField, draft: Record<string, unknown>): boolean {
-    const rule = field.reveal_when;
-    if (!rule) return true;
-    return JSON.stringify(draft[rule.key] ?? null) === JSON.stringify(rule.equals ?? null);
-}
-
-/** `null` clears nothing on its own: the backend keeps the stored secret. */
-function secretHint(field: PluginConfigField): string | null {
-    return field.has_value ? "stored" : "empty";
 }
 
 /**
@@ -143,6 +142,10 @@ export function PluginManagerPanel() {
     const [selected, setSelected] = useState<string | null>(null);
     const [config, setConfig] = useState<PluginConfigView | null>(null);
     const [draft, setDraft] = useState<Record<string, unknown>>({});
+    /** What the backend served: the baseline "unsaved changes" is measured from. */
+    const [initial, setInitial] = useState<Record<string, unknown>>({});
+    /** Defaults the schema declares, for the per-field reset. */
+    const [defaults, setDefaults] = useState<Record<string, unknown>>({});
     /** `null` until the user edits: an untouched section owes the backend nothing. */
     const [ipcDraft, setIpcDraft] = useState<IpcDraft | null>(null);
     const [errors, setErrors] = useState<PluginFieldError[]>([]);
@@ -154,7 +157,39 @@ export function PluginManagerPanel() {
     const [copied, setCopied] = useState<string | null>(null);
     const [search, setSearch] = useState("");
     const [noticeTone, setNoticeTone] = useState<"info" | "error">("info");
+    /** The bus strip is 156px of a short window; it folds like any side panel. */
+    const [busOpen, setBusOpen] = useState(() => {
+        try {
+            return window.localStorage.getItem(BUS_OPEN_KEY) !== "0";
+        } catch {
+            return true;
+        }
+    });
     const logTail = useRef<HTMLDivElement | null>(null);
+
+    function toggleBus() {
+        setBusOpen((open) => {
+            const next = !open;
+            try {
+                window.localStorage.setItem(BUS_OPEN_KEY, next ? "1" : "0");
+            } catch {
+                /* storage can be unavailable (private mode) — the strip still folds */
+            }
+            return next;
+        });
+    }
+
+    /**
+     * Install a page the backend served: the draft, the baseline it is compared
+     * against, and the defaults a single field can be reset to.
+     */
+    const adopt = useCallback((view: PluginConfigView) => {
+        const next = valuesFromForm(view);
+        setConfig(view);
+        setDraft(next);
+        setInitial(next);
+        setDefaults(defaultsFromForm(view));
+    }, []);
 
     /** One notice line, coloured by whether it reports success or failure. */
     function notify(message: string, tone: "info" | "error" = "info") {
@@ -228,8 +263,7 @@ export function PluginManagerPanel() {
         Promise.all([getPluginConfig(selected), getPluginLogs(selected, LOG_LIMIT)])
             .then(([view, entries]) => {
                 if (disposed) return;
-                setConfig(view);
-                setDraft(valuesFromForm(view));
+                adopt(view);
                 setErrors([]);
                 setLogs(entries);
             })
@@ -239,7 +273,7 @@ export function PluginManagerPanel() {
         return () => {
             disposed = true;
         };
-    }, [selected]);
+    }, [selected, adopt]);
 
     useEffect(() => {
         const tail = logTail.current;
@@ -277,24 +311,96 @@ export function PluginManagerPanel() {
 
     const setValue = useCallback((key: string, value: unknown) => {
         setDraft((prev) => ({ ...prev, [key]: value }));
+        // The field changed, so the backend's verdict on the old value is
+        // history: keeping it would leave a red line under a fixed input.
+        setErrors((prev) =>
+            prev.some((entry) => entry.key === key)
+                ? prev.filter((entry) => entry.key !== key)
+                : prev
+        );
     }, []);
+
+    /** Live validation: what the form already knows about itself. */
+    const issues = useMemo(() => draftIssues(config?.form ?? null, draft), [config, draft]);
+    const dirty = useMemo(
+        () => dirtyKeys(config?.form ?? null, draft, initial),
+        [config, draft, initial]
+    );
+    const dirtyCount = dirty.length;
+    /** Errors on fields `reveal_when` hides: listed under the form, not dropped. */
+    const hiddenErrors = useMemo(() => {
+        if (!config?.form) return [];
+        return errors.filter((entry) => {
+            if (!entry.key) return false;
+            const field = fieldsOf(config.form).find((candidate) => candidate.key === entry.key);
+            return field ? !reveals(field, draft) : false;
+        });
+    }, [errors, config, draft]);
+
+    function scrollToField(key: string | undefined) {
+        if (!key) return;
+        const node = document.querySelector(`[data-field-key="${CSS.escape(key)}"]`);
+        node?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+
+    function discardDraft() {
+        setDraft(initial);
+        setErrors([]);
+    }
+
+    /** One field, with its live issue and the default it can go back to. */
+    function renderField(field: PluginConfigField) {
+        const resettable =
+            Object.prototype.hasOwnProperty.call(defaults, field.key) &&
+            !sameValue(draft[field.key], defaults[field.key]);
+        return (
+            <div
+                className={`pm-grid-cell ${field.span === 2 ? "pm-span-2" : ""}`}
+                key={field.key}
+            >
+                <PluginField
+                    field={field}
+                    value={draft[field.key]}
+                    error={errorFor(field.key)}
+                    issue={issues.get(field.key) ?? null}
+                    onChange={setValue}
+                    onReset={
+                        resettable
+                            ? () => setValue(field.key, defaults[field.key])
+                            : undefined
+                    }
+                />
+            </div>
+        );
+    }
 
     async function handleSave() {
         if (!selected) return;
+        // The backend's own rules, applied before the round trip: a field that
+        // is already wrong must not cost the page its other errors.
+        const blocked = config?.form
+            ? firstIssueKey(config.form, draft, issues)
+            : null;
+        if (blocked) {
+            scrollToField(blocked);
+            return;
+        }
         setBusy("save");
         setNotice(null);
         try {
             const view = await savePluginConfig(selected, draft);
-            setConfig(view);
+            adopt(view);
             setErrors(view.errors ?? []);
-            setDraft(valuesFromForm(view));
-            if (view.errors?.length) setNotice(null);
+            if (view.errors?.length) scrollToField(view.errors.find((entry) => entry.key)?.key);
             else notify(t("plugins.saved"));
             await refresh();
         } catch (err) {
             // A validation failure arrives as `[{ key, message }]`.
-            if (Array.isArray(err)) setErrors(err as PluginFieldError[]);
-            else notify(String(err), "error");
+            if (Array.isArray(err)) {
+                const failed = err as PluginFieldError[];
+                setErrors(failed);
+                scrollToField(failed.find((entry) => entry.key)?.key);
+            } else notify(String(err), "error");
         } finally {
             setBusy(null);
         }
@@ -306,8 +412,7 @@ export function PluginManagerPanel() {
         setNotice(null);
         try {
             const view = await resetPluginConfig(selected);
-            setConfig(view);
-            setDraft(valuesFromForm(view));
+            adopt(view);
             setErrors([]);
             notify(t("plugins.saved"));
             await refresh();
@@ -437,7 +542,17 @@ export function PluginManagerPanel() {
     const errorFor = (key: string) => errors.find((error) => error.key === key)?.message;
 
     return (
-        <div className="pm-root">
+        <div
+            className="pm-root"
+            onKeyDown={(event) => {
+                // Ctrl/Cmd+S is muscle memory; this is its own window, so the
+                // shortcut never shadows a browser's own save.
+                if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+                    event.preventDefault();
+                    if (dirtyCount > 0 && busy === null) void handleSave();
+                }
+            }}
+        >
             <header className="pm-header">
                 <div className="pm-heading">
                     <div className="pm-title-row">
@@ -827,58 +942,129 @@ export function PluginManagerPanel() {
                                             const visible = section.fields.filter((field) =>
                                                 reveals(field, draft)
                                             );
+                                            if (visible.length === 0) return null;
                                             const normal = visible.filter((field) => !field.advanced);
                                             const advanced = visible.filter((field) => field.advanced);
-                                            if (visible.length === 0) return null;
-                                            return (
-                                                <div className="pm-form-section" key={section.key}>
-                                                    <h4>{section.title || section.key}</h4>
+                                            const grid =
+                                                section.columns === 2
+                                                    ? "pm-form-grid pm-form-grid-2"
+                                                    : "pm-form-grid";
+                                            // A field that needs attention must not
+                                            // stay folded away from the person
+                                            // fixing it.
+                                            const advancedOpen = advanced.some(
+                                                (field) =>
+                                                    Boolean(errorFor(field.key)) ||
+                                                    issues.has(field.key)
+                                            );
+                                            const head = (
+                                                <>
                                                     {section.description && (
                                                         <p className="pm-hint">{section.description}</p>
                                                     )}
-                                                    {normal.map((field) => (
-                                                        <Field
-                                                            key={field.key}
-                                                            field={field}
-                                                            draft={draft}
-                                                            error={errorFor(field.key)}
-                                                            onChange={setValue}
-                                                        />
-                                                    ))}
+                                                    {section.note && (
+                                                        <p className="pm-hint pm-hint-note">
+                                                            {section.note}
+                                                        </p>
+                                                    )}
+                                                </>
+                                            );
+                                            const body = (
+                                                <>
+                                                    {normal.length > 0 && (
+                                                        <div className={grid}>{normal.map(renderField)}</div>
+                                                    )}
                                                     {advanced.length > 0 && (
-                                                        <details className="pm-advanced">
+                                                        <details
+                                                            className="pm-advanced"
+                                                            open={advancedOpen || undefined}
+                                                        >
                                                             <summary>{t("plugins.advanced")}</summary>
-                                                            {advanced.map((field) => (
-                                                                <Field
-                                                                    key={field.key}
-                                                                    field={field}
-                                                                    draft={draft}
-                                                                    error={errorFor(field.key)}
-                                                                    onChange={setValue}
-                                                                />
-                                                            ))}
+                                                            <div className={grid}>{advanced.map(renderField)}</div>
                                                         </details>
                                                     )}
+                                                </>
+                                            );
+                                            if (section.collapsed) {
+                                                return (
+                                                    <details
+                                                        className="pm-form-section pm-form-fold"
+                                                        key={section.key}
+                                                    >
+                                                        <summary>
+                                                            <span className="pm-form-title">
+                                                                {section.title || section.key}
+                                                            </span>
+                                                            <span className="pm-form-count">
+                                                                {visible.length}
+                                                            </span>
+                                                        </summary>
+                                                        {head}
+                                                        {body}
+                                                    </details>
+                                                );
+                                            }
+                                            return (
+                                                <div className="pm-form-section" key={section.key}>
+                                                    <h4>{section.title || section.key}</h4>
+                                                    {head}
+                                                    {body}
                                                 </div>
                                             );
                                         })}
-                                        <div className="pm-form-actions">
-                                            <button
-                                                type="button"
-                                                className="btn-primary pm-action"
-                                                onClick={() => void handleSave()}
-                                                disabled={busy !== null}
-                                            >
-                                                {busy === "save" ? t("plugins.saving") : t("plugins.save")}
-                                            </button>
-                                            <button
-                                                type="button"
-                                                className="btn-secondary pm-action"
-                                                onClick={() => void handleReset()}
-                                                disabled={busy !== null}
-                                            >
-                                                {t("plugins.reset")}
-                                            </button>
+                                        {/* Validated but not drawn: `reveal_when`
+                                            hides a field, the backend still
+                                            checks it, and a list nobody can
+                                            click is worse than a line here. */}
+                                        {hiddenErrors.length > 0 && (
+                                            <div className="pm-notice">
+                                                <strong>{t("plugins.hiddenIssues")}</strong>
+                                                <ul>
+                                                    {hiddenErrors.map((entry) => (
+                                                        <li key={entry.key}>
+                                                            <code>{entry.key}</code> — {entry.message}
+                                                        </li>
+                                                    ))}
+                                                </ul>
+                                            </div>
+                                        )}
+                                        {/* Sticky: a long schema scrolls, and the
+                                            count is what says whether there is
+                                            anything to save at all. */}
+                                        <div className="pm-save-bar">
+                                            <span className="pm-save-hint">
+                                                {dirtyCount > 0
+                                                    ? t("plugins.changes", { count: dirtyCount })
+                                                    : t("plugins.saveHint")}
+                                            </span>
+                                            <div className="pm-save-actions">
+                                                <button
+                                                    type="button"
+                                                    className="text-btn"
+                                                    onClick={() => void handleReset()}
+                                                    disabled={busy !== null}
+                                                >
+                                                    {t("plugins.reset")}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="btn-secondary pm-action"
+                                                    onClick={discardDraft}
+                                                    disabled={busy !== null || dirtyCount === 0}
+                                                >
+                                                    {t("plugins.discard")}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="btn-primary pm-action"
+                                                    onClick={() => void handleSave()}
+                                                    disabled={busy !== null || dirtyCount === 0}
+                                                >
+                                                    {busy === "save"
+                                                        ? t("plugins.saving")
+                                                        : t("plugins.save")}
+                                                </button>
+                                            </div>
                                         </div>
                                     </>
                                 )}
@@ -906,12 +1092,23 @@ export function PluginManagerPanel() {
             </div>
 
             <footer className="pm-bus">
-                <h3>{t("plugins.bus")}</h3>
-                {bus.length === 0 ? (
-                    <p className="pm-hint">{t("plugins.noBus")}</p>
-                ) : (
-                    <div className="pm-bus-rows">
-                        {bus.map((record) => (
+                <button
+                    type="button"
+                    className="pm-bus-head"
+                    onClick={toggleBus}
+                    aria-expanded={busOpen}
+                    aria-controls="pm-bus-rows"
+                >
+                    <FontAwesomeIcon icon={busOpen ? faChevronDown : faChevronRight} />
+                    <span>{t("plugins.bus")}</span>
+                    {bus.length > 0 && <span className="pm-form-count">{bus.length}</span>}
+                </button>
+                {busOpen &&
+                    (bus.length === 0 ? (
+                        <p className="pm-hint">{t("plugins.noBus")}</p>
+                    ) : (
+                        <div className="pm-bus-rows" id="pm-bus-rows">
+                            {bus.map((record) => (
                             <div className={`pm-bus-row pm-bus-${record.kind}`} key={record.seq}>
                                 <span className="pm-log-ts">{timeOf(record.ts_ms)}</span>
                                 <span className={`pm-kind pm-kind-${record.kind}`}>{record.kind}</span>
@@ -930,9 +1127,9 @@ export function PluginManagerPanel() {
                                     <span className="pm-bus-detail">{record.detail}</span>
                                 )}
                             </div>
-                        ))}
-                    </div>
-                )}
+                            ))}
+                        </div>
+                    ))}
             </footer>
         </div>
     );
@@ -1003,91 +1200,3 @@ function InstanceRow({ instance }: { instance: PluginInstanceView }) {
     );
 }
 
-function Field({
-    field,
-    draft,
-    error,
-    onChange,
-}: {
-    field: PluginConfigField;
-    draft: Record<string, unknown>;
-    error?: string;
-    onChange: (key: string, value: unknown) => void;
-}) {
-    const { t } = useI18n();
-    const value = draft[field.key];
-    const label = field.title || field.key;
-
-    return (
-        <label className={`pm-field ${error ? "pm-field-error" : ""}`}>
-            <span className="pm-field-label">
-                {label}
-                {field.required && <span className="pm-required">*</span>}
-                {field.unit && <span className="pm-unit">{field.unit}</span>}
-            </span>
-            {field.description && <span className="pm-hint">{field.description}</span>}
-            {field.type === "boolean" ? (
-                <input
-                    type="checkbox"
-                    checked={Boolean(value)}
-                    onChange={(event) => onChange(field.key, event.target.checked)}
-                />
-            ) : field.type === "enum" ? (
-                <select
-                    value={typeof value === "string" ? value : ""}
-                    onChange={(event) => onChange(field.key, event.target.value)}
-                >
-                    {field.options.map((option) => (
-                        <option key={option.value} value={option.value}>
-                            {option.label || option.value}
-                        </option>
-                    ))}
-                </select>
-            ) : field.type === "multiline" || field.type === "json" ? (
-                <textarea
-                    rows={field.type === "json" ? 6 : 4}
-                    value={typeof value === "string" ? value : value == null ? "" : JSON.stringify(value, null, 2)}
-                    placeholder={field.placeholder}
-                    onChange={(event) => onChange(field.key, event.target.value)}
-                />
-            ) : field.type === "number" || field.type === "integer" ? (
-                <input
-                    type="number"
-                    value={typeof value === "number" ? value : ""}
-                    min={field.min ?? undefined}
-                    max={field.max ?? undefined}
-                    step={field.step ?? undefined}
-                    placeholder={field.placeholder}
-                    onChange={(event) =>
-                        onChange(
-                            field.key,
-                            event.target.value === "" ? null : Number(event.target.value)
-                        )
-                    }
-                />
-            ) : field.type === "secret" ? (
-                <input
-                    type="password"
-                    autoComplete="off"
-                    value={typeof value === "string" ? value : ""}
-                    placeholder={
-                        secretHint(field) === "stored"
-                            ? t("plugins.secretStored")
-                            : t("plugins.secretEmpty")
-                    }
-                    maxLength={field.max_length ?? undefined}
-                    onChange={(event) => onChange(field.key, event.target.value)}
-                />
-            ) : (
-                <input
-                    type="text"
-                    value={typeof value === "string" ? value : ""}
-                    placeholder={field.placeholder}
-                    maxLength={field.max_length ?? undefined}
-                    onChange={(event) => onChange(field.key, event.target.value)}
-                />
-            )}
-            {error && <span className="pm-field-error-text">{error}</span>}
-        </label>
-    );
-}

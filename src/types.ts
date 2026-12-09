@@ -1181,7 +1181,26 @@ export type PluginFieldKind =
   | "enum"
   | "path"
   | "secret"
-  | "json";
+  | "json"
+  | "multiselect"
+  | "list"
+  | "keyvalue"
+  | "url"
+  | "color"
+  | "code";
+
+/**
+ * A control hint from the schema, normalized by the backend into this closed
+ * set — an unknown word there becomes `""`, never a broken form.
+ */
+export type PluginFieldPresentation =
+  | ""
+  | "dropdown"
+  | "segmented"
+  | "slider"
+  | "textarea"
+  | "file"
+  | "directory";
 
 export interface PluginFieldOption {
   value: string;
@@ -1209,12 +1228,23 @@ export interface PluginConfigField {
   /** Folded into the "advanced" disclosure. */
   advanced: boolean;
   reveal_when: { key: string; equals: unknown } | null;
+  /** Declared default; `null` when the schema has none (always for `secret`). */
+  default: unknown;
+  presentation: PluginFieldPresentation;
+  /** Columns to span in a two-column section. */
+  span: number;
+  max_items: number | null;
 }
 
 export interface PluginConfigSection {
   key: string;
   title: string;
   description: string;
+  /** Static line under the description. */
+  note: string;
+  /** 1 or 2, already clamped by the backend. */
+  columns: number;
+  collapsed: boolean;
   fields: PluginConfigField[];
 }
 

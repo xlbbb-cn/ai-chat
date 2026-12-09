@@ -2624,6 +2624,74 @@ silhouette.
 (`instance.rs`); what the person needs is *which window they are typing into*.
 The mark states it in one glyph, and the tooltip spells out the consequence.
 
+## PATCH v2.5 — a generated form still looks authored
+
+A plugin's settings page is built from `config.schema.yaml`, so it is the one
+surface where the app draws a form from *data*. It had drifted furthest from this
+document: a native `<select>`, a raw checkbox, a `path` field whose picker was
+never implemented, and every complaint arriving as an English sentence after a
+round trip. The page now uses the primitives above and says what Settings says.
+
+| Field kind | Control | Why that one |
+| --- | --- | --- |
+| `boolean` | `.toggle-switch`, label left / switch right | A settings form is a column of rows; a 16px checkbox beside a 34px field reads as a list item |
+| `enum`, up to 3 options | `.pm-seg` chips (`role="radiogroup"`) | The chosen value stays visible — with two options a popup hides the only thing worth seeing |
+| `enum`, 4+ | `Dropdown`, compact | The house rule: no native `<select>`, and the popup keeps its own anatomy |
+| `number` + `presentation: slider` | 34px track + 88px number box + unit | Coarse and exact in one row; the box carries what the track cannot |
+| `path` | field + 28px browse button, plus reveal when absolute | The picker is a button beside the field, never a second mode |
+| `secret` | password field + eye + × + one stated consequence | Clearing is an act with a sentence, not an empty box that could mean "already gone" |
+| `list` | `.pm-tags` frame holding the tags *and* the input | One frame, so the tag field keeps the field anatomy instead of a bordered input inside a bordered box |
+| `keyvalue` | rows of two fields + ×, then a `.text-btn` "Add row" | The row is the unit; a JSON box would be a worse editor for the same data |
+| `color` | 34×34 swatch + hex field | The swatch is the sample, the field is the value; either one edits |
+| `json`, `code` | monospace textarea; `Format` is a `.text-btn` | A format action that is not there when it cannot apply is better than one that looks available |
+| `url` | field + "open" button, disabled until it is a link | The app already knows what a valid scheme looks like |
+
+Every affordance beside a field is 28px square (`.pm-icon-btn`), every field is
+34px, the gap is 6px, and a two-column section stops at 720px — wide enough for
+two fields, narrow enough to still read as a form.
+
+**A problem is a line under the field, not a toast.** Each control is checked
+against the rules the backend applies (`src/pluginForm.ts`, held to
+`plugins/config.rs` by `pluginForm.test.ts`), so an out-of-range number is
+`--c-danger` text under the box plus a `--c-danger` hairline on it, in the
+locale's own words. The save bar carries the count (`{count} unsaved changes`),
+and that count is the only thing that enables Save: a button that is always lit
+says nothing about whether there is work to lose.
+
+**The save bar is opaque, and that is the point.** It paints `var(--c-bg)`, not
+`var(--glass-canvas, …)`: the glass token is `transparent` at rest, so a sticky
+bar painted with it let the form scroll *through* the button row. A sticky row is
+the one place the canvas has to stop being a window.
+
+**…and it is a band, not a card.** A sticky row inset by the pane's padding leaves
+a gutter beside and below itself for the form to scroll through, which is what
+makes it read as a floating card. The bar bleeds back out (`margin: 16px -22px 0`)
+and the pane gives up its own bottom inset, so the row lands on the strip beneath
+it with no gap; only the 22px the form itself uses stays, because that is
+alignment, not padding. Vertically it keeps 8px and no more: a 34px button that
+touches the hairline above it reads as clipped, but the two old 10px bands were
+what made a 35px row into a 55px one. The message-traffic strip below carries
+none at all, because its 32px summary line *is* the top of the strip — the two
+never stack into one dead band.
+
+**The bus strip folds.** It is 116px of audit ring in a window whose form is
+already taller than the viewport, so its title is a 32px summary button
+(`aria-expanded`, chevron, the row count beside the word) and the choice is kept
+in `localStorage["ai-chat.plugin-bus-open"]`. Inside the strip the *rows* scroll,
+not the strip itself, so a folded strip is exactly one line and an open one never
+grows past its old height.
+
+**Refused: a reset affordance on `secret`.** Every other field with a `default`
+gets one, and a secret's declared default is a credential in a repository file —
+the backend never sends it to the window, so there is nothing to reset to.
+
+**Refused: one `<details>` per field for the advanced ones.** Advanced fields
+fold *inside* their section, beside the field they belong to; a second fold at
+the same level gives a four-field page two folds and no visible field.
+
+**Refused: chips for every enum.** Past about three options a row of chips turns
+into a wall of equal-weight words. Four is where the dropdown starts.
+
 ## Do's and Don'ts
 
 ### Do

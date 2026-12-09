@@ -18,6 +18,7 @@ export type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
 
 export {
     faAnglesLeft,
+    faArrowUpRightFromSquare,
     faBan,
     faBolt,
     faBookOpen,
@@ -40,6 +41,7 @@ export {
     faCodeBranch,
     faEllipsis,
     faEye,
+    faEyeSlash,
     faFileArrowDown,
     faFileLines,
     faFilePen,
@@ -55,8 +57,10 @@ export {
     faPen,
     faPenToSquare,
     faPlug,
+    faPlus,
     faPrint,
     faRobot,
+    faRotateLeft,
     faRotateRight,
     faScrewdriverWrench,
     faScroll,

@@ -40,6 +40,20 @@ pub enum FieldKind {
     Secret,
     /// Free-form JSON, edited as text.
     Json,
+    /// One or more of `options[].value`: an array of strings.
+    Multiselect,
+    /// A plain list of strings (`["a", "b"]`): a tag editor.
+    List,
+    /// An object of names to values: a key/value row editor. Stored sorted by
+    /// key, because `serde_json`'s map has no insertion order to keep.
+    #[serde(rename = "keyvalue")]
+    KeyValue,
+    /// `http://` or `https://` only, so a paste of `example.com` is caught here.
+    Url,
+    /// `#RGB` or `#RRGGBB`, normalized to lower-case `#RRGGBB`.
+    Color,
+    /// `Multiline` in a monospace, unwrapped box: a snippet or a header block.
+    Code,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -90,6 +104,18 @@ pub struct Field {
     pub advanced: bool,
     #[serde(default)]
     pub reveal_when: Option<RevealWhen>,
+    /// Layout hint for the renderer; empty means "auto". Declared as a plain
+    /// string on purpose — this is how a control is drawn, not what is stored,
+    /// so an unknown or misspelled value falls back to `auto` instead of
+    /// failing the whole schema.
+    #[serde(default)]
+    pub presentation: String,
+    /// Columns to span in a two-column section (1 or 2, clamped).
+    #[serde(default)]
+    pub span: Option<u8>,
+    /// Cap for `list`, `multiselect` and `keyvalue`.
+    #[serde(default)]
+    pub max_items: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,6 +128,15 @@ pub struct Section {
     pub title: String,
     #[serde(default)]
     pub description: String,
+    /// A static line under the description: what the section is for, not a field.
+    #[serde(default, alias = "hint")]
+    pub note: String,
+    /// 1 (default) or 2 columns of fields.
+    #[serde(default)]
+    pub columns: Option<u8>,
+    /// Draw the section folded; the summary line still shows the title.
+    #[serde(default)]
+    pub collapsed: bool,
     #[serde(default)]
     pub fields: Vec<Field>,
 }
@@ -143,6 +178,13 @@ pub struct FormField {
     pub options: Vec<FieldOption>,
     pub advanced: bool,
     pub reveal_when: Option<RevealWhen>,
+    /// Declared default, `null` when the schema has none. A `Secret` never
+    /// carries one: the schema is a file in the repository, not a vault.
+    pub default: Value,
+    /// Normalized hint (`""` = auto) out of the documented set.
+    pub presentation: String,
+    pub span: u8,
+    pub max_items: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -150,6 +192,10 @@ pub struct FormSection {
     pub key: String,
     pub title: String,
     pub description: String,
+    pub note: String,
+    /// 1 or 2, already clamped — the window draws a grid from it.
+    pub columns: u8,
+    pub collapsed: bool,
     pub fields: Vec<FormField>,
 }
 
@@ -402,6 +448,78 @@ fn coerce(field: &Field, raw: &Value) -> Result<Value, String> {
             }
             Value::String(text.to_string())
         }
+        FieldKind::Multiselect => {
+            let items = text_items(raw).ok_or_else(|| "expected a list of text".to_string())?;
+            for item in &items {
+                if !field.options.is_empty() && !field.options.iter().any(|o| &o.value == item) {
+                    return Err(format!(
+                        "not one of: {}",
+                        field
+                            .options
+                            .iter()
+                            .map(|o| o.value.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
+                }
+            }
+            check_count(field, items.len())?;
+            Value::Array(items.into_iter().map(Value::String).collect())
+        }
+        FieldKind::List => {
+            let items = text_items(raw).ok_or_else(|| "expected a list of text".to_string())?;
+            check_count(field, items.len())?;
+            Value::Array(items.into_iter().map(Value::String).collect())
+        }
+        FieldKind::KeyValue => {
+            let pairs = text_pairs(raw)
+                .ok_or_else(|| "expected a mapping of names to values".to_string())?;
+            check_count(field, pairs.len())?;
+            let mut map = Map::new();
+            for (key, value) in pairs {
+                if map.insert(key.clone(), Value::String(value)).is_some() {
+                    return Err(format!("duplicate entry: {key}"));
+                }
+            }
+            Value::Object(map)
+        }
+        FieldKind::Url => {
+            let text = raw
+                .as_str()
+                .ok_or_else(|| "expected text".to_string())?
+                .trim();
+            if text.is_empty() {
+                return Err("must not be empty".into());
+            }
+            let scheme = text.to_ascii_lowercase();
+            if !(scheme.starts_with("http://") || scheme.starts_with("https://")) {
+                return Err("expected an http:// or https:// URL".into());
+            }
+            if let Some(limit) = field.max_length {
+                if text.chars().count() > limit {
+                    return Err(format!("must be at most {limit} characters"));
+                }
+            }
+            Value::String(text.to_string())
+        }
+        FieldKind::Color => {
+            let text = raw
+                .as_str()
+                .ok_or_else(|| "expected text".to_string())?
+                .trim();
+            let hex = text.strip_prefix('#').unwrap_or(text).to_ascii_lowercase();
+            if !(hex.len() == 3 || hex.len() == 6) || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err("expected a colour like #1f6feb".into());
+            }
+            // `input[type=color]` only speaks six digits, so shorten-on-input
+            // would come back expanded on the next read.
+            let full: String = if hex.len() == 3 {
+                hex.chars().flat_map(|c| [c, c]).collect()
+            } else {
+                hex
+            };
+            Value::String(format!("#{full}"))
+        }
         FieldKind::Json => match raw {
             Value::String(text) if text.trim().is_empty() => return Ok(Value::Null),
             Value::String(text) => {
@@ -409,7 +527,11 @@ fn coerce(field: &Field, raw: &Value) -> Result<Value, String> {
             }
             other => other.clone(),
         },
-        FieldKind::Text | FieldKind::Multiline | FieldKind::Path | FieldKind::Secret => {
+        FieldKind::Text
+        | FieldKind::Multiline
+        | FieldKind::Code
+        | FieldKind::Path
+        | FieldKind::Secret => {
             let text = raw.as_str().ok_or_else(|| "expected text".to_string())?;
             let text = text.trim();
             if text.is_empty() {
@@ -426,6 +548,130 @@ fn coerce(field: &Field, raw: &Value) -> Result<Value, String> {
     Ok(value)
 }
 
+/// Trimmed, non-empty, de-duplicated text items out of an array, or out of one
+/// string separated by commas or newlines. `None` means "not a list".
+fn text_items(raw: &Value) -> Option<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    {
+        let mut push = |text: &str| {
+            let text = text.trim();
+            if !text.is_empty() && !out.iter().any(|item| item == text) {
+                out.push(text.to_string());
+            }
+        };
+        match raw {
+            Value::Null => {}
+            Value::String(text) => {
+                for part in text.split(|c: char| c == ',' || c == '\n') {
+                    push(part);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    match item {
+                        Value::String(text) => push(text),
+                        Value::Number(_) | Value::Bool(_) => push(&item.to_string()),
+                        _ => return None,
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+/// Name/value pairs out of a mapping, a `[{ key, value }]` array (what the form
+/// holds while the user types) or `name=value` lines. Blank rows are dropped, so
+/// an editor that always shows one empty row is not an error.
+fn text_pairs(raw: &Value) -> Option<Vec<(String, String)>> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    match raw {
+        Value::Null => {}
+        Value::Object(map) => {
+            for (key, value) in map {
+                let key = key.trim();
+                if key.is_empty() {
+                    continue;
+                }
+                out.push((key.to_string(), scalar_text(value)?));
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                let Value::Object(entry) = item else {
+                    return None;
+                };
+                let key = entry
+                    .get("key")
+                    .and_then(|key| key.as_str())
+                    .unwrap_or("")
+                    .trim();
+                if key.is_empty() {
+                    continue;
+                }
+                let value = match entry.get("value") {
+                    Some(value) => scalar_text(value)?,
+                    None => String::new(),
+                };
+                out.push((key.to_string(), value));
+            }
+        }
+        Value::String(text) => {
+            for line in text.lines() {
+                let line = line.trim();
+                if line.is_empty() {
+                    continue;
+                }
+                let (key, value) = line.split_once('=').unwrap_or((line, ""));
+                let key = key.trim();
+                if key.is_empty() {
+                    continue;
+                }
+                out.push((key.to_string(), value.trim().to_string()));
+            }
+        }
+        _ => return None,
+    }
+    Some(out)
+}
+
+/// One scalar as text; nested JSON has no single-line spelling, so it is refused.
+fn scalar_text(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Number(_) | Value::Bool(_) => Some(value.to_string()),
+        Value::Null => Some(String::new()),
+        _ => None,
+    }
+}
+
+fn check_count(field: &Field, len: usize) -> Result<(), String> {
+    if let Some(max) = field.max_items {
+        if len > max {
+            return Err(format!("at most {max} entries"));
+        }
+    }
+    Ok(())
+}
+
+/// Normalize a `presentation:` hint from a hand-written schema.
+///
+/// Only the documented words survive; anything else is dropped so the renderer
+/// applies its own default instead of guessing at a typo.
+fn presentation_of(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "dropdown" | "select" => "dropdown",
+        "segmented" | "radio" | "chips" => "segmented",
+        "slider" | "range" => "slider",
+        "textarea" | "multiline" => "textarea",
+        "file" => "file",
+        "directory" | "folder" => "directory",
+        _ => "",
+    }
+    .to_string()
+}
+
 /// Build the form the window renders. Secrets come back masked.
 pub fn form(schema: &ConfigSchema, stored: &Map<String, Value>) -> ConfigForm {
     let values = effective(schema, stored);
@@ -440,6 +686,9 @@ pub fn form(schema: &ConfigSchema, stored: &Map<String, Value>) -> ConfigForm {
                 section.title.clone()
             },
             description: section.description.clone(),
+            note: section.note.clone(),
+            columns: section.columns.unwrap_or(1).clamp(1, 2),
+            collapsed: section.collapsed,
             fields: section
                 .fields
                 .iter()
@@ -467,6 +716,17 @@ pub fn form(schema: &ConfigSchema, stored: &Map<String, Value>) -> ConfigForm {
                         options: field.options.clone(),
                         advanced: field.advanced,
                         reveal_when: field.reveal_when.clone(),
+                        // A `secret` default would be a credential in the
+                        // repository, so it never reaches the window — not even
+                        // as the value a "reset to default" would install.
+                        default: if secret {
+                            Value::Null
+                        } else {
+                            field.default.clone().unwrap_or(Value::Null)
+                        },
+                        presentation: presentation_of(&field.presentation),
+                        span: field.span.unwrap_or(1).clamp(1, 2),
+                        max_items: field.max_items,
                     }
                 })
                 .collect(),
@@ -523,5 +783,194 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(err.contains("missing field `key`"), "{err}");
+    }
+
+    /// The values one round of the form would store, or the first error.
+    fn saved(schema: &ConfigSchema, input: Value) -> Map<String, Value> {
+        validate(schema, &Map::new(), &input).unwrap_or_else(|errors| {
+            panic!(
+                "{:?}",
+                errors
+                    .iter()
+                    .map(|e| format!("{}: {}", e.key, e.message))
+                    .collect::<Vec<_>>()
+            )
+        })
+    }
+
+    fn refused(schema: &ConfigSchema, input: Value) -> String {
+        let errors = validate(schema, &Map::new(), &input).unwrap_err();
+        errors.first().map(|e| e.message.clone()).unwrap_or_default()
+    }
+
+    fn one_field(field: &str) -> ConfigSchema {
+        parse(&format!("sections:\n  - key: main\n    fields:\n{field}"))
+    }
+
+    #[test]
+    fn a_list_and_a_multiselect_share_one_text_list() {
+        let schema = one_field(
+            "      - key: tags\n        type: list\n      - key: topics\n        type: multiselect\n        options:\n          - value: a\n          - value: b\n",
+        );
+        let values = saved(
+            &schema,
+            serde_json::json!({
+                // Both spellings arrive: a typed line and the editor's array.
+                "tags": " one, two\none ,, three ",
+                "topics": ["a", " a ", "b"],
+            }),
+        );
+        assert_eq!(
+            values.get("tags"),
+            Some(&serde_json::json!(["one", "two", "three"]))
+        );
+        assert_eq!(values.get("topics"), Some(&serde_json::json!(["a", "b"])));
+    }
+
+    #[test]
+    fn a_multiselect_stays_inside_its_options() {
+        let schema = one_field(
+            "      - key: topics\n        type: multiselect\n        options:\n          - value: a\n",
+        );
+        assert!(refused(&schema, serde_json::json!({ "topics": ["b"] })).contains("not one of"));
+    }
+
+    #[test]
+    fn a_capped_list_refuses_one_entry_too_many() {
+        let schema = one_field("      - key: tags\n        type: list\n        max_items: 2\n");
+        assert!(refused(&schema, serde_json::json!({ "tags": ["a", "b", "c"] }))
+            .contains("at most 2"));
+    }
+
+    #[test]
+    fn a_keyvalue_editor_keeps_names_unique() {
+        let schema = one_field("      - key: headers\n        type: keyvalue\n");
+        let values = saved(
+            &schema,
+            serde_json::json!({
+                "headers": [
+                    { "key": "Accept", "value": "application/json" },
+                    { "key": " ", "value": "dropped" }
+                ]
+            }),
+        );
+        assert_eq!(
+            values.get("headers"),
+            Some(&serde_json::json!({ "Accept": "application/json" }))
+        );
+        let repeated = serde_json::json!({
+            "headers": "Accept=one\nAccept=two\n"
+        });
+        assert!(refused(&schema, repeated).contains("duplicate entry: Accept"));
+    }
+
+    #[test]
+    fn a_url_needs_a_scheme() {
+        let schema = one_field("      - key: home\n        type: url\n");
+        assert_eq!(
+            saved(&schema, serde_json::json!({ "home": " https://example.com/x " })).get("home"),
+            Some(&serde_json::json!("https://example.com/x"))
+        );
+        assert!(refused(&schema, serde_json::json!({ "home": "example.com" })).contains("http"));
+    }
+
+    #[test]
+    fn a_colour_is_normalized_to_six_lower_case_digits() {
+        let schema = one_field("      - key: accent\n        type: color\n");
+        let coerce = |raw: &str| refused(&schema, serde_json::json!({ "accent": raw }));
+        assert_eq!(
+            saved(&schema, serde_json::json!({ "accent": "#1F6FEB" })).get("accent"),
+            Some(&serde_json::json!("#1f6feb"))
+        );
+        assert_eq!(
+            saved(&schema, serde_json::json!({ "accent": "abc" })).get("accent"),
+            Some(&serde_json::json!("#aabbcc"))
+        );
+        assert!(coerce("#12345").contains("colour"));
+        assert!(coerce("#zzzzzz").contains("colour"));
+    }
+
+    #[test]
+    fn a_presentation_hint_is_normalized_or_dropped() {
+        assert_eq!(presentation_of("Slider"), "slider");
+        assert_eq!(presentation_of("  radio "), "segmented");
+        assert_eq!(presentation_of("folder"), "directory");
+        assert_eq!(presentation_of("sparkles"), "");
+    }
+
+    #[test]
+    fn the_form_carries_defaults_and_layout_hints() {
+        let schema = parse(
+            "title: Echo\nsections:\n  - key: main\n    title: Main\n    note: One line.\n    columns: 9\n    collapsed: true\n    fields:\n      - key: mode\n        type: enum\n        presentation: radio\n        span: 0\n        default: text\n        options:\n          - value: text\n          - value: json\n      - key: token\n        type: secret\n        default: hunter2\n",
+        );
+        let form = form(&schema, &Map::new());
+        let section = &form.sections[0];
+        // Out-of-range layout hints are clamped, not refused.
+        assert_eq!(section.columns, 2);
+        assert_eq!(section.note, "One line.");
+        assert!(section.collapsed);
+        let mode = &section.fields[0];
+        assert_eq!(mode.presentation, "segmented");
+        assert_eq!(mode.span, 1);
+        assert_eq!(mode.default, serde_json::json!("text"));
+        // A secret's declared default is a credential in the repository: the
+        // window never sees it, not even as the target of "reset to default".
+        assert_eq!(section.fields[1].default, Value::Null);
+    }
+
+    #[test]
+    fn a_single_column_section_stays_one_column() {
+        let schema = one_field("      - key: greeting\n        type: text\n        default: hi\n");
+        let form = form(&schema, &Map::new());
+        assert_eq!(form.sections[0].columns, 1);
+        assert_eq!(form.sections[0].fields[0].default, serde_json::json!("hi"));
+    }
+
+    #[test]
+    fn the_reference_plugin_s_schema_still_loads() {
+        // `echo` is the worked example the wiki points at and the one schema
+        // that uses every field kind. It lives in workspace state, so this
+        // covers the developer machine and skips anywhere else.
+        let dir = Path::new("../.data/plugins/echo");
+        if !dir.join(SCHEMA_FILE).is_file() {
+            return;
+        }
+        let schema = load_schema(dir, SCHEMA_FILE)
+            .unwrap_or_else(|err| panic!("{err}"))
+            .expect("the reference plugin declares a schema");
+        let form = form(&schema, &Map::new());
+        let fields: Vec<&FormField> = form
+            .sections
+            .iter()
+            .flat_map(|section| section.fields.iter())
+            .collect();
+        for kind in [
+            FieldKind::Text,
+            FieldKind::Boolean,
+            FieldKind::Integer,
+            FieldKind::Enum,
+            FieldKind::Secret,
+            FieldKind::Url,
+            FieldKind::Color,
+            FieldKind::List,
+            FieldKind::Multiselect,
+            FieldKind::KeyValue,
+            FieldKind::Code,
+            FieldKind::Json,
+        ] {
+            assert!(
+                fields.iter().any(|field| field.kind == kind),
+                "{kind:?} is missing from the showcase in {SCHEMA_FILE}"
+            );
+        }
+        // Its declared defaults are the input a fresh page would save.
+        let mut input = Map::new();
+        for field in &fields {
+            if field.kind != FieldKind::Secret {
+                input.insert(field.key.clone(), field.value.clone());
+            }
+        }
+        validate(&schema, &Map::new(), &Value::Object(input))
+            .expect("the reference defaults validate");
     }
 }

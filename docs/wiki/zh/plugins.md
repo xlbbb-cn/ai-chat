@@ -125,7 +125,7 @@ node -> {"type":"reply","id":"r1","ok":false,"error":"失败原因"}
 
 | 方式 | 做法 | 界面 |
 | --- | --- | --- |
-| 声明式表单 | 放一个 `config.schema.yaml`（`sections[] → fields[]`） | 管理器按字段类型渲染：`text` / `multiline` / `number` / `integer` / `boolean` / `enum` / `path` / `secret` / `json`，支持 `default`、`required`、`min` / `max` / `max_length`、`options`、`advanced`、`reveal_when` |
+| 声明式表单 | 放一个 `config.schema.yaml`（`sections[] → fields[]`） | 管理器按下表的字段类型渲染，支持 `default`、`required`、`min` / `max` / `step` / `max_length` / `max_items`、`options`、`advanced`、`reveal_when`、`presentation` |
 | 自带页面 | 清单里写 `config_page` 指向插件目录里的 HTML | 管理器内嵌该页面 |
 
 **每个 section 和每个 field 都要写 `key`**：它是存进 `config.yaml` 的名字，也是表单里的锚点；`title` 才是用户读到的文字。下面这个形状是能加载的：
@@ -158,11 +158,36 @@ schema 解析失败时，管理器会把解析器原文显示在表单的位置�
 | --- | --- |
 | `sections[0]: missing field 'key'` | 第一个 section 对象少了 `key:` 一行 |
 | `sections[1].fields[2]: missing field 'key'` | 该 field 少了 `key`；只有 `title` 不算有身份 |
-| `... .type: unknown variant 'textbox'` | `type` 不是上面九种之一 |
+| `... .type: unknown variant 'textbox'` | `type` 不是下文列出的类型之一 |
 | `... .options: invalid type: string` | `options` 是 `{value, label}` 映射的列表，不能写成裸字符串 |
 | `did not find expected key` | YAML 缩进问题：每级两空格，`fields:` 挂在它的 section 下，不要用 Tab |
 
 `label` / `help` 可以作为 `title` / `description` 的别名。
+
+### 字段类型
+
+| `type` | 控件 | 存成什么 |
+| --- | --- | --- |
+| `text` | 单行输入框（`max_length` 限制长度） | 字符串 |
+| `multiline` | 多行文本域（`presentation: textarea` 也能把 `text` 变成它） | 字符串 |
+| `code` | 等宽、不折行的文本域 —— 放片段，不写散文 | 字符串 |
+| `number` / `integer` | 数字框，遵守 `min` / `max` / `step`；`presentation: slider` 加一条滑块（需要上下界都在） | 数字 |
+| `boolean` | 应用统一的 36×20 开关 | `true` / `false` |
+| `enum` | 选项不超过三个时是并排的选项条，否则用应用下拉框；`presentation: dropdown` 强制用下拉 | 某个 `options[].value` |
+| `multiselect` | 同样的选项条，可多选；`max_items` 限制条目数 | `options[].value` 的数组 |
+| `path` | 输入框 + 选择器；`presentation: directory` 选文件夹而不是文件 | 字符串 |
+| `url` | 输入框 + 「在浏览器中打开」；必须以 `http://` 或 `https://` 开头 | 字符串 |
+| `secret` | 密码框、眼睛切换、× 删除已保存的值；永不回显 | 字符串（打码） |
+| `json` | 等宽文本域 + **格式化** 按钮 | 任意 JSON 值 |
+| `list` | 标签编辑器：回车或 `,` 添加，退格删掉最后一个，× 删掉某一个 | `["a", "b"]` |
+| `keyvalue` | 名称/值成对的行，可增可删；名称不能重复 | `{名称: 值}`，按名称排序 |
+| `color` | 色块 + 十六进制输入框；`#abc` 会被接受并存成 `#aabbcc` | `#rrggbb` |
+
+手写 YAML 时，`list` / `multiselect` 也接受一行 `a, b, c`：管理器会按逗号拆开、去掉空白与重复。`keyvalue` 接受映射、`名称=值` 的逐行写法，或表单里的行数组。
+
+section 还有几个可选的排版提示：`columns: 2` 让字段两列排（某个字段写 `span: 2` 可以继续占满整行），`collapsed: true` 让这一节默认折叠，`note:` 是描述下面的一行静态说明。
+
+参考插件 **`echo`** 在默认折叠的「Field showcase」一节里放了每种类型各一个字段 —— 在管理器里展开就能看到每个控件长什么样。
 
 - 值存在插件目录的 `config.yaml` 里，插件因此是**自包含、可整体复制**的；
 - `secret` 字段保存后只回显掩码，填同一掩码表示「不修改」；
