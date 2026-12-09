@@ -9,6 +9,18 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.14.3](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.14.3) — 2026-12-09
+
+### 修复
+
+- **turn**: settle the interface at the Stop click ([`42f0bab`](https://github.com/xlbbb-cn/ai-chat/commit/42f0babb833be1686ef9c0034a5d4fdea20598aa))
+
+### 杂项
+
+- bump the manifests to 3.14.3 ([`1fb57d2`](https://github.com/xlbbb-cn/ai-chat/commit/1fb57d291421304cbd7ab91edae2918680b17103))
+
+**完整对比**：[v3.14.2...v3.14.3](https://github.com/xlbbb-cn/ai-chat/compare/v3.14.2...v3.14.3)
+
 ## [v3.14.2](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.14.2) — 2026-12-09
 
 ### 新增
