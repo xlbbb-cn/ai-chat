@@ -233,6 +233,30 @@ If the remote side is "submit job → poll result":
 
 An empty poll URL means a single response.
 
+## Let the agent create sub-agents itself (self-evolution)
+
+With **self-evolution mode** on and the sub-agent system enabled, the main agent gets
+`agent_admin` next to `memory` and `mcp_self`. It writes the same roster the panel writes:
+
+| Action | What it does |
+| --- | --- |
+| `list` | The roster, each row with its runtime and its decisive field (`command` / `endpoint` / prompt size) |
+| `save` | Create **or** update one agent (one agent per call) |
+| `delete` | Remove one agent by id; library definition files cannot be deleted |
+
+- The tool is advertised **even when the roster is empty** — creating the first agent is its job.
+- `save` is refused until the agent has read `.data/manuals/create-subagent.md` in that session:
+  the same pointer-then-read pattern as `create-mcp-server.md` and `create-skill.md`. The manual
+  holds the field tables for all three runtimes plus copyable `llm` / `cli` / `cloud` examples.
+- Omit `id` to create — it is derived as `custom/<slug>` for `llm` and a fresh UUID for `cli` /
+  `cloud` — and send an existing `id` to update. An update **replaces the whole object**, so it has
+  to resend every field; a required field left out is refused and nothing is written.
+- Approvals, the mission monitor, the `cli` / `cloud` defaults and the panel are unchanged: an agent
+  created this way is an ordinary row, `require approval` is still on, and its first run still asks
+  you in the chat.
+- It becomes selectable from the **next message**, because a turn resolves its roster once at its
+  start.
+
 ## `call_subagent`
 
 When orchestration is on, the main agent also gets `call_subagent`:

@@ -912,6 +912,10 @@ pub(crate) async fn build_turn_tools(
     has_skills: bool,
     evolution_root: Option<&Path>,
     enabled_agents: &[agents::SubAgent],
+    // The sub-agent system switch, independent of the roster contents: an
+    // empty roster must still be able to bootstrap its first agent through
+    // `agent_admin` (the manual is announced in that state too).
+    subagents_enabled: bool,
     // The turn base's private MCP pool: stdio servers are spawned into it, so
     // two concurrent turns never share a server process.
     mcp_pool: &tokio::sync::Mutex<crate::mcp::McpSession>,
@@ -1085,7 +1089,13 @@ pub(crate) async fn build_turn_tools(
     // main agent may create roster entries itself (manual-pointer injection —
     // see `manuals.rs` / the recorded design note). Never advertised to a
     // sub-agent: the sub-agent helper builds its list from `get_all_tools`.
-    if !enabled_agents.is_empty() && config.self_evolution_mode {
+    //
+    // The switch, not the roster: `call_subagent` needs an existing agent, but
+    // `agent_admin` is what creates the FIRST one. Gating it on a non-empty
+    // roster made a fresh workspace (or one whose agents were all deleted)
+    // un-bootstrappable, while the `create-subagent` manual was announced in
+    // that very state — the model was pointed at a tool it could not call.
+    if subagents_enabled && config.self_evolution_mode {
         tools_list.push(tools::agent_admin::definition());
     }
 
@@ -2557,6 +2567,7 @@ pub(crate) async fn run_chat_turn(
         !skill_ids.is_empty() || !activated_skills.is_empty(),
         skill_evolution_root.as_deref(),
         &enabled_agents,
+        subagents_enabled,
         &turn.mcp,
         &session_id,
     )
@@ -2656,6 +2667,7 @@ pub(crate) async fn run_chat_turn(
                 !skill_ids.is_empty(),
                 skill_evolution_root.as_deref(),
                 &enabled_agents,
+                subagents_enabled,
                 &turn.mcp,
                 &session_id,
             )

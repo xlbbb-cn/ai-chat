@@ -678,54 +678,173 @@ pub fn mcp_manual() -> String {
 /// `create-subagent` manual: the reference the main agent reads when it
 /// explicitly creates a sub-agent (skill-like injection: the pointer only
 /// announces this file; the content loads on demand).
+///
+/// Same shape as the MCP manual: workflow, one field table per backend
+/// (`llm` / `cli` / `cloud`), a copyable example each, and the failure
+/// strings the tool returns. The manual is the ONLY place the field shapes
+/// are documented — `agent_admin`'s schema stays free-form on purpose.
 pub fn subagent_manual() -> String {
-    "# Explicitly creating a sub-agent (`agent_admin`)\n\n\
-     Available only while the sub-agent system AND self-evolution mode are on. Creating a \
-     sub-agent means persisting a new roster entry — it survives the session, shows up in \
-     the Agents panel and is selectable like any panel-created agent. Read this manual \
-     BEFORE the first creation; after that the field shapes below are the reference.\n\n\
-     ## Actions (`agent_admin`)\n\
-     - `list` — current roster (id, type, enabled, name, description).\n\
-     - `save` — create or update one agent (`agent` object below; omit `id` to create).\n\
-     - `delete` — remove by `id` (library agents are protected; disable them instead).\n\n\
-     ## The `agent` object\n\
-     Common fields: `name` (required, non-empty), `description` (one line: what it is for), \
-     `agent_type` (`\"llm\"` | `\"cli\"` | `\"cloud\"`), `enabled` (default true).\n\n\
-     ### `\"llm\"` — built-in autonomous loop (tools + mission state)\n\
-     - `system_prompt` (required): the agent's full instructions. It never sees this \
-     conversation — everything it needs goes here or in the per-task description.\n\
-     - `model`: optional model id; omit to use the main model.\n\
-     - `allowed_tools`: restrict the tool set; empty = all tools.\n\
-     - `allowed_skills`: skill names it may load; empty = all.\n\
-     - `max_iterations`: 0 = unlimited (default; mission completion is driven by the \
-     external task state, not a round count; panel ceiling 500).\n\
-     - `enable_mcp`: inject the tools of every enabled MCP server. `llm` only.\n\
-     - `temperature`, `max_tokens` / `max_complete_tokens`: optional overrides.\n\
-     The definition markdown is written to `<app_data>/agents/custom/<slug>.md` and the \
-     config entry references it — you never write those paths yourself.\n\n\
-     ### `\"cli\"` — headless coding CLI on this machine\n\
-     - `cli.command` (required): executable, bare name (resolved through PATH) or path.\n\
-     - `cli.args`: argv template; `{prompt}`, `{model}`, `{cwd}`, `{agent_name}` are \
-     substituted. With `cli.prompt_via = \"stdin\"` the prompt goes to stdin instead.\n\
-     - `cli.model_args`: extra argv appended when a model is set. `cli.env`: \
-     `[{\"key\":\"K\",\"value\":\"V\"}]`. `cli.timeout_seconds`: 0 = none.\n\n\
-     ### `\"cloud\"` — remote HTTP agent endpoint\n\
-     - `cloud.endpoint` (required): URL.\n\
-     - `cloud.poll_interval_seconds`: polling interval (0 → default).\n\
-     - `cloud.headers` / `cloud.body_template` etc. follow the Agents panel fields; \
-     `{prompt}` / `{images_data_urls}` placeholders are supported where the panel \
-     documents them.\n\n\
-     ## Rules\n\
-     - NEVER convert an `llm` agent's type after creation (the markdown definition would be \
-     stranded); create a new agent instead.\n\
-     - `require_approval` (cli/cloud, default true): keep it on unless the user asked for a \
-     standing authorization.\n\
-     - Give every agent a self-contained `description`: the planner and the main agent \
-     pick agents by reading it.\n\
-     - After creating, report the new `id` and how to delegate to it (`call_subagent` with \
-     `agent_id`). The agent becomes available on the next request of this turn — the tool \
-     loop rebuilds the roster each round."
-        .to_string()
+    const BODY: &str = r#"# Creating a sub-agent (`agent_admin`)
+
+A sub-agent is a persisted roster entry: it survives the session, shows up in the Agents panel
+and is delegable with `call_subagent`. One schema, three backends:
+
+| `agent_type` | runs | use it when |
+|---|---|---|
+| `llm` | this app's own tool loop (tools, skills, MCP servers, mission state) | the work needs `file_actions` / `run_shell` / skills / an MCP server and a model with your tools can do it |
+| `cli` | a headless coding CLI installed on this machine (opencode, Claude Code, Codex, …) | the user already has that CLI and its own harness is the point |
+| `cloud` | one remote HTTP endpoint | an external API (image / video / hosted agent) does the work |
+
+Available only while the sub-agent system AND self-evolution mode are on. `save` is refused
+until this file has been read once in the session.
+
+## Workflow
+
+1. `list` — what already exists. Update or reuse instead of creating a near-duplicate.
+2. Pick the type with the table above.
+3. `save` — one agent per call, no batch.
+4. `list` again and read the field it prints (`prompt: N chars` / `command: …` /
+   `endpoint: …`). That line is your only confirmation the write landed.
+5. Delegate: `call_subagent {"agent_id": …, "task_description": …, "cwd": …}`. The roster is
+   resolved once per turn, so a new agent answers from the NEXT message, not this one.
+
+## The `agent` object
+
+| field | type | notes |
+|---|---|---|
+| `name` | string, required | non-empty; also the file slug for `llm` |
+| `description` | string, required | one line, self-contained — the planner and the main agent pick agents by reading it |
+| `agent_type` | `"llm"` / `"cli"` / `"cloud"` | default `"llm"` |
+| `enabled` | bool | default `true`; a disabled agent is never selectable |
+| `require_approval` | bool | `cli`/`cloud` only, default `true`: ask the user in the chat before the first run of each session |
+| `id` | string | omit (or `""`) to CREATE; an existing id UPDATES that agent |
+
+The id comes back in the reply: `llm` derives it from the definition file (`custom/<slug>`),
+`cli`/`cloud` get a UUID. Report it and use it in `call_subagent`.
+
+### Updating an existing agent
+
+`save` REPLACES the whole object — it is never a patch. Every field you leave out falls back to
+its default, so an update must resend the COMPLETE object: a missing `system_prompt` /
+`cli.command` / `cloud.endpoint` is refused before anything is written (the tool answers with
+this rule, so a half-edited agent never lands). An `llm` agent's type is permanent (its markdown
+would be stranded) — create a new one.
+
+### `"llm"` — this app's tool loop
+
+| field | type | notes |
+|---|---|---|
+| `system_prompt` | string, required | the agent's entire instruction set; it never sees this conversation |
+| `allowed_tools` | string[] | tool ids; empty = every tool |
+| `allowed_skills` | string[] | skill names; empty = every enabled skill |
+| `model` | string | omit to inherit the main model |
+| `max_iterations` | int | `0` = unlimited (default; completion is driven by mission state); panel ceiling 500 |
+| `enable_mcp` | bool | inject the tools of every enabled MCP server, each in this task's private session |
+| `temperature`, `max_complete_tokens` | number | optional overrides |
+
+```
+{"action":"save","agent":{
+  "name":"Code Reviewer","description":"Reviews a diff for defects before it lands.",
+  "agent_type":"llm",
+  "system_prompt":"You review diffs. Report each finding as file:line — severity — fix. Never edit files the task did not ask about.",
+  "allowed_tools":["file_actions","run_shell"],"allowed_skills":[],"max_iterations":0}}
+```
+
+The definition markdown is written for you under `<app_data>/agents/custom/<slug>.md`; never
+write those paths yourself.
+
+### `"cli"` — a coding CLI on this machine
+
+| field | type | notes |
+|---|---|---|
+| `cli.command` | string, required | bare name (resolved through PATH + PATHEXT) or a full path |
+| `cli.args` | string[] | argv template; `{prompt}`, `{model}`, `{cwd}`, `{agent_name}` are substituted |
+| `cli.prompt_via` | `"arg"` / `"stdin"` | `stdin` writes the prompt to the child instead of argv — use it for CLIs that read piped input, and on Windows `.cmd` shims where cmd.exe would expand `%VAR%` text |
+| `cli.model_args` | string[] | appended when a model is set |
+| `cli.env` | `[{"key","value"}]` | extra environment for the child |
+| `cli.default_timeout_seconds` | int | the run's time budget; `0` = no timeout; default `600` |
+
+```
+{"action":"save","agent":{
+  "name":"OpenCode","description":"Runs opencode headlessly for refactors inside this repo.",
+  "agent_type":"cli",
+  "cli":{"command":"opencode","args":["run","{prompt}"],"prompt_via":"arg","default_timeout_seconds":1800}}}
+```
+
+A CLI agent is only as good as its argv: whatever the final prompt text is, it must arrive
+through `{prompt}` (or stdin) or the child will sit waiting for input. If the first run reports
+"not found", the command name is wrong — ask the user for the exact executable, do not guess.
+
+### `"cloud"` — a remote HTTP endpoint
+
+| field | default | notes |
+|---|---|---|
+| `cloud.endpoint` | — | required, absolute URL |
+| `cloud.token` | `""` | bearer token. NEVER invent one: ask the user |
+| `cloud.headers` | `[]` | `[{"key","value"}]` extra request headers |
+| `cloud.body_template` | `{"messages":[{"role":"user","content":"{prompt}"}]}` | the POST body |
+| `cloud.result_path` | `choices.0.message.content` | dot path in the response holding the answer |
+| `cloud.timeout_seconds` | `1800` | whole-job budget, polling included (`0` = none); the task fails past it |
+| `cloud.request_timeout_seconds` | `0` → `600` | per-HTTP-request budget; synchronous image APIs need ≥ 360 s |
+| `cloud.poll_method` | `"get"` | status query method: `get` or `post` |
+| `cloud.poll_url` | `""` | async mode: query URL, `{id}` substituted. Empty = single response |
+| `cloud.poll_id_path` | `id` | dot path of the job id in the POST response |
+| `cloud.poll_status_path` | `status` | dot path of the status in the poll response |
+| `cloud.poll_done_values` | `completed,succeeded,success,done,finished` | statuses that mean "read `result_path`" |
+| `cloud.poll_failed_values` | `failed,error,cancelled,canceled` | statuses that mean "the job failed" |
+| `cloud.poll_interval_seconds` | `5` | seconds between polls |
+| `cloud.poll_first_delay_seconds` | `0` | wait before the first poll (20–30 s for video jobs) |
+
+Placeholders in `body_template` / `poll_url`: `{prompt}`, `{agent_name}`, `{cwd}`,
+`{image_b64}`, `{image_data_url}`, `{images_data_urls}`, plus every key of the per-task `params`
+object (`{"size":"2048x1152","duration":5}`). Those six built-in names are reserved — a `params`
+key cannot override them.
+
+Single response:
+
+```
+{"action":"save","agent":{
+  "name":"Image API","description":"Renders one image from a text prompt.",
+  "agent_type":"cloud",
+  "cloud":{"endpoint":"https://api.example.com/v1/images","token":"<from the user>",
+           "body_template":"{\"prompt\":\"{prompt}\",\"size\":\"{size}\"}",
+           "result_path":"data.0.url","request_timeout_seconds":600}}}
+```
+
+Async job with polling:
+
+```
+{"action":"save","agent":{
+  "name":"Video API","description":"Renders a short video from a prompt.",
+  "agent_type":"cloud",
+  "cloud":{"endpoint":"https://api.example.com/v1/videos",
+           "poll_url":"https://api.example.com/v1/videos/{id}",
+           "poll_status_path":"status","poll_done_values":["succeeded"],
+           "poll_interval_seconds":5,"poll_first_delay_seconds":30,
+           "body_template":"{\"prompt\":\"{prompt}\",\"duration\":{duration}}",
+           "result_path":"output.url","timeout_seconds":1800}}}
+```
+
+`cwd` and `images` are task inputs, never agent settings: one `cloud` agent can serve many
+tasks, and the per-task `params` are what make a size/duration template reusable.
+
+## Common failures
+
+- `save` REPLACES the whole object: an update that left out the type's required field is
+  refused and nothing was written — resend the complete object.
+- `A CLI agent needs a command to launch.` / `A cloud agent needs an endpoint URL.` → the
+  required field is empty (or the type is wrong).
+- `The agent type cannot be changed after the agent is created.` → create a new agent.
+- `delete` needs the exact id from `list`; library agent files cannot be deleted at all —
+  disable them instead.
+
+## Rules
+
+- One job per agent, and a `description` the planner can act on.
+- Keep `require_approval` on unless the user asked for a standing authorization.
+- Never invent tokens, endpoints or executable names — ask.
+- After creating, report the new `id`, its type and how to delegate. It has not run yet."#;
+    BODY.to_string()
 }
 
 /// `create-plugin` manual: a workspace plugin and the message bus behind it.
@@ -1045,9 +1164,11 @@ build produced.
 pub fn agent_admin_description() -> String {
     "Manage the sub-agent roster explicitly (self-evolution mode): create, update, list or \
      delete agents of type `llm` / `cli` / `cloud`. A created agent persists in the roster \
-     and is selectable with `call_subagent` from the next request of this turn. Read the \
+     and is selectable with `call_subagent` from your next message (a turn resolves its \
+     roster once at the start). Read the \
      manual `.data/manuals/create-subagent.md` BEFORE the first `save` of this session — it \
-     carries the exact field shapes per type. Never guess the schema."
+     carries the field tables, a copyable example per type and the exact error strings. \
+     Never guess the schema."
         .to_string()
 }
 

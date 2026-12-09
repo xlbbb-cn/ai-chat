@@ -81,8 +81,9 @@ impl Manual {
             ),
             Manual::CreateSubagent => (
                 "Sub-agent creation",
-                "field shapes for explicitly creating an `llm` / `cli` / `cloud` agent with \
-                 `agent_admin` — read before the first `save` of the session",
+                "field tables, a copyable example per backend and the failure strings for \
+                 creating an `llm` / `cli` / `cloud` agent with `agent_admin` — read before \
+                 the first `save` of the session",
             ),
             Manual::CreatePlugin => (
                 "Plugin creation",
@@ -434,5 +435,33 @@ mod tests {
             "<!-- pinned -->\nmy edit"
         );
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// The sub-agent manual is the only place the per-backend field shapes are
+    /// documented (`agent_admin`'s schema is free-form on purpose), so a
+    /// rewrite that drops a backend or a required field is a build failure.
+    #[test]
+    fn the_subagent_manual_covers_every_backend() {
+        let body = prompt::subagent_manual();
+        for backend in ["\"llm\"", "\"cli\"", "\"cloud\""] {
+            assert!(body.contains(backend), "the manual must name {backend}");
+        }
+        for field in [
+            "system_prompt",
+            "cli.command",
+            "cli.default_timeout_seconds",
+            "cloud.endpoint",
+            "cloud.body_template",
+            "cloud.poll_url",
+            "require_approval",
+        ] {
+            assert!(body.contains(field), "the manual must document {field}");
+        }
+        // The creation recipe is "omit `id` to create" — `SubAgent::id` carries
+        // `#[serde(default)]` so that shape reaches the roster cores.
+        assert!(body.contains("omit"));
+        // Byte-stable: the seeded file is fingerprinted, and text that changes
+        // between calls would rewrite the workspace file on every turn.
+        assert_eq!(body, prompt::subagent_manual());
     }
 }

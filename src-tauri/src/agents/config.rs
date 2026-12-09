@@ -16,6 +16,12 @@ use super::*;
 /// ignored by the other two backends.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubAgent {
+    /// Empty on a `save` that CREATES an agent — the roster cores derive it
+    /// (`llm`: from the definition file path, `cli`/`cloud`: a fresh UUID), and
+    /// `agent_admin` documents exactly that ("omit `id` to create"). Without
+    /// the default a create call failed inside serde with `missing field
+    /// 'id'`, so the manual's own creation recipe never reached the core.
+    #[serde(default)]
     pub id: String,
     #[serde(default)]
     pub name: String,

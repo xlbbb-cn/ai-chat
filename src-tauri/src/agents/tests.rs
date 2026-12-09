@@ -940,3 +940,178 @@ fn delegation_hint_settles_only_the_clear_cases() {
     assert_eq!(hint("   "), DelegationHint::Unsure);
 }
 
+// ─── Roster writes behind `agent_admin` (self-evolution creation) ───────────
+//
+// The manual's creation recipe is "omit `id` to create", so every case below
+// starts from the exact JSON the model sends — an `agent` object without an
+// `id`. `SubAgent::id` carries `#[serde(default)]` for that, and the cores
+// derive the real id (definition path for `llm`, a UUID for `cli`/`cloud`).
+
+fn agent_from_json(raw: &str) -> SubAgent {
+    serde_json::from_str(raw).expect("agent object parses without an id")
+}
+
+#[test]
+fn a_cli_agent_is_created_without_an_id() {
+    let dir = temp_agents_dir("create-cli");
+    let path = dir.join("sub_agents.json");
+    let agent = agent_from_json(
+        r#"{"name":"OpenCode","description":"runs opencode","agent_type":"cli",
+            "cli":{"command":" opencode ","args":["run","{prompt}"]}}"#,
+    );
+    assert!(agent.id.is_empty(), "the manual omits the id");
+
+    let saved = save_sub_agent_core(&path, agent).expect("cli agent is created");
+    assert!(!saved.id.trim().is_empty(), "the core derives an id");
+    assert_eq!(saved.agent_type, AGENT_TYPE_CLI);
+    assert_eq!(saved.cli.command, "opencode", "the command is trimmed");
+    assert_eq!(saved.cli.prompt_via, "arg");
+    assert!(saved.file.is_none(), "cli agents own no markdown file");
+    assert!(!saved.enable_mcp, "MCP injection is an llm capability");
+
+    let roster = load_sub_agent_list(&path);
+    assert_eq!(roster.len(), 1);
+    assert_eq!(roster[0].id, saved.id);
+    assert!(
+        !dir.join("agents").join("custom").exists(),
+        "creating a cli agent must not create a definition folder"
+    );
+}
+
+#[test]
+fn a_cloud_agent_is_created_without_an_id_and_gets_defaults() {
+    let dir = temp_agents_dir("create-cloud");
+    let path = dir.join("sub_agents.json");
+    let agent = agent_from_json(
+        r#"{"name":"Image API","description":"renders one image","agent_type":"cloud",
+            "cloud":{"endpoint":" https://api.example.com/v1/images "}}"#,
+    );
+
+    let saved = save_sub_agent_core(&path, agent).expect("cloud agent is created");
+    assert!(!saved.id.trim().is_empty());
+    assert_eq!(saved.agent_type, AGENT_TYPE_CLOUD);
+    assert_eq!(saved.cloud.endpoint, "https://api.example.com/v1/images");
+    assert_eq!(
+        saved.cloud.poll_interval_seconds,
+        default_poll_interval_seconds(),
+        "a zero interval is replaced by the default"
+    );
+    assert!(saved.require_approval, "approval stays on when omitted");
+}
+
+#[test]
+fn a_cli_agent_without_a_command_is_refused_and_writes_nothing() {
+    let dir = temp_agents_dir("create-cli-bad");
+    let path = dir.join("sub_agents.json");
+    let agent = agent_from_json(r#"{"name":"Broken","agent_type":"cli"}"#);
+
+    let err = save_sub_agent_core(&path, agent).unwrap_err();
+    assert!(err.contains("needs a command"), "{err}");
+    assert!(!path.exists(), "a refused save must not touch the roster file");
+}
+
+#[test]
+fn a_cloud_agent_without_an_endpoint_is_refused() {
+    let dir = temp_agents_dir("create-cloud-bad");
+    let path = dir.join("sub_agents.json");
+    let agent = agent_from_json(r#"{"name":"Broken","agent_type":"cloud"}"#);
+
+    let err = save_sub_agent_core(&path, agent).unwrap_err();
+    assert!(err.contains("needs an endpoint"), "{err}");
+}
+
+#[test]
+fn an_llm_agent_writes_its_definition_and_derives_the_id() {
+    let dir = temp_agents_dir("create-llm");
+    let path = dir.join("sub_agents.json");
+    let agent = agent_from_json(
+        r#"{"name":"Code Reviewer","description":"reviews diffs","agent_type":"llm",
+            "system_prompt":"You review diffs."}"#,
+    );
+
+    let saved = save_sub_agent_core(&path, agent).expect("llm agent is created");
+    assert_eq!(saved.id, "custom/code-reviewer", "id follows the file path");
+    let file = saved.file.clone().expect("a definition file is assigned");
+    let body = std::fs::read_to_string(dir.join("agents").join(&file))
+        .expect("the definition file was written");
+    assert!(body.contains("You review diffs."), "{body}");
+    assert_eq!(load_sub_agent_list(&path).len(), 1);
+}
+
+#[test]
+fn an_llm_agent_cannot_be_converted_to_another_type() {
+    let dir = temp_agents_dir("create-convert");
+    let path = dir.join("sub_agents.json");
+    let created = save_sub_agent_core(
+        &path,
+        agent_from_json(r#"{"name":"Reviewer","agent_type":"llm","system_prompt":"You review."}"#),
+    )
+    .expect("llm agent is created");
+
+    let mut convert = agent_from_json(r#"{"name":"Reviewer","agent_type":"cli","cli":{"command":"opencode"}}"#);
+    convert.id = created.id.clone();
+    let err = save_sub_agent_core(&path, convert).unwrap_err();
+    assert!(err.contains("cannot be changed"), "{err}");
+}
+
+#[test]
+fn updating_a_cli_agent_replaces_the_entry_instead_of_duplicating_it() {
+    let dir = temp_agents_dir("update-cli");
+    let path = dir.join("sub_agents.json");
+    let created = save_sub_agent_core(
+        &path,
+        agent_from_json(
+            r#"{"name":"OpenCode","agent_type":"cli","cli":{"command":"opencode","args":["run"]}}"#,
+        ),
+    )
+    .expect("cli agent is created");
+
+    let mut update = agent_from_json(
+        r#"{"name":"OpenCode","agent_type":"cli",
+            "cli":{"command":"opencode","args":["run","{prompt}"],"default_timeout_seconds":60}}"#,
+    );
+    update.id = created.id.clone();
+    let saved = save_sub_agent_core(&path, update).expect("the update lands");
+
+    assert_eq!(saved.id, created.id, "the id is stable across updates");
+    assert_eq!(saved.cli.args, vec!["run".to_string(), "{prompt}".to_string()]);
+    assert_eq!(saved.cli.default_timeout_seconds, 60);
+    assert_eq!(load_sub_agent_list(&path).len(), 1, "the roster did not grow");
+}
+
+#[test]
+fn a_library_definition_cannot_be_deleted() {
+    let dir = temp_agents_dir("delete-library");
+    let path = dir.join("sub_agents.json");
+    let root = files::agents_root(&path);
+    files::write_definition(
+        &root,
+        "engineering/reviewer.md",
+        &files::AgentDefinition {
+            name: "Reviewer".to_string(),
+            description: String::new(),
+            emoji: None,
+            color: None,
+            prompt: "You review.".to_string(),
+        },
+    )
+    .expect("library definition");
+
+    let mut library = llm_agent("engineering/reviewer", "Reviewer");
+    library.file = Some("engineering/reviewer.md".to_string());
+    library.configured = true;
+    let config = AgentsConfig {
+        version: 99,
+        agents: vec![library],
+        orchestration: AgentOrchestration::default(),
+        cli_agents: Vec::new(),
+    };
+    save_agents_config_file(&path, &config).expect("save config");
+
+    let err = delete_sub_agent_core(&path, "engineering/reviewer").unwrap_err();
+    assert!(err.contains("cannot be deleted"), "{err}");
+    assert!(
+        root.join("engineering/reviewer.md").exists(),
+        "the library file must survive the refused delete"
+    );
+}
