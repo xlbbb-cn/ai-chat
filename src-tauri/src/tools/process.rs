@@ -566,7 +566,11 @@ mod tests {
         )
         .await;
 
-        assert!(output.contains("cancelled"), "unexpected output: {output}");
+        assert!(
+            output.text.contains("cancelled"),
+            "unexpected output: {}",
+            output.text
+        );
         assert!(
             started.elapsed() < Duration::from_secs(20),
             "cancellation did not interrupt the command"
