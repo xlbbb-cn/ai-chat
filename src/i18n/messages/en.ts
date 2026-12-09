@@ -614,12 +614,6 @@ const en = {
       accountRowEmpty: "—",
     },
 
-    plugins: {
-      enable: "Enable the plugin system",
-      enableHint:
-        "Give the model the plugin tool and one tool per plugin capability.",
-      manager: "Plugin manager",
-    },
     appearance: {
       title: "Appearance",
       subtitle: "Pick how the interface follows your system theme.",
@@ -786,6 +780,8 @@ const en = {
       selfEvolution: "Enable Self-Evolution Mode",
       selfEvolutionHint:
         "Let the assistant write its own skills, memory and MCP servers here.",
+      pluginsMoved:
+        "The plugin system moved to the Tools panel, with the tools it enables.",
     },
 
     debug: {
@@ -949,6 +945,11 @@ const en = {
     lockedBadge: "Required",
     lockedBySelfEvolution:
       "Required by self-evolution mode — it cannot be switched off.",
+    plugins: {
+      enable: "Plugin system",
+      enableHint:
+        "Give the model the plugin tool and one tool per plugin capability.",
+    },
     items: {
       fileActions: {
         name: "File Actions",
@@ -1375,11 +1376,9 @@ const en = {
     refresh: "Refresh",
     reload: "Reload manifests",
     openManager: "Open plugin manager",
-    endpoint: "Service endpoint",
-    endpointHint:
-      "Address a service plugin dials with its token to join the bus.",
-    token: "Token",
-    copy: "Copy",
+    copyEndpoint: "Copy endpoint info",
+    copyEndpointHint:
+      "Copies the address and token a service plugin dials ({address}).",
     copied: "Copied",
     issues: "Manifests that could not be loaded",
     empty: "No plugins installed",
@@ -1409,6 +1408,7 @@ const en = {
     transportSpawn: "Spawned",
     transportService: "Service",
     transportBoth: "Spawned or service",
+    transportManaged: "Started by the app",
     running: "Running",
     stopped: "Stopped",
     start: "Start",
@@ -1474,7 +1474,7 @@ const en = {
         "Line-delimited JSON on stdin and stdout; reply with the same id.",
       service: "4 · Or attach as a service",
       serviceBody:
-        "The process is started elsewhere and dials the endpoint above.",
+        "`service` with `managed: true` is started by the app, which hands it PLUGIN_LINK_ADDRESS and PLUGIN_LINK_TOKEN to dial; without it, start the process yourself and copy the endpoint info.",
       settings: "5 · Settings page",
       settingsBody:
         "config.schema.yaml becomes this form; values are saved and pushed live.",

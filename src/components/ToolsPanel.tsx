@@ -1,8 +1,14 @@
 import { useState, useEffect } from "react";
-import { getConfig, saveConfig } from "../api";
+import { getConfig, openPluginManager, saveConfig } from "../api";
 import type { AppConfig, AutoAcceptKind, ConfirmKind } from "../types";
 import { useI18n, type MessageKey } from "../i18n";
-import { FontAwesomeIcon, faAnglesLeft, faChevronDown, faChevronUp } from "../icons";
+import {
+    FontAwesomeIcon,
+    faAnglesLeft,
+    faChevronDown,
+    faChevronUp,
+    faPlug,
+} from "../icons";
 import { toolKind, toolKindLabelKey } from "../toolKinds";
 import { patchConfigSave } from "../configSave";
 import "./ToolsPanel.css";
@@ -395,6 +401,41 @@ export function ToolsPanel({ onClose, onToolsChange }: Props) {
                             }}
                         />
                     </label>
+                )}
+            </div>
+
+            {/* The plugin system is a tool layer too: the switch decides whether
+                the model gets the plugin tool at all, so it belongs with the
+                tools it enables. The manager is the panel's last entry —
+                installing and configuring a plugin happens in its own window. */}
+            <div className="tools-footer-section tools-plugins-section">
+                <label className="tools-plugins-toggle">
+                    <input
+                        className="auto-accept-checkbox"
+                        type="checkbox"
+                        checked={config.plugins_enabled ?? false}
+                        onChange={(e) =>
+                            void persistConfig({ plugins_enabled: e.target.checked })
+                        }
+                    />
+                    <div className="tools-plugins-copy">
+                        <span className="tools-plugins-label">
+                            {t("tools.plugins.enable")}
+                        </span>
+                        <small className="tools-plugins-hint">
+                            {t("tools.plugins.enableHint")}
+                        </small>
+                    </div>
+                </label>
+                {config.plugins_enabled && (
+                    <button
+                        type="button"
+                        className="tools-plugins-manager"
+                        onClick={() => void openPluginManager().catch(console.error)}
+                    >
+                        <FontAwesomeIcon icon={faPlug} aria-hidden="true" />
+                        {t("plugins.openManager")}
+                    </button>
                 )}
             </div>
         </>

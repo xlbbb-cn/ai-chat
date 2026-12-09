@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { clearChatBackground, clearLogs, compactDatabase, fetchModels, fetchModelMetadata, getAppVersion, getConfig, getInstanceInfo, isDebugBuild, openPluginManager, readSoul, saveConfig, saveSoul, setChatBackground, useDefaultChatBackground } from "../api";
+import { clearChatBackground, clearLogs, compactDatabase, fetchModels, fetchModelMetadata, getAppVersion, getConfig, getInstanceInfo, isDebugBuild, readSoul, saveConfig, saveSoul, setChatBackground, useDefaultChatBackground } from "../api";
 import type { AppConfig, GlassEffect, ModelMetadata, ModelSettings, Palette, RequestHeader, VoiceConfig } from "../types";
 import { LOCALE_LABELS, LOCALES, useI18n, type Locale, type MessageKey } from "../i18n";
 import { matchModelCatalog, isDeepSeekModel } from "../utils/modelMetadata";
@@ -1703,33 +1703,10 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
 
               <div className="settings-divider" />
 
-              <label className="settings-checkbox">
-                <input
-                  type="checkbox"
-                  checked={config.plugins_enabled ?? false}
-                  onChange={(e) =>
-                    setConfig((prev) => ({ ...prev, plugins_enabled: e.target.checked }))
-                  }
-                />
-                <div className="settings-checkbox-copy">
-                  <span>{t("settings.plugins.enable")}</span>
-                  <small>{t("settings.plugins.enableHint")}</small>
-                </div>
-              </label>
-              {/* The manager only makes sense for an enabled plugin system:
-                  with it off nothing can be started or called. */}
-              {config.plugins_enabled && (
-                <div className="settings-field-row">
-                  <span className="settings-field-label">{t("settings.plugins.manager")}</span>
-                  <button
-                    type="button"
-                    className="settings-btn"
-                    onClick={() => void openPluginManager().catch(console.error)}
-                  >
-                    {t("plugins.openManager")}
-                  </button>
-                </div>
-              )}
+              {/* The plugin system is a tool layer, so its switch and its
+                  manager live in the Tools side panel. This line only keeps the
+                  setting findable where it used to sit. */}
+              <small className="settings-field-hint">{t("settings.run.pluginsMoved")}</small>
             </div>
           </section>
 

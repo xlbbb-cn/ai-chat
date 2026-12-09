@@ -455,6 +455,31 @@ export function PluginManagerPanel() {
                     <p>{t("plugins.subtitle")}</p>
                 </div>
                 <div className="pm-header-actions">
+                    {/* The endpoint a service plugin dials. A `managed` one
+                        gets it in its environment instead; this button is for
+                        the process the user starts outside the app. */}
+                    {state?.endpoint && (
+                        <button
+                            type="button"
+                            className="btn-secondary pm-action"
+                            onClick={() =>
+                                void copy(
+                                    JSON.stringify({
+                                        address: state.endpoint!.address,
+                                        token: state.endpoint!.token,
+                                    }),
+                                    "endpoint"
+                                )
+                            }
+                            title={t("plugins.copyEndpointHint", {
+                                address: state.endpoint.address,
+                            })}
+                        >
+                            {copied === "endpoint"
+                                ? t("plugins.copied")
+                                : t("plugins.copyEndpoint")}
+                        </button>
+                    )}
                     <button
                         type="button"
                         className="btn-secondary pm-action"
@@ -487,36 +512,6 @@ export function PluginManagerPanel() {
             </header>
 
             {helpOpen && <PluginHelpSheet onClose={() => setHelpOpen(false)} />}
-
-            {state?.endpoint && (
-                <div className="pm-endpoint">
-                    <div className="pm-endpoint-row">
-                        <span className="pm-endpoint-label">{t("plugins.endpoint")}</span>
-                        <code className="pm-endpoint-value">{state.endpoint.address}</code>
-                        <button
-                            type="button"
-                            className="pm-link"
-                            onClick={() => void copy(state.endpoint!.address, "address")}
-                        >
-                            {copied === "address" ? t("plugins.copied") : t("plugins.copy")}
-                        </button>
-                    </div>
-                    <div className="pm-endpoint-row">
-                        <span className="pm-endpoint-label">{t("plugins.token")}</span>
-                        <code className="pm-endpoint-value pm-endpoint-token">
-                            {state.endpoint.token}
-                        </code>
-                        <button
-                            type="button"
-                            className="pm-link"
-                            onClick={() => void copy(state.endpoint!.token, "token")}
-                        >
-                            {copied === "token" ? t("plugins.copied") : t("plugins.copy")}
-                        </button>
-                    </div>
-                    <p className="pm-hint">{t("plugins.endpointHint")}</p>
-                </div>
-            )}
 
             {state && state.issues.length > 0 && (
                 <div className="pm-issues">
@@ -594,6 +589,11 @@ export function PluginManagerPanel() {
                                                 ? t("plugins.transportBoth")
                                                 : t("plugins.transportSpawn")}
                                     </span>
+                                    {plugin.managed && (
+                                        <span className="pm-badge pm-badge-managed">
+                                            {t("plugins.transportManaged")}
+                                        </span>
+                                    )}
                                     <span className={`pm-badge ${plugin.running > 0 ? "pm-badge-on" : ""}`}>
                                         {plugin.running > 0 ? t("plugins.running") : t("plugins.stopped")}
                                     </span>

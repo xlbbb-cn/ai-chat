@@ -3,7 +3,7 @@
 //!
 //! This is the backend half of the plugin panel. The window itself is a
 //! separate webview (`plugin-manager`, capability `plugin-manager.json`) opened
-//! from Settings → Run; it only ever talks to the commands in
+//! from the tools panel; it only ever talks to the commands in
 //! `ipc/plugins.rs`, which forward to the methods below.
 
 use serde::Serialize;
@@ -21,6 +21,9 @@ pub struct PluginEntry {
     pub view: PluginView,
     /// `spawn` / `service` / `both`.
     pub transport: String,
+    /// `true` when the app starts this service plugin's process itself and
+    /// hands it the bus endpoint through the environment.
+    pub managed: bool,
     /// `schema` (generic form), `page` (plugin-supplied HTML) or `none`.
     pub config_mode: String,
     pub config_page: Option<String>,
@@ -295,6 +298,7 @@ impl PluginHost {
                     super::PluginTransport::Both => "both",
                 }
                 .to_string(),
+                managed: plugin.manifest.hosts_process(),
                 config_mode: config_mode.to_string(),
                 config_page: page,
                 running,

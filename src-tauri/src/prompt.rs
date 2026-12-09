@@ -769,6 +769,10 @@ example (Node, 2 instances, settings form).
 as `plugin_<id>_<tool>`; the `plugin` control tool has `list` / `call` / `publish` / `events` /
 `status` / `logs` / `start` / `stop` / `reload`.
 
+`"managed": true` only applies to `transport: "service"`: the app starts the process itself and
+hands it the bus endpoint in `PLUGIN_LINK_ADDRESS` / `PLUGIN_LINK_TOKEN`. Without it a service
+plugin runs under the user's own supervisor and the manager copies the same pair out.
+
 ## Protocol (stdio, one JSON object per line)
 
 ```
@@ -787,12 +791,14 @@ stderr, which the panel keeps in the plugin's log ring.
 
 ## Service plugins (attach to the bus)
 
-`"transport": "service"` (or `both`) means the process is started by its own supervisor, not
-by the app. It dials the endpoint shown in the plugin manager (Settings → Run → Plugin
-manager → service endpoint, `127.0.0.1:<port>`) and sends this as its first line:
+`"transport": "service"` (or `both`) means the process talks to the app over a loopback socket
+instead of stdio. With `"managed": true` the app starts it and puts `PLUGIN_LINK_ADDRESS`
+(`127.0.0.1:<port>`) and `PLUGIN_LINK_TOKEN` in its environment; without `managed` it runs under
+its own supervisor and the user copies that pair out of the manager ("Copy endpoint info"). It
+sends this as its first line:
 
 ```json
-{"type":"hello","plugin":"clock","token":"<token from the panel>"}
+{"type":"hello","plugin":"clock","token":"<PLUGIN_LINK_TOKEN>"}
 ```
 
 Every connection becomes one instance — connect N times for N workers, and a dropped socket
@@ -1003,8 +1009,8 @@ build produced.
    events.
 3. In chat the model calls `plugin_<id>_<tool>` directly, or `plugin` action `call` with
    `{"plugin":"<id>","tool":"<name>","args":{…}}`.
-4. The system must be enabled first (`plugins_enabled`, Settings → Run), otherwise no plugin
-   tool reaches the model.
+4. The system must be enabled first (`plugins_enabled`, the row at the bottom of the tools
+   side panel), otherwise no plugin tool reaches the model.
 5. A plugin that should travel: `experience` action `pack` with `{"plugin":"<id>"}` puts it in
    a portable package, and `install` on the other machine lands it at `.data/plugins/<manifest
    id>/`, resolves the interpreter through the app-data environment, installs what

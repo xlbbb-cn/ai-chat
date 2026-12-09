@@ -376,7 +376,13 @@ pub fn attach(
 }
 
 /// Spawn one instance of `plugin` and wait for its `ready` line.
-pub async fn spawn(sink: &Sink, plugin: &Plugin, index: u32, generation: u32) -> Result<Arc<Instance>, String> {
+pub async fn spawn(
+    sink: &Sink,
+    plugin: &Plugin,
+    index: u32,
+    generation: u32,
+    link: Option<&super::link::LinkEndpoint>,
+) -> Result<Arc<Instance>, String> {
     let manifest = &plugin.manifest;
     // The same host environment `run_shell` gets (see `env::tool_path_dirs`):
     // `<env root>/bin`, the `uv` the flag records and the 3.13 venv's
@@ -388,7 +394,7 @@ pub async fn spawn(sink: &Sink, plugin: &Plugin, index: u32, generation: u32) ->
         .map(crate::env::tool_path_dirs)
         .unwrap_or_default();
     let venv = data_dir.as_deref().and_then(crate::env::mounted_venv);
-    let mut command = build_command(plugin, index, &env_dirs, venv.as_deref())?;
+    let mut command = build_command(plugin, index, &env_dirs, venv.as_deref(), link)?;
     command
         .current_dir(&plugin.dir)
         .stdin(std::process::Stdio::piped())
@@ -515,6 +521,113 @@ fn instance_label(instance: &Weak<Instance>) -> String {
         .upgrade()
         .map(|instance| instance.label.clone())
         .unwrap_or_else(|| "plugin".to_string())
+}
+
+/// One process the app started for a `managed` service plugin.
+///
+/// It does not speak stdio: it dials the bus endpoint from
+/// `PLUGIN_LINK_ADDRESS` and only then becomes an instance (`attach`). The
+/// handle is kept so `stop` ends the process as well as its socket.
+pub struct ManagedChild {
+    pid: u32,
+    child: Child,
+    /// Registers the process with the job object that kills the tree on exit.
+    _tracked: crate::process_guard::TrackedProcess,
+}
+
+impl ManagedChild {
+    /// `false` once the process exited. The exit is reaped here, so a dead
+    /// child is never mistaken for a starting one.
+    pub fn is_running(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+}
+
+impl Drop for ManagedChild {
+    fn drop(&mut self) {
+        if self.pid != 0 {
+            crate::process_guard::kill_process_tree(Some(self.pid));
+        }
+        let _ = self.child.start_kill();
+        let _ = self.child.try_wait();
+    }
+}
+
+/// Start one `managed` service instance.
+///
+/// The child gets the same environment, working directory and host mounts as a
+/// spawned one, plus the bus endpoint; it is expected to dial it and send
+/// `PLUGIN_LINK_TOKEN` in its hello. Nothing is written to its stdin and its
+/// stdout carries log output only — the protocol runs over the socket.
+pub async fn spawn_service(
+    sink: &Sink,
+    plugin: &Plugin,
+    index: u32,
+    link: &super::link::LinkEndpoint,
+) -> Result<ManagedChild, String> {
+    let manifest = &plugin.manifest;
+    let data_dir = sink.data_dir();
+    let env_dirs = data_dir
+        .as_deref()
+        .map(crate::env::tool_path_dirs)
+        .unwrap_or_default();
+    let venv = data_dir.as_deref().and_then(crate::env::mounted_venv);
+    let mut command = build_command(plugin, index, &env_dirs, venv.as_deref(), Some(link))?;
+    command
+        .current_dir(&plugin.dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+
+    let mut child = command.spawn().map_err(|err| {
+        format!(
+            "failed to start plugin '{}' ({}): {err}",
+            manifest.id,
+            command_label(plugin)
+        )
+    })?;
+    let pid = child.id().unwrap_or(0);
+    let tracked =
+        crate::process_guard::track_child(&child, format!("plugin:{}#{index}", manifest.id));
+    let label = format!("{}#service{index}", manifest.id);
+    if let Some(stdout) = child.stdout.take() {
+        spawn_stdout_drain(stdout, sink.clone(), manifest.id.clone(), label.clone());
+    }
+    if let Some(stderr) = child.stderr.take() {
+        spawn_stderr_drain(stderr, sink.clone(), manifest.id.clone(), label);
+    }
+    sink.log(
+        &manifest.id,
+        LOG_INFO,
+        format!(
+            "service instance {index} started (pid {pid}); it dials {} with PLUGIN_LINK_TOKEN",
+            link.address
+        ),
+    );
+    Ok(ManagedChild {
+        pid,
+        child,
+        _tracked: tracked,
+    })
+}
+
+/// Drain a service child's stdout into the plugin log.
+///
+/// The protocol is on the socket, so whatever the process prints is plain
+/// output — and a pipe nobody reads blocks the child once its buffer fills.
+fn spawn_stdout_drain(
+    stdout: tokio::process::ChildStdout,
+    sink: Sink,
+    plugin_id: String,
+    label: String,
+) {
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(stdout).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            sink.log(&plugin_id, "stdout", format!("{label}: {}", truncate(&line, 2_000)));
+        }
+    });
 }
 
 /// Classify one stdout line and route it.
@@ -659,11 +772,16 @@ fn command_label(plugin: &Plugin) -> String {
 /// because the launcher is resolved here, in the app process. The same mount is
 /// put in the child's environment, so `python` a plugin spawns itself is the
 /// venv interpreter too.
+///
+/// `link` is the bus endpoint, handed over as `PLUGIN_LINK_ADDRESS` /
+/// `PLUGIN_LINK_TOKEN` — the port is bound fresh on every launch and never
+/// written to disk, so the environment is the only place it can come from.
 fn build_command(
     plugin: &Plugin,
     index: u32,
     env_dirs: &[PathBuf],
     venv: Option<&Path>,
+    link: Option<&super::link::LinkEndpoint>,
 ) -> Result<tokio::process::Command, String> {
     let manifest = &plugin.manifest;
     let (program, args) = if !manifest.command.trim().is_empty() {
@@ -700,6 +818,9 @@ fn build_command(
     command.env("PLUGIN_INSTANCES", manifest.instances.to_string());
     command.env("PLUGIN_DIR", plugin.dir.to_string_lossy().to_string());
     command.env("PLUGIN_WORKSPACE", plugin.workspace.to_string_lossy().to_string());
+    for (key, value) in link_envs(link) {
+        command.env(key, value);
+    }
     command.env("PYTHONIOENCODING", "utf-8");
     command.env("PYTHONUNBUFFERED", "1");
     command.env("NODE_NO_WARNINGS", "1");
@@ -744,6 +865,25 @@ pub(super) fn env_mounts(
         entries.push(("VIRTUAL_ENV", venv.as_os_str().to_os_string()));
     }
     entries
+}
+
+/// The bus endpoint a plugin child gets, as environment entries.
+///
+/// Kept separate from the `Command` for the same reason as `env_mounts`: a
+/// `Command` cannot be read back, and this is what the tests assert on. A
+/// service plugin reads these instead of being told where to dial, and a
+/// `spawn`/`both` child gets them too — a `both` plugin may open extra
+/// instances over the bus because of it.
+pub(super) fn link_envs(
+    link: Option<&super::link::LinkEndpoint>,
+) -> Vec<(&'static str, String)> {
+    match link {
+        Some(endpoint) => vec![
+            ("PLUGIN_LINK_ADDRESS", endpoint.address.clone()),
+            ("PLUGIN_LINK_TOKEN", endpoint.token.clone()),
+        ],
+        None => Vec::new(),
+    }
 }
 
 /// Mount the host environment into a plugin child: `PATH` plus the venv

@@ -70,7 +70,7 @@
       <slug>/server.*          自建 MCP 服务器脚本（自我进化模式）
     mcp.conf                   这些服务器的名册（与应用数据的 mcp_servers.json 合并）
     plugins/
-      <id>/plugin.json         插件清单（你放进来的；设置 → 运行 → 启用插件系统后才可见）
+      <id>/plugin.json         插件清单（你放进来的；在工具侧边栏打开插件系统后才可见）
       <id>/server.*            插件自己的常驻程序（stdio 或服务式）
       <id>/config.yaml         该插件的设置值（在插件管理器里改）
       <id>/config.schema.yaml  可选的设置表单定义

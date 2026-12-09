@@ -174,6 +174,7 @@ impl Default for PluginManifest {
             subscriptions: Vec::new(),
             source: String::new(),
             transport: PluginTransport::Spawn,
+            managed: false,
             config_schema: String::new(),
             config_page: String::new(),
             converters: Vec::new(),
@@ -288,6 +289,11 @@ pub struct PluginManifest {
     /// Spawned child, attached service, or either.
     #[serde(default)]
     pub transport: PluginTransport,
+    /// Start this `service` plugin's process from the app and hand it the bus
+    /// endpoint as `PLUGIN_LINK_ADDRESS` / `PLUGIN_LINK_TOKEN`, instead of
+    /// waiting for a supervisor of the user's own to dial in.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub managed: bool,
     /// Declarative settings page; defaults to `config.schema.yaml` when that
     /// file exists.
     #[serde(default)]
@@ -316,6 +322,10 @@ fn default_true() -> bool {
     true
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 impl PluginManifest {
     /// `instances` clamped to a sane range (at least one process).
     pub fn instance_count(&self) -> u32 {
@@ -330,6 +340,12 @@ impl PluginManifest {
     /// Whether this plugin may attach to the bus endpoint.
     pub fn accepts_service(&self) -> bool {
         matches!(self.transport, PluginTransport::Service | PluginTransport::Both)
+    }
+
+    /// Whether the app starts this plugin's process although it attaches to
+    /// the bus instead of speaking stdio (`service` + `managed`).
+    pub fn hosts_process(&self) -> bool {
+        self.managed && self.transport == PluginTransport::Service
     }
 
     /// Schema file name inside the plugin folder.
@@ -370,6 +386,13 @@ impl PluginManifest {
     fn validate(&self) -> Result<(), String> {
         if self.entry.trim().is_empty() && self.command.trim().is_empty() {
             return Err("the manifest has neither `entry` nor `command`".to_string());
+        }
+        if self.managed && self.transport != PluginTransport::Service {
+            return Err(
+                "`managed: true` needs `transport: \"service\"` — a `spawn` or `both` plugin is \
+                 already started by the app"
+                    .to_string(),
+            );
         }
         if !self.command.trim().is_empty() {
             return Ok(());
@@ -925,6 +948,11 @@ pub struct PluginHost {
     /// Connections that passed their hello and wait to be adopted.
     pub(crate) attach_rx:
         tokio::sync::Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<link::Attachment>>>,
+    /// Processes the app started for a `managed` service plugin. Such a plugin
+    /// attaches to the bus on its own, so the instance pool holds its sockets,
+    /// not its processes; the handles live here so `stop`, a disable, a
+    /// workspace switch or app exit can end the processes too.
+    managed_children: tokio::sync::Mutex<HashMap<String, Vec<instance::ManagedChild>>>,
     /// Serialises spawns, so two parallel tool calls cannot start the same
     /// plugin twice.
     start_lock: tokio::sync::Mutex<()>,
@@ -939,6 +967,7 @@ impl PluginHost {
             instances: tokio::sync::Mutex::new(HashMap::new()),
             link: tokio::sync::Mutex::new(None),
             attach_rx: tokio::sync::Mutex::new(None),
+            managed_children: tokio::sync::Mutex::new(HashMap::new()),
             start_lock: tokio::sync::Mutex::new(()),
             revision: AtomicU64::new(1),
             cursor: AtomicU64::new(0),
@@ -1035,13 +1064,19 @@ impl PluginHost {
         // the bridge for exactly as long as the plugin has instances.
         self.sink.bridge.attach(&plugin.manifest);
         if !plugin.manifest.spawns_process() {
-            // A service plugin is started by its own supervisor: the app only
-            // provides the endpoint, adopts what attached, and reports it.
-            let _ = self.ensure_link(&plugin.workspace).await;
+            // Every service plugin needs the endpoint. A hosted one is then
+            // started here; a supervised one is only adopted after it dials in.
+            let endpoint = self.ensure_link(&plugin.workspace).await.ok();
+            if plugin.manifest.hosts_process() {
+                return self.ensure_managed_service(plugin, endpoint.as_ref()).await;
+            }
             self.drain(&plugin.workspace).await;
             return self.live_count(&plugin.manifest.id).await;
         }
         let desired = plugin.manifest.instance_count();
+        // `spawn`/`both` children get the endpoint as well: a `both` plugin may
+        // dial in for extra instances without copying anything out of a panel.
+        let endpoint = self.endpoint().await;
         let _serialized = self.start_lock.lock().await;
 
         let mut live = self.live_instances(&plugin.manifest.id).await;
@@ -1054,7 +1089,7 @@ impl PluginHost {
         let mut first_error: Option<String> = None;
         while (live.len() as u32) < desired {
             let index = live.len() as u32;
-            match instance::spawn(&self.sink, plugin, index, generation).await {
+            match instance::spawn(&self.sink, plugin, index, generation, endpoint.as_ref()).await {
                 Ok(instance) => live.push(instance),
                 Err(err) => {
                     self.sink.log(
@@ -1089,6 +1124,122 @@ impl PluginHost {
         Ok(count)
     }
 
+    /// Start the processes of a `managed` service plugin and wait for them to
+    /// dial the bus.
+    ///
+    /// The instance pool only ever holds the sockets (`instance::attach`), so
+    /// the child handles are kept in `managed_children` for `stop`. Waiting is
+    /// what makes the click honest: a plugin that never connects is an error
+    /// naming the two environment variables it must read, not a silent "0".
+    async fn ensure_managed_service(
+        &self,
+        plugin: &Plugin,
+        endpoint: Option<&link::LinkEndpoint>,
+    ) -> Result<usize, String> {
+        let id = plugin.manifest.id.clone();
+        let Some(endpoint) = endpoint else {
+            return Err(format!(
+                "plugin '{id}' is hosted by the app, but the plugin bus endpoint could not be bound"
+            ));
+        };
+        let desired = plugin.manifest.instance_count();
+
+        self.drain(&plugin.workspace).await;
+        let attached = self.live_count(&id).await?;
+        if attached as u32 >= desired {
+            return Ok(attached);
+        }
+
+        let _serialized = self.start_lock.lock().await;
+        self.drain(&plugin.workspace).await;
+        let attached = self.live_count(&id).await?;
+        if attached as u32 >= desired {
+            return Ok(attached);
+        }
+
+        let mut first_error: Option<String> = None;
+        {
+            let mut pool = self.managed_children.lock().await;
+            let children = pool.entry(id.clone()).or_default();
+            // A process that exited on its own is reaped here, so the next
+            // start replaces it instead of counting a dead child.
+            children.retain_mut(instance::ManagedChild::is_running);
+            while (children.len() as u32) < desired {
+                let index = children.len() as u32;
+                match instance::spawn_service(&self.sink, plugin, index, endpoint).await {
+                    Ok(child) => children.push(child),
+                    Err(err) => {
+                        self.sink.log(
+                            &id,
+                            LOG_ERROR,
+                            format!("service instance {index} could not start: {err}"),
+                        );
+                        if first_error.is_none() {
+                            first_error = Some(err);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        let timeout = std::time::Duration::from_millis(instance::READY_TIMEOUT_MS);
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            self.drain(&plugin.workspace).await;
+            let count = self.live_count(&id).await?;
+            if count as u32 >= desired {
+                return Ok(count);
+            }
+            if first_error.is_none() {
+                // Every process we started is already gone: waiting out the
+                // timeout would only delay the report.
+                let mut pool = self.managed_children.lock().await;
+                if let Some(children) = pool.get_mut(&id) {
+                    if !children.is_empty()
+                        && !children.iter_mut().any(instance::ManagedChild::is_running)
+                    {
+                        first_error = Some(format!(
+                            "plugin '{id}' exited before it connected to the plugin bus (its \
+                             stderr is in the plugin log)"
+                        ));
+                    }
+                }
+            }
+            if let Some(err) = first_error.clone() {
+                // The launcher itself failed: there is nothing left to wait for.
+                self.kill_managed_children(&id).await;
+                return Err(err);
+            }
+            if tokio::time::Instant::now() >= deadline {
+                self.kill_managed_children(&id).await;
+                return Err(format!(
+                    "plugin '{id}' did not connect to the plugin bus within {} ms; the process \
+                     the app started must dial PLUGIN_LINK_ADDRESS and send PLUGIN_LINK_TOKEN as \
+                     the `token` of its hello line",
+                    timeout.as_millis()
+                ));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    }
+
+    /// End every process the app started for a `managed` service plugin.
+    async fn kill_managed_children(&self, plugin_id: &str) -> usize {
+        let removed = {
+            let mut pool = self.managed_children.lock().await;
+            pool.remove(plugin_id).unwrap_or_default()
+        };
+        let count = removed.len();
+        // Dropping a `ManagedChild` kills its process tree.
+        drop(removed);
+        if count > 0 {
+            self.sink
+                .log(plugin_id, LOG_INFO, format!("{count} service process(es) stopped"));
+        }
+        count
+    }
+
     /// Explicit start (panel / `plugin` action `start`): restart the pool.
     pub async fn start(&self, plugin: &Plugin) -> Result<usize, String> {
         self.stop(&plugin.manifest.id).await;
@@ -1105,6 +1256,9 @@ impl PluginHost {
         for instance in removed {
             instance.shutdown(true).await;
         }
+        // A hosted service keeps its own process, so closing the sockets above
+        // is only half of stopping it.
+        self.kill_managed_children(plugin_id).await;
         if count > 0 {
             self.sink
                 .log(plugin_id, LOG_INFO, format!("{count} instance(s) stopped"));
@@ -1124,6 +1278,11 @@ impl PluginHost {
                 instance.shutdown(true).await;
             }
         }
+        let children = {
+            let mut pool = self.managed_children.lock().await;
+            std::mem::take(&mut *pool)
+        };
+        drop(children);
     }
 
     /// Round-robin over the least busy ready instances.

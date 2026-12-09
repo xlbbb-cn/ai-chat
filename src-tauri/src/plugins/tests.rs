@@ -760,3 +760,157 @@ fn a_python_runtime_resolves_from_the_mount_first() {
     assert_eq!(flags, vec!["-u".to_string()]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ─── Managed services: the app starts the process, the plugin dials in ──────
+
+/// `managed` is only meaningful for a plugin that attaches to the bus: a
+/// `spawn`/`both` plugin is already started by the app, and silently accepting
+/// the combination would leave the manifest claiming two contradictory things.
+#[test]
+fn a_hosted_service_needs_a_service_transport() {
+    let hosted: PluginManifest = serde_json::from_str(
+        r#"{"name":"Clock","entry":"server.js","transport":"service","managed":true}"#,
+    )
+    .unwrap();
+    assert!(hosted.hosts_process());
+    assert!(!hosted.spawns_process(), "the app starts it, but not over stdio");
+    assert!(hosted.validate().is_ok());
+
+    // A service plugin without the flag keeps its own supervisor.
+    let supervised: PluginManifest =
+        serde_json::from_str(r#"{"name":"Clock","entry":"server.js","transport":"service"}"#)
+            .unwrap();
+    assert!(!supervised.hosts_process());
+    assert!(supervised.validate().is_ok());
+
+    for transport in ["spawn", "both"] {
+        let contradictory: PluginManifest = serde_json::from_str(&format!(
+            r#"{{"name":"Clock","entry":"server.js","transport":"{transport}","managed":true}}"#
+        ))
+        .unwrap();
+        assert!(!contradictory.hosts_process());
+        assert!(
+            contradictory.validate().is_err(),
+            "`managed` with transport `{transport}` must be rejected"
+        );
+    }
+}
+
+/// The endpoint reaches a child as environment entries — the port is bound
+/// fresh on every launch and never written to disk, so this is the only way a
+/// started service can learn where to dial.
+#[test]
+fn the_bus_endpoint_reaches_a_plugin_child_through_the_environment() {
+    let endpoint = link::LinkEndpoint {
+        protocol: link::LINK_PROTOCOL.to_string(),
+        host: "127.0.0.1".to_string(),
+        port: 55428,
+        address: "127.0.0.1:55428".to_string(),
+        token: "abc123".to_string(),
+    };
+    assert_eq!(
+        instance::link_envs(Some(&endpoint)),
+        vec![
+            ("PLUGIN_LINK_ADDRESS", "127.0.0.1:55428".to_string()),
+            ("PLUGIN_LINK_TOKEN", "abc123".to_string()),
+        ]
+    );
+    // No endpoint bound: the variables are absent rather than empty, so a
+    // plugin can tell "not offered" from "offered and blank".
+    assert!(instance::link_envs(None).is_empty());
+}
+
+/// A plugin that never touches stdin: it dials `PLUGIN_LINK_ADDRESS`, presents
+/// `PLUGIN_LINK_TOKEN` in its hello and serves requests over that socket.
+const SERVICE_SERVER: &str = r#"
+const net = require('node:net');
+const address = process.env.PLUGIN_LINK_ADDRESS || '';
+const token = process.env.PLUGIN_LINK_TOKEN || '';
+const instance = process.env.PLUGIN_INSTANCE || '0';
+const pluginId = process.env.PLUGIN_ID || 'svc';
+const split = address.lastIndexOf(':');
+if (split <= 0) { console.error('PLUGIN_LINK_ADDRESS is missing'); process.exit(2); }
+const send = (socket, value) => socket.write(JSON.stringify(value) + '\n');
+const socket = net.connect(
+  { host: address.slice(0, split), port: Number(address.slice(split + 1)) },
+  () => send(socket, { type: 'hello', plugin: pluginId, token, instance, version: '1.0.0' })
+);
+let buffer = '';
+socket.on('data', (chunk) => {
+  buffer += chunk.toString();
+  let cut;
+  while ((cut = buffer.indexOf('\n')) >= 0) {
+    const line = buffer.slice(0, cut).trim();
+    buffer = buffer.slice(cut + 1);
+    if (!line) continue;
+    let msg;
+    try { msg = JSON.parse(line); } catch { continue; }
+    if (msg.type === 'request') {
+      send(socket, { type: 'reply', id: msg.id, ok: true,
+                     result: { echo: (msg.args || {}).message || '', instance } });
+    }
+    if (msg.type === 'shutdown') { socket.destroy(); process.exit(0); }
+  }
+});
+socket.on('error', (err) => { console.error('link error: ' + err.message); process.exit(3); });
+socket.on('close', () => process.exit(0));
+"#;
+
+#[tokio::test]
+async fn a_hosted_service_plugin_starts_attaches_and_stops() {
+    if crate::executable::resolve_executable("node").is_err() {
+        eprintln!("skipping: node is not on PATH");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("rabbit-plugin-svc-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = plugins_dir(&root).join("svc");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("server.js"), SERVICE_SERVER).unwrap();
+    std::fs::write(
+        dir.join("plugin.json"),
+        r#"{"id":"svc","name":"Service","version":"1.0.0","entry":"server.js",
+            "runtime":"node","transport":"service","managed":true,"instances":2,
+            "tools":[{"name":"echo","description":"Echo a message",
+                      "parameters":{"type":"object","properties":{"message":{"type":"string"}}}}]}"#,
+    )
+    .unwrap();
+
+    let registry = load_plugins(&root);
+    assert!(registry.issues.is_empty(), "{:?}", registry.issues);
+    let plugin = registry.get("svc").expect("the manifest loads").clone();
+    assert!(plugin.manifest.hosts_process());
+
+    let host = PluginHost::new(None);
+    let reply = host
+        .call(
+            &plugin,
+            "echo",
+            "svc",
+            json!({ "message": "over the bus" }),
+            Duration::from_secs(20),
+        )
+        .await
+        .expect("the hosted service answers");
+    let parsed: Value = serde_json::from_str(&reply).expect("JSON result");
+    assert_eq!(parsed["echo"], "over the bus");
+
+    // Both `instances` were started by the app and attached over the socket:
+    // the pool holds `svc#link*` instances, the processes live beside it.
+    assert_eq!(host.live_count("svc").await.unwrap(), 2);
+    assert!(
+        host.status().await.iter().all(|view| view.label.contains("#link")),
+        "a hosted service is reached over the socket, not over stdio"
+    );
+    assert_eq!(
+        host.managed_children.lock().await.get("svc").map(Vec::len),
+        Some(2)
+    );
+
+    // Stopping ends the sockets *and* the processes behind them.
+    host.stop("svc").await;
+    assert!(host.status().await.is_empty());
+    assert!(!host.managed_children.lock().await.contains_key("svc"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}

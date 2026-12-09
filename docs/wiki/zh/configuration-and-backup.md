@@ -78,9 +78,9 @@ Rabbit Chat Studio 的配置分两层：
 | --- | --- | --- | --- |
 | `selected_tools` | string[] | `[]` | 启用的工具 id |
 | `self_evolution_mode` | boolean | `false` | 允许助手演进自己的技能；强制开启 `file_actions` + `memory` |
-| `plugins_enabled` | boolean | `false` | 插件系统（设置 → 运行）。开启后强制把 `plugin` 工具放进本次生效的工具集，并为每个插件声明挂上 `plugin_<id>_<tool>`；关闭时插件管理器入口也隐藏。见 [插件](插件) |
+| `plugins_enabled` | boolean | `false` | 插件系统（工具侧边栏底部的“插件系统”）。开启后强制把 `plugin` 工具放进本次生效的工具集，并为每个插件声明挂上 `plugin_<id>_<tool>`；关闭时插件管理器入口也隐藏。见 [插件](插件) |
 | `background_tools` | boolean | `false` | 为 `run_shell` / `file_actions` 搜索 / MCP 工具 / `call_subagent` 下发 `run_in_background`（设置 → 运行 → 后台执行） |
-| `parallel_tools` | boolean | `true` | 同一轮回复里的独立工具调用同时执行（工具侧边栏底部的“并行工具调用”）；`false` = 严格逐个执行 |
+| `parallel_tools` | boolean | `true` | 同一轮回复里的独立工具调用同时执行（工具侧边栏的“并行工具调用”）；`false` = 严格逐个执行 |
 | `max_parallel_tools` | number | `4` | 单轮最多同时跑几个调用，限制在 1–8；`1` 等同关闭 `parallel_tools` |
 | `max_concurrent_turns` | number | `4` | 同一窗口内允许同时生成回复的会话数（设置 → 高级 → 最大并发会话数）；`0` = 不限，硬上限 16。同一会话里的新回合会顶替旧的，不占新名额 |
 | `memory_hint` | boolean | `true` | 在新用户消息前附一条按置信度排序的记忆提示（≤200 字符，只有标题）；`false` = 不注入。见 [记忆待办与定时器](记忆待办与定时器#请求时的记忆提示) |

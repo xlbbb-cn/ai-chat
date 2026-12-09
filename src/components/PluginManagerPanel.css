@@ -171,63 +171,7 @@
     flex-shrink: 0;
 }
 
-/* ── Buttons ─────────────────────────────────────────────────────────────── */
-
-.pm-link {
-    border: none;
-    background: none;
-    padding: 0 2px;
-    color: var(--c-accent-text);
-    font-family: inherit;
-    font-size: 12px;
-    cursor: pointer;
-}
-
-.pm-link:hover {
-    text-decoration: underline;
-}
-
-/* ── Endpoint / issues / notice ──────────────────────────────────────────── */
-
-.pm-endpoint {
-    padding: 12px 22px;
-    border-bottom: 1px solid var(--c-border);
-    background: var(--c-surface-2);
-}
-
-.pm-endpoint-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-}
-
-.pm-endpoint-row + .pm-endpoint-row {
-    margin-top: 4px;
-}
-
-.pm-endpoint-label {
-    width: 96px;
-    flex-shrink: 0;
-    color: var(--c-muted);
-    font-size: 12px;
-}
-
-.pm-endpoint-value {
-    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-    font-size: 12px;
-    color: var(--c-text);
-    background: var(--c-code);
-    padding: 3px 7px;
-    border-radius: var(--r-sm);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.pm-endpoint-token {
-    max-width: 420px;
-}
+/* ── Issues / notice ─────────────────────────────────────────────────────── */
 
 .pm-issues,
 .pm-notice {
@@ -411,6 +355,14 @@
 .pm-badge-on {
     border-color: color-mix(in srgb, var(--c-success) 45%, transparent);
     color: var(--c-success-text);
+}
+
+/* A `managed` service plugin is started by the app itself: the transport badge
+   gains a second one, tinted so it is not read as the externally supervised
+   variant that needs the copied endpoint. */
+.pm-badge-managed {
+    border-color: color-mix(in srgb, var(--c-accent-text) 40%, transparent);
+    color: var(--c-accent-text);
 }
 
 .pm-plugin-desc {

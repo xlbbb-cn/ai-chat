@@ -538,11 +538,6 @@ const zhCN: Messages = {
       accountRowEmpty: "—",
     },
 
-    plugins: {
-      enable: "启用插件系统",
-      enableHint: "给模型插件工具，以及每个能力一个工具。",
-      manager: "插件管理器",
-    },
     appearance: {
       title: "外观",
       subtitle: "选择界面如何跟随系统主题。",
@@ -696,6 +691,7 @@ const zhCN: Messages = {
       singleInstanceHint: "再次启动时聚焦已有窗口，不再开新副本。",
       selfEvolution: "启用自我进化模式",
       selfEvolutionHint: "允许助手在工作区内自建技能、记忆和 MCP 服务器。",
+      pluginsMoved: "插件系统已移到「工具」侧边面板，与它启用的工具放在一起。",
     },
 
     debug: {
@@ -846,6 +842,10 @@ const zhCN: Messages = {
       "最多同时执行几个独立调用（1–8）。设为 1 即严格逐个执行。",
     lockedBadge: "必需",
     lockedBySelfEvolution: "自进化模式需要，无法关闭。",
+    plugins: {
+      enable: "插件系统",
+      enableHint: "给模型插件工具，以及每个能力一个工具。",
+    },
     items: {
       fileActions: {
         name: "文件操作",
@@ -1243,10 +1243,8 @@ const zhCN: Messages = {
     refresh: "刷新",
     reload: "重新加载清单",
     openManager: "打开插件管理",
-    endpoint: "服务接入点",
-    endpointHint: "服务型插件带 token 拨入这个地址即可加入总线。",
-    token: "令牌",
-    copy: "复制",
+    copyEndpoint: "复制端点信息",
+    copyEndpointHint: "复制服务型插件拨入用的地址与令牌（{address}）。",
     copied: "已复制",
     issues: "无法加载的清单",
     empty: "尚未安装插件",
@@ -1275,6 +1273,7 @@ const zhCN: Messages = {
     transportSpawn: "子进程",
     transportService: "服务",
     transportBoth: "子进程或服务",
+    transportManaged: "宿主启动",
     running: "运行中",
     stopped: "未运行",
     start: "启动",
@@ -1333,7 +1332,8 @@ const zhCN: Messages = {
       protocol: "3 · 协议",
       protocolBody: "stdin/stdout 上的行式 JSON，用相同 id 回复。",
       service: "4 · 或者以服务方式接入",
-      serviceBody: "进程在别处启动，拨上上面的地址加入总线。",
+      serviceBody:
+        "`service` 配 `managed: true` 时由宿主启动进程，并把 PLUGIN_LINK_ADDRESS 与 PLUGIN_LINK_TOKEN 交给它拨入；不加就自己启动，用「复制端点信息」拿地址。",
       settings: "5 · 设置页面",
       settingsBody: "config.schema.yaml 变成这个表单，保存后推给运行中的实例。",
       agent: "自我进化模式下可以让助手把整个文件夹建好。",

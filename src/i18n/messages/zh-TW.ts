@@ -538,11 +538,6 @@ const zhTW: Messages = {
       accountRowEmpty: "—",
     },
 
-    plugins: {
-      enable: "啟用外掛系統",
-      enableHint: "給模型外掛工具，以及每個能力一個工具。",
-      manager: "外掛管理員",
-    },
     appearance: {
       title: "外觀",
       subtitle: "選擇介面如何跟隨系統主題。",
@@ -696,6 +691,7 @@ const zhTW: Messages = {
       singleInstanceHint: "再次啟動時聚焦已開啟的視窗，不再開新副本。",
       selfEvolution: "啟用自我演化模式",
       selfEvolutionHint: "允許助理在工作區內自建技能、記憶與 MCP 伺服器。",
+      pluginsMoved: "外掛系統已移到「工具」側邊面板，與它啟用的工具放在一起。",
     },
 
     debug: {
@@ -846,6 +842,10 @@ const zhTW: Messages = {
       "最多同時執行幾個獨立呼叫（1–8）。設為 1 即嚴格逐個執行。",
     lockedBadge: "必需",
     lockedBySelfEvolution: "自我演化模式需要，無法關閉。",
+    plugins: {
+      enable: "外掛系統",
+      enableHint: "給模型外掛工具，以及每個能力一個工具。",
+    },
     items: {
       fileActions: {
         name: "檔案操作",
@@ -1244,10 +1244,8 @@ const zhTW: Messages = {
     refresh: "重新整理",
     reload: "重新載入清單",
     openManager: "開啟外掛管理",
-    endpoint: "服務接入點",
-    endpointHint: "服務型外掛帶 token 撥入這個位址即可加入匯流排。",
-    token: "權杖",
-    copy: "複製",
+    copyEndpoint: "複製端點資訊",
+    copyEndpointHint: "複製服務型外掛撥入用的位址與權杖（{address}）。",
     copied: "已複製",
     issues: "無法載入的清單",
     empty: "尚未安裝外掛",
@@ -1277,6 +1275,7 @@ const zhTW: Messages = {
     transportSpawn: "子行程",
     transportService: "服務",
     transportBoth: "子行程或服務",
+    transportManaged: "宿主啟動",
     running: "執行中",
     stopped: "未執行",
     start: "啟動",
@@ -1335,7 +1334,8 @@ const zhTW: Messages = {
       protocol: "3 · 協定",
       protocolBody: "stdin/stdout 上的行式 JSON，用相同 id 回覆。",
       service: "4 · 或以服務方式接入",
-      serviceBody: "行程在別處啟動，撥上上面的位址加入匯流排。",
+      serviceBody:
+        "`service` 配 `managed: true` 時由宿主啟動行程，並把 PLUGIN_LINK_ADDRESS 與 PLUGIN_LINK_TOKEN 交給它撥入；不加就自行啟動，用「複製端點資訊」取得位址。",
       settings: "5 · 設定頁面",
       settingsBody:
         "config.schema.yaml 變成這個表單，儲存後推送給執行中的實例。",

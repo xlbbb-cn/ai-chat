@@ -1074,6 +1074,8 @@ export interface PluginView {
 /** A plugin plus the manager-only columns (transport, settings mode, liveness). */
 export interface PluginEntry extends PluginView {
   transport: PluginTransport;
+  /** The app starts this service plugin's process and hands it the endpoint. */
+  managed: boolean;
   /** `schema` (generic form), `page` (plugin-supplied HTML) or `none`. */
   config_mode: "schema" | "page" | "none";
   config_page: string | null;

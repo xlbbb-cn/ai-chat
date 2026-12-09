@@ -78,9 +78,9 @@ Rules worth knowing:
 | --- | --- | --- | --- |
 | `selected_tools` | string[] | `[]` | Enabled tool ids |
 | `self_evolution_mode` | boolean | `false` | Let the assistant evolve its own skills; forces `file_actions` + `memory` on |
-| `plugins_enabled` | boolean | `false` | The plugin system (Settings → Run). On, it forces the `plugin` tool into the effective tool set and advertises each declared `plugin_<id>_<tool>`; off, the plugin-manager row is hidden too. See [Plugins](Plugins) |
+| `plugins_enabled` | boolean | `false` | The plugin system (Tools sidebar → Plugin system, at the bottom). On, it forces the `plugin` tool into the effective tool set and advertises each declared `plugin_<id>_<tool>`; off, the plugin-manager row is hidden too. See [Plugins](Plugins) |
 | `background_tools` | boolean | `false` | Advertise `run_in_background` on `run_shell` / `file_actions` search / MCP tools / `call_subagent` (Settings → Run → Background execution) |
-| `parallel_tools` | boolean | `true` | Run the independent tool calls of one round at the same time (Tools sidebar → Parallel tool calls, at the bottom); `false` = strictly one call at a time |
+| `parallel_tools` | boolean | `true` | Run the independent tool calls of one round at the same time (Tools sidebar → Parallel tool calls); `false` = strictly one call at a time |
 | `max_parallel_tools` | number | `4` | How many calls of one round may run at once, clamped to 1–8; `1` behaves like `parallel_tools: false` |
 | `max_concurrent_turns` | number | `4` | How many conversations may stream a reply at once in one window (Settings → Advanced → Max concurrent sessions); `0` = unlimited, hard cap 16. A new turn in the same session supersedes the old one and takes no extra slot |
 | `memory_hint` | boolean | `true` | Prefix the newest user message with a confidence-ranked hint of matching memories (≤ 200 chars, titles only); `false` = inject nothing. See [Memory, Todos and Timers](Memory-Todos-and-Timers#the-memory-hint-on-a-request) |

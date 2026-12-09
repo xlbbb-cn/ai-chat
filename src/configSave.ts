@@ -25,8 +25,9 @@ export const CONFIG_FIELDS_OWNED_ELSEWHERE = [
   "workspace_dir",
   /** Settings' own background-photo row, which persists on pick. */
   "chat_background",
-  /** Tools panel, which persists on toggle. */
+  /** The tools panel's switch rows, which persist on toggle. */
   "selected_tools",
+  "plugins_enabled",
 ] as const;
 
 export type ConfigFieldOwnedElsewhere = (typeof CONFIG_FIELDS_OWNED_ELSEWHERE)[number];
@@ -51,6 +52,9 @@ export function mergeConfigSave(
     // `null` rather than `undefined`: "no photo" is a value the backend stores.
     chat_background: persisted.chat_background ?? null,
     selected_tools: persisted.selected_tools ?? [],
+    // `false` rather than `undefined`: the switch lives in the tools panel now,
+    // and the backend's own default is off (`lib.rs`).
+    plugins_enabled: persisted.plugins_enabled ?? false,
     ...overrides,
   };
 }

@@ -23,6 +23,7 @@ function mineCopy(): AppConfig {
     workspace_dir: "/stale/from/open",
     chat_background: "/stale/open.png",
     selected_tools: ["stale_tool"],
+    plugins_enabled: true,
   };
 }
 
@@ -33,6 +34,7 @@ function persistedCopy(): AppConfig {
     workspace_dir: "/current/workspace",
     chat_background: "/current/photo.png",
     selected_tools: ["chosen_in_tools_panel"],
+    plugins_enabled: false,
   };
 }
 
@@ -81,6 +83,9 @@ describe("mergeConfigSave", () => {
     const merged = mergeConfigSave(mineCopy(), persisted);
     expect(merged.chat_background).toBeNull();
     expect(merged.selected_tools).toEqual([]);
+    // The form no longer renders the plugin switch, so its copy must not
+    // resurrect a stale "on" over a document that has no such field.
+    expect(merged.plugins_enabled).toBe(false);
   });
 
   it("lets the caller re-apply a rule to a field it re-read", () => {

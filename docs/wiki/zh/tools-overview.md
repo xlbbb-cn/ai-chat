@@ -59,7 +59,7 @@
 
 ## 并行工具调用
 
-一轮回复里模型可以给出多个工具调用。**工具侧边栏底部的“并行工具调用”**（`config.parallel_tools`，默认开启）决定它们是否同时执行：
+一轮回复里模型可以给出多个工具调用。**工具侧边栏的“并行工具调用”**（`config.parallel_tools`，默认开启）决定它们是否同时执行：
 
 - **同时执行**：`file_actions` 的 `read` / `list` / `search` / `diff`、`run_shell`、`calculator`、`skill_read`、`call_subagent`，以及所有 MCP 工具。它们的执行时间从"逐个相加"变成"取最慢的那个"。
 - **独占执行**（按模型给出的顺序，并把这一轮切成若干段）：`use_skill`（会改变本轮后续调用看到的允许命令与技能目录）、`memory` / `todos` / `timer_*`（会话文件的读改写）、写/改/删/重命名类的 `file_actions`、`background_task`、`mcp_self`、`skill_merge`、`experience`、插件工具（`plugin` 与 `plugin_<id>_<tool>`）、任务板工具，以及任何本应用不认识的工具。
@@ -91,7 +91,7 @@
 | MCP 工具 | **MCP** 里至少启用一个服务器；名字来自服务器 |
 | `mcp_self` | 自我进化模式开着——搭建/注册/启动助手自己的 MCP 服务器 |
 | `experience` | 自我进化模式开着——全局经验包：检索、读取方法、安装进工作区 |
-| `plugin` / `plugin_<id>_<tool>` | **设置 → 运行 → 启用插件系统**开着（`config.plugins_enabled`）：一个是控制工具，其余每个插件能力一个，都在本轮内随清单变化重建。见 [插件](插件) |
+| `plugin` / `plugin_<id>_<tool>` | **工具侧边栏底部的“插件系统”**开着（`config.plugins_enabled`）：一个是控制工具，其余每个插件能力一个，都在本轮内随清单变化重建。见 [插件](插件) |
 | `todos` | 待办工具已启用 |
 | `timer_*` | 定时器工具已启用 |
 | `background_task` | **设置 → 运行 → 后台执行**开着，且这一轮的工具里确实有能接受 `run_in_background` 的（本地工具、MCP 工具或 `call_subagent`）——一个都没有时控制工具会被剪掉，否则它没有任何可管理的对象 |

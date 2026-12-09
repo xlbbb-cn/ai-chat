@@ -6,11 +6,11 @@ The chain is fixed: the model calls a tool → the tool publishes on the **plugi
 
 | Where | What |
 | --- | --- |
-| Settings → Run → **Enable the plugin system** | `config.plugins_enabled`, off by default. Only then does the model receive the `plugin` tool and every declared `plugin_<id>_<tool>` |
-| Settings → Run → **Plugin manager** | Opens a **separate window** (not a section inside the settings sheet); the row is hidden while the plugin system is off |
+| Tools sidebar → **Plugin system** (at the bottom) | `config.plugins_enabled`, off by default. Only then does the model receive the `plugin` tool and every declared `plugin_<id>_<tool>` |
+| Tools sidebar → **Plugin manager** (the panel's last row) | Opens a **separate window** (not a section inside the settings sheet); the row is hidden while the plugin system is off |
 | Inside the manager | Plugin list with a filter box, instance table, settings form, log tail, bus audit strip; the book icon next to the title opens "Creating a plugin", **Export** sits beside Start / Stop and **Import package** in the toolbar (see *Export and import*) |
 
-The **service endpoint** (`127.0.0.1:<port>`) and **token** a service plugin needs live in the manager window too, each with a copy button.
+An externally started service plugin takes its **service endpoint** and **token** from **Copy endpoint info** in the toolbar (the token alone is in `.data/plugins/.link-token`); the manager no longer displays the pair, and a `managed` service gets it in its environment.
 
 Plugins are **workspace content**: switching the workspace switches the whole set, and running instances are stopped when you leave (they are rooted in the old folder).
 
@@ -54,6 +54,7 @@ Plugins are **workspace content**: switching the workspace switches the whole se
 | `auto_start` | Warm the instance pool when the workspace opens (without it the **first call** still starts them) |
 | `call_timeout_ms` | Per-reply deadline; `0` = the 30 s default, capped at 600 s |
 | `transport` | `spawn` (default) / `service` / `both`, see below |
+| `managed` | `service` only: the app starts the process itself and hands it the endpoint in its environment; a plugin that never dials fails the start |
 | `subscriptions` | Bus topics this plugin listens to; `+` matches one level, a terminal `#` the rest. Empty = `<id>/#` |
 | `tools` | Tools declared to the model; each becomes `plugin_<id>_<tool>` (an entry may carry its own `topic`; empty = the plugin id) |
 | `config_page` | HTML file for a bespoke settings page (instead of the schema form) |
@@ -100,20 +101,23 @@ node -> {"type":"reply","id":"r1","ok":false,"error":"why it failed"}
 
 ## Service plugins
 
-With `transport` set to `service` (or `both`) the process runs under your own supervisor, not the app's:
+With `transport` set to `service` (or `both`) the process talks to the app over a loopback socket instead of stdio. The endpoint is bound fresh on every launch, so it is never written to disk; two ways to get a process there.
 
-1. read the **service endpoint** and **token** from the manager (the token lives in `.data/plugins/.link-token`);
-2. have the process dial `127.0.0.1:<port>` and send as its first line:
+**Started by the app** (`"managed": true`): the app spawns the process — `instances` of them — with two extra environment entries, `PLUGIN_LINK_ADDRESS` (`127.0.0.1:<port>`) and `PLUGIN_LINK_TOKEN` (the workspace secret, also in `.data/plugins/.link-token`). The process dials that address and sends as its first line:
 
 ```json
-{"type":"hello","plugin":"clock","token":"<token from the panel>"}
+{"type":"hello","plugin":"clock","token":"<PLUGIN_LINK_TOKEN>"}
 ```
+
+Start it from the manager or with the first tool call. A process that has not connected within 15 s is a failed start: the child is killed and the error names both variables. Stop ends the processes together with their sockets.
+
+**Started by you**: run the process under your own supervisor and press **Copy endpoint info** in the toolbar — it puts `{"address":"127.0.0.1:<port>","token":"…"}` on the clipboard, which is the only place the port is visible.
 
 The app answers `{"type":"welcome","instance":"clock#link0","config":{…}}`, then speaks the same protocol as above.
 
 - **One connection = one instance**: connect three times for three workers, and a dropped socket only removes that instance.
-- The manifest's `instances` governs the spawned pool only, not service connections.
-- Shutting down an attached instance just drops the socket — it **never** kills a process the app did not start.
+- The manifest's `instances` governs the processes the app starts (spawned and `managed`), not extra service connections.
+- Shutting down an attached instance just drops the socket — a process the app did not start is **never** killed.
 
 ## Settings
 
@@ -270,7 +274,7 @@ Workflow:
 1. create the folder and files with `file_actions` (workspace-relative `./.data/plugins/<id>/…`);
 2. `plugin` action `reload` re-reads the manifests, `list` confirms the plugin, `start` spawns the pool;
 3. in chat, call `plugin_<id>_<tool>` directly, or `plugin` action `call`;
-4. enable the plugin system first (Settings → Run), otherwise no plugin tool reaches the model.
+4. enable the plugin system first (Tools sidebar, at the bottom), otherwise no plugin tool reaches the model.
 
 ## Boundaries and rules
 
@@ -285,11 +289,11 @@ Workflow:
 
 | Symptom | Cause and fix |
 | --- | --- |
-| The model sees no plugin tools at all | The plugin system is off in Settings → Run; turning it on needs no restart, it applies to the next request |
+| The model sees no plugin tools at all | The plugin system is off in the Tools sidebar; turning it on needs no restart, it applies to the next request |
 | A plugin shows "could not be loaded" | `plugin.json` failed to parse, or `<id>` does not match the folder name; check the manager's issues and the log |
 | An instance stays "Starting" and then "Failed" | No `ready` within 15 s: the entry script crashed, or stdout is polluted — read the plugin log |
 | Calls time out | The reply deadline is 30 s by default (`call_timeout_ms`, max 600 s); report progress or split long work |
-| A service plugin cannot attach | Stale endpoint/token or nothing listening; copy the token again and confirm the process dials the current workspace's `127.0.0.1:<port>` |
+| A service plugin cannot attach | Stale endpoint/token or nothing listening; press **Copy endpoint info** again and confirm the process dials the current workspace's `127.0.0.1:<port>`. A `managed` one receives both in its environment — check it reads `PLUGIN_LINK_ADDRESS` and `PLUGIN_LINK_TOKEN` before dialling |
 | Settings changed but the plugin ignores them | The plugin does not listen for `{"type":"config"}`, or no instance was ready; `stop` then `start` once |
 | Every plugin disappeared after a workspace switch | Expected: plugins are workspace-scoped, and the new workspace needs its own copy |
 

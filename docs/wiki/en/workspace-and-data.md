@@ -70,7 +70,7 @@ After a switch:
       <slug>/server.*          self-built MCP server scripts (self-evolution mode)
     mcp.conf                   roster of those servers (merged with the app-data mcp_servers.json)
     plugins/
-      <id>/plugin.json         plugin manifest (you place it here; visible once Settings → Run → plugin system is on)
+      <id>/plugin.json         plugin manifest (you place it here; visible once the plugin system is on in the Tools sidebar)
       <id>/server.*            the plugin's own long-running program (stdio or service)
       <id>/config.yaml         that plugin's setting values (edited in the manager)
       <id>/config.schema.yaml  optional settings-form definition

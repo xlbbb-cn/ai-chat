@@ -1,6 +1,6 @@
-//! IPC behind the plugin manager window (Settings → Run → Plugin manager opens
-//! it as its own webview). Everything here forwards to `plugins::manager`, which owns
-//! the bus endpoint, the instance pool and the settings files.
+//! IPC behind the plugin manager window (the tools panel's Plugin manager entry
+//! opens it as its own webview). Everything here forwards to `plugins::manager`,
+//! which owns the bus endpoint, the instance pool and the settings files.
 
 use serde_json::Value;
 use tauri::{Manager, State};

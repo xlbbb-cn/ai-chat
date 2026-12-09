@@ -293,3 +293,85 @@
 .tools-parallel-count input:focus {
     border-color: var(--c-accent-text);
 }
+
+/* ---- Plugin system ----
+   The switch decides whether the model gets the plugin tool at all, so it sits
+   with the tools it enables; the manager entry below it is the panel's last
+   row, because installing and configuring a plugin happens in its own window.
+   The hint is visible, so no row carries it as a tooltip as well. */
+
+.tools-plugins-section {
+    gap: 6px;
+}
+
+.tools-plugins-toggle {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    min-height: 34px;
+    padding: 7px 8px;
+    border-radius: var(--r-sm);
+    cursor: pointer;
+    transition: background-color var(--t-dur) var(--t-ease);
+}
+
+.tools-plugins-toggle:hover,
+.tools-plugins-toggle:focus-within {
+    background: var(--c-hover);
+}
+
+.tools-plugins-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+}
+
+.tools-plugins-label {
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 18px;
+    color: var(--c-text);
+    letter-spacing: normal;
+}
+
+.tools-plugins-hint {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--c-muted);
+    letter-spacing: normal;
+}
+
+.tools-plugins-manager {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 0 12px;
+    background: var(--c-field);
+    border: 1px solid var(--c-border-i);
+    border-radius: var(--r-sm);
+    color: var(--c-text);
+    font-family: inherit;
+    font-size: 13px;
+    letter-spacing: normal;
+    cursor: pointer;
+    transition: background-color var(--t-dur) var(--t-ease),
+        border-color var(--t-dur) var(--t-ease);
+}
+
+.tools-plugins-manager:hover {
+    background: var(--c-hover);
+}
+
+.tools-plugins-manager:focus-visible {
+    border-color: var(--c-accent-text);
+    outline: none;
+}
+
+.tools-plugins-manager svg {
+    font-size: 12px;
+    color: var(--c-accent-text);
+}

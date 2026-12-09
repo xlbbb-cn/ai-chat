@@ -59,7 +59,7 @@ Background tasks keep every normal check: risk assessment and confirmation still
 
 ## Parallel tool calls
 
-One assistant round can carry several tool calls. **Tools sidebar → Parallel tool calls** (`config.parallel_tools`, at the bottom of the panel, on by default) decides whether they run at the same time:
+One assistant round can carry several tool calls. **Tools sidebar → Parallel tool calls** (`config.parallel_tools`, on by default) decides whether they run at the same time:
 
 - **Concurrent**: `file_actions` `read` / `list` / `search` / `diff`, `run_shell`, `calculator`, `skill_read`, `call_subagent` and every MCP tool. A batch costs the slowest call instead of the sum.
 - **Alone, in order** (and they split the round into segments): `use_skill` (it changes the allowed commands and skill directories the rest of the round sees), `memory` / `todos` / `timer_*` (read-modify-write on a session file), mutating `file_actions` actions (write / patch / rename / move / mkdir / delete), `background_task`, `mcp_self`, `skill_merge`, `experience`, the plugin tools (`plugin` and `plugin_<id>_<tool>`), the mission-board tools, and any tool the app does not know.
@@ -91,7 +91,7 @@ These are not controlled by the Tools panel; they depend on context:
 | MCP tools | At least one MCP server is enabled under **MCP**; names come from the server |
 | `mcp_self` | Self-evolution mode is on — build/register/start the assistant's own MCP servers |
 | `experience` | Self-evolution mode is on — global experience packages: search, read the method, install into the workspace |
-| `plugin` / `plugin_<id>_<tool>` | **Settings → Run → Enable the plugin system** is on (`config.plugins_enabled`): one control tool plus one per plugin capability, rebuilt inside a round whenever a manifest changes. See [Plugins](Plugins) |
+| `plugin` / `plugin_<id>_<tool>` | **Tools sidebar → Plugin system** (at the bottom of the panel) is on (`config.plugins_enabled`): one control tool plus one per plugin capability, rebuilt inside a round whenever a manifest changes. See [Plugins](Plugins) |
 | `todos` | The Todos tool is enabled |
 | `timer_*` | The Timer tool is enabled |
 | `background_task` | **Settings → Run → Background execution** is on *and* something in the payload accepts `run_in_background` (local tools, MCP tools or `call_subagent`) — with no such flag the control tool is pruned, since it would manage nothing |
