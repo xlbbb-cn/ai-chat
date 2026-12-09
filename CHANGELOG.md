@@ -9,6 +9,133 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+## [v3.14.2](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.14.2) — 2026-12-09
+
+### 新增
+
+- **experience**: packages carry a plugin and install prepares its runtime ([`c5f9984`](https://github.com/xlbbb-cn/ai-chat/commit/c5f9984a490904b3486823043f9106907b3aaabd))
+  - 新部件 `plugin/`：`pack` 用 `plugin: "<.data/plugins 下的目录名>"` 把它装进包，走 `plugins::package::copy_payload`（与 zip 导出同一套 payload 规则：`node_modules`、 `__pycache__`、`.venv`、隐藏文件不随包走）；`distill` 最多接受一个带 `plugin/` 的来源，与 `mcp/` 同规则
+  - 包是拿来分享的，所以 `config.yaml` 里被 schema 标成 `secret` 的字段在打包/蒸馏时剥离。 `strip_settings` 只看 payload 自带的 schema，因此不必 load 进工作区；没有 schema 或解析失败 就整份设置留在本机，不赌它安全
+  - `install` 把 `plugin/` 交给新的 `plugins::package::install_dir`：staging → loader 复核 → `.data/plugin-backups/` → 失败回滚，与 `import_plugin` 同一个安装器；落盘目录取 `plugin.json` 的 `id`，不是包名
+  - `plugins::runtime::prepare` 准备运行时：用 `env::tool_path_dirs` 解析 manifest 要求的解释器 （spawn 看到的那个 app-data venv），再装目录**声明**的依赖 —— python 走 `uv pip install --python <venv interpreter> -r requirements.txt`，node 走插件目录里的 `npm install --omit=dev`，两者都经 `tools::process`（与 `run_shell` 同一个 shell 和挂载）。 静态 import 扫描不拿来装包（`import yaml` 不等于 PyYAML），`requires` 仍只是提示性元数据
+  - 运行时就绪才启动：`RuntimeReport` 带 problem 时回报 "Not ready" 并给确切命令，文件夹保留可 load，重跑 `install` 会重新检查补齐；就绪则 `PluginHost::start` 起实例，同一轮即可调用 `plugin_<id>_<tool>`。`prepare_env: false` / `start: false` 是只报告的两半
+  - 新增 `env::venv_bin_dir`，把「有没有 venv」的判定从 `mounted_venv` 收到一处
+  - 前端：`installed` 现在真的由后端算出来（`skill/scripts/mcp/plugin`；`api.ts` 早就声明了这个 字段却没人发，面板永远显示 none），部件列表含 `plugin`，三语补 `experiencePanel.partPlugin`
+  - 文档：`architecture.md` 那句 "The app spawns nothing for an experience" 改写（并删掉早已不 存在的 `check_experience_environment` 说法），`modules.md` 补 barrier 的原因，`skills.rs` 的 EXPERIENCE PACKAGES 段重写，插件手册第 5 步，wiki 中英各三个文件同步
+- **ui**: mark which window this is instead of suffixing the title ([`0847c07`](https://github.com/xlbbb-cn/ai-chat/commit/0847c07990d923912cbb20a77f546440362be72a))
+  - 标记自成 10px 盒，由这一行居中 —— 与工作区 folder 字形同一套处理，标题那 12px × 1.4 行盒不动，两个角色的 wordmark 都从同一个 x 起
+  - 10px 而非 folder 的 11px：两个字形的油墨都占满 em 盒，11px 的 `faClone` 实测 11–22px， 比 8.7px 的大写高出一头、还低了基线 2px；10px 时两者都是 11–21px，墨心落在栏中心 16.00px，不需要微调
+  - 是标记不是控件：无填充、无描边、无 hover，标题仍是这一簇里唯一的 `--c-text` 墨
+  - 三语新增 `app.workspacePrimaryNote`，`icons.ts` 补 `faHouse` / `faClone`
+  - 文档同步：interface-design.md 新增 PATCH v2.4 与 Window mark 一行，architecture.md / workflow.md 把「app title 带上 `[shadow]` 后缀」的说法换成标记
+
+### 修复
+
+- **tools**: read the field the cancel test asserts on ([`021abd2`](https://github.com/xlbbb-cn/ai-chat/commit/021abd202508a080e2be047ae64f5e0efad6d9ab))
+  - 断言改成 `output.text.contains("cancelled")`，失败诊断也打印 `output.text`
+  - 只动测试：`run_command_timed` / `run_command_cancellable` 的行为不变
+- **plugins**: expire a pending request when its future is dropped ([`e4d91d1`](https://github.com/xlbbb-cn/ai-chat/commit/e4d91d103d929e0706e14e7b237ad30ddc493b68))
+  - 新增 `PendingGuard`（`Drop` 里 `expire`），由 `PluginBus::guard(&request)` 造； `PluginHost::call` 里紧跟 `begin` 持有，跨过 `timeout(...).await`（`pending.id` 随后会被搬进 frame，所以守卫取自己的副本）
+  - 对已经 resolve 的 id 是 no-op，`complete` 与两条显式 `expire` 的路径行为不变； 第二条测试专门钉住"不会多记一条 Timeout"
+- **agents**: say so when a bus message never reached the table ([`404a253`](https://github.com/xlbbb-cn/ai-chat/commit/404a253e46359b1e388771c85b4e006ebaca3533))
+- **tools**: report broken tool arguments instead of "… is required" ([`69137fd`](https://github.com/xlbbb-cn/ai-chat/commit/69137fdbc60adaaad503628e39f0dd0de73720d6))
+  - 抽成纯函数 `parse_tool_arguments`，三种输入分开说：空串（provider 对无参调用发 "" 而不是 "{}"）当成 `{}`；解析失败返回解析器原话 + 收到的原文（截 300 字符）； 解析成功但不是对象则说明 "must be a JSON object, got an array"
+  - `tool_call.rs` 的交互日志不再把非法参数记成 `null`，改为保留原文 —— `null` 恰好 藏掉了唯一值得回看的那种情况
+- **engine**: stop starting tool calls once the user pressed Stop ([`a35bc35`](https://github.com/xlbbb-cn/ai-chat/commit/a35bc35568bc137f63df54ed2238de4bf2eca56b))
+  - 顺序分支：每个调用前查 `turn_cancelled`，命中即 break
+  - 并发分支：每个 chunk 前查一次 —— 已经在飞的几个跑完，后面的不再启动
+  - 没启动的调用在 `results` 里保持 `None`，settle 循环读到就 break，所以不会发 伪造的 `tool` 消息。取消后主循环在下一个请求边界 break，这一轮不再发请求， 因此不存在"半答的 tool_call 对"
+  - 前端不用动：`stopStreaming()` 已经用 `settleInFlight(e, "cancelled")` 把在飞的 行收成 cancelled、queued 收成 skipped，并给持久化的 assistant 行写上 `status: "stopped"`
+- **config**: stop a stale copy from rolling another surface's settings back ([`d5fe692`](https://github.com/xlbbb-cn/ai-chat/commit/d5fe692be0e66955a7c2d7eae010aa2e513a7283))
+  - Settings 的 5 处保存各写一遍「保留别人的字段」，`applyPromptEditor`（系统提示词） 漏了 `selected_tools`：先勾工具、再改提示词并保存，勾选被写回成旧值
+  - 工具面板只在挂载时读一次，之后每次勾选都把挂载那一刻的整份文档写回去：先改提示词、 再勾工具，提示词被写回成旧值
+  - 新增 `src/configSave.ts` 收口这两种形状：`mergeConfigSave`（拥有多数字段的表单， 写明别人拥有的三个字段）与 `patchConfigSave`（只拥有一两个字段的面板）。共用的 规则是「先重读、再写，绝不写早先读到的副本」
+  - Settings 的 5 处收敛成 `mergeConfigSave`，`selected_tools` 的自动补回不再靠每处 记得写那三行
+  - 工具面板的 3 处改成先 `getConfig()` 再 `patchConfigSave`，并把合并结果写回本地 状态，后续操作都基于最新文档
+- **tools**: stop counting words in the syntax gate ([`26c0077`](https://github.com/xlbbb-cn/ai-chat/commit/26c0077f2a429a739f5a99d30bb8cf5666814be2))
+  - 只留两件会让 shell「挂住」的形态：NUL 字节（载荷损坏）、真正未闭合的引号 —— bash/pwsh 遇到开引号不会报错，而是停在续行提示上等输入，调用一直挂到超时， 模型什么也拿不到
+  - 其余交给 shell：真语法错误本来就有非零退出和行号，`run_shell` 已经把 `Exit code: N` 带回去了
+  - 引号扫描补上三件原来不认识的事：`#` 注释（按 bash 的「词首才算」，`a#b`、`$#`、 `${#arr}` 都不算）、here-document 正文（到终止行为止都是字面量）、转义（bash 的 反斜杠、pwsh 的反引号、`$'…'` 形式）
+  - 不引入 `bash -n`：它更准，但 Windows 上没有 bash，而这个 gate 的职责只是别让调用 挂死，不是替 shell 报语法错
+- **instance**: reclaim a lock nobody can read instead of demoting every launch ([`706f016`](https://github.com/xlbbb-cn/ai-chat/commit/706f01660163569502bea6f8281dcf6367db4d15))
+  - 本机第一个窗口的标题栏显示 `Rabbit Chat Studio[shadow]`：`shadow/primary.lock` 里只有旧格式的裸 pid（`8254\n`），`read_owner` 只认 JSON，解析失败就落进「另一个 进程正处在 `create_new` 与写入 pid 之间」这一分支，三个重试之后返回 `Ok(false)`， 这个进程于是被判成 shadow；而那个文件没人删，所以从 2026-11-16 起每次启动都是 shadow（12-05、12-07 的 `app-*.log` 也是 `[shadow-…]`），设置写进一份退出即删的 临时 config
+  - `read_owner` 同时接受裸 pid（`started_at_ms: 0` 标明起始时间未知），旧版本仍在 运行时它仍然是 primary，不能让新版抢走一个真有主人的锁
+  - 「读不出主人」不再等于「有人在用」：整个重试窗口都读不出，就删掉文件再抢一次—— 没有哪个存活写者会把「创建 + 写 pid」拖到 60ms。抽出 `create_lock_file`，循环末 再补一次独占创建，`AlreadyExists` 才算 shadow
+  - 新增三条单元测试：裸 pid 读成 owner、旧版存活仍让位、不可读的锁即便所有 pid 都 算活着也被回收（原实现会在这里断言失败）
+  - 同步 `docs/agents/architecture.md` 的「Multiple windows」条目
+
+### 性能
+
+- **cloud,update**: stop building an HTTP client per call ([`3c9f125`](https://github.com/xlbbb-cn/ai-chat/commit/3c9f125a8a478abd88a0940a3b1bc196807d0033))
+  - `cloud.rs` 的探测和每次云端 agent 运行都 `Client::builder().build()` —— 每次 调用一个新的空连接池，首字节之前先付一次 TCP + TLS
+  - `update.rs` 有一份 `build_http_client` 的近似副本（UA + connect 12s + 120s）
+- **mcp**: one cached HTTP client for every MCP transport ([`5106ec1`](https://github.com/xlbbb-cn/ai-chat/commit/5106ec1168db469919b6bfc8a946cb8f2414bfb1))
+
+### 重构
+
+- **ui**: one author for each settle decision ([`8638e12`](https://github.com/xlbbb-cn/ai-chat/commit/8638e12fbf4948de0e721988228d7c41633bc296))
+  - 通知卡片的标题（"第一行非 `[System]` 文本"）—— 3 份
+  - 回合收尾时在飞步骤怎么收敛（`settleInFlight` 的 map）—— 2 份
+  - 失败回合是否值得落一行（有正文 / 推理 / 步骤才写）—— 2 份
+  - `notifyTitle(content)`：跳过 `[System]` 状态行与空行，没有正文时返回空串 （卡片仍会显示，但不编一个标题）
+  - `settleToolCalls(calls, ending)`：收尾时全量收敛；`queued` 在任何 ending 下都变 `skipped` —— 没跑过的步骤不能被说成做过
+  - `shouldPersistPartial(content, reasoning, toolCalls)`：失败回合的落库条件
+- **tools**: list the tool layer's surface instead of globbing it ([`d5697b1`](https://github.com/xlbbb-cn/ai-chat/commit/d5697b1449bb643fd9a2e3ee4b42520dfeed30d6))
+  - 两行 glob 换成显式清单。编译器把所有外部引用点列了一遍，真实对外面只有 15 个 名字（`execute_tool`、`get_all_tools`、`RUN_SHELL_TYPE`、`machine_label` 等）， 比预想窄得多 —— 也就是说这些年来"顺手泄漏"的实际影响面很小，但**边界本身** 不存在
+  - 其中 `parse_tool_arguments` 与 `advertises_background` 只被 `tools/tests.rs` 用到，属于测试面而不是 crate 面：让测试走真实路径（`super::execute::` / `super::schema::`），清单里只留非测试代码真正需要的东西
+  - 以后往 `execute`/`schema` 加一个 `pub` 函数不再自动泄漏；要暴露就得改这份清单， 那是一个需要理由的动作
+- recover from a poisoned lock instead of cascading the panic ([`07652e4`](https://github.com/xlbbb-cn/ai-chat/commit/07652e49d65499859353f5d0250d1756a3ed1da4))
+  - `util::lock_recover(&mutex)` 把这条策略收口：取锁，毒化则恢复并 `clear_poison`。 清毒是必须的，否则后面每次取锁都会重新走 Err 分支、每次刷一行警告
+  - 230 处机械替换，`cargo check` 零错误零告警；恢复时向 stderr 说一句，让"后果" 不至于无声（原始 panic 已由出事线程自己报过）
+  - 新增测试：线程持锁 panic → 毒化 → 恢复后仍可读写，且 `is_poisoned()` 已清除， 下一次取锁走普通路径
+- **bus**: one topic grammar for both in-app buses ([`ca058ef`](https://github.com/xlbbb-cn/ai-chat/commit/ca058eff4566e018a220bcab115827dcf80fab49))
+  - 新增 `src/topic.rs`：`levels()` 只校验形状（空、空白、超长、空层、通配符 必须占整层且 `#` 在末位），`matches()` 只做匹配。**匹配大小写不敏感**， `levels` 因此统一小写 —— 同一个逻辑 topic 在 history、审计环和数据库里 只有一个写法
+  - 差异按"语法共享、契约各自保留"处理：`all`/`*` 是 mission 的词汇，留在 `agents::mbus`；字符集是插件总线的策略（`[A-Za-z0-9._-]`），留在 `plugins::bus`
+  - 匹配器测试合并进 `topic::tests`，并把上表四行做成回归用例
+  - 两处有意行为变更：mission bus 改为大小写不敏感（修 bug）；`/build/` 从 "拒绝"改为 "trim"（模型一个看不见的 typo 不该浪费一轮）
+- **tools**: give a tool call a verdict instead of reading its first word ([`aa8effd`](https://github.com/xlbbb-cn/ai-chat/commit/aa8effd86a71bd451dd2de3cb3cae10f9697b194))
+  - 新增 `tools/result.rs`：`ToolResult { text, is_error, exit_code, truncated }`， 四个构造器 —— `output` / `error` / `process`（退出码即判决）/ `report` （报告式工具沿用 `Error:` 约定，判断只集中在这一处）
+  - `file_actions` 拆成 `read_action`（内容）与 `handle_other_actions`（报告）： 在读路径上，"以 Error 开头的文件内容"与"真失败"共用过同一条通道，无法区分
+  - `format_process_output` / `run_command*` / `run_shell::handle` 全程携带退出码； `maybe_save_script_hint` 改用 `failed()`，非零退出的脚本不再被建议入库
+  - `outcome::measure` 读字段：exit_code 不再解析文本尾巴，truncated 来自预算而不是 搜索标记
+  - `counts_as_failure` 移到 `ToolResult` 上 —— 规则跟着类型走；删除 `turn_guard::counts_as_failure` 与 `outcome::exit_code_of`
+  - 8 个调用点（engine / helper / tool_call / background / evolution_maintenance / memory）改为携带 `ToolResult`，需要文本处读 `.text`
+
+### 文档
+
+- **reviews**: P3 is complete — CP1 was the last item, Ring<T> stays out ([`91fcc1a`](https://github.com/xlbbb-cn/ai-chat/commit/91fcc1a9feede72ce2f53165d500438ca9d6e43d))
+  - CP1：`tools` 的对外面从两行 glob 变成 15 个显式名字，边界第一次由编译器守着； 以后往 `execute`/`schema` 加 `pub` 函数不再自动泄漏
+  - 记下 `Ring<T>` 为什么不做：8 处环逐处检查全部正确，抽出来只统一外观，却要动 `mcp`/`plugins`/`mbus` 的热路径类型 —— 按本轮判据（差异是参数才抽）收益低于风险
+  - 记下 P4 的两个前置已就位：前端纯函数测试与 `ToolResult`
+- **reviews**: record C3 and the remaining http bypasses as done ([`491e5ce`](https://github.com/xlbbb-cn/ai-chat/commit/491e5cea2f7bc424d0817eb6e3d17d65cfbe3067))
+- **reviews**: record P3 progress and why Ring<T> was dropped ([`cd3b86b`](https://github.com/xlbbb-cn/ai-chat/commit/cd3b86b571ecf2e47b78608b461b9e678a7d385d))
+- **reviews**: mark P1 done in the roadmap ([`4e8a1ac`](https://github.com/xlbbb-cn/ai-chat/commit/4e8a1aceec74cd7d9f0e8bb39ad1f92ef921797b))
+- **reviews**: keep the three review passes and the roadmap under docs/ ([`46748e4`](https://github.com/xlbbb-cn/ai-chat/commit/46748e494157dedae40c756b251513205bf6b821))
+  - `review001.md`：第一轮全量画像（结构 / 抽象 / 耦合 / 逻辑），A1–A6、B1–B5、C1–C8
+  - `review002.md`：第二轮，抽象层与耦合为主，含 4 个当场跑出的复现；新增 AB/CP/RB 编号，避免与第一轮的 A/B/C 撞号
+  - `review003-message-bus.md`：消息层专项 —— 5 套总线、4 个匹配器、两个 topic 实现的 实测语义分叉，以及「该抽语法与容器、不抽投递契约」的结论
+  - `review-roadmap.md`：合并后的 7 阶段顺序、三条时间线、明确不做的事，以及 P0/P1 的进度记录
+
+### 测试
+
+- **ui**: add a vitest harness for the DOM-free modules ([`eee3bf4`](https://github.com/xlbbb-cn/ai-chat/commit/eee3bf4b8d2a9f98b998d4b5e435b6347419a597))
+  - 新增 `vitest.config.ts`：环境 node、只收 `src/**/*.test.ts`，不加载 app 的 React 与 KaTeX 插件
+  - 五组断言 57 条：`turnMarkers`（后端控制标记的剥离，含流式未闭合、只剥尾部）、 `pacing`（假计时器下的分块/收尾/丢弃超时）、`toolKinds`（工具名→字形家族、MCP 名 哈希、`settleInFlight` 的组合）、`historyRows`（库里 JSON 列的反序列化，含坏 JSON、 running→skipped）、`fileMention`（@ 提及解析、# 行区间、打分、不可表示）
+  - `npm test` / `npm run test:watch` 两个脚本；测试文件仍在 `tsconfig` 的 `src` 里， 所以 `tsc --noEmit` 会连断言一起类型检查
+
+### 杂项
+
+- bump the manifests to 3.14.2 ([`c464c82`](https://github.com/xlbbb-cn/ai-chat/commit/c464c8222638f3a8cd9994f5ffe976bd8fa0d46e))
+- **ci**: gate pulls on tests, types and the three contract tables ([`5214910`](https://github.com/xlbbb-cn/ai-chat/commit/521491079f1fe33c69cd9f5763430cb588c21f91))
+  - `.github/workflows/ci.yml` 三个 job：frontend（tsc + vitest）、rust（cargo test + clippy `-D clippy::correctness`）、contracts（三张表）
+  - `scripts/ipc-check.py`：`generate_handler!` ↔ 前端 `invoke()` 对齐，今天 147 注册 / 142 调用 / 0 漂移。首版按逗号切整块，块内带逗号的注释会吞掉紧随其后的条目，报了 13 个假漂移；改成逐行先切注释再切逗号后与人工统计一致
+  - `scripts/event-drift.py`：60 个事件常量 ↔ 前端监听，6 个只面向插件的事件进 `scripts/baselines/plugin-only-events.txt`，新增未声明事件即失败
+  - `scripts/module-graph.py`：Rust 顶层 `use crate::` 边做棘轮，baseline 150 条 / 25 模块强连通。删边永远允许，新增边要显式 `--update-baseline`
+  - 三个脚本都从 `__file__` 推仓库根，任意 cwd 可跑，违规 exit 1
+- bump the manifests to 3.14.1 ([`b58fa38`](https://github.com/xlbbb-cn/ai-chat/commit/b58fa38a64d5a89426d5222a8870866e476a640c))
+
+**完整对比**：[v3.14.1...v3.14.2](https://github.com/xlbbb-cn/ai-chat/compare/v3.14.1...v3.14.2)
+
 ## [v3.14.1](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.14.1) — 2026-12-08
 
 ### 新增
