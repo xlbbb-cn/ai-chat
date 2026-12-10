@@ -65,9 +65,50 @@ pub(crate) fn normalize_path(path: &Path) -> PathBuf {
         .collect()
 }
 
+/// Key for the registry's per-path maps. `normalize_path` plus the fold that
+/// makes one file one entry across the two ways a path reaches the registry.
+///
+/// Windows: `Path::canonicalize` (the last step of `resolve_safe_path`)
+/// returns a *verbatim* path — `\\?\E:\ai-chat\...` — and that is what a
+/// `file_actions read` records under. The authoring gates
+/// (`manuals::require_read` for `agent_admin save` and `mcp_self write`) build
+/// the same file by plain `join` and look up `E:\ai-chat\...`. The two
+/// `PathBuf`s compare unequal, so the gate never saw the read and answered
+/// "read the manual first" on every call, whatever the session had read.
+/// Dropping the verbatim marker (and folding the case-insensitive drive
+/// letter) lands both on the plain spelling.
+#[cfg(windows)]
+fn lock_key(path: &Path) -> PathBuf {
+    use std::path::Prefix;
+
+    // Only a drive-rooted path is rewritten; UNC (`\\?\UNC\server\share`),
+    // device and verbatim-without-drive prefixes keep their own key.
+    let drive = match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::VerbatimDisk(disk) | Prefix::Disk(disk) => Some(disk),
+            _ => None,
+        },
+        _ => None,
+    };
+    match drive {
+        Some(disk) => {
+            let rest = path
+                // `E:` / `\\?\E:` — the prefix is one component.
+                .components()
+                .skip_while(|c| matches!(c, Component::Prefix(_)))
+                .collect::<PathBuf>();
+            let plain = PathBuf::from(format!("{}:\\", disk.to_ascii_uppercase() as char)).join(rest);
+            normalize_path(&plain)
+        }
+        None => normalize_path(path),
+    }
+}
+
+#[cfg(not(windows))]
 fn lock_key(path: &Path) -> PathBuf {
     normalize_path(path)
 }
+
 
 /// Session key used when the caller has no chat session (a panel-driven call,
 /// a background task without one). Such callers do not participate in the
@@ -287,6 +328,48 @@ mod tests {
 
     fn path(name: &str) -> PathBuf {
         PathBuf::from("/ws").join(name)
+    }
+
+    /// The same file must yield one key however it was spelled: a read is
+    /// recorded under the canonicalised (`\\?\E:\…`) path that
+    /// `resolve_safe_path` returns, while the authoring gates look up the
+    /// plain `workspace.join(…)` path. Distinct keys made every gated
+    /// `save` answer "read the manual first" regardless of what was read.
+    #[test]
+    fn read_recorded_under_a_verbatim_path_is_found_by_its_plain_spelling() {
+        let registry = FileLockRegistry::default();
+        #[cfg(windows)]
+        let (recorded, looked_up) = (
+            PathBuf::from(r"\\?\E:\ws\manuals\create-subagent.md"),
+            PathBuf::from(r"E:\ws\manuals\create-subagent.md"),
+        );
+        #[cfg(not(windows))]
+        let (recorded, looked_up) = (
+            PathBuf::from("/ws/manuals/create-subagent.md"),
+            PathBuf::from("/ws/./manuals//create-subagent.md"),
+        );
+
+        assert_ne!(recorded, looked_up, "the two spellings must start out distinct");
+        assert!(!registry.has_read(Some("a"), &looked_up));
+        registry.record_read(Some("a"), &recorded);
+        assert!(
+            registry.has_read(Some("a"), &looked_up),
+            "a read under the canonical spelling must satisfy a lookup by the plain one"
+        );
+    }
+
+    /// Drive letters are case-insensitive on Windows, so the two spellings
+    /// are one file and must share one entry.
+    #[cfg(windows)]
+    #[test]
+    fn drive_letter_case_does_not_split_the_key() {
+        let registry = FileLockRegistry::default();
+        let (lower, upper) = (
+            PathBuf::from(r"e:\ws\file.txt"),
+            PathBuf::from(r"E:\ws\file.txt"),
+        );
+        registry.record_read(Some("a"), &lower);
+        assert!(registry.has_read(Some("a"), &upper));
     }
 
     #[test]
