@@ -490,9 +490,14 @@ pub async fn execute_tool(
             // Authoring gate: the pointer block announces the manual, this makes
             // "announced" mean "read" for the one action that writes a server.
             if args["action"].as_str().unwrap_or("list") == "write" {
-                let locks = app.state::<crate::tools::file_locks::FileLockRegistry>();
+                // `FileLockRegistry` is a field of `AppState`, not a managed
+                // state of its own: `app.state::<FileLockRegistry>()` panics
+                // ("state() called before manage()") and takes the whole turn
+                // down with it.
+                let state = app.state::<crate::AppState>();
+                let locks = &state.file_locks;
                 if let Some(err) = crate::manuals::require_read(
-                    &locks,
+                    locks,
                     session_id,
                     &workspace_dir,
                     crate::manuals::Manual::CreateMcpServer,

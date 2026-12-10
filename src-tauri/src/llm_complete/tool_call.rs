@@ -153,9 +153,14 @@ pub(crate) async fn run_tool_call(
         // Same authoring gate as `mcp_self write`: the manual is announced in
         // the pointer block and has to be read before the first `save`.
         if parsed["action"].as_str().unwrap_or("") == "save" {
-            let locks = app.state::<crate::tools::file_locks::FileLockRegistry>();
+            // `FileLockRegistry` is a field of `AppState`, never a managed
+            // state of its own: `app.state::<FileLockRegistry>()` panics here
+            // ("state() called before manage()"), which ended the turn with a
+            // chat error on every `agent_admin save`. Take it from the state
+            // this function already holds.
+            let locks = &state.file_locks;
             if let Some(err) = crate::manuals::require_read(
-                &locks,
+                locks,
                 Some(id),
                 workspace_dir,
                 crate::manuals::Manual::CreateSubagent,

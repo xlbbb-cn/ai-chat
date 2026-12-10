@@ -344,6 +344,65 @@ mod tests {
         assert!(require_read(&locks, None, &workspace, manual).is_none());
     }
 
+    /// `FileLockRegistry` is a field of `AppState`, not a managed Tauri state
+    /// of its own. Asking the app for it (`app.state::<FileLockRegistry>()`)
+    /// panics with "state() called before manage()", which used to end the
+    /// turn with a chat error on every `agent_admin save` and `mcp_self write`
+    /// (seven panics in one evening, each one killing a turn). The gate must
+    /// go through `AppState.file_locks`.
+    #[test]
+    fn file_lock_registry_is_never_requested_from_the_app() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut checked = 0usize;
+        let mut offenders: Vec<String> = Vec::new();
+
+        fn walk(
+            dir: &std::path::Path,
+            checked: &mut usize,
+            offenders: &mut Vec<String>,
+        ) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, checked, offenders);
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    let Ok(text) = std::fs::read_to_string(&path) else {
+                        continue;
+                    };
+                    *checked += 1;
+                    for (index, line) in text.lines().enumerate() {
+                        // Code only: a line that documents the forbidden call
+                        // in a comment is fine.
+                        let trimmed = line.trim_start();
+                        if trimmed.starts_with("//") {
+                            continue;
+                        }
+                        if line.contains("state::<")
+                            && line.contains("FileLockRegistry")
+                        {
+                            offenders.push(format!("{}:{}", path.display(), index + 1));
+                        }
+                    }
+                }
+            }
+        }
+
+        walk(&src, &mut checked, &mut offenders);
+
+        // The walk must really have seen the sources, otherwise an empty
+        // result would pass vacuously.
+        assert!(checked > 50, "only {checked} source files were scanned");
+        assert!(
+            offenders.is_empty(),
+            "`FileLockRegistry` is a field of `AppState`: take it from \
+             `state.file_locks`, never from `app.state::<…>()` (which panics). \
+             Offenders: {offenders:?}"
+        );
+    }
+
     #[test]
     fn the_shared_language_manual_is_seeded_beside_the_authoring_ones() {
         let tmp = std::env::temp_dir().join(format!(
