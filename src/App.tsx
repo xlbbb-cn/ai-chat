@@ -5740,6 +5740,9 @@ export default function App() {
   const waitingElsewhere = Object.keys(waitingSessions).filter(
     (id) => id !== sessionId,
   ).length;
+  /** Conversations with a turn in flight right now, the current one included —
+   *  the count the History button shows beside its label. */
+  const runningSessionCount = Object.keys(runningSessions).length;
 
   async function stopStreaming() {
     // The turn this click ends, read before the invoke: the registry may forget
@@ -6849,6 +6852,9 @@ export default function App() {
             >
               <FontAwesomeIcon icon={faClockRotateLeft} />
               {t("app.toolbarHistory")}
+              {runningSessionCount > 0 && (
+                <span className="toolbar-btn-count">{runningSessionCount}</span>
+              )}
               {waitingElsewhere > 0 && (
                 <span className="toolbar-btn-count toolbar-btn-count--waiting">
                   {waitingElsewhere}
