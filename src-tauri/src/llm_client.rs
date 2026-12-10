@@ -820,6 +820,7 @@ pub(crate) fn process_stream_chunk(
                     event,
                     crate::events::ChatToken {
                         turn_id: opts.turn_id.map(str::to_string),
+                        session_id: opts.session_id.map(str::to_string),
                         text: reasoning.to_string(),
                     },
                 );
@@ -882,6 +883,7 @@ pub(crate) fn process_stream_chunk(
                     opts.token_event,
                     crate::events::ChatToken {
                         turn_id: opts.turn_id.map(str::to_string),
+                        session_id: opts.session_id.map(str::to_string),
                         text: token.to_string(),
                     },
                 );
@@ -1189,6 +1191,7 @@ pub(crate) fn announce_stream_retry(
             crate::events::CHAT_RETRY,
             crate::events::ChatRetry {
                 turn_id: opts.turn_id.map(str::to_string),
+                session_id: opts.session_id.map(str::to_string),
                 content: content.to_string(),
                 reasoning: reasoning.to_string(),
             },
@@ -1573,6 +1576,7 @@ fn emit_request_error(app: &AppHandle, opts: &StreamOptions<'_>, err: &str) {
         crate::events::CHAT_ERROR,
         crate::events::ChatError {
             turn_id: opts.turn_id.map(str::to_string),
+            session_id: opts.session_id.map(str::to_string),
             error: err.to_string(),
         },
     );

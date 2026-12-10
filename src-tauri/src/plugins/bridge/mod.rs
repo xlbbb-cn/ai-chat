@@ -558,6 +558,42 @@ impl Bridge {
             .filter(|info| !info.bridged)
             .map(|info| json!({ "name": info.name, "level": info.level }))
             .collect();
+        // The same surface, grouped the way the manager panel shows it: one
+        // entry per category with the names it allows and the names it does
+        // not, so a plugin (and a user reading the panel) sees the shape of a
+        // policy at a glance instead of scrolling a flat list of ~120 names.
+        let categories = [
+            Category::Bridge,
+            Category::Chat,
+            Category::Turn,
+            Category::Workspace,
+            Category::Ui,
+            Category::Config,
+            Category::Other,
+        ];
+        let capabilities: Vec<Value> = categories
+            .iter()
+            .map(|category| {
+                let in_category: Vec<&MethodInfo> = all_methods()
+                    .filter(|info| info.bridged && info.category() == *category)
+                    .collect();
+                let allowed: Vec<&str> = in_category
+                    .iter()
+                    .filter(|info| permitted(info))
+                    .map(|info| info.name)
+                    .collect();
+                let refused: Vec<&str> = in_category
+                    .iter()
+                    .filter(|info| !permitted(info))
+                    .map(|info| info.name)
+                    .collect();
+                json!({
+                    "category": category,
+                    "allowed": allowed,
+                    "refused": refused,
+                })
+            })
+            .collect();
         json!({
             "plugin": caller.plugin,
             "instance": caller.instance,
@@ -573,6 +609,7 @@ impl Bridge {
             },
             "methods": callable,
             "pending": pending,
+            "capabilities": capabilities,
             "denied": HARD_DENY,
         })
     }
@@ -1022,6 +1059,67 @@ mod tests {
             .contains(&json!("save_config")));
     }
 
+    /// `capabilities` is the grouped view of the same surface `methods` lists
+    /// flat: every bridged name appears in exactly one category, and the
+    /// `allowed` / `refused` split agrees with the flat `allowed` flag. A name
+    /// in two groups or in none would make the panel lie about a policy.
+    #[tokio::test]
+    async fn capabilities_group_the_flat_method_list_without_losing_one() {
+        let bridge = Bridge::new(None);
+        bridge.set_policy("clock", open(&["chat.*", "list_history_sessions"], false));
+        let status = bridge
+            .dispatch(&caller(), STATUS_METHOD, json!({}))
+            .await
+            .unwrap();
+        let mut flat: Vec<(String, bool)> = status["methods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|method| {
+                (
+                    method["name"].as_str().unwrap().to_string(),
+                    method["allowed"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        let mut grouped: Vec<(String, bool)> = Vec::new();
+        for group in status["capabilities"].as_array().unwrap() {
+            for name in group["allowed"].as_array().unwrap() {
+                grouped.push((name.as_str().unwrap().to_string(), true));
+            }
+            for name in group["refused"].as_array().unwrap() {
+                grouped.push((name.as_str().unwrap().to_string(), false));
+            }
+        }
+        flat.sort();
+        grouped.sort();
+        assert_eq!(grouped, flat);
+        // The verbs the `chat.*` entry opened sit in the two groups they
+        // belong to: the stored-history reads in `chat`, the turn verbs in
+        // `turn`. `allowed` is the allow-list verdict, the same one the flat
+        // list gives; the separate `turns` gate is reported on its own.
+        let group = |category: &str| {
+            status["capabilities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|group| group["category"] == json!(category))
+                .unwrap()
+                .clone()
+        };
+        assert!(group("chat")["allowed"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("chat.messages")));
+        assert!(group("turn")["allowed"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("chat.send")));
+        assert!(group("workspace")["refused"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("list_workspace_files")));
+    }
     #[test]
     fn the_catalog_has_no_denied_entry_and_no_duplicate() {
         assert_eq!(level_of("list_history_sessions"), Some(Level::Read));

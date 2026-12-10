@@ -20,6 +20,8 @@ export interface PluginView {
   instances: number;
   tools: string[];
   subscriptions: string[];
+  /** The bridge policy as stored in the manifest; absent in older manifests. */
+  ipc?: PluginIpcPolicy;
   /** `""` / `"user"`, or `"self-evolution"` for a plugin the model wrote. */
   source: string;
   dir: string;
@@ -51,6 +53,26 @@ export interface PluginIpcPolicy {
   turns: boolean;
   calls_per_minute: number;
   turns_per_minute: number;
+}
+
+/** One bridge method as the policy editor lists it (mirrors a row of `list_ipc_capabilities`). */
+export interface IpcCapability {
+    name: string;
+    level: "read" | "write" | "turn" | "denied";
+    summary: string;
+}
+
+/** One category of bridge methods, in the order the panel shows them. */
+export interface IpcCapabilityGroup {
+    category:
+        | "bridge"
+        | "chat"
+        | "turn"
+        | "workspace"
+        | "ui"
+        | "config"
+        | "other";
+    methods: IpcCapability[];
 }
 
 /** What one export wrote (mirrors `PluginExportReport` in Rust). */

@@ -321,6 +321,7 @@ impl LlmTurn {
             events::CHAT_TOKEN,
             events::ChatToken {
                 turn_id: Some(self.turn_id.clone()),
+                session_id: Some(self.session_id.clone()),
                 text,
             },
         );
@@ -337,6 +338,7 @@ impl LlmTurn {
             events::CHAT_DONE,
             events::ChatTurn {
                 turn_id: self.turn_id.clone(),
+                session_id: Some(self.session_id.clone()),
             },
         );
     }
@@ -352,6 +354,7 @@ impl LlmTurn {
             events::CHAT_ERROR,
             events::ChatError {
                 turn_id: Some(self.turn_id.clone()),
+                session_id: Some(self.session_id.clone()),
                 error: error.to_string(),
             },
         );

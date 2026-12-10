@@ -22,6 +22,7 @@ import {
     getPluginLogs,
     getPluginManagerState,
     importPluginPackage,
+    listIpcCapabilities,
     reloadPlugins,
     resetPluginConfig,
     savePluginConfig,
@@ -36,6 +37,7 @@ import type {
     PluginEntry,
     PluginFieldError,
     PluginInstanceView,
+    IpcCapabilityGroup,
     PluginIpcPolicy,
     PluginLogEntry,
     PluginManagerState,
@@ -64,6 +66,11 @@ import {
     sameValue,
     valuesFromForm,
 } from "../pluginForm";
+import {
+    CapabilityGroup,
+    ImportedCapabilities,
+    grants,
+} from "./PluginCapabilities";
 import { PluginHelpSheet } from "./PluginHelpSheet";
 import { PluginField } from "./PluginField";
 import { Portal } from "./Portal";
@@ -129,6 +136,23 @@ function namesOf(text: string): string[] {
         .filter((line) => line.length > 0);
 }
 
+/**
+ * Flip one method in an allow list, keeping the text the user typed: a granted
+ * name is removed by dropping the exact line (a `prefix.*` that covers it is
+ * kept — it may cover other names too, and the hint says so); a missing one is
+ * appended.
+ */
+function toggled(allow: string, method: string, on: boolean): string {
+    const lines = allow.split("\n");
+    if (on) {
+        if (grants(namesOf(allow), method)) return allow;
+        const text = lines.join("\n").replace(/\n+$/, "");
+        return text.length === 0 ? method : text + "\n" + method;
+    }
+    return lines.filter((l) => l.trim() !== method).join("\n");
+}
+
+
 function ipcPolicyFrom(draft: IpcDraft): PluginIpcPolicy {
     return {
         enabled: draft.enabled,
@@ -152,6 +176,19 @@ export function PluginManagerPanel() {
     const [defaults, setDefaults] = useState<Record<string, unknown>>({});
     /** `null` until the user edits: an untouched section owes the backend nothing. */
     const [ipcDraft, setIpcDraft] = useState<IpcDraft | null>(null);
+    /** The bridge's method table: static, fetched once per window. */
+    const [capabilities, setCapabilities] = useState<IpcCapabilityGroup[]>([]);
+    /** What the plugin the last import installed can reach, shown under the notice. */
+    const [importedIpc, setImportedIpc] = useState<PluginIpcPolicy | null>(null);
+    useEffect(() => {
+        let alive = true;
+        listIpcCapabilities()
+            .then((groups) => alive && setCapabilities(groups))
+            .catch(() => undefined);
+        return () => {
+            alive = false;
+        };
+    }, []);
     const [errors, setErrors] = useState<PluginFieldError[]>([]);
     const [logs, setLogs] = useState<PluginLogEntry[]>([]);
     const [bus, setBus] = useState<PluginBusRecord[]>([]);
@@ -484,6 +521,8 @@ export function PluginManagerPanel() {
             const report = await importPluginPackage(picked);
             await refresh();
             setSelected(report.plugin.id);
+            const policy = report.plugin.ipc;
+            setImportedIpc(policy && policy.enabled ? policy : null);
             const parts = [
                 t("plugins.package.imported", {
                     name: report.plugin.name || report.plugin.id,
@@ -803,6 +842,9 @@ export function PluginManagerPanel() {
                     role={noticeTone === "error" ? "alert" : "status"}
                 >
                     {notice}
+                    {importedIpc && capabilities.length > 0 && (
+                        <ImportedCapabilities policy={importedIpc} groups={capabilities} />
+                    )}
                 </div>
             )}
 
@@ -967,6 +1009,24 @@ export function PluginManagerPanel() {
                                                     <span className="pm-hint">
                                                         {t("plugins.ipcAllowHint")}
                                                     </span>
+                                                    {capabilities.length > 0 && (
+                                                        <div className="pm-caps">
+                                                            {capabilities.map((group) => (
+                                                                <CapabilityGroup
+                                                                    key={group.category}
+                                                                    group={group}
+                                                                    allow={ipc.allow}
+                                                                    turns={ipc.turns}
+                                                                    onToggle={(name, on) =>
+                                                                        setIpcDraft({
+                                                                            ...ipc,
+                                                                            allow: toggled(ipc.allow, name, on),
+                                                                        })
+                                                                    }
+                                                                />
+                                                            ))}
+                                                        </div>
+                                                    )}
                                                     <textarea
                                                         rows={5}
                                                         spellCheck={false}

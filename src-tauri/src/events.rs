@@ -114,6 +114,11 @@ pub const PLUGIN_MANAGER_SELECT: &str = "plugin-manager-select";
 pub struct ChatToken {
     /// Absent for internal requests that are not a user chat turn.
     pub turn_id: Option<String>,
+    /// The session the turn belongs to, so a subscriber that watches several
+    /// chats (`ipc.events: ["chat-token"]`) can tell them apart. `None` only
+    /// for a request that is not a chat turn at all (summary, planner).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
     pub text: String,
 }
 
@@ -121,12 +126,18 @@ pub struct ChatToken {
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatTurn {
     pub turn_id: String,
+    /// See [`ChatToken::session_id`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
 }
 
 /// The turn failed terminally.
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatError {
     pub turn_id: Option<String>,
+    /// See [`ChatToken::session_id`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
     pub error: String,
 }
 
@@ -135,6 +146,9 @@ pub struct ChatError {
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatRetry {
     pub turn_id: Option<String>,
+    /// See [`ChatToken::session_id`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
     pub content: String,
     pub reasoning: String,
 }
@@ -857,6 +871,32 @@ mod tests {
             serde_json::to_value(untouched).unwrap(),
             json!({ "phase": "idle", "bytes_before": 0, "bytes_after": 0 })
         );
+    }
+
+    /// Every chat-turn event names its session, and the four payloads keep the
+    /// same key so a plugin filters one field. The window's listeners are
+    /// unchanged: the field is additive and `None` leaves it out entirely, so
+    /// a non-chat request serialises exactly as before.
+    #[test]
+    fn chat_turn_events_carry_the_session_id() {
+        let session = Some("s1".to_string());
+        let token = ChatToken { turn_id: Some("t".into()), session_id: session.clone(), text: "a".into() };
+        let done = ChatTurn { turn_id: "t".into(), session_id: session.clone() };
+        let error = ChatError { turn_id: Some("t".into()), session_id: session.clone(), error: "e".into() };
+        let retry = ChatRetry { turn_id: Some("t".into()), session_id: session, content: String::new(), reasoning: String::new() };
+        for value in [
+            serde_json::to_value(&token).unwrap(),
+            serde_json::to_value(&done).unwrap(),
+            serde_json::to_value(&error).unwrap(),
+            serde_json::to_value(&retry).unwrap(),
+        ] {
+            assert_eq!(value["session_id"], json!("s1"), "{value}");
+        }
+        // A request without a chat session omits the key rather than sending
+        // `null`, which is what the window's listeners already tolerate.
+        let internal = ChatToken { turn_id: None, session_id: None, text: "a".into() };
+        let value = serde_json::to_value(&internal).unwrap();
+        assert!(value.get("session_id").is_none(), "{value}");
     }
 
     /// The funnel is the contract: an emit that bypasses [`super::emit`] still

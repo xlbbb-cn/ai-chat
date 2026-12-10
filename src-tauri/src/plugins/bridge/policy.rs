@@ -166,6 +166,51 @@ pub struct MethodInfo {
     pub summary: &'static str,
 }
 
+/// The group a method is filed under in `ipc.status` and the manager panel.
+///
+/// Derived from the name: the app's commands are already prefixed by domain
+/// (`load_`/`save_` history, `list_`/`read_` workspace, `*_plugin*`), so a
+/// second table would only be one more thing to keep in step with the catalog.
+/// The order is the display order: a reader scans state first, then chat, then
+/// the things that change what the user sees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Category {
+    /// The bridge's own verbs and `ipc.status`.
+    Bridge,
+    /// Reading or writing the stored conversations and turns.
+    Chat,
+    /// Starting, steering or stopping a turn.
+    Turn,
+    /// Files under the workspace and its `.data` directory.
+    Workspace,
+    /// Windows, backgrounds, notifications, panels.
+    Ui,
+    /// Configuration, memory, skills, agents, plugins — what shapes a turn.
+    Config,
+    /// Everything else: updates, timers, todos, diagnostics.
+    Other,
+}
+
+impl MethodInfo {
+    /// See [`Category`].
+    pub fn category(&self) -> Category {
+        let name = self.name;
+        let prefixed = |prefixes: &[&str]| prefixes.iter().any(|p| name.starts_with(p));
+        match name {
+            "ipc.status" => Category::Bridge,
+            "chat.new" | "chat.append" | "chat.messages" => Category::Chat,
+            "chat.send" | "chat.stop" => Category::Turn,
+            _ if prefixed(&["load_session", "save_history", "update_session", "delete_session", "list_sessions", "search_history", "chat_", "get_chat", "clear_chat", "set_chat", "use_default_chat", "read_chat"]) => Category::Chat,
+            _ if prefixed(&["cancel_", "stop_chat", "inject_user", "get_active_turn", "list_active_turns", "turn_"]) => Category::Turn,
+            _ if prefixed(&["list_workspace", "read_workspace", "import_workspace", "save_pasted", "save_markdown", "workspace_", "get_workspace", "set_workspace", "app_open_", "forget_workspace"]) => Category::Workspace,
+            _ if prefixed(&["show_", "focus_", "open_", "set_window", "set_chat_background", "clear_chat_background", "reveal_", "close_"]) => Category::Ui,
+            _ if prefixed(&["get_config", "list_mcp", "list_skills", "list_sub_agents", "get_agent", "list_agent", "list_deliverables", "list_mission", "refresh_agent", "get_soul", "list_evolution", "read_evolution", "get_active_todo", "get_pending", "convertible_extensions", "get_plugin", "list_plugin", "get_app_version", "is_debug_build", "get_instance_info"]) => Category::Config,
+            _ => Category::Other,
+        }
+    }
+}
+
 /// Methods the bridge implements itself, with no `#[tauri::command]` behind
 /// them.
 ///
@@ -215,7 +260,7 @@ pub(super) const NATIVE: &[MethodInfo] = &[
 
 /// Every name the bridge can answer to: its own verbs first, then the app's
 /// commands.
-pub(super) fn all_methods() -> impl Iterator<Item = &'static MethodInfo> {
+pub(crate) fn all_methods() -> impl Iterator<Item = &'static MethodInfo> {
     NATIVE.iter().chain(catalog::methods().iter())
 }
 

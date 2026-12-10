@@ -160,6 +160,7 @@ const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "stop_plugin", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "get_plugin_config", level: Level::Read, bridged: true, summary: "The settings page of one plugin: a generic form, or the URL of its own page." },
     MethodInfo { name: "get_plugin_manager_state", level: Level::Read, bridged: true, summary: "Plugins, their instances, the bus endpoint and settings modes in one trip." },
+    MethodInfo { name: "list_ipc_capabilities", level: Level::Read, bridged: true, summary: "The bridge's method table for the manager panel: every bridged verb with its level, category and the one-line summary, s" },
     MethodInfo { name: "open_plugin_manager", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "plugin_window_report", level: Level::Write, bridged: true, summary: "Beacon used by the manager page itself (`src/plugin-manager.tsx`)." },
     MethodInfo { name: "get_user_injection_report", level: Level::Read, bridged: true, summary: "Per-request injection accounting for one conversation." },
@@ -316,6 +317,7 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         // ── plugins_config ──
         "get_plugin_config" => json_try(crate::ipc::plugins_config::get_plugin_config(caller.state()?, caller.plugin.clone())),
         "get_plugin_manager_state" => json_try(crate::ipc::plugins_config::get_plugin_manager_state(caller.state()?).await),
+        "list_ipc_capabilities" => json_ok(crate::ipc::plugins_config::list_ipc_capabilities()),
         "open_plugin_manager" => json_try(crate::ipc::plugins_config::open_plugin_manager(caller.app()?.clone(), args.opt("plugin_id")?).await),
         "plugin_window_report" => json_ok(crate::ipc::plugins_config::plugin_window_report(caller.app()?.clone(), args.req("message")?)),
         // ── security ──

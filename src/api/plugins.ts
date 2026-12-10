@@ -11,6 +11,7 @@ import type {
   PluginExportReport,
   PluginImportReport,
   PluginConfigView,
+  IpcCapabilityGroup,
   PluginIpcPolicy,
   PluginLogEntry,
   PluginBusRecord,
@@ -62,6 +63,14 @@ export async function savePluginIpc(
   ipc: PluginIpcPolicy,
 ): Promise<PluginView> {
   return invoke("save_plugin_ipc", { pluginId, ipc });
+}
+
+/**
+ * The bridge's method table, grouped by category. Static for the app version:
+ * the panel fetches it once per window to draw the policy editor.
+ */
+export async function listIpcCapabilities(): Promise<IpcCapabilityGroup[]> {
+  return invoke("list_ipc_capabilities");
 }
 
 /** Top the instance pool up; resolves with the number of ready instances. */

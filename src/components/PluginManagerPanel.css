@@ -1267,3 +1267,59 @@
 .pm-notice-error {
     background: var(--c-danger-soft);
 }
+
+/* Capability checklist: one row per category, methods wrapped as chips. */
+.pm-caps {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 2px 0 6px;
+}
+.pm-cap-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+}
+.pm-cap-cat {
+    flex: 0 0 92px;
+    font-size: 12px;
+    color: var(--c-muted);
+}
+.pm-cap {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    cursor: pointer;
+}
+.pm-cap code {
+    font-size: 11px;
+}
+.pm-cap-level {
+    font-size: 10px;
+    padding: 0 4px;
+    border-radius: 4px;
+    background: var(--c-accent-soft);
+    color: var(--c-muted);
+}
+.pm-cap-level-write {
+    color: var(--c-warning, #c98a1b);
+}
+.pm-cap-level-turn {
+    color: var(--c-danger, #c0392b);
+}
+.pm-cap-level-denied {
+    opacity: 0.55;
+}
+.pm-cap-needs {
+    font-size: 10px;
+    color: var(--c-warning, #c98a1b);
+}
+.pm-caps-import {
+    margin-top: 4px;
+    font-size: 12px;
+}
+.pm-caps-warn {
+    color: var(--c-warning, #c98a1b);
+}

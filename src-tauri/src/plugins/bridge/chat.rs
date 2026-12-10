@@ -250,6 +250,7 @@ pub(super) fn chat_send(caller: &Caller, args: &Args) -> Result<Value, String> {
             crate::events::CHAT_ERROR,
             crate::events::ChatError {
                 turn_id: Some(turn_for_task.clone()),
+                session_id: Some(session_for_task.clone()),
                 error: refusal.clone(),
             },
         );

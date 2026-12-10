@@ -19,6 +19,41 @@ pub(crate) async fn get_plugin_manager_state(
     Ok(state.plugins.manager_state(&workspace).await)
 }
 
+/// The bridge's method table for the manager panel: every bridged verb with
+/// its level, category and the one-line summary, so the policy editor can
+/// offer the names as grouped checkboxes instead of a free-text box.
+///
+/// Static — nothing here depends on a plugin or a workspace, so the panel
+/// fetches it once per window.
+#[tauri::command]
+pub(crate) fn list_ipc_capabilities() -> Vec<Value> {
+    use crate::plugins::bridge::{all_methods, Category};
+    [
+        Category::Bridge,
+        Category::Chat,
+        Category::Turn,
+        Category::Workspace,
+        Category::Ui,
+        Category::Config,
+        Category::Other,
+    ]
+    .into_iter()
+    .map(|category| {
+        let methods: Vec<Value> = all_methods()
+            .filter(|info| info.bridged && info.category() == category)
+            .map(|info| {
+                serde_json::json!({
+                    "name": info.name,
+                    "level": info.level,
+                    "summary": info.summary,
+                })
+            })
+            .collect();
+        serde_json::json!({ "category": category, "methods": methods })
+    })
+    .collect()
+}
+
 /// The settings page of one plugin: a generic form, or the URL of its own page.
 #[tauri::command]
 pub(crate) fn get_plugin_config(
