@@ -382,9 +382,12 @@ fn stop_entry(process: ServeProcess) -> String {
 ///   happens at process termination, independent of any reaping.
 /// - Linux: `/proc/<pid>/stat` state — a zombie means the process is dead
 ///   (every resource freed except the pid slot), so it counts as gone.
-/// - Other Unix: `kill(pid, 0)`; the serve child is reaped by this process's
-///   watcher task right after the kill, so the small zombie window between
-///   death and reap is the only false "alive" here.
+/// - macOS: the same state, read through `sysctl(KERN_PROC_PID)`. The
+///   reaper is the watcher task `start` spawns, and it may not have run yet
+///   when turn-end shutdown verifies the kill — a zombie that reads as alive
+///   makes `verify_trees_exited` spend the whole deadline, re-kill the tree
+///   and report a false "NOT confirmed".
+/// - Other Unix: `kill(pid, 0)`.
 #[cfg(windows)]
 fn pid_gone(pid: u32) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
@@ -417,7 +420,62 @@ fn pid_gone(pid: u32) -> bool {
     !rest.trim_start().starts_with('Z')
 }
 
-#[cfg(all(unix, not(target_os = "linux")))]
+/// Size of the kernel's `struct kinfo_proc` on macOS (64-bit). The `libc`
+/// crate exports no `kinfo_proc` for macOS, so [`KinfoProcHead`] restates
+/// only its head and pads the rest out to this size.
+#[cfg(target_os = "macos")]
+const KINFO_PROC_SIZE: usize = 648;
+
+/// The head of macOS's `struct kinfo_proc` up to `p_pid`; the remaining bytes
+/// are padding. The offsets are pinned by the compile-time asserts below and
+/// were verified against the macOS SDK (`p_stat` at 36, `p_pid` at 40).
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct KinfoProcHead {
+    /// `p_un` (16 bytes), `p_vmspace`, `p_sigacts`.
+    _head: [u8; 32],
+    _p_flag: libc::c_int,
+    p_stat: libc::c_char,
+    p_pid: libc::c_int,
+    _rest: [u8; KINFO_PROC_SIZE - 44],
+}
+
+#[cfg(target_os = "macos")]
+const _: () = {
+    assert!(std::mem::size_of::<KinfoProcHead>() == KINFO_PROC_SIZE);
+    assert!(std::mem::offset_of!(KinfoProcHead, p_stat) == 36);
+    assert!(std::mem::offset_of!(KinfoProcHead, p_pid) == 40);
+};
+
+#[cfg(target_os = "macos")]
+fn pid_gone(pid: u32) -> bool {
+    use libc::{c_int, c_void, sysctl, CTL_KERN, KERN_PROC, KERN_PROC_PID};
+
+    let mut info: KinfoProcHead = unsafe { std::mem::zeroed() };
+    let mut mib: [c_int; 4] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid as c_int];
+    let mut len = std::mem::size_of::<KinfoProcHead>();
+    let ok = unsafe {
+        sysctl(
+            mib.as_mut_ptr(),
+            4,
+            &mut info as *mut KinfoProcHead as *mut c_void,
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    // sysctl returns success with a zeroed entry when no such pid exists.
+    if ok == 0 {
+        return info.p_pid == 0 || info.p_stat as u32 == libc::SZOMB;
+    }
+
+    // sysctl refused (sandbox / EPERM): fall back to the signal check, which
+    // only errs on the side of "still alive".
+    let delivered = unsafe { libc::kill(pid as i32, 0) };
+    delivered == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+#[cfg(all(unix, not(target_os = "linux"), not(target_os = "macos")))]
 fn pid_gone(pid: u32) -> bool {
     let delivered = unsafe { libc::kill(pid as i32, 0) };
     delivered == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
@@ -824,5 +882,59 @@ mod tests {
             matches!(status, Ok(Ok(_))),
             "the process should exit after shutdown_all"
         );
+    }
+
+    /// `pid_gone` drives the turn-end verification, so all three states it
+    /// can see must map correctly: a pid this process already reaped is
+    /// gone, a live child is not, and a killed-but-unreaped child (a
+    /// zombie) counts as gone — otherwise shutdown spends the whole
+    /// `SHUTDOWN_VERIFY_DEADLINE` on a process that is already dead.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn pid_gone_distinguishes_dead_live_and_zombie() {
+        let spawn_sleep = || {
+            let mut command =
+                build_command_with_path("bash", "sleep 30", None, Mounts::default())
+                    .expect("build sleep command");
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            command.spawn().expect("spawn sleep process")
+        };
+
+        // Reaped: the child exited and `wait` collected it.
+        let mut reaped = spawn_sleep();
+        let reaped_pid = reaped.id().expect("pid");
+        process_guard::kill_process_tree(Some(reaped_pid));
+        tokio::time::timeout(Duration::from_secs(10), reaped.wait())
+            .await
+            .expect("reaped child exits")
+            .expect("wait succeeds");
+        assert!(pid_gone(reaped_pid), "a reaped pid is gone");
+
+        // Live.
+        let mut live = spawn_sleep();
+        let live_pid = live.id().expect("pid");
+        assert!(!pid_gone(live_pid), "a running child is not gone");
+
+        // Zombie: killed, and deliberately NOT waited on yet.
+        let mut zombie = spawn_sleep();
+        let zombie_pid = zombie.id().expect("pid");
+        process_guard::kill_process_tree(Some(zombie_pid));
+        let mut gone = false;
+        for _ in 0..50 {
+            if pid_gone(zombie_pid) {
+                gone = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(gone, "a killed, unreaped (zombie) child must count as gone");
+
+        // Clean up the two children this test still owns.
+        process_guard::kill_process_tree(Some(live_pid));
+        let _ = live.wait().await;
+        let _ = zombie.wait().await;
     }
 }
