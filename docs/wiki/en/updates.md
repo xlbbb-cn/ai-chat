@@ -39,7 +39,7 @@ Behavior:
 ### Download behavior
 
 - downloads to the OS Downloads folder;
-- with the **Simplified Chinese** interface the bundle comes through the `https://gh-proxy.com/` mirror (noted in the panel footer); a failing mirror falls back to the direct GitHub URL, and Traditional Chinese or any other language always downloads directly;
+- with the **Simplified Chinese** interface the bundle comes through the `https://gh-proxy.com/` mirror (noted in the panel footer); a failing mirror falls back to the direct GitHub URL and any other language always downloads directly;
 - progress is delivered through `update-download-progress`;
 - when done, run the installer or reveal the file;
 - no silent install and no system permission changes.

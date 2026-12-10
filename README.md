@@ -291,7 +291,7 @@ git push origin v2.0.0
 
 - The app version comes from the newest git tag (`sync-version:git-tag` runs inside `npm run build`), so the pushed tag must be the newest one — otherwise the workflow fails fast.
 - The Release body is filled by the same workflow from the commits between the previous tag and this one (`scripts/gen-changelog.cjs`, grouped by Conventional Commits type), so there are no hand-written release notes.
-- `CHANGELOG.md` comes from that script too: run `npm run changelog -- --from <prev-tag> --to <tag> --details --write` before tagging to keep it current.
+- `CHANGELOG.md` comes from that script too: run `npm run changelog -- --from <prev-tag> --to <tag> --details --write` before tagging to keep it current. The file keeps the newest 20 versions; older ones stay on the [Releases](https://github.com/xlbbb-cn/ai-chat/releases) page.
 - The release is published as soon as the first platform finishes; the remaining installers upload afterwards.
 - `.github/workflows/winget.yml` is kept for later but stays inactive: it can only submit to `microsoft/winget-pkgs` once the package has been accepted there (the earlier PR was closed) and the `WINGET_TOKEN` secret exists.
 - macOS builds are ad-hoc signed (no Apple Developer certificate yet), so the first launch needs "Right click → Open" or System Settings → Privacy & Security → "Open Anyway".

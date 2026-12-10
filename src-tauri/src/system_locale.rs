@@ -6,14 +6,15 @@
 // lib.rs), so the UI opens in a language the user can read and a later change
 // of the system language cannot silently switch the app again.
 //
-// The mapping mirrors `detectSystemLocale()` in `src/i18n/index.tsx`: any
-// Chinese tag with a Taiwan / Hong Kong / Macau / `Hant` marker is Traditional,
-// every other Chinese tag Simplified, everything else English.
+// The mapping mirrors `detectSystemLocale()` in `src/i18n/index.tsx`: every
+// Chinese tag (Traditional regions included) reads Simplified, everything else
+// English.
 
-/// Locales bundled by the frontend (`src/i18n/index.tsx`, `LOCALES`).
+/// Locales bundled by the frontend (`src/i18n/index.tsx`, `LOCALES`), plus
+/// `zh-TW` — bundled before 3.14, read by the frontend as `zh-CN`.
 const SUPPORTED: [&str; 3] = ["en", "zh-CN", "zh-TW"];
 
-/// Is `value` one of the bundled locales?
+/// Is `value` a locale the frontend can render?
 ///
 /// A config carrying anything else (older build, hand edit) counts as "never
 /// chosen" and gets claimed again on the next start.
@@ -39,19 +40,10 @@ fn from_tag(tag: &str) -> Option<&'static str> {
     if tag.is_empty() {
         return None;
     }
+    // Every Chinese tag (Taiwan, Hong Kong, Macau, `Hant`) reads Simplified:
+    // it is the only Chinese locale bundled.
     if tag.starts_with("zh") {
-        // Traditional is used in Taiwan, Hong Kong and Macau; `Hant` says so
-        // explicitly (e.g. `zh-Hant` without a region).
-        return Some(
-            if ["hant", "tw", "hk", "mo"]
-                .iter()
-                .any(|marker| tag.contains(marker))
-            {
-                "zh-TW"
-            } else {
-                "zh-CN"
-            },
-        );
+        return Some("zh-CN");
     }
     Some("en")
 }
@@ -67,14 +59,8 @@ fn platform_tag() -> Option<String> {
     // the formatting locale: a config may prefer en-US while the UI is Chinese.
     let langid = unsafe { GetUserDefaultUILanguage() };
     // A LANGID is an LCID with the default sort order.
-    let len = unsafe {
-        LCIDToLocaleName(
-            langid as u32,
-            buffer.as_mut_ptr(),
-            buffer.len() as i32,
-            0,
-        )
-    };
+    let len =
+        unsafe { LCIDToLocaleName(langid as u32, buffer.as_mut_ptr(), buffer.len() as i32, 0) };
     if len <= 0 {
         return None;
     }
@@ -114,16 +100,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn chinese_tags_split_on_script_and_region() {
+    fn every_chinese_tag_reads_simplified() {
         assert_eq!(from_tag("zh-CN"), Some("zh-CN"));
         assert_eq!(from_tag("zh_Hans_CN"), Some("zh-CN"));
         assert_eq!(from_tag("zh-SG"), Some("zh-CN"));
         assert_eq!(from_tag("zh"), Some("zh-CN"));
-        assert_eq!(from_tag("zh-TW"), Some("zh-TW"));
-        assert_eq!(from_tag("zh-HK"), Some("zh-TW"));
-        assert_eq!(from_tag("zh_MO"), Some("zh-TW"));
-        assert_eq!(from_tag("zh-Hant"), Some("zh-TW"));
-        assert_eq!(from_tag("zh-hant-tw"), Some("zh-TW"));
+        assert_eq!(from_tag("zh-TW"), Some("zh-CN"));
+        assert_eq!(from_tag("zh-HK"), Some("zh-CN"));
+        assert_eq!(from_tag("zh_MO"), Some("zh-CN"));
+        assert_eq!(from_tag("zh-Hant"), Some("zh-CN"));
+        assert_eq!(from_tag("zh-hant-tw"), Some("zh-CN"));
     }
 
     #[test]
@@ -144,6 +130,8 @@ mod tests {
     fn only_bundled_locales_are_supported() {
         assert!(is_supported("en"));
         assert!(is_supported("zh-CN"));
+        // Readable by the frontend: a pre-3.14 config keeps its choice instead
+        // of being claimed again.
         assert!(is_supported("zh-TW"));
         assert!(!is_supported("zh-HK"));
         assert!(!is_supported("EN"));

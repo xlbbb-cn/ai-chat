@@ -134,7 +134,7 @@ ai-chat/
 │  ├─ components/               Chat/History/Settings/Skills/Tools/MCP/Agents/
 │  │                            Profile/Monitor/Update/TitleBar/FileMentionPopup/
 │  │                            SlashMentionPopup/BackgroundTaskGroup…
-│  ├─ i18n/                     en / zh-CN / zh-TW
+│  ├─ i18n/                     en / zh-CN
 │  └─ utils/                    model catalogue matching (modelMetadata.ts), etc.
 ├─ src-tauri/
 │  ├─ src/lib.rs                entry, commands, AppState, menu
@@ -245,7 +245,7 @@ Documentation and packaging:
 ```bash
 python3 docs/gen.py              # architecture.html into docs/site
 node scripts/gen-wiki.mjs        # docs/wiki → docs/site/wiki
-node scripts/gen-changelog.cjs   # regenerate CHANGELOG.md from git
+node scripts/gen-changelog.cjs   # regenerate CHANGELOG.md from git (keeps the newest 20 versions)
 pwsh scripts/build-msix.ps1      # MSIX bundle (Windows + makeappx)
 ```
 

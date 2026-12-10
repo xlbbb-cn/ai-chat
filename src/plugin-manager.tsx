@@ -17,7 +17,7 @@ import ReactDOM from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { getConfig } from "./api";
 import type { AppConfig } from "./types";
-import { I18nProvider, isLocale } from "./i18n";
+import { I18nProvider, normalizeLocale } from "./i18n";
 import { PluginManagerPanel } from "./components/PluginManagerPanel";
 import "./App.css";
 // Release builds only: the panel must not offer a browser context menu.
@@ -92,8 +92,9 @@ function Root() {
         // locale first. Seed it from the saved config so a fresh profile still
         // opens in the configured language.
         try {
-          if (isLocale(config.language)) {
-            window.localStorage.setItem("ai-chat.locale", config.language);
+          const language = normalizeLocale(config.language);
+          if (language) {
+            window.localStorage.setItem("ai-chat.locale", language);
           }
         } catch {
           /* storage may be unavailable — the provider's fallback applies */

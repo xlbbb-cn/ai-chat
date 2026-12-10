@@ -135,7 +135,7 @@ Settings → Security (since v3.13.0) verifies two things — whether the endpoi
 | `chat_background` | string? | none | Optional chat background photo, stored as an app-data-relative path such as `backgrounds/chat-background-<id>.png`. Set by Settings → Appearance → Chat background, which copies the file into `<app data>/backgrounds/` immediately |
 | `notify_when_hidden` | boolean | `true` | While the window is minimized or unfocused, show the desktop notification card and play a sound cue when a turn settles (done or failed); a turn the user stopped never notifies (Settings → Run → Allow notifications). See [Interface and Chat](Interface-and-Chat#the-notification-card) |
 | `single_instance` | boolean | `false` | Release builds only. On: a second launch focuses the running window. Off: every launch becomes a window (see [Multiple windows](#multiple-windows)). Applies on next launch |
-| `language` | string? | auto | `en` / `zh-CN` / `zh-TW` |
+| `language` | string? | auto | `en` / `zh-CN` (an older `zh-TW` is read as `zh-CN`) |
 | `logger_output` | string | `file` | `file` / `println`; debug builds only |
 | `log_retention_days` | number | `90` | Request/interaction log retention; `0` = forever |
 | `check_updates_on_startup` | boolean | `true` | Check for updates on startup |

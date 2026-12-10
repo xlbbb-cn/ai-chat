@@ -80,7 +80,21 @@ pub(crate) fn delete_history(
     app: tauri::AppHandle,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<(), String> {
-    crate::db::delete_history(session_id, app, state)
+    // A pending timer resumes its session by re-injecting `message` as a new
+    // user turn; on a deleted conversation that would resurrect it as a chat
+    // with no transcript. The detached sleeper becomes a no-op once its id is
+    // gone from the registry. The data layer calls back for this step so it
+    // stays free of any tools dependency.
+    let app_for_timers = app.clone();
+    crate::db::delete_history(session_id, app, state.clone(), move |session_id| {
+        let cancelled = crate::tools::timer::cancel_for_session(&app_for_timers, session_id);
+        if cancelled > 0 {
+            crate::util::lock_recover(&state.logger).log(
+                "INFO",
+                &format!("Cancelled {cancelled} pending timer(s) of the deleted session"),
+            );
+        }
+    })
 }
 
 #[tauri::command]

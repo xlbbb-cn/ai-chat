@@ -39,7 +39,7 @@ https://api.github.com/repos/xlbbb-cn/ai-chat/releases
 ### 下载行为
 
 - 下载到系统"下载"文件夹；
-- 界面语言是**简体中文**时走 `https://gh-proxy.com/` 镜像下载，镜像不通会自动回落到 GitHub 直连（面板页脚会注明）；繁体中文与其他语言始终直连；
+- 界面语言是**简体中文**时走 `https://gh-proxy.com/` 镜像下载，镜像不通会自动回落到 GitHub 直连（面板页脚会注明）；其他语言始终直连；
 - 进度通过 `update-download-progress` 推送；
 - 完成后运行安装包或定位文件；
 - 不静默安装，也不改动系统权限。

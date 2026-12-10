@@ -6,12 +6,14 @@
  * - 按 Conventional Commits 的类型分组（固定顺序，与提交先后无关）；
  * - 每条提交带作用域、标题和指向 GitHub 提交页的短 SHA 链接；
  * - `--details` 额外带上提交正文里的要点（正文是中文时，条目就是中英对照）；
- * - `--write` 把段落插入/替换到 CHANGELOG.md 顶部（同一版本重复执行是幂等的）；
+ * - `--write` 把段落插入/替换到 CHANGELOG.md 顶部（同一版本重复执行是幂等的），
+ *   并只保留最近 KEEP_VERSIONS 个版本（更早的版本在 GitHub Releases 上仍可查到）；
  * - `--output` 把正文写到文件，供 CI 填进 GitHub Release。
  *
  * 用法：
  *   node scripts/gen-changelog.cjs                       # 打印最新 tag 那一段
  *   node scripts/gen-changelog.cjs --from v2.9.0 --to v2.9.1 --details --write
+ *   node scripts/gen-changelog.cjs --write --keep 10          # 只保留最近 10 个版本
  *   node scripts/gen-changelog.cjs --from v2.9.0 --to v2.9.1 --format body --output release-notes.md
  */
 const fs = require('fs');
@@ -35,6 +37,10 @@ const GROUPS = [
 ];
 const FALLBACK_GROUP = '其它';
 
+// `--write` 后 CHANGELOG.md 保留多少个版本段。更早的段落不再留在文件里：
+// 每一段都是 GitHub Release 页的副本，那里永久可查，而仓库里的文件每个 clone 都要带上。
+const KEEP_VERSIONS = 20;
+
 // 版本号提交只改数字，对 changelog 没有信息量；`docs(changelog)` 是上一版发布后
 // 补写小节的那笔记账提交，落在下一个 tag 之前，同样不该进下一节的条目。
 const SKIP_SUBJECTS = [/^chore\(release\)/i, /^docs\(changelog\)/i];
@@ -52,6 +58,8 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 \`--details\` 时是中英对照。
+
+只保留最近 ${KEEP_VERSIONS} 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 `;
 
 function git(...args) {
@@ -79,6 +87,7 @@ function parseArgs() {
     write: false,
     output: null,
     details: false,
+    keep: KEEP_VERSIONS,
     help: false,
   };
 
@@ -100,6 +109,13 @@ function parseArgs() {
       opts.write = true;
     } else if (arg === '--details') {
       opts.details = true;
+    } else if (arg === '--keep') {
+      opts.keep = Number(args[i + 1]);
+      i += 1;
+      if (!Number.isInteger(opts.keep) || opts.keep < 1) {
+        console.error(`--keep 需要一个正整数，收到：${args[i]}`);
+        process.exit(1);
+      }
     } else if (arg === '--help' || arg === '-h') {
       opts.help = true;
     } else {
@@ -118,6 +134,7 @@ function printUsage() {
   --to <ref>         结束 ref，默认是最新 tag
   --format <kind>    file（默认，带版本标题）| body（Release 正文）
   --details          附上提交正文里的要点
+  --keep <n>         --write 时只保留最近 n 个版本（默认 20）
   --write            插入或替换到 CHANGELOG.md
   -o, --output <f>   把正文写到文件（CI 用）
   -h, --help         显示本帮助`);
@@ -257,7 +274,7 @@ function render(opts, base, target) {
 }
 
 /** 把新段落插到第一个 `## ` 段落之前；同版本已存在则整段替换，保证可重复执行。 */
-function upsert(text, section, label) {
+function upsert(text, section, label, keep) {
   const parts = text.split(/\n(?=## )/);
   let header = parts.shift();
   if (!header || !header.trim()) header = CHANGELOG_HEADER;
@@ -272,7 +289,14 @@ function upsert(text, section, label) {
   } else {
     sections.unshift(section.replace(/\s+$/, ''));
   }
-  return `${header.replace(/\s+$/, '')}\n\n${sections.join('\n\n')}\n`;
+
+  // 只留最近 keep 个版本段；被裁掉的在 GitHub Releases 上仍可查到。
+  const kept = sections.slice(0, keep);
+  const dropped = sections.length - kept.length;
+  if (dropped > 0) {
+    console.error(`CHANGELOG.md：裁掉 ${dropped} 个旧版本（保留 ${kept.length} 个）`);
+  }
+  return `${header.replace(/\s+$/, '')}\n\n${kept.join('\n\n')}\n`;
 }
 
 function main() {
@@ -308,7 +332,7 @@ function main() {
     const current = fs.existsSync(changelogPath)
       ? fs.readFileSync(changelogPath, 'utf8')
       : CHANGELOG_HEADER;
-    const next = upsert(current, section, label);
+    const next = upsert(current, section, label, opts.keep);
     fs.writeFileSync(changelogPath, next, 'utf8');
     console.error(`CHANGELOG.md <- ${label}`);
   }

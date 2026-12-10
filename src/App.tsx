@@ -2,8 +2,11 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, laz
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, getStartupMaintenanceState, onStartupMaintenance, setWindowVibrancy, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, getActiveTodoList, newTurnId } from "./api";
+import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, getActiveTodoList, newTurnId } from "./api";
 import type { SessionActivityView } from "./api";
+import { applyChatBackground, applyGlassEffect, applyTheme } from "./utils/theme";
+import { isStartupMaintenanceBusy, useStartupVeil } from "./hooks/useStartupVeil";
+import { useMentionPopup } from "./hooks/useMentionPopup";
 import { recordsToMessages } from "./historyRows";
 import { pickTurnSettings, type TurnSettings } from "./turnSettings";
 
@@ -70,7 +73,6 @@ import type {
   MessageContent,
   ModelMetadata,
   Palette,
-  GlassEffect,
   SkillsStatus,
   SleepLockState,
   ThemeMode,
@@ -78,7 +80,6 @@ import type {
   BackgroundTaskState,
   TurnUsageMeta,
   EvolutionMaintenancePhase,
-  StartupMaintenancePhase,
   UpdateInfo,
   WorkspaceFileEntry,
   TodoAskRequest,
@@ -111,7 +112,7 @@ import { activeSlashQuery, scoreSkillOption, toSkillOptions } from "./slashMenti
 import type { SkillMentionOption } from "./slashMention";
 import { activeAgentQuery, hasAgentToken, scoreAgentMention } from "./agentMention";
 import type { AgentMentionOption } from "./agentMention";
-import { isGenerationStopped, isLocale, stripGenerationStopped, t, useI18n } from "./i18n";
+import { isGenerationStopped, normalizeLocale, stripGenerationStopped, t, useI18n } from "./i18n";
 import { formatCountdown } from "./utils/time";
 import { playSound } from "./utils/sounds";
 import { exportHtmlAsPdf } from "./utils/pdfExport";
@@ -196,37 +197,6 @@ let startupReported = false;
 
 /** The silent update probe waits this long after mount before it fires. */
 const STARTUP_UPDATE_PROBE_DELAY_MS = 5000;
-
-/**
- * Start screen (the boot veil) timing.
- *
- * The veil has no duration of its own: it leaves when the shell is ready
- * (`applyConfigToUi` settled) *and* the launch-time database pass settled
- * (`startup-maintenance`). These two constants only bound that wait —
- * `START_VEIL_MIN_MS` keeps a fast launch from flashing the veil for one frame,
- * `START_VEIL_MAX_MS` keeps a huge `chat.db` from holding the window: the pass
- * runs on its own connection and thread, so opening the app early costs nothing.
- */
-const START_VEIL_MIN_MS = 260;
-const START_VEIL_MAX_MS = 12_000;
-/**
- * The veil's fade *and* the shell's rise (`--t-dur` in `StartScreen.css`), plus
- * a frame: both are finished before the element leaves the DOM, so the handoff
- * is never cut mid-transition.
- */
-const START_VEIL_FADE_MS = 240;
-
-/**
- * Set once the veil has closed, so a workspace switch, a backup restore or a
- * second `applyConfigToUi` can never bring it back — the veil belongs to the
- * launch, not to the session.
- */
-let startVeilDone = false;
-
-/** Whether a phase still has the launch working (the veil keeps waiting). */
-function isStartupMaintenanceBusy(phase: StartupMaintenancePhase | null): boolean {
-  return phase === "checking" || phase === "compacting";
-}
 
 /**
  * Whether `selected_tools` offers the todo tool.
@@ -416,143 +386,6 @@ const EMPTY_TIP_KEYS = [
 const EMPTY_TIP_INTERVAL_MS = 7000;
 /** Wait for the downward slide-out to finish before swapping in the next tip. */
 const EMPTY_TIP_SWAP_MS = 340;
-
-/**
- * Map a persisted palette onto the schemes this build ships.
- *
- * `sakura` was removed; an old `localStorage` cache or a config written by an
- * earlier version can still name it. Anything unknown falls back to `default`,
- * so `<html data-palette>` never selects a token block that does not exist.
- */
-function normalizePalette(palette: Palette | undefined): Palette {
-  return palette === "cream" || palette === "macaron" ? palette : "default";
-}
-
-/**
- * Paint the current theme + palette on `<html>`.
- *
- * The two are independent dimensions: `data-theme` resolves the light /
- * dark half (with `auto` following the OS), `data-palette` selects the
- * colour scheme. Both are read by the token blocks in `src/App.css`.
- */
-function applyTheme(theme: ThemeMode | undefined, palette: Palette | undefined) {
-  const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-  const resolved = theme === "dark" || (theme !== "light" && prefersDark) ? "dark" : "light";
-  const resolvedPalette = normalizePalette(palette);
-  document.documentElement.setAttribute("data-theme", resolved);
-  document.documentElement.setAttribute("data-palette", resolvedPalette);
-  // First-paint cache: the inline script in `index.html` applies this before
-  // any stylesheet is parsed, so a dark launch never paints the light default
-  // for a frame. The real config still arrives over IPC and wins; storage
-  // being unavailable (private mode) only costs the script one boot.
-  try {
-    window.localStorage.setItem(
-      "ai-chat.theme",
-      JSON.stringify({ mode: theme ?? "auto", palette: resolvedPalette }),
-    );
-  } catch {
-    // Ignore: the boot script then falls back to the OS colour scheme.
-  }
-  // Mica's light / dark variant is a native flag, not a CSS token, so a theme
-  // change re-applies the backdrop the vibrancy switch already asked for.
-  if (document.documentElement.hasAttribute("data-vibrancy")) {
-    applyWindowVibrancy(currentGlassEffect(), resolved === "dark");
-  }
-}
-
-/** The glass level currently painted on `<html>`. */
-function currentGlassEffect(): GlassEffect {
-  const level = document.documentElement.getAttribute("data-glass");
-  return level === "off" || level === "subtle" || level === "strong" ? level : "standard";
-}
-
-/**
- * Ask the backend for the window-level backdrop behind a glass level and record
- * what it managed to apply.
- *
- * `data-vibrancy` is written only when the native call succeeded, so a failure
- * (Linux, a Windows build without Mica/Acrylic) never leaves a transparent
- * window over a raw desktop. That case gets `data-glass-fallback` instead: the
- * same glass, with the backdrop the app paints itself — a webview can blur only
- * its own pixels, so the compositor is not the only thing that can supply
- * something behind the chrome. Fire and forget: `data-glass` is already set,
- * and the blur level must not wait for the IPC.
- */
-function applyWindowVibrancy(level: GlassEffect, dark: boolean) {
-  const root = document.documentElement;
-  const settle = (kind: string | null) => {
-    if (kind) {
-      root.setAttribute("data-vibrancy", kind);
-      root.removeAttribute("data-glass-fallback");
-    } else {
-      root.removeAttribute("data-vibrancy");
-      // `[data-glass="off"]` gates the fallback out on the CSS side: with no
-      // blur there is no glass to sit on a backdrop.
-      root.setAttribute("data-glass-fallback", "");
-    }
-  };
-  setWindowVibrancy(level, dark)
-    .then((kind) => settle(kind))
-    .catch(() => settle(null));
-}
-
-/**
- * Paint the frosted-glass level on `<html>`.
- *
- * `data-glass` selects the `--glass-*` token block in `src/App.css`. The level
- * is independent of the light / dark and palette dimensions (and of the OS
- * scheme), so it is applied on its own rather than through `applyTheme`.
- */
-function applyGlassEffect(glass: GlassEffect | undefined) {
-  const level = glass ?? "standard";
-  document.documentElement.setAttribute("data-glass", level);
-  // The desktop seen *through* the window is blurred by the compositor, not by
-  // `backdrop-filter`, so the level also drives a native Mica / Acrylic call.
-  applyWindowVibrancy(level, document.documentElement.getAttribute("data-theme") === "dark");
-}
-
-// ─── Chat background photo ──────────────────────────────────────────────────
-
-/** Blob URL currently painted as the transcript background. */
-let chatBackgroundObjectUrl: string | null = null;
-/** Generation counter: a slow read must not overwrite a newer photo. */
-let chatBackgroundRequest = 0;
-
-/**
- * Paint the chat transcript photo on `<html>`.
- *
- * The bytes arrive from the backend as a `data:` URL (the config stores only
- * the app-data-relative path) and are turned into a Blob URL: a CSS custom
- * property holding a multi-megabyte data URL would be re-parsed on every style
- * recalculation. `null` clears the photo and restores the plain canvas.
- *
- * Returns the Blob URL now painted, or `null` when there is no photo (or a
- * newer call superseded this one).
- */
-async function applyChatBackground(dataUrl: string | null): Promise<string | null> {
-  const request = ++chatBackgroundRequest;
-  const root = document.documentElement;
-
-  if (!dataUrl) {
-    if (chatBackgroundObjectUrl) {
-      URL.revokeObjectURL(chatBackgroundObjectUrl);
-      chatBackgroundObjectUrl = null;
-    }
-    root.removeAttribute("data-chat-bg");
-    root.style.removeProperty("--chat-bg-photo");
-    return null;
-  }
-
-  const blob = await (await fetch(dataUrl)).blob();
-  if (request !== chatBackgroundRequest) return chatBackgroundObjectUrl;
-
-  const url = URL.createObjectURL(blob);
-  if (chatBackgroundObjectUrl) URL.revokeObjectURL(chatBackgroundObjectUrl);
-  chatBackgroundObjectUrl = url;
-  root.setAttribute("data-chat-bg", "");
-  root.style.setProperty("--chat-bg-photo", `url("${url}")`);
-  return url;
-}
 
 // ─── Desktop notification card & sound effects ──────────────────────────────
 
@@ -783,17 +616,8 @@ export default function App() {
   const { t, locale, setLocale } = useI18n();
   /** Spring physics must be off when the OS asks for reduced motion. */
   const reducedMotion = useReducedMotion();
-  // ─── Boot veil (see START_VEIL_* above and `components/StartScreen.tsx`) ───
-  /** `applyConfigToUi` settled: the shell can paint in the right colours. */
-  const [shellReady, setShellReady] = useState(false);
-  /** Launch-time database pass; `null` = not read yet. */
-  const [maintenancePhase, setMaintenancePhase] =
-    useState<StartupMaintenancePhase | null>(null);
-  const [veilLeaving, setVeilLeaving] = useState(false);
-  /** Never true again once this launch has already crossed the veil. */
-  const [veilGone, setVeilGone] = useState(startVeilDone);
-  /** The veil's first commit — the floor below is measured from it. */
-  const veilShownAt = useRef(performance.now());
+  const veil = useStartupVeil();
+  const { gone: veilGone, leaving: veilLeaving, maintenancePhase } = veil;
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   /**
@@ -803,57 +627,66 @@ export default function App() {
    * the measurement and make the two states oscillate.
    */
   const [composerMultiline, setComposerMultiline] = useState(false);
-  /**
-   * Composer `@file` popup. `start` is the index of the `@` that opened it —
-   * the whole token is replaced when an item is accepted.
-   */
-  const [mentionState, setMentionState] = useState<{
-    open: boolean;
-    query: string;
-    start: number;
-  }>({ open: false, query: "", start: 0 });
-  const [mentionIndex, setMentionIndex] = useState(0);
-  /** Workspace files for the popup; `null` until the first `@` triggers a load. */
-  const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFileEntry[] | null>(null);
-  const [workspaceFilesLoading, setWorkspaceFilesLoading] = useState(false);
-  /** Timestamped cache of `workspaceFiles`, so the walk runs at most every 15s. */
-  const workspaceFilesRef = useRef<{ at: number; files: WorkspaceFileEntry[] } | null>(null);
-  const workspaceFilesPendingRef = useRef(false);
-  /**
-   * Composer `/skill` popup, the Claude-Code style sibling of the `@file` one.
-   * `start` is the index of the `/` that opened it — the whole token is
-   * replaced when a skill is accepted.
-   */
-  const [slashState, setSlashState] = useState<{
-    open: boolean;
-    query: string;
-    start: number;
-  }>({ open: false, query: "", start: 0 });
-  const [slashIndex, setSlashIndex] = useState(0);
-  /** Workspace skills for the popup; `null` until the first `/` triggers a load. */
-  const [slashSkills, setSlashSkills] = useState<SkillMentionOption[] | null>(null);
-  const [slashSkillsLoading, setSlashSkillsLoading] = useState(false);
-  /** Timestamped cache of `slashSkills`, so the list is read at most every 15s. */
-  const slashSkillsRef = useRef<{ at: number; options: SkillMentionOption[] } | null>(null);
-  const slashSkillsPendingRef = useRef(false);
+  // The three composer popups (`@file`, `/skill`, `+agent`) share one state
+  // machine — see `hooks/useMentionPopup.ts`. `start` is the index of the
+  // trigger character; the whole token is replaced when an item is accepted.
+  const fileMentionListFailed = useCallback(
+    (err: unknown) => setError(t("app.fileMention.listFailed", { error: String(err) })),
+    [t],
+  );
+  const slashMentionListFailed = useCallback(
+    (err: unknown) => setError(t("app.slashMention.listFailed", { error: String(err) })),
+    [t],
+  );
+  const agentMentionListFailed = useCallback(
+    (err: unknown) => setError(t("app.agentMention.listFailed", { error: String(err) })),
+    [t],
+  );
+  const fileMention = useMentionPopup<WorkspaceFileEntry>({
+    load: listWorkspaceFiles,
+    ttlMs: WORKSPACE_FILES_TTL_MS,
+    detect: activeMentionQuery,
+    blocked: () => streaming,
+    onError: fileMentionListFailed,
+  });
+  const mentionState = fileMention.state;
+  const setMentionState = fileMention.setState;
+  const mentionIndex = fileMention.index;
+  const setMentionIndex = fileMention.setIndex;
+  const workspaceFiles = fileMention.options;
+  const workspaceFilesLoading = fileMention.loading;
+  const skillMention = useMentionPopup<SkillMentionOption>({
+    load: async () => toSkillOptions(await listSkills()),
+    ttlMs: SKILL_MENTIONS_TTL_MS,
+    detect: activeSlashQuery,
+    blocked: () => streaming,
+    onError: slashMentionListFailed,
+  });
+  const slashState = skillMention.state;
+  const setSlashState = skillMention.setState;
+  const slashIndex = skillMention.index;
+  const setSlashIndex = skillMention.setIndex;
+  const slashSkills = skillMention.options;
+  const slashSkillsLoading = skillMention.loading;
   /**
    * Composer `+agent` popup: embeds a sub-agent's system prompt into a **new**
    * conversation. `embeddedAgents` holds the agents whose `+token` was
    * accepted; their ids travel with the first message only, because the
    * backend freezes a snapshot from then on.
    */
-  const [agentMentionState, setAgentMentionState] = useState<{
-    open: boolean;
-    query: string;
-    start: number;
-  }>({ open: false, query: "", start: 0 });
-  const [agentMentionIndex, setAgentMentionIndex] = useState(0);
-  /** Enabled `llm` agents for the popup; `null` until the first load. */
-  const [agentMentionOptions, setAgentMentionOptions] = useState<AgentMentionOption[] | null>(null);
-  const [agentMentionLoading, setAgentMentionLoading] = useState(false);
-  /** Timestamped cache, so the roster is read at most every 15s. */
-  const agentMentionRef = useRef<{ at: number; options: AgentMentionOption[] } | null>(null);
-  const agentMentionPendingRef = useRef(false);
+  const agentMention = useMentionPopup<AgentMentionOption>({
+    load: listAgentMentions,
+    ttlMs: AGENT_MENTIONS_TTL_MS,
+    detect: activeAgentQuery,
+    blocked: () => streaming || backupExporting || messages.length > 0,
+    onError: agentMentionListFailed,
+  });
+  const agentMentionState = agentMention.state;
+  const setAgentMentionState = agentMention.setState;
+  const agentMentionIndex = agentMention.index;
+  const setAgentMentionIndex = agentMention.setIndex;
+  const agentMentionOptions = agentMention.options;
+  const agentMentionLoading = agentMention.loading;
   const [embeddedAgents, setEmbeddedAgents] = useState<AgentMentionOption[]>([]);
   /**
    * Drop the pending `+agent` selections. Called whenever the session changes
@@ -1455,7 +1288,8 @@ export default function App() {
     setDreamResult(null);
     // The config is the source of truth for the UI language (localStorage is
     // only a first-paint cache), so a backup import can switch it too.
-    if (isLocale(cfg.language)) setLocale(cfg.language);
+    const language = normalizeLocale(cfg.language);
+    if (language) setLocale(language);
     // The photo is app-wide, but a backup restore replaces it and a reload has
     // to repaint it; this is the one path both go through.
     void applyChatBackgroundFromConfig(cfg);
@@ -3052,77 +2886,11 @@ export default function App() {
       // applied means the shell can be shown in its real colours instead of
       // flashing the defaults. A failed read settles it too — a broken config
       // must not leave the window behind a veil.
-      .finally(() => setShellReady(true));
+      .finally(() => veil.markShellReady());
     // The skill selection is workspace-scoped, so it is loaded from the
     // workspace status file instead of the config.
     loadSkillStatus().catch(console.error);
   }, [applyConfigToUi, loadSkillStatus]);
-
-  // ── Boot veil ─────────────────────────────────────────────────────────────
-  // The database pass starts in `setup`, possibly before this webview exists,
-  // so subscribe first and *then* read: the command covers a phase whose event
-  // already fired. A rejected read means `AppState` is not managed yet — one
-  // retry covers that window, and `idle` is the safe reading afterwards because
-  // a pass that starts later still arrives as an event.
-  useEffect(() => {
-    if (veilGone) return;
-    let cancelled = false;
-    const unlisten = onStartupMaintenance((state) => {
-      if (!cancelled) setMaintenancePhase(state.phase);
-    });
-    const read = (retry: boolean) => {
-      getStartupMaintenanceState()
-        .then((state) => {
-          if (!cancelled) setMaintenancePhase(state.phase);
-        })
-        .catch(() => {
-          if (cancelled) return;
-          if (retry) window.setTimeout(() => read(false), 120);
-          else setMaintenancePhase("idle");
-        });
-    };
-    read(true);
-    return () => {
-      cancelled = true;
-      unlisten.then((fn) => fn()).catch(console.error);
-    };
-  }, [veilGone]);
-
-  // The veil leaves when the shell is ready and the pass has settled;
-  // `START_VEIL_MIN_MS` only keeps a fast launch from flashing it for a frame.
-  useEffect(() => {
-    if (veilGone || veilLeaving || !shellReady) return;
-    if (maintenancePhase === null || isStartupMaintenanceBusy(maintenancePhase)) return;
-    const wait = Math.max(0, START_VEIL_MIN_MS - (performance.now() - veilShownAt.current));
-    const timer = window.setTimeout(() => {
-      console.info(
-        `[startup] veil: ready ${Math.round(performance.now())}ms, launch maintenance ${maintenancePhase}`,
-      );
-      setVeilLeaving(true);
-    }, wait);
-    return () => window.clearTimeout(timer);
-  }, [shellReady, maintenancePhase, veilGone, veilLeaving]);
-
-  // Ceiling: a rewrite that takes minutes must not hold the window. The pass
-  // keeps going — it owns its connection and its blocking thread, so entering
-  // the app early costs nothing but the numbers in the log.
-  useEffect(() => {
-    if (veilGone) return;
-    const timer = window.setTimeout(() => setVeilLeaving(true), START_VEIL_MAX_MS);
-    return () => window.clearTimeout(timer);
-  }, [veilGone]);
-
-  // Unmount after the fade. `startVeilDone` is module state: a workspace switch
-  // or a backup restore re-runs `applyConfigToUi` and must not raise it again.
-  useEffect(() => {
-    if (!veilLeaving) return;
-    const timer = window.setTimeout(() => {
-      startVeilDone = true;
-      setVeilGone(true);
-      performance.mark("boot:veil-hidden");
-    }, START_VEIL_FADE_MS);
-    return () => window.clearTimeout(timer);
-  }, [veilLeaving]);
 
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
@@ -3149,8 +2917,7 @@ export default function App() {
       .finally(() => {
         listAgentMentions()
           .then((options) => {
-            agentMentionRef.current = { at: Date.now(), options };
-            setAgentMentionOptions(options);
+            agentMention.prime(options);
           })
           .catch(console.error);
       });
@@ -3182,8 +2949,7 @@ export default function App() {
           listAgentMentions(),
         ]);
         setActiveMcpCount(servers.filter((s) => s.enabled).length);
-        agentMentionRef.current = { at: Date.now(), options: mentions };
-        setAgentMentionOptions(mentions);
+        agentMention.prime(mentions);
       } catch (err) {
         console.error(err);
       }
@@ -6203,62 +5969,8 @@ export default function App() {
   /** Index stays valid while the filtered list shrinks under the cursor. */
   const mentionActiveIndex = Math.min(mentionIndex, Math.max(0, mentionItems.length - 1));
 
-  const closeMention = useCallback(() => {
-    setMentionState((prev) => (prev.open ? { open: false, query: "", start: 0 } : prev));
-  }, []);
-
-  /**
-   * Load the workspace file list for the popup (cached for
-   * `WORKSPACE_FILES_TTL_MS`, so switching workspaces is picked up without an
-   * explicit invalidation hook).
-   */
-  const ensureWorkspaceFiles = useCallback(async () => {
-    if (workspaceFilesPendingRef.current) return;
-    const cached = workspaceFilesRef.current;
-    if (cached && Date.now() - cached.at < WORKSPACE_FILES_TTL_MS) return;
-
-    workspaceFilesPendingRef.current = true;
-    setWorkspaceFilesLoading(true);
-    try {
-      const files = await listWorkspaceFiles();
-      workspaceFilesRef.current = { at: Date.now(), files };
-      setWorkspaceFiles(files);
-    } catch (err) {
-      setError(t("app.fileMention.listFailed", { error: String(err) }));
-    } finally {
-      workspaceFilesPendingRef.current = false;
-      setWorkspaceFilesLoading(false);
-    }
-  }, [t]);
-
-  /**
-   * Open/close the popup for the token under the caret. Only a real user edit
-   * reaches this — accepting an item inserts text programmatically, which must
-   * not immediately reopen the popup.
-   */
-  const syncMentionFromInput = useCallback(
-    (value: string, caret: number) => {
-      // While a turn is running the composer is an injection channel: injected
-      // text carries no attachments, so a mention would only look like one.
-      if (streaming) {
-        closeMention();
-        return;
-      }
-      const active = activeMentionQuery(value, caret);
-      if (!active) {
-        closeMention();
-        return;
-      }
-      setMentionState((prev) =>
-        prev.open && prev.start === active.start && prev.query === active.query
-          ? prev
-          : { open: true, query: active.query, start: active.start },
-      );
-      setMentionIndex(0);
-      void ensureWorkspaceFiles();
-    },
-    [closeMention, ensureWorkspaceFiles, streaming],
-  );
+  const closeMention = fileMention.close;
+  const syncMentionFromInput = fileMention.sync;
 
   /**
    * Insert `@<path>` for `item` and leave the caret right behind it, so a
@@ -6311,62 +6023,8 @@ export default function App() {
   /** Index stays valid while the filtered list shrinks under the cursor. */
   const slashActiveIndex = Math.min(slashIndex, Math.max(0, slashItems.length - 1));
 
-  const closeSlash = useCallback(() => {
-    setSlashState((prev) => (prev.open ? { open: false, query: "", start: 0 } : prev));
-  }, []);
-
-  /**
-   * Load the workspace skill list for the popup (cached for
-   * `SKILL_MENTIONS_TTL_MS`, so switching workspaces is picked up without an
-   * explicit invalidation hook — same contract as `ensureWorkspaceFiles`).
-   */
-  const ensureSlashSkills = useCallback(async () => {
-    if (slashSkillsPendingRef.current) return;
-    const cached = slashSkillsRef.current;
-    if (cached && Date.now() - cached.at < SKILL_MENTIONS_TTL_MS) return;
-
-    slashSkillsPendingRef.current = true;
-    setSlashSkillsLoading(true);
-    try {
-      const options = toSkillOptions(await listSkills());
-      slashSkillsRef.current = { at: Date.now(), options };
-      setSlashSkills(options);
-    } catch (err) {
-      setError(t("app.slashMention.listFailed", { error: String(err) }));
-    } finally {
-      slashSkillsPendingRef.current = false;
-      setSlashSkillsLoading(false);
-    }
-  }, [t]);
-
-  /**
-   * Open/close the `/skill` popup for the token under the caret. Only a real
-   * user edit reaches this — accepting a skill inserts text programmatically,
-   * which must not immediately reopen the popup.
-   */
-  const syncSlashFromInput = useCallback(
-    (value: string, caret: number) => {
-      // While a turn is running the composer is an injection channel; injected
-      // text cannot carry a reference, so the popup would be misleading.
-      if (streaming) {
-        closeSlash();
-        return;
-      }
-      const active = activeSlashQuery(value, caret);
-      if (!active) {
-        closeSlash();
-        return;
-      }
-      setSlashState((prev) =>
-        prev.open && prev.start === active.start && prev.query === active.query
-          ? prev
-          : { open: true, query: active.query, start: active.start },
-      );
-      setSlashIndex(0);
-      void ensureSlashSkills();
-    },
-    [closeSlash, ensureSlashSkills, streaming],
-  );
+  const closeSlash = skillMention.close;
+  const syncSlashFromInput = skillMention.sync;
 
   /**
    * Insert `/<skill>` for `item`, replacing the `/` + query that opened the
@@ -6431,66 +6089,8 @@ export default function App() {
     Math.max(0, agentMentionItems.length - 1),
   );
 
-  const closeAgentMention = useCallback(() => {
-    setAgentMentionState((prev) =>
-      prev.open ? { open: false, query: "", start: 0 } : prev,
-    );
-  }, []);
-
-  /**
-   * Load the sub-agent roster for the popup (15 s cache). The roster is
-   * app-global, so a workspace switch does not invalidate it; the TTL covers a
-   * panel edit made in another window.
-   */
-  const ensureAgentMentions = useCallback(async () => {
-    if (agentMentionPendingRef.current) return;
-    const cached = agentMentionRef.current;
-    if (cached && Date.now() - cached.at < AGENT_MENTIONS_TTL_MS) return;
-
-    agentMentionPendingRef.current = true;
-    setAgentMentionLoading(true);
-    try {
-      const options = await listAgentMentions();
-      agentMentionRef.current = { at: Date.now(), options };
-      setAgentMentionOptions(options);
-    } catch (err) {
-      setError(t("app.agentMention.listFailed", { error: String(err) }));
-    } finally {
-      agentMentionPendingRef.current = false;
-      setAgentMentionLoading(false);
-    }
-  }, [t]);
-
-  /**
-   * Open/close the `+agent` popup for the token under the caret.
-   *
-   * Only a real user edit reaches this — accepting inserts text
-   * programmatically, which must not immediately reopen the popup.
-   */
-  const syncAgentMentionFromInput = useCallback(
-    (value: string, caret: number) => {
-      // Embedded roles shape a NEW conversation. Once a turn exists the role
-      // snapshot is frozen in the backend, so the popup would lie about being
-      // able to change it. Injection mode and backup export disable it too.
-      if (streaming || backupExporting || messages.length > 0) {
-        closeAgentMention();
-        return;
-      }
-      const active = activeAgentQuery(value, caret);
-      if (!active) {
-        closeAgentMention();
-        return;
-      }
-      setAgentMentionState((prev) =>
-        prev.open && prev.start === active.start && prev.query === active.query
-          ? prev
-          : { open: true, query: active.query, start: active.start },
-      );
-      setAgentMentionIndex(0);
-      void ensureAgentMentions();
-    },
-    [closeAgentMention, ensureAgentMentions, messages.length, backupExporting, streaming],
-  );
+  const closeAgentMention = agentMention.close;
+  const syncAgentMentionFromInput = agentMention.sync;
 
   /**
    * Insert `+<token>` for `item`, replacing the `+` + query that opened the
@@ -6623,8 +6223,7 @@ export default function App() {
    * on disk, so the cache is dropped here.
    */
   const invalidateWorkspaceFileCache = useCallback(() => {
-    workspaceFilesRef.current = null;
-    setWorkspaceFiles(null);
+    fileMention.invalidate();
   }, []);
 
   /**
@@ -7045,7 +6644,8 @@ export default function App() {
                   enabled: cfg.voice?.enabled ?? true,
                   proactive: cfg.voice?.proactive ?? true,
                 });
-                if (isLocale(cfg.language)) setLocale(cfg.language);
+                const language = normalizeLocale(cfg.language);
+                if (language) setLocale(language);
               }}
             />
             </Suspense>

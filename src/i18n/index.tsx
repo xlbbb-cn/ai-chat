@@ -7,8 +7,9 @@
  * - Code that runs outside React (e.g. the markdown-it code-block rule) can use
  *   the module-level `t()`, which always reflects the active locale.
  *
- * Locales: English, Simplified Chinese (`zh-CN`) and Traditional Chinese
- * (`zh-TW`). Missing keys fall back to English, and finally to the key itself.
+ * Locales: English and Simplified Chinese (`zh-CN`). Missing keys fall back
+ * to English, and finally to the key itself. A config or cache left over from a
+ * build that bundled Traditional Chinese (`zh-TW`) reads as `zh-CN`.
  */
 import {
     createContext,
@@ -21,20 +22,18 @@ import {
 } from "react";
 import en, { type MessageKey, type Messages, type PluralValue } from "./messages/en";
 import zhCN from "./messages/zh-CN";
-import zhTW from "./messages/zh-TW";
 
 export type { MessageKey, Messages, PluralValue };
 
-export type Locale = "en" | "zh-CN" | "zh-TW";
+export type Locale = "en" | "zh-CN";
 
 /** Locale order used by the language picker. */
-export const LOCALES: readonly Locale[] = ["en", "zh-CN", "zh-TW"];
+export const LOCALES: readonly Locale[] = ["en", "zh-CN"];
 
 /** Labels are always shown in their own language, never translated. */
 export const LOCALE_LABELS: Record<Locale, string> = {
     en: "English",
     "zh-CN": "简体中文",
-    "zh-TW": "繁體中文",
 };
 
 export const FALLBACK_LOCALE: Locale = "en";
@@ -42,7 +41,6 @@ export const FALLBACK_LOCALE: Locale = "en";
 const DICTS: Record<Locale, Messages> = {
     en,
     "zh-CN": zhCN,
-    "zh-TW": zhTW,
 };
 
 /** Cache so the first paint already uses the last chosen language. */
@@ -54,6 +52,13 @@ export function isLocale(value: unknown): value is Locale {
     return typeof value === "string" && (LOCALES as readonly string[]).includes(value);
 }
 
+/** Coerce a persisted value (`config.language`, the localStorage cache) to a
+ *  bundled locale. `zh-TW` — bundled until 3.14 — becomes `zh-CN`; anything
+ *  unknown is dropped so the caller falls back to detection. */
+export function normalizeLocale(value: unknown): Locale | undefined {
+    return value === "zh-TW" ? "zh-CN" : isLocale(value) ? value : undefined;
+}
+
 /** Best-effort match of the OS/browser language to a bundled locale. */
 export function detectSystemLocale(): Locale {
     const candidates =
@@ -63,10 +68,9 @@ export function detectSystemLocale(): Locale {
     for (const candidate of candidates) {
         const tag = candidate?.toLowerCase();
         if (!tag) continue;
-        if (tag.startsWith("zh")) {
-            // Traditional is used in Taiwan / Hong Kong / Macau.
-            return /hant|tw|hk|mo/.test(tag) ? "zh-TW" : "zh-CN";
-        }
+        // Every Chinese tag (Traditional regions included) reads Simplified:
+        // it is the only Chinese locale bundled.
+        if (tag.startsWith("zh")) return "zh-CN";
         if (tag.startsWith("en")) return "en";
     }
     return FALLBACK_LOCALE;
@@ -75,7 +79,8 @@ export function detectSystemLocale(): Locale {
 function readCachedLocale(): Locale {
     try {
         const raw = window.localStorage.getItem(STORAGE_KEY);
-        if (isLocale(raw)) return raw;
+        const cached = normalizeLocale(raw);
+        if (cached) return cached;
     } catch {
         /* storage can be unavailable (private mode) — fall through */
     }
@@ -194,7 +199,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     activeLocale = locale;
 
     const setLocale = useCallback((next: Locale) => {
-        if (!isLocale(next)) return;
+        if (!normalizeLocale(next)) return;
         setLocaleState((prev) => (prev === next ? prev : next));
         try {
             window.localStorage.setItem(STORAGE_KEY, next);

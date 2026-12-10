@@ -1,0 +1,874 @@
+// Extracted from `lib.rs`. Kept reachable as `crate::<Name>` through the
+// re-exports in `lib.rs`, so no caller changed.
+use crate::logger::LoggerOutput;
+use crate::model_metadata::ModelMetadata;
+use crate::turn_guard;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+/// Tool ids that no longer exist in the tool set.
+///
+/// They can still linger in a persisted `selected_tools` (the knowledge graph
+/// tool was removed, its client now lives in the standalone `knowledge-graph`
+/// crate at `src/utils/knowledge_graph`; `run_cmd` was merged into
+/// `run_shell`). Dropping them on load / save / read keeps the prompt, the
+/// dispatcher and the Tools panel free of phantom tools.
+pub const RETIRED_TOOL_IDS: [&str; 2] = ["knowledge_graph", "run_cmd"];
+
+/// Tool ids that moved into another tool.
+///
+/// A selection carrying the old id follows it instead of losing the capability
+/// (`run_cmd` was merged into `run_shell`, so a config that only ever had
+/// `run_cmd` keeps the ability to run something), and is de-duplicated after.
+pub const TOOL_ID_MIGRATIONS: [(&str, &str); 1] = [("run_cmd", "run_shell")];
+
+/// Tools that self-evolution mode always keeps enabled.
+///
+/// The assistant must be able to edit its own skills (`file_actions`) and to
+/// remember what it learned (`memory`). While the mode is on they cannot be
+/// switched off — not from the Tools panel and not by hand-editing `config.json`.
+pub const SELF_EVOLUTION_REQUIRED_TOOLS: [&str; 2] = ["file_actions", "memory"];
+
+/// How many workspaces `AppConfig::workspace_history` keeps.
+///
+/// The Settings dropdown is a shortcut, not an archive: ten entries cover the
+/// handful of projects one usually moves between without becoming a list
+/// nobody scans.
+pub const WORKSPACE_HISTORY_LIMIT: usize = 10;
+
+/// Default number of tool calls of one round that run at the same time.
+///
+/// Four is enough to overlap the common batch (a handful of file reads, one
+/// search, one build or MCP round trip) without turning a round into a fan-out
+/// that saturates the machine or the provider's rate limit.
+pub const DEFAULT_MAX_PARALLEL_TOOLS: u32 = 4;
+
+/// Hard ceiling for `AppConfig::max_parallel_tools`.
+pub const MAX_PARALLEL_TOOLS: u32 = 8;
+
+pub(crate) fn default_max_parallel_tools() -> u32 {
+    DEFAULT_MAX_PARALLEL_TOOLS
+}
+
+/// One extra HTTP header sent with every upstream model request.
+///
+/// Header names are case-insensitive; the value is forwarded verbatim (after
+/// validation in `crate::llm_complete::apply_request_headers`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RequestHeader {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelSettings {
+    #[serde(default)]
+    pub temperature: Option<f64>,
+    #[serde(default)]
+    pub top_p: Option<f64>,
+    #[serde(default)]
+    pub reasoning_effort: String,
+    #[serde(default)]
+    pub max_tokens: Option<u32>,
+    #[serde(default)]
+    pub max_complete_tokens: Option<u32>,
+}
+
+impl Default for ModelSettings {
+    fn default() -> Self {
+        Self {
+            temperature: None,
+            top_p: None,
+            reasoning_effort: String::new(),
+            max_tokens: None,
+            max_complete_tokens: None,
+        }
+    }
+}
+
+/// The human-tone layer ("voice"): a short block of style rules appended to the
+/// end of the system prompt, plus the transcript-side typing cadence.
+///
+/// It changes *how* the assistant says something, never *what* is true: the
+/// block itself carries the exception for code, commands and risky operations.
+/// Rendered from config only, so the system prompt stays byte-identical
+/// between turns (prompt-cache friendly); `enabled = false` pushes nothing at
+/// all, which keeps a turn byte-identical to a build without the feature.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VoiceConfig {
+    #[serde(default = "crate::update::default_true")]
+    pub enabled: bool,
+    /// How much warmth the rules allow: `restrained`, `natural` (default) or
+    /// `warm`. Stored as a string so an old config cannot fail to parse; an
+    /// unknown value renders the `natural` tier.
+    #[serde(default)]
+    pub intensity: String,
+    /// Current mood preset: `calm`, `warm`, `cheerful`, `low`, `focused`.
+    /// Empty or unknown = no mood line at all.
+    #[serde(default)]
+    pub mood: String,
+    /// Open the conversation unprompted once the chat has gone quiet — an
+    /// unfinished plan, a long silence, a late hour. Read only while `enabled`
+    /// is on; the timing rules (quiet hours, daily budget, decay after two
+    /// ignored lines) live in `src/initiative.ts` because they are decisions
+    /// about the screen, not about the prompt.
+    #[serde(default = "crate::update::default_true")]
+    pub proactive: bool,
+}
+
+impl Default for VoiceConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            intensity: "natural".into(),
+            mood: String::new(),
+            proactive: true,
+        }
+    }
+}
+
+impl VoiceConfig {
+    /// The tier index the prompt renderer understands: `0` restrained,
+    /// `1` natural, `2` warm.
+    pub fn tier(&self) -> u8 {
+        match self.intensity.trim().to_ascii_lowercase().as_str() {
+            "restrained" => 0,
+            "warm" => 2,
+            _ => 1,
+        }
+    }
+
+    /// Drop values this build does not implement, so a hand-edited config or a
+    /// restored backup cannot render a tier / mood the prompt has no words for.
+    pub(crate) fn normalize(&mut self) {
+        let intensity = self.intensity.trim().to_ascii_lowercase();
+        self.intensity = match intensity.as_str() {
+            "restrained" | "natural" | "warm" => intensity,
+            _ => "natural".into(),
+        };
+        let mood = self.mood.trim().to_ascii_lowercase();
+        self.mood = match mood.as_str() {
+            "calm" | "warm" | "cheerful" | "low" | "focused" => mood,
+            _ => String::new(),
+        };
+    }
+}
+
+/// Injection checks (Settings → Security).
+///
+/// The probe itself (an endpoint that silently rewrites the prompt) is a
+/// manual button; this struct only configures the passive per-request
+/// accounting that runs while a conversation is live.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SecurityConfig {
+    /// Count the user-role characters of every request and compare the
+    /// provider's reported prompt tokens against the local estimate. Off means
+    /// the three accounting columns stay NULL and the report has no rows.
+    #[serde(default = "crate::update::default_true")]
+    pub user_injection_check: bool,
+    /// Tokens a round may exceed the local prompt estimate before the round is
+    /// reported as carrying content this app never sent. Clamped where it is
+    /// read, so a hand-edited `config.json` cannot make every round fail.
+    #[serde(default = "default_user_injection_threshold")]
+    pub user_injection_threshold: u32,
+}
+
+fn default_user_injection_threshold() -> u32 {
+    // Above the noise of a different tokenizer: cl100k and a provider's own
+    // vocabulary drift by a few percent on one round, and 128 tokens was too
+    // tight once a Chinese round was compared across turns.
+    256
+}
+
+impl Default for SecurityConfig {
+    fn default() -> Self {
+        Self {
+            user_injection_check: true,
+            user_injection_threshold: default_user_injection_threshold(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppConfig {
+    pub api_base_url: String,
+    pub api_key: String,
+    pub model: String,
+    #[serde(default)]
+    pub model_catalog: Vec<String>,
+    #[serde(default)]
+    pub model_settings: ModelSettings,
+    /// DS-Format (DeepSeek format): pass `reasoning_content` back on assistant
+    /// messages as DeepSeek-family thinking models require. DeepSeek-family
+    /// models always get it (see `ds_format_for`); the switch only forces it
+    /// for other providers.
+    #[serde(default)]
+    pub ds_format: bool,
+    /// Per-request correlation: the chat session id is forwarded under this
+    /// name on every upstream request. Blank/absent → `x-conversation-id`.
+    #[serde(default)]
+    pub conversation_id_header: Option<String>,
+    /// Extra HTTP headers attached to every upstream model request (chat,
+    /// sub-agents, model listing) — e.g. gateway routing or auth headers.
+    #[serde(default)]
+    pub custom_headers: Vec<RequestHeader>,
+    /// Per-model context window (tokens). Auto-filled from `/models` when the
+    /// provider reports one; otherwise set manually in Settings as a fallback.
+    #[serde(default)]
+    pub model_context_lengths: HashMap<String, u32>,
+    /// Per-model capabilities (tools / reasoning / vision / files …) learned
+    /// from the public llm-metadata catalogue when the model list was
+    /// refreshed. Keyed by the remote model id; `model_name` inside the value
+    /// is the catalogue entry it was matched to. Informational only — never
+    /// sent upstream.
+    #[serde(default)]
+    pub model_metadata: HashMap<String, ModelMetadata>,
+    /// Per-model reasoning effort ("thinking depth") picked in the chat
+    /// toolbar. Keyed by the model id the request is sent with; the value is
+    /// forwarded as `reasoning_effort` and must be one of `minimal`, `low`,
+    /// `medium`, `high`. Absent/empty = let the provider decide; falls back to
+    /// `model_settings.reasoning_effort`.
+    #[serde(default)]
+    pub model_reasoning_effort: HashMap<String, String>,
+    #[serde(default)]
+    pub system_message: String,
+    /// Human-tone layer ("voice", Settings → System). Appended to the END of
+    /// the system prompt: it renders from config only, so the byte-identical
+    /// prefix every turn needs survives, and instructions closest to the
+    /// conversation carry the most weight.
+    #[serde(default)]
+    pub voice: VoiceConfig,
+    #[serde(default)]
+    pub selected_tools: Vec<String>,
+    #[serde(default)]
+    pub self_evolution_mode: bool,
+    /// Plugin system: the built-in `plugin` tool plus one `plugin_<id>_<tool>`
+    /// function per manifest-declared plugin tool. Off by default — plugins are
+    /// workspace code the user opted into (`.data/plugins/<id>/`). While it is
+    /// on, `effective_tools` keeps `plugin` selected, so a stale config cannot
+    /// leave the system half-on.
+    #[serde(default)]
+    pub plugins_enabled: bool,
+    /// Allow the model to run `run_shell` / `file_actions search`
+    /// as background tasks (`run_in_background: true`). The turn stays open
+    /// until a started task delivers its result or is cancelled.
+    #[serde(default = "crate::update::default_true")]
+    pub background_tools: bool,
+    /// Compress every image on its way into the upstream request (Settings →
+    /// Advanced, on by default) — see [`image_compress`]. An attached photo or
+    /// screenshot is downscaled to `image_compression_max_dimension` and
+    /// re-encoded at `image_compression_quality` at the single streaming choke
+    /// point, so the stored message keeps the original bytes and only the
+    /// request payload is smaller. Off sends the base64 payload untouched.
+    #[serde(default = "crate::update::default_true")]
+    pub image_compression_enabled: bool,
+    /// JPEG quality used for the re-encode, 40–95 (clamped where it is read).
+    /// 88 is the default: indistinguishable from the source at 100% zoom while
+    /// the file is a fraction of it; below ~75 text in screenshots smears.
+    #[serde(default = "crate::image_compress::default_quality")]
+    pub image_compression_quality: u8,
+    /// Longest edge, in pixels, an image is downscaled to, 320–4096 (clamped
+    /// where it is read). 1600 is what a vision encoder can still use; a larger
+    /// value only pays for base64 that gets resampled away upstream.
+    #[serde(default = "crate::image_compress::default_max_dimension")]
+    pub image_compression_max_dimension: u32,
+    /// Draw figures — `mermaid` first as the cheap option, then `flow` /
+    /// `svg` / `carve` / `html-fig`, plus the `webbrowse` / `webfile` cards
+    /// (Settings → Advanced, on by default). Off injects no drawing block at
+    /// all, so the model is not asked to draw and the rasterise-and-save path
+    /// stays unused; the transcript still renders a `mermaid` fence the user
+    /// pastes itself.
+    #[serde(default = "crate::update::default_true")]
+    pub enhanced_figures: bool,
+    /// Lock the model of a conversation once it has started (Settings →
+    /// Advanced, off by default). A mid-session switch is the one model change
+    /// the provider prefix cache cannot absorb — the new model starts with a
+    /// cold prefill of the whole transcript (measured here: 11 switches cost
+    /// 1.15M uncached tokens in 14 days). With this on the composer's picker
+    /// greys out after the first request, so the model is changed in Settings
+    /// (for new conversations) or by starting a new chat, and `chat_completion`
+    /// refuses a turn that still arrives with another model. With it off a
+    /// switch is honoured, but only together with a history compression, so the
+    /// new model starts from a summary instead of the raw transcript
+    /// (see `crate::llm_complete::engine`).
+    #[serde(default)]
+    pub pin_model: bool,
+    /// Prefix the newest user message with a ≤200-character, confidence-ranked
+    /// hint of the memories matching it (Settings → Advanced, on by default).
+    /// The hint is request-only: it never enters the stored history, and off
+    /// means the model relies on `memory search` alone.
+    #[serde(default = "crate::update::default_true")]
+    pub memory_hint: bool,
+    /// Upper bound on model requests in one chat turn (`0` = unlimited; values
+    /// above `turn_guard::MAX_MAIN_AGENT_ROUNDS` are clamped). A ReAct turn is
+    /// driven by the model, so without a cap a tool loop could run forever;
+    /// when the budget is spent the turn sends one last request *without*
+    /// tools, so the assistant has to summarise what it already has.
+    #[serde(default = "turn_guard::default_main_agent_max_rounds")]
+    pub main_agent_max_rounds: u32,
+    /// Upper bound on tool calls executed in one chat turn (`0` = unlimited).
+    /// Calls beyond it are answered with a notice instead of running, which
+    /// keeps every `tool_call_id` answered.
+    #[serde(default = "turn_guard::default_main_agent_max_tool_calls")]
+    pub main_agent_max_tool_calls: u32,
+    /// Disable a tool for the rest of the session after this many consecutive
+    /// failures (`0` = never disable). A successful call resets the count.
+    #[serde(default = "turn_guard::default_tool_failure_limit")]
+    pub tool_failure_limit: u32,
+    /// Run independent tool calls of one assistant round at the same time
+    /// (Settings → Run, on by default). Off means every round
+    /// executes strictly in `tool_calls` order, exactly as before batching
+    /// existed.
+    #[serde(default = "crate::update::default_true")]
+    pub parallel_tools: bool,
+    /// How many calls of one round may run at once (`parallel_tools` only).
+    /// `1` is the same as turning the switch off; the value is clamped to
+    /// `MAX_PARALLEL_TOOLS`.
+    #[serde(default = "default_max_parallel_tools")]
+    pub max_parallel_tools: u32,
+    /// How many conversations may run a turn at the same time in one window
+    /// (`0` = unlimited; values above `turn_registry::MAX_CONCURRENT_TURNS`
+    /// are clamped). A new chat while a reply streams keeps the old turn
+    /// running in the background; this limit bounds the parallel API / tool
+    /// load. Settings → Advanced.
+    #[serde(default = "crate::turn::default_max_concurrent_turns")]
+    pub max_concurrent_turns: u32,
+    #[serde(default)]
+    pub workspace_dir: Option<String>,
+    /// Workspaces that were actually activated, newest first (capped at
+    /// `WORKSPACE_HISTORY_LIMIT`). Recorded by `apply_config`, so every route
+    /// that switches the workspace (Settings save, titlebar switch, backup
+    /// restore) feeds the same list; the titlebar indicator offers it as a menu.
+    #[serde(default)]
+    pub workspace_history: Vec<String>,
+    #[serde(default)]
+    pub logger_output: LoggerOutput,
+    #[serde(default)]
+    pub auto_accept_confirm_kinds: Vec<String>,
+    #[serde(default)]
+    pub theme: Option<String>,
+    /// Colour scheme layered on top of the light / dark theme
+    /// (`default`, `cream`, `macaron`). Persisted like `theme`; the backend
+    /// never interprets the value — the frontend turns it into `data-palette`.
+    #[serde(default)]
+    pub palette: Option<String>,
+    /// Frosted-glass level (`off`, `subtle`, `standard`, `strong`). Persisted
+    /// like `palette`; the backend never interprets the value — the frontend
+    /// turns it into `data-glass`, which selects the `--glass-*` token block
+    /// in App.css. Missing means `standard` (the design's own blur).
+    #[serde(default)]
+    pub glass_effect: Option<String>,
+    /// Chat transcript background photo, as an app-data-relative path
+    /// (`backgrounds/chat-background-<id>.<ext>`). `None` = the plain canvas.
+    /// Persisted like `palette`; the backend only copies / reads / deletes the
+    /// file (`background.rs`), the frontend turns its bytes into the
+    /// `--chat-bg-photo` token.
+    #[serde(default)]
+    pub chat_background: Option<String>,
+    /// UI language (`en`, `zh-CN`; a pre-3.14 `zh-TW` reads as `zh-CN`). Persisted so the frontend restores
+    /// it on startup; the backend never interprets the value.
+    #[serde(default)]
+    pub language: Option<String>,
+    /// Check the GitHub Releases API for a newer version when the app starts.
+    #[serde(default = "crate::update::default_true")]
+    pub check_updates_on_startup: bool,
+    /// Log retention window in days for the request / interaction log tables
+    /// (`api_requests`, `interaction_log`). Older rows are dropped at startup
+    /// and when the monitor compacts the database. `0` keeps logs forever.
+    /// Chat history is never pruned.
+    #[serde(default = "crate::db::default_log_retention_days")]
+    pub log_retention_days: u32,
+    /// How long the *text* of a log row is kept, in days. Past this window the
+    /// row stays — type, actor, tool name, duration, timestamp and the real
+    /// size + fingerprint in `metadata` — and only `input_data` / `output_data`
+    /// are dropped, so the Monitor's counts, token totals and tool ranking stay
+    /// exact while the bytes go early. Must be shorter than
+    /// `log_retention_days` to have any effect; `0` keeps the text for as long
+    /// as the row lives.
+    #[serde(default = "crate::db::default_log_payload_retention_days")]
+    pub log_payload_retention_days: u32,
+    /// Per-payload budget (KiB) for one row of the log tables: the head and the
+    /// tail of `input_data` / `output_data` are kept, the middle is cut and
+    /// marked, and the payload's real size + fingerprint move into the row's
+    /// metadata.
+    ///
+    #[serde(default = "crate::db::default_log_payload_max_kb")]
+    pub log_payload_max_kb: u32,
+    /// Record API rounds, tool output and MCP traffic into `interaction_log`.
+    ///
+    /// Off by default: one row keeps the whole prompt of the round, which is what
+    /// inflates `chat.db`, and only the interaction monitor reads it back. Session
+    /// history and the `api_requests` row of each round (response text + usage) keep
+    /// being written either way, so this switch narrows what is stored rather than
+    /// blanking the turn's own data.
+    #[serde(default = "crate::db::default_log_interactions")]
+    pub log_interactions: bool,
+    /// Rewrite the database file (`VACUUM`) after a chat session is deleted,
+    /// so the rows just removed hand their disk space back right away instead
+    /// of at the next "Compact DB".
+    ///
+    /// Off by default: deleting rows never shrinks the file, but the rewrite
+    /// takes seconds on a multi-gigabyte database and temporarily needs free
+    /// disk space equal to its size.
+    #[serde(default)]
+    pub vacuum_after_session_delete: bool,
+    /// Also consider releases flagged as pre-release in the update check.
+    #[serde(default)]
+    pub include_prerelease_updates: bool,
+    /// Keep a single running instance: launching the app again focuses the
+    /// window that is already open instead of starting a second process.
+    ///
+    /// The plugin that enforces this is registered before the Tauri builder
+    /// exists (it must run first), so this value is read straight from
+    /// `config.json` at process start and a change applies on the next launch.
+    #[serde(default = "crate::update::default_true")]
+    pub single_instance: bool,
+    /// Show a desktop notification card when a chat turn settles (done or
+    /// failed) while the window is minimized or not focused, and play the two
+    /// bundled sound cues alongside it (Settings → Run, "Allow
+    /// notifications"). The card is the app's own `notify` window (see
+    /// `notify.rs`), never an OS toast, so it follows the app's glass look.
+    #[serde(default = "crate::update::default_true")]
+    pub notify_when_hidden: bool,
+    /// Passive injection accounting (Settings → Security). Older configs carry
+    /// no `security` object and get the defaults: on, 256 tokens.
+    #[serde(default)]
+    pub security: SecurityConfig,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            api_base_url: "https://api.openai.com/v1".into(),
+            api_key: String::new(),
+            model: "gpt-4o-mini".into(),
+            model_catalog: vec!["gpt-4o-mini".to_string()],
+            model_settings: ModelSettings::default(),
+            ds_format: false,
+            conversation_id_header: None,
+            custom_headers: vec![],
+            model_context_lengths: HashMap::new(),
+            model_metadata: HashMap::new(),
+            model_reasoning_effort: HashMap::new(),
+            system_message: String::new(),
+            voice: VoiceConfig::default(),
+            selected_tools: vec![],
+            self_evolution_mode: false,
+            plugins_enabled: false,
+            background_tools: true,
+            image_compression_enabled: true,
+            image_compression_quality: crate::image_compress::default_quality(),
+            image_compression_max_dimension: crate::image_compress::default_max_dimension(),
+            enhanced_figures: true,
+            pin_model: false,
+            memory_hint: true,
+            main_agent_max_rounds: turn_guard::DEFAULT_MAIN_AGENT_MAX_ROUNDS,
+            main_agent_max_tool_calls: turn_guard::DEFAULT_MAIN_AGENT_MAX_TOOL_CALLS,
+            tool_failure_limit: turn_guard::DEFAULT_TOOL_FAILURE_LIMIT,
+            parallel_tools: true,
+            max_parallel_tools: DEFAULT_MAX_PARALLEL_TOOLS,
+            max_concurrent_turns: crate::turn::DEFAULT_MAX_CONCURRENT_TURNS,
+            workspace_dir: None,
+            workspace_history: vec![],
+            logger_output: LoggerOutput::default(),
+            auto_accept_confirm_kinds: vec![],
+            theme: None,
+            palette: None,
+            glass_effect: None,
+            chat_background: None,
+            language: None,
+            check_updates_on_startup: true,
+            include_prerelease_updates: false,
+            log_retention_days: crate::db::default_log_retention_days(),
+            log_payload_retention_days: crate::db::default_log_payload_retention_days(),
+            log_payload_max_kb: crate::db::default_log_payload_max_kb(),
+            log_interactions: crate::db::default_log_interactions(),
+            vacuum_after_session_delete: false,
+            single_instance: true,
+            notify_when_hidden: true,
+            security: SecurityConfig::default(),
+        }
+    }
+}
+
+impl AppConfig {
+    /// Drop tool ids that were removed from the tool set.
+    ///
+    /// Called on every config write, on startup and whenever the config is
+    /// handed to the UI, so a hand-edited or stale `config.json` cannot keep a
+    /// retired tool selected.
+    pub(crate) fn strip_retired_tools(&mut self) {
+        self.migrate_tool_ids();
+        self.selected_tools
+            .retain(|tool| !RETIRED_TOOL_IDS.contains(&tool.as_str()));
+    }
+
+    /// Follow a tool id that moved into another tool, then de-duplicate.
+    ///
+    /// `run_cmd` was merged into `run_shell`. Dropping the old id outright
+    /// would take execution away from a selection that only ever carried
+    /// `run_cmd`, so the id is rewritten to its new home instead.
+    pub(crate) fn migrate_tool_ids(&mut self) {
+        for tool in self.selected_tools.iter_mut() {
+            if let Some((_, to)) = TOOL_ID_MIGRATIONS
+                .iter()
+                .find(|(from, _)| *from == tool.as_str())
+            {
+                *tool = (*to).to_string();
+            }
+        }
+        let mut seen: Vec<String> = Vec::with_capacity(self.selected_tools.len());
+        self.selected_tools.retain(|tool| {
+            if seen.contains(tool) {
+                return false;
+            }
+            seen.push(tool.clone());
+            true
+        });
+    }
+
+    /// Force the self-evolution tools into the persisted selection.
+    ///
+    /// Called on every config write and on startup, so the invariant holds
+    /// even when the config was edited outside the app.
+    pub(crate) fn enforce_self_evolution_tools(&mut self) {
+        if !self.self_evolution_mode {
+            return;
+        }
+        for required in SELF_EVOLUTION_REQUIRED_TOOLS {
+            if !self.selected_tools.iter().any(|tool| tool == required) {
+                self.selected_tools.push(required.to_string());
+            }
+        }
+    }
+
+    /// Clamp the turn guards to their hard ceilings.
+    ///
+    /// Called on every config write (and on startup), so neither a hand-edited
+    /// `config.json` nor an imported backup can set a number the loops would
+    /// still have to iterate towards.
+    pub(crate) fn normalize_turn_limits(&mut self) {
+        self.main_agent_max_rounds = self
+            .main_agent_max_rounds
+            .min(turn_guard::MAX_MAIN_AGENT_ROUNDS);
+        self.main_agent_max_tool_calls = self
+            .main_agent_max_tool_calls
+            .min(turn_guard::MAX_MAIN_AGENT_TOOL_CALLS);
+        self.tool_failure_limit = self
+            .tool_failure_limit
+            .min(turn_guard::MAX_TOOL_FAILURE_LIMIT);
+        self.max_parallel_tools = self.max_parallel_tools.clamp(1, MAX_PARALLEL_TOOLS);
+        self.max_concurrent_turns = self
+            .max_concurrent_turns
+            .min(crate::turn::MAX_CONCURRENT_TURNS);
+    }
+
+    /// Clamp the image-compression knobs to the range the UI exposes.
+    ///
+    /// The reader clamps too (`crate::image_compress::Settings::normalized`), so a
+    /// hand-edited `config.json` is harmless either way; this keeps the value
+    /// the Settings panel shows identical to the one the requests use.
+    pub(crate) fn normalize_image_compression(&mut self) {
+        self.image_compression_quality = self.image_compression_quality.clamp(
+            crate::image_compress::MIN_QUALITY,
+            crate::image_compress::MAX_QUALITY,
+        );
+        self.image_compression_max_dimension = self.image_compression_max_dimension.clamp(
+            crate::image_compress::MIN_MAX_DIMENSION,
+            crate::image_compress::MAX_MAX_DIMENSION,
+        );
+    }
+
+    /// Drop a palette this build no longer ships.
+    ///
+    /// `sakura` was removed from the design system; an old `config.json` or a
+    /// backup restored from an earlier version still carries it. Mapping it to
+    /// `None` (the default scheme) means the UI never paints an attribute no
+    /// token block defines, and the next save writes the cleaned value back.
+    pub(crate) fn normalize_removed_palette(&mut self) {
+        if self.palette.as_deref() == Some("sakura") {
+            self.palette = None;
+        }
+    }
+
+    /// Record `path` as the most recent workspace.
+    ///
+    /// Called on every config write and once at startup (for the workspace we
+    /// just opened), so the list holds the workspaces that were really active
+    /// rather than the ones somebody typed in a form.
+    /// Windows paths compare case-insensitively, so entries are deduplicated
+    /// on the lowercased form while keeping the caller's spelling.
+    ///
+    /// Returns whether the list changed, so a caller that persists afterwards
+    /// can skip a pointless write.
+    ///
+    /// `pub(crate)` because the multi-instance exit path (`instance.rs`) merges
+    /// a shadow window's history back into this list.
+    pub(crate) fn remember_workspace(&mut self, path: &str) -> bool {
+        let path = path.trim();
+        if path.is_empty() {
+            return false;
+        }
+        let key = path.to_lowercase();
+        let already_newest = self
+            .workspace_history
+            .first()
+            .map(|entry| entry.trim().to_lowercase() == key)
+            .unwrap_or(false);
+        if already_newest {
+            return false;
+        }
+        self.workspace_history
+            .retain(|entry| entry.trim().to_lowercase() != key);
+        self.workspace_history.insert(0, path.to_string());
+        self.workspace_history.truncate(WORKSPACE_HISTORY_LIMIT);
+        true
+    }
+
+    /// The tool ids actually offered to the model.
+    ///
+    /// Self-evolution mode forces `file_actions` and `memory` on here, so a
+    /// hand-edited config or a stale in-memory selection can never take them
+    /// away from the assistant.
+    pub fn effective_tools(&self) -> Vec<String> {
+        let mut tools: Vec<String> = Vec::with_capacity(self.selected_tools.len() + 2);
+        for tool in &self.selected_tools {
+            // A moved id follows its new tool (`run_cmd` → `run_shell`).
+            let tool = TOOL_ID_MIGRATIONS
+                .iter()
+                .find(|(from, _)| *from == tool.as_str())
+                .map(|(_, to)| *to)
+                .unwrap_or(tool.as_str());
+            // … and an id with no successor is simply dropped.
+            if RETIRED_TOOL_IDS.contains(&tool) {
+                continue;
+            }
+            if !tools.iter().any(|existing| existing == tool) {
+                tools.push(tool.to_string());
+            }
+        }
+        if self.self_evolution_mode {
+            for required in SELF_EVOLUTION_REQUIRED_TOOLS {
+                if !tools.iter().any(|existing| existing == required) {
+                    tools.push(required.to_string());
+                }
+            }
+        }
+        // The plugin system is one switch: the owning tool must be in the
+        // payload whenever the mode is on, exactly like the self-evolution
+        // tools, or the per-plugin functions would be advertised next to a
+        // `plugin` control tool that cannot be called.
+        if self.plugins_enabled && !tools.iter().any(|existing| existing == "plugin") {
+            tools.push("plugin".to_string());
+        }
+        tools
+    }
+
+    /// Effective DS-Format state for a request against `model`.
+    ///
+    /// The manual switch covers every provider, but DeepSeek-family models
+    /// always get the normalization: their thinking mode rejects assistant
+    /// messages that do not carry `reasoning_content`, so asking the user to
+    /// flip a switch per model is a needless failure mode. The catalogue
+    /// vendor is checked as well, for gateways that expose a DeepSeek model
+    /// under a renamed id.
+    pub fn ds_format_for(&self, model: &str) -> bool {
+        self.ds_format
+            || crate::llm_complete::is_deepseek_model(model)
+            || self
+                .model_metadata
+                .get(model)
+                .map(|meta| meta.vendor.to_ascii_lowercase().contains("deepseek"))
+                .unwrap_or(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The voice layer is on by default, so an existing config.json (which has
+    /// no `voice` key at all) keeps working and simply gains the block.
+    #[test]
+    fn voice_defaults_on_for_a_config_that_predates_it() {
+        let legacy: AppConfig = serde_json::from_str(
+            r#"{"api_base_url":"http://localhost/v1","api_key":"","model":"m"}"#,
+        )
+        .expect("a config without `voice` still parses");
+        assert!(legacy.voice.enabled);
+        assert_eq!(legacy.voice.intensity, "natural");
+        assert_eq!(legacy.voice.tier(), 1);
+
+        // A partial `voice` object fills only what it names.
+        let partial: AppConfig = serde_json::from_str(
+            r#"{"api_base_url":"http://localhost/v1","api_key":"","model":"m",
+                "voice":{"intensity":"warm"}}"#,
+        )
+        .expect("a partial voice block parses");
+        assert!(partial.voice.enabled);
+        assert_eq!(partial.voice.tier(), 2);
+    }
+
+    /// Values this build has no words for are dropped instead of rendered:
+    /// a hand-edited config cannot ask the prompt for a tier or mood that does
+    /// not exist.
+    #[test]
+    fn voice_normalize_rejects_unknown_tier_and_mood() {
+        let mut voice = VoiceConfig {
+            enabled: true,
+            intensity: "  WARM ".into(),
+            mood: "grumpy".into(),
+            proactive: true,
+        };
+        voice.normalize();
+        assert_eq!(voice.intensity, "warm");
+        assert_eq!(voice.tier(), 2);
+        assert_eq!(voice.mood, "", "an unknown mood renders no mood line");
+
+        voice.intensity = "loud".into();
+        voice.mood = "Cheerful".into();
+        voice.normalize();
+        assert_eq!(voice.intensity, "natural");
+        assert_eq!(voice.mood, "cheerful");
+    }
+
+    /// Self-evolution mode owns `file_actions` and `memory`: the assistant
+    /// must be able to edit its own skills and to remember what it learned.
+    #[test]
+    fn self_evolution_forces_the_file_and_memory_tools() {
+        let mut config = AppConfig::default();
+        config.selected_tools = vec!["run_cmd".to_string()];
+        config.self_evolution_mode = true;
+
+        config.enforce_self_evolution_tools();
+        assert!(config.selected_tools.contains(&"file_actions".to_string()));
+        assert!(config.selected_tools.contains(&"memory".to_string()));
+        assert!(config.selected_tools.contains(&"run_cmd".to_string()));
+
+        // Enforcing twice must not duplicate the entries.
+        config.enforce_self_evolution_tools();
+        assert_eq!(
+            config
+                .selected_tools
+                .iter()
+                .filter(|tool| *tool == "file_actions")
+                .count(),
+            1
+        );
+    }
+
+    /// A hand-edited config that drops the tools cannot take them away from
+    /// the model while the mode is on.
+    #[test]
+    fn retired_tools_are_dropped_and_moved_ids_follow_their_tool() {
+        let mut config = AppConfig::default();
+        config.selected_tools = vec![
+            "run_cmd".to_string(),
+            "run_shell".to_string(),
+            "knowledge_graph".to_string(),
+            "memory".to_string(),
+        ];
+
+        config.strip_retired_tools();
+        // `run_cmd` follows its merge into `run_shell` and collapses into the
+        // entry that was already there; `knowledge_graph` is simply dropped.
+        assert_eq!(
+            config.selected_tools,
+            vec!["run_shell".to_string(), "memory".to_string()]
+        );
+
+        // `effective_tools` is the last line of defence for a stale in-memory
+        // selection that never went through `strip_retired_tools`.
+        config.selected_tools.push("knowledge_graph".to_string());
+        config.selected_tools.push("run_cmd".to_string());
+        let tools = config.effective_tools();
+        assert!(!tools.contains(&"knowledge_graph".to_string()));
+        assert!(!tools.contains(&"run_cmd".to_string()));
+        assert_eq!(
+            tools.iter().filter(|tool| *tool == "run_shell").count(),
+            1,
+            "the moved id must not duplicate the tool: {tools:?}"
+        );
+    }
+    /// A `config.json` written by an older version still parses: the removed
+    /// knowledge graph settings are ignored instead of failing deserialization.
+    #[test]
+    fn legacy_graph_settings_are_ignored() {
+        let config: AppConfig = serde_json::from_str(
+            r#"{
+                "api_base_url": "https://api.openai.com/v1",
+                "api_key": "sk-test",
+                "model": "gpt-4o-mini",
+                "selected_tools": ["run_cmd", "knowledge_graph"],
+                "kg_engine": "neo4j",
+                "neo4j_uri": "bolt://db:7687",
+                "neo4j_user": "neo4j",
+                "neo4j_password": "secret"
+            }"#,
+        )
+        .expect("a legacy config still parses");
+
+        assert_eq!(
+            config.selected_tools,
+            vec!["run_cmd".to_string(), "knowledge_graph".to_string()]
+        );
+    }
+
+    #[test]
+    fn effective_tools_keeps_the_required_tools_even_if_the_config_lacks_them() {
+        let mut config = AppConfig::default();
+        config.selected_tools = vec!["run_shell".to_string()];
+        config.self_evolution_mode = true;
+
+        let tools = config.effective_tools();
+        assert!(tools.contains(&"file_actions".to_string()));
+        assert!(tools.contains(&"memory".to_string()));
+        assert!(tools.contains(&"run_shell".to_string()));
+
+        // With the mode off the selection is untouched.
+        config.self_evolution_mode = false;
+        let tools = config.effective_tools();
+        assert!(!tools.contains(&"file_actions".to_string()));
+        assert!(!tools.contains(&"memory".to_string()));
+    }
+
+    /// DeepSeek-family models get DS-Format without the manual switch; the
+    /// catalogue vendor is the fallback for renamed gateway ids.
+    #[test]
+    fn ds_format_is_automatic_for_deepseek_models() {
+        let mut config = AppConfig::default();
+
+        assert!(!config.ds_format_for("gpt-4o-mini"));
+        assert!(config.ds_format_for("deepseek-chat"));
+        assert!(config.ds_format_for("deepseek-ai/DeepSeek-V3.1"));
+
+        config.ds_format = true;
+        assert!(config.ds_format_for("gpt-4o-mini"));
+
+        config.ds_format = false;
+        config.model_metadata.insert(
+            "renamed-v3".to_string(),
+            serde_json::from_value(serde_json::json!({
+                "model_name": "DeepSeek-V3",
+                "vendor": "DeepSeek",
+            }))
+            .unwrap(),
+        );
+        assert!(config.ds_format_for("renamed-v3"));
+    }
+
+    /// Duplicates in the persisted selection are collapsed.
+    #[test]
+    fn effective_tools_deduplicates_the_selection() {
+        let mut config = AppConfig::default();
+        config.selected_tools = vec![
+            "memory".to_string(),
+            "run_cmd".to_string(),
+            "memory".to_string(),
+        ];
+
+        let tools = config.effective_tools();
+        assert_eq!(tools.iter().filter(|tool| *tool == "memory").count(), 1);
+        assert_eq!(tools.len(), 2);
+    }
+}

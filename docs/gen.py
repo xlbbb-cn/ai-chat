@@ -125,7 +125,7 @@ BANDS = [
                  ("App.tsx", "状态与事件中枢 · 3.9k 行", "core"),
                  ("api.ts", "invoke 包装 + listen 订阅", "core"),
                  ("types.ts", "前后端共享类型", "n"),
-                 ("i18n", "en · zh-CN · zh-TW", "n"),
+                 ("i18n", "en · zh-CN", "n"),
              ]),
              ("渲染", [
                  ("MarkdownPreview", "markdown-it · KaTeX · highlight.js", "n"),

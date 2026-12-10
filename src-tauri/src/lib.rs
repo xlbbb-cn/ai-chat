@@ -1,10 +1,6 @@
-use rusqlite::Connection;
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64};
-use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -14,6 +10,22 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+// Data model and runtime state, split out of this file; re-exported under their
+// original names so every `crate::X` path in the crate is unchanged.
+mod config;
+mod state;
+mod window;
+pub use config::{
+    AppConfig, ModelSettings, RequestHeader, SecurityConfig, VoiceConfig,
+    DEFAULT_MAX_PARALLEL_TOOLS, MAX_PARALLEL_TOOLS, RETIRED_TOOL_IDS,
+    SELF_EVOLUTION_REQUIRED_TOOLS, TOOL_ID_MIGRATIONS, WORKSPACE_HISTORY_LIMIT,
+};
+pub use state::{AppState, ConfirmPending, ConfirmState, TodoAskPending, ToolConfirmation};
+use window::{
+    app_data_dir_before_tauri, apply_window_backdrop, create_main_window, focus_main_window,
+    persisted_single_instance,
+};
+pub(crate) use window::{set_window_vibrancy, WINDOW_CORNER_RADIUS};
 pub mod agents;
 mod background;
 mod backup;
@@ -21,8 +33,8 @@ mod db;
 mod doc_mentions;
 mod env;
 mod events;
-mod executable;
 mod evolution_maintenance;
+mod executable;
 mod experience;
 mod fatal;
 mod figures;
@@ -44,14 +56,14 @@ mod notify;
 mod open_target;
 mod pdf_mentions;
 mod plugins;
-mod prompt;
 mod process_guard;
+mod prompt;
 mod security;
 mod skills;
 mod system_locale;
 mod takeover;
-mod topic;
 mod tools;
+mod topic;
 mod turn;
 mod update;
 
@@ -63,7 +75,8 @@ mod webview_menu;
 mod workspace;
 mod workspace_files;
 
-use logger::{AppLogger, LoggerOutput};
+use logger::AppLogger;
+use serde::Serialize;
 use tools::{timer, todos};
 
 /// When `run()` entered — the earliest point the process owns. The startup
@@ -87,53 +100,6 @@ const OPEN_ISSUE_MENU_ID: &str = "open-issue";
 /// `open_issue_page`.
 const ISSUE_URL: &str = "https://github.com/xlbbb-cn/ai-chat/issues/new";
 
-
-/// Tool ids that no longer exist in the tool set.
-///
-/// They can still linger in a persisted `selected_tools` (the knowledge graph
-/// tool was removed, its client now lives in the standalone `knowledge-graph`
-/// crate at `src/utils/knowledge_graph`; `run_cmd` was merged into
-/// `run_shell`). Dropping them on load / save / read keeps the prompt, the
-/// dispatcher and the Tools panel free of phantom tools.
-pub const RETIRED_TOOL_IDS: [&str; 2] = ["knowledge_graph", "run_cmd"];
-
-/// Tool ids that moved into another tool.
-///
-/// A selection carrying the old id follows it instead of losing the capability
-/// (`run_cmd` was merged into `run_shell`, so a config that only ever had
-/// `run_cmd` keeps the ability to run something), and is de-duplicated after.
-pub const TOOL_ID_MIGRATIONS: [(&str, &str); 1] = [("run_cmd", "run_shell")];
-
-/// Tools that self-evolution mode always keeps enabled.
-///
-/// The assistant must be able to edit its own skills (`file_actions`) and to
-/// remember what it learned (`memory`). While the mode is on they cannot be
-/// switched off — not from the Tools panel and not by hand-editing `config.json`.
-pub const SELF_EVOLUTION_REQUIRED_TOOLS: [&str; 2] = ["file_actions", "memory"];
-
-/// How many workspaces `AppConfig::workspace_history` keeps.
-///
-/// The Settings dropdown is a shortcut, not an archive: ten entries cover the
-/// handful of projects one usually moves between without becoming a list
-/// nobody scans.
-pub const WORKSPACE_HISTORY_LIMIT: usize = 10;
-
-/// Default number of tool calls of one round that run at the same time.
-///
-/// Four is enough to overlap the common batch (a handful of file reads, one
-/// search, one build or MCP round trip) without turning a round into a fan-out
-/// that saturates the machine or the provider's rate limit.
-pub const DEFAULT_MAX_PARALLEL_TOOLS: u32 = 4;
-
-/// Hard ceiling for `AppConfig::max_parallel_tools`.
-pub const MAX_PARALLEL_TOOLS: u32 = 8;
-
-fn default_max_parallel_tools() -> u32 {
-    DEFAULT_MAX_PARALLEL_TOOLS
-}
-
-
-
 // ─── App menu actions ────────────────────────────────────────────────────────
 //
 // Shared by the native menu (macOS global menu bar, and the File/Tools/Help
@@ -155,8 +121,7 @@ fn open_app_data_dir(app: &AppHandle) {
 /// The live `AppState.workspace_dir` is authoritative (it moves when the user
 /// switches workspaces), so the command and the native menu share this helper.
 fn open_workspace_dir(app: &AppHandle) -> Result<(), String> {
-    let dir = crate::util::lock_recover(&app.state::<AppState>().workspace_dir)
-        .clone();
+    let dir = crate::util::lock_recover(&app.state::<AppState>().workspace_dir).clone();
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     app.opener()
         .open_path(dir.to_string_lossy().into_owned(), None::<&str>)
@@ -186,8 +151,7 @@ fn read_markdown_into_editor(app: &AppHandle, markdown_path: &Path) {
         }
         Err(err) => {
             let msg = format!("Failed to open markdown file: {err}");
-            crate::util::lock_recover(&app.state::<AppState>().logger)
-                .log("ERROR", &msg);
+            crate::util::lock_recover(&app.state::<AppState>().logger).log("ERROR", &msg);
             crate::events::emit(&app, events::MARKDOWN_EDIT_ERROR, msg);
         }
     }
@@ -216,8 +180,7 @@ pub(crate) fn app_open_workspace_dir(app: AppHandle) -> Result<(), String> {
 /// It holds the PDF conversion cache (expires on its own) and the composer
 /// pastes (24 h). Sub-agent deliverables live in `.data/deliver` instead.
 pub(crate) fn app_open_workspace_tmp_dir(app: AppHandle) -> Result<(), String> {
-    let workspace = crate::util::lock_recover(&app.state::<AppState>().workspace_dir)
-        .clone();
+    let workspace = crate::util::lock_recover(&app.state::<AppState>().workspace_dir).clone();
     let dir = workspace::tmp_root(&workspace);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     app.opener()
@@ -227,8 +190,7 @@ pub(crate) fn app_open_workspace_tmp_dir(app: AppHandle) -> Result<(), String> {
 
 /// Open `<workspace>/.data/` — the root of every session's deliverables.
 pub(crate) fn app_open_ws_data_dir(app: AppHandle) -> Result<(), String> {
-    let workspace = crate::util::lock_recover(&app.state::<AppState>().workspace_dir)
-        .clone();
+    let workspace = crate::util::lock_recover(&app.state::<AppState>().workspace_dir).clone();
     let dir = workspace::data_root(&workspace);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     app.opener()
@@ -240,9 +202,11 @@ pub(crate) fn app_open_ws_data_dir(app: AppHandle) -> Result<(), String> {
 ///
 /// The session id is validated by `workspace::session_deliver_root`, so the
 /// command cannot be pointed at an arbitrary directory.
-pub(crate) fn app_open_session_deliver_dir(app: AppHandle, session_id: String) -> Result<(), String> {
-    let workspace = crate::util::lock_recover(&app.state::<AppState>().workspace_dir)
-        .clone();
+pub(crate) fn app_open_session_deliver_dir(
+    app: AppHandle,
+    session_id: String,
+) -> Result<(), String> {
+    let workspace = crate::util::lock_recover(&app.state::<AppState>().workspace_dir).clone();
     let dir = workspace::session_deliver_root(&workspace, &session_id)?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     app.opener()
@@ -516,1030 +480,6 @@ pub(crate) fn apply_config(
 
 // ─── App State ───────────────────────────────────────────────────────────────
 
-/// One extra HTTP header sent with every upstream model request.
-///
-/// Header names are case-insensitive; the value is forwarded verbatim (after
-/// validation in `llm_complete::apply_request_headers`).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct RequestHeader {
-    #[serde(default)]
-    pub name: String,
-    #[serde(default)]
-    pub value: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ModelSettings {
-    #[serde(default)]
-    pub temperature: Option<f64>,
-    #[serde(default)]
-    pub top_p: Option<f64>,
-    #[serde(default)]
-    pub reasoning_effort: String,
-    #[serde(default)]
-    pub max_tokens: Option<u32>,
-    #[serde(default)]
-    pub max_complete_tokens: Option<u32>,
-}
-
-impl Default for ModelSettings {
-    fn default() -> Self {
-        Self {
-            temperature: None,
-            top_p: None,
-            reasoning_effort: String::new(),
-            max_tokens: None,
-            max_complete_tokens: None,
-        }
-    }
-}
-
-/// The human-tone layer ("voice"): a short block of style rules appended to the
-/// end of the system prompt, plus the transcript-side typing cadence.
-///
-/// It changes *how* the assistant says something, never *what* is true: the
-/// block itself carries the exception for code, commands and risky operations.
-/// Rendered from config only, so the system prompt stays byte-identical
-/// between turns (prompt-cache friendly); `enabled = false` pushes nothing at
-/// all, which keeps a turn byte-identical to a build without the feature.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct VoiceConfig {
-    #[serde(default = "update::default_true")]
-    pub enabled: bool,
-    /// How much warmth the rules allow: `restrained`, `natural` (default) or
-    /// `warm`. Stored as a string so an old config cannot fail to parse; an
-    /// unknown value renders the `natural` tier.
-    #[serde(default)]
-    pub intensity: String,
-    /// Current mood preset: `calm`, `warm`, `cheerful`, `low`, `focused`.
-    /// Empty or unknown = no mood line at all.
-    #[serde(default)]
-    pub mood: String,
-    /// Open the conversation unprompted once the chat has gone quiet — an
-    /// unfinished plan, a long silence, a late hour. Read only while `enabled`
-    /// is on; the timing rules (quiet hours, daily budget, decay after two
-    /// ignored lines) live in `src/initiative.ts` because they are decisions
-    /// about the screen, not about the prompt.
-    #[serde(default = "update::default_true")]
-    pub proactive: bool,
-}
-
-impl Default for VoiceConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            intensity: "natural".into(),
-            mood: String::new(),
-            proactive: true,
-        }
-    }
-}
-
-impl VoiceConfig {
-    /// The tier index the prompt renderer understands: `0` restrained,
-    /// `1` natural, `2` warm.
-    pub fn tier(&self) -> u8 {
-        match self.intensity.trim().to_ascii_lowercase().as_str() {
-            "restrained" => 0,
-            "warm" => 2,
-            _ => 1,
-        }
-    }
-
-    /// Drop values this build does not implement, so a hand-edited config or a
-    /// restored backup cannot render a tier / mood the prompt has no words for.
-    fn normalize(&mut self) {
-        let intensity = self.intensity.trim().to_ascii_lowercase();
-        self.intensity = match intensity.as_str() {
-            "restrained" | "natural" | "warm" => intensity,
-            _ => "natural".into(),
-        };
-        let mood = self.mood.trim().to_ascii_lowercase();
-        self.mood = match mood.as_str() {
-            "calm" | "warm" | "cheerful" | "low" | "focused" => mood,
-            _ => String::new(),
-        };
-    }
-}
-
-/// Injection checks (Settings → Security).
-///
-/// The probe itself (an endpoint that silently rewrites the prompt) is a
-/// manual button; this struct only configures the passive per-request
-/// accounting that runs while a conversation is live.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SecurityConfig {
-    /// Count the user-role characters of every request and compare the
-    /// provider's reported prompt tokens against the local estimate. Off means
-    /// the three accounting columns stay NULL and the report has no rows.
-    #[serde(default = "update::default_true")]
-    pub user_injection_check: bool,
-    /// Tokens a round may exceed the local prompt estimate before the round is
-    /// reported as carrying content this app never sent. Clamped where it is
-    /// read, so a hand-edited `config.json` cannot make every round fail.
-    #[serde(default = "default_user_injection_threshold")]
-    pub user_injection_threshold: u32,
-}
-
-fn default_user_injection_threshold() -> u32 {
-    // Above the noise of a different tokenizer: cl100k and a provider's own
-    // vocabulary drift by a few percent on one round, and 128 tokens was too
-    // tight once a Chinese round was compared across turns.
-    256
-}
-
-impl Default for SecurityConfig {
-    fn default() -> Self {
-        Self {
-            user_injection_check: true,
-            user_injection_threshold: default_user_injection_threshold(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AppConfig {
-    pub api_base_url: String,
-    pub api_key: String,
-    pub model: String,
-    #[serde(default)]
-    pub model_catalog: Vec<String>,
-    #[serde(default)]
-    pub model_settings: ModelSettings,
-    /// DS-Format (DeepSeek format): pass `reasoning_content` back on assistant
-    /// messages as DeepSeek-family thinking models require. DeepSeek-family
-    /// models always get it (see `ds_format_for`); the switch only forces it
-    /// for other providers.
-    #[serde(default)]
-    pub ds_format: bool,
-    /// Per-request correlation: the chat session id is forwarded under this
-    /// name on every upstream request. Blank/absent → `x-conversation-id`.
-    #[serde(default)]
-    pub conversation_id_header: Option<String>,
-    /// Extra HTTP headers attached to every upstream model request (chat,
-    /// sub-agents, model listing) — e.g. gateway routing or auth headers.
-    #[serde(default)]
-    pub custom_headers: Vec<RequestHeader>,
-    /// Per-model context window (tokens). Auto-filled from `/models` when the
-    /// provider reports one; otherwise set manually in Settings as a fallback.
-    #[serde(default)]
-    pub model_context_lengths: HashMap<String, u32>,
-    /// Per-model capabilities (tools / reasoning / vision / files …) learned
-    /// from the public llm-metadata catalogue when the model list was
-    /// refreshed. Keyed by the remote model id; `model_name` inside the value
-    /// is the catalogue entry it was matched to. Informational only — never
-    /// sent upstream.
-    #[serde(default)]
-    pub model_metadata: HashMap<String, model_metadata::ModelMetadata>,
-    /// Per-model reasoning effort ("thinking depth") picked in the chat
-    /// toolbar. Keyed by the model id the request is sent with; the value is
-    /// forwarded as `reasoning_effort` and must be one of `minimal`, `low`,
-    /// `medium`, `high`. Absent/empty = let the provider decide; falls back to
-    /// `model_settings.reasoning_effort`.
-    #[serde(default)]
-    pub model_reasoning_effort: HashMap<String, String>,
-    #[serde(default)]
-    pub system_message: String,
-    /// Human-tone layer ("voice", Settings → System). Appended to the END of
-    /// the system prompt: it renders from config only, so the byte-identical
-    /// prefix every turn needs survives, and instructions closest to the
-    /// conversation carry the most weight.
-    #[serde(default)]
-    pub voice: VoiceConfig,
-    #[serde(default)]
-    pub selected_tools: Vec<String>,
-    #[serde(default)]
-    pub self_evolution_mode: bool,
-    /// Plugin system: the built-in `plugin` tool plus one `plugin_<id>_<tool>`
-    /// function per manifest-declared plugin tool. Off by default — plugins are
-    /// workspace code the user opted into (`.data/plugins/<id>/`). While it is
-    /// on, `effective_tools` keeps `plugin` selected, so a stale config cannot
-    /// leave the system half-on.
-    #[serde(default)]
-    pub plugins_enabled: bool,
-    /// Allow the model to run `run_shell` / `file_actions search`
-    /// as background tasks (`run_in_background: true`). The turn stays open
-    /// until a started task delivers its result or is cancelled.
-    #[serde(default = "update::default_true")]
-    pub background_tools: bool,
-    /// Compress every image on its way into the upstream request (Settings →
-    /// Advanced, on by default) — see [`image_compress`]. An attached photo or
-    /// screenshot is downscaled to `image_compression_max_dimension` and
-    /// re-encoded at `image_compression_quality` at the single streaming choke
-    /// point, so the stored message keeps the original bytes and only the
-    /// request payload is smaller. Off sends the base64 payload untouched.
-    #[serde(default = "update::default_true")]
-    pub image_compression_enabled: bool,
-    /// JPEG quality used for the re-encode, 40–95 (clamped where it is read).
-    /// 88 is the default: indistinguishable from the source at 100% zoom while
-    /// the file is a fraction of it; below ~75 text in screenshots smears.
-    #[serde(default = "image_compress::default_quality")]
-    pub image_compression_quality: u8,
-    /// Longest edge, in pixels, an image is downscaled to, 320–4096 (clamped
-    /// where it is read). 1600 is what a vision encoder can still use; a larger
-    /// value only pays for base64 that gets resampled away upstream.
-    #[serde(default = "image_compress::default_max_dimension")]
-    pub image_compression_max_dimension: u32,
-    /// Draw figures — `mermaid` first as the cheap option, then `flow` /
-    /// `svg` / `carve` / `html-fig`, plus the `webbrowse` / `webfile` cards
-    /// (Settings → Advanced, on by default). Off injects no drawing block at
-    /// all, so the model is not asked to draw and the rasterise-and-save path
-    /// stays unused; the transcript still renders a `mermaid` fence the user
-    /// pastes itself.
-    #[serde(default = "update::default_true")]
-    pub enhanced_figures: bool,
-    /// Lock the model of a conversation once it has started (Settings →
-    /// Advanced, off by default). A mid-session switch is the one model change
-    /// the provider prefix cache cannot absorb — the new model starts with a
-    /// cold prefill of the whole transcript (measured here: 11 switches cost
-    /// 1.15M uncached tokens in 14 days). With this on the composer's picker
-    /// greys out after the first request, so the model is changed in Settings
-    /// (for new conversations) or by starting a new chat, and `chat_completion`
-    /// refuses a turn that still arrives with another model. With it off a
-    /// switch is honoured, but only together with a history compression, so the
-    /// new model starts from a summary instead of the raw transcript
-    /// (see `llm_complete::engine`).
-    #[serde(default)]
-    pub pin_model: bool,
-    /// Prefix the newest user message with a ≤200-character, confidence-ranked
-    /// hint of the memories matching it (Settings → Advanced, on by default).
-    /// The hint is request-only: it never enters the stored history, and off
-    /// means the model relies on `memory search` alone.
-    #[serde(default = "update::default_true")]
-    pub memory_hint: bool,
-    /// Upper bound on model requests in one chat turn (`0` = unlimited; values
-    /// above `turn_guard::MAX_MAIN_AGENT_ROUNDS` are clamped). A ReAct turn is
-    /// driven by the model, so without a cap a tool loop could run forever;
-    /// when the budget is spent the turn sends one last request *without*
-    /// tools, so the assistant has to summarise what it already has.
-    #[serde(default = "turn_guard::default_main_agent_max_rounds")]
-    pub main_agent_max_rounds: u32,
-    /// Upper bound on tool calls executed in one chat turn (`0` = unlimited).
-    /// Calls beyond it are answered with a notice instead of running, which
-    /// keeps every `tool_call_id` answered.
-    #[serde(default = "turn_guard::default_main_agent_max_tool_calls")]
-    pub main_agent_max_tool_calls: u32,
-    /// Disable a tool for the rest of the session after this many consecutive
-    /// failures (`0` = never disable). A successful call resets the count.
-    #[serde(default = "turn_guard::default_tool_failure_limit")]
-    pub tool_failure_limit: u32,
-    /// Run independent tool calls of one assistant round at the same time
-    /// (Settings → Run, on by default). Off means every round
-    /// executes strictly in `tool_calls` order, exactly as before batching
-    /// existed.
-    #[serde(default = "update::default_true")]
-    pub parallel_tools: bool,
-    /// How many calls of one round may run at once (`parallel_tools` only).
-    /// `1` is the same as turning the switch off; the value is clamped to
-    /// `MAX_PARALLEL_TOOLS`.
-    #[serde(default = "default_max_parallel_tools")]
-    pub max_parallel_tools: u32,
-    /// How many conversations may run a turn at the same time in one window
-    /// (`0` = unlimited; values above `turn_registry::MAX_CONCURRENT_TURNS`
-    /// are clamped). A new chat while a reply streams keeps the old turn
-    /// running in the background; this limit bounds the parallel API / tool
-    /// load. Settings → Advanced.
-    #[serde(default = "turn::default_max_concurrent_turns")]
-    pub max_concurrent_turns: u32,
-    #[serde(default)]
-    pub workspace_dir: Option<String>,
-    /// Workspaces that were actually activated, newest first (capped at
-    /// `WORKSPACE_HISTORY_LIMIT`). Recorded by `apply_config`, so every route
-    /// that switches the workspace (Settings save, titlebar switch, backup
-    /// restore) feeds the same list; the titlebar indicator offers it as a menu.
-    #[serde(default)]
-    pub workspace_history: Vec<String>,
-    #[serde(default)]
-    pub logger_output: LoggerOutput,
-    #[serde(default)]
-    pub auto_accept_confirm_kinds: Vec<String>,
-    #[serde(default)]
-    pub theme: Option<String>,
-    /// Colour scheme layered on top of the light / dark theme
-    /// (`default`, `cream`, `macaron`). Persisted like `theme`; the backend
-    /// never interprets the value — the frontend turns it into `data-palette`.
-    #[serde(default)]
-    pub palette: Option<String>,
-    /// Frosted-glass level (`off`, `subtle`, `standard`, `strong`). Persisted
-    /// like `palette`; the backend never interprets the value — the frontend
-    /// turns it into `data-glass`, which selects the `--glass-*` token block
-    /// in App.css. Missing means `standard` (the design's own blur).
-    #[serde(default)]
-    pub glass_effect: Option<String>,
-    /// Chat transcript background photo, as an app-data-relative path
-    /// (`backgrounds/chat-background-<id>.<ext>`). `None` = the plain canvas.
-    /// Persisted like `palette`; the backend only copies / reads / deletes the
-    /// file (`background.rs`), the frontend turns its bytes into the
-    /// `--chat-bg-photo` token.
-    #[serde(default)]
-    pub chat_background: Option<String>,
-    /// UI language (`en`, `zh-CN`, `zh-TW`). Persisted so the frontend restores
-    /// it on startup; the backend never interprets the value.
-    #[serde(default)]
-    pub language: Option<String>,
-    /// Check the GitHub Releases API for a newer version when the app starts.
-    #[serde(default = "update::default_true")]
-    pub check_updates_on_startup: bool,
-    /// Log retention window in days for the request / interaction log tables
-    /// (`api_requests`, `interaction_log`). Older rows are dropped at startup
-    /// and when the monitor compacts the database. `0` keeps logs forever.
-    /// Chat history is never pruned.
-    #[serde(default = "db::default_log_retention_days")]
-    pub log_retention_days: u32,
-    /// How long the *text* of a log row is kept, in days. Past this window the
-    /// row stays — type, actor, tool name, duration, timestamp and the real
-    /// size + fingerprint in `metadata` — and only `input_data` / `output_data`
-    /// are dropped, so the Monitor's counts, token totals and tool ranking stay
-    /// exact while the bytes go early. Must be shorter than
-    /// `log_retention_days` to have any effect; `0` keeps the text for as long
-    /// as the row lives.
-    #[serde(default = "db::default_log_payload_retention_days")]
-    pub log_payload_retention_days: u32,
-    /// Per-payload budget (KiB) for one row of the log tables: the head and the
-    /// tail of `input_data` / `output_data` are kept, the middle is cut and
-    /// marked, and the payload's real size + fingerprint move into the row's
-    /// metadata.
-    ///
-    #[serde(default = "db::default_log_payload_max_kb")]
-    pub log_payload_max_kb: u32,
-    /// Record API rounds, tool output and MCP traffic into `interaction_log`.
-    ///
-    /// Off by default: one row keeps the whole prompt of the round, which is what
-    /// inflates `chat.db`, and only the interaction monitor reads it back. Session
-    /// history and the `api_requests` row of each round (response text + usage) keep
-    /// being written either way, so this switch narrows what is stored rather than
-    /// blanking the turn's own data.
-    #[serde(default = "db::default_log_interactions")]
-    pub log_interactions: bool,
-    /// Rewrite the database file (`VACUUM`) after a chat session is deleted,
-    /// so the rows just removed hand their disk space back right away instead
-    /// of at the next "Compact DB".
-    ///
-    /// Off by default: deleting rows never shrinks the file, but the rewrite
-    /// takes seconds on a multi-gigabyte database and temporarily needs free
-    /// disk space equal to its size.
-    #[serde(default)]
-    pub vacuum_after_session_delete: bool,
-    /// Also consider releases flagged as pre-release in the update check.
-    #[serde(default)]
-    pub include_prerelease_updates: bool,
-    /// Keep a single running instance: launching the app again focuses the
-    /// window that is already open instead of starting a second process.
-    ///
-    /// The plugin that enforces this is registered before the Tauri builder
-    /// exists (it must run first), so this value is read straight from
-    /// `config.json` at process start and a change applies on the next launch.
-    #[serde(default = "update::default_true")]
-    pub single_instance: bool,
-    /// Show a desktop notification card when a chat turn settles (done or
-    /// failed) while the window is minimized or not focused, and play the two
-    /// bundled sound cues alongside it (Settings → Run, "Allow
-    /// notifications"). The card is the app's own `notify` window (see
-    /// `notify.rs`), never an OS toast, so it follows the app's glass look.
-    #[serde(default = "update::default_true")]
-    pub notify_when_hidden: bool,
-    /// Passive injection accounting (Settings → Security). Older configs carry
-    /// no `security` object and get the defaults: on, 256 tokens.
-    #[serde(default)]
-    pub security: SecurityConfig,
-}
-
-impl Default for AppConfig {
-    fn default() -> Self {
-        Self {
-            api_base_url: "https://api.openai.com/v1".into(),
-            api_key: String::new(),
-            model: "gpt-4o-mini".into(),
-            model_catalog: vec!["gpt-4o-mini".to_string()],
-            model_settings: ModelSettings::default(),
-            ds_format: false,
-            conversation_id_header: None,
-            custom_headers: vec![],
-            model_context_lengths: HashMap::new(),
-            model_metadata: HashMap::new(),
-            model_reasoning_effort: HashMap::new(),
-            system_message: String::new(),
-            voice: VoiceConfig::default(),
-            selected_tools: vec![],
-            self_evolution_mode: false,
-            plugins_enabled: false,
-            background_tools: true,
-            image_compression_enabled: true,
-            image_compression_quality: image_compress::default_quality(),
-            image_compression_max_dimension: image_compress::default_max_dimension(),
-            enhanced_figures: true,
-            pin_model: false,
-            memory_hint: true,
-            main_agent_max_rounds: turn_guard::DEFAULT_MAIN_AGENT_MAX_ROUNDS,
-            main_agent_max_tool_calls: turn_guard::DEFAULT_MAIN_AGENT_MAX_TOOL_CALLS,
-            tool_failure_limit: turn_guard::DEFAULT_TOOL_FAILURE_LIMIT,
-            parallel_tools: true,
-            max_parallel_tools: DEFAULT_MAX_PARALLEL_TOOLS,
-            max_concurrent_turns: turn::DEFAULT_MAX_CONCURRENT_TURNS,
-            workspace_dir: None,
-            workspace_history: vec![],
-            logger_output: LoggerOutput::default(),
-            auto_accept_confirm_kinds: vec![],
-            theme: None,
-            palette: None,
-            glass_effect: None,
-            chat_background: None,
-            language: None,
-            check_updates_on_startup: true,
-            include_prerelease_updates: false,
-            log_retention_days: db::default_log_retention_days(),
-            log_payload_retention_days: db::default_log_payload_retention_days(),
-            log_payload_max_kb: db::default_log_payload_max_kb(),
-            log_interactions: db::default_log_interactions(),
-            vacuum_after_session_delete: false,
-            single_instance: true,
-            notify_when_hidden: true,
-            security: SecurityConfig::default(),
-        }
-    }
-}
-
-impl AppConfig {
-    /// Drop tool ids that were removed from the tool set.
-    ///
-    /// Called on every config write, on startup and whenever the config is
-    /// handed to the UI, so a hand-edited or stale `config.json` cannot keep a
-    /// retired tool selected.
-    fn strip_retired_tools(&mut self) {
-        self.migrate_tool_ids();
-        self.selected_tools
-            .retain(|tool| !RETIRED_TOOL_IDS.contains(&tool.as_str()));
-    }
-
-    /// Follow a tool id that moved into another tool, then de-duplicate.
-    ///
-    /// `run_cmd` was merged into `run_shell`. Dropping the old id outright
-    /// would take execution away from a selection that only ever carried
-    /// `run_cmd`, so the id is rewritten to its new home instead.
-    fn migrate_tool_ids(&mut self) {
-        for tool in self.selected_tools.iter_mut() {
-            if let Some((_, to)) = TOOL_ID_MIGRATIONS.iter().find(|(from, _)| *from == tool.as_str())
-            {
-                *tool = (*to).to_string();
-            }
-        }
-        let mut seen: Vec<String> = Vec::with_capacity(self.selected_tools.len());
-        self.selected_tools.retain(|tool| {
-            if seen.contains(tool) {
-                return false;
-            }
-            seen.push(tool.clone());
-            true
-        });
-    }
-
-    /// Force the self-evolution tools into the persisted selection.
-    ///
-    /// Called on every config write and on startup, so the invariant holds
-    /// even when the config was edited outside the app.
-    fn enforce_self_evolution_tools(&mut self) {
-        if !self.self_evolution_mode {
-            return;
-        }
-        for required in SELF_EVOLUTION_REQUIRED_TOOLS {
-            if !self.selected_tools.iter().any(|tool| tool == required) {
-                self.selected_tools.push(required.to_string());
-            }
-        }
-    }
-
-    /// Clamp the turn guards to their hard ceilings.
-    ///
-    /// Called on every config write (and on startup), so neither a hand-edited
-    /// `config.json` nor an imported backup can set a number the loops would
-    /// still have to iterate towards.
-    fn normalize_turn_limits(&mut self) {
-        self.main_agent_max_rounds = self
-            .main_agent_max_rounds
-            .min(turn_guard::MAX_MAIN_AGENT_ROUNDS);
-        self.main_agent_max_tool_calls = self
-            .main_agent_max_tool_calls
-            .min(turn_guard::MAX_MAIN_AGENT_TOOL_CALLS);
-        self.tool_failure_limit = self.tool_failure_limit.min(turn_guard::MAX_TOOL_FAILURE_LIMIT);
-        self.max_parallel_tools = self.max_parallel_tools.clamp(1, MAX_PARALLEL_TOOLS);
-        self.max_concurrent_turns = self
-            .max_concurrent_turns
-            .min(turn::MAX_CONCURRENT_TURNS);
-    }
-
-    /// Clamp the image-compression knobs to the range the UI exposes.
-    ///
-    /// The reader clamps too (`image_compress::Settings::normalized`), so a
-    /// hand-edited `config.json` is harmless either way; this keeps the value
-    /// the Settings panel shows identical to the one the requests use.
-    fn normalize_image_compression(&mut self) {
-        self.image_compression_quality = self
-            .image_compression_quality
-            .clamp(image_compress::MIN_QUALITY, image_compress::MAX_QUALITY);
-        self.image_compression_max_dimension = self.image_compression_max_dimension.clamp(
-            image_compress::MIN_MAX_DIMENSION,
-            image_compress::MAX_MAX_DIMENSION,
-        );
-    }
-
-    /// Drop a palette this build no longer ships.
-    ///
-    /// `sakura` was removed from the design system; an old `config.json` or a
-    /// backup restored from an earlier version still carries it. Mapping it to
-    /// `None` (the default scheme) means the UI never paints an attribute no
-    /// token block defines, and the next save writes the cleaned value back.
-    fn normalize_removed_palette(&mut self) {
-        if self.palette.as_deref() == Some("sakura") {
-            self.palette = None;
-        }
-    }
-
-    /// Record `path` as the most recent workspace.
-    ///
-    /// Called on every config write and once at startup (for the workspace we
-    /// just opened), so the list holds the workspaces that were really active
-    /// rather than the ones somebody typed in a form.
-    /// Windows paths compare case-insensitively, so entries are deduplicated
-    /// on the lowercased form while keeping the caller's spelling.
-    ///
-    /// Returns whether the list changed, so a caller that persists afterwards
-    /// can skip a pointless write.
-    ///
-    /// `pub(crate)` because the multi-instance exit path (`instance.rs`) merges
-    /// a shadow window's history back into this list.
-    pub(crate) fn remember_workspace(&mut self, path: &str) -> bool {
-        let path = path.trim();
-        if path.is_empty() {
-            return false;
-        }
-        let key = path.to_lowercase();
-        let already_newest = self
-            .workspace_history
-            .first()
-            .map(|entry| entry.trim().to_lowercase() == key)
-            .unwrap_or(false);
-        if already_newest {
-            return false;
-        }
-        self.workspace_history
-            .retain(|entry| entry.trim().to_lowercase() != key);
-        self.workspace_history.insert(0, path.to_string());
-        self.workspace_history.truncate(WORKSPACE_HISTORY_LIMIT);
-        true
-    }
-
-    /// The tool ids actually offered to the model.
-    ///
-    /// Self-evolution mode forces `file_actions` and `memory` on here, so a
-    /// hand-edited config or a stale in-memory selection can never take them
-    /// away from the assistant.
-    pub fn effective_tools(&self) -> Vec<String> {
-        let mut tools: Vec<String> = Vec::with_capacity(self.selected_tools.len() + 2);
-        for tool in &self.selected_tools {
-            // A moved id follows its new tool (`run_cmd` → `run_shell`).
-            let tool = TOOL_ID_MIGRATIONS
-                .iter()
-                .find(|(from, _)| *from == tool.as_str())
-                .map(|(_, to)| *to)
-                .unwrap_or(tool.as_str());
-            // … and an id with no successor is simply dropped.
-            if RETIRED_TOOL_IDS.contains(&tool) {
-                continue;
-            }
-            if !tools.iter().any(|existing| existing == tool) {
-                tools.push(tool.to_string());
-            }
-        }
-        if self.self_evolution_mode {
-            for required in SELF_EVOLUTION_REQUIRED_TOOLS {
-                if !tools.iter().any(|existing| existing == required) {
-                    tools.push(required.to_string());
-                }
-            }
-        }
-        // The plugin system is one switch: the owning tool must be in the
-        // payload whenever the mode is on, exactly like the self-evolution
-        // tools, or the per-plugin functions would be advertised next to a
-        // `plugin` control tool that cannot be called.
-        if self.plugins_enabled && !tools.iter().any(|existing| existing == "plugin") {
-            tools.push("plugin".to_string());
-        }
-        tools
-    }
-
-    /// Effective DS-Format state for a request against `model`.
-    ///
-    /// The manual switch covers every provider, but DeepSeek-family models
-    /// always get the normalization: their thinking mode rejects assistant
-    /// messages that do not carry `reasoning_content`, so asking the user to
-    /// flip a switch per model is a needless failure mode. The catalogue
-    /// vendor is checked as well, for gateways that expose a DeepSeek model
-    /// under a renamed id.
-    pub fn ds_format_for(&self, model: &str) -> bool {
-        self.ds_format
-            || llm_complete::is_deepseek_model(model)
-            || self
-                .model_metadata
-                .get(model)
-                .map(|meta| meta.vendor.to_ascii_lowercase().contains("deepseek"))
-                .unwrap_or(false)
-    }
-}
-
-/// A pending approval: what the UI shows and how the answer travels back.
-/// The payload stays until the wait ends, so a webview reload can restore the
-/// gate (`get_pending_confirm`) instead of leaving the turn blocked on an
-/// invisible dialog until the timeout.
-pub struct ConfirmPending {
-    pub request_id: String,
-    /// The conversation whose turn is blocked. The gate is routed by it, and a
-    /// stale answer can only ever consume its own request.
-    pub session_id: String,
-    pub payload: serde_json::Value,
-    pub tx: tokio::sync::oneshot::Sender<ToolConfirmation>,
-}
-
-/// Serialized user decisions: tool confirmation, the `todos ask` form and
-/// external-agent approval. Every slot holds one sender, so a second request
-/// queues on the gate instead of overwriting the pending dialog.
-///
-/// The gates are keyed by conversation and shared by all three kinds. They used
-/// to be app-wide, which meant a background turn's approval queued behind the
-/// dialog the user was looking at; its timeout then read as "the user said no",
-/// and nothing on screen ever said so. They were also one lock per *kind*, so a
-/// question form and an approval card could be open in the same conversation at
-/// once — the transcript renders one gate per conversation, so one of the two
-/// was invisible until its ceiling. A conversation asks one thing at a time,
-/// whatever the kind; two conversations never wait for each other.
-pub struct ConfirmState {
-    /// One-shot channel sender used to relay the user's confirm/deny response
-    /// back to a waiting `execute_tool` call, keyed by conversation. Stores the
-    /// request_id alongside the sender so a stale confirmation can never
-    /// approve the wrong command.
-    pub sender: Mutex<std::collections::HashMap<String, ConfirmPending>>,
-    /// The gate lock of each conversation (see [`ConfirmState::gate`]).
-    gates: tokio::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    /// Pending `todos ask` form: the payload the UI shows (kept so a webview
-    /// reload can restore the panel via `get_pending_todo_ask`) plus the
-    /// one-shot sender that carries the user's answers back to the blocked
-    /// tool call. Addressed by `request_id`, keyed by conversation.
-    pub todo_ask: Mutex<std::collections::HashMap<String, TodoAskPending>>,
-    /// External-agent ids (`cli` / `cloud`) the user already approved in this
-    /// app run. Each such agent asks once, then runs without prompting until
-    /// restart — unless its `require_approval` switch is off.
-    pub external_confirmed: Mutex<std::collections::HashSet<String>>,
-}
-
-impl ConfirmState {
-    /// The single gate of one conversation: an approval card, a `todos ask`
-    /// form and an external-agent approval all queue here.
-    ///
-    /// The queue *is* the point — the transcript shows one gate per
-    /// conversation, so two open at once would hide one of them. Another
-    /// conversation never waits for it.
-    pub async fn gate(&self, session_id: &str) -> Arc<tokio::sync::Mutex<()>> {
-        per_conversation(&self.gates, session_id).await
-    }
-}
-
-impl Default for ConfirmState {
-    fn default() -> Self {
-        Self {
-            sender: Mutex::new(std::collections::HashMap::new()),
-            gates: tokio::sync::Mutex::new(std::collections::HashMap::new()),
-            todo_ask: Mutex::new(std::collections::HashMap::new()),
-            external_confirmed: Mutex::new(std::collections::HashSet::new()),
-        }
-    }
-}
-
-/// Get (or create) the gate lock of one conversation, pruning the ones nothing
-/// holds any more.
-async fn per_conversation(
-    map: &tokio::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    session_id: &str,
-) -> Arc<tokio::sync::Mutex<()>> {
-    let mut map = map.lock().await;
-    // A lock only the map references belongs to a conversation with no dialog
-    // open: dropping it keeps the map from growing with every chat this run
-    // ever ran a tool in.
-    if map.len() > 32 {
-        map.retain(|_, lock| Arc::strong_count(lock) > 1);
-    }
-    Arc::clone(map.entry(session_id.to_string()).or_default())
-}
-
-pub struct AppState {
-    pub config: Mutex<AppConfig>,
-    pub config_path: PathBuf,
-    /// Which window this is — primary (owns the shared config) or a shadow
-    /// running on a private copy (see `instance.rs`).
-    pub instance: instance::Instance,
-    pub workspace_dir: Mutex<PathBuf>,
-    pub mcp_servers_path: PathBuf,
-    pub agents_config_path: PathBuf,
-    pub db: Mutex<Connection>,
-    pub logger: Mutex<AppLogger>,
-    /// The running [`turn::LlmTurn`] bases, keyed by session id. Several
-    /// conversations can run a turn at once (new chat while a reply streams);
-    /// a new turn in the SAME session supersedes the old one — its flag is set
-    /// permanently, so a superseded turn keeps polling its own dead flag and
-    /// can never be resurrected. Stop pressed while idle cannot leak into the
-    /// next turn either: the next turn installs its own flag.
-    pub turns: turn::TurnRegistry,
-    /// Cancellation slot of the silent evolution-maintenance turn (the
-    /// empty-state "nap face"). `Some(flag)` while a pass is running; a new
-    /// pass is refused until it clears. Separate from the chat turn registry
-    /// on purpose: the maintenance turn must never share a cancel flag or the
-    /// `chat-*` event stream with a real chat turn.
-    pub evolution_maintenance: Mutex<Option<Arc<AtomicBool>>>,
-    /// Monotonic id for the injection window of every chat turn.
-    pub turn_seq: AtomicU64,
-    /// Everything that blocks on a user decision: tool confirmation, the
-    /// `todos ask` form and external-agent approval. Grouped because they share
-    /// one rule — at most one dialog at a time — and must not be scattered
-    /// across the rest of the application state.
-    pub confirm: ConfirmState,
-    /// Per-server diagnostic log buffer (in-memory ring buffer, last
-    /// `MAX_MCP_LOG_ENTRIES` entries per server). Populated by mcp.rs at
-    /// every save / test / tool call so the UI can show what happened.
-    pub mcp_logs: std::sync::Arc<
-        Mutex<std::collections::HashMap<String, std::collections::VecDeque<mcp::McpLogEntry>>>,
-    >,
-    /// Server IDs whose current test has been cancelled by the user.
-    pub mcp_cancelled_tests: std::sync::Arc<Mutex<std::collections::HashSet<String>>>,
-    /// Live stdio MCP child processes, keyed by server id. Held as a Tokio
-    /// mutex so async tasks can lock across await points.
-    pub mcp_children: std::sync::Arc<
-        tokio::sync::Mutex<std::collections::HashMap<String, mcp::StdioProcessHandle>>,
-    >,
-    /// Monotonic revision of the MCP registry (`mcp_servers.json`).
-    ///
-    /// Bumped by every entry change (`save_mcp_server`, `delete_mcp_server`,
-    /// `mcp::upsert_server` / `remove_server`). `chat_completion` captures it
-    /// when it assembles the tool payload and rebuilds that payload at the next
-    /// request boundary when it changed — that is what makes a server created
-    /// and enabled by the `mcp_self` tool usable inside the *same* turn.
-    pub mcp_revision: AtomicU64,
-    /// Long-lived background children started by `run_shell run_type="serve"`.
-    /// Killed on demand by the tool and automatically at app exit.
-    pub serve_processes: tools::serve::ServeRegistry,
-    /// Plugin system: the message bus, the per-plugin instance pools and the
-    /// per-plugin log / event rings. Workspace-scoped: a switch stops every
-    /// instance and the next call re-spawns it rooted in the new tree.
-    pub plugins: plugins::PluginHost,
-    /// Cross-conversation file race protection for `file_actions`: per-path
-    /// write locks plus stale-write detection (another conversation modified
-    /// a file after this session last read it → the write is refused with a
-    /// re-read instruction). In-memory, cleared on restart.
-    pub file_locks: tools::file_locks::FileLockRegistry,
-    /// Shared cross-session activity feed: which conversation holds which
-    /// path right now, what was touched recently, and a bounded ring of write
-    /// events. The `file_actions` guard feeds it, the `session_activity` tool
-    /// and the History panel read it. In-memory, cleared on restart.
-    pub session_activity: std::sync::Arc<tools::session_activity::SessionActivityRegistry>,
-    /// Turn-scoped background tool tasks (`run_in_background: true`). Their
-    /// finished results are injected into the conversation at the next request
-    /// boundary; the whole session is torn down when the turn ends.
-    pub background_tasks: tools::background::BackgroundRegistry,
-    /// Session-scoped memories: session_id -> key -> JSON entry.
-    pub session_memories: Mutex<
-        std::collections::HashMap<String, std::collections::HashMap<String, serde_json::Value>>,
-    >,
-    /// Tools disabled for the rest of a chat session after repeated failures
-    /// (Settings → Advanced). Shared by the main agent, its helper and every
-    /// sub-agent of the session; in-memory only, cleared when the limit is
-    /// reconfigured or the app exits.
-    pub tool_guard: turn_guard::ToolFailureGuard,
-    /// Where the launch-time database pass stands (see `db::startup_maintenance`).
-    /// The boot veil waits on it: `get_startup_maintenance_state` reads this,
-    /// the `startup-maintenance` event follows it, and because the pass claims
-    /// `checking` synchronously in `setup`, a webview that loads mid-pass is
-    /// never told "idle". In-memory only — it describes *this* launch.
-    pub startup_maintenance: Mutex<db::MaintenanceState>,
-}
-
-impl AppState {
-    /// Hidden workspace state root (`<workspace>/.data`).
-    pub fn data_dir(&self) -> PathBuf {
-        workspace::data_root(&crate::util::lock_recover(&self.workspace_dir))
-    }
-
-    /// Active workspace SQLite database (`<workspace>/.data/chat.db`).
-    pub fn db_path(&self) -> PathBuf {
-        workspace::db_path(&crate::util::lock_recover(&self.workspace_dir))
-    }
-
-    /// Active workspace skill status file (`<workspace>/.data/skills.status`).
-    pub fn skills_status_path(&self) -> PathBuf {
-        workspace::skills_status_path(&crate::util::lock_recover(&self.workspace_dir))
-    }
-
-    /// Current MCP registry revision (see `AppState::mcp_revision`).
-    pub fn mcp_revision(&self) -> u64 {
-        self.mcp_revision.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    /// Mark the MCP registry as changed, so an in-flight turn rebuilds its MCP
-    /// tool segment at the next request boundary.
-    pub fn bump_mcp_revision(&self) -> u64 {
-        self.mcp_revision
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-            + 1
-    }
-
-    /// Construct and publish the [`turn::LlmTurn`] base for a new chat turn:
-    /// mints the monotonic window id, freezes the configuration into the base
-    /// and enforces the concurrency limit (a superseding turn of the same
-    /// session does not count as a new slot). The injection inbox is owned by
-    /// the base, so a previous turn's undelivered items can never be drained
-    /// by this one.
-    ///
-    /// The refusal is typed ([`turn::StartRefused`]): an admission refusal is
-    /// transient and the caller retries, which wire text alone could not say.
-    pub fn begin_turn(
-        &self,
-        app: AppHandle,
-        session_id: &str,
-        turn_id: &str,
-        model: &str,
-        config: AppConfig,
-    ) -> Result<Arc<turn::LlmTurn>, turn::StartRefused> {
-        let window_id = self
-            .turn_seq
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let max_concurrent = config.max_concurrent_turns;
-        let base = self.turns.begin(
-            app,
-            session_id,
-            window_id,
-            turn_id,
-            model,
-            config,
-            max_concurrent,
-        )?;
-        self.note_open_turn(session_id, turn_id, model);
-        Ok(base)
-    }
-
-    /// Record a published turn in the on-disk ledger (`db::open_turns`).
-    ///
-    /// Best effort by design: the ledger exists so a *later* launch can tell
-    /// that the turn never ended, so a failed write costs that record and
-    /// nothing else — never the turn the user just started.
-    fn note_open_turn(&self, session_id: &str, turn_id: &str, model: &str) {
-        // No id, nothing to key on: an old client that never minted one simply
-        // goes unrecorded, exactly as before this ledger existed.
-        if turn_id.is_empty() {
-            return;
-        }
-        // The guard is dropped before anything logs: the logger and the database
-        // are independent locks and this module never nests them.
-        let failed = match self.db.lock() {
-            Ok(db) => db::open_turn(
-                &db,
-                turn_id,
-                session_id,
-                model,
-                std::process::id(),
-                util::now_ms(),
-            )
-            .err(),
-            // A poisoned connection is the caller's problem to report; the
-            // ledger simply does not learn about this turn.
-            Err(_) => return,
-        };
-        if let Some(err) = failed {
-            if let Ok(logger) = self.logger.lock() {
-                logger.log(
-                    "WARN",
-                    &format!(
-                        "could not record the open turn: session_id={session_id}, error={err}"
-                    ),
-                );
-            }
-        }
-    }
-
-    /// Forget a turn's ledger row (`db::open_turns`), warning if it cannot.
-    ///
-    /// Called from the one place a turn is unpublished, so the row and the
-    /// registry entry disappear together on every exit path.
-    pub(crate) fn close_open_turn(&self, turn_id: &str) {
-        if turn_id.is_empty() {
-            return;
-        }
-        let failed = match self.db.lock() {
-            Ok(db) => db::close_turn(&db, turn_id).err().map(|err| err.to_string()),
-            Err(_) => Some("database lock poisoned".to_string()),
-        };
-        if let Some(err) = failed {
-            if let Ok(logger) = self.logger.lock() {
-                logger.log(
-                    "WARN",
-                    &format!("could not close the open turn: turn_id={turn_id}, error={err}"),
-                );
-            }
-        }
-    }
-
-    /// Hand a reserved session back after a failure before the turn started.
-    ///
-    /// The registry entry and its ledger row go together: a turn that never ran
-    /// must not look, to the next launch, like one that was interrupted.
-    pub fn release_turn(&self, session_id: &str, turn_id: &str) {
-        if self.turns.release(session_id, turn_id) {
-            self.close_open_turn(turn_id);
-        }
-    }
-
-    /// [`Self::begin_turn`] for a caller that must not supersede the user's
-    /// turn: the session's existing turn is refused (`session_busy`) instead of
-    /// stopped. The IPC bridge uses this so a plugin cannot take a conversation
-    /// away from the person typing in it.
-    pub fn begin_turn_exclusive(
-        &self,
-        app: AppHandle,
-        session_id: &str,
-        turn_id: &str,
-        model: &str,
-        config: AppConfig,
-    ) -> Result<Arc<turn::LlmTurn>, turn::StartRefused> {
-        let window_id = self
-            .turn_seq
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let max_concurrent = config.max_concurrent_turns;
-        let base = self.turns.begin_exclusive(
-            app,
-            session_id,
-            window_id,
-            turn_id,
-            model,
-            config,
-            max_concurrent,
-        )?;
-        self.note_open_turn(session_id, turn_id, model);
-        Ok(base)
-    }
-
-    /// [`Self::begin_turn`] for the caller that reserved this session with
-    /// [`Self::begin_turn_exclusive`]: it replaces **that** reservation, and a
-    /// session somebody else took in the meantime is refused (`session_busy`)
-    /// instead of stopped.
-    ///
-    /// The reservation never locked the session — a `begin_turn` from the window
-    /// supersedes it legitimately — so "still ours" is decided under the
-    /// registry lock inside `adopt`, not by the order of two calls here.
-    pub fn adopt_turn(
-        &self,
-        app: AppHandle,
-        session_id: &str,
-        turn_id: &str,
-        model: &str,
-        config: AppConfig,
-    ) -> Result<Arc<turn::LlmTurn>, turn::StartRefused> {
-        let window_id = self
-            .turn_seq
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let max_concurrent = config.max_concurrent_turns;
-        let base = self.turns.adopt(
-            app,
-            session_id,
-            window_id,
-            turn_id,
-            model,
-            config,
-            max_concurrent,
-        )?;
-        self.note_open_turn(session_id, turn_id, model);
-        Ok(base)
-    }
-}
-
-/// The answer to an approval gate.
-#[derive(Clone, Debug, Default)]
-pub struct ToolConfirmation {
-    pub confirmed: bool,
-    /// The gate closed with **nobody answering**: the prompt hit its ceiling, or
-    /// the turn was stopped while it was open. Not a refusal, and it must never
-    /// be reported as one — "the user said no" puts a decision in the user's
-    /// mouth that they never made, and a goal that reads it ends for no visible
-    /// reason. Every caller says which of the two happened.
-    pub unanswered: bool,
-    pub username: Option<String>,
-    pub password: Option<String>,
-}
-
-/// A pending `todos ask` form: what the UI shows and how the answers travel
-/// back to the blocked tool call. `tx` is consumed by the first reply; the
-/// payload stays until the wait ends so a webview reload can restore the
-/// panel (`get_pending_todo_ask`).
-pub struct TodoAskPending {
-    pub request_id: String,
-    pub payload: serde_json::Value,
-    pub tx: Option<tokio::sync::oneshot::Sender<todos::TodoAskReply>>,
-}
-
 // ─── Config commands ──────────────────────────────────────────────────────────
 
 pub(crate) fn get_config(state: State<'_, AppState>) -> AppConfig {
@@ -1797,7 +737,10 @@ pub(crate) fn get_pending_confirms(state: State<'_, AppState>) -> Vec<serde_json
     let Ok(slots) = state.confirm.sender.lock() else {
         return Vec::new();
     };
-    slots.values().map(|pending| pending.payload.clone()).collect()
+    slots
+        .values()
+        .map(|pending| pending.payload.clone())
+        .collect()
 }
 
 /// The frontend's answer to a pending `todos ask` form. `answers` carries one
@@ -1843,7 +786,10 @@ pub(crate) fn get_pending_todo_asks(state: State<'_, AppState>) -> Vec<serde_jso
     let Ok(slots) = state.confirm.todo_ask.lock() else {
         return Vec::new();
     };
-    slots.values().map(|pending| pending.payload.clone()).collect()
+    slots
+        .values()
+        .map(|pending| pending.payload.clone())
+        .collect()
 }
 
 pub(crate) fn get_workspace_dir(state: State<'_, AppState>) -> String {
@@ -1932,7 +878,9 @@ pub(crate) struct WorkspaceHistoryEntry {
 /// never rebuilds it from `AppConfig`: that only knows `workspace_dir: None`
 /// for the default workspace, not the path it resolves to.
 pub(crate) fn workspace_history_entries(state: State<'_, AppState>) -> Vec<WorkspaceHistoryEntry> {
-    let current = crate::util::lock_recover(&state.workspace_dir).to_string_lossy().to_string();
+    let current = crate::util::lock_recover(&state.workspace_dir)
+        .to_string_lossy()
+        .to_string();
     let config = crate::util::lock_recover(&state.config);
     config
         .workspace_history
@@ -1999,275 +947,6 @@ pub(crate) fn save_markdown_file(path: String, content: String) -> Result<(), St
 }
 
 // ─── Entry point ─────────────────────────────────────────────────────────────
-
-/// `dirs::data_dir()/<identifier>` — the path `app.path().app_data_dir()`
-/// resolves to (Tauri's `PathResolver::app_data_dir` uses `dirs::data_dir()`,
-/// *not* the local variant; on Windows that is `%APPDATA%`, i.e. Roaming).
-///
-/// Needed *before* Tauri exists: the single-instance plugin and the primary
-/// lock are both decided at process start, long before `setup` runs. If this
-/// ever disagrees with Tauri, `setup` re-claims under the real directory — a
-/// mismatch here would otherwise read (and seed) a default config in a
-/// directory the app does not use.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-fn app_data_dir_before_tauri(identifier: &str) -> Option<PathBuf> {
-    dirs::data_dir().map(|dir| dir.join(identifier))
-}
-
-/// Just the one field the plugin wiring needs, so a config that is missing,
-/// half-written, or from an older version falls back to the default instead of
-/// failing to parse.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-#[derive(Deserialize)]
-struct SingleInstanceProbe {
-    #[serde(default = "update::default_true")]
-    single_instance: bool,
-}
-
-/// The persisted `single_instance` switch, readable *before* Tauri exists.
-///
-/// The plugin decides at registration time whether a second process is
-/// terminated, so the flag cannot come from `AppState` (managed in `setup`,
-/// after the builder). `dirs::data_dir()/identifier` is the same path
-/// `app.path().app_data_dir()` resolves to.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-#[allow(dead_code)] // release-only: debug builds never register the plugin
-fn persisted_single_instance(identifier: &str) -> bool {
-    let Some(data_dir) = app_data_dir_before_tauri(identifier) else {
-        return true;
-    };
-    fs::read_to_string(data_dir.join("config.json"))
-        .ok()
-        .and_then(|raw| serde_json::from_str::<SingleInstanceProbe>(&raw).ok())
-        .map(|probe| probe.single_instance)
-        .unwrap_or(true)
-}
-
-/// Bring the window of the already-running instance back to the front.
-///
-/// Only setters are sent, with no state probe (`unminimize` runs
-/// unconditionally): on Windows the plugin invokes this callback on the main
-/// thread from a `WM_COPYDATA` handler, where Tauri dispatches window messages
-/// inline. Windows lets `set_focus` succeed because the second instance hands
-/// over the foreground right (`AllowSetForegroundWindow`) before the plugin
-/// exits it.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-#[allow(dead_code)] // release-only: debug builds never register the plugin
-fn focus_main_window(app: &AppHandle) {
-    #[cfg(target_os = "macos")]
-    let _ = app.show();
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
-}
-
-// ─── Window backdrop (frosted glass) ─────────────────────────────────────────
-
-/// Paint the window-level backdrop for one frosted-glass level and report what
-/// ended up in effect.
-///
-/// A webview can blur only its own pixels, so the desktop seen *through* the
-/// window can only be blurred by the compositor: Mica on Windows 11, Acrylic
-/// on Windows 10 (where the Mica call fails) and an `NSVisualEffectView` sheet
-/// on macOS. The returned kind is what the frontend writes to
-/// `<html data-vibrancy>`; `None` means no backdrop is in effect and the app
-/// keeps its opaque canvas — which is also the only safe answer on a platform
-/// without a supported backdrop, because a transparent window with nothing
-/// behind it would show the raw, unblurred desktop.
-///
-/// The backdrop itself stays nearly colourless: the density of each level
-/// lives in `--c-window` (`src/App.css`), so every backend lands on the same
-/// contrast and the level can be changed without touching the native side.
-#[cfg(target_os = "windows")]
-fn apply_window_backdrop(
-    window: &tauri::WebviewWindow,
-    level: &str,
-    dark: bool,
-) -> Option<&'static str> {
-    use window_vibrancy::{apply_acrylic, apply_mica, clear_acrylic, clear_mica};
-
-    if level == "off" {
-        // Clear both, so switching the switch off never leaves the previous
-        // backdrop behind on a host that only supports one of them.
-        let _ = clear_mica(window);
-        let _ = clear_acrylic(window);
-        return None;
-    }
-
-    // Acrylic before Mica, deliberately. Mica only samples the wallpaper, so
-    // against a plain background the frame reads as a flat pane — the glass
-    // this app sells is "what is behind the window is blurred", and that is
-    // DWMSBT_TRANSIENTWINDOW (Acrylic), the same backdrop the Windows 11
-    // flyouts use. `apply_mica` still runs first for its side effect: it is
-    // the only call that sets DWMWA_USE_IMMERSIVE_DARK_MODE, which makes the
-    // Acrylic tint follow the *app* theme instead of the system one, and the
-    // Acrylic call then replaces the Mica backdrop it left behind.
-    let mica = apply_mica(window, Some(dark)).is_ok();
-    // The colour only reaches the legacy Windows 10 v1809+ path; the Windows
-    // 11 system backdrop is tinted by the OS, so this stays a light wash.
-    let tint: (u8, u8, u8, u8) = if dark {
-        (18, 18, 18, 120)
-    } else {
-        (250, 250, 250, 120)
-    };
-    if apply_acrylic(window, Some(tint)).is_ok() {
-        return Some("acrylic");
-    }
-    if mica {
-        return Some("mica");
-    }
-    None
-}
-
-/// The desktop toast's corner radius — `--r-toast: 8px` in `src/App.css`.
-///
-/// The card is the one window the app asks DWM to round (`round_window` in
-/// `notify.rs`, `DWMWCP_ROUND`), and 8px is the OS's own radius there, so the
-/// card's painted corner, its backdrop and its window silhouette share one
-/// corner. The main frame is not in this class — see `FRAME_CORNER_RADIUS`.
-#[cfg(target_os = "macos")]
-pub(crate) const WINDOW_CORNER_RADIUS: f64 = 8.0;
-
-/// The main frame's corner radius — `--r-window: 4px` in `src/App.css`.
-///
-/// A frameless window has no OS-drawn corner (Windows leaves it square; DWM
-/// rounds only the toast above), so the frame's silhouette is painted by the
-/// webview: `<html data-window="frame">` clips the whole window with
-/// `clip-path: inset(0 round var(--r-window))`
-/// (`docs/agents/interface-design.md` → *Radii*). macOS is the one platform
-/// where a *native* surface carries a corner too — the vibrancy sheet sits
-/// behind the webview — so the sheet is told the same value; otherwise 4px of
-/// its arc would show outside the painted corner.
-#[cfg(target_os = "macos")]
-pub(crate) const FRAME_CORNER_RADIUS: f64 = 4.0;
-
-/// macOS twin of the Windows backdrop above: AppKit's `NSVisualEffectView`.
-///
-/// The frame is transparent on macOS only because `macos-private-api` is on
-/// (`tauri` feature in `Cargo.toml` + `app.macOSPrivateApi` in
-/// `tauri.conf.json`, which compiles wry's private `drawsBackground` KVC off);
-/// this sheet is what the `--c-window` tint then sits on.
-#[cfg(target_os = "macos")]
-fn apply_window_backdrop(
-    window: &tauri::WebviewWindow,
-    level: &str,
-    dark: bool,
-) -> Option<&'static str> {
-    use window_vibrancy::{
-        apply_vibrancy, clear_vibrancy, NSVisualEffectMaterial, NSVisualEffectState,
-    };
-
-    // The material takes its tone from the *app appearance*, not from this
-    // app's own light/dark switch (a CSS decision), so a forced dark theme over
-    // a light system would sit on a light-tinted blur. Pinning the appearance is
-    // the macOS counterpart of what `apply_mica` does in the Windows branch
-    // (`DWMWA_USE_IMMERSIVE_DARK_MODE`). Theme is app-wide on macOS.
-    //
-    // Pinned only for an explicit `light` / `dark` choice. Under `auto` — the
-    // default, and what a config with no `theme` means — the appearance has to
-    // stay unset: the webview's `prefers-color-scheme` inherits from it, and the
-    // OS-follow listener in `App.tsx` reads that query, so a pinned appearance
-    // would freeze the app at the value it was pinned with.
-    let explicit = matches!(
-        window
-            .app_handle()
-            .try_state::<crate::AppState>()
-            .and_then(|state| crate::util::lock_recover(&state.config).theme.clone())
-            .as_deref(),
-        Some("dark") | Some("light")
-    );
-    let _ = window.set_theme(if explicit {
-        Some(if dark {
-            tauri::Theme::Dark
-        } else {
-            tauri::Theme::Light
-        })
-    } else {
-        None
-    });
-
-    // `apply_vibrancy` inserts one more sheet per call and the level is re-applied
-    // on every live preview and theme change, so clear first: the call is O(1)
-    // and returns `Ok(false)` when nothing was there.
-    let _ = clear_vibrancy(window);
-    if level == "off" {
-        // Same intent as the Windows branch: "off" leaves no previous backdrop
-        // behind.
-        return None;
-    }
-
-    // `UnderWindowBackground` blurs what is *behind the window* — the desktop
-    // and any window under it — which is the promise the frame's glass makes
-    // (`WindowBackground` reads as a lighter window fill and `HudWindow` forces
-    // its own dark tone). The state follows the window, so an inactive app
-    // greys out the way the system's own glass does; the density per level
-    // stays in `--c-window`, exactly as on Windows.
-    apply_vibrancy(
-        window,
-        NSVisualEffectMaterial::UnderWindowBackground,
-        Some(NSVisualEffectState::FollowsWindowActiveState),
-        // A frameless macOS window is not rounded by the OS, so the sheet
-        // carries the radius and the silhouette matches the painted frame
-        // (`--r-window`, clipped on `<html>` in `src/App.css`).
-        Some(FRAME_CORNER_RADIUS),
-    )
-    .ok()
-    .map(|()| "vibrancy")
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn apply_window_backdrop(
-    _window: &tauri::WebviewWindow,
-    _level: &str,
-    _dark: bool,
-) -> Option<&'static str> {
-    // No window backdrop on Linux: the config promises a glass level, not a
-    // platform feature — the blur behind a window belongs to the WM (KWin and
-    // Hyprland ship one, GNOME/Mutter ships none) and a transparent window with
-    // no backdrop would show the desktop unblurred behind the chrome.
-    None
-}
-
-/// Re-apply the window backdrop for a frosted-glass level (`off`, `subtle`,
-/// `standard`, `strong`) and the theme it should match.
-///
-/// Returns the kind now in effect (`mica` / `acrylic` / `vibrancy`) or `None`;
-/// the frontend writes that to `<html data-vibrancy>`, which is the only switch
-/// that turns the translucent window tokens on. Called on startup (see `setup`)
-/// and from Settings → Appearance, including the live preview.
-pub(crate) fn set_window_vibrancy(
-    window: tauri::WebviewWindow,
-    level: String,
-    dark: bool,
-) -> Option<String> {
-    // The notification card follows the same glass level / theme tint; the
-    // fire-and-forget result only feeds the card's own attribute handling.
-    notify::apply_notify_backdrop(window.app_handle());
-    apply_window_backdrop(&window, &level, dark).map(str::to_string)
-}
-
-/// Create the one visible window.
-///
-/// Mirrors what `tauri.conf.json` used to declare under `app.windows` — that
-/// array is empty now, so Tauri creates nothing itself and a failure comes back
-/// as a `Result` we can report instead of `panic!("Failed to setup app: {e}")`,
-/// whose message a `windows_subsystem = "windows"` build has nowhere to print.
-fn create_main_window(app: &mut tauri::App) -> Result<tauri::WebviewWindow, tauri::Error> {
-    tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
-        .title("Rabbit Chat Studio")
-        .inner_size(1000.0, 720.0)
-        .min_inner_size(800.0, 500.0)
-        .decorations(false)
-        .shadow(true)
-        // Transparent on all three desktops, so the frame's glass has a native
-        // backdrop to show through (`apply_window_backdrop`). On macOS the call
-        // only exists because the `macos-private-api` feature is on; without it
-        // this line is a compile error there, not a fallback.
-        .transparent(true)
-        .build()
-}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -3208,205 +1887,6 @@ pub fn run() {
 mod tests {
     use super::*;
 
-    /// The single-instance switch is read from `config.json` before Tauri
-    /// starts, so the probe must tolerate a config that predates the field.
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    #[test]
-    fn single_instance_probe_defaults_on_and_reads_the_switch() {
-        let legacy: SingleInstanceProbe = serde_json::from_str(r#"{"model":"gpt-4o-mini"}"#)
-            .expect("a partial config still parses");
-        assert!(legacy.single_instance, "a missing field means enabled");
-
-        let off: SingleInstanceProbe =
-            serde_json::from_str(r#"{"single_instance":false}"#).expect("the switch parses");
-        assert!(!off.single_instance);
-    }
-
-    /// The voice layer is on by default, so an existing config.json (which has
-    /// no `voice` key at all) keeps working and simply gains the block.
-    #[test]
-    fn voice_defaults_on_for_a_config_that_predates_it() {
-        let legacy: AppConfig = serde_json::from_str(
-            r#"{"api_base_url":"http://localhost/v1","api_key":"","model":"m"}"#,
-        )
-        .expect("a config without `voice` still parses");
-        assert!(legacy.voice.enabled);
-        assert_eq!(legacy.voice.intensity, "natural");
-        assert_eq!(legacy.voice.tier(), 1);
-
-        // A partial `voice` object fills only what it names.
-        let partial: AppConfig = serde_json::from_str(
-            r#"{"api_base_url":"http://localhost/v1","api_key":"","model":"m",
-                "voice":{"intensity":"warm"}}"#,
-        )
-        .expect("a partial voice block parses");
-        assert!(partial.voice.enabled);
-        assert_eq!(partial.voice.tier(), 2);
-    }
-
-    /// Values this build has no words for are dropped instead of rendered:
-    /// a hand-edited config cannot ask the prompt for a tier or mood that does
-    /// not exist.
-    #[test]
-    fn voice_normalize_rejects_unknown_tier_and_mood() {
-        let mut voice = VoiceConfig {
-            enabled: true,
-            intensity: "  WARM ".into(),
-            mood: "grumpy".into(),
-            proactive: true,
-        };
-        voice.normalize();
-        assert_eq!(voice.intensity, "warm");
-        assert_eq!(voice.tier(), 2);
-        assert_eq!(voice.mood, "", "an unknown mood renders no mood line");
-
-        voice.intensity = "loud".into();
-        voice.mood = "Cheerful".into();
-        voice.normalize();
-        assert_eq!(voice.intensity, "natural");
-        assert_eq!(voice.mood, "cheerful");
-    }
-
-    /// Self-evolution mode owns `file_actions` and `memory`: the assistant
-    /// must be able to edit its own skills and to remember what it learned.
-    #[test]
-    fn self_evolution_forces_the_file_and_memory_tools() {
-        let mut config = AppConfig::default();
-        config.selected_tools = vec!["run_cmd".to_string()];
-        config.self_evolution_mode = true;
-
-        config.enforce_self_evolution_tools();
-        assert!(config.selected_tools.contains(&"file_actions".to_string()));
-        assert!(config.selected_tools.contains(&"memory".to_string()));
-        assert!(config.selected_tools.contains(&"run_cmd".to_string()));
-
-        // Enforcing twice must not duplicate the entries.
-        config.enforce_self_evolution_tools();
-        assert_eq!(
-            config
-                .selected_tools
-                .iter()
-                .filter(|tool| *tool == "file_actions")
-                .count(),
-            1
-        );
-    }
-
-    /// A hand-edited config that drops the tools cannot take them away from
-    /// the model while the mode is on.
-    #[test]
-    fn retired_tools_are_dropped_and_moved_ids_follow_their_tool() {
-        let mut config = AppConfig::default();
-        config.selected_tools = vec![
-            "run_cmd".to_string(),
-            "run_shell".to_string(),
-            "knowledge_graph".to_string(),
-            "memory".to_string(),
-        ];
-
-        config.strip_retired_tools();
-        // `run_cmd` follows its merge into `run_shell` and collapses into the
-        // entry that was already there; `knowledge_graph` is simply dropped.
-        assert_eq!(
-            config.selected_tools,
-            vec!["run_shell".to_string(), "memory".to_string()]
-        );
-
-        // `effective_tools` is the last line of defence for a stale in-memory
-        // selection that never went through `strip_retired_tools`.
-        config.selected_tools.push("knowledge_graph".to_string());
-        config.selected_tools.push("run_cmd".to_string());
-        let tools = config.effective_tools();
-        assert!(!tools.contains(&"knowledge_graph".to_string()));
-        assert!(!tools.contains(&"run_cmd".to_string()));
-        assert_eq!(
-            tools.iter().filter(|tool| *tool == "run_shell").count(),
-            1,
-            "the moved id must not duplicate the tool: {tools:?}"
-        );
-    }
-    /// A `config.json` written by an older version still parses: the removed
-    /// knowledge graph settings are ignored instead of failing deserialization.
-    #[test]
-    fn legacy_graph_settings_are_ignored() {
-        let config: AppConfig = serde_json::from_str(
-            r#"{
-                "api_base_url": "https://api.openai.com/v1",
-                "api_key": "sk-test",
-                "model": "gpt-4o-mini",
-                "selected_tools": ["run_cmd", "knowledge_graph"],
-                "kg_engine": "neo4j",
-                "neo4j_uri": "bolt://db:7687",
-                "neo4j_user": "neo4j",
-                "neo4j_password": "secret"
-            }"#,
-        )
-        .expect("a legacy config still parses");
-
-        assert_eq!(
-            config.selected_tools,
-            vec!["run_cmd".to_string(), "knowledge_graph".to_string()]
-        );
-    }
-
-    #[test]
-    fn effective_tools_keeps_the_required_tools_even_if_the_config_lacks_them() {
-        let mut config = AppConfig::default();
-        config.selected_tools = vec!["run_shell".to_string()];
-        config.self_evolution_mode = true;
-
-        let tools = config.effective_tools();
-        assert!(tools.contains(&"file_actions".to_string()));
-        assert!(tools.contains(&"memory".to_string()));
-        assert!(tools.contains(&"run_shell".to_string()));
-
-        // With the mode off the selection is untouched.
-        config.self_evolution_mode = false;
-        let tools = config.effective_tools();
-        assert!(!tools.contains(&"file_actions".to_string()));
-        assert!(!tools.contains(&"memory".to_string()));
-    }
-
-    /// DeepSeek-family models get DS-Format without the manual switch; the
-    /// catalogue vendor is the fallback for renamed gateway ids.
-    #[test]
-    fn ds_format_is_automatic_for_deepseek_models() {
-        let mut config = AppConfig::default();
-
-        assert!(!config.ds_format_for("gpt-4o-mini"));
-        assert!(config.ds_format_for("deepseek-chat"));
-        assert!(config.ds_format_for("deepseek-ai/DeepSeek-V3.1"));
-
-        config.ds_format = true;
-        assert!(config.ds_format_for("gpt-4o-mini"));
-
-        config.ds_format = false;
-        config.model_metadata.insert(
-            "renamed-v3".to_string(),
-            serde_json::from_value(serde_json::json!({
-                "model_name": "DeepSeek-V3",
-                "vendor": "DeepSeek",
-            }))
-            .unwrap(),
-        );
-        assert!(config.ds_format_for("renamed-v3"));
-    }
-
-    /// Duplicates in the persisted selection are collapsed.
-    #[test]
-    fn effective_tools_deduplicates_the_selection() {
-        let mut config = AppConfig::default();
-        config.selected_tools = vec![
-            "memory".to_string(),
-            "run_cmd".to_string(),
-            "memory".to_string(),
-        ];
-
-        let tools = config.effective_tools();
-        assert_eq!(tools.iter().filter(|tool| *tool == "memory").count(), 1);
-        assert_eq!(tools.len(), 2);
-    }
-
     /// An older `config.json` gets the turn-guard defaults, and absurd values
     /// are clamped instead of trusted.
     #[test]
@@ -3445,7 +1925,10 @@ mod tests {
             config.main_agent_max_tool_calls,
             turn_guard::MAX_MAIN_AGENT_TOOL_CALLS
         );
-        assert_eq!(config.tool_failure_limit, turn_guard::MAX_TOOL_FAILURE_LIMIT);
+        assert_eq!(
+            config.tool_failure_limit,
+            turn_guard::MAX_TOOL_FAILURE_LIMIT
+        );
 
         // `0` means "no limit" and must survive normalization.
         config.main_agent_max_rounds = 0;
@@ -3496,11 +1979,23 @@ mod tests {
     /// entry against the *resolved* workspace path.
     #[test]
     fn workspace_paths_compare_across_case_and_separators() {
-        assert!(same_workspace_path("D:\\projects\\alpha", "d:/projects/alpha"));
+        assert!(same_workspace_path(
+            "D:\\projects\\alpha",
+            "d:/projects/alpha"
+        ));
         // A trailing separator is not a different workspace.
-        assert!(same_workspace_path("/home/leonard/acme/", "/home/leonard/acme"));
-        assert!(same_workspace_path("  /home/leonard/acme  ", "/home/leonard/acme"));
-        assert!(!same_workspace_path("/home/leonard/acme", "/home/leonard/acme2"));
+        assert!(same_workspace_path(
+            "/home/leonard/acme/",
+            "/home/leonard/acme"
+        ));
+        assert!(same_workspace_path(
+            "  /home/leonard/acme  ",
+            "/home/leonard/acme"
+        ));
+        assert!(!same_workspace_path(
+            "/home/leonard/acme",
+            "/home/leonard/acme2"
+        ));
         assert!(!same_workspace_path("C:\\one", "C:\\two"));
     }
 
@@ -3515,10 +2010,7 @@ mod tests {
         ];
 
         assert!(forget_workspace_entry(&mut history, "d:/PROJECTS/alpha"));
-        assert_eq!(
-            history,
-            vec!["D:\\projects\\beta", "/home/leonard/acme"]
-        );
+        assert_eq!(history, vec!["D:\\projects\\beta", "/home/leonard/acme"]);
 
         // Already gone: no change, reported as such.
         assert!(!forget_workspace_entry(&mut history, "D:\\projects\\alpha"));
@@ -3529,40 +2021,4 @@ mod tests {
         assert_eq!(history, vec!["D:\\projects\\beta"]);
     }
 
-    /// A gate belongs to one conversation, and every kind of question shares it.
-    ///
-    /// The first half is what refused a background turn's tool: approvals were
-    /// one app-wide queue, so a card in another chat waited behind the dialog
-    /// the user was looking at and its timeout read as "the user said no". The
-    /// second half is what hid a question form behind an approval card of the
-    /// same chat — the transcript renders one gate per conversation, so two
-    /// waiting at once means one of them is invisible until it expires.
-    #[tokio::test]
-    async fn a_gate_belongs_to_one_conversation() {
-        let confirm = ConfirmState::default();
-
-        let a = confirm.gate("chat-a").await;
-        assert!(
-            Arc::ptr_eq(&a, &confirm.gate("chat-a").await),
-            "one conversation keeps one gate, or its own prompts would not queue"
-        );
-        let b = confirm.gate("chat-b").await;
-        assert!(!Arc::ptr_eq(&a, &b), "two conversations must not share a gate");
-
-        // Holding chat A's gate leaves chat B free to ask…
-        let held = Arc::clone(&a).lock_owned().await;
-        assert!(
-            b.try_lock().is_ok(),
-            "another conversation must not wait for the open gate"
-        );
-
-        // …while a second prompt of chat A still queues, as it must: one
-        // conversation shows one question at a time.
-        assert!(
-            a.try_lock().is_err(),
-            "the same conversation queues on its own gate"
-        );
-        drop(held);
-        assert!(a.try_lock().is_ok(), "the answer releases the gate");
-    }
 }

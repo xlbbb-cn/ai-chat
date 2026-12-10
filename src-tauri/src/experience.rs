@@ -143,7 +143,10 @@ impl Experience {
         let mut hasher = DefaultHasher::new();
         let mut entries: Vec<(String, u64)> = Vec::new();
         for path in walk_files(&self.dir) {
-            if path.file_name().map(|name| name.to_string_lossy().to_string()).as_deref()
+            if path
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .as_deref()
                 == Some(MANIFEST_FILE)
             {
                 continue;
@@ -243,7 +246,10 @@ fn load_dir(dir: &Path) -> Option<Experience> {
 pub enum Matcher {
     Ext(String),
     Mime(String),
-    Magic { prefix: Vec<u8>, needle: Option<String> },
+    Magic {
+        prefix: Vec<u8>,
+        needle: Option<String>,
+    },
     Name(String),
     Tag(String),
 }
@@ -256,7 +262,9 @@ pub fn parse_matcher(raw: &str) -> Option<Matcher> {
         return None;
     }
     match kind.to_ascii_lowercase().as_str() {
-        "ext" => Some(Matcher::Ext(rest.trim_start_matches('.').to_ascii_lowercase())),
+        "ext" => Some(Matcher::Ext(
+            rest.trim_start_matches('.').to_ascii_lowercase(),
+        )),
         "mime" => Some(Matcher::Mime(rest.to_ascii_lowercase())),
         "magic" => {
             let (hex, needle) = match rest.split_once(':') {
@@ -436,7 +444,11 @@ pub fn search(root: &Path, query: &str, ext: &str, tag: &str) -> Vec<SearchRow> 
             let slug = manifest.slug.to_ascii_lowercase();
             if title.contains(&query) || slug.contains(&query) {
                 score_value = score_value.max(2);
-            } else if experience.guide_text().to_ascii_lowercase().contains(&query) {
+            } else if experience
+                .guide_text()
+                .to_ascii_lowercase()
+                .contains(&query)
+            {
                 score_value = score_value.max(1);
             }
         }
@@ -465,45 +477,91 @@ pub fn payload_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 fn walk_files(dir: &Path) -> Vec<PathBuf> {
-    fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-        if depth > MAX_WALK_DEPTH {
-            return;
-        }
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with('.') || name.contains(".bak.") {
-                continue;
-            }
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, depth + 1, out);
-            } else if path.is_file() {
-                out.push(path);
-            }
-        }
-    }
-    let mut out: Vec<PathBuf> = Vec::new();
-    walk(dir, 0, &mut out);
-    out.sort();
-    out
+    // Payload = what a user would see: hidden entries and `.bak.` backups
+    // are the tooling's own traces, not the package.
+    crate::util::walk_files(dir, MAX_WALK_DEPTH, |name| {
+        name.starts_with('.') || name.contains(".bak.")
+    })
 }
 
 const PYTHON_STDLIB: &[&str] = &[
-    "os", "sys", "json", "re", "pathlib", "subprocess", "argparse", "csv", "io", "time",
-    "math", "hashlib", "base64", "zipfile", "xml", "urllib", "shutil", "tempfile", "typing",
-    "dataclasses", "collections", "itertools", "functools", "textwrap", "unicodedata", "glob",
-    "struct", "html", "codecs", "random", "string", "traceback", "logging", "datetime",
-    "decimal", "enum", "abc", "copy", "queue", "threading", "unittest", "uuid", "platform",
-    "statistics", "difflib", "secrets", "importlib",
+    "os",
+    "sys",
+    "json",
+    "re",
+    "pathlib",
+    "subprocess",
+    "argparse",
+    "csv",
+    "io",
+    "time",
+    "math",
+    "hashlib",
+    "base64",
+    "zipfile",
+    "xml",
+    "urllib",
+    "shutil",
+    "tempfile",
+    "typing",
+    "dataclasses",
+    "collections",
+    "itertools",
+    "functools",
+    "textwrap",
+    "unicodedata",
+    "glob",
+    "struct",
+    "html",
+    "codecs",
+    "random",
+    "string",
+    "traceback",
+    "logging",
+    "datetime",
+    "decimal",
+    "enum",
+    "abc",
+    "copy",
+    "queue",
+    "threading",
+    "unittest",
+    "uuid",
+    "platform",
+    "statistics",
+    "difflib",
+    "secrets",
+    "importlib",
 ];
 
 const NODE_BUILTINS: &[&str] = &[
-    "fs", "path", "url", "os", "child_process", "readline", "crypto", "http", "https", "stream",
-    "util", "events", "zlib", "buffer", "assert", "querystring", "net", "tls", "dns",
-    "worker_threads", "process", "timers", "string_decoder", "tty", "v8", "vm", "perf_hooks",
+    "fs",
+    "path",
+    "url",
+    "os",
+    "child_process",
+    "readline",
+    "crypto",
+    "http",
+    "https",
+    "stream",
+    "util",
+    "events",
+    "zlib",
+    "buffer",
+    "assert",
+    "querystring",
+    "net",
+    "tls",
+    "dns",
+    "worker_threads",
+    "process",
+    "timers",
+    "string_decoder",
+    "tty",
+    "v8",
+    "vm",
+    "perf_hooks",
     "inspector",
 ];
 
@@ -694,7 +752,10 @@ mod tests {
 
     #[test]
     fn parses_matchers_and_ranks_specificity() {
-        assert_eq!(parse_matcher("ext:.DOCX"), Some(Matcher::Ext("docx".into())));
+        assert_eq!(
+            parse_matcher("ext:.DOCX"),
+            Some(Matcher::Ext("docx".into()))
+        );
         assert_eq!(
             parse_matcher("magic:504b0304:word/"),
             Some(Matcher::Magic {
@@ -783,7 +844,10 @@ mod tests {
             "converter",
             serde_json::json!({ "slug": "converter" }),
             &[
-                ("scripts/run.py", "import os\nimport docx\nfrom mylib.sub import x\n"),
+                (
+                    "scripts/run.py",
+                    "import os\nimport docx\nfrom mylib.sub import x\n",
+                ),
                 (
                     "scripts/run.js",
                     "const fs = require('fs');\nconst pdf = require('pdf-parse');\n",
@@ -798,9 +862,18 @@ mod tests {
             ],
             &payload_files(&package.dir),
         );
-        assert_eq!(requires.tools, vec!["python".to_string(), "node".to_string()]);
-        assert_eq!(requires.packages.get("python").unwrap(), &vec!["docx".to_string(), "mylib".to_string()]);
-        assert_eq!(requires.packages.get("node").unwrap(), &vec!["pdf-parse".to_string()]);
+        assert_eq!(
+            requires.tools,
+            vec!["python".to_string(), "node".to_string()]
+        );
+        assert_eq!(
+            requires.packages.get("python").unwrap(),
+            &vec!["docx".to_string(), "mylib".to_string()]
+        );
+        assert_eq!(
+            requires.packages.get("node").unwrap(),
+            &vec!["pdf-parse".to_string()]
+        );
         assert!(requires.summary().contains("python: docx"));
         let _ = fs::remove_dir_all(&root);
     }

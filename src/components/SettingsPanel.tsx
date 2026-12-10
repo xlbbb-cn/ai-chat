@@ -1,12 +1,13 @@
 import { useState, useEffect, useRef } from "react";
 import { clearChatBackground, clearLogs, compactDatabase, fetchModels, fetchModelMetadata, getAppVersion, getConfig, getInstanceInfo, isDebugBuild, readSoul, saveConfig, saveSoul, setChatBackground, useDefaultChatBackground } from "../api";
-import type { AppConfig, GlassEffect, ModelMetadata, ModelSettings, Palette, RequestHeader, VoiceConfig } from "../types";
-import { LOCALE_LABELS, LOCALES, useI18n, type Locale, type MessageKey } from "../i18n";
+import type { AppConfig, GlassEffect, ModelMetadata, Palette, RequestHeader, VoiceConfig } from "../types";
+import { CAPABILITY_FLAGS, EXTERNAL_LINKS, SETTINGS_SECTIONS, defaultConfig, formatTokenCount, mergeModels, normalizeConversationHeader, normalizeCustomHeaders, openExternalUrl, parseLimitInput, updateModelSettings, withSelfEvolutionTools } from "../utils/settingsModels";
+import { CHAT_BACKGROUND_EXTENSIONS, GLASS_LEVELS, PALETTES, VOICE_INTENSITIES, VOICE_INTENSITY_LABELS, VOICE_MOODS, VOICE_MOOD_LABELS } from "../utils/settingsTheme";
+import { LOCALE_LABELS, LOCALES, useI18n, type Locale } from "../i18n";
 import { matchModelCatalog, isDeepSeekModel } from "../utils/modelMetadata";
 import { formatBytes } from "../utils/format";
 import { mergeConfigSave } from "../configSave";
 import { FontAwesomeIcon, faCaretDown, faCheck, faImages, faSpinner, faXmark } from "../icons";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { MonitorPanel } from "./MonitorPanel";
@@ -39,185 +40,6 @@ interface Props {
  * Colour schemes offered next to the light / dark mode. Each one ships a
  * light and a dark token set — the swatch shows its light variant.
  */
-const PALETTES: { id: Palette; labelKey: MessageKey }[] = [
-  { id: "default", labelKey: "settings.appearance.paletteDefault" },
-  { id: "cream", labelKey: "settings.appearance.paletteCream" },
-  { id: "macaron", labelKey: "settings.appearance.paletteMacaron" },
-];
-
-/** Image formats the backend accepts for a chat background (`background.rs`). */
-const CHAT_BACKGROUND_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
-
-/**
- * Frosted-glass strengths. `standard` is the design's own blur (20px), so it
- * is what the row shows when the config carries no value; the block that the
- * attribute selects lives in `src/App.css` (`[data-glass="..."]`).
- */
-const GLASS_LEVELS: { id: GlassEffect; labelKey: MessageKey }[] = [
-  { id: "off", labelKey: "settings.appearance.glassOff" },
-  { id: "subtle", labelKey: "settings.appearance.glassSubtle" },
-  { id: "standard", labelKey: "settings.appearance.glassStandard" },
-  { id: "strong", labelKey: "settings.appearance.glassStrong" },
-];
-
-/**
- * Voice warmth tiers (Settings → System). Three steps, not a 0–100 slider: the
- * top of a slider is exactly the gushing voice this layer exists to remove.
- */
-const VOICE_INTENSITIES: NonNullable<VoiceConfig["intensity"]>[] = [
-  "restrained",
-  "natural",
-  "warm",
-];
-
-const VOICE_INTENSITY_LABELS: Record<NonNullable<VoiceConfig["intensity"]>, MessageKey> = {
-  restrained: "settings.system.voiceRestrained",
-  natural: "settings.system.voiceNatural",
-  warm: "settings.system.voiceWarm",
-};
-
-/** Mood presets, and `""` = render no mood line at all. */
-const VOICE_MOODS: NonNullable<VoiceConfig["mood"]>[] = [
-  "",
-  "calm",
-  "warm",
-  "cheerful",
-  "low",
-  "focused",
-];
-
-const VOICE_MOOD_LABELS: Record<NonNullable<VoiceConfig["mood"]>, MessageKey> = {
-  "": "settings.system.voiceMoodNone",
-  calm: "settings.system.voiceMoodCalm",
-  warm: "settings.system.voiceMoodWarm",
-  cheerful: "settings.system.voiceMoodCheerful",
-  low: "settings.system.voiceMoodLow",
-  focused: "settings.system.voiceMoodFocused",
-};
-
-const defaultConfig: AppConfig = {
-  api_base_url: "https://api.openai.com/v1",
-  api_key: "",
-  model: "gpt-4o-mini",
-  model_catalog: ["gpt-4o-mini"],
-  model_context_lengths: {},
-  model_settings: {},
-  system_message: "",
-  security: { user_injection_check: true, user_injection_threshold: 256 },
-  logger_output: "file",
-  self_evolution_mode: false,
-};
-
-function mergeModels(current: string[] | undefined, incoming: string[]): string[] {
-  const merged = [...(current ?? []), ...incoming]
-    .map((m) => m.trim())
-    .filter(Boolean);
-  return Array.from(new Set(merged));
-}
-
-/**
- * Tools that self-evolution mode owns. The assistant needs `file_actions` to
- * edit its own skills and `memory` to record what it learned, so enabling the
- * mode switches them on and they cannot be switched off again while it is on.
- * The backend enforces the same invariant (`AppConfig::effective_tools`).
- */
-const SELF_EVOLUTION_REQUIRED_TOOLS = ["file_actions", "memory"];
-
-/**
- * Apply the self-evolution invariant to a tool selection: the two required
- * tools are added when the mode is on. Turning the mode off leaves the
- * selection alone — the tools simply become optional again.
- */
-function withSelfEvolutionTools(
-  tools: string[] | undefined,
-  selfEvolution: boolean
-): string[] {
-  const current = tools ?? [];
-  if (!selfEvolution) return current;
-  const next = [...current];
-  for (const tool of SELF_EVOLUTION_REQUIRED_TOOLS) {
-    if (!next.includes(tool)) next.push(tool);
-  }
-  return next;
-}
-
-function updateModelSettings(
-  settings: ModelSettings | undefined,
-  patch: Partial<ModelSettings>
-): ModelSettings {
-  return { ...(settings ?? {}), ...patch };
-}
-
-/**
- * Header rows are edited as a list; blank rows are dropped and names trimmed
- * on save, so a half-typed entry never reaches the backend.
- */
-function normalizeCustomHeaders(headers: RequestHeader[] | undefined): RequestHeader[] {
-  return (headers ?? [])
-    .map((header) => ({ name: header.name.trim(), value: header.value }))
-    .filter((header) => header.name.length > 0);
-}
-
-/** A blank conversation-id header name means "use the default". */
-function normalizeConversationHeader(name: string | undefined): string | undefined {
-  const trimmed = name?.trim();
-  return trimmed ? trimmed : undefined;
-}
-
-/**
- * Turn-guard fields (rounds / tool calls / failure limit) are whole numbers
- * where `0` means "no limit". An empty box clears the override so the backend
- * default applies; anything unparsable is treated the same way.
- */
-function parseLimitInput(value: string): number | undefined {
-  if (value.trim() === "") return undefined;
-  const parsed = Math.floor(Number(value));
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
-}
-
-const SETTINGS_SECTIONS: { id: string; labelKey: MessageKey }[] = [
-  { id: "appearance", labelKey: "settings.sections.appearance" },
-  { id: "api", labelKey: "settings.sections.api" },
-  { id: "security", labelKey: "settings.sections.security" },
-  { id: "system", labelKey: "settings.sections.system" },
-  { id: "advanced", labelKey: "settings.sections.advanced" },
-  { id: "run", labelKey: "settings.sections.run" },
-  { id: "debug", labelKey: "settings.sections.debug" },
-  { id: "about", labelKey: "settings.sections.about" },
-];
-
-/**
- * Capability flags shown as badges for the selected model, in display order.
- * The labels come from `config.model_metadata` (see `fetch_model_metadata`).
- */
-const CAPABILITY_FLAGS: { flag: keyof ModelMetadata; labelKey: MessageKey }[] = [
-  { flag: "supports_tools", labelKey: "settings.api.capabilityTools" },
-  { flag: "supports_reasoning", labelKey: "settings.api.capabilityReasoning" },
-  { flag: "supports_vision", labelKey: "settings.api.capabilityVision" },
-  { flag: "supports_files", labelKey: "settings.api.capabilityFiles" },
-  { flag: "supports_audio", labelKey: "settings.api.capabilityAudio" },
-  { flag: "open_weights", labelKey: "settings.api.capabilityOpenWeights" },
-];
-
-const EXTERNAL_LINKS = {
-  website: "https://xlbbb-cn.github.io/ai-chat/",
-  github: "https://github.com/xlbbb-cn/ai-chat",
-};
-
-async function openExternalUrl(url: string): Promise<void> {
-  try {
-    await openUrl(url);
-  } catch (error) {
-    console.error("open external url failed", error);
-  }
-}
-
-/** Compact token count for capability badges: `128K`, `1M`, `512`. */
-function formatTokenCount(tokens: number): string {
-  if (tokens >= 1_000_000) return `${Math.round(tokens / 100_000) / 10}M`;
-  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}K`;
-  return String(tokens);
-}
 
 export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalettePreview, onGlassPreview, chatBackgroundUrl, chatBackgroundMissing, onChatBackgroundPreview, sessionId, turnActive = false }: Props) {
   const { t, locale, setLocale } = useI18n();

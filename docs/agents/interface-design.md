@@ -1413,7 +1413,7 @@ state — the face and its one caption line below it are the whole screen.
   and the tip stays at full opacity while its text swaps. Rotation is paused —
   not merely hidden — while a nap runs or a result bubble is being read, and the
   bubble is absent entirely once a conversation starts.
-- **i18n:** every tip is an `app.tip.*` message in en / zh-CN / zh-TW; the key
+- **i18n:** every tip is an `app.tip.*` message in en / zh-CN; the key
   list lives beside `DREAM_PHASE_KEYS` in `App.tsx`. Adding a tip means adding
   its string to all three catalogues and one key to that list.
 

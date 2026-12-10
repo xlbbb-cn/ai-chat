@@ -6,8 +6,9 @@
 //! The shared version puts the policy in the name so a caller picks one on
 //! purpose instead of inheriting whichever copy its module happened to hold.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Milliseconds since the Unix epoch (0 if the clock predates it).
 pub(crate) fn now_ms() -> i64 {
@@ -15,6 +16,50 @@ pub(crate) fn now_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as i64)
         .unwrap_or(0)
+}
+
+/// Every regular file under `root`, depth-first, sorted by path.
+///
+/// `max_depth` is the number of directory levels to descend below `root`
+/// (0 = only `root`'s direct children). `skip` sees each entry's file name
+/// before it is visited, so a caller keeps its own policy — hidden files,
+/// backups, vendor directories — without another copy of the recursion. An
+/// unreadable directory contributes nothing instead of failing the walk.
+pub(crate) fn walk_files(
+    root: &Path,
+    max_depth: usize,
+    skip: impl Fn(&str) -> bool,
+) -> Vec<PathBuf> {
+    fn walk(
+        dir: &Path,
+        depth: usize,
+        max_depth: usize,
+        skip: &impl Fn(&str) -> bool,
+        out: &mut Vec<PathBuf>,
+    ) {
+        if depth > max_depth {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if skip(&name) {
+                continue;
+            }
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, depth + 1, max_depth, skip, out);
+            } else if path.is_file() {
+                out.push(path);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, 0, max_depth, &skip, &mut out);
+    out.sort();
+    out
 }
 
 /// Milliseconds since the Unix epoch as `u64` (log timestamps, ring buffers).
@@ -130,6 +175,31 @@ mod tests {
     }
 
     #[test]
+    fn walk_files_honours_depth_skip_and_sorts() {
+        let dir = std::env::temp_dir().join(format!("rabbit-walk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("b/nested")).unwrap();
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::write(dir.join("z.txt"), "").unwrap();
+        std::fs::write(dir.join("a/1.txt"), "").unwrap();
+        std::fs::write(dir.join("b/.hidden"), "").unwrap();
+        std::fs::write(dir.join("b/nested/deep.txt"), "").unwrap();
+
+        let all = walk_files(&dir, 4, |name| name.starts_with('.'));
+        let names: Vec<String> = all
+            .iter()
+            .map(|p| p.strip_prefix(&dir).unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, ["a/1.txt", "b/nested/deep.txt", "z.txt"]);
+
+        let shallow = walk_files(&dir, 0, |_| false);
+        assert_eq!(shallow.len(), 1);
+        assert!(shallow[0].ends_with("z.txt"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn slugify_keeps_unicode_and_caps() {
         assert_eq!(slugify("Weather Tools!", 0), "weather-tools");
         assert_eq!(slugify("天气 工具", 0), "天气-工具");
@@ -155,7 +225,10 @@ mod tests {
         .join();
         std::panic::set_hook(hook);
 
-        assert!(mutex.is_poisoned(), "the mutex must be poisoned for this test");
+        assert!(
+            mutex.is_poisoned(),
+            "the mutex must be poisoned for this test"
+        );
         // Readable, writable, and no longer poisoned: the next caller takes the
         // ordinary path instead of recovering again.
         assert_eq!(*lock_recover(&mutex), 7);

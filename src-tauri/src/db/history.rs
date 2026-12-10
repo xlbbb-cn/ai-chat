@@ -768,10 +768,16 @@ pub fn purge_session_rows(db: &mut Connection, session_id: &str) -> Result<Purge
     Ok(counts)
 }
 
+/// `after_rows_deleted` runs once the rows are gone and before the session's
+/// directories are touched. It is the seam through which the caller cancels
+/// the session's pending timers (`ipc::history::delete_history`): the data
+/// layer must not reach into the tools layer, but the cancellation has to sit
+/// between the two halves of this delete.
 pub(crate) fn delete_history(
     session_id: String,
     app: tauri::AppHandle,
     state: tauri::State<'_, crate::AppState>,
+    after_rows_deleted: impl FnOnce(&str),
 ) -> Result<(), String> {
     // A running turn still writes this session's rows (and owns its
     // deliverables directory); deleting underneath it would race the
@@ -829,17 +835,9 @@ pub(crate) fn delete_history(
         }
     }
 
-    // A pending timer resumes its session by re-injecting `message` as a new
-    // user turn; on a deleted conversation that would resurrect it as a chat
-    // with no transcript. The detached sleeper becomes a no-op once its id is
-    // gone from the registry.
-    let cancelled = crate::tools::timer::cancel_for_session(&app, &session_id);
-    if cancelled > 0 {
-        crate::util::lock_recover(&state.logger).log(
-            "INFO",
-            &format!("Cancelled {cancelled} pending timer(s) of the deleted session"),
-        );
-    }
+    // See `after_rows_deleted`: the caller's side effects that must not run
+    // before the rows are gone (today, cancelling the session's timers).
+    after_rows_deleted(&session_id);
 
     // Optional (Settings → Debug, off by default): give the rows just deleted
     // back to the filesystem. Deleting rows only moves pages to the free list,
@@ -851,9 +849,7 @@ pub(crate) fn delete_history(
         if reclaimable < MIN_AUTO_VACUUM_BYTES {
             crate::util::lock_recover(&state.logger).log(
                 "INFO",
-                &format!(
-                    "Skipped the post-delete compaction: only {reclaimable} bytes are free"
-                ),
+                &format!("Skipped the post-delete compaction: only {reclaimable} bytes are free"),
             );
         } else {
             let path = state.db_path();
@@ -977,9 +973,7 @@ pub(crate) fn delete_messages_after(
     // back. Retrying a turn that has announced its end stays allowed — that is
     // the normal case, and its row is already on disk.
     if state.turns.streaming(&session_id) {
-        return Err(
-            "This conversation is still answering. Stop it before retrying.".to_string(),
-        );
+        return Err("This conversation is still answering. Stop it before retrying.".to_string());
     }
     let db = lock_db(&state);
     delete_history_after(&db, &session_id, after_message_id)
@@ -1622,4 +1616,3 @@ pub fn prunable_payload_bytes(db: &rusqlite::Connection, days: i64) -> i64 {
     )
     .unwrap_or(0)
 }
-

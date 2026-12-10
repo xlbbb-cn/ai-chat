@@ -135,7 +135,7 @@ ai-chat/
 │  ├─ components/               Chat/History/Settings/Skills/Tools/MCP/Agents/
 │  │                            Profile/Monitor/Update/TitleBar/FileMentionPopup/
 │  │                            SlashMentionPopup/BackgroundTaskGroup…
-│  ├─ i18n/                     en / zh-CN / zh-TW
+│  ├─ i18n/                     en / zh-CN
 │  └─ utils/                    模型目录匹配（modelMetadata.ts）等
 ├─ src-tauri/
 │  ├─ src/lib.rs                入口、命令、AppState、菜单
@@ -246,7 +246,7 @@ npm run tauri build
 ```bash
 python3 docs/gen.py              # 生成 docs/site/architecture.html
 node scripts/gen-wiki.mjs        # docs/wiki → docs/site/wiki
-node scripts/gen-changelog.cjs   # 由 git 重新生成 CHANGELOG.md
+node scripts/gen-changelog.cjs   # 由 git 重新生成 CHANGELOG.md（只保留最近 20 个版本）
 pwsh scripts/build-msix.ps1      # MSIX 包（Windows + makeappx）
 ```
 

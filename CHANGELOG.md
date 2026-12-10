@@ -9,6 +9,8 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 条目按 Conventional Commits 的类型分组，作用域加粗；工作区里提交标题是英文、正文是中文，
 所以带 `--details` 时是中英对照。
 
+只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
+
 ## [v3.14.4](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.14.4) — 2026-12-10
 
 ### 新增

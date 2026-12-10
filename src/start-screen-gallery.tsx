@@ -23,7 +23,7 @@ import type { GlassEffect, Palette, ThemeMode } from "./types";
 const THEMES: ThemeMode[] = ["light", "dark"];
 const PALETTES: Palette[] = ["default", "cream", "macaron"];
 const GLASS: GlassEffect[] = ["off", "subtle", "standard", "strong"];
-const LOCALES: Locale[] = ["en", "zh-CN", "zh-TW"];
+const LOCALES: Locale[] = ["en", "zh-CN"];
 
 function Seg<T extends string>({
   label,
