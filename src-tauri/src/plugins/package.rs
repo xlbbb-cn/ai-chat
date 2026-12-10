@@ -980,7 +980,13 @@ mod tests {
         let outside = workspace.join("outside.txt");
         write(&outside, "secret\n");
         let link = dir.join("docs/link.txt");
-        if std::os::windows::fs::symlink_file(&outside, &link).is_err() {
+        // Windows needs a privilege for symlinks; on Unix `symlink` is the
+        // plain call and only fails when the link already exists.
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(&outside, &link);
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&outside, &link);
+        if made.is_err() {
             // Creating symlinks needs a privilege on Windows; cover the rest.
             return assert_eq!(
                 export_plugin(&workspace, "links", &workspace.join("links.zip"))
