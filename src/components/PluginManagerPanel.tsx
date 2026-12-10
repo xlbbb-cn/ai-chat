@@ -13,6 +13,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
     exportPluginPackage,
@@ -38,6 +39,7 @@ import type {
     PluginIpcPolicy,
     PluginLogEntry,
     PluginManagerState,
+    PluginExportReport,
     PluginTransport,
 } from "../types";
 import { useI18n, type MessageKey } from "../i18n";
@@ -48,6 +50,7 @@ import {
     faChevronDown,
     faChevronRight,
     faFileArrowDown,
+    faXmark,
 } from "../icons";
 // Draft values, the `reveal_when` gate and the client-side copy of the Rust
 // validator all live in `pluginForm.ts`, where `npm test` can reach them.
@@ -63,6 +66,7 @@ import {
 } from "../pluginForm";
 import { PluginHelpSheet } from "./PluginHelpSheet";
 import { PluginField } from "./PluginField";
+import { Portal } from "./Portal";
 import "./PluginManagerPanel.css";
 
 /** Bus audit ring shown in the footer. */
@@ -157,6 +161,9 @@ export function PluginManagerPanel() {
     const [copied, setCopied] = useState<string | null>(null);
     const [search, setSearch] = useState("");
     const [noticeTone, setNoticeTone] = useState<"info" | "error">("info");
+    /** The finished export, shown in its own dismissible dialog instead of the
+     * one-line notice: the "left out" list alone can run to a dozen paths. */
+    const [exportReport, setExportReport] = useState<PluginExportReport | null>(null);
     /** The bus strip is 156px of a short window; it folds like any side panel. */
     const [busOpen, setBusOpen] = useState(() => {
         try {
@@ -519,41 +526,45 @@ export function PluginManagerPanel() {
             });
             if (!picked || Array.isArray(picked)) return;
             const report = await exportPluginPackage(plugin.id, picked);
-            const parts = [
-                t("plugins.package.exported", { files: report.files, path: report.path }),
-            ];
-            if (report.secrets_removed > 0) {
-                parts.push(
-                    t("plugins.package.exportedSecrets", { count: report.secrets_removed })
-                );
-            }
-            if (report.settings_note) {
-                parts.push(
-                    t("plugins.package.exportedSettingsSkipped", { reason: report.settings_note })
-                );
-            } else if (!report.settings_exported) {
-                parts.push(t("plugins.package.exportedNoSettings"));
-            }
-            // Hidden files, editor backups and symlinks never travel; say which,
-            // so nobody assumes a `.env` went with the package.
-            const leftOut = report.skipped_names ?? [];
-            if (leftOut.length > 0) {
-                parts.push(
-                    t("plugins.package.exportedSkipped", {
-                        names: leftOut.join(" · "),
-                    })
-                );
-                if (leftOut.some((name) => /(^|\/)\.env($|\.)/.test(name))) {
-                    parts.push(t("plugins.package.exportedSkippedEnv"));
-                }
-            }
-            notify(parts.join(" · "));
+            setExportReport(report);
         } catch (err) {
             notify(t("plugins.package.exportFailed", { message: String(err) }), "error");
         } finally {
             setBusy(null);
         }
     }
+
+    /** The result dialog closes on ×, Esc or a click on the scrim — unlike the
+     * wait modal it is a finished report, nothing is running behind it. */
+    useEffect(() => {
+        if (!exportReport) return;
+        const onKey = (event: KeyboardEvent) => {
+            if (event.key === "Escape") setExportReport(null);
+        };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, [exportReport]);
+
+    /** Notes that ride along with a finished export, in the order they matter. */
+    const exportNotes = useMemo(() => {
+        const report = exportReport;
+        if (!report) return [];
+        const notes: string[] = [];
+        if (report.secrets_removed > 0) {
+            notes.push(t("plugins.package.exportedSecrets", { count: report.secrets_removed }));
+        }
+        if (report.settings_note) {
+            notes.push(t("plugins.package.exportedSettingsSkipped", { reason: report.settings_note }));
+        } else if (!report.settings_exported) {
+            notes.push(t("plugins.package.exportedNoSettings"));
+        }
+        return notes;
+    }, [exportReport, t]);
+
+    // Hidden files, editor backups and symlinks never travel; say which, so
+    // nobody assumes a `.env` went with the package.
+    const exportLeftOut = exportReport?.skipped_names ?? [];
+    const exportLeftOutEnv = exportLeftOut.some((name) => /(^|\/)\.env($|\.)/.test(name));
 
     async function copy(text: string, tag: string) {
         try {
@@ -653,7 +664,125 @@ export function PluginManagerPanel() {
                 </div>
             </header>
 
+            {/* Package import / export run on a worker thread; the modal
+                blocks the panel until the command answers. It has no close
+                control on purpose: an import that is mid-rollback cannot be
+                cancelled, and a dismissible "please wait" invites clicking. */}
+            {(busy === "import" || busy === "export") && (
+                <Portal>
+                    <div
+                        className="pm-sheet-backdrop pm-busy"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-busy="true"
+                        aria-label={t("plugins.package.busyAria")}
+                    >
+                        <div className="pm-busy-card">
+                            <span className="pm-busy-spinner" aria-hidden="true" />
+                            <div>
+                                <div className="pm-busy-title">
+                                    {busy === "import"
+                                        ? t("plugins.package.busyImporting")
+                                        : t("plugins.package.busyExporting")}
+                                </div>
+                                <div className="pm-busy-hint">
+                                    {busy === "import"
+                                        ? t("plugins.package.importHint")
+                                        : t("plugins.package.exportHint")}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </Portal>
+            )}
+
             {helpOpen && <PluginHelpSheet onClose={() => setHelpOpen(false)} />}
+
+            {exportReport && (
+                <Portal>
+                    <div
+                        className="pm-sheet-backdrop pm-result"
+                        role="presentation"
+                        onClick={() => setExportReport(null)}
+                    >
+                        <div
+                            className="pm-result-card"
+                            role="dialog"
+                            aria-modal="true"
+                            aria-labelledby="pm-export-done-title"
+                            onClick={(event) => event.stopPropagation()}
+                        >
+                            <div className="pm-result-head">
+                                <div className="pm-result-title" id="pm-export-done-title">
+                                    {t("plugins.package.exportDoneTitle")}
+                                </div>
+                                <button
+                                    type="button"
+                                    className="pm-icon-btn pm-result-close"
+                                    aria-label={t("common.close")}
+                                    onClick={() => setExportReport(null)}
+                                >
+                                    <FontAwesomeIcon icon={faXmark} />
+                                </button>
+                            </div>
+                            <div className="pm-result-body">
+                                <p className="pm-result-line">
+                                    {t("plugins.package.exportedCount", {
+                                        count: exportReport.files,
+                                    })}
+                                </p>
+                                <code className="pm-result-path">{exportReport.path}</code>
+                                {exportNotes.length > 0 && (
+                                    <ul className="pm-result-notes">
+                                        {exportNotes.map((note) => (
+                                            <li key={note}>{note}</li>
+                                        ))}
+                                    </ul>
+                                )}
+                                {exportLeftOut.length > 0 && (
+                                    <div className="pm-result-skipped">
+                                        <div className="pm-result-skipped-head">
+                                            {t("plugins.package.exportedSkippedCount", {
+                                                count: exportLeftOut.length,
+                                            })}
+                                        </div>
+                                        <ul className="pm-result-skipped-list">
+                                            {exportLeftOut.map((name) => (
+                                                <li key={name}>
+                                                    <code>{name}</code>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                        {exportLeftOutEnv && (
+                                            <div className="pm-result-skipped-env">
+                                                {t("plugins.package.exportedSkippedEnv")}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                            <div className="pm-result-actions">
+                                <button
+                                    type="button"
+                                    className="btn-secondary"
+                                    onClick={() => {
+                                        void revealItemInDir(exportReport.path).catch(() => {});
+                                    }}
+                                >
+                                    {t("plugins.package.revealExport")}
+                                </button>
+                                <button
+                                    type="button"
+                                    className="btn-primary"
+                                    onClick={() => setExportReport(null)}
+                                >
+                                    {t("common.close")}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </Portal>
+            )}
 
             {state && state.issues.length > 0 && (
                 <div className="pm-issues">

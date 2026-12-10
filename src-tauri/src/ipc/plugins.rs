@@ -163,13 +163,20 @@ pub(crate) fn get_plugin_events(
 /// Secrets the plugin's settings schema declares are stripped before packing
 /// (`plugins::package`), so an archive can be shared without carrying a token.
 #[tauri::command]
-pub(crate) fn export_plugin_package(
+pub(crate) async fn export_plugin_package(
     state: State<'_, AppState>,
     id: String,
     path: String,
 ) -> Result<plugins::package::PluginExportReport, String> {
     let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
-    plugins::package::export_plugin(&workspace, &id, Path::new(&path))
+    // Packing walks and deflates a whole folder: on the main thread that froze
+    // the window, so it runs on the blocking pool and the panel can show its
+    // wait modal meanwhile.
+    tauri::async_runtime::spawn_blocking(move || {
+        plugins::package::export_plugin(&workspace, &id, Path::new(&path))
+    })
+    .await
+    .map_err(|err| format!("export task failed: {err}"))?
 }
 
 /// Install a package the caller picked.
@@ -198,7 +205,7 @@ pub(crate) async fn import_plugin_package(
         Some(id) => state.plugins.stop(id).await > 0,
         None => false,
     };
-    let mut report = match plugins::package::import_plugin(&workspace, source) {
+    let mut report = match import_off_main(&workspace, source).await {
         Ok(report) => report,
         Err(err) => {
             // An import that failed must not also leave offline the plugin it
@@ -236,4 +243,21 @@ pub(crate) async fn import_plugin_package(
     }
     state.plugins.bump_revision();
     Ok(report)
+}
+
+/// `import_plugin` on the blocking pool, its `Err` already a `String`.
+///
+/// Staging a folder and moving the old copy aside is disk work; kept off the
+/// async worker so the runtime install that follows is not starved of a thread.
+async fn import_off_main(
+    workspace: &std::path::Path,
+    source: &Path,
+) -> Result<plugins::package::PluginImportReport, String> {
+    let workspace = workspace.to_path_buf();
+    let source = source.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        plugins::package::import_plugin(&workspace, &source)
+    })
+    .await
+    .map_err(|err| format!("import task failed: {err}"))?
 }

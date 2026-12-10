@@ -62,6 +62,164 @@
     backdrop-filter: blur(var(--glass-blur-scrim));
 }
 
+/* ── Package import / export wait modal ──────────────────────────────────── */
+
+.pm-busy {
+    z-index: 50;
+}
+
+.pm-busy-card {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 300px;
+    max-width: 440px;
+    padding: 18px 22px;
+    border: 1px solid var(--c-border-i);
+    border-radius: var(--r-sm);
+    background: var(--c-surface);
+}
+
+.pm-busy-spinner {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    border: 2.5px solid var(--c-accent);
+    border-top-color: transparent;
+    border-radius: 50%;
+    animation: pm-busy-spin 0.8s linear infinite;
+}
+
+@keyframes pm-busy-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.pm-busy-title {
+    color: var(--c-text);
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.pm-busy-hint {
+    margin-top: 4px;
+    color: var(--c-text-secondary);
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+
+/* ── Export result dialog ──────────────────────────────────────────────────
+   A finished export reports in its own dismissible dialog rather than the
+   one-line notice: the "left out" list alone can run to a dozen paths. Same
+   scrim as the wait modal; unlike it, this one closes on ×, Esc or scrim. */
+
+.pm-result {
+    z-index: 50;
+}
+
+.pm-result-card {
+    display: flex;
+    flex-direction: column;
+    width: min(560px, 100%);
+    max-height: calc(100vh - 56px);
+    border: 1px solid var(--c-border-i);
+    border-radius: var(--r-sm);
+    background: var(--c-surface);
+}
+
+.pm-result-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 16px 10px 20px;
+}
+
+.pm-result-title {
+    color: var(--c-text);
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.pm-result-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+    padding: 0 20px 16px;
+    overflow: auto;
+}
+
+.pm-result-line {
+    margin: 0;
+    color: var(--c-text);
+    font-size: 13px;
+}
+
+/* Selectable so the path can be copied into a shell or a chat. */
+.pm-result-path {
+    display: block;
+    padding: 8px 10px;
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-sm);
+    background: var(--c-surface-2);
+    color: var(--c-text);
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 12px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    user-select: text;
+}
+
+.pm-result-notes {
+    margin: 0;
+    padding-left: 18px;
+    color: var(--c-text-secondary);
+    font-size: 12.5px;
+    line-height: 1.5;
+}
+
+.pm-result-skipped-head {
+    color: var(--c-text-secondary);
+    font-size: 12.5px;
+}
+
+/* The list scrolls inside a 160px box so a long "left out" run cannot push
+   the actions off-screen; the scrim keeps the dialog centred. */
+.pm-result-skipped-list {
+    margin: 6px 0 0;
+    padding: 6px 10px;
+    max-height: 160px;
+    overflow: auto;
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-sm);
+    list-style: none;
+}
+
+.pm-result-skipped-list code,
+.pm-result-skipped-env {
+    color: var(--c-muted);
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 11.5px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+
+.pm-result-skipped-env {
+    margin-top: 6px;
+    font-family: inherit;
+    font-size: 12.5px;
+}
+
+.pm-result-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 12px 20px 16px;
+    border-top: 1px solid var(--c-border);
+}
+
 .pm-sheet {
     display: flex;
     flex-direction: column;
