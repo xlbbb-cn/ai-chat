@@ -844,7 +844,6 @@ const zhTW: Messages = {
     lockedBySelfEvolution: "自我演化模式需要，無法關閉。",
     plugins: {
       enable: "外掛系統",
-      enableHint: "給模型外掛工具，以及每個能力一個工具。",
     },
     items: {
       fileActions: {
@@ -870,7 +869,7 @@ const zhTW: Messages = {
       todoList: {
         name: "待辦清單",
         description:
-          "使用工作階段層級的待辦清單追蹤複雜的多步驟工作。助理可以新增項目、更新狀態、檢查進度、清理已完成項目並封存已完成的清單。",
+          "用待辦清單追蹤多步驟工作的進度",
       },
       timer: {
         name: "計時器",

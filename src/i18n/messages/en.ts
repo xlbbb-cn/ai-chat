@@ -947,8 +947,6 @@ const en = {
       "Required by self-evolution mode — it cannot be switched off.",
     plugins: {
       enable: "Plugin system",
-      enableHint:
-        "Give the model the plugin tool and one tool per plugin capability.",
     },
     items: {
       fileActions: {
@@ -974,7 +972,7 @@ const en = {
       todoList: {
         name: "Todo List",
         description:
-          "Track complex multi-step work with a session-scoped todo list. The assistant can add items, update statuses, check progress, clear completed items, and archive finished lists.",
+          "Track multi-step work with a session to-do list",
       },
       timer: {
         name: "Timer",

@@ -844,7 +844,6 @@ const zhCN: Messages = {
     lockedBySelfEvolution: "自进化模式需要，无法关闭。",
     plugins: {
       enable: "插件系统",
-      enableHint: "给模型插件工具，以及每个能力一个工具。",
     },
     items: {
       fileActions: {
@@ -870,7 +869,7 @@ const zhCN: Messages = {
       todoList: {
         name: "待办清单",
         description:
-          "使用会话级待办清单跟踪复杂的多步骤工作。助手可以添加条目、更新状态、检查进度、清理已完成条目并归档已完成的清单。",
+          "用待办清单跟踪多步骤工作的进度",
       },
       timer: {
         name: "定时器",
