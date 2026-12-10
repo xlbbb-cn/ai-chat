@@ -144,10 +144,9 @@ pub(crate) async fn run_tool_call(
     // adds it), but the dispatcher refuses it anyway so a crafted call from a
     // sub-agent mission cannot mutate the roster.
     if name == "agent_admin" {
-        if !subagents_enabled || !config.self_evolution_mode {
+        if !tools::agent_admin::is_available(config) {
             return crate::tools::ToolResult::error(
-                "Error: `agent_admin` is only available while the sub-agent system and \
-                 self-evolution mode are both enabled.",
+                "Error: `agent_admin` is only available while self-evolution mode is enabled.",
             );
         }
         // Same authoring gate as `mcp_self write`: the manual is announced in

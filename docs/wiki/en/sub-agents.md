@@ -235,8 +235,9 @@ An empty poll URL means a single response.
 
 ## Let the agent create sub-agents itself (self-evolution)
 
-With **self-evolution mode** on and the sub-agent system enabled, the main agent gets
-`agent_admin` next to `memory` and `mcp_self`. It writes the same roster the panel writes:
+With **self-evolution mode** on, the main agent gets `agent_admin` next to `memory` and
+`mcp_self` — whether the sub-agent system is switched on or off, because building the roster must
+not require running it. It writes the same roster the panel writes:
 
 | Action | What it does |
 | --- | --- |
@@ -245,6 +246,8 @@ With **self-evolution mode** on and the sub-agent system enabled, the main agent
 | `delete` | Remove one agent by id; library definition files cannot be deleted |
 
 - The tool is advertised **even when the roster is empty** — creating the first agent is its job.
+- While the sub-agent system is switched off, a created agent only joins the roster and cannot
+  be delegated to in this session; switch it on and `call_subagent` can select it.
 - `save` is refused until the agent has read `.data/manuals/create-subagent.md` in that session:
   the same pointer-then-read pattern as `create-mcp-server.md` and `create-skill.md`. The manual
   holds the field tables for all three runtimes plus copyable `llm` / `cli` / `cloud` examples.

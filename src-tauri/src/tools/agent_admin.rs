@@ -1,7 +1,8 @@
 //! Explicit sub-agent creation from the main agent (self-evolution mode).
 //!
-//! While the sub-agent system AND self-evolution mode are both on, the main
-//! agent may create, update, list or delete sub-agents itself — the same
+//! While self-evolution mode is on (the sub-agent system may be on or off:
+//! building the roster must not require running it), the main agent may
+//! create, update, list or delete sub-agents itself — the same
 //! roster the Agents panel edits, going through the exact same cores
 //! (`agents::save_sub_agent_core` / `agents::delete_sub_agent_core`), so a
 //! self-created agent is indistinguishable from a panel-created one. All three
@@ -23,6 +24,17 @@ use tauri::AppHandle;
 use super::emit_tool_progress;
 use crate::agents;
 use crate::AppState;
+
+/// Whether `agent_admin` may be offered to the main agent right now.
+///
+/// Self-evolution mode alone decides — the sub-agent system switch does not.
+/// Building the roster must not require running it: with the switch off the
+/// agents a `save` creates only join the roster and cannot be delegated to
+/// (`call_subagent` keeps the switch condition), which is exactly what the
+/// switch means.
+pub(crate) fn is_available(config: &crate::AppConfig) -> bool {
+    config.self_evolution_mode
+}
 
 /// The `agent_admin` tool definition. The full text lives in `prompt.rs`.
 pub(crate) fn definition() -> Value {
@@ -250,6 +262,19 @@ mod tests {
             "agent_type": kind,
         }))
         .expect("agent parses without an id")
+    }
+
+    /// The gate is self-evolution mode alone. With the sub-agent system
+    /// switched off the roster can still be built: `agent_admin` creates the
+    /// first agent, `call_subagent` is what waits for the switch.
+    #[test]
+    fn the_sub_agent_switch_does_not_gate_the_tool() {
+        let mut config = crate::AppConfig::default();
+        config.self_evolution_mode = false;
+        assert!(!is_available(&config), "self-evolution off: not offered");
+
+        config.self_evolution_mode = true;
+        assert!(is_available(&config), "self-evolution on: offered");
     }
 
     /// The manual's creation recipe omits `id`; that must reach the core.

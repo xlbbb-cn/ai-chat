@@ -201,16 +201,14 @@ fn build_prompt_bundle(
 
         // ── Manuals pointer (self-evolution) ────────────────────────────────
         // Creation references (skill / MCP server, plus explicit sub-agent
-        // creation when the roster is reachable) are announced, not injected:
+        // creation) are announced, not injected:
         // the pointer block lists the workspace files and the model reads one
         // right before performing the action (`manuals.rs`).
         let mut manuals = vec![
             crate::manuals::Manual::CreateSkill,
             crate::manuals::Manual::CreateMcpServer,
+            crate::manuals::Manual::CreateSubagent,
         ];
-        if subagents_enabled {
-            manuals.push(crate::manuals::Manual::CreateSubagent);
-        }
         if config.plugins_enabled {
             manuals.push(crate::manuals::Manual::CreatePlugin);
         }
@@ -912,10 +910,6 @@ pub(crate) async fn build_turn_tools(
     has_skills: bool,
     evolution_root: Option<&Path>,
     enabled_agents: &[agents::SubAgent],
-    // The sub-agent system switch, independent of the roster contents: an
-    // empty roster must still be able to bootstrap its first agent through
-    // `agent_admin` (the manual is announced in that state too).
-    subagents_enabled: bool,
     // The turn base's private MCP pool: stdio servers are spawned into it, so
     // two concurrent turns never share a server process.
     mcp_pool: &tokio::sync::Mutex<crate::mcp::McpSession>,
@@ -1085,9 +1079,10 @@ pub(crate) async fn build_turn_tools(
     }
 
     // ── Explicit sub-agent creation ─────────────────────────────────────────
-    // Only while sub-agents are reachable AND self-evolution mode is on: the
-    // main agent may create roster entries itself (manual-pointer injection —
-    // see `manuals.rs` / the recorded design note). Never advertised to a
+    // Only while self-evolution mode is on: the main agent may create roster
+    // entries itself (manual-pointer injection — see `manuals.rs` / the
+    // recorded design note), with the sub-agent system switched on or off —
+    // building the roster must not require running it. Never advertised to a
     // sub-agent: the sub-agent helper builds its list from `get_all_tools`.
     //
     // The switch, not the roster: `call_subagent` needs an existing agent, but
@@ -1095,7 +1090,7 @@ pub(crate) async fn build_turn_tools(
     // roster made a fresh workspace (or one whose agents were all deleted)
     // un-bootstrappable, while the `create-subagent` manual was announced in
     // that very state — the model was pointed at a tool it could not call.
-    if subagents_enabled && config.self_evolution_mode {
+    if tools::agent_admin::is_available(config) {
         tools_list.push(tools::agent_admin::definition());
     }
 
@@ -2567,7 +2562,6 @@ pub(crate) async fn run_chat_turn(
         !skill_ids.is_empty() || !activated_skills.is_empty(),
         skill_evolution_root.as_deref(),
         &enabled_agents,
-        subagents_enabled,
         &turn.mcp,
         &session_id,
     )
@@ -2667,7 +2661,6 @@ pub(crate) async fn run_chat_turn(
                 !skill_ids.is_empty(),
                 skill_evolution_root.as_deref(),
                 &enabled_agents,
-                subagents_enabled,
                 &turn.mcp,
                 &session_id,
             )

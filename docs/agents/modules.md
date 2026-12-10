@@ -20,10 +20,11 @@ This is enforced by the skills/tools layer. Don't add code that lets a skill esc
   (`agents::save_sub_agent_core` / `delete_sub_agent_core`), so a self-created agent is
   indistinguishable from a hand-created one. Three backends are creatable: `llm`, `cli`,
   `cloud`. Gating: advertised by `llm_complete/engine.rs::build_turn_tools` only while
-  **self-evolution mode AND the sub-agent switch are both on — deliberately not on a non-empty
-  roster**, because `agent_admin` is what creates the first agent (`call_subagent` keeps the
-  roster condition); the dispatch arm in `llm_complete/tool_call.rs` re-checks both flags and
-  refuses the name from inside a sub-agent, so a mission can never rewrite the roster. A `save`
+  **self-evolution mode is on — with the sub-agent switch on or off, and deliberately not on a
+  non-empty roster**, because `agent_admin` is what creates the first agent (`call_subagent`
+  keeps both the switch and the roster condition); the dispatch arm in
+  `llm_complete/tool_call.rs` re-checks the self-evolution flag and refuses the name from inside
+  a sub-agent, so a mission can never rewrite the roster. A `save`
   is refused until the model has read `.data/manuals/create-subagent.md` in that session
   (`manuals::require_read`, the same gate as `mcp_self write`). `SubAgent::id` is
   `#[serde(default)]` on purpose: the manual's creation recipe omits it and the cores derive it.

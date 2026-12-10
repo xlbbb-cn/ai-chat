@@ -1164,8 +1164,8 @@ build produced.
 pub fn agent_admin_description() -> String {
     "Manage the sub-agent roster explicitly (self-evolution mode): create, update, list or \
      delete agents of type `llm` / `cli` / `cloud`. A created agent persists in the roster \
-     and is selectable with `call_subagent` from your next message (a turn resolves its \
-     roster once at the start). Read the \
+     and, with the sub-agent system enabled, is selectable with `call_subagent` from your \
+     next message (a turn resolves its roster once at the start). Read the \
      manual `.data/manuals/create-subagent.md` BEFORE the first `save` of this session — it \
      carries the field tables, a copyable example per type and the exact error strings. \
      Never guess the schema."

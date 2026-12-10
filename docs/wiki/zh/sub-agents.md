@@ -235,8 +235,8 @@ choices.0.message.content
 
 ## 让智能体自己创建子智能体（自进化模式）
 
-开启**自进化模式**并保持子智能体系统打开时，主智能体在 `memory`、`mcp_self` 之外还会得到
-`agent_admin`。它写的就是面板写的那份花名册：
+开启**自进化模式**时，主智能体在 `memory`、`mcp_self` 之外还会得到 `agent_admin` —— 子智能体
+系统开着或关着都一样，因为建花名册不该以运行它为前提。它写的就是面板写的那份花名册：
 
 | 动作 | 作用 |
 | --- | --- |
@@ -245,6 +245,8 @@ choices.0.message.content
 | `delete` | 按 id 删除一个；库里的定义文件不能删 |
 
 - 即使花名册是空的，这个工具也会下发 —— 创建第一个智能体正是它的职责。
+- 子智能体系统关着时新建的智能体只会进入花名册，本会话里还不能被委派；打开该开关后，
+  `call_subagent` 即可选中它。
 - 没读过 `.data/manuals/create-subagent.md` 之前 `save` 会被拒绝：与 `create-mcp-server.md`、
   `create-skill.md` 同一套「先公告指针、再按需读」的模式。手册里是三种运行时的字段表，以及可以
   直接照抄的 `llm` / `cli` / `cloud` 示例。
