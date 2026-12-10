@@ -145,9 +145,6 @@ All tokens live in `src/App.css`. Nothing else may define colour/radius/motion.
 | `--c-hover` | `rgba(23,26,32,.04)` | `rgba(255,255,255,.06)` | Hover fill |
 | `--c-active` | `rgba(23,26,32,.07)` | `rgba(255,255,255,.10)` | Pressed fill |
 | `--c-toolbar` | `rgba(255,255,255,.62)` | `rgba(23,26,32,.62)` | Frosted bars: toolbar and input area |
-| `--c-welcome-glow` | `color-mix(in srgb, var(--c-accent) 14%, transparent)` | `color-mix(in srgb, var(--c-accent) 26%, transparent)` | The welcome page's halo: the palest accent wash the glass can carry. On dark it takes twice the accent, because there it is the light source instead of a stain |
-| `--c-welcome-wave` | `color-mix(in srgb, color-mix(in srgb, var(--c-accent) 58%, var(--c-muted)) 40%, transparent)` | `color-mix(in srgb, color-mix(in srgb, var(--c-accent) 46%, var(--c-muted)) 58%, transparent)` | The particles travelling the welcome field's hyperbolae — muted ink cooled with the accent. Nested because WebView2 rejects a three-colour mix whose last stop is `transparent` |
-| `--c-welcome-star` | `color-mix(in srgb, color-mix(in srgb, var(--c-accent) 45%, var(--c-text)) 26%, transparent)` | `color-mix(in srgb, color-mix(in srgb, var(--c-accent) 40%, var(--c-text)) 52%, transparent)` | The field's starlight — the faintest point light, mixed toward `--c-text` so it darkens on the light canvas and brightens on the dark one |
 
 #### Frosted glass (`--glass-*`)
 
@@ -614,14 +611,6 @@ of the 120–200ms band the interaction spec asks for; anything longer reads as 
 in a keyboard-driven tool. The curve is a fast-out / slow-in ease (Out Quad). The
 only sanctioned deviation is `box-shadow 0.25s var(--t-ease)` on the inset
 focus/active ring of primary buttons.
-
-Ambient decoration is the one other exception: the welcome page's field
-(`src/components/WelcomeField.tsx`) runs loops of its own — the halo's 19s
-breath, the 27–45s particle marches along the hyperbolae, the 7.5–13s star
-twinkles, and the 600ms fade the layer arrives on. Periods that long have
-nothing to do with an interaction, so they never use `--t-dur` / `--t-ease`;
-the loops are linear (or symmetric), and `prefers-reduced-motion` stops all of
-them.
 
 ### Legacy aliases that must stay
 
@@ -1392,80 +1381,6 @@ motion: reduce` stops it along with the blink.
   breathing-less, eyes stay closed, the ticker is static and the `z`s are
   visible at their offset positions.
 
-#### Welcome field
-
-The welcome page — the boot veil, *PATCH v2.0* below — is drawn on a **field**: two
-pale masses of the palette's accent drifting behind the app's mark, a **double
-helix** over them, and a sparse dust of stars. The helix turns about its own axis
-while its axis itself wanders, so the mark's centre looks at a filament hanging in
-liquid rather than at a spiral on a turntable. It is background, never a second
-focus target: no pointer events, `aria-hidden`, no layout box of its own, and it
-leaves with the band it is painted on.
-
-- **Placement.** `.welcome-field` is the veil's first child and fills it
-  (`position: absolute; inset: 0; z-index: 0`), under `.start-face`
-  (`z-index: 1`) — it has to reach the window edges, so it is anchored to the
-  band and not to the face's own box. The helix's axis passes through the mark's
-  centre (`MARK_LIFT`, 58px above the band's middle), which is what puts the
-  composition behind the one thing a launch is saying.
-- **Four inks, one job each.** `--c-welcome-glow` is the light, `--c-welcome-wave`
-  is the helix (particles and rungs), `--c-welcome-star` is the point light over
-  it, `--c-welcome-sheen` is the pane's own highlight. All are mixed from the
-  palette's `--c-accent` plus its `--c-muted` / `--c-text`, with every alpha
-  lifted on dark — Default and Cream run pale blue, Macaron runs pale rose, and no
-  palette block repeats a value.
-- **Why a canvas.** A helix is the one drawing a flat SVG cannot fake: what makes
-  it read as a tube is that its strands change *depth* as they turn. The painter
-  (`utils/welcomeFieldPainter.ts`) recomputes, every frame,
-  `P(s, φ) = axis(s) + normal(s)·R·cos φ + ẑ·R·sin φ` and drops `ẑ`, so a particle
-  lands at `axis + normal·R·cos φ` at depth `R·sin φ` — swelling and brightening
-  as it comes round the front, fading into the ink as it passes behind. The rungs
-  are the honest projection of base pairs, `2R·|cos φ|`: wide side-on, absent
-  where the strands cross. Ink is read from the tokens once on mount and again
-  when `data-theme` / `data-palette` / `data-glass` changes, never per frame.
-- **Not a rod.** A straight spiral turning on the spot reads as machinery. Two
-  long waves of different wavelength and sign bend the axis as it goes (46px over
-  1600px of axis at 0.12 rad/s; 21px over 700px at −0.19 rad/s), the whole
-  drawing sways on the slowest clock of all (15 × 10px at 0.09 rad/s) and its lean
-  wobbles ±2.2°, and the tube swells ±6% along its length. The cross-section rides
-  the axis's *local* normal — the tangent's perpendicular — so a strand stays
-  centred where the axis bends instead of cutting the corner. No two periods
-  divide another, so the shape is never twice the same.
-- **A filament, not a spring.** The radius is
-  `min(50, max(22, min(w, h) × 0.053))` — about a sixth of the short side's
-  diameter, thin enough that the depth cue is carried by opacity and by the
-  rungs' foreshortening rather than by dot size. The pitch
-  (`min(470, max(300, h × 0.65))`) is read off the band, not off the radius, so
-  thinning the tube leaves the number of turns alone and a laptop and a monitor
-  do not disagree about how tight the spiral is.
-- **Dense rungs.** `RUNGS_PER_TURN` is 16, i.e. a rung every ~21px of axis at the
-  default pitch. At this width a rung is only a few pixels long, and a sparse
-  ladder reads as a dotted thread rather than as a molecule — the rungs are what
-  say *base pairs* at all. A rung's alpha follows its facing, so the ladder
-  breathes with the turn instead of ticking.
-- **Particles.** One every 7px of axis, each drawn as a disc (a light core, like
-  the *dot-matrix* painter) in two passes — far half of the tube first, near half
-  after — so a particle coming round the front is painted over one going behind.
-- **It moves, and it says why.** `waiting` — the same condition that switches the
-  lattice from `breathe` to `thinking` — takes the revolution from 17s to 7.5s,
-  so a launch that is rewriting `chat.db` is visibly busier. Colour never changes
-  with the state; tempo carries it.
-- **Stars.** 22 dots of 0.55–1.4px at the box fractions a fixed LCG seeds once,
-  twinkling on 5.5–13s periods — deterministic, so a re-render never reshuffles
-  them and a screenshot is reproducible.
-- **The glass.** The drawing is seen through `.welcome-field-frost`: a
-  `backdrop-filter` of a twelfth of the frame's own `--glass-blur` (so
-  `data-glass="off"` means there is no pane at all and the helix keeps working)
-  plus a sheen caught from the top left and a fainter counter-sheen from the
-  bottom right, which is what gives a pane a direction.
-- **`prefers-reduced-motion: reduce`:** the masses rest where their first keyframe
-  puts them and the painter draws **one** settled frame at `STILL_SPIN` (0.62),
-  the strands well open so what is left is legibly a helix. The field stays on
-  screen; only the motion goes.
-- **What it costs.** One `requestAnimationFrame` loop on one canvas: DPR capped at
-  2.5, the loop stops while the document is hidden, a `ResizeObserver` re-measures
-  without restarting, and the loop ends itself if the canvas is detached. The
-  halo is a CSS gradient, not a per-frame one.
 #### Empty-state feature tips
 
 While the chat is idle (empty transcript, no maintenance pass and no result
@@ -1481,14 +1396,13 @@ state — the face and its one caption line below it are the whole screen.
 
 - **Surface:** transparent — no surface, radius, outline, tail, shadow or
   accent; `min(420px, calc(100vw - 48px))` wide, centred directly below the
-  face, so the welcome field, glass and chat background show through. Tip text
-  is 13px `--c-muted` / 1.55 with `overflow-wrap: anywhere`.
+  face, so the glass and chat background show through. Tip text is 13px
+  `--c-muted` / 1.55 with `overflow-wrap: anywhere`.
 - **Layout stability:** the bubble reserves two lines of height
   (`min-height: calc(3.1em + 16px)`) and centres its text in that box. Whether a
   tip wraps to one line or two, the empty state keeps the same height, so the
-  face's blink and the anchored welcome field never shift. New tips are
-  written to fit two lines in every language; a longer string would grow the
-  box and move those anchors.
+  face's blink never shifts. New tips are written to fit two lines in every
+  language; a longer string would grow the box and move the face.
 - **Interaction:** none. There is no hover or focus state, no click handler and
   no pointer-driven reveal — the bubble only changes when the timer fires.
 - **Motion:** the timed rotation slides the current tip **down and out**
@@ -2384,14 +2298,10 @@ hides the shell's layers with `visibility: hidden` **and** `opacity: 0` — neve
 measured itself by the time the veil goes. The titlebar is excluded: it is the
 window's chrome, not the app's content.
 
-**The field.** The band is drawn on `WelcomeField`
-(`components/WelcomeField.tsx/.css`): the two masses of light, the double helix
-with its dense ladder and starlight specified under *Welcome field*, anchored on
-the mark's centre, and the frosted pane they are seen through. Its layers are
-drawn **on** the glass, not behind it: a `backdrop-filter` blurs what is behind
-the element, and what is behind a boot veil is either an untinted shell or the
-desktop, never our own drawing. The face stays above the field's centre, so the
-moving filament never crosses the text.
+**Nothing else is drawn on it.** The band carries the mark and the status line
+and no background of its own: a launch is the one moment where every frame
+counts, so the veil spends nothing on decoration — no canvas, no animated
+gradient, no second `backdrop-filter` — and the glass itself is the picture.
 
 **It moves, and it says why.** `waiting` takes the helix's revolution from 17s to
 7.5s — the same condition that switches the lattice from `breathe` to
@@ -2412,9 +2322,9 @@ Both live in `App.tsx` next to the gate that uses them.
 **The handoff.** Leaving is a cross-fade on one clock: the band fades out over
 `--t-dur` while the shell comes up under it over the same `--t-dur`, so the app
 never snaps to full strength behind a band that is still there and never pops in
-when the band goes. The home page is already behind that band, so its welcome
-field is mid-motion when the glass clears — the empty state settles into a
-reveal instead of switching on a frame after the veil unmounts.
+when the band goes. The home page is already behind that band, so the empty
+state settles into a reveal instead of switching on a frame after the veil
+unmounts.
 `prefers-reduced-motion` turns both transitions off: one frame, no cross-fade.
 
 **The first frame is not React.** `index.html` carries
@@ -2431,7 +2341,7 @@ already does), no progress bar (the lattice is the status), no skip button and
 no spinner. Two lines exist: the lattice and, under it, one `--c-muted` 13px
 sentence in the app's own voice — `start.booting` ("Starting…") or
 `start.maintenance` ("Tidying the database…") — carrying `role="status"` so a
-screen reader hears the launch without hearing the field.
+screen reader hears the launch without seeing the lattice.
 
 ---
 
@@ -2750,7 +2660,6 @@ into a wall of equal-weight words. Four is where the dropdown starts.
 | `src/components/DotMatrix.tsx` | The particle icon's React seat (props, mask identity, reduced-motion subscription) — masks, patterns and the light bleed live in `src/utils/dotMatrixPainter.ts`; `DotMatrix.css` only sets the box |
 | `src/utils/dotMatrixPainter.ts` | The 9×9 lattice itself: `mountDotMatrix(canvas, frame) → stop`, patterns, ink, halo bleed, rAF loop — shared by the status lights and the undrawn-figure placeholder |
 | `src/components/StartScreen.tsx` | The boot veil: the glass band, the app's mark at 48px, the one status line, the removal of `index.html`'s pre-bundle frame (styles in `StartScreen.css`, which also owns `.boot-veil`) |
-| `src/components/WelcomeField.tsx` | The veil's drawing — halo, four hyperbola bands of marching particles and a dust of stars (`WelcomeField.css`: the loops, `.is-waiting` tempo, the reduced-motion freeze) |
 | `src/components/{Update,Monitor,AgentMission}Panel.css` | Feature surfaces, self-contained — `MonitorPanel.css` also owns the two log panes and the session-report strip |
 
 ### Theme plumbing

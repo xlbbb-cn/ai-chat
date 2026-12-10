@@ -51,10 +51,8 @@ body:has(.start-screen:not(.is-leaving)) .app-layout > :not(.start-screen):not(.
 
 /* The handoff. The glass dissolves over `--t-dur` and the app comes up under it
    over the same beat: nothing arrives at full strength behind a band that is
-   still there, and nothing snaps in when it goes. The field the veil is drawn
-   on lives inside the band, so it fades with the glass instead of being
-   switched off a frame later, and the home page underneath is revealed in one
-   piece. */
+   still there, and nothing snaps in when it goes: the home page underneath is
+   revealed in one piece as the band fades. */
 body:has(.start-screen.is-leaving) .app-layout > :not(.start-screen):not(.titlebar) {
   transition: opacity var(--t-dur) var(--t-ease);
 }
@@ -66,8 +64,7 @@ body:has(.start-screen.is-leaving) .app-layout > :not(.start-screen):not(.titleb
   pointer-events: none;
 }
 
-/* The face sits a little above the middle, over the pipeline band rather than
-   on top of its first lane. */
+/* The face sits a little above the middle of the band. */
 .start-face {
   position: relative;
   z-index: 1;

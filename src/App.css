@@ -107,25 +107,6 @@
   --c-reason-b: #E2E8F0;
   --c-toolbar: rgba(255, 255, 255, 0.62);
   /* frosted-glass nav */
-  /* Welcome field inks — the boot veil's dynamic background (see
-     `components/WelcomeField.tsx` and *Welcome field* in the design doc).
-     Three inks, one job each: the halo is the palest accent wash the glass can
-     carry, the wave is the particle that traces the hyperbolae, and the star is
-     the faintest point light over them. All three are mixed from the palette's
-     own accent plus its muted and text ink, so Default and Cream run pale blue,
-     Macaron runs pale rose, and no palette block repeats a value. */
-  /* The nested mix is not a simplification waiting to happen: WebView2 rejects
-     a three-colour `color-mix(…, A 14%, B 26%, transparent)` (the third stop is
-     fine, the `transparent` stop next to it is not), so an ink is mixed first
-     and only then thinned. */
-  --c-welcome-glow: color-mix(in srgb, var(--c-accent) 14%, transparent);
-  --c-welcome-wave: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 58%, var(--c-muted)) 40%, transparent);
-  --c-welcome-star: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 45%, var(--c-text)) 26%, transparent);
-  /* The pane's own light: what a glass surface adds on top of what is behind
-     it. White in both themes — glass catches light, it does not take the
-     palette's hue — and much fainter on dark, where the band is already the
-     brightest thing on screen. */
-  --c-welcome-sheen: rgba(255, 255, 255, 0.55);
 
   /* Dot-matrix icon inks (see DotMatrix.tsx). Two ends of one measurement: the
      lit end is the accent, the dark end the ambient field's own cool grey,
@@ -407,13 +388,6 @@
   --c-reason: rgba(255, 255, 255, 0.04);
   --c-reason-b: rgba(255, 255, 255, 0.14);
   --c-toolbar: rgba(23, 26, 32, 0.62);
-  /* The welcome field, lifted for Carbon Dark: the halo has to be the light
-     source on a dark canvas instead of a stain on a pale one, so it takes twice
-     the accent, and the particles and stars need more alpha to read at all. */
-  --c-welcome-glow: color-mix(in srgb, var(--c-accent) 26%, transparent);
-  --c-welcome-wave: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 46%, var(--c-muted)) 58%, transparent);
-  --c-welcome-star: color-mix(in srgb, color-mix(in srgb, var(--c-accent) 40%, var(--c-text)) 52%, transparent);
-  --c-welcome-sheen: rgba(255, 255, 255, 0.12);
   /* The lattice's dark end on Carbon Dark: an unlit dot has to read as a dot,
      or the matrix looks like scattered sparks instead of a grid — but a filled
      disc carries far more ink than a 1px hairline does, so it stays the thinnest
