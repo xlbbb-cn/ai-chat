@@ -18,10 +18,15 @@
 //!   its own context matching as a second line of defence; `write` is a blind
 //!   overwrite, so it is the case this guard exists for.
 //!
-//! Known boundary: `run_shell` can modify any file without going
-//! through here — they are the user's free-form escape hatch by design. The
-//! registry is in-memory only and clears on restart, so a session that
-//! outlives the app starts clean.
+//! * **The file is its own witness** — a read stamp and a write record both
+//!   carry a fingerprint of the content they refer to. Inside the lock, the
+//!   guard compares the file's *current* fingerprint against the one the
+//!   session read. A change made by anything that bypasses this registry
+//!   (`run_shell`, the user's editor, `git checkout`, another app) therefore
+//!   reads as stale too, instead of being overwritten blind. The registry is
+//!   still in-memory and still clears on restart; what survives a restart is
+//!   the "you have not read this file" half of the verdict, because that needs
+//!   no memory — only the fact that the file exists.
 //!
 //! Both defences also report what they are doing to the shared
 //! [`SessionActivityRegistry`](super::session_activity::SessionActivityRegistry),
@@ -29,15 +34,68 @@
 //! instead of only learning it from a refused write.
 
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use super::session_activity::SessionActivityRegistry;
 
-/// Who wrote a path last, and when (monotonic clock).
+/// Identity of the writer behind a mutating call.
+///
+/// A sub-agent's tool calls run under the parent chat's `session_id`, so two
+/// missions of one conversation used to count as one writer: their writes
+/// were "our own" to each other and clobbered freely. The mission id (`task`
+/// here) splits them. The feed and the peer notices still key on `session`,
+/// so the UI keeps showing one conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct WriterId {
+    pub session: String,
+    /// Sub-agent mission / background task the call runs in, if any.
+    pub task: Option<String>,
+}
+
+impl WriterId {
+    /// `session` as the chat id and `mission_id` as the task; `None` for
+    /// either means "no narrower identity known".
+    pub fn new(session: Option<&str>, mission_id: Option<&str>) -> Self {
+        Self {
+            session: session.unwrap_or(ANONYMOUS_SESSION).to_string(),
+            task: mission_id.map(str::to_string),
+        }
+    }
+
+    /// Panel / maintenance callers carry no session and never take part in
+    /// the staleness verdict.
+    pub fn is_anonymous(&self) -> bool {
+        self.session == ANONYMOUS_SESSION
+    }
+
+    /// The key every in-memory map is indexed by.
+    fn key(&self) -> String {
+        match &self.task {
+            Some(task) => format!("{session}\u{1f}{task}", session = self.session),
+            None => self.session.clone(),
+        }
+    }
+}
+
+/// Fingerprint of a file's content: FxHash-style 64-bit over the bytes, with
+/// the length mixed in. Not cryptographic — it only has to notice that two
+/// snapshots differ; a hash collision would need a deliberately crafted
+/// pair, and the context matching of `patch` is the second line of defence.
+/// `None` when the path does not exist or cannot be read.
+pub(crate) fn fingerprint(path: &Path) -> Option<u64> {
+    let bytes = std::fs::read(path).ok()?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.len().hash(&mut hasher);
+    hasher.write(&bytes);
+    Some(hasher.finish())
+}
+
+/// Who wrote a path last, when, and what it looked like afterwards.
 struct PathRecord {
-    last_write: Option<(String, Instant)>,
+    last_write: Option<(WriterId, Instant, u64)>,
 }
 
 #[derive(Default)]
@@ -47,12 +105,19 @@ pub struct FileLockRegistry {
     /// actions run inside async commands.
     locks: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
     records: Mutex<HashMap<PathBuf, PathRecord>>,
-    /// `(session, path)` → last read instant. Pruned by writes and deletes;
-    /// entries are small and bounded by sessions × paths actually touched.
-    reads: Mutex<HashMap<(String, PathBuf), Instant>>,
+    /// `(writer, path)` → last read: when, and the content as it was then.
+    /// Pruned by writes and deletes; entries are small and bounded by
+    /// sessions × paths actually touched.
+    reads: Mutex<HashMap<(String, PathBuf), ReadStamp>>,
     /// Shared cross-session feed. `None` in unit tests and for a registry
     /// built without an `AppState`; every hook is then a no-op.
     activity: Option<Arc<SessionActivityRegistry>>,
+}
+
+/// What a session saw when it last read a path.
+#[derive(Debug, Clone, Copy)]
+struct ReadStamp {
+    fingerprint: u64,
 }
 
 /// Stable key for a path: components instead of the raw spelling, so `a/b`,
@@ -116,6 +181,9 @@ fn lock_key(path: &Path) -> PathBuf {
 /// as "another conversation modified the file".
 const ANONYMOUS_SESSION: &str = "(no session)";
 
+/// Fingerprint value for "the path did not exist when looked at".
+const ABSENT: u64 = u64::MAX;
+
 impl FileLockRegistry {
     /// A registry that publishes its locks and reads to `activity`, so the
     /// other conversations can observe what this one is editing.
@@ -127,35 +195,54 @@ impl FileLockRegistry {
     }
 
     /// Record that `session` read `path` (a successful read / list / diff).
+    /// Session-level only: fine for the authoring gates, which never run
+    /// inside a sub-agent mission.
     pub fn record_read(&self, session: Option<&str>, path: &Path) {
-        let session = session.unwrap_or(ANONYMOUS_SESSION);
-        if session == ANONYMOUS_SESSION {
+        self.record_read_by(&WriterId::new(session, None), path);
+    }
+
+    /// Record that `writer` read `path`, stamping the content it saw.
+    pub fn record_read_by(&self, writer: &WriterId, path: &Path) {
+        if writer.is_anonymous() {
             return;
         }
+        let stamp = match fingerprint(path) {
+            Some(fingerprint) => ReadStamp { fingerprint },
+            // The path does not exist (yet): a read of a missing file is
+            // still a read, and the stamp must say "nothing was there".
+            None => ReadStamp { fingerprint: ABSENT },
+        };
         if let Ok(mut reads) = self.reads.lock() {
-            reads.insert((session.to_string(), lock_key(path)), Instant::now());
+            reads.insert((writer.key(), lock_key(path)), stamp);
         }
         if let Some(activity) = &self.activity {
-            activity.record_read(Some(session), path);
+            activity.record_read(Some(&writer.session), path);
         }
     }
 
     /// Record that `session` successfully wrote `path`.
     pub fn note_write(&self, session: Option<&str>, path: &Path) {
-        let session = session.unwrap_or(ANONYMOUS_SESSION).to_string();
+        self.note_write_by(&WriterId::new(session, None), path);
+    }
+
+    /// Record that `writer` wrote `path`, stamping the content now on disk.
+    pub fn note_write_by(&self, writer: &WriterId, path: &Path) {
         let key = lock_key(path);
+        let now = Instant::now();
+        let fingerprint = fingerprint(path).unwrap_or(ABSENT);
         if let Ok(mut records) = self.records.lock() {
             records.insert(
                 key.clone(),
                 PathRecord {
-                    last_write: Some((session.clone(), Instant::now())),
+                    last_write: Some((writer.clone(), now, fingerprint)),
                 },
             );
         }
-        // This session has seen the newest state of the path; its read stamp
-        // would only age the comparison.
+        // The writer has seen the newest state of the path; its read stamp
+        // would only age the comparison. Every OTHER reader's stamp stays, so
+        // their next write is compared against the content they actually saw.
         if let Ok(mut reads) = self.reads.lock() {
-            reads.remove(&(session, key));
+            reads.remove(&(writer.key(), key));
         }
     }
 
@@ -191,6 +278,24 @@ impl FileLockRegistry {
         self.with_write_guard_labeled(session, "write", paths, f).await
     }
 
+    /// Same guard with the full writer identity (session + mission).
+    pub async fn with_write_guard_as(
+        &self,
+        writer: &WriterId,
+        action: &str,
+        paths: &[PathBuf],
+        f: impl FnOnce() -> String,
+    ) -> Result<String, String> {
+        if let Some(activity) = &self.activity {
+            activity.begin_write(Some(&writer.session), action, paths);
+        }
+        let result = self.guarded(writer, paths, f).await;
+        if let Some(activity) = &self.activity {
+            activity.end_write(Some(&writer.session), action, paths, result.is_ok());
+        }
+        result
+    }
+
     /// Same guard, carrying the `file_actions` verb (`patch` / `delete` /
     /// `move`) into the shared activity feed, so a peer sees *what* is being
     /// done to the path and not just that it is busy.
@@ -201,23 +306,16 @@ impl FileLockRegistry {
         paths: &[PathBuf],
         f: impl FnOnce() -> String,
     ) -> Result<String, String> {
-        if let Some(activity) = &self.activity {
-            activity.begin_write(session, action, paths);
-        }
-        let result = self.guarded(session, paths, f).await;
-        if let Some(activity) = &self.activity {
-            activity.end_write(session, action, paths, result.is_ok());
-        }
-        result
+        self.with_write_guard_as(&WriterId::new(session, None), action, paths, f)
+            .await
     }
 
     async fn guarded(
         &self,
-        session: Option<&str>,
+        writer: &WriterId,
         paths: &[PathBuf],
         f: impl FnOnce() -> String,
     ) -> Result<String, String> {
-        let session = session.unwrap_or(ANONYMOUS_SESSION);
         let mut entries: Vec<(PathBuf, PathBuf)> =
             paths.iter().map(|p| (lock_key(p), p.clone())).collect();
         entries.sort_by(|a, b| a.0.cmp(&b.0));
@@ -242,8 +340,8 @@ impl FileLockRegistry {
             guards.push(lock.lock().await);
         }
 
-        for (key, _) in &entries {
-            if let Some(reason) = self.stale_reason(session, key) {
+        for (key, path) in &entries {
+            if let Some(reason) = self.stale_reason(writer, key, path) {
                 return Err(reason);
             }
         }
@@ -254,7 +352,7 @@ impl FileLockRegistry {
         // so no new "last write" must be published for it.
         if !crate::turn_guard::tool_output_is_error(&result) {
             for (_, path) in &entries {
-                self.note_write(Some(session), path);
+                self.note_write_by(writer, path);
             }
         }
         drop(guards);
@@ -262,32 +360,55 @@ impl FileLockRegistry {
     }
 
     /// Why this write must be refused, or `None` when it is safe.
-    fn stale_reason(&self, session: &str, key: &Path) -> Option<String> {
-        if session == ANONYMOUS_SESSION {
+    ///
+    /// Two questions, in this order:
+    ///
+    /// 1. **Has this writer seen the file as it is now?** A session that
+    ///    never read the path (no stamp, not the last writer) is refused for
+    ///    an existing file — this is the half that needs no memory, so it
+    ///    also holds after a restart, for a file written by `run_shell`, by
+    ///    the user's editor, or by anyone else.
+    /// 2. **Did it change since?** The read stamp's fingerprint is compared
+    ///    with the file's current one. A difference means something wrote
+    ///    the path after the read, whatever the writer was, and the blind
+    ///    overwrite is refused.
+    ///
+    /// The in-memory record (who wrote last, when) is only consulted to
+    /// name the other writer in the message; it is no longer the witness.
+    fn stale_reason(&self, writer: &WriterId, key: &Path, path: &Path) -> Option<String> {
+        if writer.is_anonymous() {
             return None;
         }
-        let records = self.records.lock().ok()?;
-        let last_write = records.get(key)?.last_write.as_ref()?;
-        let (writer, at) = last_write;
-        if writer == session {
-            // Our own last write: the session already owns the newest state.
+        let current = fingerprint(path).unwrap_or(ABSENT);
+        let stamp = self.reads.lock().ok()?.get(&(writer.key(), key.to_path_buf())).copied();
+        let last_writer = self
+            .records
+            .lock()
+            .ok()
+            .and_then(|records| records.get(key).and_then(|r| r.last_write.as_ref()).map(|w| w.0.clone()));
+        if stamp.is_none() && last_writer.as_ref() == Some(writer) {
+            // Our own last write: the writer already owns the newest state.
             return None;
         }
-        let read_at = self.reads.lock().ok()?.get(&(session.to_string(), key.to_path_buf())).copied();
         let display = key.to_string_lossy().into_owned();
-        Some(match read_at {
-            // The session read the file after the other conversation's write:
-            // it has seen the newest state, so its write is safe.
-            Some(read_at) if *at <= read_at => return None,
-            Some(_) => format!(
-                "Error: STALE WRITE — '{display}' was modified by another conversation after you last \
-                 read it. Re-read the file and apply your change again; do not repeat the same write.",
-            ),
-            None => format!(
-                "Error: STALE WRITE — '{display}' was modified by another conversation and you have not \
-                 read it since. Read the file first, then apply your change on top of its current content."
-            ),
-        })
+        // A path that does not exist now and was not deleted by someone
+        // else's tracked write is a fresh file: creating it clobbers nothing.
+        // (A stamp of ABSENT that no longer matches means it was created
+        // since — that falls through to the stale verdict below.)
+        if current == ABSENT && last_writer.is_none() {
+            return None;
+        }
+        match stamp {
+            Some(stamp) if stamp.fingerprint == current => return None,
+            Some(_) => Some(format!(
+                "Error: STALE WRITE — '{display}' changed after you last read it. Re-read the file and \
+                 apply your change again; do not repeat the same write."
+            )),
+            None => Some(format!(
+                "Error: STALE WRITE — '{display}' exists and you have not read it in this session. Read \
+                 the file first, then apply your change on top of its current content."
+            )),
+        }
     }
 
     /// Whether this session already knows the file's current content — either
@@ -297,22 +418,25 @@ impl FileLockRegistry {
     /// Anonymous callers are never tracked, so they report `true`; the guard
     /// exists for model-driven calls, not panels.
     pub fn has_read(&self, session: Option<&str>, path: &Path) -> bool {
-        let Some(session) = session else {
-            return true;
-        };
-        if session == ANONYMOUS_SESSION {
+        self.has_read_as(&WriterId::new(session, None), path)
+    }
+
+    /// [`Self::has_read`] with the full writer identity.
+    pub fn has_read_as(&self, writer: &WriterId, path: &Path) -> bool {
+        if writer.is_anonymous() {
             return true;
         }
         let key = lock_key(path);
+        let current = fingerprint(path).unwrap_or(ABSENT);
         if let Ok(reads) = self.reads.lock() {
-            if reads.contains_key(&(session.to_string(), key.clone())) {
-                return true;
+            if let Some(stamp) = reads.get(&(writer.key(), key.clone())) {
+                return stamp.fingerprint == current;
             }
         }
         if let Ok(records) = self.records.lock() {
             if let Some(record) = records.get(&key) {
-                if let Some((writer, _)) = &record.last_write {
-                    if writer == session {
+                if let Some((last, _, fingerprint)) = &record.last_write {
+                    if last == writer && *fingerprint == current {
                         return true;
                     }
                 }
@@ -328,6 +452,22 @@ mod tests {
 
     fn path(name: &str) -> PathBuf {
         PathBuf::from("/ws").join(name)
+    }
+
+    /// A private scratch dir per test; the test removes it itself.
+    fn scratch(tag: &str) -> PathBuf {
+        let base = std::env::temp_dir().join(format!(
+            "rabbit-file-locks-{tag}-{}-{}",
+            tag,
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        base
+    }
+
+    fn write(p: &Path, text: &str) {
+        std::fs::write(p, text).unwrap();
     }
 
     /// The same file must yield one key however it was spelled: a read is
@@ -392,12 +532,18 @@ mod tests {
 
     #[tokio::test]
     async fn stale_write_is_refused_and_a_fresh_read_clears_it() {
+        let root = scratch("stale");
         let registry = FileLockRegistry::default();
-        let p = path("doc.md");
+        let p = root.join("doc.md");
+        write(&p, "v1");
         registry.record_read(Some("a"), &p);
         // Session b writes after a's read.
+        registry.record_read(Some("b"), &p);
         registry
-            .with_write_guard(Some("b"), &[p.clone()], || String::new())
+            .with_write_guard(Some("b"), &[p.clone()], || {
+                write(&p, "v2");
+                String::new()
+            })
             .await
             .unwrap();
 
@@ -408,6 +554,18 @@ mod tests {
             .unwrap_err();
         assert!(err.contains("STALE WRITE"), "{err}");
         assert!(err.contains("Re-read"), "{err}");
+        // The refusal is backed by the file itself, not by memory: a fresh
+        // registry (app restart) with the same read gives the same verdict.
+        let fresh = FileLockRegistry::default();
+        fresh.record_read(Some("a"), &p);
+        write(&p, "v3");
+        assert!(
+            fresh
+                .with_write_guard(Some("a"), &[p.clone()], || String::new())
+                .await
+                .unwrap_err()
+                .contains("STALE WRITE")
+        );
 
         // After re-reading, the write goes through and becomes the newest.
         registry.record_read(Some("a"), &p);
@@ -416,15 +574,21 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result, "ok");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
     async fn a_sessions_own_writes_never_count_as_stale() {
+        let root = scratch("own");
         let registry = FileLockRegistry::default();
-        let p = path("own.md");
+        let p = root.join("own.md");
+        write(&p, "v1");
         registry.record_read(Some("a"), &p);
         registry
-            .with_write_guard(Some("a"), &[p.clone()], || String::new())
+            .with_write_guard(Some("a"), &[p.clone()], || {
+                write(&p, "v2");
+                String::new()
+            })
             .await
             .unwrap();
         // Same session writes again without re-reading: allowed.
@@ -437,19 +601,25 @@ mod tests {
             .with_write_guard(Some("a"), &[path("new.md")], || String::new())
             .await
             .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
     async fn deleting_forgets_the_history_and_anonymous_never_blocked() {
+        let root = scratch("gone");
         let registry = FileLockRegistry::default();
-        let p = path("gone.md");
+        let p = root.join("gone.md");
+        write(&p, "v1");
         registry.record_read(Some("a"), &p);
+        registry.record_read(Some("b"), &p);
         registry
             .with_write_guard(Some("b"), &[p.clone()], || String::new())
             .await
             .unwrap();
         registry.forget(&p);
-        // The stale verdict is gone; a fresh write of a recreated file passes.
+        // The path is gone (deleted), so a recreated file starts clean: a
+        // write of a path that does not exist is never stale.
+        std::fs::remove_file(&p).unwrap();
         registry
             .with_write_guard(Some("a"), &[p.clone()], || String::new())
             .await
@@ -459,6 +629,115 @@ mod tests {
             .with_write_guard(None, &[p.clone()], || String::new())
             .await
             .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The case the old registry missed: the file exists, this session never
+    /// read it, and nobody in this app run wrote it (it was there before the
+    /// app started). A blind overwrite is refused.
+    #[tokio::test]
+    async fn an_existing_file_the_session_never_read_cannot_be_overwritten() {
+        let root = scratch("blind");
+        let registry = FileLockRegistry::default();
+        let p = root.join("pre-existing.md");
+        write(&p, "written before the app started");
+        let err = registry
+            .with_write_guard(Some("a"), &[p.clone()], || String::new())
+            .await
+            .unwrap_err();
+        assert!(err.contains("STALE WRITE"), "{err}");
+        assert!(err.contains("have not read it"), "{err}");
+        assert!(!registry.has_read(Some("a"), &p));
+        // Reading it is the whole remedy.
+        registry.record_read(Some("a"), &p);
+        assert!(registry.has_read(Some("a"), &p));
+        registry
+            .with_write_guard(Some("a"), &[p.clone()], || String::new())
+            .await
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `run_shell`, the user's editor or `git checkout` change a file behind
+    /// the registry's back. The read stamp still names the old content, so
+    /// the next write is refused — without any registry record of the change.
+    #[tokio::test]
+    async fn an_edit_made_outside_the_registry_still_makes_the_next_write_stale() {
+        let root = scratch("outside");
+        let registry = FileLockRegistry::default();
+        let p = root.join("edited-elsewhere.rs");
+        write(&p, "fn a() {}");
+        registry.record_read(Some("a"), &p);
+        // Something outside `file_actions` rewrites it.
+        write(&p, "fn a() { /* changed by run_shell */ }");
+        assert!(
+            !registry.has_read(Some("a"), &p),
+            "has_read must see the file changed since the stamp"
+        );
+        let err = registry
+            .with_write_guard(Some("a"), &[p.clone()], || String::new())
+            .await
+            .unwrap_err();
+        assert!(err.contains("STALE WRITE"), "{err}");
+        assert!(err.contains("changed after you last read it"), "{err}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Two missions of ONE conversation are two writers. Before the mission
+    /// id joined the identity, the second one's write counted as "our own"
+    /// and clobbered the first freely.
+    #[tokio::test]
+    async fn two_sub_agents_of_one_session_do_not_clobber_each_other() {
+        let root = scratch("missions");
+        let registry = FileLockRegistry::default();
+        let p = root.join("shared.md");
+        write(&p, "v1");
+        let m1 = WriterId::new(Some("s"), Some("task-1"));
+        let m2 = WriterId::new(Some("s"), Some("task-2"));
+        registry.record_read_by(&m1, &p);
+        registry.record_read_by(&m2, &p);
+        registry
+            .with_write_guard_as(&m1, "write", &[p.clone()], || {
+                write(&p, "v2 by task-1");
+                String::new()
+            })
+            .await
+            .unwrap();
+        let err = registry
+            .with_write_guard_as(&m2, "write", &[p.clone()], || String::new())
+            .await
+            .unwrap_err();
+        assert!(err.contains("STALE WRITE"), "{err}");
+        // Re-reading clears it for task-2 only; task-1 keeps owning its state.
+        registry.record_read_by(&m2, &p);
+        registry
+            .with_write_guard_as(&m2, "write", &[p.clone()], || String::new())
+            .await
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A failed action (its result reads like an error) publishes no write,
+    /// so the file's fingerprint and the writer's stamp stay as they were.
+    #[tokio::test]
+    async fn a_failed_action_does_not_count_as_a_write() {
+        let root = scratch("failed");
+        let registry = FileLockRegistry::default();
+        let p = root.join("kept.md");
+        write(&p, "v1");
+        registry.record_read(Some("a"), &p);
+        registry.record_read(Some("b"), &p);
+        registry
+            .with_write_guard(Some("b"), &[p.clone()], || "Error: nothing written".to_string())
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "v1");
+        // a's read is still valid: the file was never touched.
+        registry
+            .with_write_guard(Some("a"), &[p.clone()], || String::new())
+            .await
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]

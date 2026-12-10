@@ -784,7 +784,8 @@ fn write_script(path: &Path, code: &str) -> Result<bool, String> {
         }
         backup_script(path)?;
     }
-    std::fs::write(path, payload).map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
+    crate::workspace::write_atomic(path, payload.as_bytes())
+        .map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
     Ok(false)
 }
 

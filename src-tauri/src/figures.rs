@@ -205,7 +205,7 @@ pub(crate) fn write_figure_file(
     // the path still goes through the same workspace sandbox every other write
     // uses, so a future change to the naming cannot escape the workspace.
     let target = crate::tools::paths::resolve_safe_path(workspace, &relative)?;
-    std::fs::write(&target, bytes).map_err(|e| format!("{relative}: {e}"))?;
+    crate::workspace::write_atomic(&target, bytes).map_err(|e| format!("{relative}: {e}"))?;
     Ok(SavedFigure {
         path: relative,
         bytes: bytes.len() as u64,

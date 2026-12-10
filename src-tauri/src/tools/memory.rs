@@ -609,22 +609,10 @@ pub fn evolution_entry_to_md(entry: &EvolutionEntry) -> String {
     format!("---\n{}---\n\n{}\n", yaml, entry.body)
 }
 
-/// Write a file through a temp file so a crash never leaves half a document.
-///
-/// Unix `rename` replaces the target atomically; Windows refuses, so the
-/// fallback removes the target first and retries. The temp file is kept if the
-/// final rename fails — losing the new content would be worse than a stray
-/// `.tmp`.
+/// Write a memory file through the shared atomic primitive
+/// (`workspace::write_atomic`): a crash never leaves half a document.
 fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
-    let tmp = path.with_extension("md.tmp");
-    fs::write(&tmp, content)?;
-    if fs::rename(&tmp, path).is_ok() {
-        return Ok(());
-    }
-    if path.exists() {
-        fs::remove_file(path)?;
-    }
-    fs::rename(&tmp, path)
+    crate::workspace::write_atomic(path, content.as_bytes()).map(|_| ())
 }
 
 /// Rewrite every legacy file in the evolution directory once.

@@ -137,22 +137,9 @@ fn ensure_session_dirs(workspace: &Path, session_id: &str) -> Result<(), String>
 // ─── Atomic file I/O ─────────────────────────────────────────────────────────
 
 fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| format!("Path '{}' has no parent directory", path.display()))?;
-    fs::create_dir_all(parent)
-        .map_err(|e| format!("Failed to create parent dir '{}': {e}", parent.display()))?;
-
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| format!("Invalid path '{}'", path.display()))?;
-    let tmp = parent.join(format!("{}.tmp", file_name.to_string_lossy()));
-    fs::write(&tmp, contents).map_err(|e| format!("Failed to write '{}': {e}", tmp.display()))?;
-    if let Err(e) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("Failed to commit '{}': {e}", path.display()));
-    }
-    Ok(())
+    crate::workspace::write_atomic(path, contents.as_bytes())
+        .map(|_| ())
+        .map_err(|e| format!("Failed to write '{}': {e}", path.display()))
 }
 
 fn now_iso() -> String {

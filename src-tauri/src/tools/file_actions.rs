@@ -66,7 +66,9 @@ fn explain_stale(
         return reason;
     }
     format!(
-        "{reason}\nThe other conversation is {} — its last write to this path was {} ago.",
+        "{reason}\nThe other conversation is {} — its last write to this path was {} ago. (If the \
+         change did not come from a conversation, it was made outside this tool — a shell command, \
+         an editor or a git operation — and the file on disk is the newer one.)",
         super::session_activity::describe_session(app, &writer),
         super::session_activity::human_age(at_ms)
     )
@@ -220,14 +222,19 @@ async fn read_action(
                 }
                 _ => {}
             }
-            // The session has now seen the file's current content; later writes
-            // compare against this stamp.
-            locks.record_read(session_id, &p);
+            // The read stamp is taken after a *successful whole-file* read,
+            // so it carries exactly the content the model is about to see. A
+            // ranged read (lines 40–80) does not authorise a whole-file
+            // overwrite and is therefore not stamped.
+            let writer = super::file_locks::WriterId::new(session_id, mission_id);
 
             if start_line.is_none() && end_line.is_none() {
                 return match fs::read_to_string(&p) {
                     // The content is the answer, whatever it starts with.
-                    Ok(text) => ToolResult::output(truncate_tool_output(text)),
+                    Ok(text) => {
+                        locks.record_read_by(&writer, &p);
+                        ToolResult::output(truncate_tool_output(text))
+                    }
                     Err(err) => {
                         // Program-side resolution: the experience registry
                         // answers by extension/magic bytes, so this never
@@ -339,6 +346,21 @@ async fn handle_other_actions(
                     ) {
                         return format_file_action_error(e);
                     }
+                    // A whole-file overwrite of an existing file is the one
+                    // blind mutation with no context to match against, so it
+                    // is refused until this session has read the file — the
+                    // same rule `patch` has always had. The head is shown so
+                    // the retry is a read, not a guess, and the read is
+                    // stamped so that retry can pass.
+                    let writer = super::file_locks::WriterId::new(session_id, mission_id);
+                    if p.is_file() && !locks.has_read_as(&writer, &p) {
+                        return format!(
+                            "Error: read {} before overwriting it — a blind write cannot know what it \
+                             replaces.\n\nFirst 40 lines:\n{}",
+                            path_str,
+                            head_preview(&p, 40)
+                        );
+                    }
                     // Backup + write run inside the path lock: two
                     // conversations writing the same file are serialised, and
                     // the second one is refused unless it re-read the file
@@ -350,21 +372,12 @@ async fn handle_other_actions(
                         std::slice::from_ref(&p),
                     );
                     match locks
-                        .with_write_guard_labeled(session_id, "write", std::slice::from_ref(&p), || {
+                        .with_write_guard_as(&writer, "write", std::slice::from_ref(&p), || {
                             let backup = match backup_protected_path(&p, backup_root) {
                                 Ok(backup) => backup,
                                 Err(e) => return format!("Error: {}", e),
                             };
-                            if let Some(parent) = p.parent() {
-                                if let Err(e) = fs::create_dir_all(parent) {
-                                    return format!(
-                                        "Error creating parent directory '{}': {}",
-                                        parent.display(),
-                                        e
-                                    );
-                                }
-                            }
-                            match fs::write(&p, content_str) {
+                            match crate::workspace::write_atomic(&p, content_str.as_bytes()) {
                                 Ok(_) => {
                                     if let Some(backup) = backup {
                                         format!(
@@ -552,6 +565,7 @@ async fn handle_other_actions(
                             // conversation changed either path since this
                             // session last read it.
                             let guard_paths = [src.clone(), dst.clone()];
+                            let writer = super::file_locks::WriterId::new(session_id, mission_id);
                             super::session_activity::announce_peer_edit(
                                 app,
                                 session_id,
@@ -559,7 +573,7 @@ async fn handle_other_actions(
                                 &guard_paths,
                             );
                             match locks
-                                .with_write_guard_labeled(session_id, "move", &guard_paths, || {
+                                .with_write_guard_as(&writer, "move", &guard_paths, || {
                                     let backup = match backup_protected_path(&src, backup_root) {
                                         Ok(backup) => backup,
                                         Err(e) => return format!("Error: {}", e),
@@ -647,9 +661,9 @@ async fn handle_other_actions(
                     // A patch must follow a read of this file in the same
                     // session: a blind patch cannot match its context. Show
                     // the head so the retry is written against real lines and
-                    // record the read so that retry can pass.
-                    if p.is_file() && !locks.has_read(session_id, &p) {
-                        locks.record_read(session_id, &p);
+                    // leave the read unstamped so the retry is a real read.
+                    let writer = super::file_locks::WriterId::new(session_id, mission_id);
+                    if p.is_file() && !locks.has_read_as(&writer, &p) {
                         return format!(
                             "Error: read {} before patching it — a blind patch cannot safely locate its context.\n\nFirst 40 lines:\n{}",
                             path_str,
@@ -666,14 +680,15 @@ async fn handle_other_actions(
                         std::slice::from_ref(&p),
                     );
                     match locks
-                        .with_write_guard_labeled(session_id, "patch", std::slice::from_ref(&p), || {
+                        .with_write_guard_as(&writer, "patch", std::slice::from_ref(&p), || {
                             let backup = match backup_protected_path(&p, backup_root) {
                                 Ok(backup) => backup,
                                 Err(e) => return format!("Error: {}", e),
                             };
                             match fs::read_to_string(&p) {
                                 Ok(original) => match apply_unified_patch(&original, &patch_str) {
-                                    Ok((patched, notes)) => match fs::write(&p, &patched) {
+                                    Ok((patched, notes)) => {
+                                        match crate::workspace::write_atomic(&p, patched.as_bytes()) {
                                         Ok(_) => {
                                             let notes = if notes.is_empty() {
                                                 String::new()
@@ -698,8 +713,11 @@ async fn handle_other_actions(
                                                 format!("Successfully patched {}{}", path_str, notes)
                                             }
                                         }
-                                        Err(e) => format!("Error writing patched file: {}", e),
-                                    },
+                                        Err(e) => {
+                                            format!("Error writing patched file: {}", e)
+                                        }
+                                    }
+                                    }
                                     Err(report) => format!(
                                         "Error: applying patch to {}:\n{}",
                                         path_str, report
@@ -821,6 +839,7 @@ async fn handle_other_actions(
                     ) {
                         return format_file_action_error(e);
                     }
+                    let writer = super::file_locks::WriterId::new(session_id, mission_id);
                     super::session_activity::announce_peer_edit(
                         app,
                         session_id,
@@ -828,7 +847,7 @@ async fn handle_other_actions(
                         std::slice::from_ref(&p),
                     );
                     match locks
-                        .with_write_guard_labeled(session_id, "delete", std::slice::from_ref(&p), || {
+                        .with_write_guard_as(&writer, "delete", std::slice::from_ref(&p), || {
                             let backup = match backup_protected_path(&p, backup_root) {
                                 Ok(backup) => backup,
                                 Err(e) => return format!("Error: {}", e),

@@ -34,6 +34,84 @@
 
 use std::path::{Path, PathBuf};
 
+/// Replace `path` with `bytes` in one step, so a reader never sees a
+/// half-written file and an interrupted write (Stop, crash, kill) cannot
+/// leave one behind.
+///
+/// The bytes go to a sibling `<name>.<pid>.tmp`, the file is synced, and a
+/// rename replaces the target. Unix renames over an existing file; Windows
+/// does so too unless another process holds the target open without
+/// `FILE_SHARE_DELETE` (an editor, a viewer, a lingering shell redirect) —
+/// in that case the fallback removes the target and retries, and the caller
+/// is told through [`WriteOutcome`] that the swap was not atomic. The temp
+/// file is removed on every failure path; losing the *new* content would be
+/// worse than a brief non-atomic window, so the last resort is a plain
+/// `fs::write`, again reported as `Direct`.
+///
+/// This is the one write primitive for workspace files. Model-driven
+/// writers (`file_actions`, the agent definitions) go through it inside the
+/// `FileLockRegistry` guard; single-writer stores (memory, todos, timers)
+/// call it directly. Nothing else should spell `fs::write` for a workspace
+/// path.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<WriteOutcome> {
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => return std::fs::write(path, bytes).map(|_| WriteOutcome::Direct),
+    };
+    std::fs::create_dir_all(parent)?;
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("'{}' has no usable file name", path.display()),
+            )
+        })?;
+    let tmp = parent.join(format!("{file_name}.{pid}.tmp", pid = std::process::id()));
+    let write = || -> std::io::Result<()> {
+        let mut file = std::fs::File::create(&tmp)?;
+        std::io::Write::write_all(&mut file, bytes)?;
+        std::io::Write::flush(&mut file)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, path)
+    };
+    match write() {
+        Ok(()) => Ok(WriteOutcome::Atomic),
+        Err(first) => {
+            let _ = std::fs::remove_file(&tmp);
+            // The target is in the way (held open on Windows) — move it
+            // aside and retry once; the old bytes stay reachable until the
+            // rename succeeds.
+            let aside = parent.join(format!("{file_name}.{pid}.old", pid = std::process::id()));
+            match std::fs::rename(path, &aside).and_then(|_| write()) {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(&aside);
+                    Ok(WriteOutcome::Direct)
+                }
+                Err(_) => {
+                    let _ = std::fs::remove_file(&tmp);
+                    let _ = std::fs::rename(&aside, path);
+                    std::fs::write(path, bytes)
+                        .map(|_| WriteOutcome::Direct)
+                        .map_err(|_| first)
+                }
+            }
+        }
+    }
+}
+
+/// How a [`write_atomic`] call landed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteOutcome {
+    /// Temp file + rename: no reader could observe a partial file.
+    Atomic,
+    /// The target could not be swapped (held open), so it was rewritten in
+    /// place — correct, but a concurrent reader may have seen a partial file.
+    Direct,
+}
+
 /// Name of the hidden workspace state directory.
 pub const DATA_DIR: &str = ".data";
 
@@ -142,7 +220,8 @@ pub fn write_soul(workspace_dir: &Path, content: &str) -> Result<(), String> {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
     }
-    std::fs::write(&path, content)
+    write_atomic(&path, content.as_bytes())
+        .map(|_| ())
         .map_err(|e| format!("failed to write '{}': {e}", path.display()))
 }
 
@@ -571,6 +650,29 @@ mod tests {
         std::fs::write(&blocked, "x").unwrap();
         assert!(prepare_workspace(&blocked).is_err());
         assert!(prepare_workspace(&blocked.join("child")).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The atomic write replaces an existing file, creates the parent when
+    /// missing, leaves no temp file behind, and the old bytes are gone only
+    /// after the new ones are complete.
+    #[test]
+    fn write_atomic_replaces_creates_and_leaves_no_temp_file() {
+        let root = scratch("atomic");
+        let file = root.join("nested").join("file.txt");
+        assert_eq!(write_atomic(&file, b"first").unwrap(), WriteOutcome::Atomic);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "first");
+        assert_eq!(write_atomic(&file, b"second").unwrap(), WriteOutcome::Atomic);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "second");
+        let leftovers: Vec<_> = std::fs::read_dir(file.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name != "file.txt")
+            .collect();
+        assert!(leftovers.is_empty(), "temp files left behind: {leftovers:?}");
+        // Empty content is a legitimate write, not a delete.
+        assert_eq!(write_atomic(&file, b"").unwrap(), WriteOutcome::Atomic);
+        assert_eq!(std::fs::metadata(&file).unwrap().len(), 0);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

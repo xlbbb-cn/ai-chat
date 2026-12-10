@@ -21,9 +21,11 @@
 //! time. It is in-memory and clears on restart — a fresh start reports
 //! "nothing known", never "nobody else is working".
 //!
-//! Known boundary, shared with [`super::file_locks`]: `run_shell` edits files
-//! without passing through here. `check` therefore compares the file's mtime
-//! against the last tracked write and says so when they disagree.
+//! Known boundary: `run_shell` edits files without passing through here, so
+//! this *feed* never names that writer. `check` therefore compares the file's
+//! mtime against the last tracked write and says so when they disagree. The
+//! stale-write guard in [`super::file_locks`] is not blind to such edits — it
+//! compares content fingerprints, not this feed.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};

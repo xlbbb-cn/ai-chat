@@ -607,7 +607,9 @@ pub fn write_definition(
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let content = serialize_agent_md(existing.as_deref(), definition)?;
-    fs::write(&target, content).map_err(|e| e.to_string())
+    crate::workspace::write_atomic(&target, content.as_bytes())
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// Delete a definition file. Only `agents/custom/**` is deletable: the rest of

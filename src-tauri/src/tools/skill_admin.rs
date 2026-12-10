@@ -261,7 +261,7 @@ fn merge_skill(workspace_dir: &Path, args: &Value) -> String {
             target_file.display()
         );
     }
-    if let Err(error) = fs::write(&target_file, skill_md) {
+    if let Err(error) = crate::workspace::write_atomic(&target_file, skill_md.as_bytes()) {
         return format!("Error writing '{}': {error}", target_file.display());
     }
     if let Err(error) = skills::enable_skill_for_workspace(workspace_dir, &skill.name) {
