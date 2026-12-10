@@ -135,7 +135,7 @@ fn manager_window(app: &tauri::AppHandle) -> Result<(tauri::WebviewWindow, bool)
         return Ok((window, false));
     }
 
-    trace("building window");
+    trace(app, "building window");
     let window = tauri::WebviewWindowBuilder::new(
         app,
         MANAGER_WINDOW,
@@ -144,16 +144,18 @@ fn manager_window(app: &tauri::AppHandle) -> Result<(tauri::WebviewWindow, bool)
         .title("Plugins")
         .inner_size(1100.0, 760.0)
         .min_inner_size(840.0, 540.0)
-        .on_page_load(move |_window, payload| {
-            trace(&format!(
-                "page-load {:?} {}",
-                payload.event(),
-                payload.url()
-            ));
+        .on_page_load({
+            let app = app.clone();
+            move |_window, payload| {
+                trace(
+                    &app,
+                    &format!("page-load {:?} {}", payload.event(), payload.url()),
+                );
+            }
         })
         .build()
         .map_err(|err| {
-            trace(&format!("build failed: {err}"));
+            trace(app, &format!("build failed: {err}"));
             err.to_string()
         })?;
 
@@ -161,10 +163,10 @@ fn manager_window(app: &tauri::AppHandle) -> Result<(tauri::WebviewWindow, bool)
     // reads, so a right-click offering "Reload" / "Inspect" is noise.
     crate::webview_menu::disable_default_context_menu(&window);
 
-    trace(&format!(
-        "created url={:?}",
-        window.url().map(|url| url.to_string())
-    ));
+    trace(
+        app,
+        &format!("created url={:?}", window.url().map(|url| url.to_string())),
+    );
     window.show().map_err(|err| err.to_string())?;
     window.set_focus().map_err(|err| err.to_string())?;
     probe_after_load(&window);
@@ -207,23 +209,20 @@ fn probe_after_load(window: &tauri::WebviewWindow) {
 
 /// Beacon used by the manager page itself (`src/plugin-manager.tsx`).
 #[tauri::command]
-pub(crate) fn plugin_window_report(message: String) {
-    trace(&format!("js {message}"));
+pub(crate) fn plugin_window_report(app: tauri::AppHandle, message: String) {
+    trace(&app, &format!("js {message}"));
 }
 
-/// Append a line to `%TEMP%/rabbit-plugin-window.log` and to stderr.
+/// Write a `[plugin-window]` line to stderr and to the dated app log
+/// (`app-<YYYY-MM-DD>.log`).
 ///
-/// No state, no locks, no panic path: this also runs on the main thread while a
-/// window is being created, and must never be able to stall that.
-fn trace(message: &str) {
-    use std::io::Write;
-    println!("[plugin-window] {message}");
-    let line = format!("{} {message}\n", crate::util::now_ms_u64());
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(std::env::temp_dir().join("rabbit-plugin-window.log"))
-    {
-        let _ = file.write_all(line.as_bytes());
-    }
+/// No panic path and no unbounded wait: this also runs on the main thread while
+/// a window is being created, so it takes the logger lock the standard
+/// `lock_recover` way and skips the file entirely when state is not ready yet.
+fn trace(app: &tauri::AppHandle, message: &str) {
+    let Some(state) = app.try_state::<AppState>() else {
+        println!("[plugin-window] {message}");
+        return;
+    };
+    crate::util::lock_recover(&state.logger).log("INFO", &format!("[plugin-window] {message}"));
 }

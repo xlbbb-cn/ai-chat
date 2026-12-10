@@ -220,7 +220,9 @@ src-tauri/
                            #     and retention (the `api_requests` table lives with it)
     monitor.rs             #   what the Monitor panel reads: interaction queries, session stats
     tests.rs               #   the storage test module (`#[cfg(test)] mod tests;`)
-  src/logger.rs            # file + println AppLogger
+  src/logger.rs            # file + println AppLogger (dated app-<date>.log; the
+                          #   plugin-manager window's [plugin-window] trace goes
+                          #   through it too, not to a temp file)
   src/webview_menu.rs      # release-only: the webview's own context menu off
                            #   (WebView2 settings on Windows, page guard elsewhere)
   src/html_pdf.rs          # exports → PDF: headless Chromium (Edge/Chrome),

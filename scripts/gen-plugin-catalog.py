@@ -86,6 +86,17 @@ SPECIAL_ARMS = {
     "hide_notify_card": "json_ok(hide_notify_card(caller.app()?))",
 }
 
+# Comment lines the generated file carries above one arm. Python `#` comments
+# in SPECIAL_ARMS are for the maintainer and never reach the output, so an arm
+# that needs prose in `catalog.rs` is listed here.
+ARM_NOTES = {
+    "show_notify_card": [
+        "`session_id` is optional over the bridge: a card that names a",
+        "conversation is opened by its click, a nameless one only restores",
+        "the window.",
+    ],
+}
+
 LEVEL_ORDER = {"read": 0, "write": 1, "turn": 2}
 
 
@@ -254,6 +265,7 @@ def emit(rows):
             if row["module"] != current_module:
                 arms.append(f"        // ── {row['module']} ──")
                 current_module = row["module"]
+            arms.extend(f"        // {line}" for line in ARM_NOTES.get(name, ()))
             arms.append(f'        "{name}" => {SPECIAL_ARMS[name]},')
             continue
         exprs, error = [], None
@@ -272,6 +284,7 @@ def emit(rows):
         if row["module"] != current_module:
             arms.append(f"        // ── {row['module']} ──")
             current_module = row["module"]
+        arms.extend(f"        // {line}" for line in ARM_NOTES.get(name, ()))
         arms.append(f'        "{name}" => {wrapped},')
 
     body = "\n".join(methods)

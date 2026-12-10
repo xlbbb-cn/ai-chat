@@ -317,7 +317,7 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "get_plugin_config" => json_try(crate::ipc::plugins_config::get_plugin_config(caller.state()?, caller.plugin.clone())),
         "get_plugin_manager_state" => json_try(crate::ipc::plugins_config::get_plugin_manager_state(caller.state()?).await),
         "open_plugin_manager" => json_try(crate::ipc::plugins_config::open_plugin_manager(caller.app()?.clone(), args.opt("plugin_id")?).await),
-        "plugin_window_report" => json_ok(crate::ipc::plugins_config::plugin_window_report(args.req("message")?)),
+        "plugin_window_report" => json_ok(crate::ipc::plugins_config::plugin_window_report(caller.app()?.clone(), args.req("message")?)),
         // ── security ──
         "get_user_injection_report" => json_try(crate::ipc::security::get_user_injection_report(caller.state()?, args.req("session_id")?, args.opt("limit")?, args.opt("threshold")?)),
         "run_injection_probe" => json_try(crate::ipc::security::run_injection_probe(caller.state()?, args.opt("api_base_url")?, args.opt("api_key")?, args.opt("model")?, args.opt("custom_headers")?, args.opt("include_dump")?).await),
