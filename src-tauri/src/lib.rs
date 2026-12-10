@@ -25,7 +25,12 @@ use window::{
     app_data_dir_before_tauri, apply_window_backdrop, create_main_window, focus_main_window,
     persisted_single_instance,
 };
-pub(crate) use window::{set_window_vibrancy, WINDOW_CORNER_RADIUS};
+// `WINDOW_CORNER_RADIUS` only exists on macOS (`window.rs`): the toast card is
+// the one surface whose corner the material must match, and only the macOS
+// backdrop branch in `notify.rs` reads it.
+#[cfg(target_os = "macos")]
+pub(crate) use window::WINDOW_CORNER_RADIUS;
+pub(crate) use window::set_window_vibrancy;
 pub mod agents;
 mod background;
 mod backup;
