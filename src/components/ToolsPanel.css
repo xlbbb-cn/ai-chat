@@ -228,13 +228,14 @@
 
 /* ---- Parallel tool calls ----
    The last footer block, next to the tools it applies to. The switch and the
-   count input share one row (auto-accept's compact 34px / 13px geometry);
-   the count input only exists while the switch is on. */
+   count input share one row at the sidebar's 34px control height; the count
+   input only exists while the switch is on. */
 
 .tools-parallel-section {
     flex-direction: row;
     align-items: center;
     gap: 8px;
+    padding: 6px 12px 2px;
 }
 
 .tools-parallel-toggle,
@@ -296,20 +297,24 @@
 
 /* ---- Plugin system ----
    The switch decides whether the model gets the plugin tool at all, so it sits
-   with the tools it enables; the manager entry below it is the panel's last
-   row, because installing and configuring a plugin happens in its own window.
-   The hint is visible, so no row carries it as a tooltip as well. */
+   with the tools it enables; the manager button shares its row at the trailing
+   end, because installing and configuring a plugin happens in its own window. */
 
 .tools-plugins-section {
-    gap: 6px;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 12px 6px;
 }
 
 .tools-plugins-toggle {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
     gap: 8px;
     min-height: 34px;
-    padding: 7px 8px;
+    padding: 0 8px;
     border-radius: var(--r-sm);
     cursor: pointer;
     transition: background-color var(--t-dur) var(--t-ease);
@@ -320,14 +325,6 @@
     background: var(--c-hover);
 }
 
-.tools-plugins-copy {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-    flex: 1;
-}
-
 .tools-plugins-label {
     font-size: 13px;
     font-weight: 500;
@@ -336,18 +333,12 @@
     letter-spacing: normal;
 }
 
-.tools-plugins-hint {
-    font-size: 12px;
-    line-height: 16px;
-    color: var(--c-muted);
-    letter-spacing: normal;
-}
-
 .tools-plugins-manager {
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
+    flex-shrink: 0;
     min-height: 34px;
     padding: 0 12px;
     background: var(--c-field);

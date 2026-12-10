@@ -406,8 +406,9 @@ export function ToolsPanel({ onClose, onToolsChange }: Props) {
 
             {/* The plugin system is a tool layer too: the switch decides whether
                 the model gets the plugin tool at all, so it belongs with the
-                tools it enables. The manager is the panel's last entry —
-                installing and configuring a plugin happens in its own window. */}
+                tools it enables. The manager button sits at the end of the same
+                row — installing and configuring a plugin happens in its own
+                window. */}
             <div className="tools-footer-section tools-plugins-section">
                 <label className="tools-plugins-toggle">
                     <input
@@ -418,14 +419,9 @@ export function ToolsPanel({ onClose, onToolsChange }: Props) {
                             void persistConfig({ plugins_enabled: e.target.checked })
                         }
                     />
-                    <div className="tools-plugins-copy">
-                        <span className="tools-plugins-label">
-                            {t("tools.plugins.enable")}
-                        </span>
-                        <small className="tools-plugins-hint">
-                            {t("tools.plugins.enableHint")}
-                        </small>
-                    </div>
+                    <span className="tools-plugins-label">
+                        {t("tools.plugins.enable")}
+                    </span>
                 </label>
                 {config.plugins_enabled && (
                     <button
