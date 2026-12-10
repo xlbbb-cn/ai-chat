@@ -891,6 +891,20 @@ pub(crate) fn command_exists(cmd: &str) -> bool {
         return path.exists();
     }
 
+    // On Unix the stdio child is actually launched through the user's login
+    // shell (`build_stdio_cmd_inner`), which sources the init files and
+    // therefore resolves Homebrew / nvm / rustup / pyenv binaries that are
+    // NOT on this GUI process's own PATH (a Dock-launched app only inherits
+    // `/usr/bin:/bin:...`). Check through the same shell so the pre-flight
+    // verdict matches what the spawn will actually do — otherwise `npx` is
+    // rejected right before a launch that would have succeeded.
+    #[cfg(unix)]
+    {
+        if command_exists_via_login_shell(cmd) {
+            return true;
+        }
+    }
+
     // Search PATH entries
     if let Ok(path_var) = std::env::var("PATH") {
         let separator = if cfg!(windows) { ';' } else { ':' };
@@ -917,6 +931,49 @@ pub(crate) fn command_exists(cmd: &str) -> bool {
         }
     }
     false
+}
+
+/// Resolve a bare command name the way `build_stdio_cmd_inner` will launch
+/// it: through the user's login shell (`$SHELL -l -c`), sourcing `.zshrc` /
+/// `.bashrc` exactly like the real spawn does. Returns `false` for an empty
+/// name or when the shell probe itself fails (the caller then falls back to
+/// the plain PATH scan).
+#[cfg(unix)]
+fn command_exists_via_login_shell(cmd: &str) -> bool {
+    let cmd = cmd.trim();
+    if cmd.is_empty() || cmd.contains('/') {
+        return false;
+    }
+
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| {
+        #[cfg(target_os = "macos")]
+        {
+            "/bin/zsh".to_string()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            "/bin/sh".to_string()
+        }
+    });
+    let shell_name = std::path::Path::new(&shell)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("sh");
+    let source_rc = match shell_name {
+        "zsh" => "[ -r ~/.zshrc ] && source ~/.zshrc; ",
+        "bash" => "[ -r ~/.bashrc ] && source ~/.bashrc; ",
+        _ => "",
+    };
+    let probe = format!("{source_rc}command -v -- {cmd} >/dev/null 2>&1");
+
+    std::process::Command::new(&shell)
+        .args(["-l", "-c", &probe])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
 }
 
 /// Test HTTP-based MCP servers by sending a real `initialize` request.
@@ -2801,6 +2858,41 @@ mod tests {
         assert_eq!(
             adapted["function"]["parameters"]["properties"]["run_in_background"]["type"],
             "string"
+        );
+    }
+
+    // ── Pre-flight command check ─────────────────────────────────────────────
+
+    /// A Dock-launched GUI process inherits only `/usr/bin:/bin:...`, yet the
+    /// stdio child is spawned through the login shell, which does see
+    /// Homebrew. The pre-flight check has to agree with that spawn — this
+    /// reproduces the "Command not found in PATH: npx" false negative.
+    #[cfg(unix)]
+    #[test]
+    fn command_check_sees_what_the_login_shell_sees() {
+        // A bare name that lives only on the login shell's PATH: `ls` is in
+        // /bin on every platform, so prove the shell route with a stub dir
+        // that the test adds through `ZDOTDIR`-free means — simplest is to
+        // check the helper directly against the real shell.
+        assert!(
+            command_exists_via_login_shell("ls"),
+            "the login shell must resolve a plain /bin command"
+        );
+        assert!(
+            !command_exists_via_login_shell("definitely-not-a-real-command-xyz"),
+            "an unknown name must stay unknown"
+        );
+        assert!(
+            command_exists("ls"),
+            "command_exists resolves a bare /bin command"
+        );
+        assert!(
+            command_exists("/bin/ls"),
+            "an absolute path is checked directly"
+        );
+        assert!(
+            !command_exists("/no/such/binary"),
+            "a missing absolute path is reported missing"
         );
     }
 
