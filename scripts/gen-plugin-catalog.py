@@ -58,7 +58,9 @@ save_pasted_file import_workspace_paths
 """.split()
 
 # Reads that need a hand-written arm (another plugin's id, or credentials).
-SPECIAL = {"get_config", "get_plugin_config", "get_plugin_logs"}
+# and the two large reads (paginated so one call cannot return a whole
+# conversation) and the MCP registry (its env values and tokens are credentials).
+SPECIAL = {"get_config", "get_plugin_config", "get_plugin_logs", "list_mcp_servers", "load_session_messages"}
 # Pinned to the caller so one plugin cannot read another's settings or logs.
 PIN_PLUGIN = {"get_plugin_config", "get_plugin_logs"}
 
@@ -67,6 +69,11 @@ SPECIAL_ARMS = {
     "get_config": "json_ok(redact_config(crate::ipc::config::get_config(caller.state()?)))",
     "get_plugin_config": (
         "json_try(crate::ipc::plugins_config::get_plugin_config(caller.state()?, caller.plugin.clone()))"
+    ),
+    "list_mcp_servers": "json_ok(redact_mcp_servers(crate::ipc::mcp::list_mcp_servers(caller.state()?)))",
+    "load_session_messages": (
+        "json_ok(paginate_history(crate::ipc::history::load_session_messages("
+        'args.req("session_id")?, caller.state()?), args))'
     ),
     "get_plugin_logs": (
         "json_ok(crate::ipc::plugins::get_plugin_logs("

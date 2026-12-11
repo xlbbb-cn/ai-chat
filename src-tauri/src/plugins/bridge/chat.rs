@@ -12,13 +12,31 @@ use super::args::*;
 /// storage rows (JSON-in-a-string columns, `dbId`s, display metadata), which is
 /// fine for a log viewer and wrong for anything that reasons about a
 /// conversation.
+///
+/// Paged: `limit` (default 200, at most 2000) newest messages; `before` is a
+/// row id from `oldest_id` of the previous page. `has_more` says whether an
+/// earlier page exists. A whole conversation is several calls, not one.
 pub(super) fn chat_messages(caller: &Caller, args: &Args) -> Result<Value, String> {
     let session_id: String = args.req("session_id")?;
+    let (limit, before) = super::catalog::page_args(args, super::catalog::HISTORY_DEFAULT_ROWS)?;
     let records = crate::db::load_session_messages(session_id.clone(), caller.state()?)?;
-    let messages = crate::plugins::transcript::to_chat_messages(&records);
+    let total = records.len();
+    // The first row's id: a page that filled its limit still has an earlier
+    // page iff its oldest row is not the conversation's first.
+    let first_id = records.first().map(|row| row.id);
+    // Newest `limit` rows below `before`, in stored order — the same page
+    // `load_session_messages` hands a plugin, in the model-facing shape.
+    let page = super::catalog::take_newest(records, limit, before);
+    let oldest_id = page.first().map(|row| row.id);
+    let messages = crate::plugins::transcript::to_chat_messages(&page);
+    let has_more = oldest_id.zip(first_id).map_or(false, |(oldest, first)| oldest > first);
     Ok(json!({
         "session_id": session_id,
         "count": messages.len(),
+        "total": total,
+        "limit": limit,
+        "oldest_id": oldest_id,
+        "has_more": has_more,
         "messages": messages,
     }))
 }
