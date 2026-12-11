@@ -464,6 +464,48 @@ pub(crate) fn is_retryable_network_error(err: &str) -> bool {
     patterns.iter().any(|p| lower.contains(p))
 }
 
+/// `err` followed by every underlying cause, joined with `": "`.
+///
+/// reqwest's own `Display` is only the wrapper — `"error decoding response
+/// body"`, `"error sending request for url (…)"` — and the reason (connection
+/// reset, incomplete message, operation timed out) sits in the `source()`
+/// chain. reqwest 0.11 printed that cause after the wrapper; 0.12 stops at the
+/// wrapper, so a `to_string()` of the error says *that* the stream dropped but
+/// not why, and none of the phrases [`is_retryable_network_error`] looks for
+/// is in it.
+pub(crate) fn error_chain_text(err: &dyn std::error::Error) -> String {
+    let mut out = err.to_string();
+    let mut cause = err.source();
+    while let Some(current) = cause {
+        let text = current.to_string();
+        if !text.is_empty() && !out.contains(&text) {
+            out.push_str(": ");
+            out.push_str(&text);
+        }
+        cause = current.source();
+    }
+    out
+}
+
+/// Whether a failed `reqwest` call is worth another attempt.
+///
+/// The phrase match runs over the whole cause chain ([`error_chain_text`]),
+/// not over the wrapper alone. Two classes are retryable whatever the chain
+/// says, because each is a transport failure by construction in this crate:
+///
+/// - `is_decode` / `is_body`: the response body stream failed after the
+///   headers were read — the connection dropped or went silent mid-stream
+///   (`read_timeout`). No content-encoding decoder is enabled, so nothing but
+///   the transport produces this error.
+/// - `is_timeout`: reqwest's own classification, kept as a flag instead of
+///   relying on the English "timed out" wording.
+pub(crate) fn is_retryable_transport_error(err: &reqwest::Error) -> bool {
+    err.is_timeout()
+        || err.is_body()
+        || err.is_decode()
+        || is_retryable_network_error(&error_chain_text(err))
+}
+
 /// Transient HTTP statuses worth retrying with backoff. Relays answer with
 /// 429/5xx far more often than with network-level errors, and matching the
 /// error body alone ("timed out", …) misses every one of them — a mid-turn
@@ -1590,8 +1632,8 @@ enum SendOutcome {
     Response(reqwest::Response),
     /// The user stopped the turn while the request was in flight.
     Stopped,
-    /// The transport failed, stringified the way the retry rules expect.
-    Failed(String),
+    /// The transport failed before any response head arrived.
+    Failed(reqwest::Error),
 }
 
 /// Wait for the response headers, keeping Stop observable.
@@ -1614,7 +1656,7 @@ async fn send_with_cancel(
             // Sliced out: back to the top, which re-reads the flag.
             Err(_elapsed) => continue,
             Ok(Ok(res)) => return SendOutcome::Response(res),
-            Ok(Err(err)) => return SendOutcome::Failed(err.to_string()),
+            Ok(Err(err)) => return SendOutcome::Failed(err),
         }
     }
 }
@@ -1737,7 +1779,10 @@ async fn read_stream_body(
         let bytes = match chunk {
             Ok(bytes) => bytes,
             Err(err) => {
-                let err = err.to_string();
+                // The wrapper text alone ("error decoding response body")
+                // names no cause, so the decision is taken on the error and
+                // the recorded text carries the whole chain.
+                let err_text = error_chain_text(&err);
                 // A connection that drops mid-stream is retried even when
                 // tokens already arrived: the `chat-retry` event carries
                 // exactly what this attempt streamed, so a UI appending
@@ -1745,13 +1790,13 @@ async fn read_stream_body(
                 // re-streams the response. Sub-agent task rows have no
                 // clear event yet, so they keep the fail-fast path when
                 // something was already streamed.
-                let can_retry = is_retryable_network_error(&err)
+                let can_retry = is_retryable_transport_error(&err)
                     && attempt < STREAM_MAX_RETRIES
                     && (opts.task_id.is_none() || acc.retry_is_safe());
                 if !can_retry {
-                    return StreamBody::Broken(err);
+                    return StreamBody::Broken(err_text);
                 }
-                dropped = Some(err);
+                dropped = Some(err_text);
                 break 'stream;
             }
         };
@@ -1865,7 +1910,10 @@ pub async fn stream_llm_request(
             SendOutcome::Stopped => return acc.cancelled(),
             SendOutcome::Response(res) => res,
             SendOutcome::Failed(err) => {
-                let retryable = is_retryable_network_error(&err) && attempt < STREAM_MAX_RETRIES;
+                let retryable = is_retryable_transport_error(&err) && attempt < STREAM_MAX_RETRIES;
+                // The wrapper plus its causes: the request log then says why
+                // the send failed, not only that it did.
+                let err = error_chain_text(&err);
                 last_err = Some(err.clone());
                 if !retryable {
                     return Err(err);

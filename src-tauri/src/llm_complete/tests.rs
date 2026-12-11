@@ -807,10 +807,149 @@ fn retry_after_header_parses_seconds_and_caps() {
 
 #[test]
 fn premature_connection_close_is_retryable() {
-    // hyper's message when a chunked body ends before the terminator.
+    // hyper's message when a chunked body ends before the terminator, as it
+    // reads once `error_chain_text` has appended it to reqwest's wrapper.
     assert!(is_retryable_network_error(
         "error sending request for url (https://relay/v1): connection closed before message completed"
     ));
+}
+
+// ─── Transport errors and their cause chain ──────────────────────────────────
+//
+// reqwest 0.12 prints only its wrapper (`error decoding response body`); the
+// reason lives in the `source()` chain. Matching the wrapper alone never
+// retried a dropped stream.
+
+/// A two-level error: its own text, and whatever it wraps.
+#[derive(Debug)]
+struct Wrapped(&'static str, Option<Box<Wrapped>>);
+
+impl std::fmt::Display for Wrapped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Wrapped {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.1
+            .as_deref()
+            .map(|inner| inner as &(dyn std::error::Error + 'static))
+    }
+}
+
+#[test]
+fn error_chain_text_appends_every_cause() {
+    let inner = Wrapped("connection reset by peer", None);
+    let middle = Wrapped(
+        "hyper::Error(IncompleteMessage)",
+        Some(Box::new(inner)),
+    );
+    let outer = Wrapped(
+        "error decoding response body",
+        Some(Box::new(middle)),
+    );
+    assert_eq!(
+        stream::error_chain_text(&outer),
+        "error decoding response body: hyper::Error(IncompleteMessage): connection reset by peer"
+    );
+    // An error without a cause is its own text, unchanged.
+    assert_eq!(
+        stream::error_chain_text(&Wrapped("timed out", None)),
+        "timed out"
+    );
+}
+
+#[test]
+fn dropped_stream_is_retryable_only_through_its_cause_chain() {
+    // The wrapper reqwest 0.12 exposes — what the request log used to hold.
+    let wrapper = "error decoding response body";
+    assert!(!is_retryable_network_error(wrapper));
+
+    // The same error with its cause appended is what the retry rules match.
+    let cause = Wrapped(
+        "error decoding response body",
+        Some(Box::new(Wrapped(
+            "connection closed before message completed",
+            None,
+        ))),
+    );
+    assert!(is_retryable_network_error(&stream::error_chain_text(&cause)));
+
+    // A cause that names no transient condition stays final.
+    let final_err = Wrapped(
+        "error sending request for url (https://relay/v1)",
+        Some(Box::new(Wrapped("invalid DNS name", None))),
+    );
+    assert!(!is_retryable_network_error(&stream::error_chain_text(
+        &final_err
+    )));
+}
+
+/// A real `reqwest::Error` of the class behind "error decoding response
+/// body": a local server sends the response head and a data chunk, then
+/// closes the socket without the terminating chunk.
+#[tokio::test]
+async fn cut_off_chunked_body_is_a_retryable_decode_error() {
+    use std::io::{Read, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr = listener.local_addr().expect("local addr");
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().expect("accept");
+        // Drain the request head (a GET has no body to wait for).
+        let mut buf = [0u8; 1024];
+        let mut head = Vec::new();
+        while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = socket.read(&mut buf).expect("read request");
+            assert!(n > 0, "client closed before sending its head");
+            head.extend_from_slice(&buf[..n]);
+        }
+        socket
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                  Transfer-Encoding: chunked\r\n\r\n9\r\ndata: hi\n\n\r\n",
+            )
+            .expect("write head and chunk");
+        socket.flush().expect("flush");
+        // Dropping the socket without the `0\r\n\r\n` terminator cuts the body.
+    });
+
+    let client = stream::build_stream_client().expect("stream client");
+    let url = format!("http://{addr}/v1/chat/completions");
+    let res = tokio::time::timeout(Duration::from_secs(10), client.get(&url).send())
+        .await
+        .expect("send timed out")
+        .expect("request failed");
+
+    use futures_util::StreamExt;
+    let mut body = res.bytes_stream();
+    // Bound the read so a server that never closes cannot hang the test.
+    let read = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(item) = body.next().await {
+            if let Err(err) = item {
+                return Err(err);
+            }
+        }
+        Ok(())
+    })
+    .await;
+    server.join().expect("server thread panicked");
+    let err = match read {
+        Err(_elapsed) => panic!("the cut-off body neither errored nor ended"),
+        Ok(Ok(())) => panic!("the body ended cleanly although it was cut off"),
+        Ok(Err(err)) => err,
+    };
+
+    // The wrapper the request log used to stop at.
+    // A failed body read carries no URL, unlike a failed send.
+    assert_eq!(err.to_string(), "error decoding response body");
+    assert!(err.is_decode(), "a body that fails mid-stream is a decode error");
+    assert!(stream::is_retryable_transport_error(&err));
+    // The chain names the cause; the wrapper alone does not.
+    let chain = stream::error_chain_text(&err);
+    assert!(chain.starts_with("error decoding response body"), "{chain}");
+    assert!(chain.len() > err.to_string().len(), "{chain}");
 }
 
 #[test]
