@@ -11,6 +11,64 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.15.1](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.15.1) — 2026-12-11
+
+### 新增
+
+- **tools**: prefer the @@ line number in file_actions patch, warn on large drift ([`3c4673a`](https://github.com/xlbbb-cn/ai-chat/commit/3c4673a3a43c08ff0ea50ba7ce3609bc8daff708))
+- **ui**: list only the catalogue depths in the thinking-depth picker ([`991ba89`](https://github.com/xlbbb-cn/ai-chat/commit/991ba89fc7d70500fbfcc57e6fddbd1df030fcb0))
+  - 思考强度下拉框只列出当前模型目录（model-meta.json）实际声明的档位，不再显示灰掉的不可用行；"默认"行始终保留
+  - reasoningDepthSupport 改为逐档判断：low 接受 low/minimal，max 接受 max/xhigh，medium / high 需目录明确列出，off 需要 none 且模型允许关闭思考；目录不认识的模型保持全量开放，toggle 模型仍只给开关
+  - App.tsx 按 depthSupport 过滤选项；存储的档位没有对应行时（切换模型、或配置里存的是 minimal / xhigh）触发器回退显示"默认"，请求仍按原值发送、由后端就近换算
+  - i18n：reasoningDepthTitle 改为"仅列出该模型支持的档位"（中英同步），删除随灰行一起失效的 reasoningOffUnsupported
+  - types/models.ts 修正指向不存在的 reasoningDepthOptions 的注释；docs/agents/architecture.md 同步新规则；AGENTS.md 记录变更
+  - 新增 src/utils/modelMetadata.test.ts（6 个用例）：缺档位、minimal→low、xhigh→max、Off 的三种条件、toggle 模型、未知模型全量
+- **llm**: drive thinking depth from the embedded model catalogue ([`64a5271`](https://github.com/xlbbb-cn/ai-chat/commit/64a52712e4811645d812b2bb77aa3a5e5b4142d5))
+  - `src-tauri/gen/llm_meta/model-meta.json`（474 个模型，由 `scripts/gen-model-meta.py` 生成）用 `include_str!` 编译进程序， 运行时不联网；`ModelMetadata` 映射目录的全部字段（思考档位、 是否可关闭、思考模式、默认档位、价格、发布日期、知识截止等）。
+  - `llm_client.rs` 按模型列出的档位换算用户选择（`adapt_to_catalog` / `thinking_request`），删除厂商映射表和硬编码的不可关闭名单。 修掉两个真实问题：模型缺「低」时换算结果可能变成关闭思考； 模型同时列出 `low` 和 `minimal` 时总是发送 `low`。
+  - 前端思考深度下拉对不可关闭的模型禁用「关闭」并给出提示； 同名条目取档位最全的一条，与后端一致。
+  - 仅剩两处仍按厂商名判断（目录里没有对应信息）：Qwen 额外发送 `enable_thinking`，Kimi 的 `max_tokens` 不低于 16000 且不发 `temperature`。
+  - 文档同步：AGENTS、架构说明、wiki 中英文、隐私政策（目录随应用 内置，不再查询 models.dev / OpenRouter / llm-metadata）。
+- **llm**: adapt thinking depth to each provider; drop two unused assets ([`a99cca3`](https://github.com/xlbbb-cn/ai-chat/commit/a99cca3fad73127eefdf3f04d21611e7a15686d6))
+- **plugins**: page the bridged history reads and redact the MCP registry ([`c2d8ba6`](https://github.com/xlbbb-cn/ai-chat/commit/c2d8ba633ea4c15623e8624b5c93a83716de3a8e))
+- **plugins**: ui.open_session / ui.open_panel / ui.toast verbs and a live view for plugin turns ([`5c11d30`](https://github.com/xlbbb-cn/ai-chat/commit/5c11d30e2a05a770f0b5ef433a36fb6afa004ec1))
+- **plugins**: show the bridge policy as capabilities and attach session_id to chat events ([`869ccb3`](https://github.com/xlbbb-cn/ai-chat/commit/869ccb3350d85310e612dcc43c665d72722d2669))
+  - chat-token / chat-done / chat-error / chat-retry now carry the session_id they belong to (omitted when unknown), so a subscriber can tell which conversation a token or a finished turn belongs to.
+  - MethodInfo gains a Category (bridge / chat / turn / workspace / ui / config / other); ipc.status adds a grouped capabilities view next to methods, and the read-only command list_ipc_capabilities exposes the table to the manager window.
+  - The IPC editor in the plugin manager draws the table as grouped checkboxes with read/write/turn badges (turn verbs granted while 	urns is off are marked); the textarea remains the source of truth and still accepts prefix entries.
+  - After an import, the notice lists the categories the imported manifest's policy reaches and highlights when it can start turns.
+
+### 修复
+
+- **util**: make walk_files test compare platform path separators ([`09a6e6d`](https://github.com/xlbbb-cn/ai-chat/commit/09a6e6d31a8e75821818c916b8ea00e39f1b24ba))
+
+### 重构
+
+- **tools**: drop the read gate and STALE WRITE check from file_actions patch ([`57bdb82`](https://github.com/xlbbb-cn/ai-chat/commit/57bdb82f10d38cd66b7cc6788de8b3c8e264f951))
+  - file_locks: 新增 `with_path_lock_as`；`guarded` 增加 `check_stale` 参数，其他调用方传 true
+  - file_actions: patch 分支删除 `has_read_as` 检查，改用 `with_path_lock_as`
+  - schema: patch 参数说明不再写 "Re-read first"，改为区间读即可
+  - 新增测试 `path_lock_skips_the_staleness_check_but_write_keeps_it`
+  - AGENTS.md 记录变更
+- **models**: move the embedded model catalogue from gen/llm_meta to src-tauri/llm_meta ([`0c0488b`](https://github.com/xlbbb-cn/ai-chat/commit/0c0488b4d230402537ef7e57873b20c089d1861b))
+  - src-tauri/gen/llm_meta 整体 git mv 到 src-tauri/llm_meta（model-meta.json、README.md，历史保留），gen/ 回到只放 Tauri 自动生成的 schemas/
+  - model_metadata.rs 的 include_str! 改读 ../llm_meta/model-meta.json，注释与 expect 消息同步
+  - scripts/gen-model-meta.py 的默认输出路径与帮助文本指向新位置
+  - src-tauri/.gitignore 删除 llm_meta 的忽略/放行规则，目录整体纳入版本控制
+  - README、config.example.md、docs/agents、docs/wiki 中英文、前端三处注释里的路径跟随（两份框线图补空格保持对齐）
+  - AGENTS.md 变更日志新增一行
+
+### 杂项
+
+- bump version to 3.15.1 ([`544e96b`](https://github.com/xlbbb-cn/ai-chat/commit/544e96b36764473efef92b637bb87187517d6ff3))
+- **catalog**: remove the unused model-catalog crate and its Pages job ([`ca864ea`](https://github.com/xlbbb-cn/ai-chat/commit/ca864eaca19f92e2e41cad0217f1bd1333915523))
+
+### 其它
+
+- feat(llm meta) gen file ([`375049a`](https://github.com/xlbbb-cn/ai-chat/commit/375049a89eaa34d33e78d386946846d94d1d8f03))
+
+**完整对比**：[v3.15.0...v3.15.1](https://github.com/xlbbb-cn/ai-chat/compare/v3.15.0...v3.15.1)
+
 ## [v3.15.0](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.15.0) — 2026-12-10
 
 ### 新增
@@ -790,23 +848,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 - bump version to 3.12.5 ([`a3dd613`](https://github.com/xlbbb-cn/ai-chat/commit/a3dd613b1169f16d29a16c3583c6daa0ee21a361))
 
 **完整对比**：[v3.12.4...v3.12.5](https://github.com/xlbbb-cn/ai-chat/compare/v3.12.4...v3.12.5)
-
-## [v3.12.4](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.4) — 2026-12-03
-
-### 新增
-
-- **gitworkflow**: remove store and winget workflow ([`9021310`](https://github.com/xlbbb-cn/ai-chat/commit/9021310f9916d5b6060c8cc3c85a5b5986d5e94d))
-- **settings**: log maintenance buttons beside the recording switch ([`4c6a9fa`](https://github.com/xlbbb-cn/ai-chat/commit/4c6a9faf540c60189455e39d47188eaa8861930a))
-  - 清理：删除全部请求与交互日志行（所有会话，不动聊天历史），返回删除行数
-  - 压缩：按保留期清理、重写超大 payload，随后 VACUUM 把空间还给磁盘
-  - 两个动作即时生效，和监视器里同名按钮一致，不依赖「保存更改」
-  - 对话进行中禁用压缩并说明原因；`turnActive` 来自已有 props，后端本身也会拒绝
-  - 结果（释放字节 / 清理行数）与错误就地显示在按钮下方
-  - 按钮放在 `<label>` 之外，避免点击顺带切换复选框
-  - 新增 `settings.debug.maintenanceHint` / `compactTurnActive`，en / zh-CN / zh-TW 同步
-
-### 杂项
-
-- bump version to 3.12.4 ([`c33df9a`](https://github.com/xlbbb-cn/ai-chat/commit/c33df9a1622de4b7b04b2d4b5a4d6b0ae4d5c5be))
-
-**完整对比**：[v3.12.3...v3.12.4](https://github.com/xlbbb-cn/ai-chat/compare/v3.12.3...v3.12.4)
