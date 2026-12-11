@@ -45,7 +45,7 @@ export interface ModelMetadata {
   /**
    * Reasoning depths the provider accepts as `reasoning_effort`, e.g.
    * `["low", "medium", "high"]`. Empty when the model takes none. The
-   * thinking-depth control enables exactly these (see `reasoningDepthOptions`
+   * thinking-depth control lists exactly these (see `reasoningDepthSupport`
    * in `src/utils/modelMetadata.ts`); the backend adapts the user's choice
    * against the same list before sending (`adapt_to_catalog`).
    */

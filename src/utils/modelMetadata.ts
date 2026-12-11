@@ -358,13 +358,14 @@ export function matchModelCatalog(
  * from the same `reasoning_efforts` list this reads. The rules, and therefore
  * the ones this function encodes:
  *
- * - "Off" is sent as `none`, and only when the model lists `none` (a model
- *   marked `reasoning_mandatory` never gets an "off" request at all). It is the
- *   one choice that can be silently dropped, so it is the one that is disabled.
- * - Every depth is served when the model lists any depth: a listed depth is
- *   sent as it stands, a missing one is resolved to the nearest (`medium` →
- *   `high`, `max` → the highest listed, `low` → the lowest listed). The user
- *   picks the level they want; the backend translates.
+ * - "Off" is offered only when the model lists `none` (a model marked
+ *   `reasoning_mandatory` never gets an "off" request at all).
+ * - A depth is offered only when the model lists that rank (`depthRank`:
+ *   `minimal` counts as `low`, `xhigh` as `max`). The control lists what the
+ *   provider accepts, not every level the backend could translate onto it —
+ *   a stored value the model does not list still reaches the request path and
+ *   is resolved there (`adapt_to_catalog` in `llm_client.rs`), it just is not
+ *   offered as a choice.
  * - A `toggle` model takes the switch alone, so no depth is offered for it.
  * - A model the catalogue does not know — or a stored entry from before the
  *   catalogue carried depths — enables everything: the backend then sends the
@@ -437,10 +438,10 @@ export function reasoningDepthSupport(
     if (!hasDepth) return ALL_ENABLED;
     return {
         off: ranks.has(0) && !metadata?.reasoning_mandatory,
-        low: true,
-        medium: true,
-        high: true,
-        max: true,
+        low: ranks.has(1),
+        medium: ranks.has(2),
+        high: ranks.has(3),
+        max: ranks.has(4),
         known: true,
     };
 }

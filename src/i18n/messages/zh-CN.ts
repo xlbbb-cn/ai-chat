@@ -229,14 +229,13 @@ const zhCN: Messages = {
     modelFilterEmpty: "无匹配模型",
     reasoningDepth: "思考深度",
     reasoningDepthTitle:
-      "模型回答前的思考量。所选档位会按各厂商支持的档位自动换算后再发送；不支持关闭思考的模型会忽略「关闭」。",
+      "模型回答前的思考量。仅列出该模型支持的档位。",
     reasoningDefault: "默认",
     reasoningOff: "关闭",
     reasoningLow: "低",
     reasoningMedium: "中",
     reasoningHigh: "高",
     reasoningMax: "最高",
-    reasoningOffUnsupported: "该模型无法关闭思考。",
     modelSettingsLocked:
       "该会话的这一轮仍在运行，模型与思考深度在结束前不会改变",
     modelPinned:

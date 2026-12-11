@@ -5967,14 +5967,39 @@ export default function App() {
     if (stored === "xhigh") return "max";
     return stored;
   })();
-  // What the current model can actually be asked for. "Off" is the one
-  // choice the backend may drop (a model that cannot stop thinking), so it is
-  // the one row that is disabled; depths are always served, the backend
-  // resolves a missing level to the nearest one the model lists.
+  // What the current model can actually be asked for: one flag per depth the
+  // catalogue lists for it (see `reasoningDepthSupport`). Only the rows it
+  // offers are shown — a stored value the model does not list still reaches
+  // the request path (the backend resolves it to the nearest listed depth),
+  // it just is not offered as a choice here.
   const depthSupport = reasoningDepthSupport(selectedMetadata);
   // Shown for catalogue-matched reasoning models, and kept for any model that
   // already has a depth configured (e.g. an unmatched model set by hand).
   const reasoningSupported = selectedMetadata?.supports_reasoning === true || reasoningEffort !== "";
+  /** The rows the control lists: Default plus every depth this model offers. */
+  const reasoningOptions = useMemo(
+    () =>
+      [
+        { value: "", label: t("app.reasoningDefault") },
+        { value: "off", label: t("app.reasoningOff"), shown: depthSupport.off },
+        { value: "low", label: t("app.reasoningLow"), shown: depthSupport.low },
+        { value: "medium", label: t("app.reasoningMedium"), shown: depthSupport.medium },
+        { value: "high", label: t("app.reasoningHigh"), shown: depthSupport.high },
+        { value: "max", label: t("app.reasoningMax"), shown: depthSupport.max },
+      ]
+        .filter((row) => row.shown !== false)
+        .map(({ shown: _shown, ...row }) => row),
+    [t, depthSupport.off, depthSupport.low, depthSupport.medium, depthSupport.high, depthSupport.max],
+  );
+  /**
+   * What the trigger displays. A stored depth the model does not list (the
+   * config was written for another model, or the catalogue moved since) has
+   * no row to select, so the trigger falls back to Default — the request
+   * still carries the stored value and the backend resolves it.
+   */
+  const reasoningDisplay = reasoningOptions.some((row) => row.value === reasoningEffort)
+    ? reasoningEffort
+    : "";
 
   // ─── Composer `@file` mentions ────────────────────────────────────────────
 
@@ -7424,22 +7449,10 @@ export default function App() {
                   }
                   icon={faBrain}
                   compact
-                  value={reasoningEffort}
+                  value={reasoningDisplay}
                   onChange={(next) => void handleReasoningEffortChange(next)}
                   disabled={composerBusy || backupExporting}
-                  options={[
-                    { value: "", label: t("app.reasoningDefault") },
-                    {
-                      value: "off",
-                      label: t("app.reasoningOff"),
-                      disabled: !depthSupport.off,
-                      title: depthSupport.off ? undefined : t("app.reasoningOffUnsupported"),
-                    },
-                    { value: "low", label: t("app.reasoningLow"), disabled: !depthSupport.low },
-                    { value: "medium", label: t("app.reasoningMedium"), disabled: !depthSupport.medium },
-                    { value: "high", label: t("app.reasoningHigh"), disabled: !depthSupport.high },
-                    { value: "max", label: t("app.reasoningMax"), disabled: !depthSupport.max },
-                  ]}
+                  options={reasoningOptions}
                 />
               )}
               <button

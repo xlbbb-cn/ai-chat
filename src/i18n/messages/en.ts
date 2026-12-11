@@ -264,15 +264,13 @@ const en = {
     modelFilterEmpty: "No matching models",
     reasoningDepth: "Thinking depth",
     reasoningDepthTitle:
-      "How much the model should think before answering. The level is translated to what the provider supports before it is sent; models that cannot switch thinking off ignore “Off”.",
+      "How much the model should think before answering. Only the levels this model supports are listed.",
     reasoningDefault: "Default",
     reasoningOff: "Off",
     reasoningLow: "Low",
     reasoningMedium: "Medium",
     reasoningHigh: "High",
     reasoningMax: "Max",
-    reasoningOffUnsupported:
-      "This model cannot switch its thinking off.",
     modelSettingsLocked:
       "This conversation's turn is still running — its model and thinking depth stay as they are until it ends.",
     modelPinned:
