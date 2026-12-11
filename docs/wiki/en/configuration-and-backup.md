@@ -20,7 +20,6 @@ Rabbit Chat Studio configuration has two layers:
 | `mcp_servers.json` | MCP server definitions |
 | `sub_agents.json` | Sub-agents + orchestration |
 | `agents/` | `llm` agent definitions (Markdown) + the `index.yaml` discovery manifest |
-| `model_metadata.json` | Merged model catalogue (~2 900 entries, ~1.2 MB); refreshed at most weekly |
 | `shadow/` | Primary-instance lock + one forked `config-<timestamp>-<id>/` per extra window (see [Multiple windows](#multiple-windows)) |
 | `app-<date>.log` | Debug-build logs, one file per day (release builds do not write them by default) |
 | `workspace/` | Default workspace |
@@ -46,21 +45,14 @@ Rabbit Chat Studio configuration has two layers:
 
 ### The model catalogue
 
-Fetching models does not talk to one feed. The app downloads **three** and merges them into one entry per *normalised* name:
-
-| Order | Source | Why |
-| --- | --- | --- |
-| 1 | `models.dev` | Widest coverage and the only feed with exact token limits |
-| 2 | OpenRouter | Extra ids and pricing/context hints |
-| 3 | `llm-metadata` | The only feed that ships `tags` (`Audio` / `Files` / `Open Weights` / `Deprecated`) |
+Model capabilities are not downloaded. The app ships with a generated catalogue — `src-tauri/gen/llm_meta/model-meta.json`, built from OpenRouter's public model list by `scripts/gen-model-meta.py` and compiled into the program — and reads it locally, offline, with no refresh and nothing written to the app-data folder. It covers about 470 models.
 
 Rules worth knowing:
 
-- a lower-priority source only fills fields the higher-priority one left empty, and contributes models the others miss;
-- a source that fails or no longer parses is skipped — the others still merge; the command only errors when nothing answered **and** no local file exists;
-- names are normalised to lowercase and flattened, so a pulled id is matched against the catalogue by direct comparison; the similarity scorer only covers ids the catalogue does not know (the settings row then shows `Matched <name> · N% similarity`);
-- the merged result is cached in `<app data>/model_metadata.json` and refreshed at most **weekly**, so a restart, a restart without network, or a slow mirror still serves the catalogue;
-- the picker shows a spinner while a fetch runs.
+- a model id is matched against the catalogue by its *normalised* name (lowercase, flattened, vendor prefix and date stamp removed), so a gateway id such as `deepseek/deepseek-chat-v3.1` still finds its entry; the similarity scorer only covers ids the catalogue does not know (the settings row then shows `Matched <name> · N% similarity`);
+- a model the catalogue does not list simply shows no capability badges and gets the thinking depth you choose sent unchanged;
+- a new model is added by re-running the script and shipping a new build — there is nothing to refresh in the app;
+- the catalogue also decides which thinking depths a model accepts (see [Interface and chat](interface-and-chat.md#thinking-depth)).
 
 `model_settings` fields:
 
@@ -249,7 +241,7 @@ The most reliable method is to quit the app and copy both locations:
 ```text
 <app data>/                     → config.json, mcp_servers.json, sub_agents.json,
                                   agents/, backgrounds/, experiences/,
-                                  model_metadata.json, shadow/
+                                  shadow/
 <workspace>/.data/              → chat.db, memory/, todos/, skills/, skills.status,
                                   timers.json, scripts/, mcp/, mcp.conf, plugins/
 ```
@@ -306,4 +298,4 @@ If the workspace path changed, select it again in Settings or edit `config.works
 | The exported zip is large | `chat.db` contains request bodies and logs; compact or lower retention first |
 | Plugins did not come back with a restore | The zip has no `.data/plugins`; copy the whole `plugins/` folder by hand |
 | Profiles have no skills | By design; skills are workspace state |
-| Model capabilities are missing | `model_metadata.json` may predate the model; the cache refreshes weekly — fetch models again to force a merge |
+| Model capabilities are missing | The model is not in the catalogue this build was compiled with; the app stays permissive and sends the thinking depth you choose unchanged. A newer build may list it |

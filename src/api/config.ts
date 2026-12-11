@@ -164,15 +164,13 @@ export async function fetchModels(endpoint?: {
 
 /**
  * Model capability catalogue (tools / reasoning / vision / files, context
- * windows, max output …) merged from three public feeds: `models.dev`,
- * OpenRouter and `basellm/llm-metadata` (in that priority order). Entries are
- * returned unfiltered — match them
- * against the remote model ids with `matchModelMetadata` from
- * `utils/modelMetadata`.
+ * windows, max output, thinking depths …) from the file compiled into the app
+ * (`src-tauri/gen/llm_meta/model-meta.json`). No network request is made.
+ * Entries are returned unfiltered — match them against the remote model ids
+ * with `matchModelCatalog` from `utils/modelMetadata`.
  *
- * The backend persists the merged catalogue in `<app_data>/model_metadata.json`
- * and re-downloads it weekly, serving the file (even a stale one) when the
- * network is down; pass `force` to bypass both caches.
+ * `force` is accepted for compatibility and ignored: there is nothing to
+ * refresh, the answer is always the data this build was compiled with.
  */
 export async function fetchModelMetadata(
   force = false,

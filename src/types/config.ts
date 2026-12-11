@@ -77,9 +77,9 @@ export interface AppConfig {
    */
   model_context_lengths?: Record<string, number>;
   /**
-   * Per-model capabilities learned from the merged public capability catalogue
-   * (models.dev, OpenRouter, `basellm/llm-metadata`) when the model catalogue
-   * was refreshed ("Fetch Models From API"). Keyed by the remote model id;
+   * Per-model capabilities matched from the catalogue compiled into the app
+   * (see `ModelMetadata`) when the model list was last refreshed ("Fetch
+   * Models From API"). Keyed by the remote model id;
    * `model_name` inside the value is the catalogue entry it was matched to,
    * stored normalised (lowercase, flattened).
    * Informational only — never sent upstream.

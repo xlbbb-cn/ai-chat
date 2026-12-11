@@ -271,6 +271,8 @@ const en = {
     reasoningMedium: "Medium",
     reasoningHigh: "High",
     reasoningMax: "Max",
+    reasoningOffUnsupported:
+      "This model cannot switch its thinking off.",
     modelSettingsLocked:
       "This conversation's turn is still running — its model and thinking depth stay as they are until it ends.",
     modelPinned:

@@ -115,6 +115,7 @@ import { activeAgentQuery, hasAgentToken, scoreAgentMention } from "./agentMenti
 import type { AgentMentionOption } from "./agentMention";
 import { isGenerationStopped, normalizeLocale, stripGenerationStopped, t, useI18n } from "./i18n";
 import { formatCountdown } from "./utils/time";
+import { reasoningDepthSupport } from "./utils/modelMetadata";
 import { playSound } from "./utils/sounds";
 import { exportHtmlAsPdf } from "./utils/pdfExport";
 import { preloadKatex } from "./utils/markdownMath";
@@ -5966,6 +5967,11 @@ export default function App() {
     if (stored === "xhigh") return "max";
     return stored;
   })();
+  // What the current model can actually be asked for. "Off" is the one
+  // choice the backend may drop (a model that cannot stop thinking), so it is
+  // the one row that is disabled; depths are always served, the backend
+  // resolves a missing level to the nearest one the model lists.
+  const depthSupport = reasoningDepthSupport(selectedMetadata);
   // Shown for catalogue-matched reasoning models, and kept for any model that
   // already has a depth configured (e.g. an unmatched model set by hand).
   const reasoningSupported = selectedMetadata?.supports_reasoning === true || reasoningEffort !== "";
@@ -7423,11 +7429,16 @@ export default function App() {
                   disabled={composerBusy || backupExporting}
                   options={[
                     { value: "", label: t("app.reasoningDefault") },
-                    { value: "off", label: t("app.reasoningOff") },
-                    { value: "low", label: t("app.reasoningLow") },
-                    { value: "medium", label: t("app.reasoningMedium") },
-                    { value: "high", label: t("app.reasoningHigh") },
-                    { value: "max", label: t("app.reasoningMax") },
+                    {
+                      value: "off",
+                      label: t("app.reasoningOff"),
+                      disabled: !depthSupport.off,
+                      title: depthSupport.off ? undefined : t("app.reasoningOffUnsupported"),
+                    },
+                    { value: "low", label: t("app.reasoningLow"), disabled: !depthSupport.low },
+                    { value: "medium", label: t("app.reasoningMedium"), disabled: !depthSupport.medium },
+                    { value: "high", label: t("app.reasoningHigh"), disabled: !depthSupport.high },
+                    { value: "max", label: t("app.reasoningMax"), disabled: !depthSupport.max },
                   ]}
                 />
               )}

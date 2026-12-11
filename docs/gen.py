@@ -225,7 +225,7 @@ BANDS = [
                  ("mcp.rs", "stdio / SSE / HTTP · 主池 + 每任务会话", "core"),
                  ("db.rs", "SQLite 访问层", "core"),
                  ("evolution_maintenance.rs", "静默维护轮 · 20 轮 / 60 调用 / 15 分钟", "n"),
-                 ("model_metadata.rs", "三源能力目录 · 上下文与能力", "n"),
+                 ("model_metadata.rs", "内嵌模型目录 · 上下文 · 思考档位", "n"),
                  ("pdf_mentions.rs", "@paper.pdf#2 → Markdown（pdf2md-rs）", "n"),
                  ("workspace_files.rs", "文件浏览 · 分片读取 · 二进制", "n"),
                  ("backup.rs", "应用状态 zip 导出 / 导入", "n"),
@@ -250,7 +250,6 @@ BANDS = [
                  ("config.json", "30 个配置字段", "n"),
                  ("mcp_servers.json", "用户面板维护的 MCP 花名册", "n"),
                  ("sub_agents.json", "子智能体清单", "n"),
-                 ("model_metadata.json", "三源能力目录 · 每周缓存", "n"),
                  ("agents/", "定义 + index.yaml 发现清单", "n"),
                  ("shadow/", "每窗口一份配置 fork", "n"),
                  ("app-<日期>.log", "日志 · 按保留天数清理", "n"),
@@ -1003,7 +1002,6 @@ def build_html(d1, d2, d3):
         <pre class="tree"><b>config.json</b>          <span class="cm"># 30 个配置字段：模型 / 主题 / 工作区 / 守卫阈值</span>
 <b>mcp_servers.json</b>    <span class="cm"># 用户面板维护的 MCP 花名册</span>
 <b>sub_agents.json</b>     <span class="cm"># 子智能体清单</span>
-<b>model_metadata.json</b>  <span class="cm"># 模型能力目录（每周缓存）</span>
 <b>agents/</b>             <span class="cm"># llm 型 agent 的 markdown 定义 + index.yaml</span>
 <b>shadow/</b>             <span class="cm"># 每个窗口一份 config fork</span>
 <b>workspace/</b>          <span class="cm"># 默认工作区</span>

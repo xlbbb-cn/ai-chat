@@ -65,7 +65,7 @@ See [Quick Start](Quick-Start) for the first-run setup; this section explains wh
 
 ### Capability badges
 
-The capability catalogue merges three public feeds (models.dev, OpenRouter and `basellm/llm-metadata`) into one flat snapshot at `<app_data>/model_metadata.json`, refreshed weekly and cached for 7 days; the first build downloads roughly 7 MB. Entries are stored under normalised names (lowercase, flattened), so a lookup is exact first and only falls back to the similarity scorer for unknown ids. Matches are shown as badges and stored in `config.model_metadata`. They affect:
+Capabilities come from a model catalogue the app ships with — generated from OpenRouter's public model list and compiled into the program, so nothing is downloaded and there is no cache to refresh. Entries are stored under normalised names (lowercase, flattened), so a lookup is exact first and only falls back to the similarity scorer for unknown ids. Matches are shown as badges and stored in `config.model_metadata`. They affect:
 
 - the icons in the model picker;
 - which attachment types the picker allows;
@@ -92,12 +92,15 @@ Two different limits:
 
 ### Thinking depth
 
-When the model is marked as reasoning-capable, or already has a stored effort, a brain-icon selector appears next to the input:
+When the model is marked as reasoning-capable, or already has a stored depth, a brain-icon selector appears next to the input:
 
-- Default (do not send `reasoning_effort`; let the provider decide)
-- Low / Medium / High
+- Default (send nothing; the provider's own default applies)
+- Off
+- Low / Medium / High / Max
 
-The choice is stored per model in `config.model_reasoning_effort[model]` and sent as `reasoning_effort`. If the provider rejects the parameter, keep **Default**.
+The choice is stored per model in `config.model_reasoning_effort[model]` and sent as `reasoning_effort`. **It is translated before it leaves the app**: the catalogue records which depths each model accepts, and the one you pick is sent as it is when the model lists it, otherwise as the nearest one it does — a missing Medium is sent as High, a missing Max as the highest depth the model has, a missing Low as its lowest. The one choice that can be dropped is **Off**: it is only sent when the model can switch thinking off, and it is greyed out for a model that cannot. A model the catalogue does not know gets your choice exactly as you picked it.
+
+Because the app adapts the value, you normally never need to fall back to **Default**; use it when you want the provider's own default depth.
 
 ## Sending and streaming
 

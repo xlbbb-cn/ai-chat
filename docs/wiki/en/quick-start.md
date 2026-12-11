@@ -70,7 +70,7 @@ Common base URLs:
 Click **Fetch Models From API** (the button shows a spinner while both requests are in flight):
 
 1. The app calls `GET {base_url}/models` and merges the returned ids into **Model List**.
-2. It also loads the capability catalogue — three public feeds (models.dev, OpenRouter and `basellm/llm-metadata`) merged into one flat file, `<app_data>/model_metadata.json`, refreshed weekly. The first build downloads roughly 7 MB and is cached for 7 days.
+2. It also matches each model against the capability catalogue the app ships with (compiled into the program, nothing to download), which adds the capability badges and tells the app which thinking depths the model accepts.
 3. Matched capabilities (tools, reasoning, vision, files, audio, context window) appear as badges and are stored in `config.model_metadata`. Names are normalised (lowercase, flattened) and matched exactly first, then by similarity.
 4. If the provider reports a context window in `/models`, it wins; otherwise the catalogue value is used.
 

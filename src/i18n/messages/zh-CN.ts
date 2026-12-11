@@ -236,6 +236,7 @@ const zhCN: Messages = {
     reasoningMedium: "中",
     reasoningHigh: "高",
     reasoningMax: "最高",
+    reasoningOffUnsupported: "该模型无法关闭思考。",
     modelSettingsLocked:
       "该会话的这一轮仍在运行，模型与思考深度在结束前不会改变",
     modelPinned:

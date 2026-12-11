@@ -1,13 +1,15 @@
 /**
- * Matching of remote model ids against the merged model-metadata catalogue
- * (`models.dev` + OpenRouter + `basellm/llm-metadata`, see
- * `src-tauri/src/model_metadata.rs`).
+ * Matching of remote model ids against the model-metadata catalogue
+ * (`src-tauri/gen/llm_meta/model-meta.json`, generated from OpenRouter's
+ * public model list by `scripts/gen-model-meta.py` and embedded in the
+ * binary — see `src-tauri/src/model_metadata.rs`), plus the thinking-depth
+ * rules the control and the request path share.
  *
  * A provider's `/models` listing and the catalogue frequently disagree on the
  * exact name: gateways (new-api / one-api / LiteLLM / OpenRouter / Bedrock)
  * prefix a vendor, append a date stamp or a variant suffix, and upstream
  * renames models over time. The catalogue stores normalised names (lowercase,
- * flattened — the Rust merge writes `normalizeModelName`'s output back into
+ * flattened — the catalogue stores `normalizeModelName`'s output in
  * `model_name`), so matching normalises the remote id once and:
  *
  * 1. an equal normalised name is a direct hit and scores `1.0` — the common
@@ -322,7 +324,16 @@ export function matchModelCatalog(
     const byNormalizedName = new Map<string, ModelMetadata>();
     for (const entry of entries) {
         const key = normalizeModelName(entry.model_name);
-        if (key && !byNormalizedName.has(key)) byNormalizedName.set(key, entry);
+        // Several ids can reduce to one key (`…:batch`, a dated revision). The
+        // backend index keeps the entry that lists the most reasoning depths
+        // (`embedded` in `model_metadata.rs`); a tie keeps the first, so both
+        // sides answer with the same entry.
+        const fuller =
+            (held: ModelMetadata) =>
+                (entry.reasoning_efforts?.length ?? 0) > (held.reasoning_efforts?.length ?? 0);
+        if (key && (!byNormalizedName.has(key) || fuller(byNormalizedName.get(key)!))) {
+            byNormalizedName.set(key, entry);
+        }
     }
 
     for (const id of modelIds) {
@@ -336,6 +347,102 @@ export function matchModelCatalog(
         }
     }
     return matched;
+}
+
+/**
+ * Which thinking-depth choices a model can serve.
+ *
+ * The control offers `""` (provider default), `off`, `low`, `medium`, `high`
+ * and `max`. What the backend sends for each choice is decided by
+ * `thinking_request` / `adapt_to_catalog` in `src-tauri/src/llm_client.rs`,
+ * from the same `reasoning_efforts` list this reads. The rules, and therefore
+ * the ones this function encodes:
+ *
+ * - "Off" is sent as `none`, and only when the model lists `none` (a model
+ *   marked `reasoning_mandatory` never gets an "off" request at all). It is the
+ *   one choice that can be silently dropped, so it is the one that is disabled.
+ * - Every depth is served when the model lists any depth: a listed depth is
+ *   sent as it stands, a missing one is resolved to the nearest (`medium` →
+ *   `high`, `max` → the highest listed, `low` → the lowest listed). The user
+ *   picks the level they want; the backend translates.
+ * - A `toggle` model takes the switch alone, so no depth is offered for it.
+ * - A model the catalogue does not know — or a stored entry from before the
+ *   catalogue carried depths — enables everything: the backend then sends the
+ *   choice as it stands, so a new model works before the catalogue is rebuilt.
+ */
+export interface ReasoningDepthSupport {
+    off: boolean;
+    low: boolean;
+    medium: boolean;
+    high: boolean;
+    max: boolean;
+    /** The catalogue states this model's depths — the flags are authoritative. */
+    known: boolean;
+}
+
+/** The depths the control offers, in display order. */
+export const REASONING_DEPTH_VALUES = ["off", "low", "medium", "high", "max"] as const;
+export type ReasoningDepth = (typeof REASONING_DEPTH_VALUES)[number];
+
+/**
+ * Mirrors `effort_level` in `llm_client.rs`: both spellings of one rank are
+ * one depth as far as the control is concerned.
+ */
+function depthRank(spelling: string): number {
+    switch (spelling.trim().toLowerCase()) {
+        case "none":
+            return 0;
+        case "minimal":
+        case "low":
+            return 1;
+        case "medium":
+            return 2;
+        case "high":
+            return 3;
+        case "xhigh":
+        case "max":
+            return 4;
+        default:
+            return -1;
+    }
+}
+
+const ALL_ENABLED: ReasoningDepthSupport = {
+    off: true,
+    low: true,
+    medium: true,
+    high: true,
+    max: true,
+    known: false,
+};
+
+export function reasoningDepthSupport(
+    metadata?: ModelMetadata,
+): ReasoningDepthSupport {
+    if (metadata?.reasoning_mode === "toggle") {
+        return {
+            off: !metadata.reasoning_mandatory,
+            low: false,
+            medium: false,
+            high: false,
+            max: false,
+            known: true,
+        };
+    }
+    const efforts = metadata?.reasoning_efforts;
+    if (!efforts || efforts.length === 0) return ALL_ENABLED;
+
+    const ranks = new Set(efforts.map(depthRank).filter((rank) => rank >= 0));
+    const hasDepth = [...ranks].some((rank) => rank >= 1);
+    if (!hasDepth) return ALL_ENABLED;
+    return {
+        off: ranks.has(0) && !metadata?.reasoning_mandatory,
+        low: true,
+        medium: true,
+        high: true,
+        max: true,
+        known: true,
+    };
 }
 
 /**

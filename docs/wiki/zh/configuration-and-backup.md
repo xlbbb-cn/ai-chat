@@ -20,7 +20,6 @@ Rabbit Chat Studio 的配置分两层：
 | `mcp_servers.json` | MCP 服务器定义 |
 | `sub_agents.json` | 子智能体 + 编排 |
 | `agents/` | `llm` 智能体定义（Markdown）与 `index.yaml` 发现清单 |
-| `model_metadata.json` | 合并后的模型目录（约 2900 条、约 1.2 MB），最多每周刷新一次 |
 | `shadow/` | 单实例锁 + 每个额外窗口一份 `config-<时间戳>-<id>/`（见[多窗口](#多窗口)） |
 | `app-<日期>.log` | 调试版日志，一天一个文件（发布版默认不写） |
 | `workspace/` | 默认工作区 |
@@ -46,21 +45,14 @@ Rabbit Chat Studio 的配置分两层：
 
 ### 模型目录
 
-"获取模型"不只拉一个源。应用下载**三个**源，按*规范化*后的名字合并成一条：
-
-| 顺序 | 来源 | 为什么 |
-| --- | --- | --- |
-| 1 | `models.dev` | 覆盖最广，且是唯一提供精确 token 上限的源 |
-| 2 | OpenRouter | 补充 id 与上下文提示 |
-| 3 | `llm-metadata` | 唯一提供 `tags`（`Audio` / `Files` / `Open Weights` / `Deprecated`）的源 |
+模型能力不需要下载。应用自带一份生成好的目录——`src-tauri/gen/llm_meta/model-meta.json`，由 `scripts/gen-model-meta.py` 从 OpenRouter 的公开模型列表生成并编译进程序——全程在本地离线读取，没有刷新，也不会往应用数据目录写任何文件。目录覆盖约 470 个模型。
 
 值得知道的规则：
 
-- 低优先级源只填空字段，并补充其他源缺失的模型；
-- 某个源失败或不再能解析就跳过，其余照常合并；只有**全部**无响应且本地无文件时才报错；
-- 名字统一小写并扁平化，所以拉到的 id 走直接比对即可匹配目录；相似度打分只用于目录不认识的 id（设置行会显示 `Matched <名称> · N% 相似`）；
-- 合并结果缓存在 `<应用数据>/model_metadata.json`，最多**每周**刷新一次，因此重启、断网重启、镜像慢都还能用；
-- 拉取期间选择器显示转圈。
+- 模型 id 按*规范化*后的名字（小写、扁平化，去掉厂商前缀与日期后缀）与目录比对，所以网关给的 id（如 `deepseek/deepseek-chat-v3.1`）也能找到对应条目；相似度打分只用于目录不认识的 id（设置行会显示 `Matched <名称> · N% 相似`）；
+- 目录里没有的模型不显示能力徽标，你选的思考深度会原样发送；
+- 新模型通过重新运行脚本、发布新版本加入——应用内没有可刷新的东西；
+- 目录同时决定每个模型接受哪些思考档位（见[界面与聊天](interface-and-chat.md#思考深度)）。
 
 `model_settings` 字段：
 
@@ -249,7 +241,7 @@ chat.db                 SQLite 快照（VACUUM INTO）
 ```text
 <应用数据>/                    → config.json、mcp_servers.json、sub_agents.json、
                                  agents/、backgrounds/、experiences/、
-                                 model_metadata.json、shadow/
+                                 shadow/
 <工作区>/.data/                → chat.db、memory/、todos/、skills/、skills.status、
                                  timers.json、scripts/、mcp/、mcp.conf、plugins/
 ```
@@ -305,4 +297,4 @@ chat.db                 SQLite 快照（VACUUM INTO）
 | 导入后技能开关不对 | 压缩包里有 `skills.status` 吗？恢复到了正确的工作区吗？ |
 | 导出的包很大 | `chat.db` 含请求体与日志；先压缩或调低保留天数 |
 | 插件没跟着备份走 | 压缩包不含 `.data/plugins`；手动复制整个 `plugins/` 目录 |
-| 模型能力信息缺失 | `model_metadata.json` 可能早于该模型；缓存每周刷新——再"获取模型"一次强制合并 |
+| 模型能力信息缺失 | 该模型不在本版本编译时内置的目录里；应用保持宽松，思考深度按你的选择原样发送。更新版本后可能会收录 |
