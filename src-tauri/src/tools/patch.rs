@@ -34,6 +34,12 @@ const PATCH_MAX_FUZZ: usize = 2;
 /// Cap on how many lines each diagnostic block prints.
 const PATCH_DIAGNOSTIC_LINES: usize = 14;
 
+/// A content match further than this from the `@@` line number is still
+/// accepted, but reported: either the header is wrong or the match is a
+/// look-alike block. It is a soft limit on purpose — models write wrong line
+/// numbers far more often than wrong content, so drifting never rejects.
+const PATCH_LINE_DRIFT: usize = 30;
+
 /// How a hunk line participates in the diff: context lines belong to both the
 /// old and the new side, add/delete lines to only one of them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -373,6 +379,9 @@ struct LocatedHunkEdit {
     header_line: Option<usize>,
     /// How many places the core matched (the closest to the hint was used).
     candidate_count: usize,
+    /// How far the match sits from the `@@` line number when that exceeds
+    /// `PATCH_LINE_DRIFT`; `None` when the header is close or absent.
+    line_drift: Option<usize>,
     /// Whether the hunk actually adds or removes lines.
     had_changes: bool,
 }
@@ -425,9 +434,38 @@ fn build_hunk_replacement(
     replacement
 }
 
-/// Locate one hunk in the file by content. Preference order: less fuzz before
-/// more, stricter match before looser, and for equal quality the position
-/// closest to the `@@` hint.
+/// Try the hunk old side exactly at the `@@` position. This is the first
+/// attempt: when the header is right the content matches there and the file
+/// is never searched, so a repeated block elsewhere cannot win.
+fn match_at_header(
+    base: &[&str],
+    hunk: &ParsedPatchHunk,
+    expected: Option<usize>,
+) -> Option<usize> {
+    let start = expected?;
+    let end = start.checked_add(hunk.old_lines.len())?;
+    if end > base.len() {
+        return None;
+    }
+    hunk
+        .old_lines
+        .iter()
+        .enumerate()
+        .all(|(offset, line)| base[start + offset] == line.as_str())
+        .then_some(start)
+}
+
+/// Distance between the match and the `@@` line number, when it is large
+/// enough to be worth telling the model about.
+fn line_drift(start: usize, header_line: Option<usize>) -> Option<usize> {
+    let header = header_line?;
+    let drift = start.abs_diff(header.saturating_sub(1));
+    (drift > PATCH_LINE_DRIFT).then_some(drift)
+}
+
+/// Locate one hunk in the file by content. Preference order: an exact match
+/// at the `@@` position, then less fuzz before more, stricter match before
+/// looser, and for equal quality the position closest to the `@@` hint.
 fn locate_hunk_edit(
     base: &[&str],
     hunk: &ParsedPatchHunk,
@@ -466,6 +504,7 @@ fn locate_hunk_edit(
             header_line: hunk.old_start,
             candidate_count: 1,
             had_changes: hunk.has_changes(),
+            line_drift: None,
         });
     }
 
@@ -483,6 +522,24 @@ fn locate_hunk_edit(
     // Fuzzing may only drop context lines, never removed lines.
     let max_lead_drop = lead_context.min(PATCH_MAX_FUZZ);
     let max_trail_drop = trail_context.min(PATCH_MAX_FUZZ);
+
+    // The header is right in the common case: take the match at that exact
+    // position without searching, and with no fuzz or tolerance notes.
+    if let Some(start) = match_at_header(base, hunk, expected) {
+        return Ok(LocatedHunkEdit {
+            order,
+            start,
+            replaced_len: hunk.old_lines.len(),
+            replacement: build_hunk_replacement(base, start, hunk, 0, 0),
+            lead_drop: 0,
+            trail_drop: 0,
+            tolerance: PatchMatchTolerance::Exact,
+            header_line: hunk.old_start,
+            candidate_count: 1,
+            had_changes: hunk.has_changes(),
+            line_drift: line_drift(start, hunk.old_start),
+        });
+    }
 
     let mut ambiguous: Option<Vec<usize>> = None;
 
@@ -521,6 +578,7 @@ fn locate_hunk_edit(
                     header_line: hunk.old_start,
                     candidate_count: hits.len(),
                     had_changes: hunk.has_changes(),
+                    line_drift: line_drift(start, hunk.old_start),
                 });
             }
         }
@@ -641,6 +699,7 @@ fn describe_hunk_failure(
         "    (same indentation, context lines keep one leading space);\n",
         "  - include 3 unchanged context lines directly above and below the change;\n",
         "  - the `@@` line numbers are only a hint — matching is done on content, so fix the content, not the numbers;\n",
+        "    if the file at the `@@` line looks different from the hunk, read that range and rebuild the hunk from it;\n",
         "  - if the block was rewritten rather than edited, use action \"write\" with the complete new file content instead.\n"
     ));
 
@@ -716,8 +775,11 @@ fn build_patch_notes(edits: &[LocatedHunkEdit]) -> Vec<String> {
                 edit.order + 1
             ));
         }
+        // Small drift gets the short note; drift past PATCH_LINE_DRIFT is
+        // reported by `line_drift` below with both line numbers, so it is
+        // not announced twice.
         if let Some(header_line) = edit.header_line {
-            if edit.start.abs_diff(header_line.saturating_sub(1)) >= 3 {
+            if edit.line_drift.is_none() && edit.start.abs_diff(header_line.saturating_sub(1)) >= 3 {
                 notes.push(format!(
                     "hunk {}: located at line {} by content search (the `@@` header said line {})",
                     edit.order + 1,
@@ -725,6 +787,21 @@ fn build_patch_notes(edits: &[LocatedHunkEdit]) -> Vec<String> {
                     header_line
                 ));
             }
+        }
+        if let Some(drift) = edit.line_drift {
+            let direction = if edit.start + 1 > edit.header_line.unwrap_or(0) {
+                "+"
+            } else {
+                "-"
+            };
+            notes.push(format!(
+                "hunk {}: the `@@` header said line {} but the content matched line {} ({}{} lines) — fine when the file simply moved, but check that this is the block you meant",
+                edit.order + 1,
+                edit.header_line.unwrap_or(0),
+                edit.start + 1,
+                direction,
+                drift
+            ));
         }
         if edit.candidate_count > 1 {
             notes.push(format!(

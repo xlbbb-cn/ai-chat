@@ -1574,6 +1574,75 @@ fn patch_fuzz_applies_when_edge_context_changed() {
     );
 }
 
+#[test]
+fn patch_header_position_match_skips_the_content_search() {
+    use super::apply_unified_patch;
+
+    // The same three lines exist twice. The header points at the second
+    // copy; an exact match there is taken directly, so the first copy can
+    // never win and no search notes are produced.
+    let original = "same\nold\nx\nmid\nsame\nold\nx\ntail\n";
+    let patch = "@@ -5,3 +5,3 @@\n same\n-old\n+new\n x\n";
+    let (result, notes) = apply_unified_patch(original, patch).unwrap();
+    assert_eq!(result, "same\nold\nx\nmid\nsame\nnew\nx\ntail\n");
+    assert!(
+        notes.is_empty(),
+        "an on-target header match should produce no notes: {notes:?}"
+    );
+}
+
+#[test]
+fn patch_reports_large_line_drift_but_still_applies() {
+    use super::apply_unified_patch;
+
+    // Header says line 1, content sits at line 41 (40 lines away, above
+    // the 30-line drift limit). The patch still applies; the note names
+    // both lines so the model can tell a moved block from a wrong header.
+    let mut original = String::new();
+    for index in 1..=40 {
+        original.push_str(&format!("filler {index}\n"));
+    }
+    original.push_str("target\nold\nafter\n");
+    let patch = "@@ -1,3 +1,3 @@\n target\n-old\n+new\n after\n";
+    let (result, notes) = apply_unified_patch(&original, patch).unwrap();
+    assert!(result.contains("target\nnew\nafter\n"), "{result}");
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("said line 1") && note.contains("matched line 41")),
+        "notes should report the drift: {notes:?}"
+    );
+}
+
+#[test]
+fn patch_header_miss_falls_back_to_the_nearest_content_match() {
+    use super::apply_unified_patch;
+
+    // The header points at the first copy but its content differs there, so
+    // the exact header attempt fails. The search then finds the second copy
+    // 4 lines away — below the drift limit, so it applies without a drift
+    // note.
+    let original = "same\nchanged\nx\nmid\nsame\nold\nx\ntail\n";
+    let patch = "@@ -1,3 +1,3 @@\n same\n-old\n+new\n x\n";
+    let (result, notes) = apply_unified_patch(original, patch).unwrap();
+    assert_eq!(result, "same\nchanged\nx\nmid\nsame\nnew\nx\ntail\n");
+    assert!(
+        !notes.iter().any(|note| note.contains("content matched line")),
+        "a 4-line drift is below the limit and should not be reported: {notes:?}"
+    );
+}
+
+#[test]
+fn patch_without_line_numbers_matches_as_before() {
+    use super::apply_unified_patch;
+
+    let original = "a\nb\nc\n";
+    let patch = "--- a/f\n+++ b/f\n a\n-b\n+B\n c\n";
+    let (result, notes) = apply_unified_patch(original, patch).unwrap();
+    assert_eq!(result, "a\nB\nc\n");
+    assert!(notes.is_empty(), "no header, no notes: {notes:?}");
+}
+
 // ─── Diff Tests ────────────────────────────────────────────────────────
 
 #[test]
