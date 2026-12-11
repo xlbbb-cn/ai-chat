@@ -31,7 +31,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State};
 
 use crate::llm_client::{
-    apply_completion_token_limit, build_stream_client, resolve_reasoning_effort,
+    apply_completion_token_limit, apply_reasoning_config, build_stream_client,
     sanitize_tool_pairs, stream_llm_request, upstream_request_headers, StreamOptions,
 };
 use crate::tools;
@@ -548,9 +548,7 @@ async fn run_inner(
         if let Some(temp) = config.model_settings.temperature {
             req_body["temperature"] = json!(temp);
         }
-        if let Some(effort) = resolve_reasoning_effort(&config, &model) {
-            req_body["reasoning_effort"] = json!(effort);
-        }
+        apply_reasoning_config(&mut req_body, &config, &model, &config.api_base_url);
         req_body["tools"] = json!(tools_list);
         req_body["tool_choice"] = json!(if budget_low { "none" } else { "auto" });
 

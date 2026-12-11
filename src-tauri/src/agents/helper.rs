@@ -875,11 +875,9 @@ pub(crate) async fn run_llm_agent_body(
         if let Some(temp) = agent.temperature {
             req_body["temperature"] = json!(temp);
         }
-        // Same thinking depth as the chat toolbar / config, resolved for the
-        // model this agent runs on.
-        if let Some(effort) = resolve_reasoning_effort(config, model) {
-            req_body["reasoning_effort"] = json!(effort);
-        }
+        // Same thinking depth as the chat toolbar / config, adapted to what
+        // the model this agent runs on accepts.
+        apply_reasoning_config(&mut req_body, config, model, &config.api_base_url);
         if !req_tools.is_empty() {
             req_body["tools"] = json!(req_tools);
             req_body["tool_choice"] = json!("auto");

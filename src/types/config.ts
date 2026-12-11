@@ -87,8 +87,9 @@ export interface AppConfig {
   model_metadata?: Record<string, ModelMetadata>;
   /**
    * Per-model "thinking depth", picked next to the model selector in the chat
-   * toolbar and sent as `reasoning_effort` (`minimal` | `low` | `medium` |
-   * `high`). Keyed by model id; absent = let the provider decide. Falls back to
+   * toolbar, mapped onto the levels the provider accepts and then sent as
+   * `reasoning_effort` (`off` | `low` | `medium` | `high` | `max`). Keyed by
+   * model id; absent = let the provider decide. Falls back to
    * `model_settings.reasoning_effort`.
    */
   model_reasoning_effort?: Record<string, string>;

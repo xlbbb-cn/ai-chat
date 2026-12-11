@@ -226,8 +226,10 @@ pub struct AppConfig {
     pub model_metadata: HashMap<String, ModelMetadata>,
     /// Per-model reasoning effort ("thinking depth") picked in the chat
     /// toolbar. Keyed by the model id the request is sent with; the value is
-    /// forwarded as `reasoning_effort` and must be one of `minimal`, `low`,
-    /// `medium`, `high`. Absent/empty = let the provider decide; falls back to
+    /// mapped onto the levels the provider accepts before it is sent (see
+    /// `llm_client::adapt_reasoning_effort`) and must be one of `off`, `low`,
+    /// `medium`, `high`, `max` (`minimal` and `xhigh` are accepted from older
+    /// files). Absent/empty = let the provider decide; falls back to
     /// `model_settings.reasoning_effort`.
     #[serde(default)]
     pub model_reasoning_effort: HashMap<String, String>,

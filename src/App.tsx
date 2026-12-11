@@ -5958,7 +5958,14 @@ export default function App() {
    */
   const liveEffort = composerBusy ? runningSessions[sessionId]?.effort : undefined;
   /** The thinking-depth control only makes sense for reasoning-capable models. */
-  const reasoningEffort = liveEffort ?? reasoningEfforts[selectedModel] ?? "";
+  // `minimal` and `xhigh` remain valid in stored configuration but are no
+  // longer offered by the control: show the level they map onto.
+  const reasoningEffort = (() => {
+    const stored = liveEffort ?? reasoningEfforts[selectedModel] ?? "";
+    if (stored === "minimal") return "low";
+    if (stored === "xhigh") return "max";
+    return stored;
+  })();
   // Shown for catalogue-matched reasoning models, and kept for any model that
   // already has a depth configured (e.g. an unmatched model set by hand).
   const reasoningSupported = selectedMetadata?.supports_reasoning === true || reasoningEffort !== "";
@@ -7416,9 +7423,11 @@ export default function App() {
                   disabled={composerBusy || backupExporting}
                   options={[
                     { value: "", label: t("app.reasoningDefault") },
+                    { value: "off", label: t("app.reasoningOff") },
                     { value: "low", label: t("app.reasoningLow") },
                     { value: "medium", label: t("app.reasoningMedium") },
                     { value: "high", label: t("app.reasoningHigh") },
+                    { value: "max", label: t("app.reasoningMax") },
                   ]}
                 />
               )}

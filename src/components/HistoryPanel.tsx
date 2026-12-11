@@ -76,9 +76,11 @@ type HistoryTab = "all" | "favorites" | "archived";
  * that control must never word the same state differently.
  */
 const DEPTH_LABELS = {
+  off: "app.reasoningOff",
   low: "app.reasoningLow",
   medium: "app.reasoningMedium",
   high: "app.reasoningHigh",
+  max: "app.reasoningMax",
 } as const satisfies Record<string, MessageKey>;
 
 const DAY_MS = 86_400_000;

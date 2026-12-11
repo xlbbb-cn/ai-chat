@@ -2791,15 +2791,12 @@ pub(crate) async fn run_chat_turn(
         if let Some(top_p) = config.model_settings.top_p {
             req_body["top_p"] = json!(top_p);
         }
-        if let Some(effort) = resolve_reasoning_effort(&config, &active_model) {
-            req_body["reasoning_effort"] = json!(effort);
-        }
-
         apply_completion_token_limit(
             &mut req_body,
             config.model_settings.max_complete_tokens,
             config.model_settings.max_tokens,
         );
+        apply_reasoning_config(&mut req_body, &config, &active_model, &config.api_base_url);
 
         let started_at = std::time::Instant::now();
         let request_snapshot = req_body.clone();

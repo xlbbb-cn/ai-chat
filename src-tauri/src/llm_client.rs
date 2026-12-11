@@ -624,18 +624,33 @@ pub(crate) fn apply_completion_token_limit(
     }
 }
 
-/// Reasoning effort values forwarded to the provider as `reasoning_effort`.
-/// Anything else (typo, provider-specific string) is dropped instead of being
-/// sent upstream, where strict OpenAI-compatible endpoints reject it with 400.
-pub(crate) const REASONING_EFFORTS: [&str; 4] = ["minimal", "low", "medium", "high"];
+/// Reasoning-effort values a user may choose, in canonical spelling.
+///
+/// The value is adapted per provider by [`adapt_reasoning_effort`] before it
+/// reaches the wire: providers disagree on which levels exist (GLM 5.4/5.3
+/// and Kimi K3 accept only `low`/`high`/`max`, MiniMax rejects `none`), so
+/// the user's choice is validated once here and mapped there.
+pub(crate) const REASONING_EFFORTS: [&str; 7] = [
+    "off",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+];
 
-/// Resolve the reasoning effort ("thinking depth") for one model.
+/// Resolve the reasoning effort ("thinking depth") chosen for one model.
 ///
 /// Resolution order:
 /// 1. the per-model value chosen in the chat toolbar (`model_reasoning_effort`,
 ///    stored keyed by model id);
 /// 2. the legacy global `model_settings.reasoning_effort`;
-/// 3. `None` — the field is omitted so the provider applies its own default.
+/// 3. `None` — nothing is sent, so the provider applies its own default.
+///
+/// The result is the user's choice in canonical spelling (`off`, `low`,
+/// `medium`, `high`, `max`; `minimal` and `xhigh` are accepted from older
+/// configuration files), NOT yet adapted to the provider.
 pub(crate) fn resolve_reasoning_effort(
     config: &crate::AppConfig,
     model: &str,
@@ -654,6 +669,159 @@ pub(crate) fn resolve_reasoning_effort(
         .iter()
         .find(|effort| effort.eq_ignore_ascii_case(candidate))
         .copied()
+}
+
+/// Providers whose thinking-level API differs from the plain
+/// `reasoning_effort` field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ThinkingVendor {
+    DeepSeek,
+    Glm,
+    Kimi,
+    Qwen,
+    MiniMax,
+    Generic,
+}
+
+/// Identify the provider behind one model id.
+///
+/// The model id is checked first (`deepseek-chat`, `glm-5.4`, `kimi-k3.1-pro`,
+/// `qwen4-max`, `minimax-m4`); when it names none of them, the endpoint host
+/// decides (`api.bigmodel.cn`, `api.moonshot.cn`, `dashscope` /
+/// `qianwenai`, `api.minimax.cn`). Both are matched case-insensitively as
+/// substrings, because aggregators prefix the vendor (`deepseek/deepseek-chat`)
+/// and append date stamps.
+pub(crate) fn thinking_vendor(model: &str, base_url: &str) -> ThinkingVendor {
+    let model = model.trim().to_ascii_lowercase();
+    let by_name = |fragments: &[&str]| fragments.iter().any(|f| model.contains(f));
+
+    if by_name(&["deepseek"]) {
+        return ThinkingVendor::DeepSeek;
+    }
+    if by_name(&["kimi", "moonshot"]) {
+        return ThinkingVendor::Kimi;
+    }
+    if by_name(&["minimax", "abab"]) {
+        return ThinkingVendor::MiniMax;
+    }
+    if by_name(&["glm", "chatglm", "zhipu"]) {
+        return ThinkingVendor::Glm;
+    }
+    if by_name(&["qwen", "qvq", "qwq"]) {
+        return ThinkingVendor::Qwen;
+    }
+
+    let host = base_url.trim().to_ascii_lowercase();
+    if host.contains("bigmodel.cn") || host.contains("zhipu") {
+        ThinkingVendor::Glm
+    } else if host.contains("moonshot") || host.contains("kimi") {
+        ThinkingVendor::Kimi
+    } else if host.contains("minimax") {
+        ThinkingVendor::MiniMax
+    } else if host.contains("dashscope") || host.contains("qianwenai") || host.contains("aliyun") {
+        ThinkingVendor::Qwen
+    } else if host.contains("deepseek") {
+        ThinkingVendor::DeepSeek
+    } else {
+        ThinkingVendor::Generic
+    }
+}
+
+/// The thinking configuration to put on the wire for one request.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct ReasoningConfig {
+    /// Value for the `reasoning_effort` field; `None` omits the field.
+    pub(crate) effort: Option<&'static str>,
+    /// Value for Qwen's `enable_thinking` field; `None` omits the field.
+    pub(crate) enable_thinking: Option<bool>,
+}
+
+/// Map the user's reasoning choice onto what one provider accepts.
+///
+/// Every cell follows the provider's documented level list. Where a provider
+/// has no equivalent, the nearest documented level is used (DeepSeek and
+/// Qwen4-Max document `medium` as an alias of `high`; Qwen4-Max documents
+/// `max` as an alias of `xhigh`). "off" is simply not sent to providers that
+/// cannot disable thinking (GLM 5.4/5.3, Kimi K3, MiniMax); Qwen is switched
+/// off through `enable_thinking: false` alone.
+pub(crate) fn adapt_reasoning_effort(
+    vendor: ThinkingVendor,
+    user_value: &str,
+) -> ReasoningConfig {
+    // off=0, minimal/low=1, medium=2, high=3, xhigh/max=4
+    let level = match user_value.trim().to_ascii_lowercase().as_str() {
+        "off" | "none" | "disabled" => 0,
+        "minimal" | "low" => 1,
+        "medium" => 2,
+        "high" => 3,
+        "xhigh" | "max" => 4,
+        _ => return ReasoningConfig::default(),
+    };
+
+    let table: [&str; 5] = match vendor {
+        ThinkingVendor::DeepSeek => ["none", "low", "high", "high", "max"],
+        ThinkingVendor::Glm => ["", "low", "high", "high", "max"],
+        ThinkingVendor::Kimi => ["", "low", "high", "high", "max"],
+        ThinkingVendor::Qwen => ["", "low", "medium", "xhigh", "xhigh"],
+        ThinkingVendor::MiniMax => ["", "low", "medium", "high", "max"],
+        ThinkingVendor::Generic => ["", "low", "medium", "high", "high"],
+    };
+
+    let mut out = ReasoningConfig::default();
+    if vendor == ThinkingVendor::Qwen {
+        out.enable_thinking = Some(level != 0);
+    }
+    let effort = table[level];
+    if !effort.is_empty() && !(vendor == ThinkingVendor::Qwen && level == 0) {
+        out.effort = Some(effort);
+    }
+    out
+}
+
+/// Minimum `max_tokens` Kimi's thinking models require.
+const KIMI_MIN_MAX_TOKENS: u32 = 16_000;
+
+/// Put the thinking configuration for one request onto the wire.
+///
+/// Returns the effort actually sent (`None` when the field is omitted), so a
+/// status badge can show the provider-adapted level rather than the user's
+/// raw choice.
+///
+/// Besides `reasoning_effort` / `enable_thinking` this enforces two limits
+/// that Kimi documents for its thinking models: `max_tokens` must be at least
+/// 16000, and `temperature` must not be sent.
+pub(crate) fn apply_reasoning_config(
+    req_body: &mut Value,
+    config: &crate::AppConfig,
+    model: &str,
+    base_url: &str,
+) -> Option<&'static str> {
+    let vendor = thinking_vendor(model, base_url);
+
+    if let Some(user_value) = resolve_reasoning_effort(config, model) {
+        let adapted = adapt_reasoning_effort(vendor, user_value);
+        if let Some(effort) = adapted.effort {
+            req_body["reasoning_effort"] = json!(effort);
+        }
+        if let Some(enabled) = adapted.enable_thinking {
+            req_body["enable_thinking"] = json!(enabled);
+        }
+    }
+
+    if vendor == ThinkingVendor::Kimi {
+        let has_limit = ["max_tokens", "max_completion_tokens"]
+            .iter()
+            .any(|key| req_body.get(key).is_some());
+        if !has_limit {
+            req_body["max_tokens"] = json!(KIMI_MIN_MAX_TOKENS);
+        }
+        if let Some(map) = req_body.as_object_mut() {
+            map.remove("temperature");
+        }
+    }
+
+    resolve_reasoning_effort(config, model)
+        .and_then(|value| adapt_reasoning_effort(vendor, value).effort)
 }
 
 /// Effective context window for one model.
@@ -1954,6 +2122,208 @@ mod tests {
         // Nothing configured: the provider applies its own default.
         let empty = crate::AppConfig::default();
         assert_eq!(resolve_reasoning_effort(&empty, "m"), None);
+    }
+    /// Helper: the effort `apply_reasoning_config` puts on the wire for one
+    /// (model, base_url, user choice), with nothing else configured.
+    fn sent_effort(model: &str, base_url: &str, choice: &str) -> Option<&'static str> {
+        let vendor = thinking_vendor(model, base_url);
+        adapt_reasoning_effort(vendor, choice).effort
+    }
+
+    /// The vendor is read off the model id first — aggregators prefix it and
+    /// providers suffix it — and only off the endpoint host when the id names
+    /// none of them.
+    #[test]
+    fn thinking_vendor_is_read_from_the_model_then_the_host() {
+        assert_eq!(thinking_vendor("deepseek-v4-pro", ""), ThinkingVendor::DeepSeek);
+        assert_eq!(thinking_vendor("deepseek/deepseek-flash", ""), ThinkingVendor::DeepSeek);
+        assert_eq!(thinking_vendor("GLM-5.4", ""), ThinkingVendor::Glm);
+        assert_eq!(thinking_vendor("kimi-k3.1-pro", ""), ThinkingVendor::Kimi);
+        assert_eq!(thinking_vendor("MiniMax-M4", ""), ThinkingVendor::MiniMax);
+        assert_eq!(thinking_vendor("qwen4-max", ""), ThinkingVendor::Qwen);
+
+        // The model id wins over the host.
+        assert_eq!(
+            thinking_vendor("deepseek-flash", "https://api.moonshot.cn/v1"),
+            ThinkingVendor::DeepSeek
+        );
+
+        // An unbranded id falls back to the host.
+        assert_eq!(thinking_vendor("m", "https://api.bigmodel.cn/api/paas/v4"), ThinkingVendor::Glm);
+        assert_eq!(thinking_vendor("m", "https://api.moonshot.cn/v1"), ThinkingVendor::Kimi);
+        assert_eq!(thinking_vendor("m", "https://api.minimax.io/v1"), ThinkingVendor::MiniMax);
+        assert_eq!(thinking_vendor("m", "https://dashscope.aliyuncs.com/compatible-mode/v1"), ThinkingVendor::Qwen);
+        assert_eq!(thinking_vendor("m", "https://api.deepseek.com"), ThinkingVendor::DeepSeek);
+        assert_eq!(thinking_vendor("gpt-5", "https://api.openai.com/v1"), ThinkingVendor::Generic);
+    }
+
+    /// Every cell is a level the provider documents. This is the whole point of
+    /// the mapping: GLM 5.4/5.3 and Kimi K3 answer 400 to `medium`, MiniMax
+    /// answers 400 to `none`, and OpenAI-style endpoints answer 400 to `max`.
+    #[test]
+    fn reasoning_effort_is_adapted_to_each_provider() {
+        // off — only DeepSeek documents a level that switches thinking off.
+        assert_eq!(sent_effort("deepseek-flash", "", "off"), Some("none"));
+        assert_eq!(sent_effort("glm-5.4", "", "off"), None);
+        assert_eq!(sent_effort("kimi-k3", "", "off"), None);
+        assert_eq!(sent_effort("qwen-plus", "", "off"), None);
+        assert_eq!(sent_effort("minimax-m4", "", "off"), None);
+        assert_eq!(sent_effort("gpt-5", "", "off"), None);
+
+        // low is universal.
+        for model in ["deepseek-flash", "glm-5.4", "kimi-k3", "qwen3.8-max", "minimax-m4", "gpt-5"] {
+            assert_eq!(sent_effort(model, "", "low"), Some("low"), "{model}");
+        }
+
+        // medium
+        assert_eq!(sent_effort("deepseek-flash", "", "medium"), Some("high"));
+        assert_eq!(sent_effort("glm-5.4", "", "medium"), Some("high"));
+        assert_eq!(sent_effort("kimi-k3", "", "medium"), Some("high"));
+        assert_eq!(sent_effort("qwen3.8-max", "", "medium"), Some("medium"));
+        assert_eq!(sent_effort("minimax-m4", "", "medium"), Some("medium"));
+        assert_eq!(sent_effort("gpt-5", "", "medium"), Some("medium"));
+
+        // high
+        for model in ["deepseek-flash", "glm-5.4", "kimi-k3", "minimax-m4", "gpt-5"] {
+            assert_eq!(sent_effort(model, "", "high"), Some("high"), "{model}");
+        }
+        assert_eq!(sent_effort("qwen3.8-max", "", "high"), Some("xhigh"));
+
+        // max — the deepest level the provider has; `max` itself only where it
+        // is documented.
+        assert_eq!(sent_effort("deepseek-flash", "", "max"), Some("max"));
+        assert_eq!(sent_effort("glm-5.4", "", "max"), Some("max"));
+        assert_eq!(sent_effort("kimi-k3", "", "max"), Some("max"));
+        assert_eq!(sent_effort("qwen3.8-max", "", "max"), Some("xhigh"));
+        assert_eq!(sent_effort("minimax-m4", "", "max"), Some("max"));
+        assert_eq!(sent_effort("gpt-5", "", "max"), Some("high"));
+    }
+
+    /// Qwen is switched through `enable_thinking`, which must be sent for every
+    /// choice — including "off", where there is no effort to send. Every other
+    /// provider never sees that field.
+    #[test]
+    fn qwen_is_switched_through_enable_thinking() {
+        for choice in ["off", "low", "medium", "high", "max"] {
+            assert_eq!(
+                adapt_reasoning_effort(ThinkingVendor::Qwen, choice).enable_thinking,
+                Some(choice != "off"),
+                "{choice}"
+            );
+        }
+        assert_eq!(adapt_reasoning_effort(ThinkingVendor::Qwen, "off"), ReasoningConfig {
+            effort: None,
+            enable_thinking: Some(false),
+        });
+        for vendor in [
+            ThinkingVendor::DeepSeek,
+            ThinkingVendor::Glm,
+            ThinkingVendor::Kimi,
+            ThinkingVendor::MiniMax,
+            ThinkingVendor::Generic,
+        ] {
+            for choice in ["off", "low", "high", "max"] {
+                assert_eq!(adapt_reasoning_effort(vendor, choice).enable_thinking, None);
+            }
+        }
+    }
+
+    /// `minimal` and `xhigh` are the spellings older configuration files carry;
+    /// they stay valid and mean `low` and `max`.
+    #[test]
+    fn legacy_effort_spellings_still_resolve() {
+        let mut config = crate::AppConfig::default();
+        config.model_reasoning_effort.insert("a".into(), "minimal".into());
+        config.model_reasoning_effort.insert("b".into(), "XHIGH".into());
+        config.model_reasoning_effort.insert("c".into(), "off".into());
+        config.model_reasoning_effort.insert("d".into(), "max".into());
+        assert_eq!(resolve_reasoning_effort(&config, "a"), Some("minimal"));
+        assert_eq!(resolve_reasoning_effort(&config, "b"), Some("xhigh"));
+        assert_eq!(resolve_reasoning_effort(&config, "c"), Some("off"));
+        assert_eq!(resolve_reasoning_effort(&config, "d"), Some("max"));
+
+        assert_eq!(sent_effort("kimi-k3", "", "minimal"), Some("low"));
+        assert_eq!(sent_effort("kimi-k3", "", "xhigh"), Some("max"));
+    }
+
+    /// What one request carries, end to end, for each provider.
+    #[test]
+    fn apply_reasoning_config_puts_the_adapted_fields_on_the_wire() {
+        let mut config = crate::AppConfig::default();
+
+        // GLM: "off" is not something it accepts, so nothing is sent at all.
+        config.model_reasoning_effort.insert("glm-5.4".into(), "off".into());
+        let mut body = serde_json::json!({ "model": "glm-5.4" });
+        assert_eq!(apply_reasoning_config(&mut body, &config, "glm-5.4", ""), None);
+        assert_eq!(body.get("reasoning_effort"), None);
+        assert_eq!(body.get("enable_thinking"), None);
+
+        // Qwen: "off" is sent as enable_thinking=false, and the badge value is
+        // None because no effort field went out.
+        config.model_reasoning_effort.insert("qwen-plus".into(), "off".into());
+        let mut body = serde_json::json!({ "model": "qwen-plus" });
+        assert_eq!(apply_reasoning_config(&mut body, &config, "qwen-plus", ""), None);
+        assert_eq!(body["enable_thinking"], false);
+        assert_eq!(body.get("reasoning_effort"), None);
+
+        // Qwen, "max": switched on, at the deepest level qwen3.8-max documents.
+        config.model_reasoning_effort.insert("qwen3.8-max".into(), "max".into());
+        let mut body = serde_json::json!({ "model": "qwen3.8-max" });
+        assert_eq!(apply_reasoning_config(&mut body, &config, "qwen3.8-max", ""), Some("xhigh"));
+        assert_eq!(body["enable_thinking"], true);
+        assert_eq!(body["reasoning_effort"], "xhigh");
+
+        // Kimi, "medium": it has no such level, so the nearest one is sent.
+        config.model_reasoning_effort.insert("kimi-k3".into(), "medium".into());
+        let mut body = serde_json::json!({ "model": "kimi-k3" });
+        assert_eq!(apply_reasoning_config(&mut body, &config, "kimi-k3", ""), Some("high"));
+        assert_eq!(body["reasoning_effort"], "high");
+
+        // Nothing chosen: the provider applies its own default.
+        let mut body = serde_json::json!({ "model": "gpt-5" });
+        assert_eq!(apply_reasoning_config(&mut body, &config, "gpt-5", ""), None);
+        assert_eq!(body, serde_json::json!({ "model": "gpt-5" }));
+    }
+
+    /// Kimi's thinking models document two limits: `max_tokens` must be at
+    /// least 16000, and `temperature` must not be sent. The floor applies only
+    /// when no limit was set — a limit the user chose is theirs to keep — and
+    /// only to Kimi.
+    #[test]
+    fn kimi_gets_its_documented_request_limits() {
+        let config = crate::AppConfig::default();
+
+        // Neither limit nor temperature: the floor is added.
+        let mut body = serde_json::json!({ "model": "kimi-k3" });
+        apply_reasoning_config(&mut body, &config, "kimi-k3", "");
+        assert_eq!(body["max_tokens"], KIMI_MIN_MAX_TOKENS);
+
+        // A temperature that was set is removed.
+        let mut body = serde_json::json!({ "model": "kimi-k3", "temperature": 0.3, "top_p": 0.9 });
+        apply_reasoning_config(&mut body, &config, "kimi-k3", "");
+        assert_eq!(body.get("temperature"), None);
+        assert_eq!(body["top_p"], 0.9);
+
+        // A limit the user set is kept, even below the floor.
+        for key in ["max_tokens", "max_completion_tokens"] {
+            let mut body = serde_json::json!({ "model": "kimi-k3" });
+            body[key] = serde_json::json!(4096);
+            apply_reasoning_config(&mut body, &config, "kimi-k3", "");
+            assert_eq!(body[key], 4096, "{key}");
+            let other = if key == "max_tokens" { "max_completion_tokens" } else { "max_tokens" };
+            assert_eq!(body.get(other), None, "{key} must not add {other}");
+        }
+
+        // The vendor can also come from the host alone.
+        let mut body = serde_json::json!({ "model": "custom-alias", "temperature": 0.7 });
+        apply_reasoning_config(&mut body, &config, "custom-alias", "https://api.moonshot.cn/v1");
+        assert_eq!(body["max_tokens"], KIMI_MIN_MAX_TOKENS);
+        assert_eq!(body.get("temperature"), None);
+
+        // Other providers are left alone.
+        let mut body = serde_json::json!({ "model": "glm-5.4", "temperature": 0.3 });
+        apply_reasoning_config(&mut body, &config, "glm-5.4", "");
+        assert_eq!(body, serde_json::json!({ "model": "glm-5.4", "temperature": 0.3 }));
     }
 
     /// A stream that never yields must hand control back after one slice, which

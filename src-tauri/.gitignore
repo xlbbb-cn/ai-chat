@@ -6,6 +6,8 @@
 # will have schema files for capabilities auto-completion
 /gen/schemas
 
+# 模型元数据目录（scripts/gen-model-meta.py 生成，539 KB）；不要提交生成产物
+/gen/llm_meta
 # MSIX 打包（scripts/build-msix.ps1）：开发证书含私钥，产物由 /target/ 覆盖
 /msix/devcert.pfx
 /msix/*.pfx

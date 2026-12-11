@@ -16,7 +16,7 @@ use crate::{
     db::EmbeddedRole,
     llm_client::{
         apply_completion_token_limit, apply_request_headers, content_to_text,
-        extract_upstream_error_message, has_authorization_header, resolve_reasoning_effort,
+        apply_reasoning_config, extract_upstream_error_message, has_authorization_header,
         sanitize_tool_pairs, stream_llm_request, upstream_request_headers, StreamOptions,
     },
     mcp, tools, AppConfig, AppState,
