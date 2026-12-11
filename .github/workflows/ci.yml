@@ -80,8 +80,18 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev patchelf
 
+      # Unauthenticated reads cannot download job logs (403), but check-run
+      # annotations are public. The summary makes a red run diagnosable without
+      # a token; `pipefail` keeps cargo's exit code through tee.
       - name: Test
-        run: cargo test --manifest-path src-tauri/Cargo.toml -p rabbit-chat-studio
+        run: |
+          set -o pipefail
+          cargo test --manifest-path src-tauri/Cargo.toml -p rabbit-chat-studio 2>&1 | tee test-output.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            echo "::error title=cargo test failed on Linux (exit $rc)::$(grep -E '^test .* FAILED$|^error(\[E[0-9]+\])?:|panicked at' test-output.log | sort -u | head -30 | tr '\n' ' ')"
+          fi
+          exit "$rc"
 
       # 样式的 300 多条 warning 不设 budget（toolchain 一升级计数就漂），
       # 只把 correctness 组升级成硬错误 —— 那组本来就是 deny 级，这一行是让它
