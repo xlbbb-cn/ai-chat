@@ -188,7 +188,11 @@ mod tests {
         let all = walk_files(&dir, 4, |name| name.starts_with('.'));
         let names: Vec<String> = all
             .iter()
-            .map(|p| p.strip_prefix(&dir).unwrap().to_string_lossy().to_string())
+            // walk_files hands back platform paths; compare with the separator it used
+            .map(|p| {
+                let rel = p.strip_prefix(&dir).unwrap().to_string_lossy().to_string();
+                rel.replace(std::path::MAIN_SEPARATOR, "/")
+            })
             .collect();
         assert_eq!(names, ["a/1.txt", "b/nested/deep.txt", "z.txt"]);
 
