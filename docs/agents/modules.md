@@ -26,7 +26,7 @@ src/                       # React 19 + TS frontend
   utils/messageStream.ts   # streamed-text reveal (`useStreamedText`) and the
                            # writing indicator; DOM-free timing rules
   utils/settingsTheme.ts   # palette / glass / voice option tables for SettingsPanel
-  utils/settingsModels.ts  # model-catalog merge, header and limit-input normalisers
+  utils/settingsModels.ts  # model-list merge, header and limit-input normalisers
                            # for SettingsPanel; pure functions, unit-tested
   pacing.ts                # human typing rhythm for streamed reply tokens
                            # (the voice layer's transcript half)
@@ -141,11 +141,9 @@ src-tauri/
     src/settings.rs        #   Engine + Settings (module-owned; no AppConfig fields)
     src/neo4j.rs           #   Neo4jRepo over the `neo4rs` driver
   src/mcp.rs               # MCP transports/log; panel warmup pool + per-owner McpSession (turn/task)
-  src/model_metadata.rs    # fetches the catalogue CI builds from GitHub Pages (weekly TTL, app-data JSON)
-  src/utils/model-catalog/ # `model-catalog` crate (workspace member): builds the catalogue
-    Cargo.toml             #   own package; bin `build-catalog` runs as a pages.yml deploy step
-    src/lib.rs             #   the three-feed parsers + merge + normalize + `ensure_usable`
-    src/bin/build-catalog.rs  # CI entry: download → merge → write model_metadata.json
+  src/model_metadata.rs    # the model catalogue, embedded at compile time from
+                            #   gen/llm_meta/model-meta.json (scripts/gen-model-meta.py): parsed
+                            #   once, indexed by normalised name, no network at runtime
   src/agents.rs            # sub-agents, orchestration, missions
   src/db/                  # SQLite, split by concern (paths stay `crate::db::…`):
     mod.rs                 #   connection open (WAL, busy timeout, lock), schema + its verifier

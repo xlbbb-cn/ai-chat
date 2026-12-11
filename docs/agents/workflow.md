@@ -53,8 +53,8 @@ install an unsigned package). Runbook, submission fields and policy mapping: `do
 
 `docs/site/` is a dependency-free static landing page, deployed by `.github/workflows/pages.yml`
 (`push` to `main` touching `docs/site/**`, `docs/wiki/**`, `docs/gen.py` or
-`scripts/gen-wiki.mjs`, a weekly `schedule:` cron, or `workflow_dispatch` — the
-cron rebuilds `model_metadata.json`, see the Model metadata bullet).
+`scripts/gen-wiki.mjs`, or `workflow_dispatch`). The deploy no longer builds
+anything: the model catalogue is embedded in the app, not published on Pages.
 Live URL: `https://xlbbb-cn.github.io/ai-chat/` — the repository needs Pages set to
 **Source: GitHub Actions** once (Settings → Pages). Only this one folder is published; the rest of
 `docs/` (`gen.py`, `store/…`, `banner.png`) stays repository-only.

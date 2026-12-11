@@ -2886,15 +2886,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "model-catalog"
-version = "0.1.0"
-dependencies = [
- "reqwest 0.12.28",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "moxcms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3900,7 +3891,6 @@ dependencies = [
  "libc",
  "lopdf",
  "memchr",
- "model-catalog",
  "os_info",
  "pdf2md-rs",
  "regex",
@@ -4096,7 +4086,6 @@ dependencies = [
  "cookie",
  "cookie_store",
  "encoding_rs",
- "futures-channel",
  "futures-core",
  "futures-util",
  "h2",

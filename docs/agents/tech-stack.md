@@ -34,7 +34,6 @@ cargo test --manifest-path src-tauri/Cargo.toml
 # so the app crate's `cargo test` skips them — target them by package name.
 cargo test --manifest-path src-tauri/Cargo.toml -p knowledge-graph
 cargo test --manifest-path src-tauri/Cargo.toml -p pdf2md-rs
-cargo test --manifest-path src-tauri/Cargo.toml -p model-catalog
 ```
 
 ### Cargo mirror (CN / restricted networks)
