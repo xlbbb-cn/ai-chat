@@ -120,6 +120,27 @@ export async function onNotifyOpenSession(
   );
 }
 
+/**
+ * A plugin's `ui.*` verb (`plugins/bridge/ui.rs`): the bridge has already
+ * checked the arguments; the window only acts. One listener for all three
+ * verbs, because they are one event with a discriminant.
+ */
+export type PluginUiCommand =
+  | { verb: "open_session"; plugin: string; session_id: string }
+  | { verb: "open_panel"; plugin: string; panel: string }
+  | { verb: "toast"; plugin: string; text: string; tone: "info" | "warning" };
+
+export async function onPluginUi(
+  cb: (cmd: PluginUiCommand) => void,
+): Promise<UnlistenFn> {
+  return listen<PluginUiCommand>("plugin-ui", (e) => {
+    const p = e.payload;
+    // The bridge emits well-formed payloads; the guard is for a payload that
+    // reached this window from anywhere else.
+    if (p && typeof p.verb === "string" && typeof p.plugin === "string") cb(p);
+  });
+}
+
 /** Open the app data directory in the OS file manager. */
 export async function openAppDataDir(): Promise<void> {
   return invoke("app_open_data_dir");

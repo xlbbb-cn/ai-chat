@@ -21,7 +21,7 @@ import { useI18n } from "../i18n";
  * reachable from here now that the transcript holds no failure row.
  */
 
-export type ChatNoticeTone = "error" | "warning";
+export type ChatNoticeTone = "error" | "warning" | "info";
 
 export interface ChatNoticeAction {
   label: string;

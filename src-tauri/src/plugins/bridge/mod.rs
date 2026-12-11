@@ -20,6 +20,7 @@ mod args;
 mod catalog;
 mod chat;
 mod policy;
+mod ui;
 
 pub use catalog::HARD_DENY;
 #[allow(unused_imports)]
@@ -28,6 +29,7 @@ pub use policy::*;
 pub(super) use args::*;
 #[allow(unused_imports)]
 use chat::*;
+use ui::*;
 
 // ─── Audit ───────────────────────────────────────────────────────────────────
 
@@ -530,6 +532,9 @@ impl Bridge {
             "chat.append" => chat_append(caller, &args),
             "chat.send" => chat_send(caller, &args),
             "chat.stop" => chat_stop(caller, &args),
+            "ui.open_session" => ui_open_session(caller, &args),
+            "ui.open_panel" => ui_open_panel(caller, &args),
+            "ui.toast" => ui_toast(caller, &args),
             _ => catalog::dispatch(caller, &args, method).await,
         }
     }

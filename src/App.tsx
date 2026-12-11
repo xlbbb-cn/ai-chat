@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, laz
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, getActiveTodoList, newTurnId } from "./api";
+import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, onPluginUi, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, getActiveTodoList, newTurnId } from "./api";
 import type { SessionActivityView } from "./api";
 import { applyChatBackground, applyGlassEffect, applyTheme } from "./utils/theme";
 import { isStartupMaintenanceBusy, useStartupVeil } from "./hooks/useStartupVeil";
@@ -46,6 +46,7 @@ import { Portal } from "./components/Portal";
 import { SidebarPanel } from "./components/SidebarPanel";
 import { TitleBar } from "./components/TitleBar";
 import { ChatNotice } from "./components/ChatNotice";
+import { runPluginUi } from "./uiBridge";
 import type {
   ChatNoticeAction,
   ChatNoticeState,
@@ -2186,6 +2187,13 @@ export default function App() {
             effort: reasoning_effort ?? prev[session_id]?.effort,
           },
         }));
+        // The visible conversation's turn started somewhere else — a plugin's
+        // `chat.send`, or this window after a reload. The user is looking at
+        // it, so it streams: attach the same driver a notification-card open
+        // would. `ensureDriverFor` answers null when this webview owns the
+        // foreground stream, and the stopped-turn guard above already
+        // returned, so neither case reaches here.
+        if (session_id === sessionIdRef.current) void ensureDriverFor(session_id);
         return;
       }
       setRunningSessions((prev) => {
@@ -2210,7 +2218,7 @@ export default function App() {
       cancelled = true;
       unlisten?.();
     };
-  }, [reconcileTurns]);
+  }, [reconcileTurns, ensureDriverFor]);
 
   // Coming back to the window is the cheapest moment to re-check: everything
   // that happened while the webview was throttled (or the machine asleep) is in
@@ -4311,6 +4319,23 @@ export default function App() {
       unlisten.then((fn) => fn());
     };
   }, []);
+
+  // A plugin's `ui.*` verb. Every action is one the window already takes for
+  // a user gesture; the host object is rebuilt per event so the handlers read
+  // the current state, not the state of the render that registered.
+  useEffect(() => {
+    const unlisten = onPluginUi((cmd) => {
+      const what = runPluginUi(cmd, {
+        openSession: (sid) => void openFromNotifyRef.current(sid),
+        openPanel: (panel) => setSidebar(panel),
+        toast: (text, tone) => setError(text, tone),
+      });
+      console.info("[plugin-ui]", cmd.plugin, what);
+    });
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, [setError]);
 
   const sendMessage = useCallback(async (overrideText?: string) => {
     if (backupExporting) return;

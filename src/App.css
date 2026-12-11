@@ -2753,6 +2753,12 @@ button.rabbit-hop-bunny:focus-visible {
   --notice-tone: var(--c-warning);
 }
 
+/* A plugin's `ui.toast` with tone `info`: the accent, not a warning — the bar
+   is the window's one line to the user, and "message sent" is not an alarm. */
+.chat-notice[data-tone="info"] {
+  --notice-tone: var(--c-accent);
+}
+
 /* Leaving — a click, the action, or the end of the dwell: the bar slides back
    up into the toolbar on the shared curve, then the parent drops it. */
 .chat-notice.is-leaving {

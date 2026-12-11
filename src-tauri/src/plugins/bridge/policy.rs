@@ -204,7 +204,8 @@ impl MethodInfo {
             _ if prefixed(&["load_session", "save_history", "update_session", "delete_session", "list_sessions", "search_history", "chat_", "get_chat", "clear_chat", "set_chat", "use_default_chat", "read_chat"]) => Category::Chat,
             _ if prefixed(&["cancel_", "stop_chat", "inject_user", "get_active_turn", "list_active_turns", "turn_"]) => Category::Turn,
             _ if prefixed(&["list_workspace", "read_workspace", "import_workspace", "save_pasted", "save_markdown", "workspace_", "get_workspace", "set_workspace", "app_open_", "forget_workspace"]) => Category::Workspace,
-            _ if prefixed(&["show_", "focus_", "open_", "set_window", "set_chat_background", "clear_chat_background", "reveal_", "close_"]) => Category::Ui,
+            "ui.open_session" | "ui.open_panel" | "ui.toast" => Category::Ui,
+        _ if prefixed(&["show_", "focus_", "open_", "set_window", "set_chat_background", "clear_chat_background", "reveal_", "close_"]) => Category::Ui,
             _ if prefixed(&["get_config", "list_mcp", "list_skills", "list_sub_agents", "get_agent", "list_agent", "list_deliverables", "list_mission", "refresh_agent", "get_soul", "list_evolution", "read_evolution", "get_active_todo", "get_pending", "convertible_extensions", "get_plugin", "list_plugin", "get_app_version", "is_debug_build", "get_instance_info"]) => Category::Config,
             _ => Category::Other,
         }
@@ -255,6 +256,27 @@ pub(super) const NATIVE: &[MethodInfo] = &[
         level: Level::Turn,
         bridged: true,
         summary: "Stop the running turn of one session; other sessions keep running.",
+    },
+    // The window verbs. They change what the user is looking at, not what
+    // is stored, so they are Write: a plugin may steer the view without
+    // ever holding the turn gate.
+    MethodInfo {
+        name: "ui.open_session",
+        level: Level::Write,
+        bridged: true,
+        summary: "Bring a conversation to the front; re-attaches a turn still running.",
+    },
+    MethodInfo {
+        name: "ui.open_panel",
+        level: Level::Write,
+        bridged: true,
+        summary: "Open a sidebar panel: settings, skills, history, tools, mcp, agents.",
+    },
+    MethodInfo {
+        name: "ui.toast",
+        level: Level::Write,
+        bridged: true,
+        summary: "Show the in-window notice bar (info or warning), 300 characters at most.",
     },
 ];
 

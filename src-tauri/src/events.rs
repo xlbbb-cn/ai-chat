@@ -520,12 +520,32 @@ pub const NOTIFY_SHOW: &str = "notify-show";
 /// conversation the card was about comes to the front — including one that
 /// already sits in the history.
 pub const NOTIFY_OPEN_SESSION: &str = "notify-open-session";
+/// A plugin's `ui.*` verb (`plugins/bridge/ui.rs`), relayed to the main
+/// window: open a conversation, open a sidebar panel, show a notice. The
+/// bridge answers the call *before* the window has acted, so a verb that
+/// names something the window cannot do is dropped silently there.
+pub const PLUGIN_UI: &str = "plugin-ui";
 pub const MCP_SERVERS_CHANGED: &str = "mcp-servers-changed";
 
 /// Payload of [`NOTIFY_OPEN_SESSION`]: the conversation whose card was clicked.
 #[derive(Debug, Clone, Serialize)]
 pub struct NotifyOpen {
     pub session_id: String,
+}
+
+/// Payload of [`PLUGIN_UI`]. `plugin` is for the window's log line only; the
+/// window never trusts it for anything else.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "verb", rename_all = "snake_case")]
+pub enum PluginUiCommand {
+    /// Bring a conversation to the front — the same path a notification card
+    /// click takes, including re-attaching a turn that is still running.
+    OpenSession { plugin: String, session_id: String },
+    /// Open a sidebar panel: `settings`, `skills`, `history`, `tools`, `mcp`
+    /// or `agents`.
+    OpenPanel { plugin: String, panel: String },
+    /// Show the in-window notice bar. `tone` is `info` or `warning`.
+    Toast { plugin: String, text: String, tone: String },
 }
 
 /// Payload of `markdown-edit-open`: the file the OS opened (or the titlebar
