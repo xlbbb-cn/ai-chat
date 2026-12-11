@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_OUTPUT = ROOT / "ssrc-tauri"/ "gen" / "llm_meta"
+DEFAULT_OUTPUT = ROOT / "src-tauri"/ "gen" / "llm_meta" / "model-meta.json"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/models"
 MODELSDEV_URL = "https://models.dev/api.json"
 
