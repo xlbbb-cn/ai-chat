@@ -21,7 +21,7 @@ use super::search::{
 use super::truncate_tool_output;
 
 /// First `max_lines` lines of `path`, each prefixed with its 1-based number, so
-/// a refused blind patch hands back real context instead of just an error.
+/// a refused unread `write` hands back real context instead of just an error.
 fn head_preview(path: &Path, max_lines: usize) -> String {
     match fs::File::open(path) {
         Ok(file) => {
@@ -658,21 +658,17 @@ async fn handle_other_actions(
                     ) {
                         return format_file_action_error(e);
                     }
-                    // A patch must follow a read of this file in the same
-                    // session: a blind patch cannot match its context. Show
-                    // the head so the retry is written against real lines and
-                    // leave the read unstamped so the retry is a real read.
+                    // A patch carries its own proof of a read: every hunk's
+                    // old lines must match the file byte-for-byte, so a
+                    // context the model never saw simply fails to match and
+                    // the patch engine reports the nearest real lines. That
+                    // makes both the "has read" gate and the STALE WRITE
+                    // check redundant here — a change elsewhere in the file
+                    // leaves the hunks matching (safe to apply), and a
+                    // change inside them is the mismatch the engine already
+                    // reports. Only the path lock (no two writers at once)
+                    // and the peer-edit announcement are kept.
                     let writer = super::file_locks::WriterId::new(session_id, mission_id);
-                    if p.is_file() && !locks.has_read_as(&writer, &p) {
-                        return format!(
-                            "Error: read {} before patching it — a blind patch cannot safely locate its context.\n\nFirst 40 lines:\n{}",
-                            path_str,
-                            head_preview(&p, 40)
-                        );
-                    }
-                    // Backup + apply run inside the path lock: the patch is
-                    // refused when another conversation changed the file
-                    // after this session last read it.
                     super::session_activity::announce_peer_edit(
                         app,
                         session_id,
@@ -680,7 +676,7 @@ async fn handle_other_actions(
                         std::slice::from_ref(&p),
                     );
                     match locks
-                        .with_write_guard_as(&writer, "patch", std::slice::from_ref(&p), || {
+                        .with_path_lock_as(&writer, "patch", std::slice::from_ref(&p), || {
                             let backup = match backup_protected_path(&p, backup_root) {
                                 Ok(backup) => backup,
                                 Err(e) => return format!("Error: {}", e),

@@ -289,7 +289,29 @@ impl FileLockRegistry {
         if let Some(activity) = &self.activity {
             activity.begin_write(Some(&writer.session), action, paths);
         }
-        let result = self.guarded(writer, paths, f).await;
+        let result = self.guarded(writer, paths, true, f).await;
+        if let Some(activity) = &self.activity {
+            activity.end_write(Some(&writer.session), action, paths, result.is_ok());
+        }
+        result
+    }
+
+    /// Path lock only, no staleness check — for `patch`, whose hunks carry
+    /// their own proof of the file's content (every old line must match, or
+    /// the patch engine refuses). The lock still serialises two writers on
+    /// the same path, and a successful patch is published as the writer's
+    /// last write like any other.
+    pub async fn with_path_lock_as(
+        &self,
+        writer: &WriterId,
+        action: &str,
+        paths: &[PathBuf],
+        f: impl FnOnce() -> String,
+    ) -> Result<String, String> {
+        if let Some(activity) = &self.activity {
+            activity.begin_write(Some(&writer.session), action, paths);
+        }
+        let result = self.guarded(writer, paths, false, f).await;
         if let Some(activity) = &self.activity {
             activity.end_write(Some(&writer.session), action, paths, result.is_ok());
         }
@@ -310,10 +332,14 @@ impl FileLockRegistry {
             .await
     }
 
+    /// `check_stale` runs [`Self::stale_reason`] before `f`; `patch` passes
+    /// `false` because its context match already refuses a file that changed
+    /// under the hunks (see [`Self::with_path_lock_as`]).
     async fn guarded(
         &self,
         writer: &WriterId,
         paths: &[PathBuf],
+        check_stale: bool,
         f: impl FnOnce() -> String,
     ) -> Result<String, String> {
         let mut entries: Vec<(PathBuf, PathBuf)> =
@@ -340,9 +366,11 @@ impl FileLockRegistry {
             guards.push(lock.lock().await);
         }
 
-        for (key, path) in &entries {
-            if let Some(reason) = self.stale_reason(writer, key, path) {
-                return Err(reason);
+        if check_stale {
+            for (key, path) in &entries {
+                if let Some(reason) = self.stale_reason(writer, key, path) {
+                    return Err(reason);
+                }
             }
         }
 
@@ -496,6 +524,50 @@ mod tests {
             registry.has_read(Some("a"), &looked_up),
             "a read under the canonical spelling must satisfy a lookup by the plain one"
         );
+    }
+
+    /// `patch` takes the path lock without the staleness check: its hunks
+    /// are their own proof of the file's content. An unread file must be
+    /// patchable, and a file changed elsewhere since the read must stay
+    /// patchable — while `write` on the same file is still refused.
+    #[tokio::test]
+    async fn path_lock_skips_the_staleness_check_but_write_keeps_it() {
+        let dir = scratch("path-lock");
+        let file = dir.join("a.txt");
+        write(&file, "one\ntwo\n");
+        let registry = FileLockRegistry::default();
+        let a = WriterId::new(Some("a"), None);
+
+        let via_path_lock = registry
+            .with_path_lock_as(&a, "patch", std::slice::from_ref(&file), || "patched".into())
+            .await;
+        assert_eq!(via_path_lock.as_deref(), Ok("patched"), "an unread file is patchable");
+
+        // A different session then changes the file: for `a` that is a stale
+        // blind write and must be refused (no fresh read), while `patch` by
+        // `a` still goes through — the hunks decide.
+        let b = WriterId::new(Some("b"), None);
+        registry.record_read_by(&b, &file);
+        registry
+            .with_write_guard_as(&b, "write", std::slice::from_ref(&file), || {
+                write(&file, "one\nTWO\n");
+                "written".into()
+            })
+            .await
+            .unwrap();
+        let via_write = registry
+            .with_write_guard_as(&a, "write", std::slice::from_ref(&file), || "written".into())
+            .await;
+        assert!(via_write.is_err(), "a stale blind write is still refused");
+        let via_path_lock = registry
+            .with_path_lock_as(&a, "patch", std::slice::from_ref(&file), || "patched again".into())
+            .await;
+        assert_eq!(
+            via_path_lock.as_deref(),
+            Ok("patched again"),
+            "a changed file stays patchable: the hunks decide"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Drive letters are case-insensitive on Windows, so the two spellings

@@ -188,7 +188,7 @@ pub fn get_all_tools(
                         },
                         "patch": {
                             "type": "string",
-                            "description": "Unified diff to apply ('patch' only). Hunks are located by CONTENT, not line numbers — context and changed lines must be real copies of the file. Format:\n@@ -<old_line>,<count> +<new_line>,<count> @@\n <context line>\n-<removed line>\n+<added line>\n <context line>\n\nRe-read first; on failure the error gives the closest actual content and the next step."
+                            "description": "Unified diff to apply ('patch' only). Hunks are located by CONTENT, not line numbers — context and changed lines must be real copies of the file. Format:\n@@ -<old_line>,<count> +<new_line>,<count> @@\n <context line>\n-<removed line>\n+<added line>\n <context line>\n\nNo whole-file read is needed: the old lines in each hunk are the check, so a short ranged read of the target region is enough. On failure the error gives the closest actual content and the next step."
                         },
                         "context_lines": {
                             "type": "integer",
