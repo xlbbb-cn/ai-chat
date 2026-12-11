@@ -11,7 +11,7 @@ export interface ModelPricing {
 
 /**
  * Capability metadata for one model, from the generated catalogue
- * `src-tauri/gen/llm_meta/model-meta.json` (built by
+ * `src-tauri/llm_meta/model-meta.json` (built by
  * `scripts/gen-model-meta.py` from OpenRouter's public model list and
  * embedded in the binary — the app makes no network request for it).
  * Returned by `fetch_model_metadata` and, once matched, persisted per remote

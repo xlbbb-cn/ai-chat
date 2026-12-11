@@ -165,7 +165,7 @@ export async function fetchModels(endpoint?: {
 /**
  * Model capability catalogue (tools / reasoning / vision / files, context
  * windows, max output, thinking depths …) from the file compiled into the app
- * (`src-tauri/gen/llm_meta/model-meta.json`). No network request is made.
+ * (`src-tauri/llm_meta/model-meta.json`). No network request is made.
  * Entries are returned unfiltered — match them against the remote model ids
  * with `matchModelCatalog` from `utils/modelMetadata`.
  *

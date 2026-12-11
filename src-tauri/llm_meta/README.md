@@ -28,4 +28,4 @@ python scripts/gen-model-meta.py
 | `description` | Vendor description | | |
 | `source` | Which catalogue produced the row | | |
 
-Options: `-o PATH` (default `src-tauri/gen/llm_meta/model-meta.json`), `--format ts` (also writes a typed `ModelMeta[]` `.ts` twin), `--provider NAME`, `--fields a,b,c`, `--indent N`, `--source {auto,openrouter,modelsdev}`, `--offline snap.json` (no network).
+Options: `-o PATH` (default `src-tauri/llm_meta/model-meta.json`), `--format ts` (also writes a typed `ModelMeta[]` `.ts` twin), `--provider NAME`, `--fields a,b,c`, `--indent N`, `--source {auto,openrouter,modelsdev}`, `--offline snap.json` (no network).

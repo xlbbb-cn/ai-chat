@@ -45,7 +45,7 @@ Rabbit Chat Studio 的配置分两层：
 
 ### 模型目录
 
-模型能力不需要下载。应用自带一份生成好的目录——`src-tauri/gen/llm_meta/model-meta.json`，由 `scripts/gen-model-meta.py` 从 OpenRouter 的公开模型列表生成并编译进程序——全程在本地离线读取，没有刷新，也不会往应用数据目录写任何文件。目录覆盖约 470 个模型。
+模型能力不需要下载。应用自带一份生成好的目录——`src-tauri/llm_meta/model-meta.json`，由 `scripts/gen-model-meta.py` 从 OpenRouter 的公开模型列表生成并编译进程序——全程在本地离线读取，没有刷新，也不会往应用数据目录写任何文件。目录覆盖约 470 个模型。
 
 值得知道的规则：
 

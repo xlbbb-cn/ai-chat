@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Generate `src-tauri/gen/llm_meta/model-meta.json` — model metadata for the models the app ships.
+"""Generate `src-tauri/llm_meta/model-meta.json` — model metadata for the models the app ships.
 
 Primary source: OpenRouter `GET /api/v1/models` (one entry per model).
 Fallback:       models.dev  `GET /api.json`     (a provider -> model map with
                 ~10k rows, the same model repeated under every host; deduped
                 by `canonical_model_id`, falling back to `id`).
 
-  python scripts/gen-model-meta.py                      # write src-tauri/gen/llm_meta/model-meta.json
+  python scripts/gen-model-meta.py                      # write src-tauri/llm_meta/model-meta.json
   python scripts/gen-model-meta.py -o out.json          # somewhere else
-  python scripts/gen-model-meta.py --format ts         # + src-tauri/gen/llm_meta/model-meta.ts
+  python scripts/gen-model-meta.py --format ts         # + src-tauri/llm_meta/model-meta.ts
   python scripts/gen-model-meta.py --provider anthropic
   python scripts/gen-model-meta.py --offline snap.json  # no network
 
@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_OUTPUT = ROOT / "src-tauri"/ "gen" / "llm_meta" / "model-meta.json"
+DEFAULT_OUTPUT = ROOT / "src-tauri"/ "llm_meta" / "model-meta.json"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/models"
 MODELSDEV_URL = "https://models.dev/api.json"
 
@@ -292,7 +292,7 @@ def write_ts(rows, path):
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Generate model metadata from OpenRouter / models.dev.")
     parser.add_argument("-o", "--output", type=Path, default=DEFAULT_OUTPUT,
-                        help="output file (default: src-tauri/gen/llm_meta/model-meta.json)")
+                        help="output file (default: src-tauri/llm_meta/model-meta.json)")
     parser.add_argument("--format", choices=["json", "ts"], default="json",
                         help="json: write the -o file; ts: also write a .ts twin next to it (default: json)")
     parser.add_argument("--provider", help="only models whose vendor matches this name")

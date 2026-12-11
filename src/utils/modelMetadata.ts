@@ -1,6 +1,6 @@
 /**
  * Matching of remote model ids against the model-metadata catalogue
- * (`src-tauri/gen/llm_meta/model-meta.json`, generated from OpenRouter's
+ * (`src-tauri/llm_meta/model-meta.json`, generated from OpenRouter's
  * public model list by `scripts/gen-model-meta.py` and embedded in the
  * binary — see `src-tauri/src/model_metadata.rs`), plus the thinking-depth
  * rules the control and the request path share.

@@ -142,7 +142,7 @@ src-tauri/
     src/neo4j.rs           #   Neo4jRepo over the `neo4rs` driver
   src/mcp.rs               # MCP transports/log; panel warmup pool + per-owner McpSession (turn/task)
   src/model_metadata.rs    # the model catalogue, embedded at compile time from
-                            #   gen/llm_meta/model-meta.json (scripts/gen-model-meta.py): parsed
+                            #   llm_meta/model-meta.json (scripts/gen-model-meta.py): parsed
                             #   once, indexed by normalised name, no network at runtime
   src/agents.rs            # sub-agents, orchestration, missions
   src/db/                  # SQLite, split by concern (paths stay `crate::db::…`):

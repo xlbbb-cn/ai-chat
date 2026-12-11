@@ -45,7 +45,7 @@ Rabbit Chat Studio configuration has two layers:
 
 ### The model catalogue
 
-Model capabilities are not downloaded. The app ships with a generated catalogue — `src-tauri/gen/llm_meta/model-meta.json`, built from OpenRouter's public model list by `scripts/gen-model-meta.py` and compiled into the program — and reads it locally, offline, with no refresh and nothing written to the app-data folder. It covers about 470 models.
+Model capabilities are not downloaded. The app ships with a generated catalogue — `src-tauri/llm_meta/model-meta.json`, built from OpenRouter's public model list by `scripts/gen-model-meta.py` and compiled into the program — and reads it locally, offline, with no refresh and nothing written to the app-data folder. It covers about 470 models.
 
 Rules worth knowing:
 

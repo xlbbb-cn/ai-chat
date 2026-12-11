@@ -45,7 +45,7 @@ crate/二进制名：`rabbit-chat-studio`（`src-tauri/Cargo.toml`），库目�
 │ skills.rs          SKILL.md 解析、技能状态                                     │
 │ workspace.rs       <工作区>/.data 布局                                        │
 │ backup.rs          导出/导入 zip                                              │
-│ model_metadata.rs  内嵌模型目录（gen/llm_meta，不联网）                       │
+│ model_metadata.rs  内嵌模型目录（llm_meta    ，不联网）                       │
 │ update.rs          更新检查/下载                                              │
 │ logger.rs          文件/终端日志                                              │
 │ webview_menu.rs    发布版关闭 webview 右键菜单（Windows COM，其余平台 DOM 兜底） │

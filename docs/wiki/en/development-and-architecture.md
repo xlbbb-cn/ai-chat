@@ -44,7 +44,7 @@ Crate/binary name: `rabbit-chat-studio` (`src-tauri/Cargo.toml`), library target
 │ skills.rs          SKILL.md parsing, skill status                             │
 │ workspace.rs       <workspace>/.data layout                                   │
 │ backup.rs          export / import zip                                        │
-│ model_metadata.rs  embedded model catalogue (gen/llm_meta, no network)      
+│ model_metadata.rs  embedded model catalogue (llm_meta    , no network)      
 │ update.rs          update check / download                                    │
 │ logger.rs          file / terminal logging                                    │
 │ webview_menu.rs    disable the release webview context menu (Windows COM, DOM fallback elsewhere)   │

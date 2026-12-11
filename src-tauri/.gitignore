@@ -14,13 +14,6 @@
 # will have schema files for capabilities auto-completion
 /gen/schemas
 
-# 模型目录（scripts/gen-model-meta.py 生成）：model-meta.json 在编译时用 include_str!
-# 嵌进程序（src-tauri/src/model_metadata.rs），是源码的一部分，需要连同说明一起提交；
-# 脚本的其它产物（如 --format ts 的输出）不提交
-/gen/llm_meta/*
-!/gen/llm_meta/model-meta.json
-!/gen/llm_meta/README.md
-
 # MSIX 打包（scripts/build-msix.ps1）：开发证书含私钥，产物由 /target/ 覆盖
 /msix/devcert.pfx
 /msix/*.pfx
