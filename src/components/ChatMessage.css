@@ -375,18 +375,23 @@
   animation: message-stream-char var(--t-dur-stream) var(--t-ease) both;
 }
 
-/* A character materialises: it starts invisible and softly out of focus, then
-   resolves into sharp text. The stagger between characters (set inline by
-   ChatMessage.tsx) is what makes the typing read as one continuous line. */
+/* A character materialises: it fades in from invisible to sharp text. The
+   stagger between characters (set inline by ChatMessage.tsx) is what makes the
+   typing read as one continuous line.
+
+   The fade used to start `0.22em` out of focus. An animated `filter` puts
+   every character span on its own compositing layer and blurs it on each
+   frame — up to 120 spans per flush on a long reply — and that is what made
+   the whole window stutter while a long answer streamed: the compositor was
+   busy with the reply, so scrolling, typing and hovering waited for it.
+   Opacity alone is composited without rasterising the text again. */
 @keyframes message-stream-char {
   from {
     opacity: 0;
-    filter: blur(0.22em);
   }
 
   to {
     opacity: 1;
-    filter: blur(0);
   }
 }
 
