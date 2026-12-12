@@ -34,6 +34,7 @@ import { splitBubbles } from "../bubbles";
 import {
   writeReplyBlocks,
   writeReplyBulk,
+  writtenReplyBlocks,
   type MountedBubble,
 } from "../utils/replyBlocks";
 import { openWorkspaceTarget } from "../api";
@@ -275,6 +276,18 @@ interface Props {
    * plan nobody is working on.
    */
   todosEnabled?: boolean;
+}
+
+/** Length of the text from `node` to the end of `root`, in tree order. */
+function textFrom(node: Node, root: HTMLElement): number {
+  let total = 0;
+  for (let start: Node | null = node; start; start = start.parentNode) {
+    for (let sibling: Node | null = start; sibling; sibling = sibling.nextSibling) {
+      total += sibling.textContent?.length ?? 0;
+    }
+    if (start.parentNode === root || start.parentNode === null) break;
+  }
+  return total;
 }
 
 function InjectedNote({ injection }: { injection: ChatInjection }) {
@@ -583,6 +596,10 @@ function ChatMessageRow({
     base: 0,
     starts: [],
   });
+  // The top-level blocks the last write of the body put in the document. The
+  // passes that follow a write — path highlighting in the same effect, the
+  // reveal spans in the next — visit these and not the whole body.
+  const writtenBlocksRef = useRef<HTMLElement[]>([]);
   useEffect(() => {
     const messageId = String(message.id);
     retainMessageFigures(messageId);
@@ -605,6 +622,7 @@ function ChatMessageRow({
     // restarting on every token. Its slots only exist in a freshly written tree.
     const streamingChanged = mountedStreamingRef.current !== replyStreaming;
     if (htmlChanged || streamingChanged) {
+      const mountedBefore = mountedBlocksRef.current;
       // The body is written a block at a time while a reply streams: only the
       // tail block can change, so completed blocks keep their nodes — a text
       // selection inside one survives the next token, and a mounted figure card
@@ -626,6 +644,17 @@ function ChatMessageRow({
       }
       renderedHtmlRef.current = renderedMainContent;
       mountedStreamingRef.current = replyStreaming;
+      // What this write put in the document, and the scope of the passes
+      // below. A reply body is repainted on every streamed token, and a pass
+      // over all of it grows with the reply: by 30k characters the path pass
+      // cost as much as the write itself. Only the blocks just written can
+      // carry markup the passes have not seen yet.
+      writtenBlocksRef.current =
+        mountedBefore === mountedBlocksRef.current
+          ? []
+          : writtenReplyBlocks(mountedBefore, mountedBlocksRef.current);
+      const fresh: HTMLElement[] =
+        writtenBlocksRef.current.length > 0 ? writtenBlocksRef.current : [el];
       // A figure card is cached by its source hash, so the rebuild a streamed
       // token causes re-inserts the same canvas — the orbit angle a user just
       // dragged is not reset on every token. A card that fails to mount (a
@@ -661,16 +690,18 @@ function ChatMessageRow({
       }
       // A reply body is repainted on every streamed token, so the path pass
       // runs with the rebuild: a freshly written tree carries no spans yet.
+      // It reads the blocks just written; a kept block was visited when it was
+      // written, and its text cannot change after that.
       else {
         try {
-          highlightFilePaths(el);
+          highlightFilePaths(el, fresh);
         } catch (error) {
           console.error("File path highlighting failed", error);
         }
         // A local image placeholder needs the sandbox: one invoke per file,
         // cached so a streamed rebuild never re-reads it.
         try {
-          hydrateLocalImages(el);
+          hydrateLocalImages(el, fresh);
         } catch (error) {
           console.error("Local image hydration failed", error);
         }
@@ -896,13 +927,32 @@ function ChatMessageRow({
     }
     if (activeFrom >= current.length) return;
 
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    const textNodes: Array<{ node: Text; start: number }> = [];
+    // The nodes are collected from the blocks the last write put in the
+    // document, not from the whole body: the characters still fading are the
+    // newest ones, and they sit in those blocks (a kept block keeps the spans
+    // it was given when it was written). The offset of the first written block
+    // is the text before it — the whole text minus the text from there to the
+    // end — so finding it costs no walk over the kept blocks either. Should an
+    // active character ever lie before them, the whole body is walked as
+    // before; the reveal is then only slower, never wrong.
+    const written = writtenBlocksRef.current;
+    let scopes: Node[] = [el];
     let offset = 0;
-    while (walker.nextNode()) {
-      const node = walker.currentNode as Text;
-      textNodes.push({ node, start: offset });
-      offset += node.data.length;
+    if (written.length > 0) {
+      const firstStart = current.length - textFrom(written[0], el);
+      if (firstStart >= 0 && firstStart <= activeFrom) {
+        scopes = written;
+        offset = firstStart;
+      }
+    }
+    const textNodes: Array<{ node: Text; start: number }> = [];
+    for (const scope of scopes) {
+      const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode as Text;
+        textNodes.push({ node, start: offset });
+        offset += node.data.length;
+      }
     }
 
     for (const { node, start } of textNodes) {

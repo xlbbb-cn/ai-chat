@@ -148,10 +148,19 @@ export const pathExistsCache = new Map<string, boolean>();
 /** Paths with a batch check in flight — a rebuild mid-flight re-uses them. */
 export const inFlightPaths = new Set<string>();
 
-export function highlightFilePaths(root: HTMLElement) {
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+export function highlightFilePaths(
+  root: HTMLElement,
+  scopes: readonly HTMLElement[] = [root],
+) {
+  // Only `scopes` are read — the blocks a streamed flush just wrote — while
+  // everything below still works on the whole body: the answer to a path
+  // check demotes chips wherever they are by then, including a chip that a
+  // later flush re-created in a block this call never saw.
   const nodes: Text[] = [];
-  while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+  for (const scope of scopes) {
+    const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+  }
 
   // A candidate is a run of non-space characters; `filePathToken` decides
   // whether it reads as a path.
@@ -311,10 +320,17 @@ export function cacheLocalImage(src: string, dataUrl: string | null) {
   localImageDataUrls.set(src, dataUrl);
 }
 
-export function hydrateLocalImages(root: HTMLElement) {
-  root
-    .querySelectorAll<HTMLImageElement>(
-      "img.message-image-local[data-local-src]",
+export function hydrateLocalImages(
+  root: HTMLElement,
+  scopes: readonly HTMLElement[] = [root],
+) {
+  scopes
+    .flatMap((scope) =>
+      Array.from(
+        scope.querySelectorAll<HTMLImageElement>(
+        "img.message-image-local[data-local-src]",
+      ),
+      ),
     )
     .forEach((img) => {
       const src = img.dataset.localSrc ?? "";

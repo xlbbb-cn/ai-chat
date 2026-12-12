@@ -28,6 +28,49 @@ export interface MountedBubble {
   counts: number[];
 }
 
+/**
+ * The top-level elements a write put in the document, in document order.
+ *
+ * `previous` is what the caller held before the write and `next` what it holds
+ * after it. A bulk write replaced every bubble, so every bubble's blocks count;
+ * a tail write re-appended only the blocks from the first one that changed,
+ * and the nodes before them are the ones it kept. A body that did not change
+ * gives `[]`.
+ *
+ * This is the scope for a pass over freshly written markup (path
+ * highlighting, the reveal spans). A kept block's text cannot change while a
+ * reply streams, so a pass that already visited it has nothing left to find —
+ * and the body of a long reply is not walked again on every token.
+ */
+export function writtenReplyBlocks(
+  previous: MountedBubble[],
+  next: MountedBubble[],
+): HTMLElement[] {
+  const written: HTMLElement[] = [];
+  for (let index = 0; index < next.length; index += 1) {
+    const bubble = next[index];
+    const before = previous[index];
+    if (before === bubble) continue;
+    const nodes = Array.from(bubble.element.childNodes);
+    let offset = 0;
+    if (before && before.element === bubble.element) {
+      // A tail write: the blocks it kept are the shared prefix.
+      const shared = Math.min(before.blocks.length, bubble.blocks.length);
+      let first = 0;
+      while (first < shared && before.blocks[first] === bubble.blocks[first]) {
+        first += 1;
+      }
+      for (let block = 0; block < first; block += 1) offset += before.counts[block];
+    }
+    for (const node of nodes.slice(offset)) {
+      // Whitespace between two blocks is a top-level text node; it is not a
+      // scope for anything, and the offset above already counts it.
+      if (node.nodeType === 1) written.push(node as HTMLElement);
+    }
+  }
+  return written;
+}
+
 /** Parse an html string into nodes without a layout (a `<template>` never renders). */
 function parseNodes(html: string): DocumentFragment {
   const template = document.createElement("template");
