@@ -550,7 +550,7 @@ fn frontend_user_messages_exclude_backend_notices() {
 
 #[test]
 fn wait_evt_marker_is_parsed_and_stripped() {
-    // A marker with a reason yields the reason, trimmed.
+    // A trailing marker with a reason yields the reason, trimmed.
     assert_eq!(
         wait_evt_reason("waiting for the CI notification [WAIT_EVT: the CI run]").as_deref(),
         Some("the CI run")
@@ -563,21 +563,79 @@ fn wait_evt_marker_is_parsed_and_stripped() {
     // A marker that never closed is not a marker yet.
     assert_eq!(wait_evt_reason("[WAIT_EVT: still typing"), None);
     assert_eq!(wait_evt_reason("plain answer"), None);
+    // Trailing whitespace does not hide the marker.
+    assert_eq!(
+        wait_evt_reason("still waiting [WAIT_EVT: the CI run]\n\n").as_deref(),
+        Some("the CI run")
+    );
 
-    // Both answer-level control markers are removed.
+    // A trailing control marker is removed.
     assert_eq!(strip_control_markers("done [goal:DONE]"), "done");
     assert_eq!(
         strip_control_markers("waiting for the build [WAIT_EVT: the build]"),
         "waiting for the build"
     );
-    assert_eq!(
-        strip_control_markers("a [goal:DONE] b [WAIT_EVT: x] c [WAIT_EVT: y]"),
-        "a  b  c"
-    );
+    assert_eq!(strip_control_markers("done [goal:DONE] \n\n"), "done");
     // An unterminated marker stays in the text.
     assert_eq!(
         strip_control_markers("tail [WAIT_EVT: unterminated"),
         "tail [WAIT_EVT: unterminated"
+    );
+}
+
+/// A marker only counts at the tail of the reply. In the prose, in a code
+/// block or in quotes it is the model writing *about* the marker: it must
+/// not end the goal loop and must not be cut out of the answer. Before this
+/// rule a reply that merely mentioned `[goal:DONE]` (explaining the loop,
+/// quoting the instruction) ended the turn over unfinished items, and a
+/// `echo '[goal:DONE]'` in a code block lost the marker from the command.
+#[test]
+fn mid_text_markers_are_not_control() {
+    let quoted = "End a reply with [goal:DONE] to stop the loop.";
+    assert!(!trailing_goal_marker(quoted));
+    assert_eq!(strip_control_markers(quoted), quoted);
+
+    let code = "Run this:\n```\necho '[goal:DONE]'\n```";
+    assert!(!trailing_goal_marker(code));
+    assert_eq!(strip_control_markers(code), code);
+
+    // A marker inside the prose, followed by more prose.
+    let mid = "a [goal:DONE] b";
+    assert!(!trailing_goal_marker(mid));
+    assert_eq!(strip_control_markers(mid), mid);
+
+    // A WAIT_EVT that is not the last thing in the reply is text too.
+    let wait_mid = "I set a [WAIT_EVT: build] style wait, then continued.";
+    assert_eq!(wait_evt_reason(wait_mid), None);
+    assert_eq!(strip_control_markers(wait_mid), wait_mid);
+}
+
+#[test]
+fn trailing_markers_survive_whitespace() {
+    assert!(trailing_goal_marker(&format!("Done.\n\n{GOAL_DONE_MARKER}\n")));
+    assert!(!trailing_goal_marker(&format!("{GOAL_DONE_MARKER}\nBut one more thing.")));
+    assert_eq!(
+        strip_control_markers(&format!("Done.\n\n{GOAL_DONE_MARKER} \n")),
+        "Done."
+    );
+}
+
+/// The reason runs to the last bracket, so it may itself contain one.
+#[test]
+fn wait_evt_reason_may_contain_brackets() {
+    assert_eq!(
+        wait_evt_reason("waiting [WAIT_EVT: the [CI] run]").as_deref(),
+        Some("the [CI] run")
+    );
+    assert_eq!(
+        strip_control_markers("waiting [WAIT_EVT: the [CI] run]"),
+        "waiting"
+    );
+    // Two markers at the tail are not one well-formed marker.
+    assert_eq!(wait_evt_reason("[WAIT_EVT: a] [WAIT_EVT: b]"), None);
+    assert_eq!(
+        strip_control_markers("[WAIT_EVT: a] [WAIT_EVT: b]"),
+        "[WAIT_EVT: a] [WAIT_EVT: b]"
     );
 }
 

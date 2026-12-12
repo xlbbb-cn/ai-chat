@@ -132,15 +132,46 @@ fn explicit_skill_invocations(messages: &[ChatMessage]) -> Vec<String> {
     names
 }
 
-/// The reason carried by a `[WAIT_EVT: …]` marker, when the model declared
-/// that the unfinished goals are waiting on an external event instead of being
-/// blocked. An empty body degrades to a generic phrase, so the suspension
-/// notice never prints a dangling colon.
+/// Answer-level control markers (`[goal:DONE]`, `[WAIT_EVT: …]`) only count
+/// when they end the reply, after its last non-whitespace character. The
+/// model is told to write them there; an occurrence anywhere else is the
+/// model *writing about* the marker (quoting the rule, showing it in a code
+/// block) and must stay text — it must neither end the turn nor be cut out.
+/// Whether the reply ends with the goal-loop end marker. Only a marker in
+/// the trailing position counts.
+fn trailing_goal_marker(content: &str) -> bool {
+    content.trim_end().ends_with(GOAL_DONE_MARKER)
+}
+
+/// Whether the reply ends with either control marker: the goal loop's end
+/// marker, or a `[WAIT_EVT: …]` declaration.
+fn has_trailing_control_marker(content: &str) -> bool {
+    trailing_goal_marker(content) || wait_evt_reason(content).is_some()
+}
+
+/// The reason carried by a trailing `[WAIT_EVT: …]` marker, when the model
+/// declared that the unfinished goals are waiting on an external event
+/// instead of being blocked. The marker must close the reply; its body runs
+/// to the last `]`, so the reason itself may contain brackets. An empty body
+/// degrades to a generic phrase, so the suspension notice never prints a
+/// dangling colon.
 fn wait_evt_reason(content: &str) -> Option<String> {
-    let start = content.find(WAIT_EVT_PREFIX)?;
+    let trimmed = content.trim_end();
+    if !trimmed.ends_with(']') {
+        return None;
+    }
+    // The marker must be the whole tail and the only one in the reply: its
+    // prefix is the first and the last before the closing bracket. A second
+    // occurrence — two complete markers at the tail (`[WAIT_EVT: a]
+    // [WAIT_EVT: b]`), or the model quoting the syntax before using it —
+    // means the text is *about* markers, so none of it is read as control.
+    let body_end = trimmed.len() - 1;
+    let start = trimmed.find(WAIT_EVT_PREFIX)?;
     let body_start = start + WAIT_EVT_PREFIX.len();
-    let close = content[body_start..].find(']')?;
-    let reason = content[body_start..body_start + close].trim();
+    if trimmed[body_start..body_end].contains(WAIT_EVT_PREFIX) {
+        return None;
+    }
+    let reason = trimmed[body_start..body_end].trim();
     Some(if reason.is_empty() {
         "an external event".to_string()
     } else {
@@ -148,21 +179,20 @@ fn wait_evt_reason(content: &str) -> Option<String> {
     })
 }
 
-/// Remove every answer-level control marker (goal loop + WAIT_EVT) from a
-/// finished reply. `[WAIT_EVT: …]` is variable length, hence the scan for its
-/// closing bracket; an unterminated occurrence is left alone (a marker that
-/// never closed is not a marker).
+/// Remove the answer-level control marker (goal loop or WAIT_EVT) from a
+/// finished reply, when it ends the reply. Markers elsewhere in the text are
+/// prose and are kept. An unterminated `[WAIT_EVT:` at the tail is left
+/// alone (a marker that never closed is not a marker).
 fn strip_control_markers(text: &str) -> String {
-    let mut next = text.replace(GOAL_DONE_MARKER, "");
-    while let Some(start) = next.find(WAIT_EVT_PREFIX) {
-        let body_start = start + WAIT_EVT_PREFIX.len();
-        let Some(close) = next[body_start..].find(']') else {
-            break;
-        };
-        let end = body_start + close + 1;
-        next.replace_range(start..end, "");
-    }
-    next.trim_end().to_string()
+    let trimmed = text.trim_end();
+    let head = if let Some(head) = trimmed.strip_suffix(GOAL_DONE_MARKER) {
+        head
+    } else if wait_evt_reason(trimmed).is_some() {
+        &trimmed[..trimmed.find(WAIT_EVT_PREFIX).unwrap_or(0)]
+    } else {
+        trimmed
+    };
+    head.trim_end().to_string()
 }
 
 #[cfg(test)]
@@ -225,14 +255,16 @@ const CONTEXT_DELIVERABLE_MARKER: &str = "INTERNAL CONTEXT - DELIVERABLE";
 const CONTEXT_LENGTH_MARKER: &str = "INTERNAL CONTEXT - OUTPUT TRUNCATED";
 /// The explicit end-of-turn marker the model writes into its final answer to
 /// conclude a goal loop (or stop while items are still open, e.g. blocked).
-/// Keep in sync with the goal-loop prompt wording below.
+/// It counts only as the last non-whitespace of the reply (see
+/// `trailing_goal_marker`). Keep in sync with the goal-loop prompt wording
+/// below and with `src/turnMarkers.ts`.
 const GOAL_DONE_MARKER: &str = "[goal:DONE]";
 /// Inline marker through which the model declares that the unfinished todo
 /// items are waiting on an external event the app cannot schedule. The turn
 /// ends and the goal loop stays suspended until the next turn (timer fire or
-/// user message). Variable length: `[WAIT_EVT: what is being waited on]` —
-/// stripping scans for the closing bracket. Keep in sync with
-/// `WAIT_EVT_MARKER` in `src/App.tsx`.
+/// user message). Variable length: `[WAIT_EVT: what is being waited on]`,
+/// closing the reply; the reason runs to the last `]`. Keep in sync with
+/// `WAIT_EVT_MARKER` in `src/turnMarkers.ts`.
 const WAIT_EVT_PREFIX: &str = "[WAIT_EVT:";
 /// Upper bound of goal-loop continuations per turn. Each one spends a round
 /// anyway, but a model that keeps answering without working must not loop

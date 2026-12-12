@@ -835,6 +835,108 @@ fn render_agent_pick(selection: &agents::AgentSelection) -> Option<String> {
 }
 
 #[cfg(test)]
+mod goal_loop_tests {
+    use super::*;
+
+    /// A timer left over from an earlier turn must not suspend the goal loop:
+    /// it used to end every later turn of the session with "N timer(s)
+    /// pending" and no nudge, however the user asked to continue.
+    #[test]
+    fn a_timer_from_an_earlier_turn_does_not_suspend() {
+        assert_eq!(goal_suspension(false, 2, None), None);
+        assert_eq!(goal_suspension(false, 0, None), None);
+    }
+
+    /// A timer armed in this turn suspends, and names the count.
+    #[test]
+    fn a_timer_armed_this_turn_suspends() {
+        let notice = goal_suspension(true, 1, None).expect("suspends");
+        assert!(notice.contains("Todo goal suspended: 1 timer(s) pending"), "{notice}");
+        assert!(!notice.contains("WAIT_EVT"), "{notice}");
+    }
+
+    /// An explicit `[WAIT_EVT: …]` suspends with or without a timer, and both
+    /// together are reported together.
+    #[test]
+    fn a_wait_evt_always_suspend() {
+        let plain = goal_suspension(false, 3, Some("the CI run")).expect("suspends");
+        assert!(plain.contains("waiting for the CI run"), "{plain}");
+        assert!(!plain.contains("timer(s)"), "{plain}");
+
+        let both = goal_suspension(true, 1, Some("the CI run")).expect("suspends");
+        assert!(both.contains("1 timer(s) pending"), "{both}");
+        assert!(both.contains("WAIT_EVT (the CI run)"), "{both}");
+    }
+
+    /// Arming a timer and then cancelling it leaves nothing to wait for.
+    #[test]
+    fn an_armed_then_cancelled_timer_does_not_suspend() {
+        assert_eq!(goal_suspension(true, 0, None), None);
+    }
+
+    /// `unfinished_count` is the one number behind every "still unfinished"
+    /// notice (suspension, nudge bound, budget wrap-up): open items only, and
+    /// a session without a list is zero, never an error.
+    #[test]
+    fn unfinished_count_reads_the_active_list() {
+        let workspace = std::env::temp_dir().join(format!(
+            "rabbit-goal-loop-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let session_id = "sess-unfinished";
+        assert_eq!(unfinished_count(&workspace, session_id), 0);
+
+        let record = |status: &str, position: i64| todos::TodoRecord {
+            id: uuid::Uuid::new_v4().to_string(),
+            session_id: session_id.to_string(),
+            list_id: "list-1".to_string(),
+            title: status.to_string(),
+            description: String::new(),
+            status: status.to_string(),
+            position,
+            created_at: "2026-01-01T00:00:00+00:00".to_string(),
+            updated_at: "2026-01-01T00:00:00+00:00".to_string(),
+            completed_at: None,
+        };
+        let records = vec![
+            record("pending", 0),
+            record("in_progress", 1),
+            record("completed", 2),
+            record("cancelled", 3),
+        ];
+        let list = todos::TodoListSummary {
+            list_id: "list-1".to_string(),
+            session_id: session_id.to_string(),
+            title: "Working plan".to_string(),
+            description: String::new(),
+            total: 4,
+            // The stored counters are what the snapshot reports; the loader
+            // does not recount the records.
+            pending: 1,
+            in_progress: 1,
+            completed: 1,
+            cancelled: 1,
+            created_at: "2026-01-01T00:00:00+00:00".to_string(),
+            updated_at: "2026-01-01T00:00:00+00:00".to_string(),
+            todos: records,
+        };
+
+        let session_dir = crate::workspace::todos_root(&workspace).join(session_id);
+        std::fs::create_dir_all(session_dir.join("lists")).unwrap();
+        std::fs::write(
+            session_dir.join("lists").join("list-1.json"),
+            serde_json::to_string(&list).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(session_dir.join(".active"), "list-1").unwrap();
+
+        assert_eq!(unfinished_count(&workspace, session_id), 2);
+
+        std::fs::remove_dir_all(&workspace).ok();
+    }
+}
+
+#[cfg(test)]
 mod turn_tail_tests {
     use super::*;
 
@@ -1458,6 +1560,55 @@ fn record_turn_conclusion(
     }
 }
 
+/// How many items of the session's active todo list are still open
+/// (`pending` + `in_progress`). Zero when there is no list or it cannot be
+/// read — a missing list must never be reported as unfinished work.
+fn unfinished_count(workspace_dir: &Path, session_id: &str) -> usize {
+    todos::active_list_snapshot(workspace_dir, session_id)
+        .ok()
+        .flatten()
+        .map(|list| (list.pending.max(0) + list.in_progress.max(0)) as usize)
+        .unwrap_or(0)
+}
+
+/// The notice that ends the turn instead of a goal-loop nudge, when the
+/// unfinished items are waiting on something the app or the user will bring.
+///
+/// `None` means "nudge": the model has given no reason to stop.
+///
+/// A pending timer suspends the loop only when the timer was armed **in this
+/// turn**. `count_for_session` counts every timer of the session, including
+/// one armed in an earlier turn (a 30-day watch, say); treating any of those
+/// as "the model is waiting" suspended the goal loop on every later turn of
+/// the session, with no nudge and no way for the user to see why.
+///
+/// An explicit trailing `[WAIT_EVT: …]` always suspends: the model says what
+/// it waits for, whether or not a timer can deliver it.
+fn goal_suspension(
+    timer_armed_this_turn: bool,
+    pending_timers: usize,
+    wait_reason: Option<&str>,
+) -> Option<String> {
+    if timer_armed_this_turn && pending_timers > 0 {
+        return Some(match wait_reason {
+            Some(reason) => format!(
+                "[System] Todo goal suspended: {pending_timers} timer(s) pending \
+and WAIT_EVT ({reason}) — the turn resumes when a timer fires or the user replies."
+            ),
+            None => format!(
+                "[System] Todo goal suspended: {pending_timers} timer(s) pending \
+— the turn resumes when a timer fires."
+            ),
+        });
+    }
+    wait_reason.map(|reason| {
+        format!(
+            "[System] Todo goal suspended (WAIT_EVT): waiting for {reason}. \
+The plan resumes on the next turn."
+        )
+    })
+}
+
 /// Persist a compression pass and advance the coverage bookkeeping.
 fn apply_compression_outcome(
     state: &State<'_, AppState>,
@@ -1491,6 +1642,10 @@ struct ToolRound<'a> {
     failure_limit: u32,
     memory_tool_called: &'a mut bool,
     budget_stop: &'a mut Option<turn_guard::BudgetStop>,
+    /// Set by the round when a `timer_set` call succeeded; the goal loop
+    /// reads it to tell "armed in this turn" from "left over from an earlier
+    /// turn" (see `goal_suspension`).
+    timer_armed: &'a mut bool,
 }
 
 /// Await one tool call and report how long it took.
@@ -1533,6 +1688,7 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
         failure_limit,
         memory_tool_called,
         budget_stop,
+        timer_armed,
     } = round;
     let mut pending_skill_context_messages: Vec<Value> = vec![];
     struct PlannedCall {
@@ -1859,6 +2015,11 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
             // see `ToolResult::counts_as_failure`.
             let failed = result.counts_as_failure(turn_cancelled.load(Ordering::SeqCst));
             settled_ok = !failed;
+            // A timer that was armed (not refused, not failed) is what makes
+            // the session's pending timers a reason to suspend the goal loop.
+            if call.name == "timer_set" && settled_ok {
+                *timer_armed = true;
+            }
             // Only MCP tools reach the breaker (see `turn_guard`). A
             // background-routed call has not run yet either: its placeholder is
             // not a success, so it must not reset a counter.
@@ -2579,6 +2740,10 @@ pub(crate) async fn run_chat_turn(
     let mut background_hold_rounds: u32 = 0;
     // Goal-loop continuations this turn (todo list still unfinished).
     let mut goal_nudges: u32 = 0;
+    // Whether a `timer_set` call succeeded in this turn. Only then do the
+    // session's pending timers mean "the model is waiting on one" for the
+    // goal loop (see `goal_suspension`).
+    let mut timer_armed_this_turn = false;
     // Whether the one-shot end-of-turn deliverable reminder has fired.
     let mut deliverable_hinted = false;
     // Continuations after a `finish_reason: "length"` truncation.
@@ -3000,6 +3165,31 @@ pub(crate) async fn run_chat_turn(
             } else {
                 text
             });
+            // This request went out without tools, so the model could not
+            // have advanced the list whatever it wrote: a plan that is still
+            // open ends the turn here, and must say so. The goal loop below
+            // is never reached on this path, and without this notice a
+            // budget-exhausted turn left a normal-looking answer over a
+            // half-finished plan with nothing running — the silent stop the
+            // nudge bound already reports.
+            if todos_tool_enabled {
+                let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
+                let unfinished = unfinished_count(&workspace_dir, &session_id);
+                if unfinished > 0 {
+                    turn.emit_token(format!(
+                        "\n\n[System] Turn budget exhausted: {unfinished} item(s) are still unfinished. \
+Nothing is running now — reply to continue, and the plan resumes on the next turn.\n\n"
+                    ));
+                    log_event(
+                        &state,
+                        "WARN",
+                        format!(
+                            "turn budget exhausted with unfinished todos: session_id={session_id}, \
+unfinished={unfinished}"
+                        ),
+                    );
+                }
+            }
             break;
         }
 
@@ -3026,7 +3216,14 @@ pub(crate) async fn run_chat_turn(
         // continue. When the response carries tool calls, fall through to
         // execute them; the next iteration will naturally use the compressed
         // context.
-        if compressed_this_turn && !tool_round {
+        //
+        // A reply that already ended with a control marker is the exception:
+        // the model has just declared the goal reached (or that it is waiting
+        // on an event). It is not asked to answer again: the re-answer usually
+        // repeats neither the work nor the marker, and the goal loop then read
+        // that marker-less "continue" as unfinished work and nudged once more
+        // after a declared end.
+        if compressed_this_turn && !tool_round && !has_trailing_control_marker(&sr.content) {
             if !sr.content.is_empty() {
                 let mut assistant_msg = json!({
                     "role": "assistant",
@@ -3052,6 +3249,48 @@ pub(crate) async fn run_chat_turn(
                 ),
             );
             continue;
+        }
+        if compressed_this_turn && !tool_round {
+            let text = strip_control_markers(&sr.content);
+            log_event(
+                &state,
+                "INFO",
+                format!(
+                    "context compressed after a declared goal end — finishing the turn: session_id={}",
+                    session_id
+                ),
+            );
+            // A `[WAIT_EVT: …]` end still prints why the plan is on hold, the
+            // same notice the goal loop's suspension path prints.
+            if let Some(reason) = wait_evt_reason(&sr.content) {
+                let pending_timers = app
+                    .state::<crate::tools::timer::TimerRegistry>()
+                    .count_for_session(&session_id);
+                if let Some(notice) = goal_suspension(
+                    timer_armed_this_turn,
+                    pending_timers,
+                    Some(reason.as_str()),
+                ) {
+                    turn.emit_token(format!("\n\n{notice}\n\n"));
+                }
+                log_event(
+                    &state,
+                    "INFO",
+                    format!(
+                        "goal loop suspended after compression: session_id={session_id}, wait_evt={reason}"
+                    ),
+                );
+            }
+            // Same rule as the no-marker path below: never close the
+            // transcript on a marker-only bubble.
+            if text.trim().is_empty() {
+                let err = "the model returned an empty reply, so the turn stopped before producing an answer"
+                    .to_string();
+                turn.emit_error(&err);
+                return Err(err);
+            }
+            final_answer = Some(text);
+            break;
         }
 
         if !tool_round {
@@ -3130,7 +3369,7 @@ pub(crate) async fn run_chat_turn(
             // blocked and needs the user.
             let mut goal_suspended = false;
             if todos_tool_enabled
-                && !sr.content.contains(GOAL_DONE_MARKER)
+                && !trailing_goal_marker(&sr.content)
                 && goal_nudges < GOAL_LOOP_MAX_NUDGES
             {
                 let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
@@ -3144,9 +3383,11 @@ pub(crate) async fn run_chat_turn(
                 if unfinished {
                     // ── Suspensions ──────────────────────────────────────────
                     // Two situations must NOT be turned into a nudge:
-                    // * a pending delay timer — the model is waiting for the
-                    //   notification that timer will inject, so the remaining
-                    //   items are intentionally on hold;
+                    // * a delay timer armed in THIS turn — the model is waiting
+                    //   for the notification that timer will inject, so the
+                    //   remaining items are intentionally on hold (a timer left
+                    //   over from an earlier turn does not count: see
+                    //   `goal_suspension`);
                     // * an explicit `[WAIT_EVT: …]` declaration — the same
                     //   wait, but for a signal the app cannot schedule.
                     // Both end the turn here. The todo block is re-injected
@@ -3155,25 +3396,11 @@ pub(crate) async fn run_chat_turn(
                         .state::<crate::tools::timer::TimerRegistry>()
                         .count_for_session(&session_id);
                     let wait_reason = wait_evt_reason(&sr.content);
-                    let suspension = if pending_timers > 0 {
-                        Some(match wait_reason.as_deref() {
-                            Some(reason) => format!(
-                                "[System] Todo goal suspended: {pending_timers} timer(s) pending \
-and WAIT_EVT ({reason}) — the turn resumes when a timer fires or the user replies."
-                            ),
-                            None => format!(
-                                "[System] Todo goal suspended: {pending_timers} timer(s) pending \
-— the turn resumes when a timer fires."
-                            ),
-                        })
-                    } else if let Some(reason) = wait_reason.as_deref() {
-                        Some(format!(
-                            "[System] Todo goal suspended (WAIT_EVT): waiting for {reason}. \
-The plan resumes on the next turn."
-                        ))
-                    } else {
-                        None
-                    };
+                    let suspension = goal_suspension(
+                        timer_armed_this_turn,
+                        pending_timers,
+                        wait_reason.as_deref(),
+                    );
 
                     if let Some(notice) = suspension {
                         goal_suspended = true;
@@ -3236,7 +3463,7 @@ only when every item is done, or when you are blocked and need the user.\n\n{wai
                         continue;
                     }
                 }
-            } else if todos_tool_enabled && !sr.content.contains(GOAL_DONE_MARKER) {
+            } else if todos_tool_enabled && !trailing_goal_marker(&sr.content) {
                 // The bound, not the goal, stopped the loop. Falling through
                 // silently left a normal-looking answer over a half-finished
                 // plan and nothing running — the "it stopped for no reason"
@@ -3244,11 +3471,7 @@ only when every item is done, or when you are blocked and need the user.\n\n{wai
                 // it in the transcript and in the log; the next message
                 // resumes the plan, so the bound stays a pause, not a dead end.
                 let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
-                let unfinished = todos::active_list_snapshot(&workspace_dir, &session_id)
-                    .ok()
-                    .flatten()
-                    .map(|list| list.pending + list.in_progress)
-                    .unwrap_or(0);
+                let unfinished = unfinished_count(&workspace_dir, &session_id);
                 if unfinished > 0 {
                     turn.emit_token(format!(
                         "\n\n[System] Goal loop stopped: {unfinished} item(s) are still unfinished \
@@ -3372,6 +3595,7 @@ nudges={goal_nudges}, unfinished={unfinished}"
                 failure_limit,
                 memory_tool_called: &mut memory_tool_called,
                 budget_stop: &mut budget_stop,
+                timer_armed: &mut timer_armed_this_turn,
             },
             &sr,
             &mut all_messages,
