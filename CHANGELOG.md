@@ -11,6 +11,107 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.15.2](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.15.2) — 2026-12-13
+
+### 新增
+
+- **memory**: recall the right entry, not the newest one ([`b0695f2`](https://github.com/xlbbb-cn/ai-chat/commit/b0695f2d48424b68b72d39be13c24f348f8805ce))
+  - auto 源条目降权：`HintCandidate.verified`，排序在 confidence 之后、importance 之前裁决。证据分仍优先，只做平手项，200 字符预算先给人工确认过的事实。
+  - 回看最多 3 条用户消息（`hint_query` 接收 `&[String]`）：连续"好""继续"的 短消息链此前会让提示完全消失。
+  - `render_hint` 增量计数：表头长度只在 `hint_header(omitted)` 一处定义， 计数与输出共用同一个函数，不再对每个前缀重拼整串。
+  - 笔记尾行新增 `aliases: a, b`，与 `tags:` 同一语法。`legacy_body` 返回 (body, tags, aliases) 并抽出 `split_tag_list`；`read_scope_note` 返回 `ScopeNote`，其 `field_texts()` 是笔记四字段的唯一定义——hint 缓存路径与 `search` 路径共用，消除了后者自行拼字段的重复。
+  - evolution 条目已有的 `meta.aliases` 此前只用于 key 查找，从不参与匹配； 现在并入 tag tier。legacy 格式解析出的别名填回 `meta.aliases`，否则会在 下一次格式迁移时永久丢失。
+  - `memory add` 接受 `aliases`（schema 字段），用于 user/repo scope。
+  - `inferred_tags` 从 key + title 提取 `TERM_GROUPS` 命中项。刻意不含 body： tag 命中是 tier 2，正文里偶然出现的通用词不配当主题标签。
+  - 与显式 tags 合为一个链，去重逻辑只有一份。
+  - evolution：credible → TF-IDF → phrase → tier → hits → 经验分 → updated_at → key
+  - 笔记：credible → tier → hits → mtime → key（笔记无语料与 uses）
+  - 两条链共用同一个 `is_credible`，此前它只用于渲染 weak 行、不参与排序。
+  - `bump_uses` 只对实际渲染出的前 12 条 credible 命中计数，而不是全部命中—— 一次宽查询不再把十几条都升为"用过"。
+  - 头行文案同步为 `most relevant first (experience, then recency)`。
+- **ui**: zoom and pan the 2D diagram cards (mermaid, flow, svg) ([`3822639`](https://github.com/xlbbb-cn/ai-chat/commit/3822639fb5f93a0c2e25b61556f9476a26631045))
+  - 缩放落在视口与 SVG 之间的 .chat-figure-stage 层（CSS transform），不改 viewBox：figurePng.ts 按 viewBox 栅格化，改它会让"保存 PNG"存成缩放后的 窗口而不是整图。
+  - 普通滚轮不拦截，对话流照常滚动；carve 卡片"故意不做滚轮缩放"针对的是 吞掉普通滚轮，这里不这么做。
+  - 主题切换会重建 SVG 节点（颜色烤在 SVG 里）：缩放状态存在闭包， paint() 之后 rebind 把新 SVG 重新包回同一个 stage 并套用视图。
+  - 图卡按源码哈希缓存（最新 48 张），被逐出后滚回时重建；现在从第一帧就 带着离开时的级别（居中到新视口），不再闪回 100%。
+  - ZoomMemory 按源码哈希记级别、与卡片缓存同上限；回到 100% 即清除条目。 平移量不保留——那是旧视口里的像素偏移，卡片重建时宽度可能已变。
+  - 恢复是"还原"而非"用户改动"：attachDiagramZoom 直接写 stage、不触发 onChange。第一版走了 onChange，读到卡片闭包里尚未赋值的 const zoom （TDZ），被 mermaid paint() 的 .catch(showSource) 吞掉，所有缩放过的图在 逐出重建后都显示"无法绘制"——render-probe 逐出再挂载才暴露出来。
+  - node node_modules/typescript/bin/tsc --noEmit → 0 错误
+  - vitest → 12 文件 133 passed（新增 diagramZoom.test.ts 13 条）
+  - node node_modules/vite/bin/vite.js build → 成功
+  - render-probe 实机：三种卡片 × Ctrl 滚轮 / 普通滚轮不缩放 / 按钮步进与边界 禁用 / 拖拽 / 回家清理 / 主题切换保留视图（sameStage）/ 保存 PNG 仍是整图 （viewBox 1018×183）/ 逐出重建 125% 与 100%。
+
+### 修复
+
+- **prompt**: one canonical scratch rule instead of four drifting copies ([`75f9b70`](https://github.com/xlbbb-cn/ai-chat/commit/75f9b70500009fce3e7e6689ce4238a84512156a))
+  - tools/file_actions.rs 新增 SCRATCH_RULE，是这条规则唯一的措辞出处，经 tools/mod.rs 导出。
+  - 写入落在 .data/tmp 下时，工具结果附带的那条提示改为引用它（原是一段独立的 文案，与 nudge 各写各的）。
+  - llm_complete/engine.rs 的回合末 nudge 也引用同一常量，并从 331 字符缩短到 约 230 字符。
+  - 面向用户的 [System] 提示保留受众化表述，但不再声称 "after a day"。
+  - 旧文案写 "files under `.data/tmp` … swept after a day"，而 workspace_files.rs::sweep_composer_tmp 只删除直接位于该目录的文件，且是惰性 的（下一次 composer 粘贴时才跑）；.data/tmp 下的子目录永远不会被清扫。新文案 按事实写：直接位于才清扫、子目录不清扫。
+  - docs/agents/turn-policy.md 仍在描述"系统提示里的 DELIVERABLES 块"和"两处都 要求把 .data/deliver 产物复制进项目文件夹"。该块在更早的改动中已删除 （engine.rs 有明确记录），file_actions 描述里也从来没有 .data/deliver 要求 —— 这一段按现状重写。
+- **llm**: harden intra-turn context compression (live request, fidelity, cost) ([`9ccb656`](https://github.com/xlbbb-cn/ai-chat/commit/9ccb6568e055790995b00e4ea1d25f152bda01af))
+  - 保留窗永不为空：尾部没有干净边界时回退到更早的边界，不再把用户当前请求 一起摘要掉；尾窗为空、或可摘要区不足 4 条消息时，直接放弃本轮压缩。
+  - 摘要验收门槛：拒绝 cancelled / length、拒绝九段中不足六段、超长改为头尾 双段裁剪，第 7-9 段（待办/当前/下一步）不再被截掉。
+  - 转录改头尾采样：最初的需求不再因为超出字符预算被整段丢弃。
+  - 摘要请求的真实 prompt/completion/cached 计入回合账本（SummaryUsage → turn.record_usage）并落日志；此前它不进 api_requests、不进用量表盘。
+  - 摘要输入预算跟随模型窗口（半窗减预留，夹在 4K-96K 字符），32K 窗口不再 让摘要请求自身超窗而被拒。
+  - 每回合最多两次压缩，避免「一条消息挤一次摘要」。
+  - token 估算改 CJK 感知：ASCII 仍 ≈4 字符/token，宽字符记一个 token，中文 预检不再低估 2-3 倍而永不触发。
+  - count_frontend_messages 不再把后端临时 assistant 计为回合结束，避免覆盖数 多一格导致下一回合把刚写好的摘要当成 stale 丢掉。
+  - 每轮脚手架（时钟/agent 注记、任务报告）改放摘要之后，不再挡住缓存前缀。
+  - 切模型走 compress_for_switch：新增 frontend 消息不足 2 条时不再重复有损 压缩，A→B→A 不再逐次叠加丢失。
+  - 覆盖边界改存最多 3 个锚点，覆盖数漂移一格不会再被重复短消息（「继续」） 蒙对；旧行（单锚点、无分隔符）仍走同一条校验路径。
+- **llm**: read goal-loop markers only at the tail of the reply ([`70d9e09`](https://github.com/xlbbb-cn/ai-chat/commit/70d9e0920144f5182e3dcd3be5a6964450dcb776))
+- **llm**: retry a stream that drops mid-response ([`d9e03a3`](https://github.com/xlbbb-cn/ai-chat/commit/d9e03a392e4728dd32640980aebc17bef9daa42f))
+  - reqwest 0.12 的错误文字只剩包装层（`error decoding response body`、`error sending request for url (…)`），底层原因在 `source()` 链里，`err.to_string()` 取不到；`is_retryable_network_error` 的关键词是按 0.11（当时会带出原因）写的，升级后永远匹配不上，流一断整个轮次直接失败，`STREAM_MAX_RETRIES` 的 3 次重试一次没用上
+  - 新增 `error_chain_text`：把包装文字和每一层原因拼成一句话，请求日志和错误事件现在记录完整错误链
+  - 新增 `is_retryable_transport_error`：直接按错误对象判定，`is_timeout` / `is_body` / `is_decode` 按类别可重试，关键词匹配改为在整条错误链上进行；`SendOutcome::Failed` 改为携带 `reqwest::Error`，流读取中断和连接阶段发送失败两处统一使用
+  - 测试：`error_chain_text_appends_every_cause`、`dropped_stream_is_retryable_only_through_its_cause_chain`、`cut_off_chunked_body_is_a_retryable_decode_error`（本地服务发出 chunked 响应后直接断开，产生真实的断流错误）
+  - AGENTS.md 变更表记一行
+
+### 性能
+
+- **transcript**: fade a streamed character in without a blur ([`c7d28ac`](https://github.com/xlbbb-cn/ai-chat/commit/c7d28ac685fea776cf3d35e0f1f2ebe32a6a6e15))
+- **transcript**: scan only the blocks a streamed flush wrote ([`b2bdfb5`](https://github.com/xlbbb-cn/ai-chat/commit/b2bdfb5bb7a30fbc0802487654b7fa9539933c65))
+  - `src/utils/replyBlocks.ts` 新增 `writtenReplyBlocks(previous, next)`：返回一次写入放进文档的 顶层元素（整段重写是全部块，tail 写入是从第一个变化的块起，正文没变则为空）。
+  - `highlightFilePaths` / `hydrateLocalImages` 增加可选的 `scopes` 参数，只读这些块。路径存在性 检查的回包仍在整个正文上降级 chip：后来的一次 flush 可能把同一个路径重新写进一个本次 调用没见过的块。
+  - `ChatMessage`：layout effect 记下本次写入的块，路径高亮和本地图片只扫这些块；reveal 的 TreeWalker 也只走这些块，起点的文字偏移用「全文长度减去从该块到末尾的文字长度」得到， 不必为了算偏移再遍历一遍保留下来的块。若仍在淡入的字符落在这些块之前（按流式只会追加 的规则不会发生），回落为扫整条正文 —— 只是慢，不会错。
+
+### 重构
+
+- **prompt**: keep the script-library PATH fact in the run_shell description ([`602dabb`](https://github.com/xlbbb-cn/ai-chat/commit/602dabb8da3c7841600b0422bacaab998026f1c2))
+  - tools/scripts.rs：提示块只留「保存政策 + 指针」，环境事实交给 run_shell 描述 （约 430 → 265 字符）。
+  - 新增测试 prompt_block_leaves_the_environment_fact_to_the_tool_description： 断言块内含 "tool description" 与 "@usage:"，不含 VIRTUAL_ENV / "Python 3.13" / "prepended to the PATH"，且长度 < 400 字符。
+  - AGENTS.md：变更行（按最新在前放在表首）。
+- **prompt**: state the memory conflict contract once ([`b6c2574`](https://github.com/xlbbb-cn/ai-chat/commit/b6c2574c47447a0cbed001179d0516ca54425a98))
+  - 提示里的 TRUST CALIBRATION 副本丢了 "plain re-add raises its confidence" 的 "+1"，也整段没有 "never kept at low trust"；工具描述反而是严格超集（还多一条 "Re-verify anything at confidence 2 or below"）。
+  - hint 说明在两处各写一套措辞（提示："the titles … are prepended to it as a short hint"；描述："a short hint (under 200 characters, ranked by confidence) … it is a pointer, not the record"），两份由同一个 memory_hint 开关控制。
+  - skills.rs：TRUST CALIBRATION 块缩为指针 + 触发条件（约 520 → 265 字符）； hint_clause 缩为一句主张（约 205 → 135 字符）。
+  - tools/tests.rs：既然工具描述成为唯一契约出处，把它的关键细节（confidence 2 / never kept at low trust / every copy of the same fact）纳入断言，防止被删。
+  - skills.rs 新增 trust_calibration_stays_a_pointer_in_the_prompt：断言提示块含 "tool description"、长度 < 400 字符、且不含上述三个细节 —— 有人把契约贴回提示 就会失败。
+  - docs/agents/architecture.md：记录契约现在住在哪里。
+
+### 文档
+
+- **agents**: log the todo-guidance dedup (code landed in b0695f2) ([`09e3414`](https://github.com/xlbbb-cn/ai-chat/commit/09e34149e9716b7fcfecffab09e52bd77006614e))
+  - 提示块只留 policy + 指针（`list` before planning / `add` 用于多步任务 / 继续既有 清单而不是另起一份），约 490 → 355 字符。
+  - 机制（动作、状态阶梯）单点在 `todos` 工具描述；`selected_tools` 同时门控两者， 所以描述必然与提示块同在一个请求里。
+  - 续跑消息里第三份 `(pending → in_progress → completed)` 改为 "keep the list updated as you go"。
+  - 消除一处语义冲突：提示块原写 "end with [goal:DONE] when the goal is reached"， 而续跑消息要求 "only when every item is done" —— 现在提示块只指向续跑消息。
+- record what the transcript render performance plan measured ([`1e27959`](https://github.com/xlbbb-cn/ai-chat/commit/1e2795951bf829db3468336610bf6a88d3beda04))
+
+### CI
+
+- publish the cargo test failure summary as a check-run annotation ([`1eb594c`](https://github.com/xlbbb-cn/ai-chat/commit/1eb594c804b4773c67d58a67e2a77f8b6c4516b6))
+
+### 杂项
+
+- bump version to 3.15.2 ([`504264c`](https://github.com/xlbbb-cn/ai-chat/commit/504264cc447eaa06f5eec0bc86b6650dbdc66aa8))
+- **ci**: accept the module edges the 1acb99e refactor added ([`53bacee`](https://github.com/xlbbb-cn/ai-chat/commit/53bacee19004826ba37db3cda81ca14f80f0eea9))
+
+**完整对比**：[v3.15.1...v3.15.2](https://github.com/xlbbb-cn/ai-chat/compare/v3.15.1...v3.15.2)
+
 ## [v3.15.1](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.15.1) — 2026-12-11
 
 ### 新增
@@ -802,49 +903,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 - bump version to 3.12.6 ([`7b662e8`](https://github.com/xlbbb-cn/ai-chat/commit/7b662e8bdb34d4052c77d67bb99709f4eb588359))
 
 **完整对比**：[v3.12.5...v3.12.6](https://github.com/xlbbb-cn/ai-chat/compare/v3.12.5...v3.12.6)
-
-## [v3.12.5](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.5) — 2026-12-03
-
-### 新增
-
-- **ui**: align the top chrome and quiet the empty composer ([`34c08a7`](https://github.com/xlbbb-cn/ai-chat/commit/34c08a794508b86cefc86ac71473e9772e32a55d))
-- **ui**: slate canvas, one-row cards, persisted thinking time ([`7ebf3ff`](https://github.com/xlbbb-cn/ai-chat/commit/7ebf3ff3f05e3d9e32756863dca87be3aa09bc41))
-  - `src/App.css`：画布换成石板色 `#F8FAFC`，面板仍是纯白——分层靠一档明度而不是阴影； 边框转 Slate 200/100，思考 / 工具 / 计划 / 后台四类卡片的着色统一收成 `var(--c-surface)`，只留 kind 色的 2.5px 前导竖线说话。
-  - `src/components/ChatMessage.{css,tsx}`：思考卡从「标题 + 两行滚动预览」改成单行头部 （kind 标记 / 标题 / 实时状态 / 耗时 / 折角），折叠态换成两行 peek（`--ts-peek-lead`、 `--ts-peek-detail`，dark 单独覆盖），流式时不再有第二套布局在动。
-  - `ToolCallGroup`、`TodoList`、`BackgroundTaskGroup`：折角统一成同一个箭头旋转，不再 right / up / down 换图标；三张卡与思考卡共用 35px 头部高度。
-  - 思考耗时：`llm_client.rs` 把思考阶段的收尾从「首个回答 token」扩展到工具调用与无回答 结束（`close_reasoning`，幂等），`events.rs` 的 `chat_usage` 增加 `reasoning_ms`（未测量 时省略，与「想了 0ms」区分开），前端 `App.tsx` / `backgroundTurns.ts` 合计后写进 `usage_meta`，`types.ts` 补字段——重开会话仍显示当时的思考时间。
-  - `src/i18n`：`chat.reasoningNow`；`scripts/kind-ink-check.py` 跟随 `var()` 别名解析 token， 卡片底色改成别名后仍能量到对比度。
-  - `docs/agents/interface-design.md`：调色板表、边框表与 Code/Reasoning 面同步石板色，并补上思考卡 与 peek 的契约。
-- **fonts**: Inter for Latin, MiSans for Chinese, drop the RazerF5 face ([`fe7eedd`](https://github.com/xlbbb-cn/ai-chat/commit/fe7eeddd73c38fe0142b0541ae309ef4e27dca59))
-  - 只在 :root 定义 --font-sans / --font-mono 两个 token，调用点不再写字体栈； App.css、MarkdownPreview.css 里 4 处重复栈与 4 处等宽栈统一收口。
-  - 字体是子集：Inter 变量 latin 68KB（+ 真斜体 74KB），MiSans 变量 GB2312 ∪ Big5 一级 ∪ 应用 i18n 用字 3.4MB，wght 150-700 一字重区间全覆盖。 MiSans 带 unicode-range，纯英文会话根本不读那 3.4MB。
-  - 删除 src/assets/Web Fonts（RazerF5 的 woff2 + woff）与官网的 razer-f5.woff2； 文档站改用同一份 Inter 子集。
-  - 打印/PDF：应用内 iframe 路径读 --font-sans / --font-mono token，standalone 仍用系统字体（文件在临时目录打开，够不到打包的资源 URL）。
-  - 设置 → 关于新增字体署名（MiSans 许可要求在软件中注明）。
-  - scripts/build-fonts.py 可复现地重建三个 woff2；DESIGN / tech-stack / architecture 三份文档同步，许可原文与声明随字体一起入库。
-- **start**: boot veil with a pipeline field, gated on the launch ([`e22004e`](https://github.com/xlbbb-cn/ai-chat/commit/e22004e061286e5764b37d386f6be2dce7aba652))
-  - StartScreen + PipelineField: the titlebar's glass over a running line, the app's rabbit lattice and one status line, on the same backdrop the titlebar shows — the shell's layers are hidden while it is up, so the veil never shows the home page it is covering.
-  - The handoff shares one clock: the glass fades over --t-dur while the app rises under it, and the ambient field resumes on the same signal instead of switching on a frame after the veil unmounts.
-  - The launch pass now has a contract the veil can follow: MaintenancePhase and StartupMaintenance in events.rs, MaintenanceState with write-then-emit in db/logs.rs, the `checking` phase claimed synchronously in setup (a webview that loads mid-pass must not read `idle`), and get_startup_maintenance_state for exactly that late reader. run_launch_pass always publishes a terminal phase.
-  - Drop the .toolbar-group hairline between Tools and History: the toolbar's own gap already spaces the cluster from History, and the rule was the only vertical line in the row. DESIGN.md records that now.
-  - docs: DESIGN PATCH v2.0 (the start screen), the launch contract in architecture.md, the file map in modules.md.
-- **update**: download process  move up ([`25003c6`](https://github.com/xlbbb-cn/ai-chat/commit/25003c6d037cea020dd712b6dd07d0a35d67690f))
-
-### 修复
-
-- **backup**: restore chat.db when importing a backup ([`75a856e`](https://github.com/xlbbb-cn/ai-chat/commit/75a856ea6b5a5cf756882cc1cb0a488da22c31d2))
-  - `src-tauri/src/backup.rs`：导出一直往包里写 `chat.db`，`import_backup` 却从不读它 ——`zip.start_file("chat.db", …)` 是全仓库唯一提到它的地方，于是「导出备份 → 在新版本 恢复」把记忆、技能、配置都带回来了，聊天历史一条不回。新增 `restore_chat_db`：先把包里 的快照写到数据库旁边的暂存文件并 `db::open_db` 打开一次（3.5.0 那类老库正是靠这一步补列 迁移；截断或非 SQLite 的文件在这里就失败，正式库不动）；`VACUUM INTO` 留一份 `chat.before-restore-<时间戳>.db`；把连接换成内存库让出文件句柄，删掉旧库与 `-wal`/`-shm`/`-journal`，rename 上来再 `open_db` 重开——重开失败就把备份放回去并重新 打开，避免留下一个打不开的工作区。包里没有 `chat.db` 只记 WARN，不算失败。
-  - `src/App.tsx`：`backup-restored` 除了刷新配置与 MCP，还要 `resetConversation()` 并 bump 历史列表的 key——界面上的会话属于刚被换掉的那个数据库，继续发消息会写进恢复后的历史里 根本不存在的 session id，理由与切工作区相同。
-  - `docs/wiki/{en,zh}/configuration-and-backup.md`、`{en,zh}/faq.md`：导入步骤补第 8 条、 写清失败语义（校验失败即中止，正式库与 MCP 重启都不动），FAQ 那行「导入后 MCP/历史缺失」 改成「两者都由导入恢复」。
-- **start**: show a startup death and close a stale instance ([`18e514d`](https://github.com/xlbbb-cn/ai-chat/commit/18e514d823b1d89d29b592e30beb908955c73304))
-  - `src-tauri/src/fatal.rs`（新）：`run()` 一进来就装 panic hook，写 `<app_data>/crash.log`（时间、版本、线程、调用位置，设了 `RUST_BACKTRACE` 还带栈）， `setup` 结束之前同时弹一个 `MessageBoxW`。打包版 `windows_subsystem = "windows"` 没有控制台，`AppLogger` 又是在 `setup` 里才创建，这种死法以前一个字都不留。
-  - `src-tauri/src/takeover.rs`（新）：单实例锁按 identifier 起、跟版本无关，所以升级后 第一次启动会把命令行转交给旧版本窗口、自己 `exit(0)`——无窗口、无日志行，看起来就是 闪退。现在启动前用插件自己的窗口名找到持有者，用「exe 的 mtime 晚于进程启动时间」判定 它跑的是被安装包覆盖过的旧镜像，`WM_CLOSE` 等 6 秒、不走就 `TerminateProcess`；关不掉 则弹窗写明 pid 与原因。同镜像的第二次启动不动它，仍旧交给插件把已有窗口提到前面。
-  - `src-tauri/src/lib.rs`：`app.windows` 清空，改由 `create_main_window` 在 `setup` 里 创建——Tauri 自己创建失败会 `panic!("Failed to setup app: {e}")`，现在拿到的是 `Result`，完整错误链与错误码进弹窗和日志。单实例那段从 `cfg` 改成运行时 `cfg!(not(debug_assertions))`，让接管逻辑在 debug 下也参与编译。
-  - `src-tauri/Cargo.toml`、`tauri.conf.json`：`windows-sys` 加 `Win32_UI_WindowsAndMessaging`（弹窗与窗口查找）；窗口参数从配置搬进代码 （1000×720、min 800×500、`decorations false`、`shadow`、`transparent`）。
-  - `docs/wiki/{en,zh}/updates.md`：新增「覆盖安装时旧版本还在运行」「启动失败时的弹窗与 crash.log」，附退出码对照表（0 转交 / 101 启动期 panic / 0xC0000139、0xC0000135 加载期） 与两条 FAQ。
-
-### 杂项
-
-- bump version to 3.12.5 ([`a3dd613`](https://github.com/xlbbb-cn/ai-chat/commit/a3dd613b1169f16d29a16c3583c6daa0ee21a361))
-
-**完整对比**：[v3.12.4...v3.12.5](https://github.com/xlbbb-cn/ai-chat/compare/v3.12.4...v3.12.5)
