@@ -1430,6 +1430,45 @@
   max-width: none;
 }
 
+/* ─── Zoom and pan for 2D diagrams (mermaid, flow, svg) ────────────────────
+   The transform lives on a stage div between the viewport and the SVG, so the
+   SVG keeps its `viewBox` (a saved PNG is the whole drawing) and its inline
+   width. The viewport clips; nothing outside it is visible or clickable. */
+
+.chat-figure-stage {
+  display: block;
+  /* The transform's origin is the stage's top-left corner (`diagramZoom.ts`
+     writes `transform-origin: 0 0`), so the stage must be exactly as wide as
+     the room the viewport leaves it, not the width of its content. */
+  width: 100%;
+  max-width: 100%;
+}
+
+/* Once zoomed, the card is panned with the pointer, never with a scrollbar:
+   this outranks the `data-diagram-fit="scroll"` rule above by specificity. */
+.chat-figure .chat-figure-viewport:has(> .chat-figure-stage[data-diagram-zoom]) {
+  overflow: hidden;
+}
+
+/* The cursor says the drawing can be dragged — only above 100%, where part
+   of it is outside the card and a drag has somewhere to go. */
+.chat-figure .chat-figure-viewport:has(> .chat-figure-stage[data-diagram-pannable]):not([data-panning]) {
+  cursor: grab;
+}
+
+/* A zoomed drawing is moved with the pointer, not scrolled with a bar. */
+.chat-figure-viewport[data-panning] {
+  cursor: grabbing;
+  user-select: none;
+}
+
+/* The zoom level sits between the two step buttons and must not wobble as it
+   changes, so it has a floor width and tabular figures. */
+.chat-figure-zoom-level {
+  min-width: 44px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ─── Flow figures — declarative flowcharts (`flowDiagram.ts`) ───────────────
    Same card, same sizing rules as mermaid: 12px breathing room, and a graph
    more than ~2.5× the card wide keeps its natural width and scrolls. The SVG

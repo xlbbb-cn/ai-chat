@@ -54,6 +54,9 @@ src/                       # React 19 + TS frontend
                            # and the undrawn-figure placeholder
   utils/figureCard.ts      # `.chat-figure` card (sanitised SVG, three.js
                            # canvas, sandboxed frame), save action, card cache
+  utils/diagramZoom.ts    # zoom + pan arithmetic for 2D diagram cards; ZoomMemory keeps a card's level across a cache eviction
+                           # (Ctrl+wheel, drag, `−`/`%`/`+` buttons); the
+                           # transform sits on a stage div, never the viewBox
   utils/htmlFigure.ts      # `<html-fig>`: the sandboxed frame document (CSP,
                            # token `:root`, height reporter) + the standalone
                            # document a save writes

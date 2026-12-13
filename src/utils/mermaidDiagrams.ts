@@ -28,6 +28,7 @@
 import { t as text } from "../i18n";
 import {
   addButton,
+  addZoomControls,
   createCardFrame,
   figurePlaceholder,
   registerFigureSave,
@@ -482,6 +483,8 @@ function buildCard(spec: DiagramSpec, index: number, slotKey: string): DiagramHa
   let queued = false;
   /** The box held while Mermaid renders; null once a diagram is on screen. */
   let placeholder: FigurePlaceholder | null = null;
+  /** Zoom state outlives the SVG node: a theme switch re-renders it. */
+  let zoom: { rebind: (svg: SVGSVGElement) => void; dispose: () => void } | null = null;
 
   function paint(): void {
     if (busy) {
@@ -510,6 +513,8 @@ function buildCard(spec: DiagramSpec, index: number, slotKey: string): DiagramHa
         svg.setAttribute("role", "img");
         svg.setAttribute("aria-label", figure.getAttribute("aria-label") ?? "");
         fitDiagram(svg, viewport);
+        if (zoom) zoom.rebind(svg);
+        else zoom = addZoomControls(parts, svg, hashSource(spec.source));
         figure.dataset.figureState = "ready";
         syncSaveButton();
         placeholder?.settle();

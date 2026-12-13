@@ -40,6 +40,14 @@ import {
   readFigureTokens,
 } from "./htmlFigure";
 import { parseFlow, renderFlowSvg, resolveFlowPalette } from "./flowDiagram";
+import {
+  MAX_ZOOM,
+  MIN_ZOOM,
+  ZOOM_STEP,
+  ZoomMemory,
+  attachDiagramZoom,
+  zoomPercent,
+} from "./diagramZoom";
 import { parseFileTarget, parseWebTarget, pathOf } from "./linkTarget";
 import { expandSlots, hashSource, slotHost } from "./slotTokens";
 import { sanitizeSvg } from "./svgSanitize";
@@ -102,6 +110,8 @@ interface FigureHandle {
 const MAX_CACHED = 48;
 
 const cache = new Map<string, FigureHandle>();
+/** Zoom levels outlive the card cache; see `ZoomMemory`. */
+const zoomMemory = new ZoomMemory(MAX_CACHED);
 const pendingDisposals = new Map<string, object>();
 
 /**
@@ -291,6 +301,70 @@ export function addButton(
   });
   parent.appendChild(button);
   return button;
+}
+
+/**
+ * Put a 2D drawing under zoom and pan, and add the buttons for it.
+ *
+ * The SVG is wrapped in a stage `div` that carries the transform, for two
+ * reasons: the SVG keeps its `viewBox` (so a saved PNG is still the whole
+ * drawing, see `diagramZoom.ts`), and the inline `width` / `max-width` that
+ * `fitDiagram` writes keep working unchanged on the SVG itself.
+ *
+ * `onZoom` is called after every view change, so a card can keep anything
+ * derived from the level in step. The returned value is kept by the card and
+ * handed a new SVG after a re-render (`rebind`).
+ */
+export function addZoomControls(
+  parts: CardFrame,
+  svg: SVGSVGElement,
+  zoomKey?: string,
+): { rebind: (svg: SVGSVGElement) => void; dispose: () => void } {
+  const stage = document.createElement("div");
+  stage.className = "chat-figure-stage";
+  svg.replaceWith(stage);
+  stage.appendChild(svg);
+  /** Wrap a freshly rendered SVG in the stage again (a re-render replaced it). */
+  const wrap = (next: SVGSVGElement): void => {
+    if (next.parentElement === stage) return;
+    next.replaceWith(stage);
+    stage.replaceChildren(next);
+  };
+
+  // Appended in reading order, then moved in front of the save button as a
+  // group, so the zoom controls sit left of the card's own action.
+  const minus = addButton(parts.actions, "\u2212", "chat-figure-zoom-out", () => {
+    zoom.step(1 / ZOOM_STEP);
+  });
+  const level = addButton(parts.actions, "100%", "chat-figure-zoom-level", () => {
+    zoom.home();
+  });
+  const plus = addButton(parts.actions, "+", "chat-figure-zoom-in", () => {
+    zoom.step(ZOOM_STEP);
+  });
+  parts.actions.prepend(minus, level, plus);
+
+  const sync = (): void => {
+    const percent = zoomPercent(zoom.zoom());
+    level.textContent = `${percent}%`;
+    level.setAttribute("aria-label", text("figure.zoomLevel", { percent }));
+    level.title = text("figure.actualSize");
+    minus.disabled = zoom.zoom() <= MIN_ZOOM;
+    plus.disabled = zoom.zoom() >= MAX_ZOOM;
+  };
+
+  const zoom = attachDiagramZoom(
+    { viewport: parts.viewport, stage, svg, wrap },
+    {
+      onChange: () => {
+        sync();
+        if (zoomKey) zoomMemory.write(zoomKey, zoom.zoom());
+      },
+      initial: { zoom: zoomKey ? zoomMemory.read(zoomKey) : 1 },
+    },
+  );
+  sync();
+  return { rebind: zoom.rebind, dispose: zoom.dispose };
 }
 
 /**
@@ -616,6 +690,7 @@ function buildSvgCard(spec: FigureSpec, index: number, slotKey: string): FigureH
   // Fill the card width; the viewBox keeps the drawing's aspect ratio.
   svg.removeAttribute("height");
   svg.setAttribute("width", "100%");
+  addZoomControls(parts, svg, hashSource(spec.source));
   parts.figure.dataset.figureState = "ready";
 
   const png = (): Promise<string> =>
@@ -847,6 +922,8 @@ function buildFlowCard(spec: FigureSpec, index: number, slotKey: string): Figure
   let busy = false;
   let queued = false;
   let disposed = false;
+  /** Zoom state outlives the SVG node: a theme switch re-renders it. */
+  let zoom: { rebind: (svg: SVGSVGElement) => void; dispose: () => void } | null = null;
 
   const paint = (): void => {
     if (disposed) return;
@@ -871,6 +948,8 @@ function buildFlowCard(spec: FigureSpec, index: number, slotKey: string): Figure
         svg.classList.add("chat-figure-svg");
         parts.viewport.replaceChildren(svg);
         fitFlowDiagram(svg, parts.viewport, parts.figure);
+        if (zoom) zoom.rebind(svg);
+        else zoom = addZoomControls(parts, svg, hashSource(spec.source));
         parts.figure.dataset.figureState = "ready";
         placeholder.settle();
       })
@@ -905,6 +984,7 @@ function buildFlowCard(spec: FigureSpec, index: number, slotKey: string): Figure
       disposed = true;
       placeholder.stop();
       themeRedraws.delete(redraw);
+      zoom?.dispose();
     },
   };
 }

@@ -431,6 +431,10 @@ const en = {
     saved: "Saved · {path}",
     saveFailed: "Save failed",
     resetView: "Reset view",
+    zoomIn: "Zoom in",
+    zoomOut: "Zoom out",
+    zoomLevel: "Zoom: {percent}%",
+    actualSize: "Actual size",
     saveAll: "Save all figures",
     openFolder: "Open figures folder",
     webglUnavailable:
