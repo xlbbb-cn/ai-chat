@@ -682,19 +682,57 @@ fn clean_split_boundaries_exclude_tool_rounds() {
 
 #[test]
 fn summary_trim_count_verifies_the_boundary() {
-    let boundary = "the last covered message";
-    assert_eq!(summary_trim_count(2, boundary, Some(boundary)), Some(2));
+    let boundary = "the last covered message".to_string();
+    let tail = [boundary.clone()];
+    assert_eq!(summary_trim_count(2, &boundary, &tail), Some(2));
     // Mismatch (history edited) → no trim.
     assert_eq!(
-        summary_trim_count(2, boundary, Some("something else")),
+        summary_trim_count(2, &boundary, &["something else".to_string()]),
         None
     );
     // Covered beyond the history → no trim.
-    assert_eq!(summary_trim_count(2, boundary, None), None);
+    assert_eq!(summary_trim_count(2, &boundary, &[]), None);
     // Legacy summary without coverage → no trim.
-    assert_eq!(summary_trim_count(0, "", Some(boundary)), None);
+    assert_eq!(summary_trim_count(0, "", &tail), None);
     // Empty boundary is unverifiable → no trim.
-    assert_eq!(summary_trim_count(2, "   ", Some(boundary)), None);
+    assert_eq!(summary_trim_count(2, "   ", &tail), None);
+}
+
+#[test]
+fn summary_trim_count_checks_every_anchor() {
+    // Three anchors pin the role/text sequence, so a coverage count that
+    // drifted by one lands on the OTHER copy of a repeated short message.
+    let boundary = join_boundary_anchors(&[
+        "u1".to_string(),
+        "a1".to_string(),
+        "继续".to_string(),
+    ]);
+    let good = [
+        "u1".to_string(),
+        "a1".to_string(),
+        "继续".to_string(),
+    ];
+    assert_eq!(summary_trim_count(3, &boundary, &good), Some(3));
+
+    // Same last message, wrong predecessor: a single-anchor check would have
+    // accepted this and trimmed one message of live context.
+    let shifted = [
+        "x0".to_string(),
+        "u1".to_string(),
+        "a1".to_string(),
+    ];
+    assert_eq!(summary_trim_count(3, &boundary, &shifted), None);
+
+    // A legacy row (one anchor, no separator) still verifies.
+    assert_eq!(
+        summary_trim_count(1, "继续", &["继续".to_string()]),
+        Some(1)
+    );
+    // Fewer covered messages than anchors: compare the newest ones only.
+    assert_eq!(
+        summary_trim_count(1, &boundary, &["继续".to_string()]),
+        Some(1)
+    );
 }
 
 #[test]
@@ -737,16 +775,110 @@ fn transcript_renders_tool_rounds_with_their_identity() {
 }
 
 #[test]
-fn cap_transcript_keeps_the_tail_at_a_line_boundary() {
+fn cap_transcript_keeps_both_the_opening_and_the_tail() {
     let short = "short transcript";
-    assert_eq!(cap_transcript(short), short);
+    assert_eq!(cap_transcript(short, CONTEXT_SUMMARY_INPUT_CHARS), short);
 
-    let long = "line\n".repeat(30_000);
-    let capped = cap_transcript(&long);
-    assert!(capped.starts_with("(earlier messages omitted)"));
-    assert!(capped.chars().count() <= CONTEXT_SUMMARY_INPUT_CHARS + 64);
-    // The tail survives and the cut landed on a line boundary.
+    // The opening request is exactly what the old head-dropping cap lost.
+    let mut long = String::from("[user] build the importer for the CNC viewer\n\n");
+    for _ in 0..30_000 {
+        long.push_str("line\n");
+    }
+    let capped = cap_transcript(&long, 1_000);
+    assert!(capped.starts_with("[user] build the importer"));
+    assert!(capped.contains("characters of the middle were omitted"));
     assert!(capped.trim_end().ends_with("line"));
+    assert!(capped.chars().count() <= 1_000 + 128);
+}
+
+#[test]
+fn summary_input_budget_scales_with_the_window() {
+    // A large window keeps the historical ceiling; a small one has to shrink,
+    // or the summary request itself is rejected on the model it was meant to
+    // rescue.
+    assert_eq!(
+        context_summary_input_chars(1_048_576),
+        CONTEXT_SUMMARY_INPUT_CHARS
+    );
+    assert_eq!(
+        context_summary_input_chars(262_100),
+        CONTEXT_SUMMARY_INPUT_CHARS
+    );
+    let small = context_summary_input_chars(32_768);
+    assert!(small < CONTEXT_SUMMARY_INPUT_CHARS);
+    assert!(small >= CONTEXT_SUMMARY_MIN_INPUT_CHARS);
+    assert_eq!(
+        context_summary_input_chars(4_096),
+        CONTEXT_SUMMARY_MIN_INPUT_CHARS
+    );
+    assert_eq!(context_summary_input_chars(0), CONTEXT_SUMMARY_MIN_INPUT_CHARS);
+}
+
+#[test]
+fn estimate_counts_cjk_denser_than_ascii() {
+    let cjk = "这是一段中文提示词，共二十个字。".repeat(10);
+    let ascii = "a".repeat(160);
+    assert_eq!(cjk.chars().count(), 160);
+    // One token per wide character — never the 40 an ASCII-only estimate gives.
+    assert_eq!(estimate_text_tokens(&cjk), 160);
+    assert_eq!(estimate_text_tokens(&ascii), 40);
+    // ... and the prompt estimate routes through it.
+    let messages = vec![json!({ "role": "user", "content": cjk })];
+    assert_eq!(estimate_prompt_tokens(&messages, &[]), 160);
+}
+
+#[test]
+fn accept_summary_guards_the_replacement() {
+    let complete = SUMMARY_SECTION_TITLES
+        .iter()
+        .enumerate()
+        .map(|(index, title)| format!("{}. {title}: detail", index + 1))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(accept_summary("stop", &complete).is_ok());
+    // A numbered heading survives translation, so the gate does not punish a
+    // Chinese answer.
+    let translated = complete.replace("Primary Request and Intent", "主要请求与意图");
+    assert!(accept_summary("stop", &translated).is_ok());
+    // The section that lost its tail is exactly the one a `length` cut eats.
+    assert_eq!(
+        accept_summary("length", &complete).unwrap_err(),
+        "truncated by the output cap"
+    );
+    assert_eq!(accept_summary("cancelled", &complete).unwrap_err(), "cancelled");
+    assert_eq!(accept_summary("stop", "too short").unwrap_err(), "degenerate answer");
+    let structureless = "x".repeat(CONTEXT_SUMMARY_MIN_CHARS + 20);
+    assert_eq!(
+        accept_summary("stop", &structureless).unwrap_err(),
+        "missing sections"
+    );
+}
+
+#[test]
+fn clip_summary_keeps_the_actionable_tail() {
+    let mut text = String::from("1. Primary Request and Intent: keep me\n");
+    for index in 0..2_000 {
+        text.push_str(&format!("filler line {index}\n"));
+    }
+    text.push_str("9. Next Step: run the test");
+    let clipped = clip_summary(&text, 1_000);
+    assert!(clipped.starts_with("1. Primary Request and Intent: keep me"));
+    assert!(clipped.contains("characters omitted"));
+    assert!(clipped.trim_end().ends_with("9. Next Step: run the test"));
+    assert!(clipped.chars().count() <= 1_000 + 128);
+    // Short text is untouched.
+    assert_eq!(clip_summary("1. tiny", 1_000), "1. tiny");
+}
+
+#[test]
+fn prompt_contains_every_section_title() {
+    for title in SUMMARY_SECTION_TITLES {
+        assert!(
+            CONTEXT_SUMMARY_SYSTEM_PROMPT.contains(title),
+            "section title missing from the summary prompt: {title}"
+        );
+    }
+    assert_eq!(summary_section_count(CONTEXT_SUMMARY_SYSTEM_PROMPT), 9);
 }
 
 #[test]
@@ -776,7 +908,7 @@ fn split_keeps_tool_rounds_together_and_counts_frontend_messages() {
 }
 
 #[test]
-fn split_advances_past_an_incomplete_tool_round() {
+fn split_keeps_a_non_empty_tail_when_the_round_ends_on_a_tool_result() {
     let messages = vec![
         json!({ "role": "user", "content": "u1" }),
         json!({ "role": "assistant", "content": "a1" }),
@@ -790,11 +922,180 @@ fn split_advances_past_an_incomplete_tool_round() {
         json!({ "role": "tool", "tool_call_id": "c", "content": "r" }),
     ];
     let split = split_context_for_compression(messages, 2);
-    // The recent window may not start inside the tool round, so the whole
-    // array is summarized rather than keeping an orphaned assistant.
+    // The tail may not START inside the tool round, so the split walks BACK:
+    // the user's live request stays verbatim in `recent` (with its whole
+    // round) and only the settled part is summarized. Summarizing everything
+    // would have retried the request with a summary and no question.
+    assert_eq!(split.recent.len(), 3);
+    assert_eq!(split.recent[0]["content"], json!("u2"));
+    assert!(is_clean_split_boundary(&split.recent[0]));
+    assert_eq!(split.older.len(), 2);
+    assert_eq!(split.covered_frontend, 2);
+    // Both covered frontend messages become anchors, oldest first.
+    assert_eq!(boundary_anchors(&split.boundary_text), vec!["u1", "a1"]);
+}
+
+#[test]
+fn split_keeps_per_turn_blocks_out_of_the_static_head() {
+    let messages = vec![
+        json!({ "role": "system", "content": "sys prompt" }),
+        json!({ "role": "user", "content": "INTERNAL CONTEXT - ACTIVE SKILLS (root: x)." }),
+        json!({ "role": "user", "content": "u1" }),
+        json!({ "role": "assistant", "content": "a1" }),
+        json!({ "role": "user", "content": "u2" }),
+        json!({ "role": "assistant", "content": "a2" }),
+        json!({ "role": "system", "content": format!("{CONTEXT_TURN_MARKER}\nclock") }),
+        json!({ "role": "system", "content": format!("{CONTEXT_MISSION_MARKER}\nmission") }),
+        json!({ "role": "user", "content": "u3" }),
+    ];
+    let split = split_context_for_compression(messages, 2);
+    // Only the stable head stays pinned: the system prompt and the skills
+    // block. The clock note and the mission report are per-turn scaffolding and
+    // must sit AFTER the summary, never in front of the cached prefix.
+    assert_eq!(split.pinned.len(), 2);
+    assert_eq!(split.tail_blocks.len(), 2);
+    assert!(split.tail_blocks[0]["content"]
+        .as_str()
+        .unwrap()
+        .starts_with(CONTEXT_TURN_MARKER));
+    assert!(split.tail_blocks[1]["content"]
+        .as_str()
+        .unwrap()
+        .starts_with(CONTEXT_MISSION_MARKER));
+}
+
+#[test]
+fn only_system_scaffolding_is_a_tail_block() {
+    assert!(is_tail_context_block(&json!({
+        "role": "system",
+        "content": format!("{CONTEXT_MISSION_MARKER}\nmission")
+    })));
+    assert!(!is_tail_context_block(&json!({
+        "role": "system",
+        "content": "the real system prompt"
+    })));
+    assert!(!is_tail_context_block(&json!({
+        "role": "user",
+        "content": format!("{CONTEXT_TURN_MARKER}\nnot a system block")
+    })));
+}
+
+#[test]
+fn split_reports_no_split_when_no_clean_boundary_exists() {
+    let call = json!({
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [{ "id": "c", "type": "function",
+            "function": { "name": "f", "arguments": "{}" } }]
+    });
+    let messages = vec![
+        call.clone(),
+        json!({ "role": "tool", "tool_call_id": "c", "content": "r1" }),
+        json!({ "role": "tool", "tool_call_id": "c", "content": "r2" }),
+        json!({ "role": "tool", "tool_call_id": "c", "content": "r3" }),
+    ];
+    let split = split_context_for_compression(messages, 1);
+    // Nothing here may START a kept window, so the tail comes out empty and
+    // the pass is refused instead of replacing the whole prompt with a
+    // summary that would carry the live request off with it.
     assert!(split.recent.is_empty());
-    assert_eq!(split.older.len(), 5);
-    assert_eq!(split.covered_frontend, 3);
+    assert_eq!(split.older.len(), 4);
+    assert!(!compression_is_worthwhile(
+        &split.older,
+        &split.recent,
+        CompressionTrigger::Window,
+        split.covered_frontend,
+    ));
+}
+
+#[test]
+fn compression_is_not_worthwhile_below_the_minimum() {
+    let older = vec![
+        json!({ "role": "user", "content": "u1" }),
+        json!({ "role": "user", "content": "u2" }),
+        json!({ "role": "user", "content": "u3" }),
+        json!({ "role": "user", "content": "u4" }),
+    ];
+    let recent = vec![json!({ "role": "user", "content": "tail" })];
+    assert_eq!(older.len(), CONTEXT_MIN_COMPRESS_MESSAGES);
+    assert!(compression_is_worthwhile(
+        &older,
+        &recent,
+        CompressionTrigger::Window,
+        0
+    ));
+    // One message short of the floor: a full summary call plus a cold
+    // re-prefill would buy less than it costs.
+    assert!(!compression_is_worthwhile(
+        &older[..older.len() - 1],
+        &recent,
+        CompressionTrigger::Window,
+        0
+    ));
+    // No kept window at all is never a valid pass.
+    assert!(!compression_is_worthwhile(
+        &older,
+        &[],
+        CompressionTrigger::Window,
+        0
+    ));
+    // A model switch with nothing new since the last summary must NOT
+    // re-summarize an already-summarized transcript (each pass is lossy).
+    assert!(!compression_is_worthwhile(
+        &older,
+        &recent,
+        CompressionTrigger::ModelSwitch,
+        CONTEXT_SWITCH_MIN_NEW_MESSAGES - 1
+    ));
+    assert!(compression_is_worthwhile(
+        &older,
+        &recent,
+        CompressionTrigger::ModelSwitch,
+        CONTEXT_SWITCH_MIN_NEW_MESSAGES
+    ));
+}
+
+#[test]
+fn count_frontend_messages_ignores_a_backend_interim_assistant() {
+    let messages = vec![
+        json!({ "role": "user", "content": "u1" }),
+        json!({ "role": "assistant", "content": "interim answer" }),
+        json!({
+            "role": "user",
+            "content": format!("{CONTEXT_CONTINUE_MARKER}\nkeep going")
+        }),
+        json!({ "role": "assistant", "content": "final answer" }),
+    ];
+    let (covered, anchors) = count_frontend_messages(&messages);
+    // u1 + the turn-ending assistant; the interim reply is not a turn end, so
+    // it must not shift the coverage past the real boundary.
+    assert_eq!(covered, 2);
+    assert_eq!(anchors.last().map(String::as_str), Some("final answer"));
+}
+
+#[test]
+fn count_frontend_messages_counts_a_turn_ending_assistant() {
+    let ending = vec![
+        json!({ "role": "user", "content": "u1" }),
+        json!({ "role": "assistant", "content": "answer one" }),
+    ];
+    let (covered, anchors) = count_frontend_messages(&ending);
+    assert_eq!(covered, 2);
+    assert_eq!(anchors.last().map(String::as_str), Some("answer one"));
+
+    // The same reply followed by a background result is a HOLD, not a turn
+    // end: the UI history never had it as its own message.
+    let held = vec![
+        json!({ "role": "user", "content": "u1" }),
+        json!({ "role": "assistant", "content": "holding for the background task" }),
+        json!({
+            "role": "user",
+            "content": format!("{BACKGROUND_RESULT_PREFIX}\nresult")
+        }),
+    ];
+    let (covered, anchors) = count_frontend_messages(&held);
+    assert_eq!(covered, 1);
+    assert_eq!(anchors.last().map(String::as_str), Some("u1"));
 }
 
 #[test]
@@ -803,12 +1104,39 @@ fn rebuild_places_the_summary_as_a_user_message() {
         vec![json!({ "role": "system", "content": "sys" })],
         Some("summary body".to_string()),
         None,
+        Vec::new(),
         vec![json!({ "role": "user", "content": "tail" })],
     );
     assert_eq!(rebuilt.len(), 3);
     assert_eq!(rebuilt[1]["role"], json!("user"));
     let content = rebuilt[1]["content"].as_str().unwrap();
     assert_eq!(extract_summary_body(content).as_deref(), Some("summary body"));
+}
+
+#[test]
+fn rebuild_keeps_per_turn_blocks_after_the_summary() {
+    let rebuilt = rebuild_context_messages(
+        vec![json!({ "role": "system", "content": "sys" })],
+        Some("summary body".to_string()),
+        Some(json!({ "role": "system", "content": format!("{CONTEXT_TODO_MARKER}\ntodo") })),
+        vec![json!({ "role": "system", "content": format!("{CONTEXT_MISSION_MARKER}\nmission") })],
+        vec![json!({ "role": "user", "content": "tail" })],
+    );
+    // static head → summary → todo → per-turn scaffolding → kept window
+    assert_eq!(rebuilt.len(), 5);
+    assert!(rebuilt[1]["content"]
+        .as_str()
+        .unwrap()
+        .starts_with(CONTEXT_SUMMARY_MARKER));
+    assert!(rebuilt[2]["content"]
+        .as_str()
+        .unwrap()
+        .starts_with(CONTEXT_TODO_MARKER));
+    assert!(rebuilt[3]["content"]
+        .as_str()
+        .unwrap()
+        .starts_with(CONTEXT_MISSION_MARKER));
+    assert_eq!(rebuilt[4]["content"], json!("tail"));
 }
 
 #[test]
@@ -1017,11 +1345,13 @@ fn estimate_prompt_tokens_counts_messages_and_tools() {
         json!({ "role": "assistant", "content": "ijkl" }),
     ];
     let tools = vec![json!({ "type": "function", "function": { "name": "t", "description": "xy" } })];
-    let expected_chars = 12 + tools[0].to_string().chars().count();
-    assert_eq!(
-        estimate_prompt_tokens(&messages, &tools),
-        expected_chars / TOKEN_ESTIMATE_CHARS_PER_TOKEN
-    );
+    // ASCII rounds up PER STRING (3 + 1 + the tool JSON) instead of once over
+    // the total, so a short message is never free; a wide character counts as
+    // a full token, which is what makes a Chinese prompt estimate honest.
+    let per =
+        |chars: usize| (chars + TOKEN_ESTIMATE_CHARS_PER_TOKEN - 1) / TOKEN_ESTIMATE_CHARS_PER_TOKEN;
+    let expected = per(8) + per(4) + per(tools[0].to_string().chars().count());
+    assert_eq!(estimate_prompt_tokens(&messages, &tools), expected);
     assert_eq!(estimate_prompt_tokens(&[], &[]), 0);
 }
 

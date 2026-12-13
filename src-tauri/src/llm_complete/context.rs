@@ -66,58 +66,89 @@ pub(crate) fn extract_summary_body(content: &str) -> Option<String> {
     }
 }
 
+/// Does this text carry a backend-generated notice prefix? Those user-role
+/// messages only ever exist inside the live request — the UI history never
+/// sees them — so nothing that counts UI messages may treat them as turns.
+/// One list for both callers (`is_frontend_user_message` classifies a
+/// message, `count_frontend_messages` looks at the message that FOLLOWS an
+/// assistant reply) so the two can never drift apart.
+pub(crate) fn is_backend_control_user_text(text: &str) -> bool {
+    text.starts_with(MID_TURN_INJECTION_PREFIX)
+        || text.starts_with(BACKGROUND_RESULT_PREFIX)
+        || text.starts_with(CONTEXT_BUDGET_MARKER)
+        || text.starts_with(CONTEXT_CONTINUE_MARKER)
+        || text.starts_with(CONTEXT_LENGTH_MARKER)
+        || text.starts_with(CONTEXT_GOAL_MARKER)
+        || text.starts_with(CONTEXT_DELIVERABLE_MARKER)
+}
+
+/// A user-role message the user never wrote: mid-turn injection, background
+/// result, turn-budget marker, post-compression continuation nudge,
+/// output-truncation continuation, goal-loop nudge, deliverable reminder.
+pub(crate) fn is_backend_control_user(msg: &Value) -> bool {
+    msg.get("role").and_then(|v| v.as_str()) == Some("user")
+        && is_backend_control_user_text(&content_to_text(
+            msg.get("content").unwrap_or(&Value::Null),
+        ))
+}
+
 /// Is this user-role message one the USER actually wrote, as opposed to a
 /// backend-generated notice? Pinned blocks (skills context, summaries, todo
-/// lists, mission reports) are classified before this check; what remains to
-/// exclude are the mid-turn injection, background results, the turn-budget
-/// marker, the post-compression continuation nudge, the output-truncation
-/// continuation and the goal-loop nudge — each with a stable text prefix.
+/// lists, mission reports) are classified before this check.
 pub(crate) fn is_frontend_user_message(msg: &Value) -> bool {
-    if msg.get("role").and_then(|v| v.as_str()) != Some("user") {
-        return false;
-    }
-    let text = content_to_text(msg.get("content").unwrap_or(&Value::Null));
-    !text.starts_with(MID_TURN_INJECTION_PREFIX)
-        && !text.starts_with(BACKGROUND_RESULT_PREFIX)
-        && !text.starts_with(CONTEXT_BUDGET_MARKER)
-        && !text.starts_with(CONTEXT_CONTINUE_MARKER)
-        && !text.starts_with(CONTEXT_LENGTH_MARKER)
-        && !text.starts_with(CONTEXT_GOAL_MARKER)
-        && !text.starts_with(CONTEXT_DELIVERABLE_MARKER)
+    msg.get("role").and_then(|v| v.as_str()) == Some("user") && !is_backend_control_user(msg)
 }
 
 /// Count the frontend (UI) messages inside a message slice — the coverage a
 /// persisted summary stands in for — and record the flattened prefix of the
-/// LAST one. That boundary text is what a later turn re-verifies before
-/// dropping the covered prefix of its history.
-pub(crate) fn count_frontend_messages(messages: &[Value]) -> (usize, String) {
+/// newest few. Those anchored prefixes are what a later turn re-verifies
+/// before dropping the covered prefix of its history — one anchor alone could
+/// be satisfied by a repeated short message at the wrong index.
+pub(crate) fn count_frontend_messages(messages: &[Value]) -> (usize, Vec<String>) {
     let mut covered = 0usize;
-    let mut boundary = String::new();
-    for msg in messages {
+    let mut anchors: Vec<String> = Vec::new();
+    for (index, msg) in messages.iter().enumerate() {
         let is_frontend = match msg.get("role").and_then(|v| v.as_str()) {
             Some("user") => is_frontend_user_message(msg),
             // Assistant messages without tool calls: the UI history carries
-            // one final assistant message per turn. Backend-only interim
-            // messages (background holds) can slip in here — the boundary
-            // verification turns any such miscount into a SAFE fallback
-            // (summary discarded, full history replayed), never into lost
-            // context.
-            Some("assistant") => msg
-                .get("tool_calls")
-                .and_then(|v| v.as_array())
-                .map(|calls| calls.is_empty())
-                .unwrap_or(true),
+            // ONE final assistant message per turn. A backend-only interim
+            // reply is NOT a turn end — the post-compression continuation
+            // nudge is preceded by exactly one — and the UI history has a
+            // single assistant row for the whole turn, so counting it would
+            // push `covered` one past the real boundary and make the next
+            // turn discard the fresh summary. Recognized by the control
+            // message that follows: a real turn end is followed by nothing,
+            // or by the next turn's real user message.
+            Some("assistant") => {
+                let no_calls = msg
+                    .get("tool_calls")
+                    .and_then(|v| v.as_array())
+                    .map(|calls| calls.is_empty())
+                    .unwrap_or(true);
+                no_calls
+                    && !messages
+                        .get(index + 1)
+                        .map(is_backend_control_user)
+                        .unwrap_or(false)
+            }
             _ => false,
         };
         if is_frontend {
             covered += 1;
-            boundary = truncate_text(
+            anchors.push(truncate_text(
                 &flatten_text(&content_to_text(msg.get("content").unwrap_or(&Value::Null))),
                 CONTEXT_LEDGER_MSG_CHARS,
-            );
+            ));
+            // Only the newest few are kept: they are the anchors the next turn
+            // re-verifies, so a coverage count that drifted by one lands on the
+            // wrong message and fails — which is what a single anchor could not
+            // promise once a conversation repeats a short message.
+            if anchors.len() > CONTEXT_BOUNDARY_ANCHORS {
+                anchors.remove(0);
+            }
         }
     }
-    (covered, boundary)
+    (covered, anchors)
 }
 
 /// May a persisted summary replace the first `covered` messages of the
@@ -125,20 +156,48 @@ pub(crate) fn count_frontend_messages(messages: &[Value]) -> (usize, String) {
 /// `boundary` come from the saved row, `boundary_message_text` is the raw
 /// text of `history[covered - 1]` (None when covered runs past the history —
 /// the summary is stale). Returns the trim count on a verified match.
+pub(crate) fn join_boundary_anchors(anchors: &[String]) -> String {
+    let separator = CONTEXT_BOUNDARY_SEPARATOR.to_string();
+    anchors.join(&separator)
+}
+
+/// Split a persisted boundary back into its anchors. A row written before the
+/// anchors existed holds a single anchor with no separator and verifies
+/// through the same code path.
+pub(crate) fn boundary_anchors(boundary: &str) -> Vec<&str> {
+    boundary
+        .split(CONTEXT_BOUNDARY_SEPARATOR)
+        .filter(|anchor| !anchor.trim().is_empty())
+        .collect()
+}
+
 pub(crate) fn summary_trim_count(
     covered: usize,
     boundary: &str,
-    boundary_message_text: Option<&str>,
+    tail_texts: &[String],
 ) -> Option<usize> {
-    if covered == 0 || boundary.trim().is_empty() {
+    if covered == 0 {
         return None;
     }
-    let text = flatten_text(boundary_message_text?);
-    if text.starts_with(boundary.trim()) {
-        Some(covered)
-    } else {
-        None
+    let anchors = boundary_anchors(boundary);
+    if anchors.is_empty() {
+        return None;
     }
+    // Align on the RIGHT: the anchors are the LAST covered messages, so a
+    // shorter tail (covered smaller than the anchor count) compares its most
+    // recent entries. No comparable message at all means the summary is stale.
+    let take = anchors.len().min(tail_texts.len());
+    if take == 0 {
+        return None;
+    }
+    let anchors = &anchors[anchors.len() - take..];
+    let tail = &tail_texts[tail_texts.len() - take..];
+    for (anchor, text) in anchors.iter().zip(tail) {
+        if !flatten_text(text).starts_with(anchor.trim()) {
+            return None;
+        }
+    }
+    Some(covered)
 }
 
 /// A recent window may only start on a message that is not itself part of a
@@ -156,6 +215,40 @@ pub(crate) fn is_clean_split_boundary(msg: &Value) -> bool {
         .map(|calls| !calls.is_empty())
         .unwrap_or(false);
     !has_calls
+}
+
+/// Is this message per-turn scaffolding rather than a stable context block?
+/// The clock/agent note and the mission report are rebuilt every turn, so a
+/// compression has to keep them AFTER the summary (see `ContextSplit`).
+pub(crate) fn is_tail_context_block(msg: &Value) -> bool {
+    if msg.get("role").and_then(|v| v.as_str()) != Some("system") {
+        return false;
+    }
+    let content = content_to_text(msg.get("content").unwrap_or(&Value::Null));
+    content.starts_with(CONTEXT_TURN_MARKER) || content.starts_with(CONTEXT_MISSION_MARKER)
+}
+
+/// Is one compression pass worth its cost? A pass needs a non-empty recent
+/// window (an empty tail means the live request would be summarized away) and
+/// enough material in `older` to gain anything: rewriting the whole prompt —
+/// one summary call plus a cold re-prefill — to age out one or two messages
+/// costs more than it saves. A model switch additionally has to find NEW
+/// material, because its transcript is mostly the existing summary already.
+pub(crate) fn compression_is_worthwhile(
+    older: &[Value],
+    recent: &[Value],
+    trigger: CompressionTrigger,
+    newly_covered_frontend: usize,
+) -> bool {
+    if older.is_empty() || recent.is_empty() || older.len() < CONTEXT_MIN_COMPRESS_MESSAGES {
+        return false;
+    }
+    match trigger {
+        CompressionTrigger::Window => true,
+        CompressionTrigger::ModelSwitch => {
+            newly_covered_frontend >= CONTEXT_SWITCH_MIN_NEW_MESSAGES
+        }
+    }
 }
 
 pub(crate) fn merge_summary_lines(existing_summary: Option<&str>, new_lines: &[String]) -> String {
@@ -183,6 +276,11 @@ pub(crate) fn merge_summary_lines(existing_summary: Option<&str>, new_lines: &[S
 
 /// Classification of one compression pass over the message list.
 pub(crate) struct ContextSplit {
+    /// Per-turn scaffolding blocks (`system` role, `INTERNAL CONTEXT - …`):
+    /// the clock/agent note and the mission report. Re-rendered every turn, so
+    /// they belong AFTER the summary — placing a block that changes constantly
+    /// in the static head invalidates the cached prefix from there on.
+    pub(crate) tail_blocks: Vec<Value>,
     /// System prompt + pinned INTERNAL CONTEXT blocks — always kept verbatim.
     pub(crate) pinned: Vec<Value>,
     /// Summarized region: user/assistant history INCLUDING tool rounds, so
@@ -205,6 +303,7 @@ pub(crate) fn split_context_for_compression(all_messages: Vec<Value>, keep_recen
     let mut pinned: Vec<Value> = Vec::new();
     let mut compressible: Vec<Value> = Vec::new();
     let mut existing_summary_body: Option<String> = None;
+    let mut tail_blocks: Vec<Value> = Vec::new();
     let mut todo_block: Option<Value> = None;
 
     for msg in all_messages {
@@ -230,7 +329,12 @@ pub(crate) fn split_context_for_compression(all_messages: Vec<Value>, keep_recen
             continue;
         }
 
-        if is_pinned_context_message(&msg) {
+        // Per-turn scaffolding goes to the TAIL bucket, never the static
+        // head: it is re-rendered every turn, so pinning it in front of the
+        // summary would undo the whole point of the tail placement.
+        if is_tail_context_block(&msg) {
+            tail_blocks.push(msg);
+        } else if is_pinned_context_message(&msg) {
             pinned.push(msg);
         } else {
             compressible.push(msg);
@@ -240,6 +344,7 @@ pub(crate) fn split_context_for_compression(all_messages: Vec<Value>, keep_recen
     if compressible.len() <= keep_recent + 2 {
         return ContextSplit {
             pinned,
+            tail_blocks,
             older: Vec::new(),
             recent: compressible,
             existing_summary_body,
@@ -249,16 +354,33 @@ pub(crate) fn split_context_for_compression(all_messages: Vec<Value>, keep_recen
         };
     }
 
-    let mut split_idx = compressible.len() - keep_recent;
+    // The kept window must never be empty. The last message of a live request
+    // is the user's current instruction; a split that walks past it would
+    // summarize the live request away and retry with a summary and no
+    // question. Scan forward as before, but when the tail holds no clean
+    // boundary at all, walk BACK: a window larger than `keep_recent` costs a
+    // few tokens, losing the request costs the turn. When even index 0 is not
+    // clean, `recent` becomes everything, `compression_is_worthwhile` refuses
+    // the pass and the prompt is left alone.
+    let floor = compressible.len() - keep_recent;
+    let mut split_idx = floor;
     while split_idx < compressible.len() && !is_clean_split_boundary(&compressible[split_idx]) {
         split_idx += 1;
     }
+    if split_idx >= compressible.len() {
+        split_idx = (0..floor)
+            .rev()
+            .find(|&index| is_clean_split_boundary(&compressible[index]))
+            .unwrap_or(compressible.len());
+    }
     let recent = compressible.split_off(split_idx);
     let older = compressible;
-    let (covered_frontend, boundary_text) = count_frontend_messages(&older);
+    let (covered_frontend, anchors) = count_frontend_messages(&older);
+    let boundary_text = join_boundary_anchors(&anchors);
 
     ContextSplit {
         pinned,
+        tail_blocks,
         older,
         recent,
         existing_summary_body,
@@ -276,9 +398,10 @@ pub(crate) fn rebuild_context_messages(
     pinned: Vec<Value>,
     existing_summary_body: Option<String>,
     todo_block: Option<Value>,
+    tail_blocks: Vec<Value>,
     rest: Vec<Value>,
 ) -> Vec<Value> {
-    let mut rebuilt = Vec::with_capacity(pinned.len() + rest.len() + 2);
+    let mut rebuilt = Vec::with_capacity(pinned.len() + tail_blocks.len() + rest.len() + 2);
     rebuilt.extend(pinned);
     if let Some(body) = existing_summary_body {
         rebuilt.push(json!({
@@ -289,6 +412,7 @@ pub(crate) fn rebuild_context_messages(
     if let Some(todo) = todo_block {
         rebuilt.push(todo);
     }
+    rebuilt.extend(tail_blocks);
     rebuilt.extend(rest);
     rebuilt
 }
@@ -370,22 +494,29 @@ pub(crate) fn build_summary_transcript(messages: &[Value]) -> String {
     out
 }
 
-/// Keep the transcript within the summarizer's input budget by dropping the
-/// OLDEST content (the tail matters most), cut at a line boundary.
-pub(crate) fn cap_transcript(transcript: &str) -> String {
+/// Keep the transcript within the summarizer's input budget by sampling BOTH
+/// ends, cut at line boundaries. They answer different questions: the opening
+/// holds the ORIGINAL request and the first files, the tail holds what was
+/// happening when compression fired. Dropping the head (the old behaviour)
+/// lost the intent permanently, because the summary replaces the region it
+/// summarized.
+pub(crate) fn cap_transcript(transcript: &str, budget_chars: usize) -> String {
     let total = transcript.chars().count();
-    if total <= CONTEXT_SUMMARY_INPUT_CHARS {
+    if total <= budget_chars {
         return transcript.to_string();
     }
-    let suffix: String = transcript
+    // A fifth for the opening, the rest for the tail minus the omission note.
+    let head_budget = (budget_chars / 5).max(1);
+    let tail_budget = budget_chars.saturating_sub(head_budget + 64);
+    let head: String = transcript.chars().take(head_budget).collect();
+    let head = head.rsplit_once('\n').map(|(line, _)| line).unwrap_or(&head);
+    let tail: String = transcript
         .chars()
-        .skip(total - CONTEXT_SUMMARY_INPUT_CHARS)
+        .skip(total.saturating_sub(tail_budget))
         .collect();
-    let trimmed = match suffix.split_once('\n') {
-        Some((_, rest)) => rest,
-        None => suffix.as_str(),
-    };
-    format!("(earlier messages omitted)\n\n{trimmed}")
+    let tail = tail.split_once('\n').map(|(_, rest)| rest).unwrap_or(&tail);
+    let omitted = total.saturating_sub(head.chars().count() + tail.chars().count());
+    format!("{head}\n\n(… {omitted} characters of the middle were omitted …)\n\n{tail}")
 }
 
 /// Mechanical fallback summarizer: one line per message. Tool rounds render
@@ -478,6 +609,86 @@ user addition written mid-turn — include the text inside it in section 6. \
 reflect their content in sections 7-9 where relevant, but do not count them as user messages.\n\n\
 Keep file paths, commands, identifiers and code references EXACT. Be dense and factual; no preamble, no closing remarks.";
 
+/// The nine numbered sections the summary prompt asks for, verbatim. A
+/// generated summary must carry most of them before it may replace the
+/// transcript (`accept_summary`), and a unit test asserts every title still
+/// appears in `CONTEXT_SUMMARY_SYSTEM_PROMPT` so the two cannot drift.
+pub(crate) const SUMMARY_SECTION_TITLES: [&str; 9] = [
+    "Primary Request and Intent",
+    "Key Technical Concepts",
+    "Files and Code Sections",
+    "Errors and Fixes",
+    "Problem Solving",
+    "All User Messages",
+    "Pending Tasks",
+    "Current Work",
+    "Next Step",
+];
+
+/// How many sections a generated summary actually carries. The prompt asks for
+/// numbered headings; the English titles are checked as a fallback so a
+/// heading the model reworded (or translated) still counts through its number.
+/// The larger of the two wins.
+pub(crate) fn summary_section_count(text: &str) -> usize {
+    let numbered = text
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim_start_matches(|c: char| matches!(c, '#' | '*' | '-' | '>' | ' '));
+            let mut chars = trimmed.chars();
+            matches!(chars.next(), Some('1'..='9'))
+                && matches!(chars.next(), Some('.' | ')' | '、' | ':' | '．'))
+        })
+        .count();
+    let titled = SUMMARY_SECTION_TITLES
+        .iter()
+        .filter(|title| text.contains(**title))
+        .count();
+    numbered.max(titled)
+}
+
+/// Does a generated answer qualify as the session summary? Everything it
+/// rejects falls through to the mechanical ledger, which never loses the
+/// region's facts. `length` is refused on principle: an answer cut by the
+/// output cap always lost its tail — pending tasks, current work, next step.
+pub(crate) fn accept_summary(finish_reason: &str, text: &str) -> Result<String, &'static str> {
+    if finish_reason == "cancelled" {
+        return Err("cancelled");
+    }
+    if finish_reason == "length" {
+        return Err("truncated by the output cap");
+    }
+    let text = text.trim();
+    if text.chars().count() < CONTEXT_SUMMARY_MIN_CHARS {
+        return Err("degenerate answer");
+    }
+    if summary_section_count(text) < CONTEXT_SUMMARY_MIN_SECTIONS {
+        return Err("missing sections");
+    }
+    Ok(clip_summary(text, CONTEXT_SUMMARY_MAX_CHARS))
+}
+
+/// Clip an over-long summary while keeping BOTH ends: the head carries the
+/// original intent and the file list, the tail carries sections 7-9 (pending
+/// tasks, current work, next step). A plain head truncation cut exactly the
+/// actionable end, silently.
+pub(crate) fn clip_summary(text: &str, max_chars: usize) -> String {
+    let total = text.chars().count();
+    if total <= max_chars {
+        return text.to_string();
+    }
+    let head_budget = max_chars * 3 / 5;
+    let tail_budget = max_chars.saturating_sub(head_budget + 64);
+    let head: String = text.chars().take(head_budget).collect();
+    let head = head.rsplit_once('\n').map(|(line, _)| line).unwrap_or(&head);
+    let tail: String = text
+        .chars()
+        .skip(total.saturating_sub(tail_budget))
+        .collect();
+    let tail = tail.split_once('\n').map(|(_, rest)| rest).unwrap_or(&tail);
+    let omitted = total.saturating_sub(head.chars().count() + tail.chars().count());
+    format!("{head}\n[… {omitted} characters omitted …]\n{tail}")
+}
+
 /// Everything the context compressor needs to run its (optional) LLM
 /// summarizer. The summary call reuses the main streaming helper with every
 /// UI event off: it is an internal step, never a chat turn of its own.
@@ -501,13 +712,34 @@ pub(crate) struct CoverageState {
     pub(crate) boundary: String,
 }
 
+/// Tokens the summary request itself spent. The summarizer streams with every
+/// UI event off, so without this the most expensive part of a compression —
+/// a full-price prompt of the whole older region — stays invisible in the
+/// usage gauge and in the request log.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct SummaryUsage {
+    pub(crate) prompt_tokens: u64,
+    pub(crate) completion_tokens: u64,
+    pub(crate) cached_tokens: Option<u64>,
+}
+
 /// Result of one successful compression pass.
+/// Why a compression pass runs. A window pass is size-driven and only needs
+/// material to work with; a model-switch pass must also find fresh material.
+#[derive(Clone, Copy)]
+pub(crate) enum CompressionTrigger {
+    Window,
+    ModelSwitch,
+}
+
 pub(crate) struct CompressionOutcome {
     pub(crate) summary: String,
     /// Total frontend messages covered (previous offset + this pass).
     pub(crate) covered_messages: usize,
     /// Boundary text to persist alongside the summary.
     pub(crate) boundary_text: String,
+    /// Real usage of the summary request (zero on the mechanical fallback).
+    pub(crate) summary_usage: SummaryUsage,
 }
 
 impl ContextCompressor<'_> {
@@ -515,9 +747,13 @@ impl ContextCompressor<'_> {
     /// cancellation, upstream failure or a degenerate answer — the caller
     /// then falls back to the mechanical line summarizer, so compression can
     /// never fail the turn.
-    pub(crate) async fn summarize(&self, transcript: &str, existing_summary: Option<&str>) -> Option<String> {
+    pub(crate) async fn summarize(
+        &self,
+        transcript: &str,
+        existing_summary: Option<&str>,
+    ) -> (Option<String>, SummaryUsage) {
         if self.cancelled.load(Ordering::SeqCst) {
-            return None;
+            return (None, SummaryUsage::default());
         }
         let existing_block = existing_summary
             .filter(|s| !s.trim().is_empty())
@@ -568,36 +804,95 @@ impl ContextCompressor<'_> {
                     "WARN",
                     format!("LLM context summary failed, falling back to line summary: {err}"),
                 );
-                return None;
+                return (None, SummaryUsage::default());
             }
         };
-        if sr.finish_reason == "cancelled" {
-            return None;
-        }
-        let text = sr.content.trim();
-        if text.chars().count() < CONTEXT_SUMMARY_MIN_CHARS {
-            log_event(
+        // The summary request is a full-price prompt of its own: report the
+        // real figures so a compression can always be traced to its cost.
+        let usage = SummaryUsage {
+            prompt_tokens: sr.prompt_tokens as u64,
+            completion_tokens: sr.completion_tokens as u64,
+            cached_tokens: sr.cached_tokens.map(|cached| cached as u64),
+        };
+        let accepted = accept_summary(&sr.finish_reason, &sr.content);
+        match &accepted {
+            Ok(summary) => log_event(
+                &self.app.state::<AppState>(),
+                "INFO",
+                format!(
+                    "context summary: transcript_chars={}, summary_chars={}, prompt_tokens={}, completion_tokens={}, cached_tokens={:?}",
+                    transcript.chars().count(),
+                    summary.chars().count(),
+                    usage.prompt_tokens,
+                    usage.completion_tokens,
+                    usage.cached_tokens
+                ),
+            ),
+            Err(reason) => log_event(
                 &self.app.state::<AppState>(),
                 "WARN",
                 format!(
-                    "LLM context summary degenerate ({} chars), falling back to line summary",
-                    text.chars().count()
+                    "LLM context summary rejected ({reason}: {} chars, {} section(s), finish_reason={}), falling back to line summary; its {} prompt token(s) were still spent",
+                    sr.content.trim().chars().count(),
+                    summary_section_count(&sr.content),
+                    if sr.finish_reason.is_empty() { "(none)" } else { sr.finish_reason.as_str() },
+                    usage.prompt_tokens
                 ),
-            );
-            return None;
+            ),
         }
-        Some(truncate_text(text, CONTEXT_SUMMARY_MAX_CHARS))
+        (accepted.ok(), usage)
+    }
+
+    /// A window-driven compression pass. See `compress_inner`.
+    pub(crate) async fn compress(
+        &self,
+        all_messages: &mut Vec<Value>,
+        keep_recent: usize,
+        window_tokens: u32,
+        coverage: &CoverageState,
+    ) -> Option<CompressionOutcome> {
+        self.compress_inner(
+            all_messages,
+            keep_recent,
+            window_tokens,
+            coverage,
+            CompressionTrigger::Window,
+        )
+        .await
+    }
+
+    /// A mid-conversation model switch re-prefills the whole transcript on the
+    /// new model, which is why it compresses at all — but re-summarizing a
+    /// transcript that is already mostly summarized only compounds the loss,
+    /// so this path also requires material that is NEW since the last summary.
+    pub(crate) async fn compress_for_switch(
+        &self,
+        all_messages: &mut Vec<Value>,
+        keep_recent: usize,
+        window_tokens: u32,
+        coverage: &CoverageState,
+    ) -> Option<CompressionOutcome> {
+        self.compress_inner(
+            all_messages,
+            keep_recent,
+            window_tokens,
+            coverage,
+            CompressionTrigger::ModelSwitch,
+        )
+        .await
     }
 
     /// One compression pass: split the context, summarize the older region
     /// (LLM first, mechanical fallback), rebuild the message list and report
     /// the updated coverage. `None` = nothing to compress, `*all_messages`
     /// left normalized but unchanged in content.
-    pub(crate) async fn compress(
+    async fn compress_inner(
         &self,
         all_messages: &mut Vec<Value>,
         keep_recent: usize,
+        window_tokens: u32,
         coverage: &CoverageState,
+        trigger: CompressionTrigger,
     ) -> Option<CompressionOutcome> {
         if all_messages.len() <= keep_recent + 2 {
             return None;
@@ -605,18 +900,27 @@ impl ContextCompressor<'_> {
 
         let split = split_context_for_compression(std::mem::take(all_messages), keep_recent);
 
-        if split.older.is_empty() {
+        if !compression_is_worthwhile(
+            &split.older,
+            &split.recent,
+            trigger,
+            split.covered_frontend,
+        ) {
             *all_messages = rebuild_context_messages(
                 split.pinned,
                 split.existing_summary_body,
                 split.todo_block,
+                split.tail_blocks,
                 split.recent,
             );
             return None;
         }
 
-        let transcript = cap_transcript(&build_summary_transcript(&split.older));
-        let llm_summary = self
+        let transcript = cap_transcript(
+            &build_summary_transcript(&split.older),
+            context_summary_input_chars(window_tokens),
+        );
+        let (llm_summary, summary_usage) = self
             .summarize(&transcript, split.existing_summary_body.as_deref())
             .await;
 
@@ -629,6 +933,7 @@ impl ContextCompressor<'_> {
                         split.pinned,
                         split.existing_summary_body,
                         split.todo_block,
+                        split.tail_blocks,
                         split.recent,
                     );
                     return None;
@@ -648,13 +953,15 @@ impl ContextCompressor<'_> {
             "role": "user",
             "content": render_summary_message_body(&merged_summary)
         });
-        let mut rebuilt =
-            Vec::with_capacity(split.pinned.len() + 2 + split.recent.len());
+        let mut rebuilt = Vec::with_capacity(
+            split.pinned.len() + split.tail_blocks.len() + 2 + split.recent.len(),
+        );
         rebuilt.extend(split.pinned);
         rebuilt.push(summary_message);
         if let Some(todo) = split.todo_block {
             rebuilt.push(todo);
         }
+        rebuilt.extend(split.tail_blocks);
         rebuilt.extend(split.recent);
         *all_messages = rebuilt;
 
@@ -662,27 +969,67 @@ impl ContextCompressor<'_> {
             summary: merged_summary,
             covered_messages,
             boundary_text,
+            summary_usage,
         })
     }
 }
 
-/// Rough prompt size estimate in tokens (≈4 chars/token), tools payload
-/// included — the `tools` array is rendered before the messages in the
-/// prompt, so its JSON counts toward every request.
+/// Token estimate for one string: ASCII at the classic ~4 chars/token, every
+/// non-ASCII character as a whole token. The second rule is deliberately
+/// conservative — CJK runs at roughly 1–1.5 chars/token, so a wide character
+/// counts as one token and the estimate errs HIGH. For a pre-check that is
+/// the safe direction: compressing a little early beats a rejected request,
+/// which is exactly what a 2-3x under-count produced for Chinese prompts.
+pub(crate) fn estimate_text_tokens(text: &str) -> usize {
+    let mut narrow = 0usize;
+    let mut wide = 0usize;
+    for ch in text.chars() {
+        if (ch as u32) < 0x80 {
+            narrow += 1;
+        } else {
+            wide += 1;
+        }
+    }
+    let per_token = TOKEN_ESTIMATE_CHARS_PER_TOKEN.max(1);
+    (narrow + per_token - 1) / per_token + wide
+}
+
+/// Rough prompt size estimate in tokens, tools payload included — the `tools`
+/// array is rendered before the messages in the prompt, so its JSON counts
+/// toward every request. See `estimate_text_tokens` for the CJK handling.
 pub(crate) fn estimate_prompt_tokens(messages: &[Value], tools: &[Value]) -> usize {
-    let mut chars: usize = 0;
+    let mut tokens: usize = 0;
     for msg in messages {
-        chars += content_to_text(msg.get("content").unwrap_or(&Value::Null)).chars().count();
+        tokens += estimate_text_tokens(&content_to_text(
+            msg.get("content").unwrap_or(&Value::Null),
+        ));
         if let Some(calls) = msg.get("tool_calls").and_then(|v| v.as_array()) {
             for tc in calls {
-                chars += tc.to_string().chars().count();
+                tokens += estimate_text_tokens(&tc.to_string());
             }
         }
     }
     for tool in tools {
-        chars += tool.to_string().chars().count();
+        tokens += estimate_text_tokens(&tool.to_string());
     }
-    chars / TOKEN_ESTIMATE_CHARS_PER_TOKEN
+    tokens
+}
+
+/// Character budget for the transcript fed to the summarizer, derived from the
+/// model's window instead of a fixed constant: half the window (the summary
+/// has to fit the other half together with the prompt and the answer), minus
+/// headroom, converted at ~1.5 chars/token — the CJK worst case — and clamped
+/// into [floor, ceiling]. A 1M window still lands on the ceiling; a 32K window
+/// drops from 96K to ~12K characters, which is what keeps the summary request
+/// itself from being rejected on a small-window model.
+pub(crate) fn context_summary_input_chars(window_tokens: u32) -> usize {
+    let window = window_tokens as usize;
+    let reserve = CONTEXT_SUMMARY_RESERVED_TOKENS.min(window / 4);
+    let usable = (window / 2).saturating_sub(reserve);
+    (usable * 3 / 2).clamp(
+        CONTEXT_SUMMARY_MIN_INPUT_CHARS,
+        CONTEXT_SUMMARY_INPUT_CHARS,
+    )
 }
 
 /// Does an upstream error mean the request exceeded the model's context

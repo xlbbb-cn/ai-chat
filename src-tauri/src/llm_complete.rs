@@ -280,20 +280,55 @@ const CONTEXT_SUMMARY_MAX_CHARS: usize = 8_000;
 /// Degenerate-output guard for the LLM summary: shorter answers are treated
 /// as a failure and the mechanical fallback runs instead.
 const CONTEXT_SUMMARY_MIN_CHARS: usize = 80;
-/// Input budget (characters) for the transcript fed to the LLM summarizer,
-/// ≈ 24k tokens at ~4 chars/token — roughly half of a 200K-class window.
-/// The mechanical fallback is bounded by `CONTEXT_SUMMARY_MAX_LINES` instead.
+/// Upper bound (characters) of the transcript fed to the LLM summarizer,
+/// ≈ 24k tokens at ~4 chars/token — roughly half of a 200K-class window. The
+/// effective budget scales with the model window
+/// (`context_summary_input_chars`); this is only its ceiling. The mechanical
+/// fallback is bounded by `CONTEXT_SUMMARY_MAX_LINES` instead.
 const CONTEXT_SUMMARY_INPUT_CHARS: usize = 96_000;
+/// Floor of that budget, so a small-window model still gets a usable
+/// transcript instead of an empty one.
+const CONTEXT_SUMMARY_MIN_INPUT_CHARS: usize = 4_000;
+/// Headroom subtracted from half the window when deriving the transcript
+/// budget: the summary prompt, the previous summary and the answer.
+const CONTEXT_SUMMARY_RESERVED_TOKENS: usize = 8_192;
+/// How many of the nine numbered sections a generated summary must carry
+/// before it may replace the transcript. Anything less falls back to the
+/// mechanical ledger rather than losing whole topics silently.
+const CONTEXT_SUMMARY_MIN_SECTIONS: usize = 6;
+/// Compression passes per turn. Past this the bulk that remains is static
+/// (system prompt + tool definitions) and another summary call buys nothing;
+/// the reactive recovery path keeps its own single-use flag and is exempt.
+const CONTEXT_MAX_COMPRESSIONS_PER_TURN: u32 = 2;
+/// A pass must have at least this much to summarize. Rewriting the whole
+/// prompt — one summary call plus a cold re-prefill — for one or two
+/// aged-out messages costs more than it saves.
+const CONTEXT_MIN_COMPRESS_MESSAGES: usize = 4;
+/// How many covered frontend messages the persisted boundary records. One
+/// anchor is a prefix compare against a single message, which a repeated
+/// short message ("继续") can satisfy at the WRONG index; several anchors pin
+/// the role/text sequence, so a coverage count that drifted fails to verify.
+const CONTEXT_BOUNDARY_ANCHORS: usize = 3;
+/// Separator between the anchors inside `session_summaries.boundary_text`.
+/// Rows written before the anchors existed carry a single anchor with no
+/// separator and keep verifying through the same code path.
+const CONTEXT_BOUNDARY_SEPARATOR: char = '\u{1f}';
+/// A model switch re-summarizes only when at least this many frontend
+/// messages accrued since the last summary. Switching back and forth used to
+/// re-summarize an already-summarized summary on every switch — each pass
+/// lossy — to save a re-prefill of a handful of messages.
+const CONTEXT_SWITCH_MIN_NEW_MESSAGES: usize = 2;
 /// Per-message budget in the summary transcript (user/assistant text).
 const CONTEXT_LEDGER_MSG_CHARS: usize = 2_000;
 /// Tool-result preview kept in the tool ledger / mechanical summary.
 const CONTEXT_LEDGER_RESULT_CHARS: usize = 200;
 /// Tool-argument preview kept in the tool ledger.
 const CONTEXT_LEDGER_ARG_CHARS: usize = 120;
-/// Rough prompt-token estimate: ≈4 characters per token for English + code.
-/// CJK text runs denser (~1.5–2 chars/token), so the estimate UNDER-counts
-/// CJK-heavy prompts — this pre-check is best-effort and the post-response
-/// usage ratio remains the precise backstop.
+/// ASCII characters per token for the prompt-size estimate (≈4 for English
+/// and code). Non-ASCII text runs far denser (~1–1.5 chars/token for CJK), so
+/// `estimate_text_tokens` charges one token per wide character instead of
+/// dividing — the estimate is then conservative rather than 2-3x too low,
+/// which is what made the pre-check blind to Chinese prompts.
 const TOKEN_ESTIMATE_CHARS_PER_TOKEN: usize = 4;
 /// Predictive pre-check trigger, as a fraction of the context window. Fires
 /// before a request whose estimated prompt already approaches the cap.

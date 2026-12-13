@@ -591,15 +591,21 @@ fn build_initial_messages(
                 let covered = usize::try_from(saved.covered_messages).unwrap_or(0);
                 let mut valid = true;
                 if covered > 0 {
-                    let boundary_message_text = covered
-                        .checked_sub(1)
-                        .and_then(|idx| history.get(idx))
-                        .map(|m| content_to_text(&m.content));
-                    match summary_trim_count(
-                        covered,
-                        &saved.boundary_text,
-                        boundary_message_text.as_deref(),
-                    ) {
+                    // The boundary records up to CONTEXT_BOUNDARY_ANCHORS
+                    // covered messages. Hand over the same tail so a coverage
+                    // count that drifted onto a repeated short message still
+                    // fails verification instead of silently trimming live
+                    // context.
+                    let boundary_tail: Vec<String> = if covered > history.len() {
+                        Vec::new()
+                    } else {
+                        let start = covered.saturating_sub(CONTEXT_BOUNDARY_ANCHORS);
+                        history[start..covered]
+                            .iter()
+                            .map(|m| content_to_text(&m.content))
+                            .collect()
+                    };
+                    match summary_trim_count(covered, &saved.boundary_text, &boundary_tail) {
                         Some(count) => {
                             history = &history[count..];
                             summary_coverage.offset = count;
@@ -1609,14 +1615,26 @@ The plan resumes on the next turn."
     })
 }
 
-/// Persist a compression pass and advance the coverage bookkeeping.
+/// Persist a compression pass, charge its summary request to the turn and
+/// advance the coverage bookkeeping.
 fn apply_compression_outcome(
     state: &State<'_, AppState>,
     session_id: &str,
+    turn: &crate::turn::LlmTurn,
     coverage: &mut CoverageState,
     outcome: &CompressionOutcome,
 ) {
     persist_session_summary(state, session_id, outcome);
+    // The summarizer streams with every UI event off, so its tokens never
+    // reached the usage gauge. Report the provider's real figures here, or the
+    // most expensive part of a compression stays invisible.
+    if outcome.summary_usage.prompt_tokens > 0 || outcome.summary_usage.completion_tokens > 0 {
+        turn.record_usage(
+            outcome.summary_usage.prompt_tokens,
+            outcome.summary_usage.completion_tokens,
+            outcome.summary_usage.cached_tokens,
+        );
+    }
     coverage.offset = outcome.covered_messages;
     coverage.boundary = outcome.boundary_text.clone();
 }
@@ -2626,6 +2644,17 @@ pub(crate) async fn run_chat_turn(
         cancelled: turn_cancelled.as_ref(),
     };
 
+    // Context window for this turn — the switch compression below, every
+    // compression pass and the usage gauge all read it, and the base's config
+    // is frozen for the turn, so resolving it once is enough.
+    let turn_window_tokens =
+        resolve_context_window(&config, &active_model, DEFAULT_MODEL_MAX_TOKENS);
+    // Compression passes spent in this turn (every path but the reactive one,
+    // which carries its own single-use flag). Bounded so a turn whose window
+    // is dominated by the static payload cannot summarize once per round; the
+    // model-switch pass below spends the first one.
+    let mut compressions_this_turn: u32 = 0;
+
     // ── Mid-session model switch ────────────────────────────────────────────
     // The provider prefix cache is keyed by model, so the first request after a
     // switch re-prefills the WHOLE transcript cold for the new model: the one
@@ -2665,10 +2694,22 @@ pub(crate) async fn run_chat_turn(
         // `None` = nothing to compress (a history too short to compact), which is
         // no reason to refuse the switch — the re-prefill is already small.
         if let Some(outcome) = compressor
-            .compress(&mut all_messages, CONTEXT_KEEP_RECENT_MESSAGES, &summary_coverage)
+            .compress_for_switch(
+                &mut all_messages,
+                CONTEXT_KEEP_RECENT_MESSAGES,
+                turn_window_tokens,
+                &summary_coverage,
+            )
             .await
         {
-            apply_compression_outcome(&state, &session_id, &mut summary_coverage, &outcome);
+            compressions_this_turn += 1;
+            apply_compression_outcome(
+                &state,
+                &session_id,
+                &turn,
+                &mut summary_coverage,
+                &outcome,
+            );
             log_event(
                 &state,
                 "INFO",
@@ -2883,16 +2924,18 @@ pub(crate) async fn run_chat_turn(
         // Context window used for the usage gauge (`Tokens: X / Y`) and the
         // compression threshold. Same resolver as sub-agents: only the
         // per-model window counts, never an output-token cap.
-        let effective_max_tokens =
-            resolve_context_window(&config, &active_model, DEFAULT_MODEL_MAX_TOKENS);
+        let effective_max_tokens = turn_window_tokens;
 
         // ── Predictive compression pre-check ────────────────────────────────
         // The post-response ratio check can only fire once a request came
         // back with usage figures. A single request carrying large tool
         // results can still jump past the window and be rejected outright.
-        // Estimate the prompt size (≈4 chars/token, tools payload included)
-        // and compress BEFORE sending when the estimate approaches the cap.
-        if !predictive_compress_saturated {
+        // Estimate the prompt size (CJK-aware, tools payload included — see
+        // estimate_text_tokens) and compress BEFORE sending when the estimate
+        // approaches the cap.
+        if !predictive_compress_saturated
+            && compressions_this_turn < CONTEXT_MAX_COMPRESSIONS_PER_TURN
+        {
             let estimated_prompt_tokens = estimate_prompt_tokens(&all_messages, &tools_list);
             let precheck_threshold =
                 (effective_max_tokens as f32 * CONTEXT_PRECHECK_RATIO) as usize;
@@ -2901,11 +2944,19 @@ pub(crate) async fn run_chat_turn(
                     .compress(
                         &mut all_messages,
                         CONTEXT_KEEP_RECENT_MESSAGES,
+                        effective_max_tokens,
                         &summary_coverage,
                     )
                     .await
                 {
-                    apply_compression_outcome(&state, &session_id, &mut summary_coverage, &outcome);
+                    compressions_this_turn += 1;
+                    apply_compression_outcome(
+                        &state,
+                        &session_id,
+                        &turn,
+                        &mut summary_coverage,
+                        &outcome,
+                    );
                     log_event(
                         &state,
                         "INFO",
@@ -3030,13 +3081,16 @@ pub(crate) async fn run_chat_turn(
                         .compress(
                             &mut all_messages,
                             CONTEXT_REACTIVE_KEEP_RECENT_MESSAGES,
+                            turn_window_tokens,
                             &summary_coverage,
                         )
                         .await
                     {
+                        compressions_this_turn += 1;
                         apply_compression_outcome(
                             &state,
                             &session_id,
+                            &turn,
                             &mut summary_coverage,
                             &outcome,
                         );
@@ -3099,16 +3153,26 @@ pub(crate) async fn run_chat_turn(
         let total_tokens = sr.prompt_tokens.saturating_add(sr.completion_tokens);
         let ratio = total_tokens as f32 / effective_max_tokens as f32;
         let mut compressed_this_turn = false;
-        if ratio >= CONTEXT_COMPRESSION_THRESHOLD {
+        if ratio >= CONTEXT_COMPRESSION_THRESHOLD
+            && compressions_this_turn < CONTEXT_MAX_COMPRESSIONS_PER_TURN
+        {
             if let Some(outcome) = compressor
                 .compress(
                     &mut all_messages,
                     CONTEXT_KEEP_RECENT_MESSAGES,
+                    turn_window_tokens,
                     &summary_coverage,
                 )
                 .await
             {
-                apply_compression_outcome(&state, &session_id, &mut summary_coverage, &outcome);
+                compressions_this_turn += 1;
+                apply_compression_outcome(
+                    &state,
+                    &session_id,
+                    &turn,
+                    &mut summary_coverage,
+                    &outcome,
+                );
                 log_event(
                     &state,
                     "INFO",

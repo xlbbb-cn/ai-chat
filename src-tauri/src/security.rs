@@ -60,7 +60,10 @@ pub(crate) struct BodyAccounting {
     pub user_chars: usize,
     /// Characters of the serialised messages + tools payload.
     pub body_chars: usize,
-    /// The app's own prompt estimate for the same payload (≈4 chars/token).
+    /// The app's own prompt estimate for the same payload: ASCII at ≈4
+    /// chars/token, every wide character one token (see
+    /// `llm_complete::estimate_text_tokens`), so a Chinese prompt is not
+    /// scored against a 4x-low figure.
     pub prompt_estimate: usize,
 }
 
