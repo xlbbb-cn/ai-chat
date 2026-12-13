@@ -90,6 +90,16 @@ fn is_under_data(workspace_dir: &Path, path: &Path) -> bool {
     path.starts_with(&root)
 }
 
+/// The one statement of the scratch rule. Three places need it — the
+/// `file_actions` description (`tools/schema.rs`), the note appended to a write
+/// that landed under `.data/tmp`, and the end-of-turn nudge
+/// (`llm_complete/engine.rs`) — and all three quote this string, so the
+/// wording can never drift into three versions again. It is deliberately
+/// exact: only files DIRECTLY inside `.data/tmp` are swept, the sweep is
+/// lazy (it runs on the way into the next composer paste) and a subdirectory
+/// there is never touched, which is why a deliverable must not wait for it.
+pub(crate) const SCRATCH_RULE: &str = "Files directly in `.data/tmp` are scratch: the next composer paste sweeps day-old ones, a subdirectory is never swept — copy anything the user keeps to `./<project>/...`.";
+
 /// Per-session flags for the end-of-turn deliverable reminder.
 #[derive(Default)]
 struct DeliverableTurn {
@@ -399,7 +409,7 @@ async fn handle_other_actions(
                             note_write_target(session_id, scratch, !is_under_data(&root_dir, &p));
                             if scratch {
                                 format!(
-                                    "{result}\n\nScratch area: plain files in `.data/tmp` are swept after a day — keep deliverables the user should keep in `./<project>/...`."
+                                    "{result}\n\n{SCRATCH_RULE}"
                                 )
                             } else {
                                 result

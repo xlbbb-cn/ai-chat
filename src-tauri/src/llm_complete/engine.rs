@@ -3554,10 +3554,12 @@ nudges={goal_nudges}, unfinished={unfinished}"
             }
 
             // ── Deliverable reminder ────────────────────────────────────────
-            // A turn that wrote scratch files under `.data/tmp` (swept after a
-            // day) but never a project file is the "report left in the swept
-            // area" failure. Remind once; if the temp files were purely
-            // intermediate, the model just finishes and the turn ends.
+            // A turn that wrote files under `.data/tmp` but never a project
+            // file is the "report left in the swept area" failure. Remind once;
+            // if the temp files were purely intermediate, the model just
+            // finishes and the turn ends. The rule itself is `SCRATCH_RULE`, so
+            // this nudge cannot describe the sweep differently than the note
+            // the write already returned.
             if !goal_suspended
                 && !deliverable_hinted
                 && crate::tools::turn_needs_deliverable_reminder(&session_id)
@@ -3566,11 +3568,12 @@ nudges={goal_nudges}, unfinished={unfinished}"
                 all_messages.push(json!({
                     "role": "user",
                     "content": format!(
-                        "{CONTEXT_DELIVERABLE_MARKER}\nThis turn wrote files under `.data/tmp` (scratch, swept after a day) but never a file in a project folder. If the user asked for a file or report to keep, copy it to `./<project>/…` now; if the temp files were only intermediate, just finish your answer.\n"
+                        "{CONTEXT_DELIVERABLE_MARKER}\nThis turn wrote files under `.data/tmp` but never one in a project folder. {} If the temp files were only intermediate, just finish your answer.\n",
+                        crate::tools::SCRATCH_RULE
                     ),
                 }));
                 turn.emit_token(
-                    "\n\n[System] Deliverable reminder: scratch files in `.data/tmp` are swept after a day — copy anything the user should keep into a project folder.\n\n".to_string(),
+                    "\n\n[System] Deliverable reminder: files directly in `.data/tmp` are swept — copy anything the user should keep into a project folder.\n\n".to_string(),
                 );
                 continue;
             }
