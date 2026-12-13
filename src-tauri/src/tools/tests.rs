@@ -98,6 +98,11 @@ fn memory_schema_exposes_the_trust_calibration_knobs() {
     let description = tool["function"]["description"].as_str().unwrap();
     assert!(description.contains("TRUST CALIBRATION"), "{description}");
     assert!(description.contains("conflict: true"), "{description}");
+    // The description is now the ONLY place the contract is spelled out — the
+    // prompt block is a pointer — so its details are load-bearing.
+    assert!(description.contains("confidence 2"), "{description}");
+    assert!(description.contains("never kept at low trust"), "{description}");
+    assert!(description.contains("every copy of the same fact"), "{description}");
 }
 
 /// The OS label is injected through the `run_shell` schema and the script

@@ -358,10 +358,13 @@ pub fn self_evolution_prompt(
         `start`.";
 
     // The hint claim must agree with the request pipeline: with `memory_hint`
-    // off, no titles are prepended and the text must not say they are.
+    // off, no titles are prepended and the text must not say they are. What the
+    // hint IS and how to read it lives in the `memory` tool description,
+    // which is present whenever this block is (`has_memory` below reads the
+    // same tool list the schema does), so the prompt only names the claim.
     let hint_clause = if memory_hint {
-        " No entry is preloaded as a block: the titles of the entries matching the newest user \
-         message are prepended to it as a short hint, so search the scope"
+        " No entry is preloaded as a block — only the titles matching the newest message ride \
+         along as a short hint — so search the scope"
     } else {
         " No entry is preloaded as a block: search the scope"
     };
@@ -441,11 +444,10 @@ pub fn self_evolution_prompt(
          {hint_clause} (`memory list` / `get` / `search`) when you need the \
          full entry or a problem needs earlier experience instead of guessing or rediscovering it, \
          and `memory add` as soon as you confirm a fact; never store guesses.\n\n\
-         TRUST CALIBRATION: a retrieved fact is a claim, not the truth — on a mismatch re-add \
-         the same `key` with `conflict: true`: the wrong record is deleted, together with every \
-         copy of the same fact, and the corrected `content`, when you pass it, is stored as a \
-         fresh entry (confidence 2); on a match a plain re-add raises its confidence. The `memory` \
-         tool description carries the exact contract.\n\n\
+         TRUST CALIBRATION: a retrieved fact is a claim, not the truth — the `memory` tool \
+         description carries the contract (re-add the same `key` with `conflict: true` plus the \
+         corrected `content`; a plain re-add is a confirmation), so apply it before relying on a \
+         stored fact.\n\n\
          {archiving}",
         ));
     }
@@ -1001,6 +1003,35 @@ mod tests {
         assert!(text.contains("ARCHIVING MEMORY INTO A SKILL"));
         // No trailing separator when the block ends here.
         assert!(!text.ends_with('\n'));
+    }
+
+    /// The conflict contract is stated ONCE, in the `memory` tool
+    /// description: the prompt block is a pointer, so the two cannot drift into
+    /// two versions of the same semantics (they already had: the prompt copy
+    /// dropped the `+1` on a plain re-add and the whole `never kept at low trust` clause).
+    #[test]
+    fn trust_calibration_stays_a_pointer_in_the_prompt() {
+        let text = self_evolution_prompt(
+            Some(Path::new("E:/ws")),
+            false,
+            true,
+            &["memory".to_string()],
+        );
+        let start = text.find("TRUST CALIBRATION").expect("block present");
+        let rest = &text[start..];
+        let block = &rest[..rest.find("\n\n").unwrap_or(rest.len())];
+        assert!(block.contains("tool description"), "{block}");
+        assert!(
+            block.chars().count() < 400,
+            "grew into a second contract: {block}"
+        );
+        // Details that must live in exactly one place.
+        for detail in ["confidence 2", "never kept at low trust", "every copy"] {
+            assert!(
+                !block.contains(detail),
+                "{detail} duplicated in the prompt: {block}"
+            );
+        }
     }
 
     fn write_skill(root: &Path, folder: &str, declared_name: &str, file_name: &str) {
