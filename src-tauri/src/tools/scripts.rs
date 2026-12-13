@@ -288,11 +288,10 @@ pub(crate) fn prompt_block(workspace_dir: &Path, self_evolution: bool) -> String
 
     if self_evolution {
         out.push_str(
-            "SCRIPT LIBRARY: `./.data/scripts` and the host Python 3.13 venv (with `VIRTUAL_ENV` set) \
-             are prepended to the PATH of every `run_shell` child, so a `.ps1` / `.cmd` / `.exe` library \
-             script answers to its bare name and anything else through its interpreter \
-             (`python ./.data/scripts/x.py`). Save a procedure you had to write twice as such a file \
-             with an `@description:` / `@usage:` header instead of rewriting it.",
+            "SCRIPT LIBRARY: `./.data/scripts` is on the `PATH` of every `run_shell` child (the \
+             tool description lists the rest of that environment). Save a procedure you had to write \
+             twice as a library script with an `@description:` / `@usage:` header instead of \
+             rewriting it.",
         );
     }
 
@@ -421,5 +420,24 @@ mod tests {
         let empty = prompt_block(&temp_workspace("prompt-empty"), true);
         assert!(empty.contains("SCRIPT LIBRARY"));
         assert!(!empty.contains("AVAILABLE SCRIPTS"));
+    }
+
+    /// The environment fact has one owner: the `run_shell` description, which is
+    /// built from the same `config.effective_tools()` list that gates this block, so
+    /// it is always in the request when the block is. `self_evolution` gates the
+    /// policy sentence here but NOT the description — a copy of the PATH claim would
+    /// therefore be missing exactly when the mode is off.
+    #[test]
+    fn prompt_block_leaves_the_environment_fact_to_the_tool_description() {
+        let block = prompt_block(&temp_workspace("prompt-env"), true);
+        assert!(block.contains("tool description"), "{block}");
+        assert!(block.contains("@usage:"), "{block}");
+        for detail in ["VIRTUAL_ENV", "Python 3.13", "prepended to the PATH"] {
+            assert!(
+                !block.contains(detail),
+                "{detail} belongs to the run_shell description: {block}"
+            );
+        }
+        assert!(block.chars().count() < 400, "{block}");
     }
 }
