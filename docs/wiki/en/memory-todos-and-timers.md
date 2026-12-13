@@ -40,7 +40,7 @@ Entries are not listed alphabetically. Each one carries YAML front matter (`key`
 2 × importance + confidence + 1.5 × ln(1 + evidence) + 1.2 × ln(1 + uses) + 3 × e^(−age/30)
 ```
 
-`pinned` (or `importance ≥ 5`) floats an entry above everything else. That ranking is what `list` / `search` return — experience-weighted rather than by key — and what the Memory panel uses to mark top-tier entries.
+`pinned` (or `importance ≥ 5`) floats an entry above everything else. That ranking is what `list` returns and what the Memory panel uses to mark top-tier entries. `memory search` orders differently — **relevance first, then experience**: every credible hit (a key or tag match, or two keywords) comes before every single stray body word, however recent; among credible hits the TF-IDF score, the phrase flag, the hit tier and the coverage decide; and what is still tied is settled by this experience score, with `updated_at` only breaking a tie between equally experienced entries. A fact confirmed many times therefore keeps its place against a note written a minute ago that matches equally well, and a fresh note with one body word no longer jumps to the top. `user` / `repo` notes follow the same chain without the experience term (a free-text note has no `uses`): evidence, then the file clock.
 
 Re-adding an existing key is an **upsert** (`evidence += 1`), a similar title merges into the existing entry, and identical bodies are collapsed at read time. Legacy files (`# key` + free text) are upgraded lazily; the prompt builder never writes.
 
@@ -61,18 +61,21 @@ When the notebook grows, `memory action="consolidate"` folds a hot cluster into 
 
 ### The memory hint on a request
 
-The model does not read the whole memory area up front. Every **new user message** carries one very short hint, assembled by the app while it builds the request (the whole block including the header is ≤200 characters; each title is capped at 80):
+The model does not read the whole memory area up front. Every **new user message** carries one very short hint, assembled by the app while it builds the request (the whole block including the header is ≤200 characters; each title is capped at 48):
 
 ```text
-MEMORY (confidence-ranked; verify before relying): build-tag-first · python-default
+MEMORY (matched, verify before relying): build-tag-first · python-default
 ```
 
 - **Only titles are rendered**, never bodies — a title is the pointer, the payload is fetched with `memory search` / `get`. The keys it placed are logged in the request log (titles are not), so the placement can be traced.
-- **Three hit tiers**: the title (the entry key's own words) scores 3, a tag 2, a word buried in the body 1; the best tier wins. Keywords are taken longest-first, at most 32, English without stopwords, and single-character CJK tokens are dropped (they match everything).
-- **Ranking**: confidence → hit tier → `importance` → a denser (shorter) title → key. `user` / `repo` `.md` notes carry no trust metadata of their own, so they enter as a neutral c3/i3 and therefore sort below a confirmed c4/c5.
+- **Three hit tiers**: the title (the entry key's own words) beats a tag, which beats a word buried in the body; a body-only match needs two distinct keywords to count at all. Words are segmented (jieba for CJK), English is stemmed, stopwords and single-character CJK tokens are dropped (they match everything). When a message has more than 32 keywords the *rarest* ones keep the slots.
+- **Ranking — evidence first**: hit tier → how much of the query it covers → whether the words appear in order → `confidence` → confirmed over auto → `importance` → a denser (shorter) title → key. Trust settles ties; it does not decide on its own. `user` / `repo` `.md` notes carry no trust metadata of their own, so they enter as a neutral c3/i3.
+- **A follow-up inherits its topic**: a message with fewer than two keywords of its own ("继续", "把它改一下") is matched together with up to three earlier user messages, so a run of short replies does not lose the thread. A substantive question keeps its own keywords.
+- **Aliases reach a note**: an entry's `aliases` (and a note's `aliases: a, b` line) match like tags — weaker than the key, and the way a Chinese message finds an English-named note. An evolution entry also inherits, on write, the tag of every topic its *name* states (e.g. a title saying "recall" gets the `recall` tag, which `召回` meets).
 - **Scopes**: `user` and `repo` always participate; `evolution` is included only while self-evolution mode is on, and entries at `confidence ≤ 2` plus the nap's progress note are skipped there (a fact that must be re-verified is not worth the budget). `session` never participates — that is this turn's workbench.
 - A repeated title keeps the better-evidenced entry; when the budget cuts entries off, the header adds `, +N more` so the model knows it is a sample, not the whole memory.
 - It runs on the request path and is **read-only**: no migration, no `uses` bump, no `confidence` change (otherwise an entry would rank itself up merely by being mentioned).
+- On `memory search`, `uses` is bumped only for the matches the reply actually lists (at most 12 credible ones), not for every credible hit a broad query found.
 - Turn it off with **Settings → Advanced → Attach a memory hint to user input** (`config.memory_hint`, default on). The hint exists only in the request sent to the model; the stored message remains exactly what the user typed.
 
 ### Trust calibration (`evolution`)

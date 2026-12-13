@@ -32,6 +32,14 @@ pub(in crate::tools::memory) const MEMORY_HINT_MAX_KEYWORDS: usize = 32;
 /// ("继续", "把它改一下"), so the hint looks at the previous message too.
 pub(in crate::tools::memory) const HINT_QUERY_MIN_KEYWORDS: usize = 2;
 
+/// How many earlier user messages a bare follow-up may inherit its topic from.
+///
+/// One was not enough: a run of short messages ("好" → "继续" → "再改一下")
+/// inherits from a predecessor that is itself topic-less, so the hint vanished
+/// on the third turn of the same work. Three reaches back past such a run;
+/// more would drag an older, finished topic in.
+pub const HINT_QUERY_MAX_HISTORY: usize = 3;
+
 /// File-backed `user` / `repo` notes carry no trust metadata of their own; they
 /// enter the ranking as a neutral fact, below a confirmed (`c4`/`c5`) entry.
 pub(in crate::tools::memory) const FILE_MEMORY_CONFIDENCE: u32 = 3;
@@ -87,6 +95,12 @@ pub(in crate::tools::memory) struct HintCandidate {
     pub(in crate::tools::memory) importance: u32,
     /// Evidence score of the best keyword match (`0` = no match, filtered out).
     pub(in crate::tools::memory) score: u32,
+    /// A person (or the model on their behalf) wrote this fact down after
+    /// seeing the result; `auto` entries are recorded by the maintenance turn
+    /// without that check. It is a tie-breaker behind `confidence` — the
+    /// evidence decides first, and an auto entry that is merely *earlier*
+    /// must not take the budget from a confirmed one.
+    pub(in crate::tools::memory) verified: bool,
     /// Key / title / tags / body views — matching only, never rendered. Shared
     /// with the entry cache, so a warm turn clones nothing.
     pub(in crate::tools::memory) views: Arc<EntryViews>,
@@ -141,6 +155,7 @@ pub fn build_memory_hint(
             .score
             .cmp(&left.score)
             .then_with(|| right.confidence.cmp(&left.confidence))
+            .then_with(|| right.verified.cmp(&left.verified))
             .then_with(|| right.importance.cmp(&left.importance))
             .then_with(|| left.title.chars().count().cmp(&right.title.chars().count()))
             .then_with(|| left.key.cmp(&right.key))
@@ -181,19 +196,31 @@ pub(in crate::tools::memory) fn hint_keywords(query: &str) -> HashSet<String> {
 /// A follow-up carries no topic of its own: matching "继续" alone returns
 /// nothing, so the hint disappeared exactly when the previous turn's memories
 /// were still the relevant ones. When the message has fewer than
-/// [`HINT_QUERY_MIN_KEYWORDS`] keywords the previous message is folded in; a
-/// substantive question keeps its own keywords instead of inheriting the old
-/// topic.
-pub fn hint_query(current: &str, previous: Option<&str>) -> String {
+/// [`HINT_QUERY_MIN_KEYWORDS`] keywords the earlier messages are folded in,
+/// newest first and at most [`HINT_QUERY_MAX_HISTORY`] of them; a substantive
+/// question keeps its own keywords instead of inheriting the old topic.
+///
+/// `previous` is oldest-first (message order); only its tail is used.
+pub fn hint_query(current: &str, previous: &[String]) -> String {
     if hint_keywords(current).len() >= HINT_QUERY_MIN_KEYWORDS {
         return current.to_string();
     }
     let current = current.trim();
-    let previous = previous.unwrap_or_default().trim();
-    if previous.is_empty() {
+    let mut parts: Vec<&str> = previous
+        .iter()
+        .rev()
+        .filter_map(|text| {
+            let trimmed = text.trim();
+            (!trimmed.is_empty()).then_some(trimmed)
+        })
+        .take(HINT_QUERY_MAX_HISTORY)
+        .collect();
+    if parts.is_empty() {
         return current.to_string();
     }
-    format!("{previous} {current}")
+    parts.reverse();
+    parts.push(current);
+    parts.join(" ")
 }
 
 /// The query keywords worth matching, rarest first, capped.
@@ -272,6 +299,7 @@ pub(in crate::tools::memory) fn hint_candidates(
                 confidence: entry.meta.confidence,
                 importance: entry.meta.importance,
                 score: 0,
+                verified: entry.meta.source != "auto",
                 views: Arc::clone(&cached.views),
             });
         }
@@ -296,6 +324,7 @@ pub(in crate::tools::memory) fn hint_candidates(
             confidence: FILE_MEMORY_CONFIDENCE,
             importance: FILE_MEMORY_IMPORTANCE,
             score: 0,
+            verified: true,
             views: Arc::clone(&note.views),
         });
     }
@@ -332,12 +361,51 @@ pub(in crate::tools::memory) fn scope_note_paths(
     paths
 }
 
-/// Read one `user` / `repo` note: `# key`, free text, optional `tags: a, b`.
-pub(in crate::tools::memory) fn read_scope_note(
-    path: &Path,
-) -> Option<(String, String, Vec<String>)> {
+/// One `user` / `repo` note as the file states it.
+pub(in crate::tools::memory) struct ScopeNote {
+    /// The `# key` heading, or the file stem when the heading is missing.
+    pub(in crate::tools::memory) key: String,
+    pub(in crate::tools::memory) body: String,
+    pub(in crate::tools::memory) tags: Vec<String>,
+    /// The optional `aliases: a, b` line: other names for the same topic.
+    ///
+    /// The note's headings are English (the model names them), while a
+    /// message is often Chinese, and `TERM_GROUPS` only bridges general
+    /// vocabulary — a product term like "毛玻璃" met nothing. This line is
+    /// where the writer states that bridge for one note.
+    pub(in crate::tools::memory) aliases: Vec<String>,
+}
+
+impl ScopeNote {
+    /// The `[key, title, tags, body]` texts the matchers tokenize.
+    ///
+    /// The one definition of a note's fields: the hint's cache and the
+    /// on-demand `search` both build their views from here, so they cannot
+    /// disagree about what counts as the note's name. `aliases` rank with
+    /// `tags` — a weaker hit than the heading, the same as an evolution
+    /// entry's `meta.aliases`.
+    pub(in crate::tools::memory) fn field_texts(&self) -> [String; 4] {
+        let names = self
+            .tags
+            .iter()
+            .chain(self.aliases.iter())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" ");
+        [
+            self.key.clone(),
+            self.key.clone(),
+            names,
+            self.body.clone(),
+        ]
+    }
+}
+
+/// Read one `user` / `repo` note: `# key`, free text, optional `tags: a, b`
+/// and `aliases: a, b` lines.
+pub(in crate::tools::memory) fn read_scope_note(path: &Path) -> Option<ScopeNote> {
     let raw = fs::read_to_string(path).ok()?;
-    let (body, tags) = legacy_body(&raw);
+    let (body, tags, aliases) = legacy_body(&raw);
     let body = body.trim().to_string();
     if body.is_empty() {
         return None;
@@ -352,7 +420,12 @@ pub(in crate::tools::memory) fn read_scope_note(
         .and_then(|stem| stem.to_str())
         .unwrap_or_default()
         .to_string();
-    Some((heading.unwrap_or(stem), body, tags))
+    Some(ScopeNote {
+        key: heading.unwrap_or(stem),
+        body,
+        tags,
+        aliases,
+    })
 }
 
 /// One parsed `user` / `repo` note plus the views its fields tokenize to.
@@ -395,16 +468,12 @@ pub(in crate::tools::memory) fn cached_scope_note(path: &Path) -> Option<Arc<Cac
         }
     }
     // A note that was emptied or broken must stop answering.
-    let Some((key, body, tags)) = read_scope_note(path) else {
+    let Some(note) = read_scope_note(path) else {
         cache.remove(path);
         return None;
     };
-    let views = Arc::new(EntryViews::from_texts([
-        key.clone(),
-        key.clone(),
-        tags.join(" "),
-        body,
-    ]));
+    let views = Arc::new(EntryViews::from_texts(note.field_texts()));
+    let ScopeNote { key, .. } = note;
     let cached = Arc::new(CachedNote {
         length,
         modified,
@@ -497,7 +566,18 @@ pub(in crate::tools::memory) fn entry_field_texts(entry: &EvolutionEntry) -> [St
     [
         entry.meta.key.clone(),
         entry.meta.title.clone(),
-        entry.meta.tags.join(" "),
+        // `aliases` join the tag tier: they name the same topic in other
+        // words (a merge kept them so the old key still resolves), so a
+        // message using one of them should find the entry — but as a weaker
+        // hit than the curated key/title, the same as a tag.
+        entry
+            .meta
+            .tags
+            .iter()
+            .chain(entry.meta.aliases.iter())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" "),
         format!("{} {}", entry.summary, entry.body),
     ]
 }
@@ -542,8 +622,10 @@ pub(in crate::tools::memory) const EVOLUTION_SEARCH_MAX_MATCHES: usize = 12;
 pub(in crate::tools::memory) const PHRASE_BONUS: f32 = 1.5;
 
 /// In-memory statistics of the searched corpus: how many entries, in how many
-/// of them each word occurs, and the mean entry length. Rebuilt per `search`
-/// because entries are a couple of dozen small files — not worth caching.
+/// of them each word occurs, and the mean entry length. Rebuilt per `search`:
+/// the entry *parses* are cached (`scan_entries`), but this table has to
+/// reflect the entries a given search was handed (the hint's dedupe may fold
+/// some away), so it is derived from them rather than kept beside the cache.
 pub(in crate::tools::memory) struct CorpusStats {
     pub(in crate::tools::memory) n: usize,
     pub(in crate::tools::memory) df: HashMap<String, u32>,
@@ -644,15 +726,18 @@ pub(in crate::tools::memory) fn phrase_match(
             .any(|pair| name_tokens.windows(2).any(|window| window == pair))
 }
 
-/// Match every entry against `query`, newest first.
+/// Match every entry against `query`, most relevant first.
 ///
-/// Recency (`updated_at`, the last write or re-confirmation) is the primary
-/// order: a memory search answers "what do I know, most recently learned
-/// first", so a strong keyword hit on an old note must not push a fact recorded
-/// five minutes ago off the list. Relevance (TF-IDF score, phrase, tier,
-/// coverage, the experience score) stays as the tie-break, and `key` keeps two
-/// entries written within the same second deterministic. (The hint is a
-/// different block and still orders by confidence.)
+/// Evidence leads: a credible hit (a name or tag match, or two or more
+/// keywords) outranks a single stray body word however recent that entry is,
+/// and among credible hits the TF-IDF score, the phrase flag, the tier and the
+/// coverage decide. What is left is settled by *experience* —
+/// [`score_evolution_entry`]: importance, confidence, how often the entry was
+/// confirmed and used, and how recently it proved useful — and only then by
+/// `updated_at`, so a fact verified many times keeps its place against a note
+/// written a minute ago that matches equally well. `key` keeps two entries
+/// written within the same second deterministic. (The hint is a different
+/// block and orders by hit tier, not by this chain.)
 pub(in crate::tools::memory) fn rank_keyword_matches(
     ranked: Vec<ScoredEntry>,
     query: &str,
@@ -674,8 +759,9 @@ pub(in crate::tools::memory) fn rank_keyword_matches(
         })
         .collect();
     matches.sort_by(|(left_hit, left), (right_hit, right)| {
-        entry_time(&right.entry)
-            .cmp(&entry_time(&left.entry))
+        right_hit
+            .is_credible()
+            .cmp(&left_hit.is_credible())
             .then_with(|| {
                 right_hit
                     .score
@@ -691,15 +777,16 @@ pub(in crate::tools::memory) fn rank_keyword_matches(
                     .partial_cmp(&left.score)
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
+            .then_with(|| entry_time(&right.entry).cmp(&entry_time(&left.entry)))
             .then_with(|| left.entry.meta.key.cmp(&right.entry.meta.key))
     });
     matches
 }
 
-/// One line per match, newest first.
+/// One line per match, most relevant first.
 ///
-/// The stamp leads the parenthesis because recency *is* the order; the tier and
-/// the coverage follow as evidence: a name hit means the memory is about the
+/// The stamp leads the parenthesis as the age of the fact; the tier and the
+/// coverage follow as evidence: a name hit means the memory is about the
 /// question, a body hit only that the words appear somewhere in it.
 pub(in crate::tools::memory) fn render_search_matches(
     matches: &[(KeywordMatch, ScoredEntry)],
@@ -776,17 +863,20 @@ pub(in crate::tools::memory) struct NoteHit {
     /// The note file's mtime — a free-text note carries no clock of its own.
     pub(in crate::tools::memory) time: Option<chrono::DateTime<chrono::Utc>>,
     pub(in crate::tools::memory) label: &'static str,
+    /// The tier behind `label`, for ordering.
+    pub(in crate::tools::memory) tier: u32,
     pub(in crate::tools::memory) hits: usize,
     /// Same rule as an entry: a body word on its own is not evidence.
     pub(in crate::tools::memory) credible: bool,
 }
 
-/// Matched `user` / `repo` notes, newest file first.
+/// Matched `user` / `repo` notes, most relevant first.
 ///
 /// The integrated search renders filesystem order, which answers "which file
-/// contains this word" but not "what did I learn most recently" — and that is
-/// the question a memory search is asked. A note has no front matter to date
-/// it, so its mtime is the only clock available.
+/// contains this word" but not "which note is about this" — and that is the
+/// question a memory search is asked. Evidence decides first; a note has no
+/// front matter to date it, so its mtime is the only clock available to break
+/// a tie.
 ///
 /// `None` when the query has no usable keyword or nothing matches, so the
 /// caller keeps its literal sweep as the fallback rather than losing hits the
@@ -803,19 +893,19 @@ pub(in crate::tools::memory) fn render_note_matches(
 
     let mut hits: Vec<NoteHit> = Vec::new();
     for path in scope_note_paths(workspace_dir, scope) {
-        let Some((key, body, tags)) = read_scope_note(&path) else {
+        let Some(note) = read_scope_note(&path) else {
             continue;
         };
         // A note's name is its `# key` heading, so it ranks as a title hit.
-        let fields = [
-            tokenize(&key),
-            tokenize(&key),
-            tokenize(&tags.join(" ")),
-            tokenize(&body),
-        ];
+        // The fields come from `ScopeNote::field_texts`, the same definition
+        // the hint's cache uses, so a note the hint matched is one `search`
+        // finds too.
+        let texts = note.field_texts();
+        let fields: [Vec<String>; 4] = std::array::from_fn(|index| tokenize(&texts[index]));
         let Some(hit) = keyword_match(&fields, &keywords) else {
             continue;
         };
+        let ScopeNote { key, body, .. } = note;
         hits.push(NoteHit {
             key,
             summary: one_line(&body, EVOLUTION_SUMMARY_MAX),
@@ -824,6 +914,7 @@ pub(in crate::tools::memory) fn render_note_matches(
                 .ok()
                 .map(chrono::DateTime::<chrono::Utc>::from),
             label: hit.tier_label(),
+            tier: hit.tier,
             hits: hit.hits,
             credible: hit.is_credible(),
         });
@@ -832,18 +923,25 @@ pub(in crate::tools::memory) fn render_note_matches(
         return None;
     }
 
-    // Newest first. `Option<DateTime>` orders `None` below every stamp, so an
-    // unreadable mtime lands at the end instead of impersonating "just now".
+    // Same chain as the evolution search minus the experience score, which a
+    // free-text note has no `uses`/`evidence` to compute from: evidence
+    // first (credible, then tier, then coverage), and the file clock only
+    // breaks a tie between equally strong matches. `Option<DateTime>` orders
+    // `None` below every stamp, so an unreadable mtime lands at the end
+    // instead of impersonating "just now".
     hits.sort_by(|left, right| {
         right
-            .time
-            .cmp(&left.time)
+            .credible
+            .cmp(&left.credible)
+            .then_with(|| right.tier.cmp(&left.tier))
+            .then_with(|| right.hits.cmp(&left.hits))
+            .then_with(|| right.time.cmp(&left.time))
             .then_with(|| left.key.cmp(&right.key))
     });
 
     let total = hits.len();
     let mut text = format!(
-        "{total} {scope} {} for '{query}', newest first:\n",
+        "{total} {scope} {} for '{query}', most relevant first:\n",
         if total == 1 { "match" } else { "matches" }
     );
     let credible = hits.iter().filter(|hit| hit.credible).count();
@@ -884,24 +982,52 @@ pub(in crate::tools::memory) fn render_note_matches(
 
 /// Render the largest prefix of `ranked` that fits `budget_chars`; `None` when
 /// not even one line fits (a header-only block is never injected).
+///
+/// Counted incrementally — one more title and separator per step, against the
+/// header that prefix would carry. Rebuilding the whole block per prefix was
+/// quadratic in the number of candidates, on the request path. The header
+/// text comes from `hint_header`, the same function `hint_text` renders with,
+/// so the count and the output cannot drift apart.
 pub(in crate::tools::memory) fn render_hint(
     ranked: &[HintCandidate],
     budget_chars: usize,
 ) -> Option<(String, usize)> {
     let mut placed = 0usize;
+    // Characters of the titles placed so far, without the header.
+    let mut titles_chars = 0usize;
     for index in 1..=ranked.len() {
         let omitted = ranked.len() - index;
-        if hint_text(&ranked[..index], omitted).chars().count() <= budget_chars {
-            placed = index;
-        } else {
+        // ` · ` between neighbours; the first title has none.
+        titles_chars += ranked[index - 1].title.chars().count();
+        if index > 1 {
+            titles_chars += TITLE_SEPARATOR.chars().count();
+        }
+        if titles_chars + hint_header(omitted).chars().count() > budget_chars {
             break;
         }
+        placed = index;
     }
     if placed == 0 {
         return None;
     }
     let text = hint_text(&ranked[..placed], ranked.len() - placed);
     Some((text, placed))
+}
+
+/// Between two rendered titles.
+pub(in crate::tools::memory) const TITLE_SEPARATOR: &str = " · ";
+
+/// The opening of the block, closed once the number of omitted entries is
+/// known. The one writer of the header, so `render_hint` counts the very
+/// text it will emit.
+pub(in crate::tools::memory) fn hint_header(omitted: usize) -> String {
+    let mut header = String::from(MEMORY_HINT_HEADER);
+    if omitted > 0 {
+        // Tells the model the hint is a sample, not the whole memory.
+        header.push_str(&format!(", +{omitted} more"));
+    }
+    header.push_str("): ");
+    header
 }
 
 /// One single-line block: header, then the matched titles joined by ` · `.
@@ -912,17 +1038,11 @@ pub(in crate::tools::memory) fn hint_text(placed: &[HintCandidate], omitted: usi
     if placed.is_empty() {
         return String::new();
     }
-    let mut header = String::from(MEMORY_HINT_HEADER);
-    if omitted > 0 {
-        // Tells the model the hint is a sample, not the whole memory.
-        header.push_str(&format!(", +{omitted} more"));
-    }
-    header.push_str("): ");
     let titles: Vec<&str> = placed
         .iter()
         .map(|candidate| candidate.title.as_str())
         .collect();
-    format!("{header}{}", titles.join(" · "))
+    format!("{}{}", hint_header(omitted), titles.join(TITLE_SEPARATOR))
 }
 
 // ─── Writes: upsert / merge ──────────────────────────────────────────────────

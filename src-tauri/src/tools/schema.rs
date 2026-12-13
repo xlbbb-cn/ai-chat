@@ -304,6 +304,11 @@ pub fn get_all_tools(
                             "items": { "type": "string" },
                             "description": "Optional tags ('add' only)."
                         },
+                        "aliases": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "description": "user/repo 'add': other names for the same note, especially the Chinese term a user would type for an English key (e.g. ['毛玻璃', '云母'] for 'acrylic-vibrancy'). They match like tags: weaker than the key, and they are what lets a Chinese message find an English-named note."
+                        },
                         "query": {
                             "type": "string",
                             "description": "Search text (required for 'search'); a token-level match over keys, titles, tags and content — a key/title hit outranks a tag hit, which outranks a body hit."

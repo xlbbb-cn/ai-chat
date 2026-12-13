@@ -28,6 +28,26 @@ pub struct UpsertOutcome {
     pub replacement: Option<EvolutionEntry>,
 }
 
+/// The `TERM_GROUPS` topics an entry's *name* (key + title) belongs to, as
+/// the group's English head word.
+///
+/// `tokenize` already expands every member of a group to the others (a title
+/// saying `解释器` yields `interpreter` too), so this is a membership test
+/// over the name's tokens, not a second vocabulary. The head word is the
+/// group's first ASCII member — the form the English keys are written in, so
+/// an inferred tag equals the tag a writer would have typed. Deduped, in
+/// `TERM_GROUPS` order (stable: a set of tags must not reshuffle between
+/// two writes of the same name).
+pub(in crate::tools::memory) fn inferred_tags(name_texts: &[String]) -> Vec<String> {
+    let tokens: HashSet<String> = name_texts.iter().flat_map(|text| tokenize(text)).collect();
+    TERM_GROUPS
+        .iter()
+        .filter(|group| group.iter().any(|term| tokens.contains(*term)))
+        .filter_map(|group| group.iter().find(|term| term.is_ascii()).copied())
+        .map(str::to_string)
+        .collect()
+}
+
 pub(in crate::tools::memory) fn find_similar(
     entries: &[EvolutionEntry],
     title: &str,
@@ -431,8 +451,15 @@ pub(in crate::tools::memory) fn upsert_evolution_entry_with_source(
         entry.meta.kind = kind.trim().to_lowercase();
     }
     entry.meta.pinned |= pinned;
-    for tag in tags {
-        let tag = tag.trim();
+    // Tags the writer did not state, but the entry's own name does: a title
+    // like "Default python interpreter" carries the `interpreter`→`python`
+    // topic `TERM_GROUPS` already knows. Inferred from the *name* (key and
+    // title) only, never from the body — a tag ranks as evidence that the
+    // entry is *about* a topic, and a word that merely appears in the prose
+    // has not earned that.
+    let name_texts = entry_field_texts(&entry);
+    let stated = tags.iter().map(|tag| tag.trim());
+    for tag in stated.chain(inferred_tags(&name_texts[..2]).iter().map(String::as_str)) {
         if !tag.is_empty() && !entry.meta.tags.iter().any(|t| t.eq_ignore_ascii_case(tag)) {
             entry.meta.tags.push(tag.to_string());
         }

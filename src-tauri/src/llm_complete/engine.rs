@@ -16,6 +16,18 @@ const WAIT_EVT_PLAIN: &str = "When the remaining work waits on an external event
 [WAIT_EVT: what you are waiting for] in your final answer — that ends the turn without forcing \
 the goal, and the plan resumes on the next turn.";
 
+/// The todo policy block. Policy ONLY: the actions and the status ladder live
+/// in the `todos` tool description (emitted under the same `selected_tools`
+/// condition, so it is always in the request whenever this block is) and the
+/// `[goal:DONE]` / external-wait rule lives in the goal-loop continuation, at its
+/// point of use. Restating them here cost ~330 characters a turn and drifted:
+/// the block used to end the loop "when the goal is reached", while the
+/// continuation demands every item be done.
+const TODO_GUIDANCE: &str = "TODOS: `todos` is this session's plan — `list` it before planning, \
+`add` items when a multi-step task begins, and continue the existing list instead of starting a \
+second one (the tool description carries the actions). Unfinished items keep the turn going: the \
+goal-loop continuation states the [goal:DONE] and wait rules in full.";
+
 // ─── Chat command ─────────────────────────────────────────────────────────────
 
 /// Same as [`log_event`], for helpers that hold `&AppState` instead of the
@@ -414,17 +426,7 @@ fn build_prompt_bundle(
         .iter()
         .any(|t| t == "todo_list" || t == "todo")
     {
-        // The `[WAIT_EVT]` rule itself stays in the goal-loop continuation
-        // message — that is the point of use (the model only needs it when a
-        // turn ends with items still open), and repeating it here cost ~230
-        // characters on every turn that merely has the todo tool enabled.
-        let todo_guidance = "\
-        TODOS: `todos` holds this session's plan — `list` it before starting non-trivial work and \
-        continue the existing list (`pending` → `in_progress` → `completed`), `add` items when a \
-        multi-step task begins, and use action `ask` when a decision needs the user's choice. The \
-        goal loop keeps working while items are unfinished: end with [goal:DONE] when the goal is \
-        reached (or you are blocked and need the user), or wait for an external event instead — the \
-        continuation message states that rule in full.";
+        let todo_guidance = TODO_GUIDANCE;
         if !system_content.is_empty() {
             system_content.push_str("\n\n");
         }
@@ -777,10 +779,12 @@ fn build_initial_messages(
             let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
             // A bare follow-up ("继续", "把它改一下") carries no topic of its
             // own, so `hint_query` folds in the previous message for it — and
-            // only for it, a real question keeps its own keywords.
+            // only for it, a real question keeps its own keywords. Up to
+            // `HINT_QUERY_MAX_HISTORY` messages back, because a run of short
+            // follow-ups inherits from a predecessor that is itself topic-less.
             let user_text = crate::tools::memory::hint_query(
                 &content_to_text(&m.content),
-                previous_user_text(messages).as_deref(),
+                &previous_user_texts(messages, crate::tools::memory::HINT_QUERY_MAX_HISTORY),
             );
             if let Some(hint) = crate::tools::memory::build_memory_hint(
                 &workspace_dir,
@@ -952,6 +956,36 @@ mod turn_tail_tests {
             name: name.to_string(),
             role: role.to_string(),
             why: why.to_string(),
+        }
+    }
+
+    /// The todo block states policy only. The actions and the status ladder
+    /// live in the `todos` tool description (emitted under the same
+    /// `selected_tools` condition, so it is always in the request when this block
+    /// is) and the `[goal:DONE]` / wait rule lives in the goal-loop continuation,
+    /// at its point of use. Restating them here also drifted: the block used to
+    /// end the loop "when the goal is reached", while the continuation demands
+    /// every item be done.
+    #[test]
+    fn todo_guidance_stays_policy_and_points_at_the_rule_owners() {
+        assert!(TODO_GUIDANCE.contains("tool description"), "{TODO_GUIDANCE}");
+        assert!(TODO_GUIDANCE.contains("continuation"), "{TODO_GUIDANCE}");
+        assert!(
+            TODO_GUIDANCE.chars().count() < 400,
+            "grew back into a second copy: {TODO_GUIDANCE}"
+        );
+        // Mechanics that must have exactly one home (the tool description).
+        for duplicated in [
+            "in_progress",
+            "update_status",
+            "clear_completed",
+            "`ask`",
+            "when the goal is reached",
+        ] {
+            assert!(
+                !TODO_GUIDANCE.contains(duplicated),
+                "{duplicated} duplicated in the prompt: {TODO_GUIDANCE}"
+            );
         }
     }
 
@@ -3509,7 +3543,7 @@ pending_timers={pending_timers}, wait_evt={}",
                             "content": format!(
                                 "{CONTEXT_GOAL_MARKER}\nYour final answer did not end the turn: the todo \
 list still has unfinished items.\n\n{list_block}\n\nContinue working on them now — use your tools, \
-and update the list (pending → in_progress → completed) as you go. End your reply with [goal:DONE] \
+and keep the list updated as you go. End your reply with [goal:DONE] \
 only when every item is done, or when you are blocked and need the user.\n\n{wait_hint}"
                             ),
                         }));

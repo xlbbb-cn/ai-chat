@@ -33,14 +33,20 @@ pub(in crate::tools) async fn handle_memory_tool(
     let key = args["key"].as_str().unwrap_or("").to_string();
     let content = args["content"].as_str().unwrap_or("").to_string();
     let query = args["query"].as_str().unwrap_or("").to_string();
-    let tags: Vec<String> = args["tags"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
+    // One reader for every string-list argument, so two of them cannot learn
+    // different rules about a non-string member.
+    let string_list = |name: &str| -> Vec<String> {
+        args[name]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter_map(|value| value.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let tags = string_list("tags");
+    let aliases = string_list("aliases");
 
     // The evolution scope only exists while self-evolution mode is on.
     if scope == EVOLUTION_SCOPE && !config.self_evolution_mode {
@@ -315,13 +321,20 @@ pub(in crate::tools) async fn handle_memory_tool(
                 let safe_key = safe_memory_key(&key);
                 let file_path = memory_root.join(format!("{}.md", safe_key));
 
-                let tags_line = if tags.is_empty() {
-                    String::new()
-                } else {
-                    format!("\ntags: {}\n", tags.join(", "))
+                // The trailing `tags:` / `aliases:` lines are read back by
+                // `legacy_body`, which strips them from the bottom up and
+                // stops at the first line that is neither — so they must be
+                // the last lines, in either order.
+                let trailing_line = |label: &str, items: &[String]| -> String {
+                    (!items.is_empty())
+                        .then(|| format!("\n{label}: {}\n", items.join(", ")))
+                        .unwrap_or_default()
                 };
-
-                let file_content = format!("# {key}\n\n{content}{tags_line}\n");
+                let file_content = format!(
+                    "# {key}\n\n{content}{}{}\n",
+                    trailing_line("tags", &tags),
+                    trailing_line("aliases", &aliases)
+                );
 
                 match fs::write(&file_path, &file_content) {
                     Ok(_) => {
@@ -336,6 +349,7 @@ pub(in crate::tools) async fn handle_memory_tool(
                             "key": key,
                             "content": content,
                             "tags": tags,
+                            "aliases": aliases,
                             "scope": scope,
                             "file": file_path.to_string_lossy(),
                         });
@@ -411,9 +425,8 @@ pub(in crate::tools) async fn handle_memory_tool(
                     call_id,
                     format!("*Searching {} memories for '{}'*\n", scope, query),
                 );
-                // A memory search answers "what did I learn most recently":
-                // notes come newest first. The literal file sweep below stays
-                // the fallback for a query the tokenizer cannot use.
+                // Notes come most relevant first. The literal file sweep below
+                // stays the fallback for a query the tokenizer cannot use.
                 if let Some(listing) = render_note_matches(workspace_dir, scope, &query) {
                     return listing;
                 }
@@ -765,20 +778,26 @@ pub(in crate::tools::memory) fn handle_evolution_scope(
 
             // Only a credible hit counts as usage: a stray common word that
             // merely appears somewhere in the prose must not rank the entry up
-            // over time (`uses` feeds `score_evolution_entry`).
-            let used: Vec<String> = matches
+            // over time (`uses` feeds `score_evolution_entry`). And only the
+            // ones the reply actually lists: a broad query with forty credible
+            // matches used to rank all forty up, though the model could read
+            // at most the twelve the render shows — the rest were never
+            // reached, so counting them made `uses` measure query breadth, not
+            // use.
+            let credible: Vec<String> = matches
                 .iter()
                 .filter(|(hit, _)| hit.is_credible())
                 .map(|(_, scored)| scored.entry.meta.key.clone())
                 .collect();
-            bump_uses(workspace_dir, &used);
+            let shown = credible.len().min(EVOLUTION_SEARCH_MAX_MATCHES);
+            bump_uses(workspace_dir, &credible[..shown]);
 
             // Count what the render lists: the folded weak line is a pointer,
             // not one of the answers.
             let mut text = format!(
-                "{} credible evolution {} for '{}', newest first (relevance as tie-break):\n{}",
-                used.len(),
-                if used.len() == 1 { "match" } else { "matches" },
+                "{} credible evolution {} for '{}', most relevant first (experience, then recency):\n{}",
+                credible.len(),
+                if credible.len() == 1 { "match" } else { "matches" },
                 query,
                 render_search_matches(&matches)
             );

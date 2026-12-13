@@ -89,9 +89,15 @@ fn last_user_text(messages: &[ChatMessage]) -> String {
         .unwrap_or_default()
 }
 
-/// The user message before the newest one — the topic a bare follow-up ("继续",
-/// "把它改一下") is still about.
-fn previous_user_text(messages: &[ChatMessage]) -> Option<String> {
+/// The user messages before the newest one, oldest first and at most
+/// `count` of them — the topic a bare follow-up ("继续", "把它改一下") is
+/// still about.
+///
+/// A *run* of short follow-ups inherits from a predecessor that is itself
+/// topic-less, so one message back was not always far enough; the hint takes
+/// the newest of these it needs (`hint_query`), this only gathers them.
+fn previous_user_texts(messages: &[ChatMessage], count: usize) -> Vec<String> {
+    let mut texts: Vec<String> = Vec::new();
     let mut skipped_newest = false;
     for message in messages.iter().rev() {
         if message.role != "user" {
@@ -102,11 +108,16 @@ fn previous_user_text(messages: &[ChatMessage]) -> Option<String> {
             continue;
         }
         let text = content_to_text(&message.content);
-        if !text.trim().is_empty() {
-            return Some(text);
+        if text.trim().is_empty() {
+            continue;
+        }
+        texts.push(text);
+        if texts.len() >= count {
+            break;
         }
     }
-    None
+    texts.reverse();
+    texts
 }
 
 /// Skill names the newest user message invokes explicitly as `{skill:<name>}`,

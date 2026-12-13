@@ -185,7 +185,7 @@ pub fn noise_candidates(workspace_dir: &Path) -> Vec<NoiseCandidate> {
 
     for scope in MEMORY_HINT_SCOPES {
         for path in scope_note_paths(workspace_dir, scope) {
-            let Some((name, body, _tags)) = read_scope_note(&path) else {
+            let Some(ScopeNote { key: name, body, .. }) = read_scope_note(&path) else {
                 continue;
             };
             let stem = path
@@ -289,7 +289,7 @@ pub(in crate::tools::memory) fn sweep_notes(workspace_dir: &Path) -> Vec<SweepNo
 
     for scope in MEMORY_HINT_SCOPES {
         for path in scope_note_paths(workspace_dir, scope) {
-            let Some((name, body, tags)) = read_scope_note(&path) else {
+            let Some(ScopeNote { key: name, body, tags, .. }) = read_scope_note(&path) else {
                 continue;
             };
             let stem = path

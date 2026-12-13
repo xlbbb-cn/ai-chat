@@ -468,10 +468,16 @@ pub(in crate::tools::memory) fn split_front_matter(content: &str) -> Option<(&st
     Some((frontmatter, body))
 }
 
-/// Strip the legacy `# key` heading and the trailing `tags: a, b` line.
-pub(in crate::tools::memory) fn legacy_body(raw: &str) -> (String, Vec<String>) {
+/// Strip the legacy `# key` heading and the trailing `tags: a, b` /
+/// `aliases: a, b` lines.
+///
+/// Returns `(body, tags, aliases)`. The alias line is the note's own way to
+/// name its topic in other words — the file-backed twin of an evolution
+/// entry's `meta.aliases` — so it must be read back out here, not dropped.
+pub(in crate::tools::memory) fn legacy_body(raw: &str) -> (String, Vec<String>, Vec<String>) {
     let mut lines: Vec<&str> = raw.lines().collect();
     let mut tags: Vec<String> = Vec::new();
+    let mut aliases: Vec<String> = Vec::new();
 
     while let Some(first) = lines.first() {
         let trimmed = first.trim();
@@ -488,18 +494,29 @@ pub(in crate::tools::memory) fn legacy_body(raw: &str) -> (String, Vec<String>) 
             continue;
         }
         if let Some(rest) = trimmed.strip_prefix("tags:") {
-            tags = rest
-                .split(',')
-                .map(str::trim)
-                .filter(|part| !part.is_empty())
-                .map(str::to_string)
-                .collect();
+            tags = split_tag_list(rest);
             lines.pop();
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("aliases:") {
+            aliases = split_tag_list(rest);
+            lines.pop();
+            continue;
         }
         break;
     }
 
-    (lines.join("\n").trim().to_string(), tags)
+    (lines.join("\n").trim().to_string(), tags, aliases)
+}
+
+/// `a, b, c` → `["a", "b", "c"]`: the one reader of a `tags:` / `aliases:`
+/// list, so the two lines cannot learn different syntaxes.
+pub(in crate::tools::memory) fn split_tag_list(rest: &str) -> Vec<String> {
+    rest.split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 pub(in crate::tools::memory) fn system_time_to_rfc3339(time: std::time::SystemTime) -> String {
@@ -565,7 +582,7 @@ pub fn parse_evolution_entry(path: &Path) -> Option<EvolutionEntry> {
     }
 
     // Legacy format: `# <key>\n\n<content>\ntags: a, b`.
-    let (body, tags) = legacy_body(&raw);
+    let (body, tags, aliases) = legacy_body(&raw);
     if body.is_empty() {
         return None;
     }
@@ -591,7 +608,7 @@ pub fn parse_evolution_entry(path: &Path) -> Option<EvolutionEntry> {
             created_at: mtime.clone(),
             updated_at: mtime,
             last_used_at: None,
-            aliases: Vec::new(),
+            aliases,
         },
         summary,
         body,

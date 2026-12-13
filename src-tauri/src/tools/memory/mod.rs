@@ -1752,10 +1752,10 @@ mod tests {
             .unwrap();
     }
 
-    /// A `user` / `repo` search lists the newest note first and shows its time,
-    /// the hit tier and the body summary.
+    /// A `user` / `repo` search lists the most relevant note first — evidence,
+    /// then the file clock — and shows its time, the hit tier and the summary.
     #[test]
-    fn note_search_lists_the_newest_note_first() {
+    fn note_search_orders_by_relevance_then_recency() {
         let workspace = TempWorkspace::new("note-search-order");
         let old = write_note(
             &workspace,
@@ -1769,26 +1769,55 @@ mod tests {
             "python-new",
             "The python interpreter is pinned to 3.13.",
         );
-        // The file clock is the only ordering signal a free-text note has.
+        // Fresh, but only one body word of the query.
+        let fresh_weak = write_note(
+            &workspace,
+            "repo",
+            "scratch-thought",
+            "A note written a minute ago that merely mentions python.",
+        );
+        // The file clock is the only ordering signal a free-text note has;
+        // set it so recency alone would give the opposite order.
         set_mtime(&old, 7_200);
         set_mtime(&new, 60);
+        set_mtime(&fresh_weak, 1);
 
         let listing = render_note_matches(&workspace.dir, "repo", "python interpreter").unwrap();
         assert!(
-            listing.starts_with("2 repo matches for 'python interpreter', newest first:"),
+            listing.starts_with("3 repo matches for 'python interpreter', most relevant first:"),
             "{listing}"
         );
+        // Two keywords beat one, and the fresh single word is weak evidence:
+        // it goes to the folded pointer line instead of ahead of the older
+        // notes.
         let newest = listing.find("python-new").expect(&listing);
         let oldest = listing.find("python-old").expect(&listing);
         assert!(newest < oldest, "{listing}");
+        assert!(!listing.lines().any(|line| line.starts_with("- scratch-thought (")), "{listing}");
+        assert!(listing.contains("scratch-thought"), "{listing}");
         assert!(listing.contains(", repo note, "), "{listing}");
         assert!(listing.contains("pinned to 3.13"), "{listing}");
+
+        // With equal evidence the clock decides. A fresh workspace, so the
+        // notes above do not count towards the listing, and both stamps are
+        // set explicitly: the key is the same in both, the tier and the
+        // coverage are the same, so only the file clock can order them.
+        let tied = TempWorkspace::new("note-search-tie");
+        let eq_old = write_note(&tied, "repo", "python-eq-a", "The python interpreter is 3.12.");
+        let eq_new = write_note(&tied, "repo", "python-eq-b", "The python interpreter is 3.13.");
+        set_mtime(&eq_old, 7_200);
+        set_mtime(&eq_new, 60);
+        let listing = render_note_matches(&tied.dir, "repo", "python interpreter").unwrap();
+        let a = listing.find("python-eq-b").expect(&listing);
+        let b = listing.find("python-eq-a").expect(&listing);
+        assert!(a < b, "{listing}");
 
         // One hit still renders; a query with no usable keyword, or one that
         // matches nothing, defers to the literal sweep instead of inventing a
         // match.
         let single = render_note_matches(&workspace.dir, "repo", "pinned").unwrap();
         assert!(single.starts_with("1 repo match"), "{single}");
+        assert!(single.contains("most relevant first"), "{single}");
         assert!(render_note_matches(&workspace.dir, "repo", "??").is_none());
         assert!(render_note_matches(&workspace.dir, "repo", "mermaid rendering").is_none());
     }
@@ -1950,11 +1979,11 @@ mod tests {
         assert_eq!(matches[0].0.tier, HINT_TITLE_WEIGHT);
     }
 
-    /// Recency first: the newest entry leads even when its match is weaker, and
-    /// entries written within the same second fall back to relevance (a name hit
-    /// carrying both query words in order, then coverage, then tier).
+    /// Relevance first: a name hit carrying both query words in order, then
+    /// coverage, then tier. A newer entry with a single body keyword does not
+    /// jump ahead of any of them — it is weak evidence however fresh.
     #[test]
-    fn search_orders_by_recency_then_relevance() {
+    fn search_orders_by_relevance_then_recency() {
         let workspace = TempWorkspace::new("search-order");
         // One instant for the whole block: the clock alone must not decide.
         let same = "2026-06-01T09:00:00+00:00";
@@ -2010,7 +2039,8 @@ mod tests {
         assert!(text.contains("- weak (body word only"), "{text}");
         assert!(text.contains("body-one"), "{text}");
 
-        // A newer entry with a single body keyword jumps ahead of all of them.
+        // A newer entry with a single body keyword: weak evidence, so it goes
+        // to the end of the match order, fresh as it is.
         write_entry_at(
             &workspace,
             "fresh",
@@ -2023,19 +2053,113 @@ mod tests {
             ranked_evolution_entries(&workspace.dir),
             "python interpreter",
         );
+        // The credible order is unchanged. `body-one` and `fresh` each carry a
+        // single body word, so both are weak and sit behind every credible
+        // hit; how they order among themselves is experience-then-clock,
+        // covered elsewhere.
+        let credible: Vec<&str> = matches
+            .iter()
+            .filter(|(hit, _)| hit.is_credible())
+            .map(|(_, scored)| scored.entry.meta.key.as_str())
+            .collect();
+        assert_eq!(credible, vec!["name-hit", "body-two", "tag-hit"]);
+        let weak: Vec<&str> = matches
+            .iter()
+            .filter(|(hit, _)| !hit.is_credible())
+            .map(|(_, scored)| scored.entry.meta.key.as_str())
+            .collect();
+        assert_eq!(weak.len(), 2);
+        assert!(weak.contains(&"fresh") && weak.contains(&"body-one"));
+        let text = render_search_matches(&matches);
+        // One body word is still weak evidence, so both land in the folded line.
+        assert!(text.starts_with("- name-hit "), "{text}");
+        assert!(text.contains("fresh"), "{text}");
+    }
+
+    /// Two entries that match a query equally well are ordered by experience,
+    /// not by the clock: the one confirmed and used more keeps its place
+    /// against a note written a day later. Only equal experience falls back to
+    /// recency.
+    #[test]
+    fn search_breaks_relevance_ties_by_experience_before_recency() {
+        let workspace = TempWorkspace::new("search-experience");
+        // Same tier, same coverage, same importance and confidence; the older
+        // one has been confirmed and used.
+        workspace.write(
+            "seasoned",
+            "---\nformat_version: 2\nkey: seasoned\ntitle: Python interpreter\nimportance: 3\n\
+             confidence: 3\nevidence: 5\nuses: 7\ncreated_at: 2026-05-01T09:00:00+00:00\n\
+             updated_at: 2026-05-01T09:00:00+00:00\n---\n\nSeasoned prose, no query word.\n",
+        );
+        workspace.write(
+            "novice",
+            "---\nformat_version: 2\nkey: novice\ntitle: Python interpreter\nimportance: 3\n\
+             confidence: 3\nevidence: 1\nuses: 0\ncreated_at: 2026-06-01T09:00:00+00:00\n\
+             updated_at: 2026-06-01T09:00:00+00:00\n---\n\nNovice prose, no query word.\n",
+        );
+        // A third with the same experience as `novice` but written later: with
+        // experience equal, the clock decides — and it must be the only thing
+        // that does, or the seasoned entry would not have led above.
+        write_entry_at(
+            &workspace,
+            "newcomer",
+            "Python interpreter",
+            3,
+            "2026-06-02T09:00:00+00:00",
+            "Newcomer prose, no query word.",
+        );
+
+        let matches = rank_keyword_matches(
+            ranked_evolution_entries(&workspace.dir),
+            "python interpreter",
+        );
         let order: Vec<&str> = matches
             .iter()
             .map(|(_, scored)| scored.entry.meta.key.as_str())
             .collect();
-        assert_eq!(
-            order,
-            vec!["fresh", "name-hit", "body-two", "tag-hit", "body-one"]
+        assert_eq!(order, vec!["seasoned", "newcomer", "novice"], "experience, then recency");
+        // The bodies differ, so nothing was folded by the body-signature dedupe.
+        assert_eq!(order.len(), 3);
+    }
+
+    /// A weak hit never leads, however recent and however well used: a stray
+    /// body word is a pointer to verify, not an answer.
+    #[test]
+    fn search_puts_every_credible_hit_before_every_weak_one() {
+        let workspace = TempWorkspace::new("search-credible-first");
+        // Old, unused, but a name hit.
+        write_entry_at(
+            &workspace,
+            "name-hit",
+            "Python interpreter",
+            3,
+            "2026-01-01T09:00:00+00:00",
+            "No prose match.",
         );
-        let text = render_search_matches(&matches);
-        // `fresh` leads the *match* order (it is the newest), but one body word
-        // is still weak evidence, so it lands in the folded line.
-        assert!(text.starts_with("- name-hit "), "{text}");
-        assert!(text.contains("fresh"), "{text}");
+        // Fresh and heavily used, but a single body word.
+        workspace.write(
+            "popular-prose",
+            "---\nformat_version: 2\nkey: popular-prose\ntitle: Unrelated\nimportance: 5\n\
+             confidence: 5\nevidence: 20\nuses: 50\npinned: true\n\
+             created_at: 2026-12-01T09:00:00+00:00\n\
+             updated_at: 2026-12-01T09:00:00+00:00\n---\n\nOnly python appears.\n",
+        );
+
+        // Only the split between credible and weak is asserted here: the two
+        // weak hits are ordered by experience and clock among themselves,
+        // which the other two tests cover.
+        let matches = rank_keyword_matches(
+            ranked_evolution_entries(&workspace.dir),
+            "python interpreter",
+        );
+        let first_weak = matches
+            .iter()
+            .position(|(hit, _)| !hit.is_credible())
+            .expect("a weak hit");
+        assert!(matches[..first_weak].iter().all(|(hit, _)| hit.is_credible()));
+        assert!(matches[first_weak..].iter().all(|(hit, _)| !hit.is_credible()));
+        assert!(matches[..first_weak].iter().any(|(_, scored)| scored.entry.meta.key == "name-hit"));
+        assert!(matches[0].0.is_credible());
     }
 
     /// A body-only single-keyword hit is still found, but it is not evidence
@@ -2354,7 +2478,7 @@ mod tests {
             "a bare follow-up matches nothing on its own"
         );
 
-        let query = hint_query("继续", Some("python 解释器用哪个"));
+        let query = hint_query("继续", &history(["python 解释器用哪个"]));
         assert_eq!(query, "python 解释器用哪个 继续");
         let hint =
             build_memory_hint(&workspace.dir, &query, true).expect("the inherited topic matches");
@@ -2366,10 +2490,238 @@ mod tests {
     #[test]
     fn a_substantive_question_does_not_inherit_the_previous_one() {
         assert_eq!(
-            hint_query("tauri build 要 tag 吗", Some("python 解释器用哪个")),
+            hint_query("tauri build 要 tag 吗", &history(["python 解释器用哪个"])),
             "tauri build 要 tag 吗"
         );
-        assert_eq!(hint_query("继续", None), "继续");
+        assert_eq!(hint_query("继续", &[]), "继续");
+    }
+
+    /// `history` in message order: the strings as the transcript holds them.
+    fn history<const N: usize>(texts: [&str; N]) -> Vec<String> {
+        texts.iter().map(|text| text.to_string()).collect()
+    }
+
+    /// A run of short follow-ups used to lose the topic on its second link:
+    /// "继续" inherited "好", which has no keywords either. The hint now looks
+    /// back up to three messages, so the last substantive one is still found.
+    #[test]
+    fn a_run_of_short_follow_ups_reaches_the_last_substantive_message() {
+        let workspace = TempWorkspace::new("hint-follow-up-run");
+        write_entry(
+            &workspace,
+            "python-default",
+            "Default interpreter",
+            4,
+            3,
+            "Use `python`.",
+        );
+        let transcript = history(["python 解释器用哪个", "好", "继续"]);
+
+        // One message back is the topic-less "继续"; three reach the question.
+        let query = hint_query("再改一下", &transcript);
+        assert_eq!(query, "python 解释器用哪个 好 继续 再改一下");
+        let hint = build_memory_hint(&workspace.dir, &query, true)
+            .expect("the topic three messages back is still inherited");
+        assert_eq!(hint.keys, vec!["python-default"]);
+
+        // The window is bounded: a topic older than three messages is a
+        // finished one, and must not be dragged in.
+        let stale = history(["python 解释器用哪个", "一", "二", "三"]);
+        let query = hint_query("继续", &stale);
+        assert_eq!(query, "一 二 三 继续");
+        assert!(
+            build_memory_hint(&workspace.dir, &query, true).is_none(),
+            "a topic past the window is not inherited"
+        );
+    }
+
+    /// Equally evidenced, an entry a person confirmed outranks one the
+    /// maintenance turn recorded on its own: `source: auto` is a tie-breaker
+    /// behind `confidence`, so a c4 auto entry no longer beats a c4 verified
+    /// one merely by having a shorter title.
+    #[test]
+    fn a_confirmed_entry_outranks_an_auto_one_on_equal_evidence() {
+        let workspace = TempWorkspace::new("hint-auto-demoted");
+        // Same tier (title hit), same confidence, same importance; the auto
+        // entry has the *shorter* title, which is the later tie-breaker it
+        // used to win on.
+        workspace.write(
+            "runtime",
+            "---\nformat_version: 2\nkey: runtime\ntitle: interpreter\nimportance: 3\n\
+             confidence: 4\nevidence: 1\nsource: auto\n---\n\nUse python.\n",
+        );
+        write_entry(
+            &workspace,
+            "interpreter-note",
+            "The verified interpreter note",
+            4,
+            3,
+            "Use python, not python3.",
+        );
+        let hint = build_memory_hint(&workspace.dir, "interpreter", true).unwrap();
+        assert_eq!(hint.keys, ["interpreter-note", "runtime"], "{}", hint.text);
+
+        // Evidence still decides first: a *tag* hit on the verified entry
+        // loses to a *title* hit on the auto one. `verified` only settles ties.
+        workspace.write(
+            "runtime",
+            "---\nformat_version: 2\nkey: runtime\ntitle: interpreter\nimportance: 3\n\
+             confidence: 4\nevidence: 1\nsource: auto\n---\n\nUse python.\n",
+        );
+        workspace.write(
+            "interpreter-note",
+            "---\nformat_version: 2\nkey: interpreter-note\ntitle: Python note\nimportance: 3\n\
+             confidence: 4\nevidence: 1\nsource: verified\ntags: interpreter\n---\n\nUse python.\n",
+        );
+        let hint = build_memory_hint(&workspace.dir, "interpreter", true).unwrap();
+        assert_eq!(hint.keys[0], "runtime", "{}", hint.text);
+    }
+
+    /// A note's `aliases:` line is what lets a Chinese message find an
+    /// English-named note: it ranks with `tags` (a weaker hit than the key),
+    /// it is stripped from the body the reader sees, and the hint and the
+    /// on-demand `search` agree on the match.
+    #[test]
+    fn a_note_alias_matches_like_a_tag() {
+        let workspace = TempWorkspace::new("note-alias");
+        let repo = crate::workspace::memory_root(&workspace.dir).join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        fs::write(
+            repo.join("acrylic-vibrancy.md"),
+            "# acrylic-vibrancy\n\nThe window frame uses Acrylic.\ntags: window\naliases: 毛玻璃, 云母\n",
+        )
+        .unwrap();
+
+        // The hint finds the note from the Chinese term alone…
+        let hint = build_memory_hint(&workspace.dir, "毛玻璃", true).unwrap();
+        assert_eq!(hint.keys, ["acrylic-vibrancy"], "{}", hint.text);
+        // …and so does `search`, with the same tier.
+        let listing = render_note_matches(&workspace.dir, "repo", "毛玻璃").unwrap();
+        assert!(listing.contains("acrylic-vibrancy"), "{listing}");
+        assert!(listing.contains("tag"), "an alias ranks as a tag: {listing}");
+        // The alias line is metadata: the body the reader gets ends at the
+        // sentence, and the tags are still read as tags.
+        let note = read_scope_note(&repo.join("acrylic-vibrancy.md")).unwrap();
+        assert_eq!(note.body, "The window frame uses Acrylic.");
+        assert_eq!(note.tags, ["window"]);
+        assert_eq!(note.aliases, ["毛玻璃", "云母"]);
+
+        // An alias is not a title: with the key itself matching, the same
+        // word as an alias elsewhere ranks below it.
+        fs::write(
+            repo.join("mica-frame.md"),
+            "# mica-frame\n\nAnother frame.\naliases: acrylic\n",
+        )
+        .unwrap();
+        let hint = build_memory_hint(&workspace.dir, "acrylic", true).unwrap();
+        assert_eq!(hint.keys[0], "acrylic-vibrancy", "{}", hint.text);
+    }
+
+    /// An entry whose *name* carries a `TERM_GROUPS` topic gets that topic as
+    /// a tag on write — so a Chinese message finds an English-titled entry
+    /// through the tag tier. The body never earns a tag, and an explicit tag
+    /// is never duplicated.
+    #[test]
+    fn an_entry_inherits_the_tags_its_name_states() {
+        let workspace = TempWorkspace::new("inferred-tags");
+        // A name with no `TERM_GROUPS` topic infers nothing, and the explicit
+        // tag is kept once — the inference adds, it never rewrites.
+        upsert_evolution_entry(
+            &workspace.dir,
+            "python-default",
+            "Use `python`, never `python3`; the file lives beside the error log.",
+            "Default python interpreter",
+            "fact",
+            None,
+            false,
+            &["interpreter".to_string()],
+            true,
+        )
+        .unwrap();
+        // `recall` is a topic (`记忆` ↔ `recall`), stated by the name alone.
+        upsert_evolution_entry(
+            &workspace.dir,
+            "recall-baseline",
+            "The recall baseline fixture pins the matcher.",
+            "Recall baseline",
+            "fact",
+            None,
+            false,
+            &[],
+            true,
+        )
+        .unwrap();
+        let entries = load_evolution_entries(&workspace.dir);
+        let python = entries
+            .iter()
+            .find(|entry| entry.meta.key == "python-default")
+            .unwrap();
+        assert_eq!(python.meta.tags, ["interpreter"], "kept once, nothing added");
+        let baseline = entries
+            .iter()
+            .find(|entry| entry.meta.key == "recall-baseline")
+            .unwrap();
+        assert_eq!(baseline.meta.tags, ["recall"]);
+
+        // Body-only words earn nothing: `file` and `error` are topics, but
+        // they occur only in the prose of the first entry.
+        assert!(!python.meta.tags.iter().any(|tag| tag == "error" || tag == "file"));
+
+        // The inferred tag is what a Chinese message matches on. `召回` shares
+        // `recall`'s group, so it meets the tag — while the name alone (an
+        // English title, a key) offered a Chinese query nothing. `记忆` is a
+        // *different* group (`memory`), and rightly does not reach it.
+        let hint = build_memory_hint(&workspace.dir, "召回", true)
+            .unwrap_or_else(|| panic!("no hint; keywords={:?}", hint_keywords("召回")));
+        assert_eq!(hint.keys, ["recall-baseline"], "{}", hint.text);
+    }
+
+    /// `uses` counts the entries a search *showed*, not every credible match
+    /// it found: a broad query with more matches than the list renders must
+    /// not rank the unlisted ones up, since the model never reached them.
+    #[test]
+    fn search_counts_use_only_for_the_matches_it_shows() {
+        let workspace = TempWorkspace::new("bump-shown-only");
+        for index in 0..(EVOLUTION_SEARCH_MAX_MATCHES + 3) {
+            write_entry(
+                &workspace,
+                &format!("python-{index:02}"),
+                &format!("Python note {index}"),
+                4,
+                3,
+                // Distinct bodies: `dedupe_cached` folds entries that state
+                // the same fact, which is not what this test is about.
+                &format!("Use python for script {index}."),
+            );
+        }
+        let matches = rank_keyword_matches(ranked_evolution_entries(&workspace.dir), "python");
+        let credible: Vec<String> = matches
+            .iter()
+            .filter(|(hit, _)| hit.is_credible())
+            .map(|(_, scored)| scored.entry.meta.key.clone())
+            .collect();
+        assert_eq!(
+            credible.len(),
+            EVOLUTION_SEARCH_MAX_MATCHES + 3,
+            "every entry is a credible title hit"
+        );
+        // The rule under test, exactly as the handler applies it.
+        let shown = credible.len().min(EVOLUTION_SEARCH_MAX_MATCHES);
+        bump_uses(&workspace.dir, &credible[..shown]);
+        let entries = load_evolution_entries(&workspace.dir);
+        let bumped = entries.iter().filter(|entry| entry.meta.uses > 0).count();
+        assert_eq!(bumped, EVOLUTION_SEARCH_MAX_MATCHES);
+        // Every shown entry got the same single bump (`bump_uses` maps 0→2:
+        // a first retrieval counts as one use, never zero).
+        let uses: HashSet<u32> = entries
+            .iter()
+            .filter(|entry| entry.meta.uses > 0)
+            .map(|entry| entry.meta.uses)
+            .collect();
+        assert_eq!(uses.len(), 1, "each shown entry exactly once: {uses:?}");
+        // The unlisted ones were never reached, so their count did not move.
+        let untouched = entries.iter().filter(|entry| entry.meta.uses == 0).count();
+        assert_eq!(untouched, 3);
     }
 
     /// Past the keyword cap the *rarest* words keep the slots, not the longest:
@@ -2389,6 +2741,7 @@ mod tests {
             confidence: 3,
             importance: 3,
             score: 0,
+            verified: true,
             views,
         };
         let mut tokens: HashSet<String> = (0..40)
