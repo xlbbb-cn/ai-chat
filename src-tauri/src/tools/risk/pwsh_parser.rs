@@ -95,9 +95,6 @@ pub(super) fn parse(src: &str) -> Option<(Node, Vec<ParseError>)> {
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-#[cfg(not(windows))]
-const CREATE_NO_WINDOW: u32 = 0;
-
 #[cfg(windows)]
 fn no_window(cmd: &mut std::process::Command) -> &mut std::process::Command {
     use std::os::windows::process::CommandExt;
