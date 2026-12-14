@@ -8,16 +8,6 @@ $tokens = $null
 $errs = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseInput($src, [ref]$tokens, [ref]$errs)
 
-function Get-ArgKind($a) {
-  if ($a -is [System.Management.Automation.Language.StringConstantExpressionAst]) { return 'String' }
-  if ($a -is [System.Management.Automation.Language.VariableExpressionAst] -or
-      $a -is [System.Management.Automation.Language.ExpandableStringExpressionAst] -or
-      $a -is [System.Management.Automation.Language.IndexExpressionAst] -or
-      $a -is [System.Management.Automation.Language.MemberExpressionAst]) { return 'Var' }
-  if ($a -is [System.Management.Automation.Language.SubExpressionAst]) { return 'Subst' }
-  return 'Literal'
-}
-
 function Convert-Node($n) {
   $kind = 'Compound'
   $name = ''
@@ -38,8 +28,6 @@ function Convert-Node($n) {
       elseif ($e -is [System.Management.Automation.Language.CommandExpressionAst] -and $e.Expression -is [System.Management.Automation.Language.SubExpressionAst]) { $ak = 'Subst' }
       $args += [ordered]@{ kind = $ak; text = $e.Extent.Text; start = $e.Extent.StartOffset; end = $e.Extent.EndOffset }
     }
-    $arguments = @()
-    foreach ($a in $n.CommandElements) { if ($a -is [System.Management.Automation.Language.CommandParameterAst]) { } }
   }
   elseif ($n -is [System.Management.Automation.Language.PipelineAst]) {
     $kind = 'Pipeline'
@@ -76,9 +64,6 @@ function Convert-Node($n) {
     $kind = 'Assign'
     $name = 'assign'
     $children += Convert-Node $n.Right
-  }
-  elseif ($n -is [System.Management.Automation.Language.CommandExpressionAst]) {
-    $kind = 'Command'
   }
   $o = [ordered]@{ kind = $kind; name = $name.ToLower(); text = $n.Extent.Text; start = $n.Extent.StartOffset; end = $n.Extent.EndOffset; args = $args; children = $children }
   return $o

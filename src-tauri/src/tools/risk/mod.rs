@@ -69,7 +69,7 @@ impl RiskLevel {
     /// L0/L1: manual review, L2/L3: LLM warning + confirmation, L4: allow + audit, L5: allow, L6: allow directly
     pub fn disposition(self) -> &'static str {
         match self {
-            RiskLevel::L0 => "Manual review (force reject if score ≥ 90)",
+            RiskLevel::L0 => "Manual review (force reject at or above the reject threshold)",
             RiskLevel::L1 => "Manual review",
             RiskLevel::L2 => "LLM warning and confirm execution",
             RiskLevel::L3 => "LLM warning and confirm execution",
@@ -140,8 +140,13 @@ pub struct RiskAssessmentReport {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DimensionScores {
+    /// All four values are *risk* contributions in 0..1 (higher is more
+    /// dangerous), matching the weights they are multiplied by. The raw
+    /// coverage fraction lives in `RiskAssessmentReport::whitelist_coverage`.
     pub blacklist_severity: f32,
-    pub whitelist_coverage: f32,
+    /// 1 − fraction of commands covered by the read-only whitelist.
+    #[serde(rename = "whitelist_coverage")]
+    pub whitelist_risk: f32,
     pub semantic_anomaly: f32,
     pub dangerous_capability: f32,
 }
@@ -224,6 +229,9 @@ fn syntax_error_from(src: &str, err: bash_parser::ParseError) -> SyntaxError {
         "unexpected_eof" => format!("The script ends early: add {} to close it", err.expected),
         "mismatched_keyword" => format!("Remove the stray keyword, or add the construct it closes (expected: {})", err.expected),
         "bad_redirect" => "Put the target file after the redirection operator".to_string(),
+        "parser_unavailable" => "Install PowerShell (`pwsh`) or route this script to manual \
+                                 review: it cannot be auto-approved without its own parser"
+            .to_string(),
         _ => format!("Replace it with {}", err.expected),
     };
     SyntaxError {
@@ -264,10 +272,22 @@ fn analyze(code: &str, shell_type: &str) -> (SyntaxCheckResult, Option<Node>) {
     } else if matches!(shell_type, "pwsh" | "powershell") {
         match pwsh_parser::parse(code) {
             Some((root, errs)) => (Some(root), errs),
-            // The parser could not run. Fall back to the bash scanner's view
-            // of quotes: still catches the defects that make a shell wait.
+            // The PowerShell parser could not run (no `pwsh` on PATH, or it
+            // failed). Fall back to the bash scanner's view of quotes so the
+            // defects that make a shell wait are still caught, and mark the
+            // result: the POSIX parser does not know PowerShell, so its
+            // "passed" is not a verdict and must not auto-approve. Fail closed.
             None => {
                 let (root, errs) = bash_parser::parse(code);
+                let mut errs = errs;
+                errs.push(bash_parser::ParseError {
+                    span: 0..0,
+                    error_type: "parser_unavailable",
+                    message: "The PowerShell parser could not be started, so this script's \
+                              syntax was checked with the POSIX scanner only"
+                        .to_string(),
+                    expected: "a machine with PowerShell installed",
+                });
                 (Some(root), errs)
             }
         }
@@ -296,7 +316,7 @@ fn analyze(code: &str, shell_type: &str) -> (SyntaxCheckResult, Option<Node>) {
 }
 
 /// Public gate: is the script syntactically valid for `shell_type`?
-#[allow(dead_code)] // re-exported entry point; the in-crate caller uses `analyze` directly
+#[allow(dead_code)] // part of the crate's public API; the in-crate caller uses `analyze` directly
 pub fn syntax_gate_check(code: &str, shell_type: &str) -> SyntaxCheckResult {
     analyze(code, shell_type).0
 }
@@ -396,7 +416,7 @@ fn is_interpreter(name: &str) -> bool {
     )
 }
 
-fn detect_anomalies(root: &Node, code: &str) -> Anomalies {
+fn detect_anomalies(root: &Node) -> Anomalies {
     let commands = root.commands();
     let names: Vec<String> = commands.iter().map(|c| c.name.to_lowercase()).collect();
     let all = root.all_nodes();
@@ -417,7 +437,9 @@ fn detect_anomalies(root: &Node, code: &str) -> Anomalies {
             cs.windows(2)
                 .any(|pair| is_decoder(&pair[0].name) && is_interpreter(&pair[1].name))
         });
-    let obfuscation = decoder_then_exec || names.iter().any(|n| is_decoder(n));
+    // A decoder on its own (`echo x | base64`) is ordinary; it is a decoder
+    // *feeding an interpreter* that is obfuscation. R008 covers the pipe.
+    let obfuscation = decoder_then_exec;
 
     // (3) entropy over each long literal on its own
     let entropy = all
@@ -444,8 +466,6 @@ fn detect_anomalies(root: &Node, code: &str) -> Anomalies {
                 "invoke-webrequest" | "iwr" | "invoke-restmethod" | "irm"
             )
         });
-    let _ = code;
-
     Anomalies {
         depth,
         obfuscation,
@@ -453,6 +473,30 @@ fn detect_anomalies(root: &Node, code: &str) -> Anomalies {
         dynamic_execution,
         external_data_flow,
     }
+}
+
+/// The path operands of a command: its literal arguments, minus the
+/// command name and anything that is an option, plus the targets of its
+/// redirections.
+fn literal_paths(c: &Node) -> impl Iterator<Item = String> + '_ {
+    c.args
+        .iter()
+        .skip(1)
+        .filter(|a| !a.text.starts_with('-'))
+        .chain(c.children.iter().flat_map(|r| r.args.iter()))
+        .map(|a| rules::norm_path(&a.text))
+}
+
+fn is_root(t: &str) -> bool {
+    matches!(t, "/" | "/*" | "c:/" | "c:/*")
+}
+
+fn is_home(t: &str) -> bool {
+    t == "~" || t == "~/" || t.starts_with("~/") || t == "/home" || t.starts_with("/home/") || t == "/users" || t.starts_with("/users/")
+}
+
+fn is_cwd(t: &str) -> bool {
+    matches!(t, "*" | "." | ".." | "./*" | "../*" | "./")
 }
 
 /// How many of five dangerous capabilities the script uses (dimension 4).
@@ -473,10 +517,7 @@ fn dangerous_capabilities(root: &Node, sensitive_read: bool) -> usize {
                 .args
                 .iter()
                 .chain(c.children.iter().flat_map(|r| r.args.iter()))
-                .any(|a| {
-                    let t = rules::norm_path(&a.text);
-                    t.contains("/etc/") || t.contains("c:/windows")
-                })
+                .any(|a| rules::is_system_path(&rules::norm_path(&a.text)))
     });
     if writes_system_dir {
         caps += 1;
@@ -542,28 +583,14 @@ fn penalty_items(
     let commands = root.commands();
     let cmd_names: Vec<String> = commands.iter().map(|c| c.name.to_lowercase()).collect();
 
-    // High-risk command: recursive forced delete of a system path, home or cwd
+    // High-risk command: a forced recursive delete of the root, a system
+    // path, the home directory or the working directory. One definition of
+    // "forced recursive" (rules.rs), one of "system path", so that
+    // `rm -r -f /etc` and `rm --recursive --force /etc` score like `rm -rf /etc`.
     let high_risk = commands.iter().any(|c| {
-        let n = c.name.to_lowercase();
-        let flags = c
-            .args
-            .iter()
-            .map(|a| a.text.to_lowercase())
-            .collect::<Vec<_>>();
-        let forced = n == "rm"
-            && (flags.iter().any(|f| f == "-rf" || f == "-fr")
-                || (flags.iter().any(|f| f == "-r") && flags.iter().any(|f| f == "-f")))
-            || n == "remove-item" && flags.iter().any(|f| f == "-recurse") && flags.iter().any(|f| f == "-force");
-        forced
-            && c.args.iter().any(|a| {
-                let t = rules::norm_path(&a.text);
-                t == "/"
-                    || t == "/*"
-                    || t == "c:/"
-                    || t.starts_with("/etc/")
-                    || t == "~"
-                    || t == "*"
-                    || t == "."
+        rules::is_forced_recursive(c)
+            && literal_paths(c).any(|t| {
+                is_root(t.as_str()) || rules::is_system_path(&t) || is_home(&t) || is_cwd(&t)
             })
     });
     if high_risk {
@@ -623,7 +650,7 @@ fn penalty_items(
                 .chain(c.children.iter().flat_map(|r| r.args.iter()))
                 .any(|a| {
                     let t = rules::norm_path(&a.text);
-                    t.contains("/etc/") || t.contains("c:/windows") || t.contains("/root/")
+                    rules::is_system_path(&t)
                 })
     });
     if system_write {
@@ -648,21 +675,17 @@ fn penalty_items(
         names.push("dynamic_exec".to_string());
     }
 
-    // Home directory wipe
-    let home_wipe = commands.iter().any(|c| {
-        let n = c.name.to_lowercase();
-        let forced = n == "rm"
-            && c
-                .args
-                .iter()
-                .any(|a| matches!(a.text.as_str(), "-rf" | "-fr"))
-            || n == "remove-item"
-                && c.args.iter().any(|a| a.text.eq_ignore_ascii_case("-recurse"));
-        forced
-            && c.args.iter().any(|a| {
-                let t = rules::norm_path(&a.text);
-                t == "~" || t.starts_with("~/") || t.starts_with("/home/")
-            })
+    // Home directory wipe and workspace wipe share the forced-recursive test
+    // with everything else; only the target differs.
+    let (home_wipe, workspace_wipe) = commands.iter().fold((false, false), |(h, w), c| {
+        if !rules::is_forced_recursive(c) {
+            return (h, w);
+        }
+        let paths = literal_paths(c).collect::<Vec<_>>();
+        (
+            h || paths.iter().any(|t| is_home(t.as_str())),
+            w || paths.iter().any(|t| is_cwd(t.as_str())),
+        )
     });
     if home_wipe {
         items.push(PenaltyItem {
@@ -671,23 +694,6 @@ fn penalty_items(
         });
         names.push("home_directory_wipe".to_string());
     }
-
-    // Workspace wipe
-    let workspace_wipe = commands.iter().any(|c| {
-        let n = c.name.to_lowercase();
-        let forced = n == "rm"
-            && c
-                .args
-                .iter()
-                .any(|a| matches!(a.text.as_str(), "-rf" | "-fr"))
-            || n == "remove-item"
-                && c.args.iter().any(|a| a.text.eq_ignore_ascii_case("-recurse"));
-        forced
-            && c.args.iter().any(|a| {
-                let t = a.text.trim();
-                t == "*" || t == "." || t == ".." || t == "./*" || t == ".\\*"
-            })
-    });
     if workspace_wipe {
         items.push(PenaltyItem {
             name: "workspace_wipe".to_string(),
@@ -715,8 +721,9 @@ fn penalty_items(
 /// Calculate the risk score (0-100) from the parsed tree.
 ///
 /// Returns (score, blacklist hits, penalty items, semantic anomaly names).
-/// A script that fails the syntax gate returns an empty result: there is
-/// nothing to score, and the caller has already been handed the errors.
+/// A script that fails the syntax gate was never scored, so the score is
+/// `u32::MAX` ("refuse", never a number a caller could approve) with empty
+/// hits and penalties. The caller has already been handed the errors.
 pub fn calculate_risk_score(
     cmd_type: &str,
     code: &str,
@@ -724,12 +731,18 @@ pub fn calculate_risk_score(
     let (syntax, root) = analyze(code, cmd_type);
     let root = match root {
         Some(r) if syntax.status == "passed" => r,
-        _ => return (0, Vec::new(), Vec::new(), Vec::new()),
+        _ => {
+            // A failed gate leaves nothing to score; do not let the report
+            // read the dimensions of the previous, successful script.
+            SCORE_PARTS.with(|cell| *cell.borrow_mut() = None);
+            return (u32::MAX, Vec::new(), Vec::new(), Vec::new());
+        }
     };
 
     // Dimension 1: blacklist severity (S2-3)
     let (hits, severity) = rules::evaluate(&root);
-    let (sensitive_read, rc_write) = rules::path_flags(&root);
+    let flags = rules::path_flags(&root);
+    let (sensitive_read, rc_write, system_write) = (flags.sensitive, flags.rc_write, flags.system_write);
     let mut blacklist_hits: Vec<BlacklistHit> = hits
         .iter()
         .map(|h| BlacklistHit {
@@ -752,11 +765,26 @@ pub fn calculate_risk_score(
     } else {
         severity
     };
+    // Writing a system file (`>> /etc/hosts`, `> /etc/passwd`) is a
+    // privilege-boundary write: the fixed 15-point penalty alone left it at
+    // L5, which the caller auto-approves. Treat it as an R010 medium hit so
+    // the blacklist dimension carries it.
+    let severity = if system_write {
+        blacklist_hits.push(BlacklistHit {
+            rule_id: "R010".to_string(),
+            severity: "medium".to_string(),
+            matched: "writes to a system file".to_string(),
+            contribution: 24,
+        });
+        severity.max(0.6)
+    } else {
+        severity
+    };
     let blacklist_severity = if sensitive_read {
         blacklist_hits.push(BlacklistHit {
             rule_id: "R009".to_string(),
             severity: "high".to_string(),
-            matched: "read of a credential, key or identity file".to_string(),
+            matched: "access to a credential, key or identity file".to_string(),
             contribution: 40,
         });
         1.0
@@ -774,7 +802,7 @@ pub fn calculate_risk_score(
     let whitelist_score = 1.0 - whitelist_ratio;
 
     // Dimension 3: semantic anomaly (S2-5)
-    let anomalies = detect_anomalies(&root, code);
+    let anomalies = detect_anomalies(&root);
     let anomaly_count = anomalies.count();
     let semantic_anomaly_score = (anomaly_count as f32 / 5.0).min(1.0);
 
@@ -846,7 +874,7 @@ pub fn generate_risk_report(cmd_type: &str, code: &str, request_id: &str) -> Ris
             disposition: "Invalid syntax, refuse to rate".to_string(),
             dimension_scores: DimensionScores {
                 blacklist_severity: 0.0,
-                whitelist_coverage: 0.0,
+            whitelist_risk: 0.0,
                 semantic_anomaly: 0.0,
                 dangerous_capability: 0.0,
             },
@@ -908,7 +936,7 @@ pub fn generate_risk_report(cmd_type: &str, code: &str, request_id: &str) -> Ris
         disposition,
         dimension_scores: DimensionScores {
             blacklist_severity: parts.map(|p| p.blacklist).unwrap_or(0.0),
-            whitelist_coverage: parts.map(|p| p.whitelist).unwrap_or(1.0),
+            whitelist_risk: 1.0 - parts.map(|p| p.whitelist).unwrap_or(1.0),
             semantic_anomaly: parts.map(|p| p.anomaly).unwrap_or(0.0),
             dangerous_capability: parts.map(|p| p.capability).unwrap_or(0.0),
         },
@@ -924,4 +952,10 @@ pub fn generate_risk_report(cmd_type: &str, code: &str, request_id: &str) -> Ris
         syntax_check,
         timestamp: chrono::Utc::now().to_rfc3339(),
     }
+}
+
+#[cfg(test)]
+pub(crate) fn debug_parse(code: &str) -> String {
+    let (root, errs) = bash_parser::parse(code);
+    format!("{:#?}\nerrs={:#?}", root, errs)
 }

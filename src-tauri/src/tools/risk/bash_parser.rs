@@ -65,6 +65,25 @@ pub(super) struct Parser<'a> {
 }
 
 pub(super) fn parse(src: &str) -> (Node, Vec<ParseError>) {
+    // Re-entrant: `lift_wrappers` parses `$(…)` and `-c "…"` payloads, and a
+    // payload may contain another. The depth guard bounds that recursion so
+    // a nested or self-referential payload cannot exhaust the stack.
+    REPARSE_DEPTH.with(|d| d.set(d.get() + 1));
+    let result = parse_inner(src);
+    REPARSE_DEPTH.with(|d| d.set(d.get() - 1));
+    result
+}
+
+thread_local! {
+    static REPARSE_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Deepest `$(…)` / `-c` nesting the commands are lifted through. Beyond it
+/// the payload is left as an argument (still scored as `Subst`, which the
+/// anomaly rules read).
+const MAX_REPARSE_DEPTH: usize = 8;
+
+fn parse_inner(src: &str) -> (Node, Vec<ParseError>) {
     let (toks, lex_errors) = lex(src);
     let mut p = Parser {
         src,
@@ -190,7 +209,6 @@ fn lex(src: &str) -> (Vec<Tok>, Vec<ParseError>) {
             text,
             span: start..i,
         });
-        let _ = c;
     }
     if !pending.is_empty() {
         for (_, _, at) in pending {
@@ -276,7 +294,10 @@ fn read_word(src: &str, start: usize) -> (String, usize, bool) {
     let closed = true;
     while i < n {
         let c = b[i];
-        if matches!(c, b' ' | b'\t' | b'\r' | b'\n' | b'|' | b';' | b'&' | b'<' | b'>') {
+        // `(` and `)` are operators in command position: `f() { … }` is a
+        // function header and `(rm x)` a subshell, never the word `f()` or
+        // the path `/etc)`. Quoted or escaped parentheses never reach here.
+        if matches!(c, b' ' | b'\t' | b'\r' | b'\n' | b'|' | b';' | b'&' | b'<' | b'>' | b'(' | b')') {
             break;
         }
         if c == b'\\' && i + 1 < n {
@@ -671,8 +692,37 @@ impl<'a> Parser<'a> {
                 self.synchronize();
                 Node::new(NodeKind::Command, "", span)
             }
+            // `time cmd` / `time -p cmd`: a keyword prefix around a pipeline.
+            (TokKind::Keyword, "time") => self.parse_timed_pipeline(),
+            // POSIX function header: `name() { … }` / `name() compound`.
+            (TokKind::Word, _) if self.at_function_header() => self.parse_function(),
             _ => self.parse_simple(),
         }
+    }
+
+    /// `word ( )` with nothing between the parentheses: a POSIX function
+    /// header. `$( … )` and `( … )` are lexed with a leading operator and
+    /// never look like this.
+    fn at_function_header(&self) -> bool {
+        self.peek().kind == TokKind::Word
+            && self.at(self.pos + 1).kind == TokKind::Keyword
+            && self.at(self.pos + 1).text == "("
+            && self.at(self.pos + 2).kind == TokKind::Keyword
+            && self.at(self.pos + 2).text == ")"
+    }
+
+    /// `time [-p] pipeline`: the keyword is a prefix, the pipeline that
+    /// follows is what runs.
+    fn parse_timed_pipeline(&mut self) -> Node {
+        let start = self.peek().span.start;
+        self.advance(); // time
+        while self.is_op("-p") {
+            self.advance();
+        }
+        let mut node = Node::new(NodeKind::Compound, "time", start..start);
+        node.children.push(self.parse_pipeline());
+        node.span = start..self.last_end();
+        node
     }
 
     /// A simple command: assignments, a word, arguments, redirects.
@@ -732,6 +782,7 @@ impl<'a> Parser<'a> {
             self.synchronize();
         }
         node.raw = self.src[node.span.clone()].to_string();
+        lift_wrappers(&mut node);
         node
     }
 
@@ -855,9 +906,14 @@ impl<'a> Parser<'a> {
         if !self.eat_kw("in") {
             self.error_at(self.peek().span.clone(), "unexpected_token", "`case` is missing `in`".to_string(), "in");
         }
+        let mut closed = false;
         loop {
             self.skip_separators();
-            if self.eat_kw("esac") || self.peek().kind == TokKind::Eof {
+            if self.eat_kw("esac") {
+                closed = true;
+                break;
+            }
+            if self.peek().kind == TokKind::Eof {
                 break;
             }
             // Skip the pattern list up to `)`.
@@ -871,11 +927,11 @@ impl<'a> Parser<'a> {
             node.children.push(self.parse_list(&[";;", "esac"]));
             self.eat_op(";;");
         }
-        if !self.eat_kw("esac") {
+        if !closed && !self.eat_kw("esac") {
             if self.peek().kind == TokKind::Eof {
                 self.error_at(self.peek().span.clone(), "unexpected_eof", "`case` is never closed: the script ends before `esac`".to_string(), "esac");
             } else {
-                self.eat_kw("esac");
+                self.error_at(self.peek().span.clone(), "mismatched_keyword", "`case` is missing its closing `esac`".to_string(), "esac");
             }
         }
         node.span = start..self.last_end();
@@ -884,7 +940,10 @@ impl<'a> Parser<'a> {
 
     fn parse_function(&mut self) -> Node {
         let start = self.peek().span.start;
-        self.advance(); // function
+        let keyword_form = self.is_kw("function");
+        if keyword_form {
+            self.advance(); // function
+        }
         let name = if self.peek().kind == TokKind::Word {
             let n = self.peek().text.clone();
             self.advance();
@@ -895,8 +954,8 @@ impl<'a> Parser<'a> {
         };
         let mut node = Node::new(NodeKind::Compound, "function", start..start);
         node.name = name;
-        self.eat_kw("(");
-        if !self.eat_kw(")") {
+        // POSIX spells the header `name()`, bash also allows `function name`.
+        if self.eat_kw("(") && !self.eat_kw(")") {
             self.error_at(self.peek().span.clone(), "unexpected_token", "function header is missing `)`".to_string(), ")");
         }
         self.skip_separators();
@@ -1001,15 +1060,156 @@ fn is_closer(k: &str) -> bool {
     matches!(k, "fi" | "done" | "esac" | "}" | ")" | "]]" | "))")
 }
 
+/// Replace a wrapped command by the command it wraps, and splice the
+/// commands hidden inside `-c "…"` / `eval "…"` in as children of a
+/// `DynamicExec` node so that `root.commands()` reaches them.
+fn lift_wrappers(node: &mut Node) {
+    if REPARSE_DEPTH.with(|d| d.get()) >= MAX_REPARSE_DEPTH {
+        return;
+    }
+    // `echo $(rm x)` / `cat $(curl … | sh)`: the substitution is a script.
+    // Parse its text and hang the commands under the command as children of a
+    // `DynamicExec` node, so they are scored as what they are.
+    let substs: Vec<String> = node
+        .args
+        .iter()
+        .filter(|a| a.kind == ArgKind::Subst)
+        // Only the `$(…)` form carries a script. A bare backtick in a word
+        // (`Write-Host "a`"b"`) is text, and re-parsing it would re-enter on
+        // the same word forever.
+        .filter(|a| !a.text.contains('`') || a.text.starts_with('('))
+        .map(|a| a.text.trim_start_matches('$').trim_matches(|c| c == '(' || c == ')').to_string())
+        .collect();
+    if !substs.is_empty() {
+        let mut inner_root = Node::new(NodeKind::DynamicExec, "subst", node.span.clone());
+        for code in substs {
+            let (inner, _) = parse(&code);
+            inner_root.children.extend(inner.children);
+        }
+        node.children.extend(inner_root.children);
+    }
+    let name = basename(&node.name);
+    if let Some(code) = interp_payload(&name, &node.args) {
+        let (inner, _) = parse(code);
+        node.kind = NodeKind::DynamicExec;
+        node.children.extend(inner.children);
+        return;
+    }
+    if let Some(code) = eval_payload(&name, &node.args) {
+        let (inner, _) = parse(&code);
+        node.kind = NodeKind::DynamicExec;
+        node.children.extend(inner.children);
+        return;
+    }
+    let rest = strip_wrappers(&node.args);
+    if rest.len() == node.args.len() || rest.is_empty() {
+        return; // nothing to lift, or the wrapper stood alone
+    }
+    let lifted_name = basename(&rest[0].text);
+    if WRAPPERS.contains(&lifted_name.as_str()) && interp_payload(&lifted_name, rest).is_none() {
+        return; // a wrapper around a wrapper is resolved one layer per call
+    }
+    node.name = lifted_name;
+    node.args = rest.to_vec();
+}
+
 /// `classify_arg` needs the raw slice because the token has lost its quotes.
 fn classify_arg(text: &str, raw: &str) -> ArgKind {
     if raw.starts_with('\'') {
         return ArgKind::String;
     }
-    if text.starts_with('$') || text.contains("$(") || text.contains("${") {
+    // `read_word` keeps a `$(…)` or backtick substitution as one word with
+    // the sigil removed, so the word is exactly the inner text in parens.
+    if text.starts_with('(') && text.ends_with(')') || text.contains("$(") || text.contains('`') {
+        return ArgKind::Subst;
+    }
+    if text.starts_with('$') || text.contains("${") {
         return ArgKind::Var;
     }
     ArgKind::Literal
+}
+
+/// Commands that run another command, and so are not the command that runs.
+/// `sudo rm -rf /etc` is `rm -rf /etc` with a prefix; every rule, the
+/// whitelist count and the scorer must see the `rm`. A wrapper with no
+/// command after it (`env`, bare, to print the environment) stays as itself.
+const WRAPPERS: &[&str] = &[
+    "sudo", "doas", "env", "command", "nohup", "nice", "exec", "xargs", "builtin", "timeout",
+];
+
+/// `sudo -u root rm x` / `timeout 5 rm x` / `env A=1 rm x` / `xargs -n1 rm x`:
+/// skip the wrapper, its own options and their values, and a leading run of
+/// `NAME=value` assignments, to the first word that is a command.
+fn strip_wrappers(args: &[Arg]) -> &[Arg] {
+    let mut i = 0;
+    loop {
+        // Leading assignments belong to the wrapper's environment.
+        while i < args.len() && args[i].text.contains('=') && !args[i].text.starts_with('-') {
+            i += 1;
+        }
+        let Some(head) = args.get(i) else { return args };
+        let name = basename(&head.text);
+        if !WRAPPERS.contains(&name.as_str()) {
+            return &args[i..];
+        }
+        let takes_value = |t: &str| {
+            matches!(name.as_str(), "timeout" | "xargs" | "nice" | "sudo" | "env") && t.starts_with('-')
+        };
+        i += 1;
+        // Walk over the wrapper's own options. `sudo -u root`, `timeout 5`
+        // and `nice -n 5` take a value that must not be mistaken for the command.
+        while i < args.len() && takes_value(&args[i].text) {
+            let t = args[i].text.as_str();
+            let takes_arg = matches!(name.as_str(), "timeout" | "nice" | "sudo" | "xargs")
+                && matches!(t, "-u" | "--user" | "-n" | "-s" | "-P" | "-g" | "-C" | "-D" | "-R" | "-T" | "-p");
+            i += 1;
+            if takes_arg && i < args.len() {
+                i += 1;
+            }
+        }
+        // `timeout 5 rm x`: the duration is a bare word before the command.
+        if matches!(name.as_str(), "timeout") && i < args.len() && !args[i].text.starts_with('-') {
+            let d = &args[i].text;
+            if d.chars().all(|c| c.is_ascii_digit() || c == '.' || c == 's' || c == 'm' || c == 'h') {
+                i += 1;
+            }
+        }
+        // `env A=1 rm x`: the assignments after `env` belong to it too.
+        if name == "env" {
+            while i < args.len() && args[i].text.contains('=') && !args[i].text.starts_with('-') {
+                i += 1;
+            }
+        }
+    }
+}
+
+/// `bash -c "rm x"` / `sh -c '…'`: the payload is code. Return the text so
+/// the caller can parse it as a script of its own and splice the commands in.
+fn interp_payload<'a>(name: &str, args: &'a [Arg]) -> Option<&'a str> {
+    if !matches!(name, "bash" | "sh" | "zsh" | "dash" | "ksh") {
+        return None;
+    }
+    let mut i = 1;
+    while i < args.len() {
+        let t = args[i].text.as_str();
+        if t == "-c" {
+            return args.get(i + 1).map(|a| a.text.as_str());
+        }
+        if !t.starts_with('-') {
+            return None; // a script file, not inline code
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `eval "rm x"` / `source <(rm x)`: the words are code.
+fn eval_payload(name: &str, args: &[Arg]) -> Option<String> {
+    if name != "eval" {
+        return None;
+    }
+    let text = args[1..].iter().map(|a| a.text.as_str()).collect::<Vec<_>>().join(" ");
+    (!text.is_empty()).then_some(text)
 }
 
 fn basename(word: &str) -> String {

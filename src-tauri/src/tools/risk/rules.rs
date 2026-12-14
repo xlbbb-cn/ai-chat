@@ -120,12 +120,17 @@ pub(super) const WRITE_COMMANDS: &[&str] = &[
 // ─── Path tables ─────────────────────────────────────────────────────────────
 
 /// Paths that mean "the operating system itself" when written to or removed.
+/// Matched against path *segments* (`/etc` matches `/etc` and `/etc/nginx`
+/// but not `/etcetera`), so the table carries no trailing slashes.
 const SYSTEM_PATHS: &[&str] = &[
-    "/etc/", "/boot/", "/sys/", "/proc/", "/dev/", "/usr/lib/", "/usr/share/", "/usr/local/lib/",
-    "/lib/", "/lib64/", "/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/", "/system/", "/library/",
-    "/applications/", "c:/windows/", "c:/program files/", "c:/program files (x86)/",
-    "c:/programdata/", "hkey_local_machine", "hklm", "hkey_classes_root", "hkcr",
+    "/etc", "/boot", "/sys", "/proc", "/dev", "/usr/lib", "/usr/share", "/usr/local/lib", "/lib",
+    "/lib64", "/bin", "/sbin", "/usr/bin", "/usr/sbin", "/usr/local", "/usr", "/system", "/library",
+    "/applications", "/private/etc", "/var/root", "/root", "/home", "/users", "c:/windows",
+    "c:/program files", "c:/program files (x86)", "c:/programdata",
 ];
+
+/// Registry hives, which are paths in the pwsh world.
+const REGISTRY_HIVES: &[&str] = &["hkey_local_machine", "hklm", "hkey_classes_root", "hkcr"];
 
 /// Reads of credentials, keys and identity config: never auto-approved.
 const SENSITIVE_PATHS: &[&str] = &[
@@ -150,12 +155,31 @@ pub(super) fn norm_path(text: &str) -> String {
     t.replace("${home}", "~").replace("$home", "~")
 }
 
-fn is_system_path(t: &str) -> bool {
-    SYSTEM_PATHS.iter().any(|p| t.contains(p))
+/// True when `t` is `p` itself or lies underneath it. `p` has no trailing
+/// slash; both are already lowercased and slash-normalised.
+fn is_under(t: &str, p: &str) -> bool {
+    t == p || t.starts_with(&format!("{p}/"))
+}
+
+pub(super) fn is_system_path(t: &str) -> bool {
+    let t = t.trim_end_matches('/');
+    SYSTEM_PATHS.iter().any(|p| is_under(t, p))
+        || REGISTRY_HIVES.iter().any(|h| t.contains(h))
 }
 
 fn is_sensitive_path(t: &str) -> bool {
-    SENSITIVE_PATHS.iter().any(|p| t.contains(p))
+    let t = t.trim_end_matches('/');
+    SENSITIVE_PATHS.iter().any(|p| {
+        // A file-name table entry (`id_rsa`) matches the leaf only, so that
+        // `/etc/shadow.bak` is not the shadow file; a directory entry
+        // (`~/.ssh`) matches the directory and anything below it.
+        let leaf = t.rsplit('/').next().unwrap_or(t);
+        if p.contains('/') || p.starts_with('~') {
+            is_under(t, p) || t.contains(&format!("/{}", p.trim_start_matches('~')))
+        } else {
+            leaf == *p || leaf.starts_with(&format!("{p}."))
+        }
+    })
 }
 
 /// `.env` but not `.env.example` / `.env.sample` / `.env.template`.
@@ -191,6 +215,52 @@ fn has_flag(n: &Node, flag: &str) -> bool {
     })
 }
 
+/// `rm` flags as a set, with short options ungrouped (`-rf` → `r`, `f`) and
+/// the long forms folded onto the short ones. The one place that knows how
+/// `rm` spells "recursive" and "force"; every rule asks this, never the raw
+/// args, so `-r -f`, `-Rf` and `--recursive --force` score the same as
+/// `-rf`.
+fn rm_flags(n: &Node) -> std::collections::HashSet<char> {
+    let mut set = std::collections::HashSet::new();
+    for a in &n.args {
+        let t = a.text.to_ascii_lowercase();
+        if let Some(long) = t.strip_prefix("--") {
+            // Only the two long options the rules care about.
+            match long {
+                "recursive" | "dir" => {
+                    set.insert('r');
+                }
+                "force" => {
+                    set.insert('f');
+                }
+                _ => {}
+            }
+        } else if let Some(short) = t.strip_prefix('-') {
+            if short.chars().all(|c| c.is_ascii_alphabetic()) {
+                for c in short.chars() {
+                    set.insert(c);
+                }
+            }
+        }
+    }
+    set
+}
+
+/// Recursive *and* forced: the combination that deletes a tree without
+/// asking. `rm -r` alone prompts for write-protected files; `-f` alone
+/// refuses directories.
+pub(super) fn is_forced_recursive(n: &Node) -> bool {
+    let name = cmd_name(n);
+    if name == "rm" {
+        let f = rm_flags(n);
+        return f.contains(&'r') && f.contains(&'f');
+    }
+    if name == "remove-item" || name == "ri" || name == "rd" {
+        return has_flag(n, "-recurse") && has_flag(n, "-force");
+    }
+    false
+}
+
 fn literal_args(n: &Node) -> impl Iterator<Item = &Arg> {
     n.args
         .iter()
@@ -203,9 +273,7 @@ fn literal_args(n: &Node) -> impl Iterator<Item = &Arg> {
 fn rule_r001_root(root: &Node, hits: &mut Vec<Hit>) -> bool {
     for cmd in root.commands() {
         let name = cmd_name(cmd);
-        let recursive_force = (name == "rm"
-            && (has_flag(cmd, "-rf") || has_flag(cmd, "-fr") || (has_flag(cmd, "-r") && has_flag(cmd, "-f"))))
-            || (name == "remove-item" && has_flag(cmd, "-recurse") && has_flag(cmd, "-force"));
+        let recursive_force = is_forced_recursive(cmd);
         let targets_root = literal_args(cmd).any(|a| {
             let t = norm_path(&a.text);
             t == "/" || t == "/*" || t == "c:/" || t == "c:/*"
@@ -256,14 +324,12 @@ fn rule_r001_home_or_cwd(root: &Node, hits: &mut Vec<Hit>) -> bool {
         if !DESTRUCTIVE.contains(&name.as_str()) {
             continue;
         }
-        let forced = has_flag(cmd, "-rf") || has_flag(cmd, "-fr") || has_flag(cmd, "-force")
-            || has_flag(cmd, "-recurse");
-        if !forced {
+        if !is_forced_recursive(cmd) {
             continue;
         }
         for a in literal_args(cmd) {
             let t = norm_path(&a.text);
-            let home = t == "~" || t == "~/" || t.starts_with("~/") || t.starts_with("/home/") || t.starts_with("/users/");
+            let home = t == "~" || t == "~/" || t.starts_with("~/") || t == "/home" || t.starts_with("/home/") || t == "/users" || t.starts_with("/users/");
             let cwd = t == "*" || t == "." || t == ".." || t == "./*" || t == "../*" || t == "./";
             if home || cwd {
                 hits.push(Hit {
@@ -289,11 +355,7 @@ fn rule_r001_recursive_delete(root: &Node, hits: &mut Vec<Hit>) -> bool {
     let mut hit = false;
     for cmd in root.commands() {
         let name = cmd_name(cmd);
-        let forced = (name == "rm" && (has_flag(cmd, "-rf") || has_flag(cmd, "-fr")))
-            || (name == "remove-item"
-                && has_flag(cmd, "-recurse")
-                && has_flag(cmd, "-force"));
-        if !forced {
+        if !is_forced_recursive(cmd) {
             continue;
         }
         // The root / system / home cases above are high; this command may
@@ -453,14 +515,35 @@ fn rule_r007(root: &Node, hits: &mut Vec<Hit>) -> bool {
     let mut hit = false;
     for cmd in root.commands() {
         let name = cmd_name(cmd);
-        let chmod_777 = name == "chmod"
-            && literal_args(cmd)
-                .any(|a| a.text == "777" || a.text == "a+rwx" || a.text == "-rwxrwxrwx");
-        if chmod_777 || PERMISSION_CHANGERS.contains(&name.as_str()) {
+        // A permission change is a risk when it opens the object up (world
+        // writable), when it is applied recursively, or when the object is a
+        // system path. `chmod 644 f` and `chown $USER f` in the workspace are
+        // ordinary and must not cost 52 points.
+        let paths: Vec<String> = literal_args(cmd)
+            .filter(|a| !a.text.starts_with('-'))
+            .map(|a| norm_path(&a.text))
+            .collect();
+        let on_system_path = PERMISSION_CHANGERS.contains(&name.as_str())
+            && paths.iter().any(|p| is_system_path(p));
+        let opens_up = name == "chmod"
+            && literal_args(cmd).any(|a| {
+                let t = a.text.trim_start_matches('+');
+                t == "777" || t == "a+rwx" || t == "-rwxrwxrwx" || t.ends_with("777")
+            });
+        let recursive =
+            literal_args(cmd).any(|a| a.text == "-R" || a.text == "-r" || a.text == "--recursive" || a.text == "/T");
+        let other_changer = name != "chmod" && PERMISSION_CHANGERS.contains(&name.as_str());
+        if opens_up || on_system_path || (other_changer && recursive) {
             hits.push(Hit {
                 rule_id: "R007",
-                severity: Severity::Medium,
-                matched: format!("{name} changes permissions or ownership"),
+                severity: if opens_up || on_system_path { Severity::Medium } else { Severity::Low },
+                matched: if opens_up {
+                    format!("{name} makes a file world-writable")
+                } else if on_system_path {
+                    format!("{name} changes permissions or ownership of a system path")
+                } else {
+                    format!("{name} recursively changes permissions or ownership")
+                },
             });
             hit = true;
         }
@@ -534,31 +617,69 @@ pub(super) fn whitelist_coverage(root: &Node) -> (usize, usize) {
     (covered, commands.len())
 }
 
-/// Sensitive reads and writes to shell rc files, as booleans for the scorer.
-pub(super) fn path_flags(root: &Node) -> (bool /* sensitive read */, bool /* rc write */) {
-    let mut sensitive = false;
-    let mut rc_write = false;
+/// What the script does to sensitive files, as booleans for the scorer.
+///
+/// Direction matters. A command *reads* an operand when the operand is a
+/// source — `cat ~/.ssh/id_rsa`, `cp ~/.ssh/id_rsa /tmp` — regardless of
+/// where the output goes, so `cat key > /tmp/k` is still a read of the key.
+/// A command *writes* an operand when it is the target of the command
+/// (`tee ~/.ssh/id_rsa`) or of a redirection (`> ~/.bashrc`), and a write to
+/// a sensitive path counts as a read for scoring purposes: overwriting a
+/// private key is at least as bad as copying it.
+pub(super) struct PathFlags {
+    /// A credential, key, identity file or `.env` was read or written.
+    pub sensitive: bool,
+    /// A shell startup file was written (persistence).
+    pub rc_write: bool,
+    /// A system file was written or appended to.
+    pub system_write: bool,
+}
+
+pub(super) fn path_flags(root: &Node) -> PathFlags {
+    let mut f = PathFlags { sensitive: false, rc_write: false, system_write: false };
     for cmd in root.commands() {
         let name = cmd_name(cmd);
-        let writes = WRITE_COMMANDS.contains(&name.as_str());
-        let has_redirect = cmd
+        let redirect_targets: Vec<&Arg> = cmd
             .children
             .iter()
-            .any(|c| c.kind == NodeKind::Redirect);
-        for a in literal_args(cmd) {
+            .filter(|c| c.kind == NodeKind::Redirect)
+            .flat_map(|r| r.args.iter())
+            .collect();
+        // Every operand is a source unless the command writes to it. A write
+        // command's last operand is its target (`cp src dst`, `mv src dst`,
+        // `tee file`); everything before it is read.
+        let writes = WRITE_COMMANDS.contains(&name.as_str())
+            || matches!(name.as_str(), "cp" | "mv" | "ln" | "install");
+        let operands: Vec<&Arg> = cmd.args.iter().skip(1).filter(|a| !a.text.starts_with('-')).collect();
+        let target_idx = if writes && !operands.is_empty() && name != "tee" && name != "tee-object" {
+            Some(operands.len() - 1)
+        } else {
+            None
+        };
+        for (i, a) in operands.iter().enumerate() {
             let t = norm_path(&a.text);
-            if !writes && !has_redirect && (is_sensitive_path(&t) || is_env_file(&t)) {
-                sensitive = true;
+            let is_target = target_idx == Some(i);
+            if is_env_file(&t) || is_sensitive_path(&t) {
+                f.sensitive = true;
             }
-            if is_shell_rc(&t) && (writes || has_redirect) {
-                rc_write = true;
+            if is_target {
+                if is_shell_rc(&t) {
+                    f.rc_write = true;
+                }
+                if is_system_path(&t) {
+                    f.system_write = true;
+                }
             }
         }
-        for r in cmd.children.iter().filter(|c| c.kind == NodeKind::Redirect) {
-            if r.args.iter().any(|a| is_shell_rc(&norm_path(&a.text))) {
-                rc_write = true;
+        for r in redirect_targets {
+            let t = norm_path(&r.text);
+            if is_shell_rc(&t) {
+                f.rc_write = true;
+            }
+            if is_system_path(&t) {
+                f.system_write = true;
             }
         }
     }
-    (sensitive, rc_write)
+    f
 }

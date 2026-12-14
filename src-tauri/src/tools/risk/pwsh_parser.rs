@@ -81,14 +81,38 @@ pub(super) fn parse(src: &str) -> Option<(Node, Vec<ParseError>)> {
             let offset = offset_of(src, e.line, e.col);
             ParseError {
                 span: offset..offset + 1,
-                error_type: leak_error_type(&e.error_type),
+                error_type: static_error_type(&e.error_type),
                 message: e.message.clone(),
-                expected: leak_str(e.expected.clone()),
+                expected: static_expected(&e.expected),
             }
         })
         .collect();
     let root = lower(&decoded.nodes, src);
     Some((root, errors))
+}
+
+/// The type strings `pwsh_parse.ps1` emits, kept as the fixed strings the
+/// gate reports without leaking one per parse. The script already lowers
+/// PowerShell's own error ids to this vocabulary; an unknown one is a token
+/// error, which is the safe default.
+fn static_error_type(s: &str) -> &'static str {
+    match s {
+        "unexpected_eof" => "unexpected_eof",
+        "unclosed_quote" => "unclosed_quote",
+        _ => "unexpected_token",
+    }
+}
+
+/// What the parser wanted, kept to a small closed vocabulary so nothing is
+/// leaked per parse. The script already reduces it to `}`, `)`, `]` or a
+/// phrase; the suggestion only needs the kind of thing that was expected.
+fn static_expected(s: &str) -> &'static str {
+    match s.trim() {
+        "}" => "a closing brace (})",
+        ")" => "a closing parenthesis",
+        "]" => "a closing bracket",
+        _ => "a valid statement",
+    }
 }
 
 /// `CREATE_NO_WINDOW`: start the child without a console window.
@@ -170,14 +194,6 @@ fn offset_of(src: &str, line: usize, col: usize) -> usize {
 
 /// Error types and `expected` strings are data from another process; keep them
 /// alive for the report without copying on every use.
-fn leak_error_type(s: &str) -> &'static str {
-    Box::leak(s.to_string().into_boxed_str())
-}
-
-fn leak_str(s: String) -> &'static str {
-    Box::leak(s.into_boxed_str())
-}
-
 fn base64_encode(data: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
