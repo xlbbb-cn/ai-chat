@@ -56,6 +56,7 @@ pub(crate) use self::execute::{
     execute_tool, machine_label, request_tool_confirmation, truncate_tool_output,
     RUN_SHELL_LANGUAGE, RUN_SHELL_TYPE,
 };
+pub(crate) use self::risk::REJECT_THRESHOLD;
 pub(crate) use self::schema::{
     get_agent_task_tools, get_all_tools, get_skill_read_tool, get_use_skill_tool,
     prune_unreachable_background_control,
@@ -70,7 +71,7 @@ use self::{
     file_actions::build_file_diff,
     patch::apply_unified_patch,
     paths::ensure_mutation_target_allowed,
-    risk::{calculate_risk_score, syntax_gate_check, RiskLevel, REJECT_THRESHOLD, RISK_THRESHOLDS},
+    risk::{calculate_risk_score, syntax_gate_check, RiskLevel, RISK_THRESHOLDS},
     search::{contains_ignore_case, SEARCH_MAX_FILE_BYTES},
 };
 

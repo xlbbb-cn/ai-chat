@@ -159,6 +159,43 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         ));
     }
 
+    // ── Force reject: a score at or past the threshold is not a request ──
+    //
+    // The patent's disposition for L0 at ≥ 90 is a forced rejection, not a
+    // confirmation the user may grant. Nothing below this point runs: no
+    // approval prompt, no process, no side effect on any host.
+    if report.risk_score >= REJECT_THRESHOLD {
+        crate::events::emit(
+            &app,
+            crate::events::SYNTAX_ERROR,
+            serde_json::json!({
+                "request_id": request_id,
+                "cmd_type": shell_type,
+                "code": code,
+                "syntax_errors": [],
+                "report": report,
+            }),
+        );
+        return ToolResult::error(format!(
+            "Error: Rejected by the risk gate (score {} ≥ threshold {})\n\n\
+            {}\n\n\
+            Matched rules:\n{}\n\n\
+            This script is not run and no approval prompt is shown for it. \
+            Rewrite the script without the behaviour below and resubmit.\n\n\
+            Structured report:\n```json\n{}\n```",
+            report.risk_score,
+            REJECT_THRESHOLD,
+            report.recommendation,
+            report
+                .blacklist_hits
+                .iter()
+                .map(|h| format!("  - [{}] {}: {}", h.rule_id, h.severity, h.matched))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            serde_json::to_string_pretty(&report).unwrap_or_default()
+        ));
+    }
+
     let risk_level = score_to_risk_level(report.risk_score);
     let scoped_code = build_workspace_scoped_shell_code(&shell_type, &command_cwd, &code);
 

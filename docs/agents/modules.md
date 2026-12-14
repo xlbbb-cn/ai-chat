@@ -130,7 +130,13 @@ src-tauri/
     paths.rs               #   workspace sandbox + shell cwd validation
     process.rs             #   command building, run_command, child output decoding
     serve.rs               #   `run_shell` serve processes (start/list/stop)
-    risk.rs                #   L0-L6 risk assessment, syntax gate
+    risk/                  #   risk gate: parse → normalized tree → recover → score → rule table
+      mod.rs               #     L0-L6 levels, syntax gate, weighted score + penalties, report
+      ast.rs               #     normalized tree: Node { kind, name, args, position, raw }
+      bash_parser.rs       #     hand-written bash lexer + recursive-descent parser with recovery
+      pwsh_parser.rs       #     PowerShell parse via a child `pwsh` process
+      pwsh_parse.ps1       #     the child script: Parser::ParseInput → JSON errors + commands
+      rules.rs             #     blacklist rule table (id / severity / languages / match / contribution)
     search.rs              #   integrated search engine
     scripts.rs             #   run_shell script library (resolve, header metadata, approvals)
     timer.rs               #   delay timers (fire → resume a session, + tests)
