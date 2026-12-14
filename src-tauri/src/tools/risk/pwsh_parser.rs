@@ -58,11 +58,14 @@ pub(super) fn parse(src: &str) -> Option<(Node, Vec<ParseError>)> {
     // quotes, NULs or an odd number of braces cannot alter the call.
     use std::io::Write as _;
     let b64 = base64_encode(src.as_bytes());
-    let mut child = std::process::Command::new("pwsh")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+    let mut cmd = std::process::Command::new("pwsh");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", script])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    // The app is a windowed process without a console, so a console
+    // child would open a console window of its own for a moment.
+    let mut child = no_window(&mut cmd)
         .spawn()
         .ok()?;
     child.stdin.take()?.write_all(b64.as_bytes()).ok()?;
@@ -86,6 +89,24 @@ pub(super) fn parse(src: &str) -> Option<(Node, Vec<ParseError>)> {
         .collect();
     let root = lower(&decoded.nodes, src);
     Some((root, errors))
+}
+
+/// `CREATE_NO_WINDOW`: start the child without a console window.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[cfg(not(windows))]
+const CREATE_NO_WINDOW: u32 = 0;
+
+#[cfg(windows)]
+fn no_window(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    use std::os::windows::process::CommandExt;
+    cmd.creation_flags(CREATE_NO_WINDOW)
+}
+
+#[cfg(not(windows))]
+fn no_window(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    cmd
 }
 
 fn lower(nodes: &[PwshNode], src: &str) -> Node {
