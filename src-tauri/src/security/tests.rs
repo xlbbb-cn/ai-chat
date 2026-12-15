@@ -78,6 +78,53 @@ fn residual_judgement_flags_only_real_growth() {
     assert_eq!(judge_residual(100, 90, 128), ("ok", -10));
 }
 
+/// Read one whole HTTP request off `socket`, so the reply is not sent while
+/// the client is still writing. A single `read` returns whatever has arrived
+/// so far — one segment of a request split across two — and the server would
+/// then close a connection the client is still sending on, which the client
+/// sees as a reset. That race made these tests fail on one test per run,
+/// differently each time.
+async fn drain_request(socket: &mut tokio::net::TcpStream) {
+    use tokio::io::AsyncReadExt;
+    let mut buf = vec![0u8; 16 * 1024];
+    let mut got: Vec<u8> = Vec::new();
+    let mut body_len: Option<usize> = None;
+    let mut body_start: Option<usize> = None;
+    loop {
+        let n = match socket.read(&mut buf).await {
+            Ok(0) | Err(_) => return,
+            Ok(n) => n,
+        };
+        got.extend_from_slice(&buf[..n]);
+        if body_start.is_none() {
+            // The head ends at the first blank line.
+            if let Some(pos) = find_blank_line(&got) {
+                body_start = Some(pos + 4);
+                body_len = content_length(&got[..pos]);
+            }
+        }
+        let want = body_len.unwrap_or(0);
+        let have = body_start.map(|s| got.len().saturating_sub(s));
+        if have.is_some_and(|h| h >= want) {
+            return;
+        }
+    }
+}
+
+/// Byte offset of the first `\r\n\r\n` in `b`, if it is there.
+fn find_blank_line(b: &[u8]) -> Option<usize> {
+    b.windows(4).position(|w| w == b"\r\n\r\n")
+}
+
+/// The `Content-Length` of a request head, if it declares one.
+fn content_length(head: &[u8]) -> Option<usize> {
+    let head = String::from_utf8_lossy(head);
+    head.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.trim().eq_ignore_ascii_case("content-length").then(|| v.trim().parse().ok())?
+    })
+}
+
 /// A one-shot HTTP server: answer the first request with `status_line` + `body`.
 async fn serve_once(status_line: &'static str, body: &'static str) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -85,15 +132,15 @@ async fn serve_once(status_line: &'static str, body: &'static str) -> String {
         .expect("bind");
     let addr = listener.local_addr().expect("local addr");
     tokio::spawn(async move {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let (mut socket, _) = listener.accept().await.expect("accept");
-        let mut buf = vec![0u8; 16 * 1024];
-        let _ = socket.read(&mut buf).await;
+        use tokio::io::AsyncWriteExt;
+        drain_request(&mut socket).await;
         let response = format!(
             "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         );
         let _ = socket.write_all(response.as_bytes()).await;
+        let _ = socket.shutdown().await;
     });
     format!("http://{addr}/chat/completions")
 }
@@ -188,16 +235,16 @@ async fn serve_sequence(responses: Vec<(&'static str, &'static str)>) -> String 
         .expect("bind");
     let addr = listener.local_addr().expect("local addr");
     tokio::spawn(async move {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::io::AsyncWriteExt;
         for (status_line, body) in responses {
             let (mut socket, _) = listener.accept().await.expect("accept");
-            let mut buf = vec![0u8; 16 * 1024];
-            let _ = socket.read(&mut buf).await;
+            drain_request(&mut socket).await;
             let response = format!(
                 "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             );
             let _ = socket.write_all(response.as_bytes()).await;
+            let _ = socket.shutdown().await;
         }
     });
     format!("http://{addr}")
