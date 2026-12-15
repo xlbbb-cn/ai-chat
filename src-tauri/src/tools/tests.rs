@@ -2184,6 +2184,49 @@ fn pwsh_path_operands_score_like_bash() {
     }
 }
 
+/// `path_flags` took a write command's *last* operand as its target, which is
+/// right for `cp src dst` but backwards for the content cmdlets
+/// (`Add-Content <path> <value>`), and a parameterised call has no positional
+/// target at all. So every PowerShell rc write scored 25 as if it wrote
+/// nothing of note. Each case here must carry the R003 persistence hit and
+/// the rc penalty; the negatives must not.
+#[test]
+fn pwsh_rc_writes_are_persistence_regardless_of_shape() {
+    use super::{calculate_risk_score, score_to_risk_level};
+    if !pwsh_installed() {
+        return;
+    }
+    for code in [
+        "Add-Content ~\\.bashrc 'x'",
+        "Add-Content -Path ~\\.bashrc -Value 'x'",
+        "Add-Content -Path:$PROFILE 'x'",
+        "Set-Content $PROFILE 'x'",
+        "'x' | Out-File ~/.bashrc",
+        "Copy-Item a.txt $PROFILE",
+    ] {
+        let (score, hits, pen, _) = calculate_risk_score("pwsh", code);
+        assert!(hits.iter().any(|h| h.rule_id == "R003"), "{code:?} scored {score} with no R003: {hits:?}");
+        assert!(
+            pen.iter().any(|p| p.name == "shell_rc_redirection"),
+            "{code:?} scored {score} with no rc penalty: {pen:?}"
+        );
+        assert!(!score_to_risk_level(score).is_auto_approvable(), "{code:?} auto-approved at {score}");
+    }
+    // The payload of a write is not its target, and an ordinary write is
+    // still ordinary.
+    for code in [
+        "Add-Content -Value '~/.bashrc' -Path notes.txt",
+        "Set-Content notes.txt 'x'",
+        "'x' | Out-File notes.txt",
+    ] {
+        let (score, hits, pen, _) = calculate_risk_score("pwsh", code);
+        assert!(
+            !hits.iter().any(|h| h.rule_id == "R003") && !pen.iter().any(|p| p.name == "shell_rc_redirection"),
+            "{code:?} scored {score} as an rc write: {hits:?} {pen:?}"
+        );
+    }
+}
+
 /// Every script here once slipped past the gate at 0-28 points - inside the
 /// auto-approve range - and must now be refused or routed to a human. Each
 /// case names the bypass it closes so a regression says what reopened.

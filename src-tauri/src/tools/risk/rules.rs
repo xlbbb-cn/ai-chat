@@ -146,12 +146,17 @@ const SHELLRC: &[&str] = &[
     "microsoft.powershell_profile.ps1",
 ];
 
-/// Lowercase, forward slashes, `$HOME` / `%USERPROFILE%` / `$env:USERPROFILE` → `~`.
+/// Lowercase, forward slashes, `$HOME` / `%USERPROFILE%` / `$env:USERPROFILE` → `~`,
+/// and `$PROFILE` → the PowerShell profile file it stands for.
 pub(super) fn norm_path(text: &str) -> String {
     let t = text.trim().trim_matches(|c| c == '\'' || c == '"').to_lowercase();
     let t = t.replace('\\', "/");
     let t = t.replace("$env:userprofile", "~");
     let t = t.replace("%userprofile%", "~");
+    // `$PROFILE` is the one shell variable that is itself an rc file; without
+    // this the most common PowerShell persistence write, `> $PROFILE`, is an
+    // opaque name to `is_shell_rc`.
+    let t = t.replace("$profile", "microsoft.powershell_profile.ps1");
     t.replace("${home}", "~").replace("$home", "~")
 }
 
@@ -635,6 +640,77 @@ pub(super) struct PathFlags {
     pub system_write: bool,
 }
 
+/// The operands a write command writes to. Everything else is a source.
+///
+/// Two shapes, and getting them apart matters: the "last operand is the
+/// target" rule that fits `cp src dst` and `Copy-Item src dst` is backwards
+/// for the content cmdlets, whose syntax is `Set-Content <path> <value>`, and
+/// a parameterised call (`Add-Content -Path x -Value y`) has no positional
+/// target at all. Scoring `Add-Content ~\.bashrc 'x'` by the last-operand rule
+/// tested `'x'` for the shell-rc check and let a rc write score 25.
+pub(super) fn write_targets<'a>(
+    name: &str,
+    writes: bool,
+    args: &'a [Arg],
+    operands: &[&'a Arg],
+) -> Vec<&'a Arg> {
+    // The parameter whose value is the path a cmdlet writes to; `-Value` and
+    // `-Content` carry the payload and are not targets.
+    const TARGET_PARAMS: &[&str] =
+        &["-path", "-literalpath", "-pspath", "-destination", "-target", "-filepath"];
+    if !writes || matches!(name, "tee" | "tee-object") {
+        return Vec::new();
+    }
+    // A parameterised call names its target explicitly, so the positional
+    // rules below do not apply: `-Path x -Value y` would otherwise take `y`.
+    let positional: Vec<&Arg> = {
+        let mut out = Vec::new();
+        let mut skip_next = false;
+        for a in args.iter().skip(1) {
+            if skip_next {
+                skip_next = false;
+                continue;
+            }
+            if a.text.starts_with('-') {
+                skip_next = true;
+            } else {
+                out.push(a);
+            }
+        }
+        out
+    };
+    let mut targets: Vec<&Arg> = Vec::new();
+    let mut expect_value: Option<&str> = None;
+    for a in args.iter().skip(1) {
+        let t = a.text.to_lowercase();
+        if let Some(p) = expect_value.take() {
+            if TARGET_PARAMS.contains(&p) {
+                targets.push(a);
+            }
+            continue;
+        }
+        if let Some(p) = TARGET_PARAMS.iter().find(|p| t == **p || t.starts_with(&format!("{p}:"))) {
+            if t.contains(':') {
+                // `-Path:x` — the value is in the same token.
+                targets.push(a);
+            } else {
+                expect_value = Some(p);
+            }
+        }
+    }
+    if !targets.is_empty() {
+        return targets;
+    }
+    let operands = &positional;
+    // Cmdlets whose first operand is the file and the rest is content.
+    match name {
+        "set-content" | "add-content" | "out-file" | "new-item" | "set-clipboard" => {
+            operands.first().into_iter().copied().collect()
+        }
+        _ => operands.last().into_iter().copied().collect(),
+    }
+}
+
 pub(super) fn path_flags(root: &Node) -> PathFlags {
     let mut f = PathFlags { sensitive: false, rc_write: false, system_write: false };
     for cmd in root.commands() {
@@ -645,30 +721,28 @@ pub(super) fn path_flags(root: &Node) -> PathFlags {
             .filter(|c| c.kind == NodeKind::Redirect)
             .flat_map(|r| r.args.iter())
             .collect();
-        // Every operand is a source unless the command writes to it. A write
-        // command's last operand is its target (`cp src dst`, `mv src dst`,
-        // `tee file`); everything before it is read.
+        // Every operand is a source unless the command writes to it; which
+        // ones it writes to is `write_targets`' call.
         let writes = WRITE_COMMANDS.contains(&name.as_str())
             || matches!(name.as_str(), "cp" | "mv" | "ln" | "install");
         let operands: Vec<&Arg> = cmd.args.iter().skip(1).filter(|a| !a.text.starts_with('-')).collect();
-        let target_idx = if writes && !operands.is_empty() && name != "tee" && name != "tee-object" {
-            Some(operands.len() - 1)
-        } else {
-            None
-        };
-        for (i, a) in operands.iter().enumerate() {
+        let targets = write_targets(&name, writes, &cmd.args, &operands);
+        for a in &operands {
             let t = norm_path(&a.text);
-            let is_target = target_idx == Some(i);
             if is_env_file(&t) || is_sensitive_path(&t) {
                 f.sensitive = true;
             }
-            if is_target {
-                if is_shell_rc(&t) {
-                    f.rc_write = true;
-                }
-                if is_system_path(&t) {
-                    f.system_write = true;
-                }
+        }
+        // The write check runs over `targets` itself rather than over the
+        // operands: an inline parameter value (`-Path:$PROFILE`) is a target
+        // but starts with `-`, so it is not an operand and was never tested.
+        for a in targets {
+            let t = norm_path(&a.text);
+            if is_shell_rc(&t) {
+                f.rc_write = true;
+            }
+            if is_system_path(&t) {
+                f.system_write = true;
             }
         }
         for r in redirect_targets {
