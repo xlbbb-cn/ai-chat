@@ -147,9 +147,19 @@ fn lower_node(n: &PwshNode) -> Node {
         _ => NodeKind::Compound,
     };
     let name = n.name.to_lowercase();
-    let mut node = Node::new(kind, name, n.start..n.end);
+    let mut node = Node::new(kind, name.clone(), n.start..n.end);
     node.raw = n.text.clone();
-    node.args = n
+    // The bash parser stores the command name as `args[0]` (argv layout), and
+    // every consumer of the tree - `literal_paths`, `path_flags`,
+    // `interp_payload`, `strip_wrappers` - skips it on that assumption. The
+    // PowerShell front end emits operands only, so lower it to the same
+    // layout; otherwise each pwsh path operand is dropped as "the command
+    // name" and `Get-Content ~\.aws\credentials` scores 0.
+    let mut args = Vec::with_capacity(n.args.len() + 1);
+    if kind == NodeKind::Command && !name.is_empty() {
+        args.push(Arg { kind: ArgKind::Literal, text: name.clone(), span: n.start..n.start });
+    }
+    args.extend(n
         .args
         .iter()
         .map(|a| Arg {
@@ -162,8 +172,8 @@ fn lower_node(n: &PwshNode) -> Node {
             },
             text: a.text.clone(),
             span: a.start..a.end,
-        })
-        .collect();
+        }));
+    node.args = args;
     node.children = n.children.iter().map(lower_node).collect();
     node
 }

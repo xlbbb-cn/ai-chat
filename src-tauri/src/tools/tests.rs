@@ -2159,6 +2159,31 @@ fn reading_credentials_needs_confirmation_in_both_shells() {
     }
 }
 
+/// The pwsh front end lowered commands with operands only, while every rule
+/// skips `args[0]` as the command name (the bash argv layout), so each pwsh
+/// path operand was silently dropped. Both shells must score the same read
+/// once the name is in the tree.
+#[test]
+fn pwsh_path_operands_score_like_bash() {
+    use super::{calculate_risk_score, score_to_risk_level};
+    if !pwsh_installed() {
+        return;
+    }
+    for (bash, pwsh) in [
+        ("cat ~/.aws/credentials", "Get-Content ~\\.aws\\credentials"),
+        ("cat ~/.ssh/id_rsa", "Get-Content $HOME\\.ssh\\id_rsa"),
+    ] {
+        let (bs, _, _, _) = calculate_risk_score("bash", bash);
+        let (ps, _, _, _) = calculate_risk_score("pwsh", pwsh);
+        let bl = score_to_risk_level(bs);
+        let pl = score_to_risk_level(ps);
+        assert!(
+            !pl.is_auto_approvable() && pl >= bl,
+            "{pwsh:?} scored {ps} -> {pl:?} in pwsh, below bash {bs} -> {bl:?}"
+        );
+    }
+}
+
 /// Every script here once slipped past the gate at 0-28 points - inside the
 /// auto-approve range - and must now be refused or routed to a human. Each
 /// case names the bypass it closes so a regression says what reopened.
