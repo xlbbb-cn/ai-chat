@@ -11,6 +11,56 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.15.3](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.15.3) — 2026-12-15
+
+### 新增
+
+- **tools**: parse the script before scoring it ([`7f44b79`](https://github.com/xlbbb-cn/ai-chat/commit/7f44b79ed5415732a33bbae39e56aad4ec306c10))
+  - `src-tauri/src/tools/risk/` 取代单文件 `risk.rs`：语法门禁改为按 shell 完整解析（bash 手写词法+递归下降解析器，zsh 复用；PowerShell 经子进程 `pwsh` 调 `Parser::ParseInput`），解析失败直接拒绝、不评分，并一次报出全部错误（行、列、期望 token、修复建议）。旧门禁只找未闭合引号，残缺的 `if`/`for` 会交给 shell 在运行时才报错。
+  - `ast.rs`：两种 shell 的解析结果映射为同一棵归一化树 `Node { kind, name, args, position, raw }`，规则只针对节点编写，与具体语言无关。
+  - `rules.rs`：黑名单改为数据表（编号/严重度/适用语言/匹配方式/贡献），按命令名和参数匹配，不再对整段脚本做子串匹配。修正了由此产生的误判：`Format-Table` 被当成 `format`、注释或字符串里的 `mkfs` 命中 L0、`git push origin main` 被判为下载并执行；补上了 PowerShell 命令规则和 `/`、`\` 两种路径写法，`Remove-Item -Recurse -Force ~`、`Get-Content ~\.aws\credentials`、写入 rc 文件此前都会被自动放行。
+  - `mod.rs`：四个维度和惩罚项的公式、权重不变，改为在树上计算；报告里的覆盖率、各维度得分取自实际计算结果。
+  - `execute/run_shell.rs`：评分达到 `REJECT_THRESHOLD`（90）时直接拒绝，不再弹出确认。此前该阈值只影响报告文字。
+  - `tests.rs`：风险用例按 bash 和 pwsh 各跑一遍，新增上述误判的回归用例和语法错误报告用例。未闭合的 `if`/`for` 现在会被拒绝，相应的旧断言已改。
+  - `docs/agents/modules.md`、`docs/agents/turn-policy.md`、`AGENTS.md`：记录风险门禁的结构和拒绝规则。
+
+### 修复
+
+- **tools**: keep pwsh path operands visible to the risk rules ([`5e53b95`](https://github.com/xlbbb-cn/ai-chat/commit/5e53b95e3a5042e5d9459abf61dc7c26e4b278b7))
+- **tools**: close the risk-score bypasses in the shell gate ([`8e47561`](https://github.com/xlbbb-cn/ai-chat/commit/8e475610d435263b1d7edbc0cb8b8d2870528258))
+  - 支持裸 `name() { … }` 与 `function name { … }`（无括号）两种函数定义， 此前函数体被 parse_simple 当作关键字丢弃，得分 25。
+  - `time` 前缀进入 parse_timed_pipeline；`read_word` 在 `(` / `)` 处断词， `( … )` 子 shell 与 `case` 模式现在正确解析。
+  - 包装器提升：sudo / doas / env / command / nohup / timeout N / nice / xargs / exec 之后的真实命令成为命令名，各规则与白名单统计看到的都是真实命令。
+  - `$(…)` 参数标记为 Subst 并重新解析拼接其命令；带重入上限 MAX_REPARSE_DEPTH=8 —— 反引号参数不再重解析，此前会无限递归导致栈溢出。
+  - 路径匹配改为分段感知并去掉尾部斜杠：`rm -rf /etc` 此前 52 分， 比 `rm -rf /etc/nginx`（97）还低。
+  - 新增 is_forced_recursive 统一判定 rm 的强制递归：-rf / -fr / -Rf / -r -f / --recursive --force 五种写法此前只有部分被识别。
+  - path_flags 改为方向敏感的读写模型：读操作数始终做敏感检查， 写入检查只作用于写命令的目标与重定向目标。`tee ~/.ssh/id_rsa` 此前未标记；`cp /etc/hosts /tmp/x` 不再误报。
+  - R007 权限规则只在世界可写模式、系统路径目标或递归时触发， `chmod 644 f` / `chown $USER f` 此前均为 52 分。
+  - high_risk_command 及四个重复的惩罚块改为调用上述 helper， 此前各自维护的路径与标志逻辑已相互分叉。
+  - 写入系统路径单独计为严重度：`>> /etc/hosts` 此前 21 分 L5 自动批准。
+  - 未评分（语法门失败）的脚本返回 u32::MAX 而非 0，任何调用方都不可能 把它当作可批准的分数。
+  - 门控失败时清空 SCORE_PARTS，报告不再带着上一次的维度分。
+  - DimensionScores.whitelist_coverage 重命名为 whitelist_risk（它存的是 风险值，与同级字段一致），JSON key 不变。
+  - base64 单独使用不再计为混淆，只保留解码后执行的组合。
+  - pwsh 不存在时失败关闭：报告 parser_unavailable，状态 failed， 绝不自动批准。此前静默回退到 bash 解析器评判 PowerShell 脚本。
+  - 去掉 Box::leak，错误类型映射到固定词表；删除脚本中的死代码 （未调用的 Get-ArgKind、重复的 elseif 分支、空的 $arguments 循环）。
+  - 新增 gate_closes_the_score_bypasses_found_in_review：22 个拒绝用例 逐条标注关闭的绕过，外加 5 个必须保持不标记的日常命令。
+  - 新增 powershell_without_pwsh_fails_closed。缺少 pwsh 的开发机上， PowerShell 断言明确跳过并打印原因，而不是静默通过。
+- **buidl**: remove CREATE_NO_WINDOW in not windows ([`c234b89`](https://github.com/xlbbb-cn/ai-chat/commit/c234b89341d940b2079fdbdc4927064fc71e88c0))
+- **tools**: start the pwsh parser child without a console window ([`a1e327a`](https://github.com/xlbbb-cn/ai-chat/commit/a1e327a6c204409f5c604c08f5fd4c00289eb1ff))
+  - `src-tauri/src/tools/risk/pwsh_parser.rs`：语法门禁调 `pwsh` 解析脚本时加 `CREATE_NO_WINDOW`（`creation_flags(0x0800_0000)`）。应用是窗口进程、没有控制台，此前每次评分都会在屏幕上闪出一个控制台窗口；stdin/stdout/stderr 的管道设置不变，解析行为没有改动。
+  - 非 Windows 构建保留空实现 `no_window`，调用处无需 cfg 分支。
+
+### 杂项
+
+- bump version to 3.15.3 ([`9b291f3`](https://github.com/xlbbb-cn/ai-chat/commit/9b291f37780c1651684e1819300bd6bdc2281ace))
+
+### 其它
+
+- feat(scripts/gen-architecture.py) move to scripts folder ([`99ae900`](https://github.com/xlbbb-cn/ai-chat/commit/99ae900e4ce6503c0de8f09363d1c7b7cd88cf8e))
+
+**完整对比**：[v3.15.2...v3.15.3](https://github.com/xlbbb-cn/ai-chat/compare/v3.15.2...v3.15.3)
+
 ## [v3.15.2](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.15.2) — 2026-12-13
 
 ### 新增
@@ -887,19 +937,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 - bump version to 3.12.7 ([`c976110`](https://github.com/xlbbb-cn/ai-chat/commit/c976110f0bc640ccf99ae98f56a61a33b92d7919))
 
 **完整对比**：[v3.12.6...v3.12.7](https://github.com/xlbbb-cn/ai-chat/compare/v3.12.6...v3.12.7)
-
-## [v3.12.6](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.6) — 2026-12-03
-
-### 新增
-
-- **ui**: one counter chip for both cards, a progress track for the plan ([`57d061c`](https://github.com/xlbbb-cn/ai-chat/commit/57d061cabc7d6fd23378e46d8e6b05d300db80aa))
-  - 新增共享原子 `.card-count`（App.css）：18px 高（16px 文字行 + hairline）、11px、 `--c-muted`、tabular-nums、1px `--c-border`、4px 圆角、透明底。高度显式给出， 不再依赖继承的 leading；两种卡片的本地重复声明删除。
-  - 计划卡片在那枚数字前加入进度条：2px 轨道（`--c-border`、2px 圆角、40px 固定宽， 与输入框那条转换进度条同规格），填充用卡片自己的 `--c-card-plan-rule`，只做宽度 过渡 `var(--t-dur)` / `var(--t-ease)`，`prefers-reduced-motion` 下取消。
-  - 进度条是 `role="progressbar"`，带 aria-valuenow/max 与 i18n 无障碍名 （新增 `chat.todoProgress`，en / zh-CN / zh-TW）；可见的「1/2」标 `aria-hidden`， 单独念出来只是标点，数字由进度条统一朗读。
-  - `docs/agents/interface-design.md` 补两条规范：counter chip 的统一盒，以及计划卡片如何画进度。
-
-### 杂项
-
-- bump version to 3.12.6 ([`7b662e8`](https://github.com/xlbbb-cn/ai-chat/commit/7b662e8bdb34d4052c77d67bb99709f4eb588359))
-
-**完整对比**：[v3.12.5...v3.12.6](https://github.com/xlbbb-cn/ai-chat/compare/v3.12.5...v3.12.6)
