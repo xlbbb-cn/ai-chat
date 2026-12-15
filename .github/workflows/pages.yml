@@ -3,7 +3,7 @@
 # 仓库设置里需要一次性打开：Settings → Pages → Build and deployment → Source: GitHub Actions。
 # 站点地址：https://xlbbb-cn.github.io/ai-chat/
 #
-# 架构图由 docs/gen.py 生成，部署前在 CI 里跑一次（gen.py 直接写
+# 架构图由 scripts/gen-architecture.py 生成，部署前在 CI 里跑一次（scripts/gen-architecture.py 直接写
 # docs/site/architecture.html），保持单一来源（不要在 docs/site/ 里提交副本，见 .gitignore）。
 name: Pages
 
@@ -12,7 +12,7 @@ on:
     branches: [main]
     paths:
       - 'docs/site/**'
-      - 'docs/gen.py'
+      - 'scripts/gen-architecture.py'
       - 'docs/wiki/**'
       - 'scripts/gen-wiki.mjs'
       - '.github/workflows/pages.yml'
@@ -40,7 +40,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Generate architecture page
-        run: python3 docs/gen.py
+        run: python3 scripts/gen-architecture.py
 
       # 文档页由 docs/wiki/ 的 markdown 生成；CI 里只装 markdown-it
       - name: Setup Node

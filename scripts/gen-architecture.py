@@ -6,7 +6,7 @@ Rabbit Chat Studio.
 Static inline SVG, computed coordinates, no external assets. Colours come from
 the design tokens in src/App.css so the document matches the product.
 
-Usage:  python3 docs/gen.py      (writes docs/site/architecture.html, no dependencies)
+Usage:  python3 scripts/gen-architecture.py     (writes docs/site/architecture.html, no dependencies)
 """
 
 import html
