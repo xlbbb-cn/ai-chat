@@ -11,6 +11,26 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.15.4](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.15.4) — 2026-12-16
+
+### 修复
+
+- **tools**: score PowerShell rc writes as persistence regardless of shape ([`938af4f`](https://github.com/xlbbb-cn/ai-chat/commit/938af4f164924d2f04f6062068514646fcfa15a7))
+
+### 重构
+
+- **tools**: use the caller's operand list in write_targets ([`71f0aae`](https://github.com/xlbbb-cn/ai-chat/commit/71f0aaeff649f282acd45b40a8af3180548cdb33))
+
+### 测试
+
+- **security**: drain the whole request before the stub server replies ([`9c8ac62`](https://github.com/xlbbb-cn/ai-chat/commit/9c8ac6250a67813e20ad70d48b30bc28c5284b15))
+
+### 杂项
+
+- bump version to 3.15.4 ([`bd34f78`](https://github.com/xlbbb-cn/ai-chat/commit/bd34f78f5764e450eb6ff69ecb88ab8332087bf3))
+
+**完整对比**：[v3.15.3...v3.15.4](https://github.com/xlbbb-cn/ai-chat/compare/v3.15.3...v3.15.4)
+
 ## [v3.15.3](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.15.3) — 2026-12-15
 
 ### 新增
@@ -921,19 +941,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 - bump version to 3.12.8 ([`a37d00d`](https://github.com/xlbbb-cn/ai-chat/commit/a37d00deeac6d5129cb4ef9335e0f3db57760b40))
 
 **完整对比**：[v3.12.7...v3.12.8](https://github.com/xlbbb-cn/ai-chat/compare/v3.12.7...v3.12.8)
-
-## [v3.12.7](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.7) — 2026-12-03
-
-### 新增
-
-- **macos**: real window vibrancy for the main frame ([`f30c758`](https://github.com/xlbbb-cn/ai-chat/commit/f30c758648ba362c598af85847cd8fd319e9e8f1))
-  - `apply_window_backdrop` 拆成三个平台实现：Windows 的 Mica/Acrylic 配方 原样不动；macOS 新增 `NSVisualEffectView` sheet （`UnderWindowBackground` + `FollowsWindowActiveState` + 8px 圆角—— 只有它能模糊「窗口背后的全部内容」，`WindowBackground` 更像一层面色， `HudWindow` 强制自己的暗色）；Linux 仍是 `None`，走自绘底纹。
-  - 外观只在显式 `light` / `dark` 时 pin：`window.set_theme` 在 macOS 是 app-wide 的 `NSApp.setAppearance`，会连带冻结 webview 的 `prefers-color-scheme`，而 `App.tsx` 的监听正是靠这个查询跟随系统主题， 所以 `auto` 必须 `set_theme(None)`，否则切一次系统外观后就再也跟不动。
-  - 通知卡：`.transparent(true)` 去掉 macOS 的 cfg（卡片自己的 `Popover` sheet 以前一直被不透明 webview 挡着，现在才真的可见）； `apply_notify_backdrop` 改为按平台分派，避免在卡片上叠 `UnderWindowBackground`；两个表面都先 `clear_vibrancy` 再 apply， live preview 不会再叠 sheet。圆角收敛到 `WINDOW_CORNER_RADIUS`。
-  - 前端与文档同步：`WindowVibrancy` 加 `vibrancy`；DESIGN / architecture / interface-design / AGENTS / wiki 里「macOS 没有窗口背板」的说法改成 Linux 专属，并记录 App Store 的代价。
-
-### 杂项
-
-- bump version to 3.12.7 ([`c976110`](https://github.com/xlbbb-cn/ai-chat/commit/c976110f0bc640ccf99ae98f56a61a33b92d7919))
-
-**完整对比**：[v3.12.6...v3.12.7](https://github.com/xlbbb-cn/ai-chat/compare/v3.12.6...v3.12.7)
