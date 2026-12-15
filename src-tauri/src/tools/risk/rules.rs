@@ -661,24 +661,6 @@ pub(super) fn write_targets<'a>(
     if !writes || matches!(name, "tee" | "tee-object") {
         return Vec::new();
     }
-    // A parameterised call names its target explicitly, so the positional
-    // rules below do not apply: `-Path x -Value y` would otherwise take `y`.
-    let positional: Vec<&Arg> = {
-        let mut out = Vec::new();
-        let mut skip_next = false;
-        for a in args.iter().skip(1) {
-            if skip_next {
-                skip_next = false;
-                continue;
-            }
-            if a.text.starts_with('-') {
-                skip_next = true;
-            } else {
-                out.push(a);
-            }
-        }
-        out
-    };
     let mut targets: Vec<&Arg> = Vec::new();
     let mut expect_value: Option<&str> = None;
     for a in args.iter().skip(1) {
@@ -701,7 +683,6 @@ pub(super) fn write_targets<'a>(
     if !targets.is_empty() {
         return targets;
     }
-    let operands = &positional;
     // Cmdlets whose first operand is the file and the rest is content.
     match name {
         "set-content" | "add-content" | "out-file" | "new-item" | "set-clipboard" => {
