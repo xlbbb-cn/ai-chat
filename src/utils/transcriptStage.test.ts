@@ -59,6 +59,47 @@ describe("stageTranscript", () => {
   });
 });
 
+describe("takeBatch", () => {
+  it("hands out every batch once, oldest first, then null", () => {
+    const stage = stageTranscript(rows(45));
+    const taken: Message[][] = [];
+    for (let batch = stage.takeBatch(); batch !== null; batch = stage.takeBatch()) {
+      taken.push(batch);
+    }
+    expect(taken).toEqual(stage.batches);
+    expect(taken.flat()[0].id).toBe("m0");
+  });
+
+  it("counts down to zero and keeps returning null past the end", () => {
+    const stage = stageTranscript(rows(45));
+    const batches = stage.batches.length;
+    expect(stage.remaining).toBe(batches);
+    for (let index = 0; index < batches; index += 1) {
+      expect(stage.takeBatch()).not.toBeNull();
+      expect(stage.remaining).toBe(batches - index - 1);
+    }
+    // The regression this API exists for: reading a batch after the cursor ran
+    // out must be a `null`, never `undefined` handed to `prependBatch`.
+    expect(stage.takeBatch()).toBeNull();
+    expect(stage.remaining).toBe(0);
+  });
+
+  it("has nothing to hand out for a short conversation", () => {
+    const stage = stageTranscript(rows(TRANSCRIPT_TAIL_ROWS));
+    expect(stage.remaining).toBe(0);
+    expect(stage.takeBatch()).toBeNull();
+  });
+
+  it("leaves the tail and the batch list untouched", () => {
+    const stage = stageTranscript(rows(25));
+    const tail = [...stage.tail];
+    stage.takeBatch();
+    // The tail is handed to React as-is; the cursor only moves a private index.
+    expect(stage.tail).toEqual(tail);
+    expect(stage.batches).toHaveLength(2);
+  });
+});
+
 describe("prependBatch", () => {
   it("returns a new array whose tail entries are the same objects", () => {
     const tail = rows(3);

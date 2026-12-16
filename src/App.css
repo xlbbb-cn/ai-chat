@@ -4057,6 +4057,47 @@ button.rabbit-hop-bunny:focus-visible {
   overflow-wrap: anywhere;
 }
 
+/* Root error boundary (`components/RootBoundary.tsx`): the interface itself
+   failed to render, so there is no layout left to sit inside — one centred card
+   on the window's own canvas. Tokens only, no elevation, one accent (the reload
+   CTA). It is a boot-chunk primitive, so it lives here and not in a panel sheet. */
+.boot-crash {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: 24px;
+  background: var(--c-bg);
+  color: var(--c-body);
+}
+
+.boot-crash-card {
+  display: grid;
+  gap: 12px;
+  width: min(560px, 100%);
+  padding: 16px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  background: var(--c-surface);
+}
+
+.boot-crash-title {
+  color: var(--c-text);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.boot-crash-hint {
+  color: var(--c-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* The card is not a form row: the CTA keeps its own width. */
+.boot-crash-card .btn-primary {
+  flex: 0 0 auto;
+  justify-self: start;
+}
+
 /* ===================================================================
    Dropdowns — the one select / listbox primitive
 

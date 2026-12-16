@@ -218,6 +218,10 @@ const zhCN: Messages = {
       toolAgent: "智能体",
     },
     messageRenderFailed: "这条消息无法渲染：{error}",
+    interfaceCrashed: "界面渲染中断",
+    interfaceCrashedHint:
+      "窗口渲染时，消息之外的地方抛出了错误，界面被整体卸载以保住会话。内容没有丢失（会话已保存），重新加载即可继续。",
+    reloadWindow: "重新加载窗口",
     inputPlaceholder: "输入消息…（@ 引用文件，/ 调用技能，Enter 发送）",
     injections: {
       title: "本轮内追加",

@@ -37,6 +37,18 @@ export interface TranscriptStage {
   tail: Message[];
   /** Batches to prepend, oldest first; each is spliced in before the tail. */
   batches: Message[][];
+  /** Batches `takeBatch()` has not handed out yet; `0` means the transcript is complete. */
+  readonly remaining: number;
+  /**
+   * The next batch to prepend, or `null` once every batch has been handed out.
+   *
+   * The cursor lives *here*, not in the caller, and that is load-bearing: React
+   * may run a `setState` updater in the render phase, long after the call that
+   * queued it, so an index the caller keeps beside the updater can already point
+   * past the end by the time the updater reads it. Take the batch first, close
+   * over the value, hand the value to the updater.
+   */
+  takeBatch(): Message[] | null;
 }
 
 /**
@@ -46,16 +58,30 @@ export interface TranscriptStage {
  * batches, which is the common case and costs nothing extra.
  */
 export function stageTranscript(messages: Message[]): TranscriptStage {
-  if (messages.length <= TRANSCRIPT_TAIL_ROWS) {
-    return { tail: messages, batches: [] };
-  }
-  const cut = messages.length - TRANSCRIPT_TAIL_ROWS;
-  const head = messages.slice(0, cut);
   const batches: Message[][] = [];
-  for (let index = 0; index < head.length; index += TRANSCRIPT_BATCH_ROWS) {
-    batches.push(head.slice(index, index + TRANSCRIPT_BATCH_ROWS));
+  let tail = messages;
+  if (messages.length > TRANSCRIPT_TAIL_ROWS) {
+    const cut = messages.length - TRANSCRIPT_TAIL_ROWS;
+    const head = messages.slice(0, cut);
+    for (let index = 0; index < head.length; index += TRANSCRIPT_BATCH_ROWS) {
+      batches.push(head.slice(index, index + TRANSCRIPT_BATCH_ROWS));
+    }
+    tail = messages.slice(cut);
   }
-  return { tail: messages.slice(cut), batches };
+  let cursor = 0;
+  return {
+    tail,
+    batches,
+    get remaining() {
+      return batches.length - cursor;
+    },
+    takeBatch() {
+      if (cursor >= batches.length) return null;
+      const batch = batches[cursor];
+      cursor += 1;
+      return batch;
+    },
+  };
 }
 
 /**

@@ -1689,15 +1689,19 @@ export default function App() {
       const stage = stageTranscript(msgs);
       setMessages(stage.tail);
       if (stage.batches.length === 0) return;
-      let batchIndex = 0;
-      // Captured now: the batches are the same objects either way, and a
-      // second staging replaces `stagingRef` before the next slot fires.
+      // The batch is taken *here*, never inside the updater below. React may run
+      // a `useState` updater in the render phase, after the tick that queued it,
+      // so a cursor kept beside the updater reads past the end there — that threw
+      // `undefined.length` during App's own render and unmounted the whole tree
+      // (the window went blank on every session switch). `takeBatch` keeps the
+      // cursor, this closure keeps the value.
       const staging = runIdleBatches(() => {
+        const batch = stage.takeBatch();
+        if (batch === null) return false;
         const el = messagesRef.current;
         const wasFollowing = followBottomRef.current;
         const before = el ? el.scrollHeight : 0;
-        setMessages((current) => prependBatch(current, stage.batches[batchIndex]));
-        batchIndex += 1;
+        setMessages((current) => prependBatch(current, batch));
         // The compensation needs the layout *after* the commit; a rAF lands
         // after React has painted the batch. It is skipped while the view is
         // pinned to the bottom, where the follow effect keeps it there.
@@ -1709,7 +1713,7 @@ export default function App() {
             programmaticScrollRef.current = el.scrollTop;
           });
         }
-        return batchIndex < stage.batches.length;
+        return stage.remaining > 0;
       });
       stagingRef.current = staging;
     },

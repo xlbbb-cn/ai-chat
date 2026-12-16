@@ -252,6 +252,10 @@ const en = {
       toolAgent: "Agent",
     },
     messageRenderFailed: "This message could not be rendered: {error}",
+    interfaceCrashed: "The interface stopped drawing",
+    interfaceCrashedHint:
+      "Something outside a message threw while the window was rendering, so the whole interface was taken down to keep the session intact. Nothing is lost — the conversation is stored; reload to draw it again.",
+    reloadWindow: "Reload window",
     inputPlaceholder: "Type a message… (@ file, / skill, Enter to send)",
     injections: {
       title: "Added mid-turn",

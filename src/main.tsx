@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { RootBoundary } from "./components/RootBoundary";
 import { I18nProvider } from "./i18n";
 // Release builds only: suppresses the webview's own browser context menu
 // (`src/utils/contextMenu.ts`; Windows is switched off in Rust instead).
@@ -14,7 +15,12 @@ performance.mark("boot:main-entry");
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <I18nProvider>
-      <App />
+      {/* Outside `App`, inside the provider: an error `App` cannot catch (its
+          own render, an effect) would otherwise unmount the root and blank the
+          window with nothing to read. See `components/RootBoundary.tsx`. */}
+      <RootBoundary>
+        <App />
+      </RootBoundary>
     </I18nProvider>
   </React.StrictMode>,
 );
