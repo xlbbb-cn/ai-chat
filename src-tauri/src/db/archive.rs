@@ -335,20 +335,51 @@ pub(crate) fn project_session(conn: &Connection, session_id: &str) -> rusqlite::
         let rows = stmt.query_map(params![session_id], |row| row.get::<_, i64>(0))?;
         rows.filter_map(Result::ok).collect()
     };
+    let mut projected = 0;
     for id in &ids {
-        project_row(conn, *id)?;
+        match project_row(conn, *id) {
+            Ok(()) => projected += 1,
+            // An archive that cannot be written is not the fork's problem: the
+            // rows are copied and kept, their anchors stay missing, and the next
+            // backfill projects them (see [`archive_unusable`]).
+            Err(err) if archive_unusable(&err) => return Ok(projected),
+            Err(err) => return Err(err),
+        }
     }
-    Ok(ids.len())
+    Ok(projected)
 }
 
-/// Does this error say the archive table does not exist at all?
+/// Is the archive unable to answer on this database?
 ///
-/// Every path this build opens creates the four tables (`init_schema`), so this
-/// only answers for a database the app did not open itself — a read-only file
-/// opened elsewhere, a fixture built by hand. There the right answer is always
-/// the old behaviour: no archive, no error.
-pub(crate) fn archive_missing(err: &rusqlite::Error) -> bool {
-    err.to_string().contains("no such table")
+/// Two cases, one answer, because no caller can act on the difference: `history`
+/// is the record and the four tables are a cache over it.
+///
+/// * The tables are not there at all — a read-only file opened elsewhere, a
+///   fixture built by hand, a file an older build wrote.
+/// * They are there and cannot be read or written: a damaged page
+///   (`SQLITE_CORRUPT`), a file that is no longer a database, a storage error.
+///
+/// The second case used to be a hard error on both paths, and that turned a
+/// little damage into a whole-app failure: nine damaged pages holding nothing
+/// but the four archive tables made every transcript page unreadable and every
+/// turn unsavable, with all 117 `history` rows intact. Falling back costs a
+/// slower read and an unprojected row (the backfill retries it, the anchor is
+/// written last so nothing claims to be archived); refusing costs the whole
+/// transcript, and it is the one thing this module is built not to do.
+pub(crate) fn archive_unusable(err: &rusqlite::Error) -> bool {
+    if err.to_string().contains("no such table") {
+        return true;
+    }
+    matches!(
+        err,
+        rusqlite::Error::SqliteFailure(inner, _)
+            if matches!(
+                inner.code,
+                rusqlite::ErrorCode::DatabaseCorrupt
+                    | rusqlite::ErrorCode::NotADatabase
+                    | rusqlite::ErrorCode::SystemIoFailure
+            )
+    )
 }
 
 /// Delete from all four tables with the same `WHERE`, stopping quietly when the
@@ -362,7 +393,7 @@ fn delete_from_tables(
     for table in ["turn_message", "turn_reasoning", "turn_toolcall", "turn_context"] {
         match conn.execute(&format!("DELETE FROM {table} WHERE {clause}"), args) {
             Ok(count) => removed += count,
-            Err(err) if archive_missing(&err) => return Ok(removed),
+            Err(err) if archive_unusable(&err) => return Ok(removed),
             Err(err) => return Err(err),
         }
     }
@@ -409,7 +440,7 @@ pub(crate) fn prune_orphans(conn: &Connection) -> rusqlite::Result<usize> {
             [],
         ) {
             Ok(count) => removed += count,
-            Err(err) if archive_missing(&err) => return Ok(removed),
+            Err(err) if archive_unusable(&err) => return Ok(removed),
             Err(err) => return Err(err),
         }
     }
@@ -444,10 +475,18 @@ pub(crate) fn pending_rows(conn: &Connection) -> rusqlite::Result<i64> {
 /// needs no backfill at all.
 pub(crate) fn backfill(conn: &Connection, limit: usize) -> rusqlite::Result<usize> {
     let ids = missing_rows(conn, limit)?;
+    let mut projected = 0;
     for id in &ids {
-        project_row(conn, *id)?;
+        match project_row(conn, *id) {
+            Ok(()) => projected += 1,
+            // A damaged archive stops this pass, not the launch: `history` is
+            // the record, the rows stay unprojected and every reader falls back
+            // to them until a later pass (or a rebuild) can write again.
+            Err(err) if archive_unusable(&err) => return Ok(projected),
+            Err(err) => return Err(err),
+        }
     }
-    Ok(ids.len())
+    Ok(projected)
 }
 
 /// The full thinking text of one row, inflated from `history`.

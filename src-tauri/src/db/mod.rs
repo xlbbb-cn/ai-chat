@@ -40,6 +40,157 @@ pub fn open_memory_db() -> rusqlite::Result<Connection> {
 /// committed snapshot instead of queueing behind a writer.
 const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
+// ─── Launch-time health ──────────────────────────────────────────────────────
+
+/// What `PRAGMA quick_check` found at launch, and what was done about it.
+#[derive(Debug, Clone)]
+pub enum Health {
+    /// The file answered sound.
+    Sound,
+    /// The file complained, and the complaint was answered by rebuilding the
+    /// archive: its four tables are a cache over `history`, so dropping and
+    /// re-projecting them is a repair, not a loss.
+    ArchiveRebuilt { problems: String, rows: usize },
+    /// The file still complains after that. The damage is in `history` or the
+    /// logs — user data — and this build has no repair for it beyond reading
+    /// what is still readable.
+    Damaged { problems: String },
+}
+
+/// Check the file and repair the one thing this build can repair.
+///
+/// `quick_check` walks every b-tree without verifying index contents: a few
+/// milliseconds on a small `chat.db`, a few hundred on a 200 MB one, and exactly
+/// wide enough to catch "a page is not what the schema says it is" — the failure
+/// that started this (see `db::archive`, which carries the incident). It runs on
+/// the launch pass's own blocking thread, never on the UI thread.
+///
+/// The repair is deliberately narrow. `history` is the record and the four
+/// archive tables are derived, so unregistering them costs a re-projection and
+/// nothing else; everything else in the file is left alone and reported.
+///
+/// They are unregistered in `sqlite_master`, not `DROP`ped: dropping a table
+/// walks its b-tree to move the pages to the free list, and the pages are the
+/// damaged part — a `DROP` fails with the very error being repaired (measured
+/// against the real incident, and pinned by
+/// `a_damaged_archive_is_rebuilt_from_history`). Editing the schema behind
+/// SQLite's back leaves the damaged pages unreachable instead, which costs space
+/// until the next full rewrite and costs nothing else.
+pub fn heal_archive(db: &Connection) -> Health {
+    let problems = match quick_check(db) {
+        Ok(problems) => problems,
+        Err(err) => {
+            return Health::Damaged {
+                problems: err.to_string(),
+            }
+        }
+    };
+    if problems.is_empty() {
+        return Health::Sound;
+    }
+    let found = problems.join("; ");
+    let detach_error = detach_archive_tables(db).err();
+    // Recreate them even when the detach stopped halfway: a missing table reads
+    // as "no such table", which every reader falls back for, but it would stay
+    // missing until the next launch.
+    let recreate_error = init_schema(db).err();
+    if let Some(err) = detach_error.or(recreate_error) {
+        return Health::Damaged {
+            problems: format!("{found}; the archive could not be detached and rebuilt: {err}"),
+        };
+    }
+    // The pages the damaged b-trees occupied are unreachable now, not freed. A
+    // rewrite is the only thing that gives them back, and it is affordable
+    // exactly where the launch pass would already do it — below the size at
+    // which compaction is scheduled, run it here and leave the big files to
+    // that pass. Best effort either way: the repair does not depend on it.
+    if db_size_bytes(db) < SMALL_REWRITE_BYTES {
+        let _ = db.execute_batch("VACUUM");
+    }
+    let after = match quick_check(db) {
+        Ok(after) => after,
+        Err(err) => {
+            return Health::Damaged {
+                problems: format!("{found}; {err}"),
+            }
+        }
+    };
+    if !after.is_empty() {
+        return Health::Damaged {
+            problems: after.join("; "),
+        };
+    }
+    Health::ArchiveRebuilt {
+        problems: found,
+        rows: project_all(db).unwrap_or(0),
+    }
+}
+
+/// Every `quick_check` line that is not `ok`.
+fn quick_check(db: &Connection) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = db.prepare("PRAGMA quick_check")?;
+    let lines = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    Ok(lines
+        .filter_map(Result::ok)
+        .filter(|line| line != "ok")
+        .collect())
+}
+
+/// Up to this size a repair may rewrite the file itself to reclaim what it
+/// detached; above it the launch pass's compaction owns the rewrite.
+const SMALL_REWRITE_BYTES: i64 = 256 * 1024 * 1024;
+
+/// Unregister the four archive tables and their indexes from the schema.
+///
+/// `DELETE FROM sqlite_master` under `writable_schema`, which touches no b-tree
+/// page of the tables being removed — the reason this is not a `DROP`. Indexes
+/// are matched by `tbl_name` so the table's `sqlite_autoindex_*` goes too.
+fn detach_archive_tables(db: &Connection) -> rusqlite::Result<()> {
+    const TABLES: [&str; 4] = [
+        "turn_message",
+        "turn_reasoning",
+        "turn_toolcall",
+        "turn_context",
+    ];
+    let names = TABLES
+        .iter()
+        .map(|name| format!("'{name}'"))
+        .collect::<Vec<_>>()
+        .join(",");
+    db.execute_batch("PRAGMA writable_schema=ON;")?;
+    db.execute(
+        &format!("DELETE FROM sqlite_master WHERE name IN ({names}) OR tbl_name IN ({names})"),
+        [],
+    )?;
+    db.execute_batch("PRAGMA writable_schema=OFF;")?;
+    // This connection still holds the schema it read at prepare time, and the
+    // edit did not move the cookie SQLite uses to notice. Bump it, then let the
+    // library drop its cache; without this the very next `CREATE TABLE IF NOT
+    // EXISTS` would be skipped and the reads would go back to the damaged pages.
+    let version: i64 = db.query_row("PRAGMA schema_version", [], |row| row.get(0))?;
+    db.execute_batch(&format!("PRAGMA schema_version={};", version + 1))?;
+    let _ = db.execute_batch("PRAGMA writable_schema=RESET;");
+    Ok(())
+}
+
+/// Project every row still missing its anchor, a batch at a time.
+///
+/// Bounded: a repair that runs into a very large transcript leaves the rest to
+/// the launch pass's ordinary backfill (the page read falls back meanwhile), and
+/// never turns a launch into a full re-projection of a 200 MB database.
+fn project_all(db: &Connection) -> rusqlite::Result<usize> {
+    const REPAIR_BATCHES: usize = 50;
+    let mut projected = 0;
+    for _ in 0..REPAIR_BATCHES {
+        let done = backfill(db, BACKFILL_BATCH)?;
+        if done == 0 {
+            break;
+        }
+        projected += done;
+    }
+    Ok(projected)
+}
+
 /// The pragmas and schema every `chat.db` carries, however the connection was
 /// opened. Split out so the in-memory fallback above cannot drift from it.
 fn init_schema(db: &Connection) -> rusqlite::Result<()> {
@@ -65,6 +216,13 @@ fn init_schema(db: &Connection) -> rusqlite::Result<()> {
     // takes a consistent `VACUUM INTO` snapshot, and restore never writes
     // `chat.db` at all.
     let _ = db.execute_batch("PRAGMA journal_mode=WAL;");
+    // …and cap what a checkpoint *leaves* on disk. Without this a checkpoint
+    // only marks the log's frames reusable and the `-wal` keeps its high-water
+    // mark for the life of the file, which is how a 4 KB `chat.db` ended up
+    // holding every page of the database in a 1.5 MB sidecar. Deliberately not
+    // fatal: the pragma is an optimisation, and an unsupported one must not
+    // stop the schema from being created.
+    let _ = db.execute_batch("PRAGMA journal_size_limit=67108864;");
     db.execute("CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, timestamp DATETIME DEFAULT CURRENT_TIMESTAMP)", [])?;
     let _ = db.execute("ALTER TABLE history ADD COLUMN tool_calls TEXT", []);
     let _ = db.execute("ALTER TABLE history ADD COLUMN reasoning_content TEXT", []);

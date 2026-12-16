@@ -333,11 +333,30 @@ pub(super) enum TurnConflict {
     Overwrite,
 }
 
+/// Report an archive projection the stored row did not wait for.
+///
+/// The write path deliberately tolerates a failed projection
+/// ([`insert_history_row`] hands the error back instead of failing the turn), so
+/// this is the only place a damaged archive becomes visible at all. `history`
+/// already holds the row when this runs, and the message says so: "the archive
+/// is broken" and "the turn is lost" are the two readings a log reader has to be
+/// able to tell apart.
+fn report_projection_failure(state: &crate::AppState, row_id: i64, error: Option<rusqlite::Error>) {
+    let Some(error) = error else { return };
+    crate::util::lock_recover(&state.logger).log(
+        "WARN",
+        &format!(
+            "Turn archive projection failed for history row {row_id} \
+             (the row is stored; the launch backfill repairs the archive): {error}"
+        ),
+    );
+}
+
 pub(super) fn insert_history_row(
     db: &Connection,
     row: &HistoryRow<'_>,
     conflict: TurnConflict,
-) -> rusqlite::Result<(i64, bool)> {
+) -> rusqlite::Result<(i64, bool, Option<rusqlite::Error>)> {
     const COLUMNS: &str = "session_id, turn_id, role, content, tool_calls, \
         reasoning_content, attachments, injections, error, status, usage_meta, \
         tool_calls_packed, reasoning_packed";
@@ -405,10 +424,24 @@ pub(super) fn insert_history_row(
     // The archive is projected from what is now *stored*, never from these
     // arguments: a `Complete` conflict can leave an existing, longer row in
     // place, and projecting the caller's shorter text would describe something
-    // the database does not hold. A projection failure must not fail the write
-    // (`history` is the record); the launch backfill repairs it.
-    project_row(db, id)?;
-    Ok((id, written))
+    // the database does not hold.
+    //
+    // A projection failure must not fail the write (`history` is the record), so
+    // it is handed back for the caller to log instead of being returned: an
+    // unprojected row costs a card its numbers until the backfill repairs it, a
+    // failed write costs the turn. The savepoint is what makes that safe rather
+    // than lucky — a statement that fails inside the enclosing transaction can
+    // leave the pager in a state that refuses the following `COMMIT`, and
+    // rolling the projection back to its own savepoint returns the transaction
+    // to the state the row was written in.
+    let _ = db.execute_batch("SAVEPOINT turn_archive");
+    let projection_error = project_row(db, id).err();
+    let _ = db.execute_batch(if projection_error.is_some() {
+        "ROLLBACK TO turn_archive; RELEASE turn_archive"
+    } else {
+        "RELEASE turn_archive"
+    });
+    Ok((id, written, projection_error))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -451,7 +484,7 @@ pub(crate) fn save_history(
     // the other would either fall back for the whole page or draw a card with
     // no numbers, and a half-written turn is not worth the explanation.
     let tx = db.transaction().map_err(|e| e.to_string())?;
-    let id = insert_history_row(
+    let (id, _, projection_error) = insert_history_row(
         &tx,
         &HistoryRow {
             session_id: &session_id,
@@ -470,8 +503,8 @@ pub(crate) fn save_history(
         },
         conflict,
     )
-    .map(|(id, _)| id)
     .map_err(|e| e.to_string())?;
+    report_projection_failure(&state, id, projection_error);
     tx.commit().map_err(|e| e.to_string())?;
     Ok(id)
 }
@@ -517,7 +550,7 @@ pub(crate) fn save_turn_transcript(
     let (reasoning_content, reasoning_packed) = packed_optional(reasoning_content);
     // Row and archive land together, exactly as in `save_history`.
     let tx = db.transaction().map_err(|e| e.to_string())?;
-    let written = insert_history_row(
+    let (row_id, written, projection_error) = insert_history_row(
         &tx,
         &HistoryRow {
             session_id,
@@ -538,8 +571,8 @@ pub(crate) fn save_turn_transcript(
         // fuller account, but a truncated one must not bury the real reply.
         TurnConflict::Complete,
     )
-    .map(|(_, written)| written)
     .map_err(|e| e.to_string())?;
+    report_projection_failure(state, row_id, projection_error);
     tx.commit().map_err(|e| e.to_string())?;
     Ok(Some(written))
 }
@@ -756,7 +789,9 @@ pub(crate) fn query_turn_context(
         Ok(rows) => Ok(rows),
         // No archive tables at all (a database this build did not open): the
         // plain read, which is the same answer at the old cost.
-        Err(err) if archive_missing(&err) => read_turn_context(conn, session_id, up_to_row_id, false),
+        Err(err) if archive_unusable(&err) => {
+            read_turn_context(conn, session_id, up_to_row_id, false)
+        }
         Err(err) => Err(err),
     }
 }
@@ -891,7 +926,7 @@ fn fill_page_sidecars(
             Ok(stmt) => stmt,
             // No archive table at all: a database this build did not open (a
             // read-only file, a fixture). Read the page the old way.
-            Err(err) if archive_missing(&err) => return Ok(false),
+            Err(err) if archive_unusable(&err) => return Ok(false),
             Err(err) => return Err(err),
         };
         let sidecars: Vec<(i64, i64, Option<String>)> = stmt
@@ -911,7 +946,7 @@ fn fill_page_sidecars(
     {
         let digests = match page_digests(conn, session_id, first, last) {
             Ok(digests) => digests,
-            Err(err) if archive_missing(&err) => return Ok(false),
+            Err(err) if archive_unusable(&err) => return Ok(false),
             Err(err) => return Err(err),
         };
         for row in rows.iter_mut() {
@@ -939,7 +974,7 @@ fn fill_page_sidecars(
         |row| row.get(0),
     ) {
         Ok(count) => count,
-        Err(err) if archive_missing(&err) => return Ok(false),
+        Err(err) if archive_unusable(&err) => return Ok(false),
         Err(err) => return Err(err),
     };
     Ok(pending == 0)

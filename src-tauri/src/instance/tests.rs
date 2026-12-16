@@ -18,6 +18,14 @@ fn write_config(path: &Path, config: &AppConfig) {
     fs::write(path, serde_json::to_string_pretty(config).unwrap()).expect("config write");
 }
 
+/// Hold the primary role the way a live sibling window does: with the kernel
+/// file lock, not with a pid. Dropping the guard is that process exiting.
+fn hold_primary(root: &Path) -> PrimaryGuard {
+    PrimaryGuard::acquire(&shadow_root(root))
+        .expect("the guard file opens")
+        .expect("nobody else holds it")
+}
+
 /// A live sibling keeps the primary role away: this process ends up as a
 /// shadow without touching the main config.
 #[test]
@@ -29,6 +37,8 @@ fn a_live_primary_makes_the_next_process_a_shadow() {
         r#"{"pid":4242,"started_at_ms":0}"#,
     )
     .unwrap();
+    // A live sibling window: it holds the role's file lock.
+    let _sibling = hold_primary(&root);
 
     let instance = Instance::claim_with(root.clone(), &|pid| pid == 4242);
     assert_eq!(instance.role(), Role::Shadow);
@@ -52,9 +62,12 @@ fn a_dead_owner_is_reclaimed() {
     fs::remove_dir_all(root).ok();
 }
 
-/// A lock written by an older install holds the pid alone (`8254\n`). It still
-/// names its owner, so a running old build keeps the primary role and a dead
-/// one is reclaimed instead of being mistaken for an unreadable file.
+/// A lock written by an older install holds the pid alone (`8254\n`). It is
+/// still read as its owner — for the log, and for the pid fallback on a file
+/// system without `flock` — but it no longer *decides* the role: a pid gets
+/// recycled, so "4244 is alive" can be a different program entirely after a
+/// reboot. Deciding by it is what demoted every launch to a shadow on a
+/// throwaway workspace, which is the bug the guard fixes.
 #[test]
 fn a_pid_only_lock_is_read_as_its_owner() {
     let root = temp_root("claim-legacy");
@@ -66,9 +79,12 @@ fn a_pid_only_lock_is_read_as_its_owner() {
     assert_eq!(owner.pid, 4244);
     assert_eq!(owner.started_at_ms, 0, "a legacy lock has no start time");
 
-    // An old build still running is the primary: this process stays a shadow.
+    // The pid looks alive, but nothing holds the guard: the role is free, and
+    // the record is rewritten to name this process.
     let instance = Instance::claim_with(root.clone(), &|pid| pid == 4244);
-    assert_eq!(instance.role(), Role::Shadow);
+    assert_eq!(instance.role(), Role::Primary);
+    let rewritten = read_owner(&lock).expect("the record names its new owner");
+    assert_eq!(rewritten.pid, std::process::id());
     fs::remove_dir_all(root).ok();
 }
 
@@ -103,6 +119,7 @@ fn a_shadow_forks_its_workspace_into_its_own_directory() {
         r#"{"pid":4244,"started_at_ms":0}"#,
     )
     .unwrap();
+    let _sibling = hold_primary(&root);
     let mut main = AppConfig::default();
     main.workspace_dir = Some("D:/shared".to_string());
     main.workspace_history = vec!["D:/shared".to_string()];
@@ -143,6 +160,7 @@ fn a_shadow_merges_only_the_workspace_history() {
         r#"{"pid":4245,"started_at_ms":0}"#,
     )
     .unwrap();
+    let _sibling = hold_primary(&root);
     let mut main = AppConfig::default();
     main.api_key = "keep-me".to_string();
     main.api_base_url = "https://shared.example/v1".to_string();
@@ -185,6 +203,7 @@ fn a_shadow_does_not_share_its_own_temporary_workspace() {
         r#"{"pid":4246,"started_at_ms":0}"#,
     )
     .unwrap();
+    let _sibling = hold_primary(&root);
     write_config(&root.join("config.json"), &AppConfig::default());
 
     let mut instance = Instance::claim_with(root.clone(), &|pid| pid == 4246);
@@ -218,7 +237,14 @@ fn shutdown_is_idempotent() {
     assert!(!lock.exists(), "the primary drops its lock");
     // A second call has nothing left to do and must not fail.
     instance.shutdown();
-    // A later launch can still become the primary.
+    // The role is still held while this process runs — by the guard, and by
+    // nothing else: a competing claim inside the same process loses to it.
+    let competing = Instance::claim_with(root.clone(), &|pid| pid == std::process::id());
+    assert_eq!(competing.role(), Role::Shadow);
+    drop(competing);
+    // A later launch can still become the primary, once this process is gone:
+    // dropping the guard is what "gone" means now (the kernel releases the lock).
+    drop(instance);
     let again = Instance::claim_with(root.clone(), &|_| false);
     assert_eq!(again.role(), Role::Primary);
     fs::remove_dir_all(root).ok();
@@ -290,6 +316,7 @@ fn a_shadow_defaults_to_its_own_fork() {
         r#"{"pid":4247,"started_at_ms":0}"#,
     )
     .unwrap();
+    let _sibling = hold_primary(&root);
     write_config(&root.join("config.json"), &AppConfig::default());
 
     let mut instance = Instance::claim_with(root.clone(), &|pid| pid == 4247);

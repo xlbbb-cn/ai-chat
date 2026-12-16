@@ -140,7 +140,7 @@ fn projecting_twice_replaces_the_tool_rows_instead_of_stacking_them() {
 fn a_stored_turn_is_projected_as_it_is_written() {
     let conn = archive_conn();
     let thinking = "x".repeat(4_000);
-    let (id, written) = insert_history_row(
+    let (id, written, _) = insert_history_row(
         &conn,
         &HistoryRow {
             session_id: "s1",
@@ -385,4 +385,242 @@ fn a_page_falls_back_when_a_call_list_has_no_anchor() {
     // list: a page never mixes two contracts halfway down.
     assert!(page.messages.iter().all(|row| row.tool_calls.is_some()));
     assert!(page.messages.iter().all(|row| row.tool_calls_digest.is_none()));
+}
+
+/// A file-backed database with one projected turn, and `turn_message`'s root
+/// page overwritten by bytes that are not a b-tree page at all.
+///
+/// This is the damage a torn copy leaves, and the shape of the incident these
+/// tests defend against: the four archive tables are the *last* pages of the
+/// file, so that is where damage lands, and their root pages are exactly what
+/// the schema points at. Checkpointed into the file first, so the patched byte
+/// is the one the next connection reads.
+fn damaged_archive_database() -> (std::path::PathBuf, std::path::PathBuf) {
+    use std::io::{Seek, SeekFrom, Write};
+
+    let dir = std::env::temp_dir().join(format!("rabbit-archive-damage-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("chat.db");
+    let (rootpage, page_size) = {
+        let conn = open_db(&path).unwrap();
+        let id = store_row(
+            &conn,
+            "s1",
+            "assistant",
+            "body",
+            Some(TWO_CALLS),
+            Some("thinking"),
+        );
+        project_row(&conn, id).unwrap();
+        let rootpage: i64 = conn
+            .query_row(
+                "SELECT rootpage FROM sqlite_master WHERE name = 'turn_message'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let page_size: i64 = conn
+            .query_row("PRAGMA page_size", [], |row| row.get(0))
+            .unwrap();
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+            .unwrap();
+        (rootpage, page_size)
+    };
+    for sidecar in ["-wal", "-shm"] {
+        let _ = std::fs::remove_file(dir.join(format!("chat.db{sidecar}")));
+    }
+    let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.seek(SeekFrom::Start(((rootpage - 1) * page_size) as u64))
+        .unwrap();
+    file.write_all(&[0xFF; 32]).unwrap();
+    file.sync_all().unwrap();
+    (dir, path)
+}
+
+/// A damaged archive must cost the cache, never the transcript.
+///
+/// The regression test for the incident behind [`archive_unusable`]: nine
+/// damaged pages holding nothing but the four archive tables made every
+/// transcript page unreadable and every turn unsavable, while every `history`
+/// row — 117 of them — was intact. Both paths must still answer: the page falls
+/// back to the full column, and the write stores its row while handing the
+/// projection error back instead of returning it.
+#[test]
+fn a_damaged_archive_page_costs_the_cache_and_not_the_transcript() {
+    let (dir, path) = damaged_archive_database();
+
+    // The open survives: the four tables are still *there*, they just cannot be
+    // read (`verify_schema` answers from the schema, not from their pages).
+    let conn = open_db(&path).expect("a damaged archive must not fail the open");
+
+    // The read: the page falls back to the full column and draws its thinking
+    // card from the row, instead of taking the whole transcript down with it.
+    let page = query_session_messages_page(&conn, "s1", None, 10).unwrap();
+    assert_eq!(page.messages.len(), 1);
+    assert_eq!(
+        page.messages[0].reasoning_content.as_deref(),
+        Some("thinking")
+    );
+    assert!(
+        page.messages[0].reasoning_chars.is_none(),
+        "the archive could not answer, so the row did"
+    );
+
+    // The write: the row is the record, so it lands, and the projection failure
+    // is reported for the log rather than returned. A `?` here rolled the whole
+    // turn back, which is what "cannot save" looked like from the UI.
+    let (id, written, projection_error) = insert_history_row(
+        &conn,
+        &HistoryRow {
+            session_id: "s1",
+            turn_id: Some("t2"),
+            role: "assistant",
+            content: "after the damage",
+            tool_calls: Some(TWO_CALLS),
+            tool_calls_packed: None,
+            reasoning_content: Some("more thinking"),
+            reasoning_packed: None,
+            attachments: None,
+            injections: None,
+            error: None,
+            status: None,
+            usage_meta: None,
+        },
+        TurnConflict::Append,
+    )
+    .unwrap();
+    assert!(written);
+    assert!(projection_error.is_some(), "the archive was not writable");
+    let stored: String = conn
+        .query_row(
+            "SELECT content FROM history WHERE id = ?1",
+            rusqlite::params![id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored, "after the damage");
+    // And it reads back: this is the assertion that fails when a projection
+    // failure takes the enclosing transaction down with it.
+    let page = query_session_messages_page(&conn, "s1", None, 10).unwrap();
+    assert!(page
+        .messages
+        .iter()
+        .any(|row| row.content == "after the damage"));
+
+    drop(conn);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The launch repair: `heal_archive` drops the four tables and projects them
+/// again from `history`, so the numbers come back without the damaged pages.
+#[test]
+fn a_damaged_archive_is_rebuilt_from_history() {
+    let (dir, path) = damaged_archive_database();
+    let conn = open_db(&path).expect("a damaged archive must not fail the open");
+
+    match heal_archive(&conn) {
+        Health::ArchiveRebuilt { problems, rows } => {
+            assert!(!problems.is_empty(), "the report names what was found");
+            assert_eq!(rows, 1, "the stored row was projected again");
+        }
+        other => panic!("expected the archive to be rebuilt, got {other:?}"),
+    }
+
+    // The archive answers again: the page reads its sidecars instead of falling
+    // back to the row, which is what tells a repair apart from a swallow.
+    let page = query_session_messages_page(&conn, "s1", None, 10).unwrap();
+    assert_eq!(page.messages.len(), 1);
+    assert!(
+        page.messages[0].reasoning_chars.is_some(),
+        "the rebuilt archive answers the page read"
+    );
+    // …and the file is sound afterwards, so the next launch has nothing to do.
+    assert!(matches!(heal_archive(&conn), Health::Sound));
+
+    drop(conn);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A database written before the turn archive existed opens, upgrades in place
+/// and serves its transcript.
+///
+/// Not part of the normal run: it needs a real file from an older install.
+/// `RABBIT_LEGACY_DB=<path> cargo test --lib legacy_database -- --ignored --nocapture`
+/// runs it against a **copy** — the open itself is the upgrade: the lazy
+/// `ALTER`s add the columns the older build did not have, `init_schema` creates
+/// the tables it did not have, and the archive starts empty (the launch backfill
+/// fills it).
+#[test]
+#[ignore = "needs RABBIT_LEGACY_DB pointing at a database from an older build"]
+fn a_database_from_an_older_build_opens_and_serves_its_transcript() {
+    let Ok(source) = std::env::var("RABBIT_LEGACY_DB") else {
+        panic!("set RABBIT_LEGACY_DB to a database from an older build");
+    };
+    let dir = std::env::temp_dir().join(format!("rabbit-legacy-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("chat.db");
+    std::fs::copy(&source, &path).unwrap();
+
+    let conn = open_db(&path).expect("an older database must open");
+    let rows: i64 = conn
+        .query_row("SELECT COUNT(*) FROM history", [], |row| row.get(0))
+        .unwrap();
+    println!("legacy database: {rows} history row(s)");
+    assert!(rows > 0, "the copy holds history");
+    // An older file is sound as it is: no repair is attempted on the way in.
+    assert!(
+        matches!(heal_archive(&conn), Health::Sound),
+        "an older database must not read as damaged"
+    );
+
+    // The first thing a user does with it: open an old conversation.
+    let session_id: String = conn
+        .query_row(
+            "SELECT session_id FROM history WHERE session_id IS NOT NULL ORDER BY id DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let page = query_session_messages_page(&conn, &session_id, None, 20).unwrap();
+    println!(
+        "session {session_id}: {} message(s) on the first page",
+        page.messages.len()
+    );
+    assert!(!page.messages.is_empty());
+
+    // And a write, which an upgraded file has to keep accepting: the row lands
+    // and the archive the open just created takes its projection.
+    let (_, written, projection_error) = insert_history_row(
+        &conn,
+        &HistoryRow {
+            session_id: session_id.as_str(),
+            turn_id: Some("after-upgrade"),
+            role: "user",
+            content: "written after the upgrade",
+            tool_calls: None,
+            tool_calls_packed: None,
+            reasoning_content: None,
+            reasoning_packed: None,
+            attachments: None,
+            injections: None,
+            error: None,
+            status: None,
+            usage_meta: None,
+        },
+        TurnConflict::Append,
+    )
+    .unwrap();
+    assert!(written);
+    assert!(
+        projection_error.is_none(),
+        "the open created the archive, so the projection must land: {projection_error:?}"
+    );
+    let page = query_session_messages_page(&conn, &session_id, None, 40).unwrap();
+    assert!(page
+        .messages
+        .iter()
+        .any(|row| row.content == "written after the upgrade"));
+
+    drop(conn);
+    let _ = std::fs::remove_dir_all(&dir);
 }

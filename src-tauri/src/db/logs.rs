@@ -92,7 +92,7 @@ pub fn prune_orphan_session_rows(
 
 /// Logical database size (page count × page size). After `VACUUM` this equals
 /// the on-disk file size.
-fn db_size_bytes(db: &rusqlite::Connection) -> i64 {
+pub(super) fn db_size_bytes(db: &rusqlite::Connection) -> i64 {
     db.query_row(
         "SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()",
         [],
@@ -651,6 +651,41 @@ fn publish(app: &tauri::AppHandle, step: MaintenancePhase, bytes_before: i64, by
     crate::events::emit(&app, crate::events::STARTUP_MAINTENANCE, payload);
 }
 
+/// Fold the write-ahead log back into `chat.db` and truncate it.
+///
+/// Two launches in a row that were killed — the normal way this app goes down
+/// when the machine reboots, and the only way a `cp chat.db` ever gets taken —
+/// leave every page in `-wal`: the file itself stays at its first page, so a
+/// copy of it is an *empty database*. That is exactly how one backup of this
+/// database turned out to be 4 KB. A truncating checkpoint makes the file
+/// self-contained again, and `journal_size_limit` keeps the sidecar from
+/// keeping its high-water mark afterwards.
+///
+/// Best effort: a turn that is reading holds the log open, which is a `busy`
+/// answer rather than an error, and the next launch tries again.
+fn checkpoint_wal(state: &crate::AppState) {
+    let Ok(db) = state.db.lock() else { return };
+    match db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, i64>(2)?,
+        ))
+    }) {
+        Ok((0, _, 0)) => {}
+        Ok((0, total, moved)) => crate::util::lock_recover(&state.logger).log(
+            "INFO",
+            &format!("WAL checkpoint: folded {moved} of {total} frame(s) into chat.db"),
+        ),
+        Ok((_, _, _)) => crate::util::lock_recover(&state.logger).log(
+            "INFO",
+            "WAL checkpoint deferred: a reader held the log open, the next launch tries again",
+        ),
+        Err(err) => crate::util::lock_recover(&state.logger)
+            .log("WARN", &format!("WAL checkpoint failed: {err}")),
+    }
+}
+
 /// Batches of rows one launch projects into the turn archive.
 ///
 /// A batch is a handful of small statements per row, so this many stays well
@@ -666,6 +701,31 @@ const ARCHIVE_BACKFILL_BATCHES: usize = 10;
 /// build — slower, never wrong.
 fn archive_backfill(state: &crate::AppState) {
     let Ok(db) = state.db.lock() else { return };
+    // Repair before filling: `backfill` cannot write into a damaged page, so a
+    // launch that skipped this would leave the archive broken for good and log
+    // the same failure every time. Costs one `quick_check` per launch; a sound
+    // file answers `ok` and nothing else happens. See `db::heal_archive`.
+    match crate::db::heal_archive(&db) {
+        crate::db::Health::Sound => {}
+        crate::db::Health::ArchiveRebuilt { problems, rows } => {
+            crate::util::lock_recover(&state.logger).log(
+                "WARN",
+                &format!(
+                    "Database check: the turn archive was damaged and has been rebuilt from history \
+                     ({rows} row(s) projected; history and logs are not affected). Reported: {problems}"
+                ),
+            );
+        }
+        crate::db::Health::Damaged { problems } => {
+            crate::util::lock_recover(&state.logger).log(
+                "ERROR",
+                &format!(
+                    "Database check: chat.db reports damage outside the turn archive, which this build \
+                     cannot repair; whatever pages history still has are readable. Reported: {problems}"
+                ),
+            );
+        }
+    }
     let mut projected = 0usize;
     for _ in 0..ARCHIVE_BACKFILL_BATCHES {
         // A turn that is writing gets the connection back: its own projection is
@@ -785,6 +845,10 @@ fn run_launch_pass(app: &tauri::AppHandle) -> (MaintenancePhase, i64, i64) {
     // hard kill. Bounded per launch and idempotent — anything still missing
     // reads the old way, so a large backlog costs speed, never correctness.
     archive_backfill(&state);
+    // Fold what the last killed launch left in the sidecar into the file itself,
+    // before the sizes below are measured: `db_size_bytes` is meant to describe
+    // `chat.db`, not "chat.db plus whatever sits next to it".
+    checkpoint_wal(&state);
     let (size, reclaimable, prunable) = match state.db.lock() {
         Ok(db) => (
             db_size_bytes(&db),

@@ -20,10 +20,15 @@
 //! useful in every window. That merge is serialised by
 //! `shadow/main-config.lock` and leaves every other field untouched.
 //!
-//! Liveness is judged by pid, not by an open handle: the lock file records the
-//! owner's pid, and a pid that no longer names a running process makes the lock
-//! reclaimable. That keeps a crashed run (`taskkill /F`) from blocking the
-//! primary role forever.
+//! Liveness is judged by an open handle, not by a pid: the primary holds an
+//! exclusive `flock` on `shadow/primary.guard` for its whole lifetime, and the
+//! kernel drops that lock however the process dies — a clean quit, a crash, a
+//! `taskkill /F`. `primary.lock` still records the owner's pid, but only as a
+//! record. A pid can be recycled by an unrelated program after a reboot, and a
+//! role decided by "the pid in the file is alive" then invents a live sibling
+//! that does not exist: every launch comes up as a shadow, on a throwaway
+//! workspace whose database is deleted on exit, with the user's history nowhere
+//! in sight.
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -40,6 +45,12 @@ use crate::AppConfig;
 pub const SHADOW_DIR: &str = "shadow";
 /// Lock file marking the process that owns the main config.
 const PRIMARY_LOCK_FILE: &str = "primary.lock";
+/// The file whose exclusive `flock` decides the primary role.
+///
+/// Never unlinked, and that is the point: a lock taken on a file that another
+/// process is about to delete is a lock two processes can hold at once, each on
+/// its own inode — the double-primary this module exists to prevent.
+const PRIMARY_GUARD_FILE: &str = "primary.guard";
 /// Short-lived lock serialising writes to the main config.
 const MAIN_CONFIG_LOCK_FILE: &str = "main-config.lock";
 /// Prefix of one shadow's directory (`config-<timestamp>-<random>`).
@@ -104,6 +115,67 @@ pub struct Instance {
     shadow_dir: Option<PathBuf>,
     /// Set by [`Instance::shutdown`], so the two exit hooks clean up once.
     finished: AtomicBool,
+    /// The primary role's kernel lock, held until this process ends. `None` for
+    /// a shadow, and for the pid-protocol fallback on a platform or file system
+    /// without `flock`. Never read: dropping it is the whole point.
+    _guard: Option<PrimaryGuard>,
+}
+
+/// The exclusive claim on the primary role, for as long as the handle lives.
+///
+/// Dropping it is this process exiting, which is exactly the semantics the role
+/// needs; no cleanup hook has to run for the claim to end (`taskkill /F` runs
+/// none). See the module docs for why the pid in `primary.lock` cannot do this.
+#[derive(Debug)]
+struct PrimaryGuard {
+    /// Held open for the process lifetime; the kernel releases the lock when the
+    /// last descriptor of this open file description closes.
+    _file: fs::File,
+}
+
+impl PrimaryGuard {
+    /// `Ok(Some(_))` — the role is ours. `Ok(None)` — a live process holds it.
+    /// `Err` — this file system cannot lock (the caller falls back to the pid
+    /// protocol rather than mistaking "cannot tell" for "free").
+    fn acquire(root: &Path) -> io::Result<Option<Self>> {
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(root.join(PRIMARY_GUARD_FILE))?;
+        match try_lock_exclusive(&file) {
+            Ok(true) => Ok(Some(Self { _file: file })),
+            Ok(false) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+}
+
+/// `flock(LOCK_EX | LOCK_NB)`: `Ok(true)` taken, `Ok(false)` held elsewhere.
+#[cfg(unix)]
+fn try_lock_exclusive(file: &fs::File) -> io::Result<bool> {
+    use std::os::unix::io::AsRawFd;
+    let acquired = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if acquired == 0 {
+        return Ok(true);
+    }
+    let err = io::Error::last_os_error();
+    // EWOULDBLOCK and EAGAIN are the same number on Linux and on macOS.
+    if err.raw_os_error() == Some(libc::EWOULDBLOCK) {
+        return Ok(false);
+    }
+    Err(err)
+}
+
+/// Outside unix there is no handle this build can take, so the pid protocol in
+/// [`claim_file`] stays the decision there.
+#[cfg(not(unix))]
+fn try_lock_exclusive(_file: &fs::File) -> io::Result<bool> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "no file lock on this platform",
+    ))
 }
 
 impl Instance {
@@ -121,18 +193,34 @@ impl Instance {
         let root = shadow_root(&data_dir);
         let _ = fs::create_dir_all(&root);
         let lock = root.join(PRIMARY_LOCK_FILE);
-        let primary = match claim_file(&lock, CLAIM_ATTEMPTS, CLAIM_RETRY_DELAY, is_alive) {
-            Ok(claimed) => claimed,
-            // Cannot tell (permissions, exotic file system): behave as a shadow.
-            // Two primaries writing one config is the failure this module exists
-            // to prevent, a shadow window is merely less convenient.
-            Err(_) => false,
+        // The guard decides, the lock file records. Rewriting the record only
+        // once the role is ours keeps a shadow from ever touching it.
+        let (primary, guard) = match PrimaryGuard::acquire(&root) {
+            Ok(Some(guard)) => {
+                // Names this process, whatever a killed run left behind. The
+                // liveness probe always answers "dead" here: the guard already
+                // proved there is no live sibling, and the file is ours to
+                // rewrite.
+                let _ = claim_file(&lock, CLAIM_ATTEMPTS, CLAIM_RETRY_DELAY, &|_| false);
+                (true, Some(guard))
+            }
+            // A live sibling holds the role, whatever the pid file says.
+            Ok(None) => (false, None),
+            // No `flock` here (an exotic file system, a directory that refuses
+            // the open): fall back to the pid protocol exactly as before. Cannot
+            // tell means "assume a sibling": two primaries writing one config is
+            // the failure this module exists to prevent.
+            Err(_) => (
+                claim_file(&lock, CLAIM_ATTEMPTS, CLAIM_RETRY_DELAY, is_alive).unwrap_or(false),
+                None,
+            ),
         };
         Self {
             data_dir,
             role: if primary { Role::Primary } else { Role::Shadow },
             shadow_dir: None,
             finished: AtomicBool::new(false),
+            _guard: guard,
         }
     }
 
@@ -298,6 +386,9 @@ impl Instance {
                 warning
             }
             (None, Role::Primary) => {
+                // Only the record goes: the role itself is the `flock` this
+                // process holds, and the kernel releases that when it exits. The
+                // guard file is left in place — see [`PRIMARY_GUARD_FILE`].
                 let lock = shadow_root(&self.data_dir).join(PRIMARY_LOCK_FILE);
                 if let Err(err) = fs::remove_file(&lock) {
                     if err.kind() != io::ErrorKind::NotFound {

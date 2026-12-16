@@ -2159,7 +2159,7 @@ fn a_turn_is_one_row_however_many_writers_store_it() {
 
     // The backend's provisional row (partial text, so it is visibly not the
     // final one).
-    let (provisional, inserted) = insert_history_row(
+    let (provisional, inserted, _) = insert_history_row(
         &conn,
         &turn_row(Some("turn-1"), "half an ans", Some("error")),
         TurnConflict::Complete,
@@ -2167,7 +2167,7 @@ fn a_turn_is_one_row_however_many_writers_store_it() {
     .unwrap();
     assert!(inserted, "the backend's write is the first row of this turn");
     // The webview's write of the same turn: richer, and it must win.
-    let (stored, replaced) = insert_history_row(
+    let (stored, replaced, _) = insert_history_row(
         &conn,
         &turn_row(Some("turn-1"), "the whole answer", None),
         TurnConflict::Overwrite,
@@ -2200,7 +2200,7 @@ fn the_backend_keeps_a_row_that_says_at_least_as_much() {
         TurnConflict::Overwrite,
     )
     .unwrap();
-    let (_, replaced) = insert_history_row(
+    let (_, replaced, _) = insert_history_row(
         &conn,
         &turn_row(Some("turn-2"), "what the backend saw", None),
         TurnConflict::Complete,
@@ -2227,7 +2227,7 @@ fn a_complete_row_replaces_a_truncated_one() {
         TurnConflict::Overwrite,
     )
     .unwrap();
-    let (_, replaced) = insert_history_row(
+    let (_, replaced, _) = insert_history_row(
         &conn,
         &turn_row(Some("turn-3"), "the whole answer", None),
         TurnConflict::Complete,

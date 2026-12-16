@@ -1884,6 +1884,37 @@ pub fn run() {
                             );
                         }
                     }
+                    // Fold this session's pages into the file on the way out: the
+                    // next thing that looks at `chat.db` — a copy, a backup tool,
+                    // a support request — should find a self-contained database
+                    // instead of an empty first page and a sidecar holding
+                    // everything. `try_lock`, because this is the quit path: a
+                    // turn that is mid-write skips the checkpoint rather than
+                    // holding the exit (`journal_size_limit` keeps the sidecar
+                    // from growing without bound meanwhile).
+                    if let Ok(db) = state.db.try_lock() {
+                        match db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                            Ok((
+                                row.get::<_, i64>(0)?,
+                                row.get::<_, i64>(1)?,
+                                row.get::<_, i64>(2)?,
+                            ))
+                        }) {
+                            Ok((0, _, moved)) if moved > 0 => {
+                                crate::util::lock_recover(&state.logger).log(
+                                    "INFO",
+                                    &format!(
+                                        "WAL checkpoint: folded {moved} frame(s) into chat.db on quit"
+                                    ),
+                                );
+                            }
+                            Ok(_) => {}
+                            Err(err) => crate::util::lock_recover(&state.logger).log(
+                                "WARN",
+                                &format!("WAL checkpoint on quit failed: {err}"),
+                            ),
+                        }
+                    }
                     if let Some(warning) = state.instance.shutdown() {
                         crate::util::lock_recover(&state.logger)
                             .log("WARN", &format!("Multi-instance: {warning}"));
