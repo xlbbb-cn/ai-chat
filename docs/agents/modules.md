@@ -86,7 +86,8 @@ src-tauri/
     security.rs
   src/mcp/                 # MCP client: mod.rs (panel service + commands), types.rs,
                            #   config.rs (both rosters), stdio.rs (process pool, JSON-RPC),
-                           #   http.rs (SSE / streamable HTTP), tools.rs (invoke, result)
+                           #   http.rs (SSE / streamable HTTP), tools.rs (invoke, result, schema_cost,
+                           #   cap_description)
   src/llm_client.rs        # streaming transport (SSE, retries, headers, ChatMessage,
                            #   sanitize_tool_pairs) shared by chat + sub-agents
   src/http.rs              # shared reqwest clients (catalogue + streaming)

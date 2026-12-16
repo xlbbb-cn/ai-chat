@@ -101,6 +101,20 @@ export interface AppConfig {
    * providers.
    */
   ds_format?: boolean;
+  /**
+   * How many of the newest assistant rounds keep their `reasoning_content`
+   * when the next request is built; older rounds' reasoning is blanked (the
+   * field stays, as an empty string). Missing / `null` = keep every round
+   * (the default). Backend: `AppConfig::reasoning_replay_keep_rounds`.
+   */
+  reasoning_replay_keep_rounds?: number | null;
+  /**
+   * Cap, in characters, on every `description` in an MCP tool's schema (the
+   * tool's own and each parameter's). Missing / `null` = advertise the
+   * server's schema verbatim (the default). Backend:
+   * `AppConfig::mcp_description_max_chars`.
+   */
+  mcp_description_max_chars?: number | null;
   system_message?: string;
   /**
    * Human-tone layer ("voice"): a short block of style rules appended to the

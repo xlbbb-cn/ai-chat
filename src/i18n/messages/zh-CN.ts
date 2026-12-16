@@ -676,6 +676,13 @@ const zhCN: Messages = {
       maxConcurrentTurns: "最大并行会话数",
       maxConcurrentTurnsHint:
         "单个窗口内可同时运行的回合数。0 = 不限制（上限 16）。",
+      reasoningReplay: "只保留最近 N 轮 reasoning",
+      reasoningReplayHint:
+        "长回合里清空最近 N 轮之外 assistant 消息的 reasoning_content（字段仍保留为空串）。留空 = 每轮都保留（默认）。能砍掉大量回放上下文，代价是一次前缀缓存断点。",
+      reasoningReplayPlaceholder: "关闭",
+      mcpDescriptionMaxChars: "MCP 工具描述截断到 N 字",
+      mcpDescriptionMaxCharsHint:
+        "把 MCP 工具 schema 里每个 description 截到 N 字（折叠空白、按词边界截断）。留空 = 原样发送（默认）；400 是个不错的起点。改动会让前缀缓存断一次。",
       dsFormat: "DS-Format（DeepSeek 格式）",
       dsFormatHint: "在助手消息上回传 reasoning_content，部分端点需要。",
       dsFormatAuto: "{model} 固定开启：reasoning_content 始终回传。",
@@ -930,6 +937,7 @@ const zhCN: Messages = {
     description:
       "Model Context Protocol (MCP) 服务器通过外部工具与数据源扩展 AI 能力。",
     empty: "尚未配置任何服务器。",
+    schemaCost: "{tools} 个工具 · 每次请求约 {tokens} tokens",
     selfBuilt: "自建",
     selfBuiltHint: "由助手创建，记录在 .data/mcp.conf。脚本：{path}",
     addServer: "+ 添加服务器",

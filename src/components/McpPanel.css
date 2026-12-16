@@ -49,6 +49,17 @@
     text-overflow: ellipsis;
 }
 
+/* Prompt cost of the server's tool schemas (measured when a turn last built
+   the tool list): a quiet third line under transport, same muted ink. */
+.mcp-server-cost {
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--c-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 /* Provenance marker for a server the assistant built itself (`mcp_self`).
    Shared primitive, not a pill: 4px radius, hairline border, no fill. */
 .mcp-self-badge {

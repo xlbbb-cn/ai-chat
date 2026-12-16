@@ -132,6 +132,15 @@ pub(crate) fn clear_mcp_logs(state: State<'_, AppState>, id: String) {
     crate::util::lock_recover(&state.mcp_logs).remove(&id);
 }
 
+/// Prompt cost of each enabled server's tool schemas, as of the last turn that
+/// built the tool list (server id → cost). Empty until a turn has run — the
+/// `tools` array is only measured where it is actually assembled, in
+/// `build_turn_tools`, so the number the panel shows is the number that was
+/// sent rather than a separate estimate.
+pub fn get_schema_costs(state: &AppState) -> std::collections::HashMap<String, McpSchemaCost> {
+    crate::util::lock_recover(&state.mcp_schema_costs).clone()
+}
+
 
 
 /// Test connectivity to an MCP server.
@@ -420,7 +429,7 @@ mod tests {
             }
         });
 
-        let (name, actual, adapted) = adapt_tool_for_llm(&server, &tool, false).expect("adapts");
+        let (name, actual, adapted) = adapt_tool_for_llm(&server, &tool, false, None).expect("adapts");
         assert_eq!(actual, "read file");
         assert!(name.len() <= 64);
         // `f_<8 hex server hash>_<sanitized tool>`: the hash segment is what the
@@ -435,7 +444,7 @@ mod tests {
         assert_eq!(adapted["function"]["description"], "[MCP: Files] Reads a file");
 
         // The same server + tool always yields the same advertised name.
-        let (again, _, _) = adapt_tool_for_llm(&server, &tool, false).expect("adapts twice");
+        let (again, _, _) = adapt_tool_for_llm(&server, &tool, false, None).expect("adapts twice");
         assert_eq!(name, again);
     }
 
@@ -457,8 +466,8 @@ mod tests {
                 }
             })
         };
-        let (left, _, _) = adapt_tool_for_llm(&server, &long("left"), false).expect("adapts");
-        let (right, _, _) = adapt_tool_for_llm(&server, &long("right"), false).expect("adapts");
+        let (left, _, _) = adapt_tool_for_llm(&server, &long("left"), false, None).expect("adapts");
+        let (right, _, _) = adapt_tool_for_llm(&server, &long("right"), false, None).expect("adapts");
         assert!(left.len() <= 64, "{left}");
         assert!(right.len() <= 64, "{right}");
         assert_ne!(left, right);
@@ -472,7 +481,7 @@ mod tests {
                 "parameters": { "type": "object", "properties": {} }
             }
         });
-        let (name, _, _) = adapt_tool_for_llm(&server, &short, false).expect("adapts");
+        let (name, _, _) = adapt_tool_for_llm(&server, &short, false, None).expect("adapts");
         assert!(name.ends_with("_click"), "{name}");
     }
 
@@ -552,13 +561,13 @@ mod tests {
             }
         });
 
-        let (_, _, background) = adapt_tool_for_llm(&server, &tool, true).expect("adapts");
+        let (_, _, background) = adapt_tool_for_llm(&server, &tool, true, None).expect("adapts");
         assert_eq!(
             background["function"]["parameters"]["properties"]["run_in_background"]["type"],
             "boolean"
         );
 
-        let (_, _, foreground) = adapt_tool_for_llm(&server, &tool, false).expect("adapts");
+        let (_, _, foreground) = adapt_tool_for_llm(&server, &tool, false, None).expect("adapts");
         assert!(
             foreground["function"]["parameters"]["properties"]["run_in_background"].is_null(),
             "the flag must only be advertised while background tools are enabled"
@@ -568,7 +577,7 @@ mod tests {
         let mut owned = tool.clone();
         owned["function"]["parameters"]["properties"]["run_in_background"] =
             serde_json::json!({ "type": "string", "description": "server-owned" });
-        let (_, _, adapted) = adapt_tool_for_llm(&server, &owned, true).expect("adapts");
+        let (_, _, adapted) = adapt_tool_for_llm(&server, &owned, true, None).expect("adapts");
         assert_eq!(
             adapted["function"]["parameters"]["properties"]["run_in_background"]["type"],
             "string"
@@ -683,6 +692,126 @@ mod tests {
         assert!(validate_workspace_roster(""));
         assert!(!validate_workspace_roster("this: [is, not, a roster"));
         assert!(!validate_workspace_roster("servers: 42"));
+    }
+
+    /// The schema cost is the same measure the prompt estimate uses, counted
+    /// per server: the tools it advertises, `estimate_text_tokens` of each
+    /// adapted entry and the JSON characters behind it.
+    #[test]
+    fn schema_cost_counts_tools_tokens_and_chars() {
+        let server = test_server();
+        let tool = |name: &str, description: &str| {
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "description": description,
+                    "parameters": { "type": "object", "properties": {} }
+                }
+            })
+        };
+        let (_, _, first) =
+            adapt_tool_for_llm(&server, &tool("a", "does a"), false, None).expect("adapts");
+        let (_, _, second) =
+            adapt_tool_for_llm(&server, &tool("b", "does b"), false, None).expect("adapts");
+
+        let single = schema_cost_of(&first);
+        assert_eq!(single.tools, 1);
+        assert_eq!(single.chars, first.to_string().chars().count());
+        assert_eq!(
+            single.tokens,
+            crate::llm_complete::estimate_text_tokens(&first.to_string())
+        );
+
+        let batch = schema_cost(&[first, second]);
+        assert_eq!(batch.tools, 2);
+        assert!(batch.tokens >= single.tokens);
+        assert!(batch.chars > single.chars);
+        // An empty batch (a server that listed nothing) costs nothing.
+        assert_eq!(schema_cost(&[]), McpSchemaCost::default());
+    }
+
+    #[test]
+    fn cap_description_collapses_whitespace_and_cuts_at_a_word() {
+        // Short text: only the whitespace fold changes.
+        assert_eq!(
+            cap_description("  Search   the web\n now ", 100),
+            "Search the web now"
+        );
+
+        let long = "word ".repeat(100);
+        let capped = cap_description(&long, 40);
+        assert!(capped.chars().count() <= 40, "{capped}");
+        assert!(capped.ends_with('…'), "{capped}");
+        // The cut lands after a whole word, never mid-word.
+        assert!(capped.trim_end_matches('…').ends_with("word"), "{capped}");
+        assert!(!capped.contains("  "));
+
+        // CJK has no spaces to break on: the cut keeps the window rather than
+        // throwing it away.
+        let cjk = "搜索网页".repeat(40);
+        let capped = cap_description(&cjk, 30);
+        assert!(capped.chars().count() <= 30, "{capped}");
+        assert!(capped.ends_with('…'));
+
+        assert_eq!(cap_description("anything", 0), "");
+    }
+
+    /// With `mcp_description_max_chars` set, every description in the schema
+    /// is capped — the tool's own, a parameter's and one nested two levels
+    /// down — while types, required lists and the server-name prefix stay.
+    #[test]
+    fn adapt_tool_for_llm_caps_every_description_in_the_schema() {
+        let server = test_server();
+        let long = "a very long description ".repeat(20);
+        let tool = serde_json::json!({
+            "type": "function",
+            "function": {
+                "name": "search",
+                "description": long,
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "description": long },
+                        "options": {
+                            "type": "object",
+                            "properties": {
+                                "limit": { "type": "integer", "description": long }
+                            }
+                        }
+                    },
+                    "required": ["query"]
+                }
+            }
+        });
+
+        // Uncapped: verbatim, plus the `[MCP: name] ` prefix.
+        let (_, _, full) = adapt_tool_for_llm(&server, &tool, false, None).expect("adapts");
+        assert!(full["function"]["description"].as_str().unwrap().len() > 200);
+
+        let (_, _, slim) = adapt_tool_for_llm(&server, &tool, false, Some(60)).expect("adapts");
+        let description = slim["function"]["description"].as_str().unwrap();
+        assert!(description.chars().count() <= 60, "{description}");
+        assert!(description.starts_with("[MCP: Files] "), "{description}");
+        for pointer in [
+            "/function/parameters/properties/query/description",
+            "/function/parameters/properties/options/properties/limit/description",
+        ] {
+            let text = slim
+                .pointer(pointer)
+                .and_then(|value| value.as_str())
+                .expect(pointer);
+            assert!(text.chars().count() <= 60, "{pointer}: {text}");
+        }
+        // The call contract is untouched.
+        assert_eq!(
+            slim["function"]["parameters"]["required"],
+            serde_json::json!(["query"])
+        );
+        assert_eq!(
+            slim["function"]["parameters"]["properties"]["options"]["properties"]["limit"]["type"],
+            "integer"
+        );
     }
 }
 

@@ -757,6 +757,13 @@ const en = {
       maxConcurrentTurns: "Max concurrent sessions",
       maxConcurrentTurnsHint:
         "Turns that may run at once in one window. 0 = unlimited (max 16).",
+      reasoningReplay: "Keep reasoning for the last N rounds",
+      reasoningReplayHint:
+        "In a long turn, blank reasoning_content older than the newest N assistant rounds (the field stays, empty). Empty = keep every round (default). Cuts the replayed context at the cost of one prompt-cache break.",
+      reasoningReplayPlaceholder: "off",
+      mcpDescriptionMaxChars: "Cap MCP tool descriptions at N characters",
+      mcpDescriptionMaxCharsHint:
+        "Cut every description in an MCP tool's schema to N characters (whitespace folded, cut at a word boundary). Empty = verbatim (default); 400 is a good start. Changing it breaks the prompt cache once.",
       dsFormat: "DS-Format (DeepSeek)",
       dsFormatHint:
         "Send reasoning_content back on assistant messages, as some endpoints require.",
@@ -1033,6 +1040,7 @@ const en = {
     description:
       "Model Context Protocol (MCP) servers extend the AI with external tools and data sources.",
     empty: "No servers configured yet.",
+    schemaCost: "{tools} tools · ≈ {tokens} tokens per request",
     selfBuilt: "self-built",
     selfBuiltHint:
       "Built by the assistant; stored in .data/mcp.conf. Script: {path}",

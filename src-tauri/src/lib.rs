@@ -1458,6 +1458,7 @@ pub fn run() {
                 confirm: ConfirmState::default(),
                 mcp_logs: std::sync::Arc::new(Mutex::new(Default::default())),
                 mcp_cancelled_tests: std::sync::Arc::new(Mutex::new(Default::default())),
+                mcp_schema_costs: std::sync::Arc::new(Mutex::new(Default::default())),
                 mcp_children: std::sync::Arc::new(tokio::sync::Mutex::new(Default::default())),
                 mcp_revision: AtomicU64::new(1),
                 serve_processes: Default::default(),
@@ -1779,6 +1780,7 @@ pub fn run() {
             ipc::mcp::test_mcp_server,
             ipc::mcp::get_mcp_logs,
             ipc::mcp::clear_mcp_logs,
+            ipc::mcp::get_mcp_schema_costs,
             ipc::mcp::mcp_start_stdio,
             ipc::mcp::mcp_stop_stdio,
             // Plugin system (manifest panel + instance diagnostics).

@@ -49,6 +49,7 @@ pub(crate) async fn load_enabled_mcp_tools(
     app: &AppHandle,
     session: &mut mcp::AgentMcpSession,
     owner: &str,
+    description_max_chars: Option<usize>,
 ) -> (
     Vec<Value>,
     std::collections::HashMap<String, (mcp::McpServer, String)>,
@@ -73,7 +74,7 @@ pub(crate) async fn load_enabled_mcp_tools(
             Ok(server_tools) => {
                 for tool in server_tools {
                     if let Some((_default_name, actual_name, openai_tool)) =
-                        mcp::adapt_tool_for_llm(&server, &tool, false)
+                        mcp::adapt_tool_for_llm(&server, &tool, false, description_max_chars)
                     {
                         adapted.push((server.clone(), actual_name, openai_tool));
                     }
@@ -191,7 +192,13 @@ async fn prepare_agent_run<'a>(
     // stdio processes live in this task's private session — never the shared
     // `AppState` pool — and the wrapper kills them when the task ends.
     let (mcp_tools, mcp_tool_map) = if agent.enable_mcp {
-        load_enabled_mcp_tools(app, mcp_session, &format!("agent:{}", agent.name)).await
+        load_enabled_mcp_tools(
+            app,
+            mcp_session,
+            &format!("agent:{}", agent.name),
+            config.mcp_description_max_chars.map(|chars| chars as usize),
+        )
+        .await
     } else {
         (Vec::new(), std::collections::HashMap::new())
     };

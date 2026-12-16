@@ -8,6 +8,7 @@ import {
 import type {
   McpServer,
   McpLogEntry,
+  McpSchemaCost,
 } from "../types";
 
 export async function listMcpServers(): Promise<McpServer[]> {
@@ -49,6 +50,14 @@ export async function getMcpLogs(id: string): Promise<McpLogEntry[]> {
 
 export async function clearMcpLogs(id: string): Promise<void> {
   return invoke("clear_mcp_logs", { id });
+}
+
+/**
+ * Prompt cost of each enabled server's tool schemas, keyed by server id, as
+ * of the last turn that built the tool list (empty until a turn has run).
+ */
+export async function getMcpSchemaCosts(): Promise<Record<string, McpSchemaCost>> {
+  return invoke<Record<string, McpSchemaCost>>("get_mcp_schema_costs");
 }
 
 /**

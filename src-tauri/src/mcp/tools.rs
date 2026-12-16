@@ -141,10 +141,15 @@ pub fn resolve_adapted_names(
 ///
 /// Both the main agent and `llm` sub-agents use this, so a tool keeps the same
 /// name wherever it is injected.
+///
+/// `description_max_chars` is `config.mcp_description_max_chars`: when set,
+/// every `description` in the schema is capped (see [`cap_description`]);
+/// `None` advertises the server's schema verbatim.
 pub fn adapt_tool_for_llm(
     server: &McpServer,
     tool: &serde_json::Value,
     background: bool,
+    description_max_chars: Option<usize>,
 ) -> Option<(String, String, serde_json::Value)> {
     let actual_name = tool["function"]["name"].as_str()?.to_string();
     let fn_name = advertised_fn_name(&server.id, &actual_name);
@@ -178,7 +183,104 @@ pub fn adapt_tool_for_llm(
         }
     }
 
+    // Trim the schema's prose when configured. `description` strings — the
+    // tool's own and every parameter's — are what a verbose server spends its
+    // tokens on (firecrawl in this repo: 44 tools, ~30K schema tokens, four
+    // calls in 1,976 requests); names, types, enums, defaults and required
+    // lists are the call contract and stay exactly as the server wrote them.
+    if let Some(max_chars) = description_max_chars {
+        if let Some(function) = openai_tool.get_mut("function") {
+            if let Some(description) = function
+                .get("description")
+                .and_then(|value| value.as_str())
+                .map(str::to_string)
+            {
+                function["description"] =
+                    serde_json::json!(cap_description(&description, max_chars));
+            }
+            if let Some(parameters) = function.get_mut("parameters") {
+                cap_schema_descriptions(parameters, max_chars);
+            }
+        }
+    }
+
     Some((fn_name, actual_name, openai_tool))
+}
+
+/// Collapse whitespace in `text` and cut it to at most `max_chars`
+/// characters, ending at a sentence end or word boundary with an ellipsis.
+///
+/// Deterministic by construction: the schema sits at the head of the cached
+/// request prefix, so the same input must always give the same bytes.
+pub fn cap_description(text: &str, max_chars: usize) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= max_chars {
+        return collapsed;
+    }
+    if max_chars == 0 {
+        return String::new();
+    }
+    // Reserve one character for the ellipsis.
+    let budget = max_chars - 1;
+    let head: String = collapsed.chars().take(budget).collect();
+    // Back up to the last sentence end or space inside the window — but only
+    // if that keeps most of it: CJK text has no spaces to break on, and a
+    // single long token is better cut mid-word than thrown away.
+    let boundary = head.char_indices().rev().find_map(|(index, ch)| match ch {
+        ' ' => Some(index),
+        '.' | '!' | '?' | ';' | '。' | '！' | '？' | '；' => Some(index + ch.len_utf8()),
+        _ => None,
+    });
+    let keep = match boundary {
+        Some(index) if index >= budget / 2 => &head[..index],
+        _ => head.as_str(),
+    };
+    format!("{}…", keep.trim_end())
+}
+
+/// Cap every `description` string inside a JSON schema, in place — nested
+/// `properties`, `items`, `anyOf` / `oneOf` / `allOf` and anything else in the
+/// tree. Only `description` is touched; the rest of the schema is the call
+/// contract.
+pub(super) fn cap_schema_descriptions(value: &mut serde_json::Value, max_chars: usize) {
+    match value {
+        serde_json::Value::Object(map) => {
+            if let Some(serde_json::Value::String(text)) = map.get("description") {
+                let capped = cap_description(text, max_chars);
+                map.insert("description".to_string(), serde_json::Value::String(capped));
+            }
+            for child in map.values_mut() {
+                cap_schema_descriptions(child, max_chars);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                cap_schema_descriptions(item, max_chars);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Prompt cost of one adapted tool's function entry: one tool, the JSON
+/// characters of the entry and its `estimate_text_tokens` count — the same
+/// measure `estimate_prompt_tokens` applies to the `tools` array.
+pub fn schema_cost_of(tool: &serde_json::Value) -> McpSchemaCost {
+    let json = tool.to_string();
+    McpSchemaCost {
+        tools: 1,
+        tokens: crate::llm_complete::estimate_text_tokens(&json),
+        chars: json.chars().count(),
+    }
+}
+
+/// Sum of [`schema_cost_of`] over a batch — the cost of one server's tools.
+pub fn schema_cost(tools: &[serde_json::Value]) -> McpSchemaCost {
+    let mut total = McpSchemaCost::default();
+    for tool in tools {
+        total.add(schema_cost_of(tool));
+    }
+    total
 }
 
 /// Call a tool on an MCP server and return its text result.

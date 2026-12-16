@@ -144,6 +144,7 @@ const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "update_session_meta", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "clear_mcp_logs", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "get_mcp_logs", level: Level::Read, bridged: true, summary: "" },
+    MethodInfo { name: "get_mcp_schema_costs", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_mcp_servers", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "mcp_stop_stdio", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "test_mcp_server", level: Level::Write, bridged: true, summary: "`quiet` (skip the diagnostic-log write) is optional so an older client that only sends `{ server }` keeps working; the p" },
@@ -302,6 +303,7 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         // ── mcp ──
         "clear_mcp_logs" => json_ok(crate::ipc::mcp::clear_mcp_logs(caller.state()?, args.req("id")?)),
         "get_mcp_logs" => json_ok(crate::ipc::mcp::get_mcp_logs(caller.state()?, args.req("id")?)),
+        "get_mcp_schema_costs" => json_ok(crate::ipc::mcp::get_mcp_schema_costs(caller.state()?)),
         "list_mcp_servers" => json_ok(redact_mcp_servers(crate::ipc::mcp::list_mcp_servers(caller.state()?))),
         "mcp_stop_stdio" => json_try(crate::ipc::mcp::mcp_stop_stdio(caller.state()?, args.req("server_id")?).await),
         "test_mcp_server" => json_try(crate::ipc::mcp::test_mcp_server(caller.state()?, args.req("server")?, args.opt("quiet")?).await),

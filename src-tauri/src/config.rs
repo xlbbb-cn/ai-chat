@@ -218,6 +218,17 @@ pub struct AppConfig {
     /// `llm_complete::engine`.
     #[serde(default)]
     pub reasoning_replay_keep_rounds: Option<u32>,
+    /// Cap, in characters, on every `description` string in an MCP tool's
+    /// schema — the tool's own description and each parameter's — applied to
+    /// the adapted function entry the model sees (whitespace collapsed, a
+    /// longer text cut at a word boundary with an ellipsis; see
+    /// `mcp::cap_description`). `None` (the default) advertises the server's
+    /// schema verbatim. Servers in the firecrawl mould send descriptions of
+    /// well over a thousand characters per tool and the schema rides in every
+    /// request's cached prefix; capping it costs one prompt-prefix break when
+    /// switched on, because the `tools` array is different bytes from then on.
+    #[serde(default)]
+    pub mcp_description_max_chars: Option<u32>,
     /// Per-request correlation: the chat session id is forwarded under this
     /// name on every upstream request. Blank/absent → `x-conversation-id`.
     #[serde(default)]
@@ -462,6 +473,7 @@ impl Default for AppConfig {
             model_settings: ModelSettings::default(),
             ds_format: false,
             reasoning_replay_keep_rounds: None,
+            mcp_description_max_chars: None,
             conversation_id_header: None,
             custom_headers: vec![],
             model_context_lengths: HashMap::new(),

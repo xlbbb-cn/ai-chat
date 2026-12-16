@@ -1298,6 +1298,49 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                       {t("settings.advanced.maxConcurrentTurnsHint")}
                     </small>
                   </label>
+
+                  <label className="settings-field-row settings-field-row-stacked">
+                    <span className="settings-field-label">{t("settings.advanced.reasoningReplay")}</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={20}
+                      step={1}
+                      value={config.reasoning_replay_keep_rounds ?? ""}
+                      onChange={(e) => {
+                        const parsed = parseLimitInput(e.target.value);
+                        setConfig((prev) => ({
+                          ...prev,
+                          reasoning_replay_keep_rounds:
+                            parsed && parsed > 0 ? Math.min(parsed, 20) : null,
+                        }));
+                      }}
+                      placeholder={t("settings.advanced.reasoningReplayPlaceholder")}
+                    />
+                    <small className="settings-field-hint">
+                      {t("settings.advanced.reasoningReplayHint")}
+                    </small>
+                  </label>
+
+                  <label className="settings-field-row settings-field-row-stacked">
+                    <span className="settings-field-label">{t("settings.advanced.mcpDescriptionMaxChars")}</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={config.mcp_description_max_chars ?? ""}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          mcp_description_max_chars: parseLimitInput(e.target.value) ?? null,
+                        }))
+                      }
+                      placeholder="400"
+                    />
+                    <small className="settings-field-hint">
+                      {t("settings.advanced.mcpDescriptionMaxCharsHint")}
+                    </small>
+                  </label>
                 </div>
 
                 <label className="settings-checkbox">

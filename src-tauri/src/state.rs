@@ -131,6 +131,14 @@ pub struct AppState {
     >,
     /// Server IDs whose current test has been cancelled by the user.
     pub mcp_cancelled_tests: std::sync::Arc<Mutex<std::collections::HashSet<String>>>,
+    /// Prompt cost of each enabled server's tool schemas, as of the last turn
+    /// that built the tool list (server id → `McpSchemaCost`). Filled by
+    /// `build_turn_tools` — the one place every enabled server's tools are
+    /// listed — and read by the MCP panel (`get_mcp_schema_costs`). Empty
+    /// until a turn has run.
+    pub mcp_schema_costs: std::sync::Arc<
+        Mutex<std::collections::HashMap<String, crate::mcp::McpSchemaCost>>,
+    >,
     /// Live stdio MCP child processes, keyed by server id. Held as a Tokio
     /// mutex so async tasks can lock across await points.
     pub mcp_children: std::sync::Arc<

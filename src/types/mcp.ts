@@ -30,4 +30,15 @@ export interface McpLogEntry {
   message: string;
 }
 
+/**
+ * Prompt cost of one enabled server's tool schemas, as of the last turn that
+ * built the tool list: its tools, their `estimate_text_tokens` count (the
+ * same measure the prompt estimate uses) and the JSON characters behind it.
+ */
+export interface McpSchemaCost {
+  tools: number;
+  tokens: number;
+  chars: number;
+}
+
 // ─── Plugins ─────────────────────────────────────────────────────────────────

@@ -67,6 +67,34 @@ pub struct McpServersFile {
     pub servers: Vec<McpServer>,
 }
 
+// ─── Schema cost ─────────────────────────────────────────────────────────────
+
+/// What one enabled server's tool schemas cost in the prompt: how many tools
+/// it advertises and how big the adapted function entries are.
+///
+/// `tokens` is `llm_complete::estimate_text_tokens` over each entry's JSON —
+/// the same yardstick `estimate_prompt_tokens` applies to the `tools` array,
+/// so the panel's number adds up to the tools share of the prompt estimate
+/// instead of being a second, disagreeing guess. Measured in
+/// `build_turn_tools` (the one place every enabled server's tools are listed)
+/// and kept in `AppState::mcp_schema_costs`; empty until a turn has built the
+/// tool list.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpSchemaCost {
+    pub tools: usize,
+    pub tokens: usize,
+    pub chars: usize,
+}
+
+impl McpSchemaCost {
+    /// Add another cost in (used to fold one tool at a time per server).
+    pub fn add(&mut self, other: Self) {
+        self.tools += other.tools;
+        self.tokens += other.tokens;
+        self.chars += other.chars;
+    }
+}
+
 // ─── Diagnostic log ──────────────────────────────────────────────────────────
 
 /// Per-server diagnostic log entry. Kept in memory (ring-buffered) so the

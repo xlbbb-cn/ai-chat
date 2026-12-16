@@ -8,9 +8,10 @@ import {
     stopStdioMcp,
     getMcpLogs,
     clearMcpLogs,
+    getMcpSchemaCosts,
     onMcpServersChanged,
 } from "../api";
-import type { McpServer, McpTransport, McpLogEntry } from "../types";
+import type { McpServer, McpTransport, McpLogEntry, McpSchemaCost } from "../types";
 import { useI18n } from "../i18n";
 import {
     FontAwesomeIcon,
@@ -60,6 +61,16 @@ function formatLogTime(ts: number): string {
     return `${hh}:${mm}:${ss}.${ms}`;
 }
 
+/**
+ * Token count for the schema-cost line: `30.4K` rather than `30412`.
+ */
+function formatTokens(tokens: number): string {
+    if (tokens >= 1000) {
+        return `${(tokens / 1000).toFixed(1).replace(/\.0$/, "")}K`;
+    }
+    return String(tokens);
+}
+
 export function McpPanel({ onClose, onServersChange }: Props) {
     const { t } = useI18n();
     const [servers, setServers] = useState<McpServer[]>([]);
@@ -79,6 +90,12 @@ export function McpPanel({ onClose, onServersChange }: Props) {
      * click produces still lands in `testStatus`.
      */
     const [health, setHealth] = useState<Record<string, "ok" | "fail">>({});
+    /**
+     * Prompt cost of each enabled server's tool schemas, measured when the
+     * last turn built the tool list (empty until a turn has run). Keyed by
+     * server id.
+     */
+    const [schemaCosts, setSchemaCosts] = useState<Record<string, McpSchemaCost>>({});
     const [argsInput, setArgsInput] = useState("");
     const [envInput, setEnvInput] = useState("");
 
@@ -96,6 +113,9 @@ export function McpPanel({ onClose, onServersChange }: Props) {
                 setServersLoaded(true);
             })
             .catch(console.error);
+        getMcpSchemaCosts()
+            .then(setSchemaCosts)
+            .catch(console.error);
     }, []);
 
     // The assistant can build and enable servers itself (`mcp_self`, evolution
@@ -111,6 +131,7 @@ export function McpPanel({ onClose, onServersChange }: Props) {
                     if (disposed) return;
                     setServers(list);
                     setServersLoaded(true);
+                    getMcpSchemaCosts().then(setSchemaCosts).catch(console.error);
                     if (logServer && !list.some((s) => s.id === logServer.id)) {
                         closeLogs();
                     }
@@ -547,6 +568,14 @@ export function McpPanel({ onClose, onServersChange }: Props) {
                                 <span className="mcp-server-transport">
                                     {transportLabel(s)}
                                 </span>
+                                {s.enabled && schemaCosts[s.id] && (
+                                    <span className="mcp-server-cost">
+                                        {t("mcp.schemaCost", {
+                                            tools: String(schemaCosts[s.id].tools),
+                                            tokens: formatTokens(schemaCosts[s.id].tokens),
+                                        })}
+                                    </span>
+                                )}
                             </div>
                             <div className="mcp-server-actions">
                                 <button

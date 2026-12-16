@@ -48,6 +48,15 @@ pub(crate) fn clear_mcp_logs(state: State<'_, AppState>, id: String) {
     crate::mcp::clear_mcp_logs(state, id)
 }
 
+/// Prompt cost of each enabled server's tool schemas, as of the last turn that
+/// built the tool list. Read by the MCP panel's cost line.
+#[tauri::command]
+pub(crate) fn get_mcp_schema_costs(
+    state: State<'_, AppState>,
+) -> std::collections::HashMap<String, crate::mcp::McpSchemaCost> {
+    crate::mcp::get_schema_costs(&state)
+}
+
 /// `quiet` (skip the diagnostic-log write) is optional so an older client that
 /// only sends `{ server }` keeps working; the panel's automatic validity check
 /// passes it (see `mcp::test_mcp_server`).

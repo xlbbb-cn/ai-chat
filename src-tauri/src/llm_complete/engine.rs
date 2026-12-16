@@ -1108,7 +1108,12 @@ pub(crate) async fn build_turn_tools(
                         // The description names the server; `function.name` is
                         // rewritten below, once the whole batch is known.
                         if let Some((_default_name, actual_name, openai_tool)) =
-                            mcp::adapt_tool_for_llm(server, &tool, config.background_tools)
+                            mcp::adapt_tool_for_llm(
+                                server,
+                                &tool,
+                                config.background_tools,
+                                config.mcp_description_max_chars.map(|chars| chars as usize),
+                            )
                         {
                             adapted.push((server.clone(), actual_name, openai_tool));
                         }
@@ -1127,7 +1132,13 @@ pub(crate) async fn build_turn_tools(
             }
         }
 
+        let mut costs: std::collections::HashMap<String, mcp::McpSchemaCost> =
+            std::collections::HashMap::new();
         for (fn_name, server, actual_name, openai_tool) in mcp::resolve_adapted_names(adapted) {
+            costs
+                .entry(server.id.clone())
+                .or_default()
+                .add(mcp::schema_cost_of(&openai_tool));
             tools_list.push(openai_tool);
             // Nothing can collide any more except two tools of one server whose
             // sanitized spellings match (`a.b` vs `a-b`); the later insert wins,
@@ -1152,6 +1163,42 @@ pub(crate) async fn build_turn_tools(
         // so its order must not depend on enumeration order (see
         // `mcp::sort_adapted_tools`).
         mcp::sort_adapted_tools(&mut tools_list[mcp_tools_start..]);
+
+        // Record what the enabled servers' schemas cost in the prompt: the
+        // `tools` array heads every request, so a server's schema is paid on
+        // every round — this repo's own traffic had 44 firecrawl tools costing
+        // ~30K tokens of schema against four calls in 1,976 requests. Kept in
+        // `AppState::mcp_schema_costs` for the MCP panel, and logged only when
+        // the numbers change so a steady roster logs once.
+        {
+            let mut stored = crate::util::lock_recover(&state.mcp_schema_costs);
+            let changed = *stored != costs;
+            if changed {
+                *stored = costs.clone();
+            }
+            drop(stored);
+            if changed && !costs.is_empty() {
+                let mut parts: Vec<String> = costs
+                    .iter()
+                    .map(|(id, cost)| {
+                        let name = enabled_servers
+                            .iter()
+                            .find(|server| &server.id == id)
+                            .map(|server| server.name.clone())
+                            .unwrap_or_else(|| id.clone());
+                        format!("{name}: {} tools ≈ {} tokens", cost.tools, cost.tokens)
+                    })
+                    .collect();
+                parts.sort();
+                let total: usize = costs.values().map(|cost| cost.tokens).sum();
+                if let Ok(logger) = state.logger.lock() {
+                    logger.log(
+                        "INFO",
+                        &format!("MCP schema cost: {} (total ≈ {total} tokens)", parts.join("; ")),
+                    );
+                }
+            }
+        }
     }
 
     // One function per manifest-declared plugin tool (`plugin_<id>_<tool>`);
