@@ -52,9 +52,10 @@
     gap: 12px;
     padding: 11px 14px 10px;
     border-bottom: 0.5px solid var(--c-border);
+    /* No backdrop-filter: behind this bar is the modal's own opaque `--c-bg`
+       fill and nothing scrolls under a flex row, so there is no backdrop to
+       blur — the filter could only cost a compositor snapshot. */
     background: var(--glass-backdrop);
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
 }
 
 .mission-monitor-header h2 {

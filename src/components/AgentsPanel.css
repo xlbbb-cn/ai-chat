@@ -613,9 +613,10 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
+    /* No backdrop-filter: the full-screen `.prompt-editor-overlay` below is an
+       opaque `--c-bg` page and the header is a flex row above the body, so
+       there is nothing behind it to blur. */
     background: var(--glass-backdrop);
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
 }
 
 .prompt-editor-header h3 {

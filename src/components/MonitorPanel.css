@@ -48,9 +48,11 @@
     gap: 12px;
     flex-shrink: 0;
     padding: 9px 12px;
+    /* No backdrop-filter: this bar sits on the opaque `.monitor-shell` sheet
+       (`--c-bg`) and the panes scroll in their own boxes below it, so the only
+       thing behind it is a flat fill — a blur would cost a compositor snapshot
+       per frame and show nothing. */
     background: var(--c-panel);
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
     border-bottom: 1px solid var(--c-border);
 }
 

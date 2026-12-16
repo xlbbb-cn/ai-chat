@@ -1856,9 +1856,9 @@ body {
   flex-shrink: 0;
   padding: 7px 12px 9px;
   border-bottom: 1px solid var(--c-border);
+  /* No backdrop-filter: the strip's own `--c-panel` fill is opaque, so the
+     blurred backdrop was never visible through it. */
   background: var(--c-panel);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
 }
 
 .backup-export-progress-label {
@@ -3503,9 +3503,9 @@ button.rabbit-hop-bunny:focus-visible {
   gap: 10px;
   padding: 9px 12px;
   border-bottom: 1px solid var(--c-border);
+  /* No backdrop-filter: the full-screen `.markdown-editor-overlay` below is an
+     opaque `--c-bg` page and the header is a flex row above the body. */
   background: var(--glass-backdrop);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
 }
 
 .markdown-editor-header h3 {
