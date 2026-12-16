@@ -11,6 +11,22 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.15.6](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.15.6) — 2026-12-16
+
+### 重构
+
+- **turn**: one end-of-turn state, one usage type, one publish argument ([`d82bd27`](https://github.com/xlbbb-cn/ai-chat/commit/d82bd278dc50fb2e3328178bd8d4e889eaf03b2d))
+
+### 杂项
+
+- bump version to 3.15.6 ([`04dfe55`](https://github.com/xlbbb-cn/ai-chat/commit/04dfe5594664551270fe7c6769416ae6cdbdc5ef))
+
+### 其它
+
+- **ui**: drop backdrop-filter from bands that sit on an opaque fill ([`bcfd872`](https://github.com/xlbbb-cn/ai-chat/commit/bcfd872359d5570ec771310c6e9ef1e3d030a3a1))
+
+**完整对比**：[v3.15.5...v3.15.6](https://github.com/xlbbb-cn/ai-chat/compare/v3.15.5...v3.15.6)
+
 ## [v3.15.5](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.15.5) — 2026-12-16
 
 ### 修复
@@ -924,12 +940,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 - bump version to 3.13.0 ([`37bed94`](https://github.com/xlbbb-cn/ai-chat/commit/37bed94c986c429a2ae9b3cc03fa116460159243))
 
 **完整对比**：[v3.12.9...v3.13.0](https://github.com/xlbbb-cn/ai-chat/compare/v3.12.9...v3.13.0)
-
-## [v3.12.9](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.12.9) — 2026-12-04
-
-### 修复
-
-- **chat**: validate workspace paths before rendering file-path chips ([`ab79a1c`](https://github.com/xlbbb-cn/ai-chat/commit/ab79a1c2c185ca115447ec2ca837fc4c70076d61))
-- **chat**: uniform spacing between thinking/toolgroup/background/todos cards ([`7fa73e0`](https://github.com/xlbbb-cn/ai-chat/commit/7fa73e08afc73b6b3c2ce69c0933e4f65e426e9d))
-
-**完整对比**：[v3.12.8...v3.12.9](https://github.com/xlbbb-cn/ai-chat/compare/v3.12.8...v3.12.9)
