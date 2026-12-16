@@ -137,6 +137,8 @@ pub struct CompactResult {
     pub rows_history_packed: usize,
     /// History rows whose attachment payload moved into the store.
     pub rows_externalised: usize,
+    /// Sidecar rows dropped because their transcript row no longer exists.
+    pub rows_archive_pruned: usize,
     pub bytes_before: i64,
     pub bytes_after: i64,
 }
@@ -649,6 +651,49 @@ fn publish(app: &tauri::AppHandle, step: MaintenancePhase, bytes_before: i64, by
     crate::events::emit(&app, crate::events::STARTUP_MAINTENANCE, payload);
 }
 
+/// Batches of rows one launch projects into the turn archive.
+///
+/// A batch is a handful of small statements per row, so this many stays well
+/// inside a launch. It is bounded on purpose: the page read falls back for
+/// whatever is still missing, so the backfill never has to finish in one go.
+const ARCHIVE_BACKFILL_BATCHES: usize = 10;
+
+/// Project what the transcript has not archived yet, bounded per launch.
+///
+/// Idempotent (a row is projected only while its anchor is missing) and
+/// interruptible: a batch that does not finish is simply re-read next time, and
+/// a conversation still waiting keeps reading exactly as it did before this
+/// build — slower, never wrong.
+fn archive_backfill(state: &crate::AppState) {
+    let Ok(db) = state.db.lock() else { return };
+    let mut projected = 0usize;
+    for _ in 0..ARCHIVE_BACKFILL_BATCHES {
+        // A turn that is writing gets the connection back: its own projection is
+        // the one that must not queue behind a backlog.
+        if state.turns.any() {
+            break;
+        }
+        match crate::db::backfill(&db, crate::db::BACKFILL_BATCH) {
+            Ok(0) => break,
+            Ok(done) => projected += done,
+            Err(err) => {
+                crate::util::lock_recover(&state.logger)
+                    .log("WARN", &format!("Turn archive backfill failed: {err}"));
+                return;
+            }
+        }
+    }
+    if projected > 0 {
+        let pending = crate::db::pending_rows(&db).unwrap_or(0);
+        crate::util::lock_recover(&state.logger).log(
+            "INFO",
+            &format!(
+                "Turn archive: projected {projected} row(s), {pending} row(s) still on the old read"
+            ),
+        );
+    }
+}
+
 /// Reclaim what an over-long log left behind, once per launch.
 ///
 /// Two things inflate `chat.db`: rows past the retention window (pruned at
@@ -735,6 +780,11 @@ fn run_launch_pass(app: &tauri::AppHandle) -> (MaintenancePhase, i64, i64) {
         Err(err) => crate::util::lock_recover(&state.logger)
             .log("WARN", &format!("Could not close the turns left open: {err}")),
     }
+    // Project whatever the transcript has not archived yet: a conversation
+    // written by an older build, or a turn whose projection lost a race with a
+    // hard kill. Bounded per launch and idempotent — anything still missing
+    // reads the old way, so a large backlog costs speed, never correctness.
+    archive_backfill(&state);
     let (size, reclaimable, prunable) = match state.db.lock() {
         Ok(db) => (
             db_size_bytes(&db),
@@ -854,6 +904,13 @@ pub fn compact_logs_at(
     // is never cut to the budget, only deflated.
     let rows_history_packed = pack_history_payloads(&conn, PACK_MIN_BYTES)?;
     let rows_externalised = externalize_history_payloads(&conn)?;
+    // Sidecars whose transcript row is gone. Nothing ties the two tables
+    // together (a conversation is a group key, not a parent row), so a session
+    // deleted by a path that predates the projection — or by an older build
+    // sharing this file — would leave its archive behind for good. A missing
+    // table is not an error here: this pass opens the file directly and an
+    // archive-free database is a valid one.
+    let rows_archive_pruned = crate::db::prune_orphans(&conn).unwrap_or(0);
     let bytes_before = db_size_bytes(&conn);
     conn.execute("VACUUM", []).map_err(|e| e.to_string())?;
     let bytes_after = db_size_bytes(&conn);
@@ -866,6 +923,7 @@ pub fn compact_logs_at(
         rows_history_packed,
         rows_shrunk,
         rows_externalised,
+        rows_archive_pruned,
         retention_days: days,
         bytes_before,
         bytes_after,

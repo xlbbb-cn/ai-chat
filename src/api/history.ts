@@ -27,6 +27,29 @@ export interface HistoryRecord {
   status?: string;
   /** JSON with the turn's duration / token totals / cache hit. */
   usage_meta?: string;
+  /**
+   * Size of this row's thinking block, in characters, and the tail window its
+   * collapsed card reads.
+   *
+   * A transcript page carries these *instead of* `reasoning_content`, which is
+   * the largest payload a turn stores: the text is fetched by
+   * `loadRowReasoning` when the card is opened. Absent on every other read
+   * (the model's context, exports, the plugin bridge), which take the text
+   * itself.
+   */
+  reasoning_chars?: number;
+  reasoning_peek?: string;
+  /**
+   * One `[status, kind, tool, action]` per tool call, plus the newest call as a
+   * full entry — what a *closed* tool group draws.
+   *
+   * A transcript page carries these *instead of* `tool_calls`, which is the
+   * heaviest column a page used to read (measured: 1.06 MB over 56 rows in this
+   * workspace, one row 191 calls / 170 KB). `loadRowToolCalls` fetches the real
+   * list the first time the group is opened. Absent everywhere else.
+   */
+  tool_calls_digest?: string;
+  tool_calls_last?: string;
 }
 
 /** One row of the history sidebar — no message bodies. */
@@ -115,6 +138,61 @@ export async function loadSessionMessages(
   return invoke("load_session_messages", { sessionId });
 }
 
+/** One page of a conversation, oldest row first. */
+export interface SessionMessagesPage {
+  messages: HistoryRecord[];
+  /** Whether a row exists above the page — the next page is not empty. */
+  has_more: boolean;
+}
+
+/**
+ * One page of a conversation, oldest first.
+ *
+ * `beforeId` is the oldest row the caller already holds (`undefined` reads the
+ * newest page); `limit` defaults to a screenful of turns on the backend. A page
+ * is turn-aligned — it never opens with an answer whose question is above it.
+ *
+ * This is what the chat view mounts. `loadSessionMessages` stays the
+ * "everything" read for the paths that genuinely need the whole transcript
+ * (exports, the plugin bridge, re-attaching a running turn).
+ */
+export async function loadSessionMessagePage(
+  sessionId: string,
+  beforeId?: number,
+  limit?: number,
+): Promise<SessionMessagesPage> {
+  return invoke("load_session_messages_page", {
+    sessionId,
+    beforeId: beforeId ?? null,
+    limit: limit ?? null,
+  });
+}
+
+/**
+ * The full thinking text of one stored row.
+ *
+ * The transcript page only carries `reasoning_chars` / `reasoning_peek` (see
+ * `HistoryRecord`), so this is what the collapsed card asks for the first time
+ * it is opened. `null` means the row never had a trace.
+ */
+export async function loadRowReasoning(
+  rowId: number,
+): Promise<string | null> {
+  return invoke("load_row_reasoning", { rowId });
+}
+
+/**
+ * The full tool-call list of one stored row, as the webview stored it.
+ *
+ * The counterpart of `tool_calls_digest`: a page shows the closed card, and
+ * opening it is what asks for the calls themselves.
+ */
+export async function loadRowToolCalls(
+  rowId: number,
+): Promise<string | null> {
+  return invoke("load_row_tool_calls", { rowId });
+}
+
 export async function deleteHistory(sessionId: string): Promise<void> {
   return invoke("delete_history", { sessionId });
 }
@@ -195,6 +273,8 @@ export interface CompactDbResult {
   rows_packed: number;
   /** Transcript rows whose reasoning block or tool-call list was deflated. */
   rows_history_packed: number;
+  /** Archive sidecar rows dropped because their transcript row no longer exists. */
+  rows_archive_pruned: number;
   /** Retention window (days) that was applied; `0` = pruning disabled. */
   retention_days: number;
   bytes_before: number;

@@ -123,6 +123,10 @@ pub(crate) fn reap_interrupted(
             params![session_id, turn_id],
         )? > 0
         {
+            // The marker is a row like any other, so it gets an archive anchor
+            // too: without one the page would fall back to the full read for
+            // every transcript that ever lost a turn.
+            let _ = super::project_row(db, db.last_insert_rowid());
             report.rows += 1;
         }
         close_turn(db, &turn_id)?;

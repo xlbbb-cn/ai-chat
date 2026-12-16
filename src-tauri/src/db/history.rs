@@ -26,6 +26,34 @@ pub struct HistoryRecord {
     /// JSON with the turn's duration / token totals / cache hit (see
     /// `TurnUsageMeta` in `src/types.ts`). `None` on legacy rows.
     pub usage_meta: Option<String>,
+    /// Size of the row's thinking block, in characters, and the tail window the
+    /// collapsed card reads its two peek lines from.
+    ///
+    /// Filled by the *transcript page* read from `turn_reasoning` instead of
+    /// `reasoning_content`, so a page does not inflate ~10 KB of deflated
+    /// thinking text per turn to draw a card that is closed (see `db::archive`).
+    /// Absent everywhere else: the context read, exports and the plugin bridge
+    /// take `reasoning_content` itself, byte for byte, because that is what the
+    /// model is sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_chars: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_peek: Option<String>,
+    /// One `[status, kind, tool, action]` per tool call, and the newest call as
+    /// a full entry — what a *closed* tool group draws (its counts, its kind
+    /// strip and the row it previews).
+    ///
+    /// Filled by the transcript page read from `turn_toolcall` instead of
+    /// `tool_calls`, and `tool_calls` itself is left `None` on that path: a page
+    /// has no use for the list until the group is opened, and measured on this
+    /// workspace's database the stored lists total 1.06 MB over 56 rows (one
+    /// row: 191 calls, 170 KB). Opening the group asks
+    /// `load_row_tool_calls` for the real thing. Absent everywhere else — the
+    /// context read and exports take `tool_calls` byte for byte.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_calls_digest: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_calls_last: Option<String>,
 }
 
 // ─── Attachment payload store ────────────────────────────────────────────────
@@ -365,14 +393,21 @@ pub(super) fn insert_history_row(
     // An upsert that updated leaves `last_insert_rowid()` pointing at whatever
     // this connection inserted before, so a keyed write reads its id back by
     // key instead — the caller stores that id and later deletes by it.
-    if conflict == TurnConflict::Append || row.turn_id.is_none() {
-        return Ok((db.last_insert_rowid(), written));
-    }
-    let id = db.query_row(
-        "SELECT id FROM history WHERE session_id = ?1 AND turn_id = ?2 AND role = ?3",
-        rusqlite::params![row.session_id, row.turn_id, row.role],
-        |row| row.get(0),
-    )?;
+    let id = if conflict == TurnConflict::Append || row.turn_id.is_none() {
+        db.last_insert_rowid()
+    } else {
+        db.query_row(
+            "SELECT id FROM history WHERE session_id = ?1 AND turn_id = ?2 AND role = ?3",
+            rusqlite::params![row.session_id, row.turn_id, row.role],
+            |row| row.get(0),
+        )?
+    };
+    // The archive is projected from what is now *stored*, never from these
+    // arguments: a `Complete` conflict can leave an existing, longer row in
+    // place, and projecting the caller's shorter text would describe something
+    // the database does not hold. A projection failure must not fail the write
+    // (`history` is the record); the launch backfill repairs it.
+    project_row(db, id)?;
     Ok((id, written))
 }
 
@@ -393,7 +428,7 @@ pub(crate) fn save_history(
     turn_id: Option<String>,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<i64, String> {
-    let db = lock_db(&state);
+    let mut db = lock_db(&state);
     // Images live in the payload store, not in the row (see the section above).
     let (content, attachments) = match attachment_store(&db) {
         Some(store) => (
@@ -412,8 +447,12 @@ pub(crate) fn save_history(
         Some(_) => TurnConflict::Overwrite,
         None => TurnConflict::Append,
     };
-    insert_history_row(
-        &db,
+    // The row and its archive land together: a page read that found one without
+    // the other would either fall back for the whole page or draw a card with
+    // no numbers, and a half-written turn is not worth the explanation.
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    let id = insert_history_row(
+        &tx,
         &HistoryRow {
             session_id: &session_id,
             turn_id: turn_id.as_deref(),
@@ -432,7 +471,9 @@ pub(crate) fn save_history(
         conflict,
     )
     .map(|(id, _)| id)
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(id)
 }
 
 /// Persist the terminal assistant row of a turn the backend itself ran.
@@ -471,11 +512,13 @@ pub(crate) fn save_turn_transcript(
     if content.trim().is_empty() && tool_calls.is_none() {
         return Ok(None);
     }
-    let db = lock_db(state);
+    let mut db = lock_db(state);
     let (tool_calls, tool_calls_packed) = packed_optional(tool_calls);
     let (reasoning_content, reasoning_packed) = packed_optional(reasoning_content);
-    insert_history_row(
-        &db,
+    // Row and archive land together, exactly as in `save_history`.
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    let written = insert_history_row(
+        &tx,
         &HistoryRow {
             session_id,
             turn_id: Some(turn_id),
@@ -495,8 +538,10 @@ pub(crate) fn save_turn_transcript(
         // fuller account, but a truncated one must not bury the real reply.
         TurnConflict::Complete,
     )
-    .map(|(_, written)| Some(written))
-    .map_err(|e| e.to_string())
+    .map(|(_, written)| written)
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(Some(written))
 }
 
 /// One row of the history sidebar: everything the session list needs, without
@@ -652,6 +697,10 @@ fn history_record_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryR
         error: row.get(9)?,
         status: row.get(10)?,
         usage_meta: row.get(11)?,
+        reasoning_chars: None,
+        reasoning_peek: None,
+        tool_calls_digest: None,
+        tool_calls_last: None,
     })
 }
 
@@ -672,6 +721,355 @@ pub(crate) fn load_session_messages(
 ) -> Result<Vec<HistoryRecord>, String> {
     let db = lock_db(&state);
     query_session_messages(&db, &session_id).map_err(|e| e.to_string())
+}
+
+/// Rows one transcript page asks for when the caller does not say.
+///
+/// A page is a screenful of turns — small enough to mount inside one frame.
+/// Reading the whole conversation is what made opening a long one slow: a
+/// 200-turn history was ~380k DOM nodes and ~19 s of mounting, and the same
+/// rows over the IPC were a fixed cost on every switch.
+const SESSION_PAGE_DEFAULT: usize = 12;
+const SESSION_PAGE_MAX: usize = 200;
+
+/// One page of a conversation, oldest row first.
+#[derive(Serialize)]
+pub struct SessionMessagesPage {
+    pub messages: Vec<HistoryRecord>,
+    /// Whether a row exists above the page — that is what makes the transcript
+    /// ask for an earlier turn when the reader scrolls up.
+    pub has_more: bool,
+}
+
+/// The rows a turn replays: everything up to and including `up_to_row_id`.
+///
+/// This is the read that replaced the webview handing its whole transcript to
+/// `chat_completion` on every turn. `attachments` is deliberately not selected:
+/// it repeats every image payload for rendering, no turn reads it, and
+/// inflating it would copy a data URL per image per turn for nothing.
+pub(crate) fn query_turn_context(
+    conn: &Connection,
+    session_id: &str,
+    up_to_row_id: i64,
+) -> rusqlite::Result<Vec<HistoryRecord>> {
+    match read_turn_context(conn, session_id, up_to_row_id, true) {
+        Ok(rows) => Ok(rows),
+        // No archive tables at all (a database this build did not open): the
+        // plain read, which is the same answer at the old cost.
+        Err(err) if archive_missing(&err) => read_turn_context(conn, session_id, up_to_row_id, false),
+        Err(err) => Err(err),
+    }
+}
+
+/// One turn's rows, optionally taking the archive's word on which call lists are
+/// worth inflating.
+fn read_turn_context(
+    conn: &Connection,
+    session_id: &str,
+    up_to_row_id: i64,
+    archive: bool,
+) -> rusqlite::Result<Vec<HistoryRecord>> {
+    // The tool-call column is the one heavy thing this read does not need in
+    // full: `build_messages` derives `loaded_skills` from it and uses nothing
+    // else (see `display_only_columns_do_not_reach_the_model`). The archive
+    // answers *which* rows carry a skill, so only those lists are inflated; a
+    // row with no anchor is not projected yet and keeps its own list, which is
+    // the guard `m.row_id IS NOT NULL` and makes this read self-correcting.
+    //
+    // Measured on this workspace's database: 1.06 MB of call JSON over 56 rows,
+    // and 14 of them carry a skill. The prompt itself is untouched — a row that
+    // has skills hands over the identical string, so `loaded_skills` and every
+    // byte that reaches the provider are what they were.
+    let sql = if archive {
+        "SELECT h.id, h.session_id, h.role, h.content, COALESCE(h.timestamp, ''), \
+                CASE WHEN m.row_id IS NOT NULL AND c.loaded_skills IS NULL THEN NULL \
+                     ELSE h.tool_calls END, \
+                h.reasoning_content, NULL, h.injections, h.error, h.status, h.usage_meta, \
+                CASE WHEN m.row_id IS NOT NULL AND c.loaded_skills IS NULL THEN NULL \
+                     ELSE h.tool_calls_packed END, \
+                h.reasoning_packed \
+         FROM history h \
+         LEFT JOIN turn_message m ON m.row_id = h.id \
+         LEFT JOIN turn_context c ON c.row_id = h.id \
+         WHERE h.session_id = ?1 AND h.id <= ?2 ORDER BY h.id ASC"
+    } else {
+        "SELECT h.id, h.session_id, h.role, h.content, COALESCE(h.timestamp, ''), \
+                h.tool_calls, h.reasoning_content, NULL, h.injections, h.error, h.status, \
+                h.usage_meta, h.tool_calls_packed, h.reasoning_packed \
+         FROM history h WHERE h.session_id = ?1 AND h.id <= ?2 ORDER BY h.id ASC"
+    };
+    let mut stmt = conn.prepare(sql)?;
+    let messages: Vec<HistoryRecord> = stmt
+        .query_map(
+            rusqlite::params![session_id, up_to_row_id],
+            history_record_from_row,
+        )?
+        .filter_map(Result::ok)
+        .collect();
+    Ok(restore_records(conn, messages))
+}
+
+/// The id of the user row that opens the turn `before_id` belongs to.
+fn previous_user_row_id(
+    conn: &Connection,
+    session_id: &str,
+    before_id: i64,
+) -> rusqlite::Result<Option<i64>> {
+    match conn.query_row(
+        "SELECT id FROM history WHERE session_id = ?1 AND id < ?2 AND role = 'user' \
+         ORDER BY id DESC LIMIT 1",
+        rusqlite::params![session_id, before_id],
+        |row| row.get::<_, i64>(0),
+    ) {
+        Ok(id) => Ok(Some(id)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+/// The columns every transcript-page read selects.
+///
+/// The two reasoning slots are `NULL` unless the caller asked for the full
+/// row: a page draws a collapsed thinking card, and inflating the text (or its
+/// blob) to do that was most of what a page read cost. The sidecar columns are
+/// filled from `turn_reasoning` afterwards (see [`fill_reasoning_sidecars`]).
+fn page_columns(full: bool) -> &'static str {
+    if full {
+        "id, session_id, role, content, COALESCE(timestamp, ''), tool_calls, reasoning_content, attachments, injections, error, status, usage_meta, tool_calls_packed, reasoning_packed"
+    } else {
+        // Both reasoning slots and both tool-call slots are `NULL`: a page draws
+        // a *closed* thinking card and a *closed* tool group, and inflating
+        // either payload to do that was most of what a page read cost. The
+        // sidecars are filled from the archive afterwards.
+        "id, session_id, role, content, COALESCE(timestamp, ''), NULL, NULL, attachments, injections, error, status, usage_meta, NULL, NULL"
+    }
+}
+
+/// Rows in `[from_id, to_id)`, oldest first.
+fn query_rows_between(
+    conn: &Connection,
+    session_id: &str,
+    from_id: i64,
+    to_id: i64,
+    full: bool,
+) -> rusqlite::Result<Vec<HistoryRecord>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {} FROM history WHERE session_id = ?1 AND id >= ?2 AND id < ?3 ORDER BY id ASC",
+        page_columns(full)
+    ))?;
+    let rows: Vec<HistoryRecord> = stmt
+        .query_map(
+            rusqlite::params![session_id, from_id, to_id],
+            history_record_from_row,
+        )?
+        .filter_map(Result::ok)
+        .collect();
+    Ok(rows)
+}
+
+/// Fill each row's sidecars from `turn_reasoning` and `turn_toolcall`.
+///
+/// Returns `false` when some row of the page still carries a thinking trace or
+/// a call list that the archive has not projected: the caller then re-reads the
+/// page the old way instead of handing over a tool group with no calls and a
+/// card with no text behind it. That is the whole fallback — a database written
+/// by another build, or one whose backfill has not run yet, reads exactly as it
+/// did before this module existed.
+fn fill_page_sidecars(
+    conn: &Connection,
+    session_id: &str,
+    rows: &mut [HistoryRecord],
+) -> rusqlite::Result<bool> {
+    let (Some(first), Some(last)) = (rows.first().map(|r| r.id), rows.last().map(|r| r.id)) else {
+        return Ok(true);
+    };
+    {
+        let mut stmt = match conn.prepare(
+            "SELECT row_id, chars, peek FROM turn_reasoning \
+             WHERE session_id = ?1 AND row_id >= ?2 AND row_id <= ?3",
+        ) {
+            Ok(stmt) => stmt,
+            // No archive table at all: a database this build did not open (a
+            // read-only file, a fixture). Read the page the old way.
+            Err(err) if archive_missing(&err) => return Ok(false),
+            Err(err) => return Err(err),
+        };
+        let sidecars: Vec<(i64, i64, Option<String>)> = stmt
+            .query_map(
+                rusqlite::params![session_id, first, last],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?
+            .filter_map(Result::ok)
+            .collect();
+        for (row_id, chars, peek) in sidecars {
+            if let Some(row) = rows.iter_mut().find(|row| row.id == row_id) {
+                row.reasoning_chars = Some(chars);
+                row.reasoning_peek = peek;
+            }
+        }
+    }
+    {
+        let digests = match page_digests(conn, session_id, first, last) {
+            Ok(digests) => digests,
+            Err(err) if archive_missing(&err) => return Ok(false),
+            Err(err) => return Err(err),
+        };
+        for row in rows.iter_mut() {
+            if let Some(call) = digests.get(&row.id) {
+                row.tool_calls_digest = Some(call.digest.clone());
+                row.tool_calls_last = Some(call.last.clone());
+            }
+        }
+    }
+    // A row that carries a payload but has no anchor is the one case the
+    // archive cannot answer for. The anchor is enough on its own: `project_row`
+    // writes it last, after every sidecar. Either raw column — a head, or a blob
+    // that only exists for a value big enough to deflate — is proof there is
+    // something to read.
+    let pending: i64 = match conn.query_row(
+        "SELECT COUNT(*) FROM history h \
+         LEFT JOIN turn_message m ON m.row_id = h.id \
+         WHERE h.session_id = ?1 AND h.id >= ?2 AND h.id <= ?3 \
+           AND m.row_id IS NULL \
+           AND (length(trim(COALESCE(h.reasoning_content, ''))) > 0 \
+                OR h.reasoning_packed IS NOT NULL \
+                OR h.tool_calls IS NOT NULL \
+                OR h.tool_calls_packed IS NOT NULL)",
+        rusqlite::params![session_id, first, last],
+        |row| row.get(0),
+    ) {
+        Ok(count) => count,
+        Err(err) if archive_missing(&err) => return Ok(false),
+        Err(err) => return Err(err),
+    };
+    Ok(pending == 0)
+}
+
+/// One page of a session's transcript, oldest first.
+///
+/// `before_id` is the oldest row the caller already holds; `None` reads the
+/// newest page. A page never opens in the middle of a turn: if its oldest row
+/// is an assistant row, the question that turn belongs to is pulled in with it,
+/// so the reader never sees an answer to a question that is above the window.
+/// (A turn is normally two rows, so this widens a page by one at most — a turn
+/// that wrote dozens of rows widens it by those, which is the point.)
+pub(crate) fn query_session_messages_page(
+    conn: &Connection,
+    session_id: &str,
+    before_id: Option<i64>,
+    limit: usize,
+) -> rusqlite::Result<SessionMessagesPage> {
+    // Fast path: bodies and metadata only, thinking as a sidecar. When the page
+    // holds a row the archive has not projected yet, the old full read answers
+    // instead — never a page with half its cards empty.
+    let (page, complete) = read_session_messages_page(conn, session_id, before_id, limit, false)?;
+    if complete {
+        return Ok(page);
+    }
+    read_session_messages_page(conn, session_id, before_id, limit, true).map(|(page, _)| page)
+}
+
+fn read_session_messages_page(
+    conn: &Connection,
+    session_id: &str,
+    before_id: Option<i64>,
+    limit: usize,
+    full: bool,
+) -> rusqlite::Result<(SessionMessagesPage, bool)> {
+    let limit = limit.clamp(1, SESSION_PAGE_MAX);
+    let mut stmt = conn.prepare(
+        &format!(
+            "SELECT {} FROM history WHERE session_id = ?1 AND (?2 IS NULL OR id < ?2) \
+             ORDER BY id DESC LIMIT ?3",
+            page_columns(full)
+        ),
+    )?;
+    let newest_first: Vec<HistoryRecord> = stmt
+        .query_map(
+            rusqlite::params![session_id, before_id, limit as i64],
+            history_record_from_row,
+        )?
+        .filter_map(Result::ok)
+        .collect();
+    drop(stmt);
+
+    let mut page: Vec<HistoryRecord> = newest_first.into_iter().rev().collect();
+    if let Some((oldest_id, role)) = page.first().map(|row| (row.id, row.role.clone())) {
+        if role != "user" {
+            if let Some(turn_start) = previous_user_row_id(conn, session_id, oldest_id)? {
+                let mut head = query_rows_between(conn, session_id, turn_start, oldest_id, full)?;
+                head.append(&mut page);
+                page = head;
+            }
+        }
+    }
+
+    let has_more = match page.first() {
+        Some(first) => {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM history WHERE session_id = ?1 AND id < ?2)",
+                rusqlite::params![session_id, first.id],
+                |row| row.get::<_, i64>(0),
+            )? != 0
+        }
+        None => false,
+    };
+    // The fast read fills each row's sidecars and reports whether it could
+    // answer for every row; the full read always can.
+    let complete = if full {
+        true
+    } else {
+        fill_page_sidecars(conn, session_id, &mut page)?
+    };
+    Ok((
+        SessionMessagesPage {
+            messages: restore_records(conn, page),
+            has_more,
+        },
+        complete,
+    ))
+}
+
+/// One page of a conversation — what the chat view mounts (see
+/// [`query_session_messages_page`]); `load_session_messages` stays the
+/// "everything" read for exports and the plugin bridge.
+pub(crate) fn load_session_messages_page(
+    session_id: String,
+    before_id: Option<i64>,
+    limit: Option<usize>,
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<SessionMessagesPage, String> {
+    let db = lock_db(&state);
+    query_session_messages_page(
+        &db,
+        &session_id,
+        before_id,
+        limit.unwrap_or(SESSION_PAGE_DEFAULT),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// The same page for a caller that is not the transcript window.
+///
+/// A plugin asking for a page is reading data, not drawing a closed card, so it
+/// gets the complete rows: the digest the UI trades for is a display
+/// optimisation, never a contract. Same rows, same order, same turn alignment.
+pub(crate) fn load_session_messages_page_full(
+    session_id: String,
+    before_id: Option<i64>,
+    limit: Option<usize>,
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<SessionMessagesPage, String> {
+    let db = lock_db(&state);
+    read_session_messages_page(
+        &db,
+        &session_id,
+        before_id,
+        limit.unwrap_or(SESSION_PAGE_DEFAULT),
+        true,
+    )
+    .map(|(page, _)| page)
+    .map_err(|e| e.to_string())
 }
 
 /// Rows removed from each session-scoped table by [`purge_session_rows`].
@@ -734,6 +1132,9 @@ pub fn purge_session_rows(db: &mut Connection, session_id: &str) -> Result<Purge
             rusqlite::params![session_id],
         )
         .map_err(|e| e.to_string())?;
+    // The archive is not part of `history` and has no foreign key to it, so a
+    // deleted conversation deletes its projection here in the same transaction.
+    forget_session(&tx, session_id).map_err(|e| e.to_string())?;
     counts.summaries = tx
         .execute(
             "DELETE FROM session_summaries WHERE session_id = ?1",
@@ -940,6 +1341,10 @@ pub(crate) fn delete_message(
             )
             .map_err(|e| e.to_string())?,
     };
+    // The archive of a deleted row would otherwise outlive it (no foreign key
+    // ties the two), and a stale anchor is worse than none: the page would draw
+    // a card for a message that is gone.
+    forget_row(&db, message_id).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -954,6 +1359,7 @@ pub(crate) fn delete_history_after(
     session_id: &str,
     after_message_id: i64,
 ) -> Result<usize, String> {
+    forget_rows_after(db, session_id, after_message_id).map_err(|e| e.to_string())?;
     db.execute(
         "DELETE FROM history WHERE session_id = ?1 AND id > ?2",
         rusqlite::params![session_id, after_message_id],
@@ -1099,6 +1505,10 @@ pub(crate) fn fork_session(
     // continues on the model that transcript was built for — otherwise its next
     // turn looks like a mid-session switch and pays a cold re-prefill.
     copy_session_model(&tx, &source_session_id, &new_session_id)?;
+    // The copied rows carry new ids and therefore no projection; their archive
+    // is built here so the fork's first page read does not fall back to the
+    // full read for every row.
+    project_session(&tx, &new_session_id).map_err(|e| e.to_string())?;
 
     // The whole copy lands or none of it does; see the function doc.
     tx.commit().map_err(|e| e.to_string())?;

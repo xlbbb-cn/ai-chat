@@ -252,6 +252,8 @@ const zhCN: Messages = {
     contextUsageWithCache: "上下文用量：{percent}% · 缓存命中 {cachePercent}%",
 
     generationStopped: "[生成已停止]",
+    turnWriteFailed:
+      "消息没能写入会话，本轮未发送（模型的历史从会话记录读取，缺了这一行就回答不了）：{error}",
     turnLostEvent:
       "这一轮对话在后台已结束，但没有收到结束通知，已在此收尾；已经生成的内容已保留。",
 

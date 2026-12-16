@@ -137,6 +137,9 @@ const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "list_interactions", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_session_meta", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "load_session_messages", level: Level::Read, bridged: true, summary: "" },
+    MethodInfo { name: "load_session_messages_page", level: Level::Read, bridged: true, summary: "One page of a conversation, oldest row first and turn-aligned. Complete rows: the digest the transcript view trades for is display-only." },
+    MethodInfo { name: "load_row_reasoning", level: Level::Read, bridged: true, summary: "The full thinking text of one stored row (the transcript page only carries its size and head)." },
+    MethodInfo { name: "load_row_tool_calls", level: Level::Read, bridged: true, summary: "The full tool-call list of one stored row (the transcript page only carries a digest of it)." },
     MethodInfo { name: "save_history", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "update_session_meta", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "clear_mcp_logs", level: Level::Write, bridged: true, summary: "" },
@@ -244,7 +247,10 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "use_default_chat_background" => json_try(crate::ipc::app::use_default_chat_background(caller.app()?.clone(), caller.state()?)),
         // ── chat ──
         "cancel_background_task" => json_try(crate::ipc::chat::cancel_background_task(args.req("task_id")?, caller.state()?)),
-        "chat_completion" => json_try(crate::ipc::chat::chat_completion(caller.app()?.clone(), args.req("messages")?, args.req("skill_ids")?, args.req("session_id")?, args.opt("model_override")?, args.opt("use_agents")?, args.opt("auto_plan")?, args.opt("embedded_agent_ids")?, args.opt("turn_id")?, caller.state()?).await),
+        // A bridge caller hands over the messages it built (it may be a plugin's
+        // own transcript), so it never asks the backend to read one: the last
+        // argument before the state is the `context_row_id`, and it stays `None`.
+        "chat_completion" => json_try(crate::ipc::chat::chat_completion(caller.app()?.clone(), args.req("messages")?, args.req("skill_ids")?, args.req("session_id")?, args.opt("model_override")?, args.opt("use_agents")?, args.opt("auto_plan")?, args.opt("embedded_agent_ids")?, args.opt("turn_id")?, None, caller.state()?).await),
         "get_active_todo_list" => json_try(crate::ipc::chat::get_active_todo_list(caller.app()?.clone(), args.req("session_id")?)),
         "get_pending_confirm" => json_ok(crate::ipc::chat::get_pending_confirm(caller.state()?, args.opt("session_id")?)),
         "get_pending_confirms" => json_ok(crate::ipc::chat::get_pending_confirms(caller.state()?)),
@@ -286,6 +292,11 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "list_interactions" => json_try(crate::ipc::history::list_interactions(args.req("session_id")?, caller.state()?)),
         "list_session_meta" => json_try(crate::ipc::history::list_session_meta(caller.state()?)),
         "load_session_messages" => json_ok(paginate_history(crate::ipc::history::load_session_messages(args.req("session_id")?, caller.state()?), args)),
+        // Complete rows, not the transcript's digest: a plugin reads data, it
+        // does not draw a closed card.
+        "load_session_messages_page" => json_try(crate::ipc::history::load_session_messages_page_full(args.req("session_id")?, args.opt("before_id")?, args.opt("limit")?, caller.state()?)),
+        "load_row_tool_calls" => json_try(crate::ipc::history::load_row_tool_calls(args.req("row_id")?, caller.state()?)),
+        "load_row_reasoning" => json_try(crate::ipc::history::load_row_reasoning(args.req("row_id")?, caller.state()?)),
         "save_history" => json_try(crate::ipc::history::save_history(args.req("session_id")?, args.req("role")?, args.req("content")?, args.opt("tool_calls")?, args.opt("reasoning_content")?, args.opt("attachments")?, args.opt("injections")?, args.opt("error")?, args.opt("status")?, args.opt("usage_meta")?, args.opt("// The turn this row belongs to (absent for a user message, which is stored // before its turn id is minted). Carrying it makes the write an upsert over // the provisional row the backend stored when the turn ended. turn_id")?, caller.state()?)),
         "update_session_meta" => json_try(crate::ipc::history::update_session_meta(args.req("session_id")?, args.opt("title")?, args.opt("favorite")?, args.opt("archived")?, caller.state()?)),
         // ── mcp ──
@@ -612,6 +623,10 @@ mod tests {
             error: None,
             status: None,
             usage_meta: None,
+            reasoning_chars: None,
+            reasoning_peek: None,
+            tool_calls_digest: None,
+            tool_calls_last: None,
         }
     }
 

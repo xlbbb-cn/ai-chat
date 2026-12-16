@@ -2,6 +2,7 @@ import type {
   BackgroundTaskState,
   ChatInjection,
   Message,
+  ToolCallEntry,
 } from "../types";
 import {
   memo,
@@ -15,6 +16,8 @@ import { BackgroundTaskGroup } from "./BackgroundTaskGroup";
 import { ToolCallGroup } from "./ToolCallGroup";
 import { TodoList } from "./TodoList";
 import { DotMatrix } from "./DotMatrix";
+import { loadRowReasoning, loadRowToolCalls } from "../api";
+import { parseStoredToolCalls } from "../historyRows";
 import { exportHtmlAsPdf, type PdfExportResult } from "../utils/pdfExport";
 import { extractFigures, type FigureSpec } from "../utils/figures";
 import {
@@ -411,14 +414,28 @@ function ChatMessageRow({
     ? stripAttachedFileBlocks(textContent)
     : (noteSplit?.body ?? textContent);
   const embeddedThought = extractEmbeddedThoughtProcess(displayContent);
-  const reasoningContent =
+  // A transcript page hands over the *sidecar* of a thinking block — its size
+  // and the tail window the peek reads — instead of the text, which is the
+  // largest payload a turn stores (see `db::archive` in the Rust side). The body
+  // is fetched the first time the card is opened, by row id.
+  const storedReasoning =
     message.reasoning_content ?? embeddedThought.reasoningContent;
+  const [loadedReasoning, setLoadedReasoning] = useState<string | null>(null);
+  // The call list a page did not send (see `tool_calls_digest`): fetched once,
+  // the first time the group is opened, and never for a live turn — that one
+  // already holds the list it is drawing.
+  const [loadedToolCalls, setLoadedToolCalls] = useState<ToolCallEntry[] | null>(null);
+  const toolCalls = loadedToolCalls ?? message.tool_calls;
+  const reasoningContent = storedReasoning ?? loadedReasoning ?? "";
+  const reasoningPeekSource =
+    reasoningContent || (message.reasoning_peek ?? "");
+  // The card exists from the sidecar alone, before a single character of the
+  // trace is on this side.
+  const hasThinkingCard =
+    Boolean(storedReasoning) || (message.reasoning_chars ?? 0) > 0;
   const mainContent = message.reasoning_content
     ? displayContent
     : embeddedThought.mainContent;
-  const renderedReasoningContent = reasoningContent
-    ? renderMarkdown(md, reasoningContent)
-    : "";
   // The reply body is throttled while it streams: see `useStreamedText`.
   const streamedMainContent = useStreamedText(
     mainContent,
@@ -487,6 +504,13 @@ function ChatMessageRow({
   const diagrams = rendered.diagrams;
   const [reasoningOpen, setReasoningOpen] = useState(false);
 
+  // Rendered only while the card is open. A closed `<details>` keeps its
+  // children mounted, so an eager `renderMarkdown` of every stored trace put the
+  // whole block into the DOM as invisible nodes — the single largest node count
+  // a stored turn contributes to a loaded conversation.
+  const renderedReasoningContent =
+    reasoningOpen && reasoningContent ? renderMarkdown(md, reasoningContent) : "";
+
   // Collapsed-state peek: two lines with fixed jobs, taken from the tail of the
   // reasoning stream. The lead is the newest-but-one unit (the sentence that is
   // being concluded from), the detail the unit that follows it — the fragment
@@ -495,9 +519,9 @@ function ChatMessageRow({
   // re-splitting a whole long stream on every token would be quadratic.
   const reasoningPeek = useMemo(() => {
     const tailRaw =
-      reasoningContent.length > 900
-        ? reasoningContent.slice(-900)
-        : reasoningContent;
+      reasoningPeekSource.length > 900
+        ? reasoningPeekSource.slice(-900)
+        : reasoningPeekSource;
     // Fenced code is noise in a glance: strip whole fences, and an unclosed one
     // (a block that is still streaming) runs to the end of the tail.
     const tail = tailRaw.replace(/```[\s\S]*?(?:```|$)/g, " ");
@@ -532,7 +556,7 @@ function ChatMessageRow({
     if (units.length === 0) return { lead: "", detail: "" };
     if (units.length === 1) return { lead: units[0], detail: "" };
     return { lead: units[units.length - 2], detail: units[units.length - 1] };
-  }, [reasoningContent]);
+  }, [reasoningPeekSource]);
 
   // Live reasoning clock, for the turn that is streaming right now. The
   // persisted measurement below takes over the moment the turn ends.
@@ -1065,13 +1089,27 @@ function ChatMessageRow({
       <div className={`chat-message ${isUser ? "user" : "assistant"}`}>
         {/* <div className="message-role">{isUser ? "You" : "Assistant"}</div> */}
 
-        {reasoningContent && (
+        {hasThinkingCard && (
           <details
             className={`message-reasoning${message.streaming ? " live" : ""}`}
             open={reasoningOpen}
-            onToggle={(e) =>
-              setReasoningOpen((e.target as HTMLDetailsElement).open)
-            }
+            onToggle={(e) => {
+              const open = (e.target as HTMLDetailsElement).open;
+              setReasoningOpen(open);
+              // First open of a row that only carried the sidecar: fetch the
+              // text, once. A failure leaves the card empty rather than
+              // pretending the trace was empty.
+              if (
+                open &&
+                !storedReasoning &&
+                loadedReasoning === null &&
+                message.dbId
+              ) {
+                loadRowReasoning(message.dbId)
+                  .then((text) => setLoadedReasoning(text ?? ""))
+                  .catch(() => setLoadedReasoning(null));
+              }
+            }}
           >
             <summary className="message-reasoning-summary">
               <span className="message-reasoning-head">
@@ -1119,16 +1157,31 @@ function ChatMessageRow({
                 </span>
               )}
             </summary>
-            <div
-              className="message-reasoning-content"
-              dangerouslySetInnerHTML={{ __html: renderedReasoningContent }}
-            />
+            {reasoningOpen && (
+              <div
+                className="message-reasoning-content"
+                dangerouslySetInnerHTML={{ __html: renderedReasoningContent }}
+              />
+            )}
           </details>
         )}
         {isAssistant && (
           <ToolCallGroup
-            toolCalls={message.tool_calls}
+            toolCalls={toolCalls}
             onCancelBackground={onCancelBackground}
+            onOpen={() => {
+              // A page hands over the digest only — what the closed card draws.
+              // The list itself arrives here, once, and replaces the stubs.
+              if (loadedToolCalls || !message.tool_calls_digest || !message.dbId) return;
+              loadRowToolCalls(message.dbId)
+                .then((raw) => {
+                  const parsed = raw ? parseStoredToolCalls(raw) : undefined;
+                  if (parsed) setLoadedToolCalls(parsed);
+                })
+                .catch(() => {
+                  /* the digest still draws the closed card and its counts */
+                });
+            }}
           />
         )}
         {isAssistant && backgroundTasks !== undefined && (

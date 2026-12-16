@@ -28,7 +28,7 @@ pub(super) fn chat_messages(caller: &Caller, args: &Args) -> Result<Value, Strin
     // `load_session_messages` hands a plugin, in the model-facing shape.
     let page = super::catalog::take_newest(records, limit, before);
     let oldest_id = page.first().map(|row| row.id);
-    let messages = crate::plugins::transcript::to_chat_messages(&page);
+    let messages = crate::turn_context::build_messages(&page);
     let has_more = oldest_id.zip(first_id).map_or(false, |(oldest, first)| oldest > first);
     Ok(json!({
         "session_id": session_id,
@@ -74,7 +74,7 @@ pub(super) fn chat_new(caller: &Caller, args: &Args) -> Result<Value, String> {
 /// the answer; a plugin that only wants to *record* something writes here
 /// instead of smuggling text through a turn. `content` may be a string or a
 /// multimodal parts array — an array is stored as its JSON text, which is
-/// exactly what [`crate::plugins::transcript::parse_stored_content`] reads back,
+/// exactly what [`crate::turn_context::parse_stored_content`] reads back,
 /// so a plugin's image message renders like a window-sent one.
 pub(super) fn chat_append(caller: &Caller, args: &Args) -> Result<Value, String> {
     let session_id: String = args.req("session_id")?;
@@ -240,6 +240,10 @@ pub(super) fn chat_send(caller: &Caller, args: &Args) -> Result<Value, String> {
             None,
             None,
             Some(turn_for_task.clone()),
+            // The bridge assembled the transcript itself above (`prepare_send`
+            // just read it): hand it over rather than make the backend read the
+            // same rows again.
+            None,
             // The session is already reserved above, and only *that*
             // reservation may be replaced: if the user started a turn here in
             // the meantime, the session is theirs and this answers
@@ -294,7 +298,7 @@ pub(super) fn chat_send(caller: &Caller, args: &Args) -> Result<Value, String> {
 
 /// The text of a message payload: a string as it is, a multimodal parts array as
 /// its JSON text — which is what
-/// [`crate::plugins::transcript::parse_stored_content`] reads back, so an array
+/// [`crate::turn_context::parse_stored_content`] reads back, so an array
 /// renders like a window-sent message.
 pub(super) fn content_text(content: &Value) -> Result<String, String> {
     match content {
@@ -403,7 +407,7 @@ pub(super) fn write_send(
     // The whole conversation, not just the new message: a turn sends the
     // transcript it continues, and the row above is already part of it.
     let records = crate::db::load_session_messages(session_id.to_string(), caller.state()?)?;
-    Ok((row_id, crate::plugins::transcript::to_chat_messages(&records)))
+    Ok((row_id, crate::turn_context::build_messages(&records)))
 }
 
 /// A session's title from its first message: the first 40 characters, an

@@ -20,6 +20,15 @@ interface Props {
   toolCalls?: ToolCallEntry[];
   /** Stop a running background tool task (`run_in_background`). */
   onCancelBackground?: (taskId: string) => void;
+  /**
+   * Called the first time the group is opened.
+   *
+   * A transcript page sends only what the *closed* card draws (see
+   * `tool_calls_digest` in `api/history.ts`): the calls themselves are one open
+   * away, and this is the ask. Fires on every open; the caller decides whether
+   * it still needs the list.
+   */
+  onOpen?: () => void;
 }
 
 /**
@@ -207,7 +216,7 @@ function resultLine(entry: ToolCallEntry): string {
   return summary ? lastLineOf(summary) : "";
 }
 
-function ToolCallGroupRow({ toolCalls, onCancelBackground }: Props) {
+function ToolCallGroupRow({ toolCalls, onCancelBackground, onOpen }: Props) {
   const { t } = useI18n();
   const entries = toolCalls ?? [];
   const [open, setOpen] = useState(false);
@@ -353,7 +362,11 @@ function ToolCallGroupRow({ toolCalls, onCancelBackground }: Props) {
       <details
         className="tool-call-group-details"
         open={open}
-        onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}
+        onToggle={(e) => {
+          const nowOpen = (e.target as HTMLDetailsElement).open;
+          setOpen(nowOpen);
+          if (nowOpen) onOpen?.();
+        }}
       >
         <summary className="tool-call-group-summary">
           <span className="tool-call-group-head">
@@ -415,97 +428,103 @@ function ToolCallGroupRow({ toolCalls, onCancelBackground }: Props) {
             </span>
           )}
         </summary>
-        <ul className="tool-call-group-list">
-          {entries.map((entry) => (
-            <li
-              key={entry.task_id}
-              className={`tool-call-entry tool-call-entry--${entry.status}`}
-            >
-              <KindMark entry={entry} t={t} />
-              <span className="tool-call-entry-icon">
-                <StatusMark
-                  status={entry.status}
-                  thinking={(entry.thinking?.chars ?? 0) > 0}
-                  t={t}
-                />
-              </span>
-              <span className="tool-call-entry-name" title={entry.task_id}>
-                <RowLabel entry={entry} t={t} />
-              </span>
-              <span className="tool-call-entry-desc">{entry.description}</span>
-              {/* Row 2 is either the reason a call failed or what it was
-                  doing. Both at once would fight for the same grid cell, and
-                  the failure text is the one a reader came for. */}
-              {entry.error ? (
-                <span className="tool-call-entry-error" title={entry.error}>
-                  {entry.error}
+        {/* Rows mount only while the group is open. A closed `<details>` keeps
+            its children in the DOM, so a turn with fifty calls used to pay for
+            fifty rows nobody was looking at — the collapsed card already
+            carries the count, the kind strip and the newest row. */}
+        {open && (
+          <ul className="tool-call-group-list">
+            {entries.map((entry) => (
+              <li
+                key={entry.task_id}
+                className={`tool-call-entry tool-call-entry--${entry.status}`}
+              >
+                <KindMark entry={entry} t={t} />
+                <span className="tool-call-entry-icon">
+                  <StatusMark
+                    status={entry.status}
+                    thinking={(entry.thinking?.chars ?? 0) > 0}
+                    t={t}
+                  />
                 </span>
-              ) : (
-                (() => {
-                  const detail = detailFor(entry);
-                  if (!entry.cwd && !detail) return null;
-                  return (
-                    <span className="tool-call-entry-summary">
-                      {entry.cwd ? `in ${entry.cwd}` : ""}
-                      {entry.cwd && detail ? " · " : ""}
-                      {detail}
-                    </span>
-                  );
-                })()
-              )}
-              {(() => {
-                const metrics = metricsFor(entry, t);
-                if (!metrics) return null;
-                return <span className="tool-call-entry-meta">{metrics}</span>;
-              })()}
-              {entry.mbus && (entry.mbus.sent > 0 || entry.mbus.received > 0) && (
-                <span className="tool-call-entry-mbus">
-                  <span className="tool-call-entry-mbus-count">
-                    {t("toolGroup.mbusCounts", {
-                      sent: entry.mbus.sent,
-                      received: entry.mbus.received,
-                    })}
+                <span className="tool-call-entry-name" title={entry.task_id}>
+                  <RowLabel entry={entry} t={t} />
+                </span>
+                <span className="tool-call-entry-desc">{entry.description}</span>
+                {/* Row 2 is either the reason a call failed or what it was
+                    doing. Both at once would fight for the same grid cell, and
+                    the failure text is the one a reader came for. */}
+                {entry.error ? (
+                  <span className="tool-call-entry-error" title={entry.error}>
+                    {entry.error}
                   </span>
-                  {entry.mbus.last && (
-                    <span className="tool-call-entry-mbus-last">
-                      {entry.mbus.last.direction === "out" ? "→ " : "← "}
-                      {entry.mbus.last.label}: {entry.mbus.last.body}
+                ) : (
+                  (() => {
+                    const detail = detailFor(entry);
+                    if (!entry.cwd && !detail) return null;
+                    return (
+                      <span className="tool-call-entry-summary">
+                        {entry.cwd ? `in ${entry.cwd}` : ""}
+                        {entry.cwd && detail ? " · " : ""}
+                        {detail}
+                      </span>
+                    );
+                  })()
+                )}
+                {(() => {
+                  const metrics = metricsFor(entry, t);
+                  if (!metrics) return null;
+                  return <span className="tool-call-entry-meta">{metrics}</span>;
+                })()}
+                {entry.mbus && (entry.mbus.sent > 0 || entry.mbus.received > 0) && (
+                  <span className="tool-call-entry-mbus">
+                    <span className="tool-call-entry-mbus-count">
+                      {t("toolGroup.mbusCounts", {
+                        sent: entry.mbus.sent,
+                        received: entry.mbus.received,
+                      })}
                     </span>
-                  )}
-                </span>
-              )}
-              {/* The head of the result, on demand: the row stays one line, and
-                  the full error / output is one click away instead of in the
-                  transcript. */}
-              {(() => {
-                const output = entry.outcome?.preview ?? entry.outcome?.error;
-                if (!output) return null;
-                return (
-                  <details className="tool-call-entry-output">
-                    <summary>
-                      {t(
-                        entry.status === "error"
-                          ? "toolGroup.output.showError"
-                          : "toolGroup.output.show",
-                      )}
-                    </summary>
-                    <pre>{output}</pre>
-                  </details>
-                );
-              })()}
-              {entry.background && entry.status === "running" && onCancelBackground && (
-                <button
-                  type="button"
-                  className="inline-edit-btn tool-call-entry-cancel"
-                  title={t("app.background.cancel")}
-                  onClick={() => onCancelBackground(entry.task_id)}
-                >
-                  {t("app.background.cancel")}
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
+                    {entry.mbus.last && (
+                      <span className="tool-call-entry-mbus-last">
+                        {entry.mbus.last.direction === "out" ? "→ " : "← "}
+                        {entry.mbus.last.label}: {entry.mbus.last.body}
+                      </span>
+                    )}
+                  </span>
+                )}
+                {/* The head of the result, on demand: the row stays one line, and
+                    the full error / output is one click away instead of in the
+                    transcript. */}
+                {(() => {
+                  const output = entry.outcome?.preview ?? entry.outcome?.error;
+                  if (!output) return null;
+                  return (
+                    <details className="tool-call-entry-output">
+                      <summary>
+                        {t(
+                          entry.status === "error"
+                            ? "toolGroup.output.showError"
+                            : "toolGroup.output.show",
+                        )}
+                      </summary>
+                      <pre>{output}</pre>
+                    </details>
+                  );
+                })()}
+                {entry.background && entry.status === "running" && onCancelBackground && (
+                  <button
+                    type="button"
+                    className="inline-edit-btn tool-call-entry-cancel"
+                    title={t("app.background.cancel")}
+                    onClick={() => onCancelBackground(entry.task_id)}
+                  >
+                    {t("app.background.cancel")}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </details>
     </div>
   );

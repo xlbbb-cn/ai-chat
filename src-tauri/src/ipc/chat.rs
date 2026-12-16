@@ -21,6 +21,13 @@ pub(crate) async fn chat_completion(
     auto_plan: Option<bool>,
     embedded_agent_ids: Option<Vec<String>>,
     turn_id: Option<String>,
+    // Where this turn's context ends in the stored transcript: the user row the
+    // window has just written. `Some` means the backend reads the conversation
+    // itself (see `turn_context`), which is what keeps a switch from loading —
+    // and re-sending — a whole multi-megabyte history; `None` keeps the older
+    // contract, where the caller hands over the messages it holds (the plugin
+    // bridge).
+    context_row_id: Option<i64>,
     state: State<'_, AppState>,
 ) -> Result<crate::llm_complete::StartOutcome, String> {
     crate::llm_complete::chat_completion(
@@ -33,6 +40,7 @@ pub(crate) async fn chat_completion(
         auto_plan,
         embedded_agent_ids,
         turn_id,
+        context_row_id,
         // The webview's own turn: a Send in that conversation starts over.
         crate::llm_complete::Startup::Window,
         state,

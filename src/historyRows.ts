@@ -55,30 +55,94 @@ export function parseStoredAttachments(
  * columns (tool calls, reasoning, attachments) are restored so the loaded
  * conversation renders exactly like the live one.
  */
+/**
+ * A stored call as a reload may show it.
+ *
+ * A reload cannot resume a running step, but it must not invent a success
+ * either: `running` becomes neutral ("skipped"), a real failure stays an error,
+ * and the live-only thinking counter is dropped (its text was never persisted).
+ */
+function settleEntry(entry: ToolCallEntry): ToolCallEntry {
+  return {
+    ...entry,
+    status:
+      entry.status === "error"
+        ? "error"
+        : entry.status === "done" || entry.status === "skipped"
+          ? entry.status
+          : "skipped",
+    thinking: undefined,
+  };
+}
+
+/**
+ * The stub list a transcript page sends instead of the calls themselves.
+ *
+ * Each element is `[status, kind, tool, action]` — exactly what the *closed*
+ * tool card reads for a row it is not showing: its status counts and its kind
+ * strip. The newest call arrives whole (`tool_calls_last`), because the closed
+ * card previews it with its outcome (`✓ lines 40–80 · 0.8s`). Opening the group
+ * is what asks for the rest (`loadRowToolCalls`).
+ */
+function digestToToolCalls(
+  digest: string,
+  last: string | undefined,
+): ToolCallEntry[] | undefined {
+  let tuples: unknown;
+  try {
+    tuples = JSON.parse(digest);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(tuples) || tuples.length === 0) return undefined;
+  const entries = tuples.map((item): ToolCallEntry => {
+    const [status, kind, tool, action] = Array.isArray(item) ? item : [];
+    return settleEntry({
+      task_id: "",
+      agent_name: "",
+      description: "",
+      status: status as ToolCallEntry["status"],
+      ...(kind ? { kind: kind as ToolCallEntry["kind"] } : {}),
+      ...(tool ? { tool: String(tool) } : {}),
+      ...(action ? { action: String(action) } : {}),
+    });
+  });
+  if (last) {
+    try {
+      const full = JSON.parse(last) as ToolCallEntry;
+      if (full && typeof full === "object") {
+        entries[entries.length - 1] = settleEntry(full);
+      }
+    } catch { /* keep the stub — the group still counts and opens */ }
+  }
+  return entries;
+}
+
+/**
+ * A stored `tool_calls` column as entries a reload can render.
+ *
+ * Also the reader `loadRowToolCalls` goes through, so the list a page fetches
+ * on its first open is normalised exactly like the one it would have got with
+ * the page: a pending inline confirmation is dead the moment the turn ended and
+ * is never replayed, and a step that was still running becomes neutral.
+ */
+export function parseStoredToolCalls(raw: string): ToolCallEntry[] | undefined {
+  try {
+    const parsed = (JSON.parse(raw) as ToolCallEntry[]).map(settleEntry);
+    return parsed.length > 0 ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function recordsToMessages(sessionRecords: HistoryRecord[]): Message[] {
   const messages: Message[] = [];
   for (const r of sessionRecords) {
     let toolCalls: ToolCallEntry[] | undefined;
-    if (r.tool_calls) {
-      try {
-        const parsed = (JSON.parse(r.tool_calls) as ToolCallEntry[]).map((e) => ({
-          ...e,
-          // A reload cannot resume a running step, but it must not invent a
-          // success either: `running` becomes neutral ("skipped"), a real
-          // failure stays an error, and the live-only thinking counter is
-          // dropped (its text was never persisted).
-          status:
-            e.status === "error"
-              ? ("error" as const)
-              : e.status === "done" || e.status === "skipped"
-                ? e.status
-                : ("skipped" as const),
-          thinking: undefined,
-          // A pending inline confirmation is dead the moment the turn ended —
-          // never replay its allow/deny buttons from persisted history.
-        }));
-        if (parsed.length > 0) toolCalls = parsed;
-      } catch { /* ignore malformed */ }
+    if (r.tool_calls_digest) {
+      toolCalls = digestToToolCalls(r.tool_calls_digest, r.tool_calls_last);
+    } else if (r.tool_calls) {
+      toolCalls = parseStoredToolCalls(r.tool_calls);
     }
     const attachments = parseStoredAttachments(r.attachments);
     let injections: ChatInjection[] | undefined;
@@ -111,7 +175,13 @@ export function recordsToMessages(sessionRecords: HistoryRecord[]): Message[] {
       ...(injections ? { injections } : {}),
       ...(usageMeta ? { usage_meta: usageMeta } : {}),
       tool_calls: toolCalls,
+      ...(r.tool_calls_digest ? { tool_calls_digest: true } : {}),
       ...(r.reasoning_content ? { reasoning_content: r.reasoning_content } : {}),
+      // The thinking sidecar a transcript page sends instead of the text: the
+      // card still draws (and shows its peek), and the body arrives when it is
+      // opened (`loadRowReasoning`).
+      ...(r.reasoning_chars ? { reasoning_chars: r.reasoning_chars } : {}),
+      ...(r.reasoning_peek ? { reasoning_peek: r.reasoning_peek } : {}),
       ...(r.error ? { error: r.error } : {}),
       ...(r.status ? { status: r.status as Message["status"] } : {}),
       dbId: r.id,

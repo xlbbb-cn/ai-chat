@@ -423,6 +423,41 @@ pub(crate) enum Startup {
     Reserved,
 }
 
+/// The conversation a turn continues, read from the transcript itself.
+///
+/// The webview used to send every message it held on each turn. Once a
+/// conversation had a few thousand rows that was several megabytes through the
+/// IPC on the switch that opened it and again on every turn that followed —
+/// serialized, parsed and mapped on both sides, for rows the backend already
+/// has. The database is the same transcript either way, so it is read here: one
+/// scan, no serialization, and one mapping (`crate::turn_context`) shared with
+/// the plugin bridge.
+///
+/// The result has to end with the user message that started this turn — a
+/// context without it would answer the previous question again.
+fn read_turn_context(
+    state: &State<'_, AppState>,
+    session_id: &str,
+    up_to_row_id: i64,
+) -> Result<Vec<ChatMessage>, String> {
+    let rows = {
+        let db = state
+            .db
+            .lock()
+            .map_err(|_| "database lock poisoned".to_string())?;
+        db::query_turn_context(&db, session_id, up_to_row_id)
+            .map_err(|err| format!("could not read the conversation: {err}"))?
+    };
+    let messages = crate::turn_context::build_messages(&rows);
+    match messages.last() {
+        Some(last) if last.role == "user" => Ok(messages),
+        _ => Err(
+            "could not read the conversation to answer from: this turn's message is no longer in the transcript (was it deleted?)"
+                .to_string(),
+        ),
+    }
+}
+
 /// Thin command wrapper: the turn itself plus turn-end cleanup that must run
 /// on EVERY path — serve processes of THIS session are stopped and their
 /// whole process trees verified dead, so a `run_shell` serve child never
@@ -442,12 +477,24 @@ pub(crate) async fn chat_completion(
     // that is still winding down after Stop cannot drive the turn that
     // replaced it.
     turn_id: Option<String>,
+    // Where this turn's context ends in the stored transcript — the user row the
+    // window wrote before sending. `Some` makes the backend read the
+    // conversation itself instead of receiving every row over the IPC; `None`
+    // keeps the older contract (the plugin bridge hands over its messages).
+    context_row_id: Option<i64>,
     // Who is starting this turn — see [`Startup`]. Passed positionally, not on
     // the wire: the command wrapper in `ipc::chat` is the only `Window` caller.
     startup: Startup,
     state: State<'_, AppState>,
 ) -> Result<StartOutcome, String> {
     let turn_id = turn_id.unwrap_or_default();
+
+    // Resolve the context before the turn is published: a transcript that cannot
+    // be read must refuse the send instead of starting a turn with no history.
+    let messages = match context_row_id {
+        Some(row_id) => read_turn_context(&state, &session_id, row_id)?,
+        None => messages,
+    };
 
     // Publish the turn base BEFORE any side effect: this supersedes a previous
     // turn of the SAME session (its cancel flag goes permanently true) — or, for

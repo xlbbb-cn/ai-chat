@@ -557,6 +557,10 @@ fn conversation_summary_is_budgeted_and_keeps_the_newest_entries() {
             error: None,
             status: None,
             usage_meta: None,
+            reasoning_chars: None,
+            reasoning_peek: None,
+            tool_calls_digest: None,
+            tool_calls_last: None,
         })
         .collect();
 
@@ -591,6 +595,10 @@ fn conversation_summary_respects_the_byte_budget() {
             error: None,
             status: None,
             usage_meta: None,
+            reasoning_chars: None,
+            reasoning_peek: None,
+            tool_calls_digest: None,
+            tool_calls_last: None,
         })
         .collect();
 

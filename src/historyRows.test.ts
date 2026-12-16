@@ -25,6 +25,45 @@ function rec(patch: Partial<HistoryRecord> = {}): HistoryRecord {
 }
 
 describe("parseStoredContent", () => {
+  it("rebuilds the closed tool card from a page digest", () => {
+    const digest = JSON.stringify([
+      ["done", "tool", "run_shell", "run"],
+      ["error", "tool", "file_actions", "write"],
+    ]);
+    const last = JSON.stringify({
+      task_id: "c2",
+      kind: "tool",
+      tool: "file_actions",
+      action: "write",
+      status: "error",
+      description: "write the file",
+      error: "boom",
+      outcome: { tool: "file_actions", exit_code: 1, duration_ms: 5 },
+    });
+    const [message] = recordsToMessages([
+      rec({ tool_calls_digest: digest, tool_calls_last: last }),
+    ]);
+    // One stub per call, in call order — the counts and the kind strip need
+    // every one of them.
+    expect(message.tool_calls).toHaveLength(2);
+    expect(message.tool_calls?.[0]).toMatchObject({
+      status: "done",
+      kind: "tool",
+      tool: "run_shell",
+      action: "run",
+    });
+    // …and the newest call arrives whole, because the closed card previews it
+    // with its outcome.
+    expect(message.tool_calls?.[1].description).toBe("write the file");
+    expect(message.tool_calls?.[1].outcome?.exit_code).toBe(1);
+    expect(message.tool_calls_digest).toBe(true);
+  });
+
+  it("survives a malformed digest without a tool group", () => {
+    const [message] = recordsToMessages([rec({ tool_calls_digest: "{oops" })]);
+    expect(message.tool_calls).toBeUndefined();
+  });
+
   it("keeps plain text and empty rows as they are", () => {
     expect(parseStoredContent("")).toBe("");
     expect(parseStoredContent("just words")).toBe("just words");

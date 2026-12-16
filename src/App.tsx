@@ -1,18 +1,18 @@
-import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, lazy, Suspense } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, lazy, Suspense, startTransition } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, onPluginUi, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, getActiveTodoList, newTurnId } from "./api";
+import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, onPluginUi, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, loadSessionMessagePage, getActiveTodoList, newTurnId } from "./api";
 import type { SessionActivityView } from "./api";
 import { applyChatBackground, applyGlassEffect, applyTheme } from "./utils/theme";
 import { isStartupMaintenanceBusy, useStartupVeil } from "./hooks/useStartupVeil";
 import { useMentionPopup } from "./hooks/useMentionPopup";
 import { recordsToMessages } from "./historyRows";
 import {
-  prependBatch,
-  runIdleBatches,
-  stageTranscript,
-} from "./utils/transcriptStage";
+  TRANSCRIPT_EDGE_PX,
+  TRANSCRIPT_PAGE_ROWS,
+  mergeTranscriptTail,
+} from "./utils/transcriptPage";
 import { pickTurnSettings, type TurnSettings } from "./turnSettings";
 
 import { ChatMessageBoundary } from "./components/ChatMessageBoundary";
@@ -118,7 +118,7 @@ import { activeSlashQuery, scoreSkillOption, toSkillOptions } from "./slashMenti
 import type { SkillMentionOption } from "./slashMention";
 import { activeAgentQuery, hasAgentToken, scoreAgentMention } from "./agentMention";
 import type { AgentMentionOption } from "./agentMention";
-import { isGenerationStopped, normalizeLocale, stripGenerationStopped, t, useI18n } from "./i18n";
+import { isGenerationStopped, normalizeLocale, t, useI18n } from "./i18n";
 import { formatCountdown } from "./utils/time";
 import { reasoningDepthSupport } from "./utils/modelMetadata";
 import { playSound } from "./utils/sounds";
@@ -507,41 +507,10 @@ function serializeContentForDb(content: MessageContent): string {
   return JSON.stringify(content);
 }
 
-/**
- * Skills loaded earlier in the session, derived from the per-message
- * tool-call entries. Sent to the backend as explicit `loaded_skills` state,
- * so a skill is loaded at most once per session (and the backend never has
- * to inspect message text).
- */
-function loadedSkillsOfMessage(m: Message): string[] | undefined {
-  const names = (m.tool_calls ?? [])
-    .map((tc) => tc.skill_name)
-    .filter((n): n is string => typeof n === "string" && n.length > 0);
-  if (names.length === 0) return undefined;
-  return Array.from(new Set(names));
-}
-
-/**
- * Content replayed to the model. The stop marker is a UI affordance, so it is
- * stripped here instead of ever reaching the provider. User content may stay
- * multimodal.
- */
-function contextContent(m: Message): MessageContent {
-  return m.role === "assistant" && typeof m.content === "string"
-    ? stripGenerationStopped(m.content)
-    : m.content;
-}
-
-/**
- * A failed/stopped assistant turn is still useful context when it produced
- * visible text or reasoning. Empty interrupted turns (including rows that only
- * carry an error notice) are skipped instead of becoming blank assistant turns.
- */
-function hasContextContent(m: Message): boolean {
-  if (m.role !== "assistant") return true;
-  const content = typeof m.content === "string" ? stripGenerationStopped(m.content) : "";
-  return content.trim().length > 0 || Boolean(m.reasoning_content?.trim());
-}
+// The three helpers that used to build the wire context here
+// (`loadedSkillsOfMessage`, `contextContent`, `hasContextContent`) now live in
+// `src-tauri/src/turn_context.rs`: the turn's context is read from the stored
+// transcript, so the bridge exists once, on the side that reads the rows.
 
 /**
  * The action a failed turn offers in its notice. Resuming only makes sense when
@@ -626,6 +595,21 @@ export default function App() {
   const veil = useStartupVeil();
   const { gone: veilGone, leaving: veilLeaving, maintenancePhase } = veil;
   const [messages, setMessages] = useState<Message[]>([]);
+  /**
+   * Whether rows older than the mounted window exist in the database.
+   *
+   * `messages` is the loaded *window*, not the conversation: the newest page
+   * plus whatever the reader has scrolled back through. It stopped having to be
+   * the whole transcript when `chat_completion` began reading the context from
+   * the database itself (`src-tauri/src/turn_context.rs`) — and mounting a long
+   * conversation whole was what made opening one slow: a 200-turn history
+   * measured ~382,000 DOM nodes and ~19 s of mounting, ~13 s of it blocking the
+   * main thread.
+   *
+   * This flag is the page's own `has_more`. It answers the top edge, and it is
+   * what keeps the top shade on while there is still something above.
+   */
+  const [hasEarlier, setHasEarlier] = useState(false);
   const [input, setInput] = useState("");
   /**
    * The composer switches to its expanded, framed layout once the text wraps
@@ -755,11 +739,8 @@ export default function App() {
    * prompts, which reference the workspace being left.
    */
   const resetConversation = useCallback(() => {
-    // A transcript still being staged in batches belongs to the conversation
-    // being left; none of its rows may land in the fresh one.
-    stagingRef.current?.cancel();
-    stagingRef.current = null;
     setMessages([]);
+    setHasEarlier(false);
     setError(null);
     setUsage(null);
     setUsageReady(false);
@@ -1051,10 +1032,34 @@ export default function App() {
    *  user actually made (wheel / thumb drag), otherwise the bar would stay
    *  visible for the whole duration of a streaming reply. */
   const programmaticScrollRef = useRef<number | null>(null);
-  /** The in-flight transcript staging (`stageMessages`), or `null`. Declared
-   *  beside the scroll refs because `resetConversation` and the driver effect
-   *  cancel it, and both sit above the callback that starts it. */
-  const stagingRef = useRef<{ cancel: () => void } | null>(null);
+  /** `hasEarlier`, mirrored for the imperative edge-shade sync: "older turns are
+   *  still above this window" is a render fact the scroll handler cannot read
+   *  out of the DOM. */
+  const hiddenAboveRef = useRef(false);
+  /**
+   * The row that was under the top edge when the page was prepended, and where
+   * it stood; spent by the layout effect that follows it (see
+   * `revealEarlierPage`). Read at prepend time, not at request time: the read
+   * is asynchronous and the reader keeps scrolling while it runs.
+   */
+  const pageAnchorRef = useRef<{
+    anchor: HTMLElement | null;
+    /** Viewport-space top of `anchor` at capture time. */
+    top: number;
+    /** Layout-space top of `anchor` at capture time (`offsetTop`). */
+    offset: number;
+    /** `scrollHeight` fallback for the no-anchor case. */
+    scrollHeight: number;
+    following: boolean;
+  } | null>(null);
+  /** `scrollHeight` right after the previous viewport fill; `null` when no fill
+   *  is in flight. See the fill effect below. */
+  const fillMarkRef = useRef<number | null>(null);
+  /** A page of older rows is in flight — a continuous scroll asks once. */
+  const earlierRequestRef = useRef(false);
+  /** `messages.length`, mirrored for the `history-changed` reader, which must
+   *  not re-subscribe every time a token lands. */
+  const windowCountRef = useRef(0);
   /** The two bars the transcript can scroll under. Their edge shade is
    *  toggled imperatively — it tracks scroll position, not render state, so a
    *  class flip beats re-rendering the whole tree on every scroll event. */
@@ -1626,7 +1631,9 @@ export default function App() {
     const el = messagesRef.current;
     if (!el) return;
     const scrollable = el.scrollHeight - el.clientHeight > 1;
-    const atTop = el.scrollTop <= 0;
+    // The top shade stays on while older turns are still unmounted above the
+    // window: at `scrollTop` 0 there is content left for the reader to reach.
+    const atTop = el.scrollTop <= 0 && !hiddenAboveRef.current;
     const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
     toolbarRef.current?.classList.toggle("is-scrolled", scrollable && !atTop);
     inputAreaRef.current?.classList.toggle("is-scrolled", scrollable && !atBottom);
@@ -1652,77 +1659,205 @@ export default function App() {
     syncScrollEdges();
   }, [messages, syncScrollEdges]);
 
-  /** Re-arm the follow once the user scrolls back to (near) the bottom. */
+  /**
+   * Mount one page of older turns, keeping the reader's place.
+   *
+   * The rows are *not* in memory any more: the window holds what the reader has
+   * visited, so this reads the page above its oldest row from the database. The
+   * read is local (SQLite, one indexed range) and small — the felt cost is
+   * mounting it, which is why a page is a few turns and a transition (see
+   * below), and why it starts a screenful before the top edge instead of on it.
+   *
+   * A page lands *above* the window and its height would push everything down:
+   * the scroller is read immediately before the prepend and the layout effect
+   * below spends it.
+   */
+  const revealEarlierPage = useCallback(() => {
+    if (!hasEarlier || earlierRequestRef.current) return;
+    const el = messagesRef.current;
+    const session = sessionIdRef.current;
+    const oldest = messages[0]?.dbId;
+    if (!el || !session || oldest === undefined) return;
+    earlierRequestRef.current = true;
+    void loadSessionMessagePage(session, oldest, TRANSCRIPT_PAGE_ROWS)
+      .then((page) => {
+        // The read is asynchronous: the reader may have switched conversations
+        // while it ran, and these rows would land in a transcript they do not
+        // belong to.
+        if (sessionIdRef.current !== session) return;
+        const rows = recordsToMessages(page.messages);
+        if (rows.length > 0) {
+          // Anchor on the row that is under the top edge: it is the content the
+          // reader is looking at, and it keeps its identity across the prepend
+          // (React keys by message id). The layout effect puts it back.
+          const edge = el.getBoundingClientRect().top;
+          const anchor = [...el.children].find(
+            (child) => child.getBoundingClientRect().bottom > edge + 1,
+          );
+          pageAnchorRef.current = {
+            anchor: anchor instanceof HTMLElement ? anchor : null,
+            top: anchor ? anchor.getBoundingClientRect().top : 0,
+            offset: anchor instanceof HTMLElement ? anchor.offsetTop : 0,
+            scrollHeight: el.scrollHeight,
+            following: followBottomRef.current,
+          };
+          // A transition: rendering a page of replies is ~50–90 ms of markdown
+          // and DOM work, and the reader is scrolling right now — React may
+          // slice that work and keep the wheel answering between slices.
+          startTransition(() => {
+            setMessages((current) => [...rows, ...current]);
+          });
+        }
+        setHasEarlier(page.has_more);
+      })
+      .catch((err) => console.error("Failed to load earlier messages", err))
+      .finally(() => {
+        earlierRequestRef.current = false;
+      });
+  }, [hasEarlier, messages]);
+
+  /**
+   * Put the reader back where the page found them, before the browser paints.
+   *
+   * A layout effect rather than a `requestAnimationFrame`: a scroll event
+   * schedules its render at continuous-event priority, so a frame callback can
+   * run *before* the new rows are in the DOM. The delta then reads 0 and the
+   * view jumps by the height of the whole page — measured on the 400-row probe:
+   * the previous scroll offset (92,786 px) lost in one reach of the top edge.
+   *
+   * The correction is measured on the anchored row, not on `scrollHeight`. A
+   * `scrollHeight` delta is added *on top of* whatever the browser's own scroll
+   * anchoring already did — Chromium moves `scrollTop` itself when content is
+   * inserted above the viewport, and the probe caught exactly that: a 10,990 px
+   * page corrected twice (614 → 22,595 instead of 11,604). The row's viewport
+   * position already reflects both, so it needs no such accounting; the clamp
+   * keeps a reader who kept scrolling during the read from being pulled back.
+   */
+  useLayoutEffect(() => {
+    const pending = pageAnchorRef.current;
+    const el = messagesRef.current;
+    if (!pending || !el) return;
+    pageAnchorRef.current = null;
+    if (pending.following) {
+      el.scrollTop = el.scrollHeight;
+    } else if (pending.anchor && pending.anchor.isConnected) {
+      const inserted = pending.anchor.offsetTop - pending.offset;
+      const moved = pending.anchor.getBoundingClientRect().top - pending.top;
+      const correction = Math.min(Math.max(moved, 0), Math.max(inserted, 0));
+      if (correction > 0.5) el.scrollTop += correction;
+    } else {
+      const delta = el.scrollHeight - pending.scrollHeight;
+      if (delta > 0) el.scrollTop += delta;
+    }
+    // A programmatic move, not a wheel: the scrollbar must not stay revealed
+    // for it (see `programmaticScrollRef`).
+    programmaticScrollRef.current = el.scrollTop;
+    syncScrollEdges();
+  }, [messages, syncScrollEdges]);
+
+  /**
+   * Re-arm the follow once the user scrolls back to (near) the bottom, and ask
+   * for the next page *before* the top edge is reached.
+   *
+   * The margin is a screenful (`clientHeight`, with `TRANSCRIPT_EDGE_PX` as the
+   * floor for a very short window) rather than a fixed 320 px: the page has to
+   * be read and mounted while the reader is still scrolling, or the scroll
+   * arrives at the top and stops there waiting for rows that have not been
+   * asked for yet.
+   */
   const handleMessagesScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
     const el = event.currentTarget;
     followBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
+    if (hasEarlier && el.scrollTop <= Math.max(TRANSCRIPT_EDGE_PX, el.clientHeight)) {
+      revealEarlierPage();
+    }
     syncScrollEdges();
-  }, [syncScrollEdges]);
+  }, [hasEarlier, revealEarlierPage, syncScrollEdges]);
 
   /**
-   * Mount a loaded transcript a batch at a time (`utils/transcriptStage.ts`).
+   * Fill a viewport the mounted rows do not fill.
    *
-   * The tail rows go to React synchronously — the newest turn is on screen
-   * at once — and the rows above it are prepended on idle slots. This is the
-   * one entry every "show a stored conversation" path shares: the history
-   * panel, the notification card, a `history-changed` re-read and the webview
-   * resume. A running turn is never staged: its driver owns the transcript
-   * and streams it live.
-   *
-   * Scroll compensation: once the user has scrolled up (`followBottomRef` is
-   * false), a batch prepended above the viewport would shift everything down
-   * by its height. The `scrollHeight` is read before and after the commit and
-   * the delta is added to `scrollTop`, so the row under the reader stays put.
-   * A view pinned to the bottom is left to the follow effect, which runs on
-   * the same `messages` change.
-   *
-   * A new staging cancels the previous one: batches of an older transcript
-   * must never land on top of a conversation the user has since switched to.
+   * A window shorter than the scroller cannot be scrolled, so its top edge
+   * would never ask for the rows above it: a conversation of one-line messages
+   * would hide everything older behind an unscrollable stub. Every page lowers
+   * the window's oldest id, so filling this way ends at the head — but only once
+   * the rows are really in the DOM. While the lazy `ChatMessage` chunk loads,
+   * the transcript is an empty box and every height reads 0; without the
+   * `childElementCount` and `fillMark` guards the fill raced that empty box all
+   * the way to five pages and a 422 ms block on the probe.
    */
-  const stopStaging = useCallback(() => {
-    stagingRef.current?.cancel();
-    stagingRef.current = null;
-  }, []);
-  const stageMessages = useCallback(
-    (msgs: Message[]) => {
-      stopStaging();
-      const stage = stageTranscript(msgs);
-      setMessages(stage.tail);
-      if (stage.batches.length === 0) return;
-      // The batch is taken *here*, never inside the updater below. React may run
-      // a `useState` updater in the render phase, after the tick that queued it,
-      // so a cursor kept beside the updater reads past the end there — that threw
-      // `undefined.length` during App's own render and unmounted the whole tree
-      // (the window went blank on every session switch). `takeBatch` keeps the
-      // cursor, this closure keeps the value.
-      const staging = runIdleBatches(() => {
-        const batch = stage.takeBatch();
-        if (batch === null) return false;
-        const el = messagesRef.current;
-        const wasFollowing = followBottomRef.current;
-        const before = el ? el.scrollHeight : 0;
-        setMessages((current) => prependBatch(current, batch));
-        // The compensation needs the layout *after* the commit; a rAF lands
-        // after React has painted the batch. It is skipped while the view is
-        // pinned to the bottom, where the follow effect keeps it there.
-        if (el && !wasFollowing) {
-          window.requestAnimationFrame(() => {
-            if (!el.isConnected) return;
-            const delta = el.scrollHeight - before;
-            if (delta > 0) el.scrollTop += delta;
-            programmaticScrollRef.current = el.scrollTop;
-          });
-        }
-        return stage.remaining > 0;
-      });
-      stagingRef.current = staging;
-    },
-    [stopStaging],
-  );
+  const maybeFillViewport = useCallback(() => {
+    const el = messagesRef.current;
+    if (!el || !hasEarlier) {
+      fillMarkRef.current = null;
+      return;
+    }
+    if (el.scrollHeight - el.clientHeight > 1) {
+      fillMarkRef.current = null;
+      return;
+    }
+    if (el.childElementCount === 0) return;
+    // The previous fill added no height, so another page would not make the
+    // transcript scrollable either.
+    const mark = fillMarkRef.current;
+    if (mark !== null && el.scrollHeight <= mark) return;
+    fillMarkRef.current = el.scrollHeight;
+    revealEarlierPage();
+  }, [hasEarlier, revealEarlierPage]);
 
-  // The window is going away with its transcript: an in-flight chain must not
-  // outlive the component that owns the rows it prepends.
-  useEffect(() => () => stopStaging(), [stopStaging]);
+  /** Keep `hiddenAboveRef` in step with the window, re-evaluate the shade, fill. */
+  useEffect(() => {
+    hiddenAboveRef.current = hasEarlier;
+    windowCountRef.current = messages.length;
+    syncScrollEdges();
+    maybeFillViewport();
+  }, [hasEarlier, messages.length, maybeFillViewport, syncScrollEdges]);
+
+  /**
+   * The transcript's children change without a render of this component — the
+   * lazy `ChatMessage` chunk resolving for the first time is the one that
+   * matters. Two things have to survive it:
+   *
+   * - A view pinned to the bottom. Every switch starts pinned, and while the
+   *   chunk was loading the box was empty, so the pin clamped to 0 and the view
+   *   stayed on the *oldest* mounted turn once the rows arrived (measured on the
+   *   400-row probe: `scrollTop` 0 with 11,012 px of content).
+   * - A window still shorter than the scroller, which may only now have a
+   *   height to measure (`maybeFillViewport`).
+   */
+  useEffect(() => {
+    const el = messagesRef.current;
+    if (!el) return;
+    const observer = new MutationObserver(() => {
+      if (followBottomRef.current) {
+        el.scrollTop = el.scrollHeight;
+        programmaticScrollRef.current = el.scrollTop;
+      }
+      syncScrollEdges();
+      maybeFillViewport();
+    });
+    observer.observe(el, { childList: true });
+    return () => observer.disconnect();
+  }, [maybeFillViewport, syncScrollEdges]);
+
+  /**
+   * Show a stored conversation from its newest page.
+   *
+   * The one entry every "show a stored conversation" path shares: the history
+   * panel, the notification card and the webview resume. A running turn never
+   * comes through here — its driver owns the transcript and streams it live.
+   *
+   * `msgs` is the loaded *window*, not the conversation: the rows above it stay
+   * in the database and are read as the reader scrolls up
+   * (`revealEarlierPage`); the model's context is read from that same table by
+   * `chat_completion`, so nothing depends on this array being complete.
+   * `hasEarlierRows` is the page's own `has_more` — whether scrolling up has
+   * anything to find.
+   */
+  const showTranscript = useCallback((msgs: Message[], hasEarlierRows: boolean) => {
+    setMessages(msgs);
+    setHasEarlier(hasEarlierRows);
+  }, []);
 
   // A resize (window, banner, sidebar) changes how much of the transcript fits
   // without scrolling, so the edge shades must be re-evaluated too.
@@ -2839,11 +2974,12 @@ export default function App() {
   useEffect(() => {
     const driver = driversRef.current.get(sessionId);
     if (!driver) return;
-    // The driver owns this transcript from here on; batches of the stored
-    // copy it replaced must not be prepended over its live rows.
-    stagingRef.current?.cancel();
-    stagingRef.current = null;
+    // The driver owns this transcript from here on (`utils/transcriptPage.ts`):
+    // a live turn is short, always at the bottom, and every row of it is being
+    // written right now — so it mounts whole.
     setMessages(driver.getMessages());
+    // It was read complete when the driver attached, so nothing is above it.
+    setHasEarlier(false);
     setPendingInjections(driver.getPendingInjections());
     return driver.onTranscript((next) => {
       setMessages(next);
@@ -3065,16 +3201,27 @@ export default function App() {
       if (streamingRef.current) return;
       const driver = driversRef.current.get(sid);
       if (driver && !driver.isSettled()) return;
-      const rows = await loadSessionMessages(sid).catch(() => null);
+      // Only the newest page: this re-read exists for rows this window did not
+      // write (a plugin, another window, a turn the backend settled), and those
+      // land at the end of the conversation. Reading the whole transcript here
+      // was a full pass over the database after every turn.
+      const page = await loadSessionMessagePage(sid).catch(() => null);
       // The read is async: the user may have switched sessions meanwhile, and
       // the transcript it would replace is no longer the visible one.
-      if (!rows || sessionIdRef.current !== sid) return;
-      stageMessages(recordsToMessages(rows));
+      if (!page || sessionIdRef.current !== sid) return;
+      // Merged by row id, so the reader's window survives: a row the page
+      // carries again replaces its copy (the turn's own save upserts the
+      // provisional terminal row), a new row is appended, and a live row
+      // without an id stays at the end.
+      setMessages((current) => mergeTranscriptTail(current, recordsToMessages(page.messages)));
+      // A window that was empty before the merge knows nothing about what is
+      // above it; anything else keeps its own answer.
+      if (windowCountRef.current === 0) setHasEarlier(page.has_more);
     });
     return () => {
       unlisten.then((fn) => fn());
     };
-  }, [stageMessages]);
+  }, []);
 
   useEffect(() => {
     const unlisteners: Promise<() => void>[] = [];
@@ -4302,7 +4449,7 @@ export default function App() {
    * alone.
    */
   const openSessionInFrame = useCallback(
-    async (sid: string, msgs: Message[]): Promise<boolean> => {
+    async (sid: string, msgs: Message[], hasEarlierRows = false): Promise<boolean> => {
       // Multi-session: switching is always allowed. A running reply of the
       // CURRENT conversation is handed to its background driver first; a
       // session whose turn already runs in a driver shows its live transcript
@@ -4333,7 +4480,7 @@ export default function App() {
         pendingInjectionsRef.current = [];
         setPendingInjections([]);
         currentInjectionsRef.current = [];
-        stageMessages(msgs);
+        showTranscript(msgs, hasEarlierRows);
         // Per-session draft: restore the text this conversation was holding
         // (empty for one never typed into).
         setInput(composerDraftRef.current.get(sid) ?? "");
@@ -4368,7 +4515,7 @@ export default function App() {
       handoffForegroundTurn,
       ensureDriverFor,
       resetEmbeddedAgents,
-      stageMessages,
+      showTranscript,
     ]
   );
 
@@ -4532,12 +4679,8 @@ export default function App() {
     currentTurnIdRef.current = null;
     currentUserMsgIdRef.current = userMsg.id;
 
-    // A new turn starts at the bottom of a transcript that may still be
-    // staging its older rows in batches: what is left of the chain is
-    // dropped so the rows are never spliced around a live reply. The user
-    // is at the bottom anyway — the rows above will load on the next visit.
-    stagingRef.current?.cancel();
-    stagingRef.current = null;
+    // The mounted window is left exactly as it is: the user is at the bottom,
+    // the new rows land at its end, and the older turns keep loading on scroll.
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
     // An auto-resume must not discard a draft the user is still composing.
     if (!autoResume) {
@@ -4563,32 +4706,13 @@ export default function App() {
     // reads it back.
     beginTurnStats();
 
-    const history = [...messages, userMsg]
-      .filter((m) => !m.streaming && !m.id.startsWith("agent-progress-") && m.role !== "tool_group" && hasContextContent(m))
-      .flatMap((m) => {
-        const entry = {
-          role: m.role,
-          content: contextContent(m),
-          reasoning_content: m.reasoning_content,
-          loaded_skills: loadedSkillsOfMessage(m),
-        };
-        // A mid-turn injection was a real user message the model answered
-        // after seeing. History replays it as its own user turn directly
-        // before the assistant reply, because one stored assistant row
-        // covers the whole multi-request turn.
-        const injections = m.role === "assistant" ? m.injections ?? [] : [];
-        return [
-          ...injections.map((injection) => ({
-            role: "user" as const,
-            content: injection.text,
-            reasoning_content: undefined,
-            loaded_skills: undefined,
-          })),
-          entry,
-        ];
-      });
-
-    pendingTurnWriteRef.current = saveHistory(
+    // The turn's context is the *stored* transcript, so the row this turn ends
+    // at has to exist before the request goes out: `chat_completion` is handed
+    // its id and reads the conversation itself (`src-tauri/src/turn_context.rs`)
+    // instead of receiving every message here. That is what keeps a long
+    // conversation from crossing the IPC on each turn.
+    let writeError = "";
+    const turnWrite = saveHistory(
       sessionId,
       "user",
       serializeContentForDb(apiContent),
@@ -4599,7 +4723,13 @@ export default function App() {
       setMessages((prev) =>
         prev.map((m) => (m.id === userMsg.id ? { ...m, dbId } : m))
       );
-    }).catch(console.error);
+      return dbId;
+    }).catch((err) => {
+      writeError = String(err);
+      console.error(err);
+      return undefined;
+    });
+    pendingTurnWriteRef.current = turnWrite;
 
     // This conversation now runs with this pair: remember it, so leaving and
     // coming back (with the turn still running, or already over) restores it
@@ -4612,7 +4742,19 @@ export default function App() {
     let accumulatedContent = "";
     let accumulatedReasoning = "";
 
-    const cleanup = await chatCompletion(history, activeSkillIds, sessionId, selectedModel, {      onToken(token) {
+    // A turn whose own message could not be stored has no context to run on —
+    // the model would answer the previous question. Drop the bubbles, hand the
+    // draft back and say why, rather than send a truncated history.
+    const contextRowId = await turnWrite;
+    if (contextRowId === undefined) {
+      setMessages((prev) => prev.filter((m) => m.id !== userMsg.id && m.id !== assistantId));
+      setStreaming(false);
+      setInput(rawText);
+      setError(t("app.turnWriteFailed", { error: writeError }));
+      return;
+    }
+
+    const cleanup = await chatCompletion([], activeSkillIds, sessionId, selectedModel, {      onToken(token) {
         accumulatedContent += token;
         // Never surface a control marker: both are the last thing the model
         // writes, so trimming one the moment it completes keeps the live
@@ -4821,7 +4963,7 @@ export default function App() {
         setStreaming(false);
         cleanupRef.current = null;
       },
-    }, useAgentsEnabled, autoPlanEnabled, embeddedAgentIds, currentTurnIdRef);
+    }, useAgentsEnabled, autoPlanEnabled, embeddedAgentIds, currentTurnIdRef, false, contextRowId);
 
     cleanupRef.current = cleanup;
     abandonTurnRef.current = cleanup.abandon;
@@ -4993,8 +5135,11 @@ export default function App() {
           return (await ensureDriverFor(sid).catch(() => null)) ? "attached" : refuse();
         }
 
-        const rows = await loadSessionMessages(sid).catch(() => []);
-        const persisted = recordsToMessages(rows);
+        // The newest page, not the whole conversation: this becomes the driver's
+        // transcript (what the frame shows when the reader switches to it), and
+        // the model's context is read from the same table by the turn itself.
+        const tail = await loadSessionMessagePage(sid).catch(() => null);
+        const persisted = recordsToMessages(tail?.messages ?? []);
         // The conversation's own model, not this window's pick: a resume has to
         // run on the pair the conversation was started with (a pinned model
         // refuses anything else). Only a chat this window has never seen needs
@@ -5024,29 +5169,13 @@ export default function App() {
         const dbId = await saveHistory(sid, "user", serializeContentForDb(apiContent)).catch(
           () => undefined
         );
-        if (dbId !== undefined) userMsg.dbId = dbId;
+        // That row is also the turn's context (`contextRowId`): the backend reads
+        // the conversation up to it. A write that failed would leave the model
+        // answering the previous question, so the send is refused instead.
+        if (dbId === undefined) return refuse();
+        userMsg.dbId = dbId;
 
         const messagesForTurn = [...persisted, userMsg, assistantMsg];
-        const history = messagesForTurn
-          .filter((m) => !m.streaming && m.role !== "tool_group" && hasContextContent(m))
-          .flatMap((m) => {
-            const entry = {
-              role: m.role,
-              content: contextContent(m),
-              reasoning_content: m.reasoning_content,
-              loaded_skills: loadedSkillsOfMessage(m),
-            };
-            const injections = m.role === "assistant" ? m.injections ?? [] : [];
-            return [
-              ...injections.map((injection) => ({
-                role: "user" as const,
-                content: injection.text,
-                reasoning_content: undefined,
-                loaded_skills: undefined,
-              })),
-              entry,
-            ];
-          });
 
         const turnId = newTurnId();
         const driver = new BackgroundTurnDriver(driverHost, sid, turnId);
@@ -5082,7 +5211,7 @@ export default function App() {
         let refusedAtStart = false;
         try {
           const handle = await chatCompletion(
-            history,
+            [],
             activeSkillIds,
             sid,
             model || undefined,
@@ -5107,6 +5236,7 @@ export default function App() {
             // The driver owns the transcript and no bubble is live, so the
             // humanising cadence would be work nobody sees.
             true,
+            dbId,
           );
           if (refusedAtStart) {
             unwireDriver(sid, driver);
@@ -5302,31 +5432,36 @@ export default function App() {
       effort: reasoningEfforts[selectedModel] ?? "",
     });
 
-    const history = retryBase
-      .filter((m) => !m.streaming && m.role !== "tool_group" && hasContextContent(m))
-      .flatMap((m) => {
-        const entry = {
-          role: m.role,
-          content: contextContent(m),
-          reasoning_content: m.reasoning_content,
-          loaded_skills: loadedSkillsOfMessage(m),
-        };
-        const injections = m.role === "assistant" ? m.injections ?? [] : [];
-        return [
-          ...injections.map((injection) => ({
-            role: "user" as const,
-            content: injection.text,
-            reasoning_content: undefined,
-            loaded_skills: undefined,
-          })),
-          entry,
-        ];
-      });
+    // The retried message has to be a stored row: the turn's context is read
+    // from the transcript (see `contextRowId`), and a first send whose row never
+    // landed is exactly what this retry can repair on the way — the row is also
+    // what a reload expects to find.
+    let contextRowId = retriedUser.dbId;
+    if (contextRowId === undefined) {
+      try {
+        const stored = await saveHistory(
+          sessionId,
+          "user",
+          serializeContentForDb(retriedUser.content),
+          undefined,
+          undefined,
+          retriedUser.attachments,
+        );
+        contextRowId = stored;
+        setMessages((prev) =>
+          prev.map((m) => (m.id === retriedUser.id ? { ...m, dbId: stored } : m)),
+        );
+      } catch (err) {
+        setStreaming(false);
+        setError(t("app.turnWriteFailed", { error: String(err) }));
+        return;
+      }
+    }
 
     let accumulatedContent = "";
     let accumulatedReasoning = "";
 
-    const cleanup = await chatCompletion(history, activeSkillIds, sessionId, selectedModel, {
+    const cleanup = await chatCompletion([], activeSkillIds, sessionId, selectedModel, {
       onToken(token) {
         accumulatedContent += token;
         // Never surface a control marker: both are the last thing the model
@@ -5532,7 +5667,7 @@ export default function App() {
         setStreaming(false);
         cleanupRef.current = null;
       },
-    }, useAgentsEnabled, autoPlanEnabled, undefined, currentTurnIdRef);
+    }, useAgentsEnabled, autoPlanEnabled, undefined, currentTurnIdRef, false, contextRowId);
 
     cleanupRef.current = cleanup;
     abandonTurnRef.current = cleanup.abandon;

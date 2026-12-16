@@ -161,6 +161,10 @@ src-tauri/
     logs.rs                #   interaction log: payload packing, the prompt chain, compaction
                            #     and retention (the `api_requests` table lives with it)
     monitor.rs             #   what the Monitor panel reads: interaction queries, session stats
+    archive.rs             #   the turn archive: a derived projection of `history` into
+                           #     turn_message / turn_reasoning / turn_toolcall / turn_context,
+                           #     written with the row and read by the transcript page
+    archive_tests.rs       #   its test module (`#[cfg(test)]`), next to the code it covers
     tests.rs               #   the storage test module (`#[cfg(test)] mod tests;`)
                            #   Layering: `db/` never imports `tools/`, `llm_*` or
                            #   `plugins/` — a side effect that must sit inside a

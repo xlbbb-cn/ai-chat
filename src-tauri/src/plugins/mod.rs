@@ -41,7 +41,6 @@ pub mod runtime;
 #[cfg(test)]
 mod tests;
 pub mod tool;
-pub mod transcript;
 
 pub use bus::{BusRecord, PluginBus, Reply};
 pub use instance::{Instance, InstanceState};

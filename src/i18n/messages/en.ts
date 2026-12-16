@@ -289,6 +289,8 @@ const en = {
       "Context usage: {percent}% · cache hit {cachePercent}%",
 
     generationStopped: "[Generation stopped]",
+    turnWriteFailed:
+      "This message could not be stored in the conversation, so the turn was not sent (the model's history is read from the stored transcript — without this row it would answer the previous question): {error}",
     turnLostEvent:
       "This turn ended in the backend without a terminal event, so it was closed here. What had already been generated is kept.",
 

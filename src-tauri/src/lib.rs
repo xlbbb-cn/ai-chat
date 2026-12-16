@@ -70,6 +70,7 @@ mod takeover;
 mod tools;
 mod topic;
 mod turn;
+mod turn_context;
 mod update;
 
 // The guard family lives under `turn::guard` (class-organized tree); the
@@ -1746,6 +1747,9 @@ pub fn run() {
             ipc::history::save_history,
             ipc::history::list_history_sessions,
             ipc::history::load_session_messages,
+            ipc::history::load_session_messages_page,
+            ipc::history::load_row_reasoning,
+            ipc::history::load_row_tool_calls,
             ipc::history::delete_history,
             ipc::history::delete_message,
             ipc::history::delete_messages_after,

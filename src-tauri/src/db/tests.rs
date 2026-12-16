@@ -36,6 +36,10 @@ fn test_conn() -> Connection {
         [],
     )
     .unwrap();
+    // The turn archive is deliberately *not* created here: this schema is the
+    // one a reader has to cope with when the projection is missing (a database
+    // an older build wrote, a backfill that has not run yet), and the page read
+    // must fall back rather than fail. Archive tests open `open_memory_db()`.
     conn
 }
 
@@ -45,6 +49,165 @@ fn insert(conn: &Connection, session_id: &str, role: &str, content: &str) {
         rusqlite::params![session_id, role, content],
     )
     .unwrap();
+}
+
+/// Same as [`insert`], returning the row id a paging caller would hold.
+fn insert_id(conn: &Connection, session_id: &str, role: &str, content: &str) -> i64 {
+    insert(conn, session_id, role, content);
+    conn.last_insert_rowid()
+}
+
+/// A page is the newest rows, oldest first — the order the transcript mounts —
+/// and it says whether an older page exists above it.
+#[test]
+fn a_transcript_page_is_the_newest_rows_oldest_first() {
+    let conn = test_conn();
+    // All user rows on purpose: this test is about paging, not turn alignment.
+    for index in 1..=6 {
+        insert(&conn, "s1", "user", &format!("m{index}"));
+    }
+
+    let page = query_session_messages_page(&conn, "s1", None, 3).unwrap();
+    let texts: Vec<&str> = page.messages.iter().map(|row| row.content.as_str()).collect();
+    assert_eq!(texts, vec!["m4", "m5", "m6"]);
+    assert!(page.has_more);
+
+    let head = query_session_messages_page(&conn, "s1", Some(page.messages[0].id), 3).unwrap();
+    let texts: Vec<&str> = head.messages.iter().map(|row| row.content.as_str()).collect();
+    assert_eq!(texts, vec!["m1", "m2", "m3"]);
+    assert!(!head.has_more);
+
+    // A conversation that fits in one page, and an unknown session.
+    assert!(!query_session_messages_page(&conn, "s1", None, 50).unwrap().has_more);
+    let empty = query_session_messages_page(&conn, "nope", None, 5).unwrap();
+    assert!(empty.messages.is_empty() && !empty.has_more);
+}
+
+/// A page never opens with an answer whose question is above the window: the
+/// user row that started that turn is pulled in with it.
+#[test]
+fn a_page_pulls_in_the_question_of_its_first_turn() {
+    let conn = test_conn();
+    insert_id(&conn, "s1", "user", "u1");
+    insert_id(&conn, "s1", "assistant", "a1");
+    insert_id(&conn, "s1", "user", "u2");
+    insert_id(&conn, "s1", "assistant", "a2");
+    insert_id(&conn, "s1", "user", "u3");
+    insert_id(&conn, "s1", "assistant", "a3");
+
+    // The newest three rows start on `a2`; `u2` comes with it.
+    let page = query_session_messages_page(&conn, "s1", None, 3).unwrap();
+    let texts: Vec<&str> = page.messages.iter().map(|row| row.content.as_str()).collect();
+    assert_eq!(texts, vec!["u2", "a2", "u3", "a3"]);
+    assert!(page.has_more);
+}
+
+/// Walking the pages up must cover the transcript exactly once, in order.
+#[test]
+fn walking_pages_up_covers_every_row_once() {
+    let conn = test_conn();
+    let mut expected: Vec<i64> = Vec::new();
+    for turn in 0..7 {
+        expected.push(insert_id(&conn, "s1", "user", &format!("u{turn}")));
+        expected.push(insert_id(&conn, "s1", "assistant", &format!("a{turn}")));
+    }
+
+    let mut seen: Vec<i64> = Vec::new();
+    let mut before: Option<i64> = None;
+    for _ in 0..20 {
+        let page = query_session_messages_page(&conn, "s1", before, 3).unwrap();
+        assert!(!page.messages.is_empty(), "a page with has_more must not be empty");
+        seen.splice(0..0, page.messages.iter().map(|row| row.id));
+        if !page.has_more {
+            break;
+        }
+        before = page.messages.first().map(|row| row.id);
+    }
+    assert_eq!(seen, expected);
+}
+
+/// An assistant-only prefix (a transcript whose first user row was deleted) has
+/// no turn to pull in — the page is handed over as it stands.
+#[test]
+fn a_missing_turn_start_does_not_swallow_the_page() {
+    let conn = test_conn();
+    insert_id(&conn, "s1", "assistant", "orphan-a");
+    insert_id(&conn, "s1", "assistant", "orphan-b");
+
+    let page = query_session_messages_page(&conn, "s1", None, 5).unwrap();
+    let texts: Vec<&str> = page.messages.iter().map(|row| row.content.as_str()).collect();
+    assert_eq!(texts, vec!["orphan-a", "orphan-b"]);
+    assert!(!page.has_more);
+}
+
+/// The turn context is every row up to and including the user message being
+/// answered — no row after it, and nothing missing.
+#[test]
+fn the_turn_context_stops_at_the_row_it_names() {
+    let conn = test_conn();
+    insert_id(&conn, "s1", "user", "u1");
+    insert_id(&conn, "s1", "assistant", "a1");
+    let up_to = insert_id(&conn, "s1", "user", "u2");
+    insert_id(&conn, "s1", "assistant", "a2");
+    insert_id(&conn, "other", "user", "elsewhere");
+
+    let rows = query_turn_context(&conn, "s1", up_to).unwrap();
+    let texts: Vec<&str> = rows.iter().map(|row| row.content.as_str()).collect();
+    assert_eq!(texts, vec!["u1", "a1", "u2"]);
+}
+
+/// Read and mapping together: what the model receives for a stored turn is the
+/// transcript the window used to assemble by hand — the stop marker gone, the
+/// injection replayed as a user message ahead of its turn, the skill named, an
+/// interrupted turn that produced nothing dropped, and the attachments column
+/// (never read by a turn) absent.
+#[test]
+fn the_turn_context_reaches_the_model_in_the_window_shape() {
+    let conn = test_conn();
+    insert_id(&conn, "s1", "user", "draw it");
+    conn.execute(
+        "INSERT INTO history (session_id, role, content, reasoning_content, tool_calls, injections) VALUES (?1, 'assistant', ?2, ?3, ?4, ?5)",
+        rusqlite::params![
+            "s1",
+            "half an answer\n\n[Generation stopped]",
+            "",
+            r#"[{"name":"use_skill","skill_name":"code-review"}]"#,
+            r#"[{"id":"i1","text":"and make it blue"}]"#,
+        ],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO history (session_id, role, content, status) VALUES (?1, 'assistant', '', 'error')",
+        rusqlite::params!["s1"],
+    )
+    .unwrap();
+    let up_to = insert_id(&conn, "s1", "user", "thanks");
+
+    let rows = query_turn_context(&conn, "s1", up_to).unwrap();
+    let messages = crate::turn_context::build_messages(&rows);
+    let shape: Vec<(String, String)> = messages
+        .iter()
+        .map(|message| {
+            let text = match &message.content {
+                serde_json::Value::String(text) => text.clone(),
+                other => other.to_string(),
+            };
+            (message.role.clone(), text)
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        vec![
+            ("user".to_string(), "draw it".to_string()),
+            ("user".to_string(), "and make it blue".to_string()),
+            ("assistant".to_string(), "half an answer".to_string()),
+            ("user".to_string(), "thanks".to_string()),
+        ]
+    );
+    assert_eq!(
+        messages[2].loaded_skills.as_deref(),
+        Some(["code-review".to_string()].as_slice())
+    );
 }
 
 /// The session-scoped tables `purge_session_rows` walks, in the shape

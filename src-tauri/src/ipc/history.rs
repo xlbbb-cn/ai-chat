@@ -74,6 +74,65 @@ pub(crate) fn load_session_messages(
     crate::db::load_session_messages(session_id, state)
 }
 
+/// One page of a conversation, oldest first — what the chat view mounts.
+///
+/// `before_id` is the oldest row the caller already holds (`null` for the
+/// newest page), `limit` defaults to a screenful of turns. A page is
+/// turn-aligned, so it never opens with the answer to a question above it.
+#[tauri::command]
+pub(crate) fn load_session_messages_page(
+    session_id: String,
+    before_id: Option<i64>,
+    limit: Option<usize>,
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<crate::db::SessionMessagesPage, String> {
+    crate::db::load_session_messages_page(session_id, before_id, limit, state)
+}
+
+/// The full thinking text of one stored row.
+///
+/// The transcript page hands over a character count and a head instead of the
+/// text (see `db::archive`): the body is only needed once the reader opens the
+/// collapsed card, and it is the largest payload a turn stores. `None` means
+/// the row never had one — an assistant turn that did not think.
+#[tauri::command]
+pub(crate) fn load_row_reasoning(
+    row_id: i64,
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<Option<String>, String> {
+    let db = crate::db::lock_db(&state);
+    crate::db::read_reasoning(&db, row_id).map_err(|e| e.to_string())
+}
+
+/// The full tool-call list of one stored row.
+///
+/// The transcript page sends a digest instead — one `[status, kind, tool,
+/// action]` per call plus the newest call in full — because a closed tool group
+/// only draws those. The list itself arrives the first time the group is opened
+/// and is the stored string verbatim, so every field of every entry survives.
+#[tauri::command]
+pub(crate) fn load_row_tool_calls(
+    row_id: i64,
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<Option<String>, String> {
+    let db = crate::db::lock_db(&state);
+    crate::db::read_tool_calls(&db, row_id).map_err(|e| e.to_string())
+}
+
+/// The bridge's page read: complete rows, unlike the transcript's.
+///
+/// Deliberately not a webview command — the app calls
+/// `load_session_messages_page` (the slim one) and only the plugin bridge
+/// dispatches here, under that same method name.
+pub(crate) fn load_session_messages_page_full(
+    session_id: String,
+    before_id: Option<i64>,
+    limit: Option<usize>,
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<crate::db::SessionMessagesPage, String> {
+    crate::db::load_session_messages_page_full(session_id, before_id, limit, state)
+}
+
 #[tauri::command]
 pub(crate) fn delete_history(
     session_id: String,

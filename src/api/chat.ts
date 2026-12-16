@@ -89,6 +89,14 @@ export async function chatCompletion(
    * stays wired — `done` / `error` are what close this handle.
    */
   headless?: boolean,
+  /**
+   * The stored row this turn's context ends at: the user message that was just
+   * written. Passing it means the backend reads the conversation from the
+   * database instead of receiving it here (`messages` is then ignored), which
+   * is what a long conversation needs — sending a few thousand rows over the
+   * IPC on every turn is the cost this removes.
+   */
+  contextRowId?: number,
 ): Promise<TurnHandle> {
   const unlisteners: UnlistenFn[] = [];
 
@@ -249,6 +257,7 @@ export async function chatCompletion(
       autoPlan: autoPlan ?? true,
       embeddedAgentIds: embeddedAgentIds ?? [],
       turnId,
+      contextRowId: contextRowId ?? null,
     });
   } catch (err) {
     finish(String(err));

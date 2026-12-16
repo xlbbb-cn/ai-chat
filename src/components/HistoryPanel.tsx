@@ -1,8 +1,9 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { listHistorySessions, loadSessionMessages, deleteHistory, listSessionMeta, updateSessionMeta } from "../api";
+import { listHistorySessions, loadSessionMessagePage, deleteHistory, listSessionMeta, updateSessionMeta } from "../api";
 import type { HistorySessionSummary, SessionActivityView, SessionMeta } from "../api";
 import { recordsToMessages, parseStoredContent } from "../historyRows";
 import type { Message } from "../types";
+import { TRANSCRIPT_TAIL_ROWS } from "../utils/transcriptPage";
 import { useI18n, type Locale, type MessageKey } from "../i18n";
 import {
   FontAwesomeIcon,
@@ -23,7 +24,11 @@ import "./HistoryPanel.css";
 
 interface Props {
   currentSessionId: string;
-  onLoad: (sessionId: string, messages: Message[]) => void;
+  /**
+   * Hand one conversation to the app: its newest page, plus whether rows exist
+   * above it (those are read as the reader scrolls up, not here).
+   */
+  onLoad: (sessionId: string, messages: Message[], hasEarlier: boolean) => void;
   /**
    * Bumped by the parent when the active workspace changed: the history
    * database lives inside the workspace (`<workspace>/.data/chat.db`), so the
@@ -366,14 +371,18 @@ export function HistoryPanel({
     setRenameDraft("");
   }
 
-  /** Fetch one session's complete message list and hand it to the app. */
+  /** Fetch one session's newest page and hand it to the app. */
   async function handleLoad(sessionId: string) {
     if (loadingSessionId) return;
 
     setLoadingSessionId(sessionId);
     try {
-      const sessionRecords = await loadSessionMessages(sessionId);
-      onLoad(sessionId, recordsToMessages(sessionRecords));
+      // The newest page, not the whole conversation: switching to a long one
+      // must not read (mount) every row before it can be shown. The model's
+      // context does not travel through this array any more — the backend reads
+      // it from the same table — so a page is all the frame needs.
+      const page = await loadSessionMessagePage(sessionId, undefined, TRANSCRIPT_TAIL_ROWS);
+      onLoad(sessionId, recordsToMessages(page.messages), page.has_more);
     } catch (err) {
       console.error("Failed to load session messages:", err);
     } finally {

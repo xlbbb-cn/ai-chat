@@ -361,6 +361,116 @@ fn init_schema(db: &Connection) -> rusqlite::Result<()> {
          ON agent_tasks (mission_id, status)",
         [],
     )?;
+    // ─── The turn archive: a derived, read-shaped projection of `history` ────
+    //
+    // `history` stays the write-of-record and is **never altered here**: an
+    // older build opening this file simply ignores the four tables below, and
+    // every reader in this build falls back to the row when an anchor is
+    // missing (`db::archive`). What the projection buys is narrow and
+    // deliberate — a stored turn keeps its thinking text as a deflated blob
+    // (measured: ~10 KB each on this workspace's own database) and its
+    // tool-call list as one JSON array, and both used to be inflated to draw a
+    // *collapsed* card and to re-derive one list of skill names.
+    //
+    // Nothing heavy is copied. `turn_reasoning` keeps a character count and a
+    // head (the collapsed card's peek) and the text itself stays in `history`;
+    // `turn_message` is the anchor every other table hangs off, which is also
+    // what makes "not archived yet" a single anti-join and the backfill
+    // resumable. Only `turn_toolcall` duplicates data, and only the small
+    // display fields of one call per row.
+    //
+    // Keep these four `CREATE TABLE IF NOT EXISTS` statements additive: no
+    // `ALTER TABLE history`, no new column on an existing table. That rule is
+    // what makes the archive safe to add to a database another build is using.
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS turn_message (\
+            row_id INTEGER PRIMARY KEY, \
+            session_id TEXT NOT NULL, \
+            turn_id TEXT, \
+            role TEXT NOT NULL, \
+            chars INTEGER NOT NULL DEFAULT 0, \
+            parts INTEGER NOT NULL DEFAULT 0, \
+            archived_at DATETIME DEFAULT CURRENT_TIMESTAMP\
+        )",
+        [],
+    )?;
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_turn_message_session \
+         ON turn_message (session_id, row_id)",
+        [],
+    )?;
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS turn_reasoning (\
+            row_id INTEGER PRIMARY KEY, \
+            session_id TEXT NOT NULL, \
+            turn_id TEXT, \
+            chars INTEGER NOT NULL DEFAULT 0, \
+            peek TEXT\
+        )",
+        [],
+    )?;
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_turn_reasoning_session \
+         ON turn_reasoning (session_id, row_id)",
+        [],
+    )?;
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS turn_toolcall (\
+            row_id INTEGER NOT NULL, \
+            seq INTEGER NOT NULL, \
+            session_id TEXT NOT NULL, \
+            turn_id TEXT, \
+            task_id TEXT, \
+            agent_name TEXT, \
+            agent_index INTEGER, \
+            kind TEXT, \
+            description TEXT, \
+            status TEXT, \
+            tool TEXT, \
+            action TEXT, \
+            blocked_reason TEXT, \
+            summary TEXT, \
+            error TEXT, \
+            started_at INTEGER, \
+            activity TEXT, \
+            skill_name TEXT, \
+            background INTEGER NOT NULL DEFAULT 0, \
+            cwd TEXT, \
+            mbus TEXT, \
+            outcome TEXT, \
+            PRIMARY KEY (row_id, seq)\
+        )",
+        [],
+    )?;
+    // `(session_id, row_id, seq)` is the page read. `skill_name` is stored but
+    // not indexed yet: nothing in this build reads it (the model context still
+    // derives `loaded_skills` from `history`, on purpose — see `db::archive`),
+    // and an index no query uses is write cost for nothing.
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_turn_toolcall_session \
+         ON turn_toolcall (session_id, row_id, seq)",
+        [],
+    )?;
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS turn_context (\
+            row_id INTEGER PRIMARY KEY, \
+            session_id TEXT NOT NULL, \
+            turn_id TEXT, \
+            injections TEXT, \
+            attachments TEXT, \
+            error TEXT, \
+            status TEXT, \
+            usage_meta TEXT, \
+            injected_count INTEGER NOT NULL DEFAULT 0, \
+            loaded_skills TEXT\
+        )",
+        [],
+    )?;
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_turn_context_session \
+         ON turn_context (session_id, row_id)",
+        [],
+    )?;
     verify_schema(db)?;
     Ok(())
 }
@@ -414,6 +524,36 @@ fn verify_schema(db: &Connection) -> rusqlite::Result<()> {
         ("session_summaries", &["boundary_text"]),
         ("agent_missions", &["help_notes", "bus_id"]),
         ("open_turns", &["turn_id", "session_id", "model", "owner", "started_at"]),
+        (
+            "turn_message",
+            &["row_id", "session_id", "turn_id", "role", "chars", "parts"],
+        ),
+        (
+            "turn_reasoning",
+            &["row_id", "session_id", "turn_id", "chars", "peek"],
+        ),
+        (
+            "turn_toolcall",
+            &[
+                "row_id",
+                "seq",
+                "session_id",
+                "tool",
+                "status",
+                "skill_name",
+                "outcome",
+            ],
+        ),
+        (
+            "turn_context",
+            &[
+                "row_id",
+                "session_id",
+                "injections",
+                "attachments",
+                "loaded_skills",
+            ],
+        ),
     ];
 
     for (table, columns) in REQUIRED {
@@ -468,6 +608,8 @@ mod logs;
 mod monitor;
 mod turns;
 
+mod archive;
+pub(crate) use archive::*;
 pub(crate) use history::*;
 pub(crate) use logs::*;
 pub(crate) use monitor::*;
@@ -493,4 +635,7 @@ pub(crate) fn budget_guard() -> std::sync::MutexGuard<'static, ()> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod archive_tests;
 
