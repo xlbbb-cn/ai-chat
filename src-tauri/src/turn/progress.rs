@@ -14,7 +14,12 @@ use serde_json::Value;
 /// Token accounting accumulated across every request of one turn. Mirrors what
 /// the frontend's turn-stats footer sums from `chat-usage`, so a re-attached
 /// transcript can seed the same figures instead of restarting from zero.
-#[derive(Debug, Default, Clone)]
+///
+/// This is also the serialized `TurnSnapshot::usage`, and `Copy` is what lets a
+/// snapshot take the numbers by value. The accumulator and the wire form are
+/// the same five fields; a second struct for them was a field-by-field copy
+/// waiting to drift.
+#[derive(Debug, Default, Clone, Copy, Serialize)]
 pub struct TurnUsage {
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
@@ -48,16 +53,6 @@ pub struct TurnInboxItem {
     pub created_at_ms: i64,
 }
 
-/// Serializable form of [`TurnUsage`].
-#[derive(Debug, Clone, Copy, Default, Serialize)]
-pub struct TurnUsageSnapshot {
-    pub prompt_tokens: u64,
-    pub completion_tokens: u64,
-    pub cached_tokens: u64,
-    pub requests: u32,
-    pub cache_reported: bool,
-}
-
 /// Everything a re-attaching webview needs to rebuild the live assistant row
 /// of a turn that kept running while another conversation was in front.
 #[derive(Debug, Clone, Serialize)]
@@ -74,7 +69,7 @@ pub struct TurnSnapshot {
     pub reasoning: String,
     pub tool_calls: Vec<Value>,
     pub injections: Vec<Value>,
-    pub usage: TurnUsageSnapshot,
+    pub usage: TurnUsage,
 }
 
 /// Write side of a turn's live progress snapshot.
@@ -92,9 +87,10 @@ pub trait TurnProgressSink: Send + Sync {
 }
 
 /// Unix milliseconds, the turn family's timestamp unit.
+///
+/// The one clock read lives in [`crate::util::now_ms`]; this is the turn
+/// family's name for it, so call sites keep reading in their own vocabulary
+/// while the crate holds a single copy of the arithmetic.
 pub fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as i64)
-        .unwrap_or(0)
+    crate::util::now_ms()
 }

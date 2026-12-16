@@ -38,20 +38,23 @@ pub mod registry;
 pub(crate) use lifecycle::end_turn_cleanup;
 pub(crate) use lifecycle::TurnEndGuard;
 pub use progress::{
-    now_ms, TurnInboxItem, TurnProgress, TurnProgressSink, TurnSnapshot, TurnUsageSnapshot,
+    now_ms, TurnInboxItem, TurnProgress, TurnProgressSink, TurnSnapshot, TurnUsage,
 };
 pub use registry::{
     default_max_concurrent_turns, ActiveTurnInfo, TurnRegistry, DEFAULT_MAX_CONCURRENT_TURNS,
-    MAX_CONCURRENT_TURNS, Refusal, StartRefused,
+    MAX_CONCURRENT_TURNS, Refusal, StartRefused, TurnSpec,
 };
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-/// How a turn ended — the same one-way transition that sets `announced`, kept
-/// separately because the transcript the backend stores on the way out has to
-/// know *which* terminal event left (an answer and a failure store different
-/// rows).
+/// How a turn ended. The `ending` atomic on the base is the turn's **only**
+/// record of whether its end left for the webview and of which one;
+/// `announced()` is derived from it, because a separate flag could only ever
+/// disagree with the ending by being written apart from it. The transcript the
+/// backend stores on the way out needs to know *which* terminal event left (an
+/// answer and a failure store different rows), so the distinction lives here
+/// instead of in a boolean.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TurnEnding {
     /// The turn never announced an end: still running, or unwound.
@@ -93,13 +96,13 @@ pub struct LlmTurn {
     progress: Arc<Mutex<TurnProgress>>,
     inbox: Mutex<Inbox>,
     budget: Mutex<TurnBudget>,
-    /// Whether the turn's end ever left for the webview — a terminal
-    /// `chat-done` / `chat-error`, or the rejected invoke the frontend settles
-    /// on. `TurnEndGuard` reads it on the unwind path: a turn that dies
-    /// without announcing leaves the foreground waiting for an event that can
-    /// never arrive, and nothing else would ever clear its streaming state.
-    announced: AtomicBool,
-    /// See [`TurnEnding`].
+    /// How the turn ended — the only record of whether its end ever left for
+    /// the webview (a terminal `chat-done` / `chat-error`), and of which. One
+    /// atomic rather than a flag beside an ending: the two are written by the
+    /// same three call sites and would only ever drift apart. `TurnEndGuard`
+    /// reads it on the unwind path: a turn that dies without announcing leaves
+    /// the foreground waiting for an event that can never arrive, and nothing
+    /// else would ever clear its streaming state. See [`TurnEnding`].
     ending: AtomicU8,
     /// Proof that something still works on this turn. See [`Liveness`].
     liveness: Mutex<Liveness>,
@@ -170,14 +173,15 @@ impl Inbox {
 }
 
 impl LlmTurn {
-    pub(crate) fn new(
-        app: AppHandle,
-        session_id: &str,
-        window_id: u64,
-        turn_id: &str,
-        model: &str,
-        config: AppConfig,
-    ) -> Self {
+    pub(crate) fn new(spec: registry::TurnSpec<'_>) -> Self {
+        let registry::TurnSpec {
+            app,
+            session_id,
+            window_id,
+            turn_id,
+            model,
+            config,
+        } = spec;
         let budget = TurnBudget::new(
             config.main_agent_max_rounds,
             config.main_agent_max_tool_calls,
@@ -197,7 +201,6 @@ impl LlmTurn {
                 items: Vec::new(),
             }),
             budget: Mutex::new(budget),
-            announced: AtomicBool::new(false),
             ending: AtomicU8::new(ENDING_UNANNOUNCED),
             liveness: Mutex::new(Liveness {
                 token: Some(Arc::new(())),
@@ -330,9 +333,7 @@ impl LlmTurn {
     /// Emit `chat-done` for this turn. The inbox closes first: nothing
     /// accepted after this point could reach another request.
     pub fn emit_done(&self) {
-        self.close_inbox();
-        self.announced.store(true, Ordering::SeqCst);
-        self.ending.store(ENDING_ANSWERED, Ordering::SeqCst);
+        self.seal(ENDING_ANSWERED);
         crate::events::emit(
             &self.app,
             events::CHAT_DONE,
@@ -346,9 +347,7 @@ impl LlmTurn {
     /// Emit `chat-error` for this turn. Like `emit_done`, this is an end-of-turn
     /// announcement, so the inbox closes before the UI drops the row.
     pub fn emit_error(&self, error: &str) {
-        self.close_inbox();
-        self.announced.store(true, Ordering::SeqCst);
-        self.ending.store(ENDING_FAILED, Ordering::SeqCst);
+        self.seal(ENDING_FAILED);
         crate::events::emit(
             &self.app,
             events::CHAT_ERROR,
@@ -360,10 +359,20 @@ impl LlmTurn {
         );
     }
 
-    /// True once this turn's end was announced to the webview. The guard that
-    /// closes a turn reads it to tell "ended" from "died without a word".
+    /// Close the turn for good: nothing more can be injected, and the ending is
+    /// recorded before the terminal event leaves, so a reader that sees the
+    /// event also sees how the turn ended.
+    fn seal(&self, ending: u8) {
+        self.close_inbox();
+        self.ending.store(ending, Ordering::SeqCst);
+    }
+
+    /// True once this turn's end was announced to the webview — the same fact
+    /// as "the ending is not `Unannounced`", which is why it is derived instead
+    /// of stored. The guard that closes a turn reads it to tell "ended" from
+    /// "died without a word".
     pub fn announced(&self) -> bool {
-        self.announced.load(Ordering::SeqCst)
+        self.ending() != TurnEnding::Unannounced
     }
 
     /// How this turn ended. See [`TurnEnding`].
@@ -373,24 +382,6 @@ impl LlmTurn {
             ENDING_FAILED => TurnEnding::Failed,
             _ => TurnEnding::Unannounced,
         }
-    }
-
-    /// Record that the frontend was told this turn ended through another
-    /// channel — the rejected `chat_completion` invoke — so the end-of-turn
-    /// backstop does not report a second failure for a turn the user already
-    /// saw fail.
-    pub fn mark_announced(&self) {
-        self.announced.store(true, Ordering::SeqCst);
-        // The rejection is a failure — but a turn with `announced` set and no
-        // ending would store its partial answer as a completed row, so this only
-        // fills in an ending that is still absent: a turn that announced its own
-        // terminal event has already been settled on that one.
-        let _ = self.ending.compare_exchange(
-            ENDING_UNANNOUNCED,
-            ENDING_FAILED,
-            Ordering::SeqCst,
-            Ordering::SeqCst,
-        );
     }
 
     // ── Liveness ────────────────────────────────────────────────────────────
@@ -491,13 +482,7 @@ impl LlmTurn {
                 progress.reasoning.clone(),
                 progress.tool_calls.clone(),
                 progress.injections.clone(),
-                TurnUsageSnapshot {
-                    prompt_tokens: progress.usage.prompt_tokens,
-                    completion_tokens: progress.usage.completion_tokens,
-                    cached_tokens: progress.usage.cached_tokens,
-                    requests: progress.usage.requests,
-                    cache_reported: progress.usage.cache_reported,
-                },
+                progress.usage,
             ),
             Err(_) => (
                 String::new(),
@@ -505,7 +490,7 @@ impl LlmTurn {
                 String::new(),
                 Vec::new(),
                 Vec::new(),
-                TurnUsageSnapshot::default(),
+                TurnUsage::default(),
             ),
         };
         TurnSnapshot {

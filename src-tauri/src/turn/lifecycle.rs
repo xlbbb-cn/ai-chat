@@ -269,7 +269,7 @@ impl TurnEndGuard {
         self.app
             .state::<AppState>()
             .turns
-            .remove_if(self.turn.window_id);
+            .remove_if(&self.turn.session_id, self.turn.window_id);
         announce_end(&self.app, &self.turn);
     }
 }

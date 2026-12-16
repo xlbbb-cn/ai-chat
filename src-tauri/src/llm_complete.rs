@@ -472,14 +472,18 @@ pub(crate) async fn chat_completion(
         Ok(turn) => turn,
         // Nothing ran and nothing was cancelled: the caller retries when a slot
         // is free. Every other refusal is an error, not an outcome.
-        Err(crate::turn::StartRefused::Refused(crate::turn::Refusal::Admission {
+        // The refusal renders the user-facing sentence itself (and
+        // `StartRefused`'s `Display` delegates to it), so it is formatted rather
+        // than rebuilt: a second `Admission { running, limit }` had to be kept in
+        // step with the one the registry produced for no gain.
+        Err(err @ crate::turn::StartRefused::Refused(crate::turn::Refusal::Admission {
             running,
             limit,
         })) => {
             return Ok(StartOutcome::Admission {
                 running,
                 limit,
-                message: crate::turn::Refusal::Admission { running, limit }.to_string(),
+                message: err.to_string(),
             });
         }
         Err(err) => return Err(err.to_string()),

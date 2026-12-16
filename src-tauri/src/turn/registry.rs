@@ -120,15 +120,16 @@ fn admission(same_session: bool, running: usize, max_concurrent: u32) -> Result<
 /// database, which the db layer does under the registry lock, so it has to
 /// happen after the caller released it.
 fn reap_abandoned(map: &mut HashMap<String, Arc<LlmTurn>>) -> Vec<Arc<LlmTurn>> {
-    let lost: Vec<(String, Arc<LlmTurn>)> = map
-        .iter()
-        .filter(|(_, turn)| turn.is_abandoned())
-        .map(|(session, turn)| (session.clone(), turn.clone()))
-        .collect();
-    for (session, _) in &lost {
-        map.remove(session);
-    }
-    lost.into_iter().map(|(_, turn)| turn).collect()
+    let mut lost = Vec::new();
+    map.retain(|_, turn| {
+        if turn.is_abandoned() {
+            lost.push(turn.clone());
+            false
+        } else {
+            true
+        }
+    });
+    lost
 }
 
 /// Finish the turns a vanished task left behind, now that the slot is free.
@@ -270,6 +271,21 @@ pub struct TurnRegistry {
     inner: Mutex<HashMap<String, Arc<LlmTurn>>>,
 }
 
+/// Everything that makes a turn base, minus its admission limit.
+///
+/// Grouped rather than passed positionally: the three entry points, the private
+/// `publish` and `LlmTurn::new` all take exactly these six values, and a
+/// transposed pair of `&str`s (`session_id` / `turn_id`) would still compile.
+pub struct TurnSpec<'a> {
+    pub app: AppHandle,
+    pub session_id: &'a str,
+    /// Monotonic window id (`AppState::turn_seq`); see [`super::LlmTurn`].
+    pub window_id: u64,
+    pub turn_id: &'a str,
+    pub model: &'a str,
+    pub config: AppConfig,
+}
+
 impl TurnRegistry {
     /// Construct and publish the base for a new turn. The configuration is
     /// frozen into the base here — the turn never re-reads live config.
@@ -278,24 +294,10 @@ impl TurnRegistry {
     /// turn of the same session does not count as a new slot.
     pub fn begin(
         &self,
-        app: AppHandle,
-        session_id: &str,
-        window_id: u64,
-        turn_id: &str,
-        model: &str,
-        config: AppConfig,
+        spec: TurnSpec<'_>,
         max_concurrent: u32,
     ) -> Result<Arc<LlmTurn>, StartRefused> {
-        self.publish(
-            app,
-            session_id,
-            window_id,
-            turn_id,
-            model,
-            config,
-            max_concurrent,
-            Takeover::Supersede,
-        )
+        self.publish(spec, max_concurrent, Takeover::Supersede)
     }
 
     /// Construct and publish the base for a turn that must **not** supersede a
@@ -315,24 +317,10 @@ impl TurnRegistry {
     /// trusting the order of two registry calls.
     pub fn begin_exclusive(
         &self,
-        app: AppHandle,
-        session_id: &str,
-        window_id: u64,
-        turn_id: &str,
-        model: &str,
-        config: AppConfig,
+        spec: TurnSpec<'_>,
         max_concurrent: u32,
     ) -> Result<Arc<LlmTurn>, StartRefused> {
-        self.publish(
-            app,
-            session_id,
-            window_id,
-            turn_id,
-            model,
-            config,
-            max_concurrent,
-            Takeover::Refuse,
-        )
+        self.publish(spec, max_concurrent, Takeover::Refuse)
     }
 
     /// Adopt the reservation [`Self::begin_exclusive`] published under
@@ -350,24 +338,10 @@ impl TurnRegistry {
     /// ordinary fresh start, so the concurrency limit applies to it.
     pub fn adopt(
         &self,
-        app: AppHandle,
-        session_id: &str,
-        window_id: u64,
-        turn_id: &str,
-        model: &str,
-        config: AppConfig,
+        spec: TurnSpec<'_>,
         max_concurrent: u32,
     ) -> Result<Arc<LlmTurn>, StartRefused> {
-        self.publish(
-            app,
-            session_id,
-            window_id,
-            turn_id,
-            model,
-            config,
-            max_concurrent,
-            Takeover::Replace,
-        )
+        self.publish(spec, max_concurrent, Takeover::Replace)
     }
 
     /// The one place a base becomes the session's turn.
@@ -376,26 +350,17 @@ impl TurnRegistry {
     /// the insert happen under ONE lock — the replaced turn is told and the
     /// turns reaped on the way in are finished after it is released, because
     /// both reach the database or emit events.
-    #[allow(clippy::too_many_arguments)]
     fn publish(
         &self,
-        app: AppHandle,
-        session_id: &str,
-        window_id: u64,
-        turn_id: &str,
-        model: &str,
-        config: AppConfig,
+        spec: TurnSpec<'_>,
         max_concurrent: u32,
         takeover: Takeover,
     ) -> Result<Arc<LlmTurn>, StartRefused> {
-        let turn = Arc::new(LlmTurn::new(
-            app,
-            session_id,
-            window_id,
-            turn_id,
-            model,
-            config,
-        ));
+        // Borrowed out before the spec moves into the base: both are read again
+        // below, by the decision and by the map key.
+        let session_id = spec.session_id;
+        let turn_id = spec.turn_id;
+        let turn = Arc::new(LlmTurn::new(spec));
         let mut map = self
             .inner
             .lock()
@@ -460,30 +425,29 @@ impl TurnRegistry {
         }
     }
 
-    /// Stop the session's running turn (Stop button). Returns whether a turn
-    /// was found.
-    pub fn cancel(&self, session_id: &str) -> bool {
-        match self.inner.lock() {
-            Ok(map) => map
-                .get(session_id)
-                .map(|turn| {
-                    turn.stop();
-                })
-                .is_some(),
-            Err(_) => false,
-        }
+    /// Stop the session's running turn (Stop button) and hand back the base it
+    /// stopped; `None` = no turn was published for this session.
+    ///
+    /// The base is read and stopped under ONE lock so the caller's terminal
+    /// event names the turn that was actually stopped: with a `get` first and a
+    /// `cancel` after, a turn taking the session over in between would be the
+    /// one stopped, under the previous turn's name.
+    pub fn cancel(&self, session_id: &str) -> Option<Arc<LlmTurn>> {
+        let map = self.inner.lock().ok()?;
+        let turn = map.get(session_id)?.clone();
+        turn.stop();
+        Some(turn)
     }
 
-    /// Remove the entry whose window id is `window_id`, if it is still the
-    /// published one. A winding-down turn must never remove a newer turn that
-    /// already took the session over. Returns the removed base.
-    pub fn remove_if(&self, window_id: u64) -> Option<Arc<LlmTurn>> {
+    /// Remove the session's entry when it is still the turn with `window_id`. A
+    /// winding-down turn must never remove a newer turn that already took the
+    /// session over. Returns the removed base.
+    pub fn remove_if(&self, session_id: &str, window_id: u64) -> Option<Arc<LlmTurn>> {
         let mut map = self.inner.lock().ok()?;
-        let session = map
-            .iter()
-            .find(|(_, turn)| turn.window_id == window_id)
-            .map(|(session, _)| session.clone())?;
-        map.remove(&session)
+        match map.get(session_id) {
+            Some(turn) if turn.window_id == window_id => map.remove(session_id),
+            _ => None,
+        }
     }
 
     pub fn get(&self, session_id: &str) -> Option<Arc<LlmTurn>> {
@@ -577,6 +541,34 @@ mod tests {
         let err = admission(false, 16, 999).unwrap_err();
         assert_eq!(err, Refusal::Admission { running: 16, limit: 16 });
         assert!(err.to_string().contains("limit 16"), "{err}");
+    }
+
+    #[test]
+    fn a_refusal_renders_the_same_sentence_from_either_level() {
+        // `llm_complete` formats the `StartRefused` it matched on instead of
+        // rebuilding the `Refusal` inside it, which only holds while the outer
+        // `Display` delegates to the inner one — and the `SESSION_BUSY` prefix a
+        // plugin matches on has to survive that delegation too.
+        let admission = Refusal::Admission {
+            running: 3,
+            limit: 2,
+        };
+        assert_eq!(
+            StartRefused::Refused(Refusal::Admission {
+                running: 3,
+                limit: 2
+            })
+            .to_string(),
+            admission.to_string()
+        );
+        assert!(StartRefused::Refused(Refusal::Busy)
+            .to_string()
+            .starts_with(SESSION_BUSY));
+        // The internal refusal is an error string, not a rule.
+        assert_eq!(
+            StartRefused::Internal("lock poisoned".to_string()).to_string(),
+            "lock poisoned"
+        );
     }
 
     /// The three ownership rules, at the decision point `chat.send` relies on:

@@ -177,6 +177,7 @@ turn -> events
 turn -> llm_client
 turn -> llm_complete
 turn -> mcp
+turn -> util
 update -> events
 update -> http
 update -> util

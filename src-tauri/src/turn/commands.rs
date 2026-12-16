@@ -26,15 +26,17 @@ pub(crate) fn stop_chat_completion(
     state: State<'_, AppState>,
     session_id: String,
 ) -> bool {
-    // The base this click stops, read before the cancel: a newer turn may take
-    // the session over while this one unwinds, and the terminal event below has
-    // to name the turn the user actually stopped.
-    let stopping = state.turns.get(&session_id);
-    // `false` = no turn was published for this session. The UI uses that to
-    // drop a badge whose turn is already gone instead of pressing Stop into an
-    // empty registry forever. The teardown below still runs: whatever a dying
-    // turn left behind (background tasks, a hold, a half-done plan) must go.
-    let found = state.turns.cancel(&session_id);
+    // The base this click stops, handed over by the registry: the entry is read
+    // and stopped under ONE lock, so the terminal event below names the turn the
+    // user actually stopped even when a newer turn takes the session over while
+    // this one unwinds (reading it first and cancelling after could stop the
+    // newer turn under the previous one's name).
+    let stopping = state.turns.cancel(&session_id);
+    // `None` = no turn was published for this session. The UI uses that to drop
+    // a badge whose turn is already gone instead of pressing Stop into an empty
+    // registry forever. The teardown below still runs: whatever a dying turn
+    // left behind (background tasks, a hold, a half-done plan) must go.
+    let found = stopping.is_some();
     // Tell the interface the turn is over NOW, not when it finishes unwinding.
     // Cancel only raises a flag the turn polls at its next loop boundary, and
     // the boundary it can be sitting in is minutes wide — a provider response to
@@ -43,7 +45,7 @@ pub(crate) fn stop_chat_completion(
     // window re-attaches to all kept reporting the turn as running, while the
     // composer was already back to Send. The turn's own terminal event repeats
     // this payload; the webview settles an entry once, so the repeat is a no-op.
-    if let Some(turn) = stopping.filter(|_| found) {
+    if let Some(turn) = &stopping {
         crate::events::emit(&app, events::TURN_STATE, turn.turn_state(false));
     }
     // Background tasks must die immediately, not at the next loop iteration:
@@ -77,41 +79,22 @@ pub(crate) fn stop_chat_completion(
             );
         });
     }
-    // The plan is not running any more. While the `todos` tool is enabled the
-    // unfinished list is archived and a fresh empty one activated, so the panel
-    // hides, the next prompt carries no todo block and the goal loop has
-    // nothing to resume. With the tool disabled the list is left for a later
-    // re-enable; only the `in_progress` item, which would otherwise claim that
-    // work is still underway, goes back to `pending`.
-    let todos_enabled = todos_tool_enabled(&state);
-    let plan_update = if todos_enabled {
-        tools::todos::archive_on_stop(&app, &session_id)
-    } else {
-        tools::todos::settle_interrupted(&app, &session_id)
-    };
-    match plan_update {
-        Ok(Some(summary)) => {
+    // The plan is not running any more: the todo module decides what that means
+    // (archive it while the `todos` tool is enabled, release its interrupted
+    // item while it is not) and hands back the payload — the event name and its
+    // `type` field belong to the todo protocol, not to the Stop button.
+    match tools::todos::settle_on_stop(&app, &state, &session_id) {
+        Ok(Some(plan)) => {
             let _ = state.logger.lock().map(|logger| {
                 logger.log(
                     "INFO",
                     &format!(
                         "Stop pressed: {} todo plan of session {session_id}",
-                        if todos_enabled { "archived the" } else { "settled the" }
+                        if plan.archived { "archived the" } else { "settled the" }
                     ),
                 );
             });
-            crate::events::emit(
-                &app,
-                events::TODO_STATE,
-                serde_json::json!({
-                    // `TodoList.tsx` treats a summary in `todo_list_changed` as
-                    // the new active list (here: empty, which hides the panel).
-                    "type": if todos_enabled { "todo_list_changed" } else { "todo_state" },
-                    "list_id": summary.list_id,
-                    "session_id": summary.session_id,
-                    "summary": &summary,
-                }),
-            );
+            crate::events::emit(&app, events::TODO_STATE, plan.payload());
         }
         Ok(None) => {}
         Err(err) => {
@@ -126,25 +109,6 @@ pub(crate) fn stop_chat_completion(
         }
     }
     found
-}
-
-/// Whether the `todos` tool is offered to the model in this configuration.
-///
-/// The tools panel stores the id as `todo_list`, while `tools/schema.rs` also
-/// accepts the legacy `todo` alias; checking both keeps the Stop behaviour in
-/// step with what the model is actually given. A poisoned config lock counts as
-/// disabled, which keeps the conservative settle path.
-fn todos_tool_enabled(state: &AppState) -> bool {
-    state
-        .config
-        .lock()
-        .map(|config| {
-            config
-                .effective_tools()
-                .iter()
-                .any(|tool| tool == "todo_list" || tool == "todo")
-        })
-        .unwrap_or(false)
 }
 
 /// Push a message into the turn that is currently running for this session,

@@ -228,21 +228,40 @@ impl AppState {
         model: &str,
         config: AppConfig,
     ) -> Result<Arc<crate::turn::LlmTurn>, crate::turn::StartRefused> {
-        let window_id = self
-            .turn_seq
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let (spec, max_concurrent) = self.turn_spec(app, session_id, turn_id, model, config);
+        let base = self.turns.begin(spec, max_concurrent)?;
+        self.note_open_turn(session_id, turn_id, model);
+        Ok(base)
+    }
+
+    /// The [`crate::turn::TurnSpec`] for a new base, plus the admission limit it
+    /// is published under.
+    ///
+    /// The three entry points differ only in the takeover rule they publish
+    /// with; minting the window id and reading the limit out of the frozen
+    /// configuration is the same three lines in each, and a window id minted
+    /// twice — or a limit read after the config has moved into the spec — is
+    /// exactly the slip this keeps in one place.
+    fn turn_spec<'a>(
+        &self,
+        app: AppHandle,
+        session_id: &'a str,
+        turn_id: &'a str,
+        model: &'a str,
+        config: AppConfig,
+    ) -> (crate::turn::TurnSpec<'a>, u32) {
         let max_concurrent = config.max_concurrent_turns;
-        let base = self.turns.begin(
+        let spec = crate::turn::TurnSpec {
             app,
             session_id,
-            window_id,
+            window_id: self
+                .turn_seq
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst),
             turn_id,
             model,
             config,
-            max_concurrent,
-        )?;
-        self.note_open_turn(session_id, turn_id, model);
-        Ok(base)
+        };
+        (spec, max_concurrent)
     }
 
     /// Record a published turn in the on-disk ledger (`crate::db::open_turns`).
@@ -330,19 +349,8 @@ impl AppState {
         model: &str,
         config: AppConfig,
     ) -> Result<Arc<crate::turn::LlmTurn>, crate::turn::StartRefused> {
-        let window_id = self
-            .turn_seq
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let max_concurrent = config.max_concurrent_turns;
-        let base = self.turns.begin_exclusive(
-            app,
-            session_id,
-            window_id,
-            turn_id,
-            model,
-            config,
-            max_concurrent,
-        )?;
+        let (spec, max_concurrent) = self.turn_spec(app, session_id, turn_id, model, config);
+        let base = self.turns.begin_exclusive(spec, max_concurrent)?;
         self.note_open_turn(session_id, turn_id, model);
         Ok(base)
     }
@@ -363,19 +371,8 @@ impl AppState {
         model: &str,
         config: AppConfig,
     ) -> Result<Arc<crate::turn::LlmTurn>, crate::turn::StartRefused> {
-        let window_id = self
-            .turn_seq
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let max_concurrent = config.max_concurrent_turns;
-        let base = self.turns.adopt(
-            app,
-            session_id,
-            window_id,
-            turn_id,
-            model,
-            config,
-            max_concurrent,
-        )?;
+        let (spec, max_concurrent) = self.turn_spec(app, session_id, turn_id, model, config);
+        let base = self.turns.adopt(spec, max_concurrent)?;
         self.note_open_turn(session_id, turn_id, model);
         Ok(base)
     }

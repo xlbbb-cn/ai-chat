@@ -500,6 +500,76 @@ fn archive_on_stop_locked(
     rotate_active_list_locked(workspace, session_id, None).map(Some)
 }
 
+/// What a Stop press did to this session's plan, returned by [`settle_on_stop`].
+pub struct StopPlanUpdate {
+    /// `true` → the list was archived and a fresh empty one made active (which
+    /// hides the panel); `false` → its interrupted item went back to `pending`.
+    pub archived: bool,
+    /// The list as it stands now: the new empty one when archived, the settled
+    /// one otherwise.
+    pub summary: TodoListSummary,
+}
+
+impl StopPlanUpdate {
+    /// The `todo-state` payload for this update.
+    ///
+    /// The event name and its `type` field are the todo protocol, not the Stop
+    /// button's business: `TodoList.tsx` treats a summary carried by
+    /// `todo_list_changed` as the new active list (here: empty, which hides the
+    /// panel), while `todo_state` re-renders the list the user still has.
+    pub fn payload(&self) -> serde_json::Value {
+        json!({
+            "type": if self.archived { "todo_list_changed" } else { "todo_state" },
+            "list_id": self.summary.list_id,
+            "session_id": self.summary.session_id,
+            "summary": &self.summary,
+        })
+    }
+}
+
+/// Put this session's plan in its post-Stop state, whichever of the two that is.
+///
+/// Stop means nobody continues the plan, and what that implies depends on
+/// configuration this module owns rather than on the Stop handler: see
+/// [`archive_on_stop`] (the `todos` tool is enabled — the list goes away and the
+/// panel with it) and [`settle_interrupted`] (it is disabled — the list stays
+/// for a later re-enable and only its running item is released).
+///
+/// `Ok(None)` = there was no plan, or nothing in it needed settling, so the
+/// caller publishes nothing.
+pub fn settle_on_stop(
+    app: &AppHandle,
+    state: &crate::AppState,
+    session_id: &str,
+) -> Result<Option<StopPlanUpdate>, String> {
+    let archived = todos_tool_enabled(state);
+    let update = if archived {
+        archive_on_stop(app, session_id)?
+    } else {
+        settle_interrupted(app, session_id)?
+    };
+    Ok(update.map(|summary| StopPlanUpdate { archived, summary }))
+}
+
+/// Whether the `todos` tool is offered to the model in this configuration.
+///
+/// The tools panel stores the id as `todo_list`, while `tools/schema.rs` also
+/// accepts the legacy `todo` alias; checking both keeps the Stop behaviour in
+/// step with what the model is actually given. A poisoned config lock counts as
+/// disabled, which keeps the conservative settle path.
+fn todos_tool_enabled(state: &crate::AppState) -> bool {
+    state
+        .config
+        .lock()
+        .map(|config| {
+            config
+                .effective_tools()
+                .iter()
+                .any(|tool| tool == "todo_list" || tool == "todo")
+        })
+        .unwrap_or(false)
+}
+
 // ─── Q&A (the `ask` action) ──────────────────────────────────────────────────
 //
 // The model hands over a list of questions; the tool opens a form in the UI
@@ -1596,6 +1666,38 @@ mod tests {
             Some("done-list".to_string())
         );
         let _ = fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn stop_plan_payload_carries_the_type_the_frontend_routes_on() {
+        // The Stop handler used to build this payload itself; it now asks the
+        // todo module for the outcome and emits what comes back. `TodoList.tsx`
+        // hides the panel on a summary carried by `todo_list_changed` and
+        // re-renders the live list on `todo_state`, so the mapping is the one
+        // thing about moving it that must not drift.
+        let summary = sample_list(
+            "L-payload",
+            "sess-payload",
+            vec![sample_record("L-payload", "sess-payload", "in_progress")],
+        );
+
+        let archived = StopPlanUpdate {
+            archived: true,
+            summary: summary.clone(),
+        }
+        .payload();
+        assert_eq!(archived["type"], "todo_list_changed");
+        assert_eq!(archived["list_id"], "L-payload");
+        assert_eq!(archived["session_id"], "sess-payload");
+        assert_eq!(archived["summary"]["list_id"], "L-payload");
+
+        let settled = StopPlanUpdate {
+            archived: false,
+            summary,
+        }
+        .payload();
+        assert_eq!(settled["type"], "todo_state");
+        assert_eq!(settled["summary"]["list_id"], "L-payload");
     }
 
     #[test]
