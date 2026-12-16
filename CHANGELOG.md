@@ -11,6 +11,41 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.15.7](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.15.7) — 2026-12-16
+
+### 新增
+
+- **ui**: a picture in a reply is capped, then opened whole ([`ba83dc2`](https://github.com/xlbbb-cn/ai-chat/commit/ba83dc268ee16ca5a33dcfdc948d69634cf3a00e))
+
+### 修复
+
+- **ui**: the MCP description cap shares a row with the failure limit in Settings ([`8ddc6aa`](https://github.com/xlbbb-cn/ai-chat/commit/8ddc6aa861cd3f261bba338e6f1abcf783fa0fc4))
+- **db**: the file checks itself at launch, and damage costs a read, not the transcript ([`49b45d8`](https://github.com/xlbbb-cn/ai-chat/commit/49b45d872673d5012e2aac8ccb759241f6f7bbeb))
+  - A damaged archive now costs a slower read. `archive_missing` becomes `archive_unusable`: the fallback this module promises ("every reader falls back to the row when an anchor is missing") now also answers for an archive that is *there and unreadable* — `SQLITE_CORRUPT`, `NOTADB`, an I/O error — not only for one that is absent. `insert_history_row` hands the projection error back instead of returning it and runs the projection inside its own `SAVEPOINT`, so a failing statement cannot refuse the enclosing `COMMIT`; `save_history` / `save_turn_transcript` log it as a `WARN` that says the row is stored, `project_session` and the launch backfill stop quietly on an unwritable archive instead of propagating.
+  - A launch checks the file and repairs the one thing this build can rebuild. `db::heal_archive` runs `PRAGMA quick_check` on the launch pass's own blocking thread: sound → nothing happens; a complaint confined to the four archive tables → `WARN` naming it and how many rows were re-projected; a complaint that survives → `ERROR` saying the damage is outside the archive. The tables are unregistered through `PRAGMA writable_schema` (`DELETE FROM sqlite_master`, indexes matched by `tbl_name`), never `DROP`ped — a drop walks the damaged b-tree to move its pages to the free list and fails with the very error being repaired, measured on the real incident file — so the damaged pages merely become unreachable. A file below 256 MB is `VACUUM`ed on the spot to reclaim them; above it the launch pass's compaction owns the rewrite.
+
+### 性能
+
+- **mcp**: a server's schema cost is measured, capped on request, and both knobs reach Settings ([`04d3a35`](https://github.com/xlbbb-cn/ai-chat/commit/04d3a3527bf3a6f82c487608b9f66d2bec3a7209))
+  - Metering. `build_turn_tools` folds every enabled server's adapted function entries into `McpSchemaCost { tools, tokens, chars }` (`schema_cost_of` / `schema_cost`; `tokens` is `estimate_text_tokens` over the entry JSON, the same yardstick `estimate_prompt_tokens` uses), keeps the map in `AppState::mcp_schema_costs` and logs one INFO line when it changes. The MCP panel reads it (`get_mcp_schema_costs`, also bridged at `Level::Read`) and prints "N tools · ≈ X tokens per request" under the transport line. Measured here: the firecrawl server (44 tools) cost ~30K tokens of schema on every request against four calls in 1,976 requests.
+  - Slimming. `config.mcp_description_max_chars` (`None` = off, default) caps every `description` in an MCP tool's schema — whitespace folded, cut at a sentence/word boundary with an ellipsis, deterministic — while names, types, enums and required lists stay. `adapt_tool_for_llm` grew a 4th argument; engine, sub-agent helper and `mcp_self` callers updated. Switching it changes the `tools` array once (`prefix_break = tools`).
+  - Settings → Advanced now edits both knobs: `reasoning_replay_keep_rounds` (empty = off) and `mcp_description_max_chars` (empty = off, placeholder 400), with en/zh strings.
+- **prompt**: the estimate counts reasoning, a miss names its break, old reasoning stops riding along ([`c3ca7dc`](https://github.com/xlbbb-cn/ai-chat/commit/c3ca7dc0ea0f6ea6199e640d3fcbd32e8144bbaf))
+  - The estimate counts reasoning. `estimate_prompt_tokens` and `security::body_accounting` now add `reasoning_content`, which a thinking model replays into every later round: leaving it out put the recorded `prompt_estimate` 1.61x below the provider's `prompt_tokens` across 1,060 DeepSeek requests (glm-5.4, which sends no reasoning back, sat at 0.93x), so the 0.9 pre-check fired only past the window it guards. The pre-check then applies a measured scale — `next_prompt_scale` folds each response's reported `prompt_tokens` over the estimate of that same request into an EWMA and `scaled_estimate` applies it, clamped to 0.8–2.5.
+  - A cache miss names the block that broke it. `prompt_shape` fingerprints `tools` and every message (FNV-1a) and `first_prefix_break` compares a round's shape with the previous round of the same session: the result rides in the new `api_requests.prefix_break` column (`tools` / `system@0` = whole cache gone, `<kind>@<index>`, `truncated@<n>`, `model`, `cold`, NULL = pure append, the cache-hit case) and in the `llm_api` interaction metadata, and a hit ratio below 0.9 with a named non-`cold` break logs a `WARN`. The baseline is `AppState::prompt_shapes` — in memory, 32 sessions.
+  - Old reasoning stops riding along (`config.reasoning_replay_keep_rounds`, `None` = off by default): `trim_old_reasoning` blanks the `reasoning_content` of assistant messages older than the newest `k` rounds — to `""`, never removed, because a provider that requires the key rejects the message without it — gated at a 60K-token estimate and 20K blankable characters, so the prefix re-prefill a cut costs is batched (~every 8 rounds) instead of paid every round. Cuts show up as `assistant@<index>` in `prefix_break`.
+- **transcript**: read a turn from storage, through a turn archive ([`0587523`](https://github.com/xlbbb-cn/ai-chat/commit/0587523b62e76c193c9a0283d7d5c24a1505229c))
+  - Each finished turn is archived at turn end into four new tables — `turn_message` (the anchor), `turn_reasoning` (chars + the tail the closed card peeks at), `turn_toolcall` (one row per call) and `turn_context` (injections, attachments, usage, loaded skills). Written in the same transaction as the history row, deleted with it, re-projected by a fork, swept by compaction, backfilled at launch. `history` is not altered — four `CREATE TABLE IF NOT EXISTS` and nothing else, so an older build sharing the file ignores the archive and every reader falls back to the row when an anchor is missing.
+  - The page carries `reasoning_chars`/`reasoning_peek` instead of the trace and `tool_calls_digest`/`tool_calls_last` instead of the call list; the stored text arrives on the first open (`load_row_reasoning`, `load_row_tool_calls`).
+  - `query_turn_context` stops inflating a call list that cannot produce a skill: a row with an anchor and no `loaded_skills` reads the column as NULL, a row without an anchor keeps its own list.
+  - Both collapsed cards stop mounting their bodies — a closed `<details>` keeps its children in the DOM, so the thinking markdown and the tool `<ul>` render only while open.
+
+### 杂项
+
+- bump version to 3.15.7 ([`6179a5a`](https://github.com/xlbbb-cn/ai-chat/commit/6179a5a9ec052e08839bc7f41df375f263678317))
+
+**完整对比**：[v3.15.6...v3.15.7](https://github.com/xlbbb-cn/ai-chat/compare/v3.15.6...v3.15.7)
+
 ## [v3.15.6](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.15.6) — 2026-12-16
 
 ### 重构
@@ -923,20 +958,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 - bump version to 3.13.1 ([`d7d7a92`](https://github.com/xlbbb-cn/ai-chat/commit/d7d7a92400240e3107f87af4e1cdf2cce8b317c7))
 
 **完整对比**：[v3.13.0...v3.13.1](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.0...v3.13.1)
-
-## [v3.13.0](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.0) — 2026-12-05
-
-### 新增
-
-- **settings**: check the endpoint for injected prompts, tools and user content ([`0460bb2`](https://github.com/xlbbb-cn/ai-chat/commit/0460bb23ca339f8c038b08224375653c8e8542ba))
-  - 设置新增「安全检查」分区：探针发一条 hello（不带 system、不带 tools、max_tokens 1），读 usage.prompt_tokens 判偏差；可疑或高风险时再发一次让模型自述收到的指令与可调用工具。两次请求都声明零工具，所以自述里出现的任何工具名都是服务端塞进去的
-  - 第二项检查按轮记账：api_requests 新增 user_chars / body_chars / prompt_estimate 三列，相邻请求「实测增量 - 估算增量」超过阈值（默认 256 token，UI 可调、可关）即报用户内容注入风险；压缩导致的负增长标 skipped
-  - 估算走 tiktoken cl100k 而不是 chars/4：后者把中文低估四倍，普通一轮就会误报；记账关掉时完全不计算
-  - 新命令 run_injection_probe / get_user_injection_report；探针不写 api_requests，不污染第二项的账
-  - SecurityCheckCard + 三语 i18n，样式只用既有 token
-
-### 杂项
-
-- bump version to 3.13.0 ([`37bed94`](https://github.com/xlbbb-cn/ai-chat/commit/37bed94c986c429a2ae9b3cc03fa116460159243))
-
-**完整对比**：[v3.12.9...v3.13.0](https://github.com/xlbbb-cn/ai-chat/compare/v3.12.9...v3.13.0)
