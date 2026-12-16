@@ -410,6 +410,24 @@
   margin-bottom: 0;
 }
 
+/* A long reply is written a block at a time and hydrated near the viewport
+   (`utils/replyWindow.ts`): each top-level block sits in one holder so the
+   observer has a box to watch and `content-visibility` has a box to skip. The
+   holder is a plain block box, so the paragraphs inside keep their margins;
+   the one rule that looked at a bubble's last child now has to look one level
+   deeper, or the tail paragraph would gain a bottom margin it never had. */
+.message-content .reply-block {
+  display: block;
+  /* Off screen, the browser skips laying out and painting a hydrated block.
+     Its box is remembered so the scrollbar length stays honest. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1em;
+}
+
+.message-content .reply-block:last-child > p:last-child {
+  margin-bottom: 0;
+}
+
 /* One reply sent as several messages (`src/bubbles.ts`): the model ends a
    bubble with a line of its own and the transcript starts a new block. The gap
    is deliberately wider than a paragraph break — that difference is the whole

@@ -8,6 +8,11 @@ import { applyChatBackground, applyGlassEffect, applyTheme } from "./utils/theme
 import { isStartupMaintenanceBusy, useStartupVeil } from "./hooks/useStartupVeil";
 import { useMentionPopup } from "./hooks/useMentionPopup";
 import { recordsToMessages } from "./historyRows";
+import {
+  prependBatch,
+  runIdleBatches,
+  stageTranscript,
+} from "./utils/transcriptStage";
 import { pickTurnSettings, type TurnSettings } from "./turnSettings";
 
 import { ChatMessageBoundary } from "./components/ChatMessageBoundary";
@@ -750,6 +755,10 @@ export default function App() {
    * prompts, which reference the workspace being left.
    */
   const resetConversation = useCallback(() => {
+    // A transcript still being staged in batches belongs to the conversation
+    // being left; none of its rows may land in the fresh one.
+    stagingRef.current?.cancel();
+    stagingRef.current = null;
     setMessages([]);
     setError(null);
     setUsage(null);
@@ -1042,6 +1051,10 @@ export default function App() {
    *  user actually made (wheel / thumb drag), otherwise the bar would stay
    *  visible for the whole duration of a streaming reply. */
   const programmaticScrollRef = useRef<number | null>(null);
+  /** The in-flight transcript staging (`stageMessages`), or `null`. Declared
+   *  beside the scroll refs because `resetConversation` and the driver effect
+   *  cancel it, and both sit above the callback that starts it. */
+  const stagingRef = useRef<{ cancel: () => void } | null>(null);
   /** The two bars the transcript can scroll under. Their edge shade is
    *  toggled imperatively — it tracks scroll position, not render state, so a
    *  class flip beats re-rendering the whole tree on every scroll event. */
@@ -1645,6 +1658,67 @@ export default function App() {
     followBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
     syncScrollEdges();
   }, [syncScrollEdges]);
+
+  /**
+   * Mount a loaded transcript a batch at a time (`utils/transcriptStage.ts`).
+   *
+   * The tail rows go to React synchronously — the newest turn is on screen
+   * at once — and the rows above it are prepended on idle slots. This is the
+   * one entry every "show a stored conversation" path shares: the history
+   * panel, the notification card, a `history-changed` re-read and the webview
+   * resume. A running turn is never staged: its driver owns the transcript
+   * and streams it live.
+   *
+   * Scroll compensation: once the user has scrolled up (`followBottomRef` is
+   * false), a batch prepended above the viewport would shift everything down
+   * by its height. The `scrollHeight` is read before and after the commit and
+   * the delta is added to `scrollTop`, so the row under the reader stays put.
+   * A view pinned to the bottom is left to the follow effect, which runs on
+   * the same `messages` change.
+   *
+   * A new staging cancels the previous one: batches of an older transcript
+   * must never land on top of a conversation the user has since switched to.
+   */
+  const stopStaging = useCallback(() => {
+    stagingRef.current?.cancel();
+    stagingRef.current = null;
+  }, []);
+  const stageMessages = useCallback(
+    (msgs: Message[]) => {
+      stopStaging();
+      const stage = stageTranscript(msgs);
+      setMessages(stage.tail);
+      if (stage.batches.length === 0) return;
+      let batchIndex = 0;
+      // Captured now: the batches are the same objects either way, and a
+      // second staging replaces `stagingRef` before the next slot fires.
+      const staging = runIdleBatches(() => {
+        const el = messagesRef.current;
+        const wasFollowing = followBottomRef.current;
+        const before = el ? el.scrollHeight : 0;
+        setMessages((current) => prependBatch(current, stage.batches[batchIndex]));
+        batchIndex += 1;
+        // The compensation needs the layout *after* the commit; a rAF lands
+        // after React has painted the batch. It is skipped while the view is
+        // pinned to the bottom, where the follow effect keeps it there.
+        if (el && !wasFollowing) {
+          window.requestAnimationFrame(() => {
+            if (!el.isConnected) return;
+            const delta = el.scrollHeight - before;
+            if (delta > 0) el.scrollTop += delta;
+            programmaticScrollRef.current = el.scrollTop;
+          });
+        }
+        return batchIndex < stage.batches.length;
+      });
+      stagingRef.current = staging;
+    },
+    [stopStaging],
+  );
+
+  // The window is going away with its transcript: an in-flight chain must not
+  // outlive the component that owns the rows it prepends.
+  useEffect(() => () => stopStaging(), [stopStaging]);
 
   // A resize (window, banner, sidebar) changes how much of the transcript fits
   // without scrolling, so the edge shades must be re-evaluated too.
@@ -2761,6 +2835,10 @@ export default function App() {
   useEffect(() => {
     const driver = driversRef.current.get(sessionId);
     if (!driver) return;
+    // The driver owns this transcript from here on; batches of the stored
+    // copy it replaced must not be prepended over its live rows.
+    stagingRef.current?.cancel();
+    stagingRef.current = null;
     setMessages(driver.getMessages());
     setPendingInjections(driver.getPendingInjections());
     return driver.onTranscript((next) => {
@@ -2987,12 +3065,12 @@ export default function App() {
       // The read is async: the user may have switched sessions meanwhile, and
       // the transcript it would replace is no longer the visible one.
       if (!rows || sessionIdRef.current !== sid) return;
-      setMessages(recordsToMessages(rows));
+      stageMessages(recordsToMessages(rows));
     });
     return () => {
       unlisten.then((fn) => fn());
     };
-  }, []);
+  }, [stageMessages]);
 
   useEffect(() => {
     const unlisteners: Promise<() => void>[] = [];
@@ -4251,7 +4329,7 @@ export default function App() {
         pendingInjectionsRef.current = [];
         setPendingInjections([]);
         currentInjectionsRef.current = [];
-        setMessages(msgs);
+        stageMessages(msgs);
         // Per-session draft: restore the text this conversation was holding
         // (empty for one never typed into).
         setInput(composerDraftRef.current.get(sid) ?? "");
@@ -4286,6 +4364,7 @@ export default function App() {
       handoffForegroundTurn,
       ensureDriverFor,
       resetEmbeddedAgents,
+      stageMessages,
     ]
   );
 
@@ -4449,6 +4528,12 @@ export default function App() {
     currentTurnIdRef.current = null;
     currentUserMsgIdRef.current = userMsg.id;
 
+    // A new turn starts at the bottom of a transcript that may still be
+    // staging its older rows in batches: what is left of the chain is
+    // dropped so the rows are never spliced around a live reply. The user
+    // is at the bottom anyway — the rows above will load on the next visit.
+    stagingRef.current?.cancel();
+    stagingRef.current = null;
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
     // An auto-resume must not discard a draft the user is still composing.
     if (!autoResume) {

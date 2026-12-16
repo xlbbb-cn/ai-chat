@@ -33,10 +33,14 @@ import { mentionDisplayName } from "../composerFiles";
 import { splitBubbles } from "../bubbles";
 import {
   writeReplyBlocks,
-  writeReplyBulk,
   writtenReplyBlocks,
   type MountedBubble,
 } from "../utils/replyBlocks";
+import {
+  hydrateAllBlocks,
+  releaseReplyWindow,
+  writeReplyWindowed,
+} from "../utils/replyWindow";
 import { openWorkspaceTarget } from "../api";
 // `t` (module-level) is used by the markdown-it renderer rules, which run
 // outside the React tree; the hook keeps the component re-rendering on change.
@@ -161,6 +165,11 @@ async function printableMessageHtml(
   fallback: string,
 ): Promise<string> {
   if (!root) return fallback;
+  // A windowed body (`utils/replyWindow.ts`) keeps its off-screen blocks as
+  // empty slots; the printed page needs all of them, so every block is
+  // hydrated before the clone is taken. They stay hydrated afterwards: a
+  // block the user exported is one they may well scroll to next.
+  hydrateAllBlocks(root);
   const clone = root.cloneNode(true) as HTMLElement;
   const canvases = Array.from(
     root.querySelectorAll<HTMLCanvasElement>(".chat-figure-canvas"),
@@ -606,6 +615,15 @@ function ChatMessageRow({
     return () => deferMessageFigureDisposal(messageId);
   }, [message.id]);
 
+  // A windowed body (`utils/replyWindow.ts`) keeps an observer over its cells.
+  // The container is captured on mount because React detaches `contentRef`
+  // before an unmount cleanup runs.
+  useEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    return () => releaseReplyWindow(el);
+  }, []);
+
   useLayoutEffect(() => {
     const el = contentRef.current;
     if (!el) return;
@@ -621,6 +639,54 @@ function ChatMessageRow({
     // a re-inserted frame, so it waits for the commit nothing follows instead of
     // restarting on every token. Its slots only exist in a freshly written tree.
     const streamingChanged = mountedStreamingRef.current !== replyStreaming;
+
+    // The passes a freshly written reply block always gets. They take the
+    // scope to read: the blocks a streamed flush just wrote, or — for a
+    // windowed settled reply (`utils/replyWindow.ts`) — the one block that was
+    // just hydrated. A figure slot lives inside the block's own html, so the
+    // card passes find it on the holder exactly as they would on a whole body;
+    // the card caches are keyed per message, so a pass over a block whose card
+    // is already up re-inserts the same canvas instead of rebuilding it.
+    const runBlockPasses = (scopes: HTMLElement[]) => {
+      if (scopes.length === 0) return;
+      // A figure card is cached by its source hash, so the rebuild a streamed
+      // token causes re-inserts the same canvas — the orbit angle a user just
+      // dragged is not reset on every token. A card that fails to mount (a
+      // three.js chunk that did not load, a malformed spec) must not cost the
+      // whole message: the text is already painted, so the slot stays empty.
+      try {
+        mountFigures(el, figures, {
+          messageId: String(message.id),
+          streaming: replyStreaming,
+        });
+      } catch (error) {
+        console.error("Figure card failed to mount", error);
+      }
+      // Mermaid renders asynchronously, so the card is placed here and paints
+      // itself when its chunk has loaded and the SVG is ready.
+      try {
+        mountDiagrams(el, diagrams, { messageId: String(message.id) });
+      } catch (error) {
+        console.error("Diagram card failed to mount", error);
+      }
+      if (isUser) return;
+      // A reply body is repainted on every streamed token, so the path pass
+      // runs with the rebuild: a freshly written tree carries no spans yet.
+      // It reads the blocks just written; a kept block was visited when it was
+      // written, and its text cannot change after that.
+      try {
+        highlightFilePaths(el, scopes);
+      } catch (error) {
+        console.error("File path highlighting failed", error);
+      }
+      // A local image placeholder needs the sandbox: one invoke per file,
+      // cached so a streamed rebuild never re-reads it.
+      try {
+        hydrateLocalImages(el, scopes);
+      } catch (error) {
+        console.error("Local image hydration failed", error);
+      }
+    };
     if (htmlChanged || streamingChanged) {
       const mountedBefore = mountedBlocksRef.current;
       // The body is written a block at a time while a reply streams: only the
@@ -630,7 +696,17 @@ function ChatMessageRow({
       // A settle repaints everything instead, because a dynamic figure draws
       // differently once the turn is over.
       if (renderedBlocks && streamingChanged) {
-        mountedBlocksRef.current = writeReplyBulk(el, renderedBlocks);
+        // A settled reply is windowed (`utils/replyWindow.ts`): a long body
+        // writes a slot per block and hydrates the blocks near the viewport,
+        // so mounting a history of long replies no longer builds every fence,
+        // formula and figure in one frame. The passes a freshly written block
+        // gets are handed to the window as a callback and run on each block
+        // as it is hydrated.
+        mountedBlocksRef.current = writeReplyWindowed(
+          el,
+          renderedBlocks,
+          runBlockPasses,
+        );
       } else if (renderedBlocks) {
         mountedBlocksRef.current = writeReplyBlocks(
           el,
@@ -655,26 +731,7 @@ function ChatMessageRow({
           : writtenReplyBlocks(mountedBefore, mountedBlocksRef.current);
       const fresh: HTMLElement[] =
         writtenBlocksRef.current.length > 0 ? writtenBlocksRef.current : [el];
-      // A figure card is cached by its source hash, so the rebuild a streamed
-      // token causes re-inserts the same canvas — the orbit angle a user just
-      // dragged is not reset on every token. A card that fails to mount (a
-      // three.js chunk that did not load, a malformed spec) must not cost the
-      // whole message: the text is already painted, so the slot stays empty.
-      try {
-        mountFigures(el, figures, {
-          messageId: String(message.id),
-          streaming: replyStreaming,
-        });
-      } catch (error) {
-        console.error("Figure card failed to mount", error);
-      }
-      // Mermaid renders asynchronously, so the card is placed here and paints
-      // itself when its chunk has loaded and the SVG is ready.
-      try {
-        mountDiagrams(el, diagrams, { messageId: String(message.id) });
-      } catch (error) {
-        console.error("Diagram card failed to mount", error);
-      }
+      runBlockPasses(fresh);
       // The user's body never changes, so this runs once per turn.
       if (isUser) {
         try {
@@ -687,24 +744,6 @@ function ChatMessageRow({
         // A freshly painted body carries no `/skill` or `+agent` spans yet.
         appliedSkillNamesRef.current = "";
         appliedAgentTokensRef.current = "";
-      }
-      // A reply body is repainted on every streamed token, so the path pass
-      // runs with the rebuild: a freshly written tree carries no spans yet.
-      // It reads the blocks just written; a kept block was visited when it was
-      // written, and its text cannot change after that.
-      else {
-        try {
-          highlightFilePaths(el, fresh);
-        } catch (error) {
-          console.error("File path highlighting failed", error);
-        }
-        // A local image placeholder needs the sandbox: one invoke per file,
-        // cached so a streamed rebuild never re-reads it.
-        try {
-          hydrateLocalImages(el, fresh);
-        } catch (error) {
-          console.error("Local image hydration failed", error);
-        }
       }
     }
 
@@ -751,16 +790,22 @@ function ChatMessageRow({
       pen.style.setProperty("--writing-delay", `-${Math.round(phase)}ms`);
     }
 
+    if (!message.streaming) {
+      // A settled row has no reveal schedule to keep, and reading the whole
+      // body's text here would walk every node of a long reply on each commit —
+      // on a session switch that is every row of the transcript at once. The
+      // next stream starts from zero (`previous` is empty).
+      streamRevealRef.current.base = 0;
+      streamRevealRef.current.starts.length = 0;
+      streamedTextRef.current = "";
+      return;
+    }
+    if (!htmlChanged) return;
+
     const current = el.textContent ?? "";
     const previous = streamedTextRef.current;
     streamedTextRef.current = current;
-
-    if (!message.streaming) {
-      streamRevealRef.current.base = 0;
-      streamRevealRef.current.starts.length = 0;
-      return;
-    }
-    if (!htmlChanged || current.length === 0) return;
+    if (current.length === 0) return;
 
     // Longest shared prefix and suffix. The prefix is the text that only grew
     // (usually an append); the suffix matters when markdown syntax closes and
@@ -1254,7 +1299,12 @@ function ChatMessageRow({
               className="message-action-btn save-figures"
               onClick={() => {
                 const root = contentRef.current;
-                if (root) void saveAllFigures(root);
+                // A windowed body may still hold figure slots in blocks that
+                // were never scrolled to; hydrating first runs the card
+                // pass on them, so every figure of the reply is saved.
+                if (!root) return;
+                hydrateAllBlocks(root);
+                void saveAllFigures(root);
               }}
               title={t("figure.saveAll")}
             >

@@ -46,15 +46,16 @@ export const STREAM_CHAR_SPAN_LIMIT = 120;
  * returned immediately instead of waiting for the next tick.
  */
 export function useStreamedText(text: string, streaming: boolean): string {
-  const [shown, setShown] = useState(text);
+  // `null` means "nothing is being animated": a settled row returns its text
+  // as-is and never schedules a render of its own. A history row that mounts
+  // with `streaming=false` used to setState once on mount for nothing, which
+  // multiplied across every row of a long transcript on a session switch.
+  const [shown, setShown] = useState<string | null>(null);
   const latest = useRef(text);
   latest.current = text;
 
   useEffect(() => {
-    if (!streaming) {
-      setShown(latest.current);
-      return;
-    }
+    if (!streaming) return;
     const timer = window.setInterval(() => {
       setShown((previous) =>
         latest.current === previous ? previous : latest.current,
@@ -63,7 +64,7 @@ export function useStreamedText(text: string, streaming: boolean): string {
     return () => window.clearInterval(timer);
   }, [streaming]);
 
-  return streaming ? shown : text;
+  return streaming && shown !== null ? shown : text;
 }
 
 /** One loop of the writing indicator's nib + ink animations, in ms. */
