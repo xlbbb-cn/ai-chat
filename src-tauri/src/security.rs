@@ -92,6 +92,13 @@ pub(crate) fn body_accounting(body: &Value) -> BodyAccounting {
             // ~3 tokens per message for the chat template (role name, role
             // wrapper, priming) — the same overhead OpenAI counts.
             prompt_estimate += count_tokens(role) + count_tokens(&content) + 3;
+            // An assistant message that carries reasoning sends it back too,
+            // and on a thinking model it is the largest block of the round:
+            // leaving it out put `prompt_estimate` ~1.6× below the provider's
+            // `prompt_tokens` for a long DeepSeek turn.
+            if let Some(reasoning) = message.get("reasoning_content").and_then(Value::as_str) {
+                prompt_estimate += count_tokens(reasoning);
+            }
             if let Some(calls) = message.get("tool_calls").and_then(Value::as_array) {
                 for call in calls {
                     prompt_estimate += count_tokens(&call.to_string());

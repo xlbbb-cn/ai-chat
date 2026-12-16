@@ -996,13 +996,21 @@ pub(crate) fn estimate_text_tokens(text: &str) -> usize {
 
 /// Rough prompt size estimate in tokens, tools payload included — the `tools`
 /// array is rendered before the messages in the prompt, so its JSON counts
-/// toward every request. See `estimate_text_tokens` for the CJK handling.
+/// toward every request. `reasoning_content` counts too: a thinking model's
+/// assistant message carries it back into every later round, and leaving it
+/// out put the estimate of a long DeepSeek round 1.6× below what the provider
+/// actually counted (measured over 1,060 requests — the 0.9 pre-check then
+/// fired only past the window it was supposed to guard). See
+/// `estimate_text_tokens` for the CJK handling.
 pub(crate) fn estimate_prompt_tokens(messages: &[Value], tools: &[Value]) -> usize {
     let mut tokens: usize = 0;
     for msg in messages {
         tokens += estimate_text_tokens(&content_to_text(
             msg.get("content").unwrap_or(&Value::Null),
         ));
+        if let Some(reasoning) = msg.get("reasoning_content").and_then(|v| v.as_str()) {
+            tokens += estimate_text_tokens(reasoning);
+        }
         if let Some(calls) = msg.get("tool_calls").and_then(|v| v.as_array()) {
             for tc in calls {
                 tokens += estimate_text_tokens(&tc.to_string());
@@ -1013,6 +1021,213 @@ pub(crate) fn estimate_prompt_tokens(messages: &[Value], tools: &[Value]) -> usi
         tokens += estimate_text_tokens(&tool.to_string());
     }
     tokens
+}
+
+/// The prompt estimate corrected by the measured scale: the provider's
+/// reported `prompt_tokens` for the previous round over the estimate computed
+/// for that same round. `None` (no response yet in this turn) leaves the raw
+/// estimate; the scale is clamped (see `MIN_TOKEN_ESTIMATE_SCALE`) so one odd
+/// usage report cannot move the pre-check threshold more than the clamp allows.
+pub(crate) fn scaled_estimate(raw: usize, scale: Option<f32>) -> usize {
+    match scale {
+        Some(scale) if scale.is_finite() && raw > 0 => {
+            ((raw as f32) * scale.clamp(MIN_TOKEN_ESTIMATE_SCALE, MAX_TOKEN_ESTIMATE_SCALE)).round()
+                as usize
+        }
+        _ => raw,
+    }
+}
+
+/// Next EWMA step of the measured scale (see [`scaled_estimate`]). Zero on
+/// either side (a provider that reports no prompt usage, an empty prompt)
+/// leaves the previous value alone instead of poisoning it with 0 or infinity.
+pub(crate) fn next_prompt_scale(
+    previous: Option<f32>,
+    reported_prompt_tokens: u32,
+    raw_estimate: usize,
+) -> Option<f32> {
+    if reported_prompt_tokens == 0 || raw_estimate == 0 {
+        return previous;
+    }
+    let ratio = (reported_prompt_tokens as f32 / raw_estimate as f32)
+        .clamp(MIN_TOKEN_ESTIMATE_SCALE, MAX_TOKEN_ESTIMATE_SCALE);
+    Some(match previous {
+        Some(previous) => (previous + ratio) / 2.0,
+        None => ratio,
+    })
+}
+
+/// Indices of the assistant messages whose `reasoning_content` a trim would
+/// blank: every one older than the newest `keep_rounds` that carry a
+/// non-empty one, as `(index, character count)` pairs.
+fn reasoning_trim_targets(messages: &[Value], keep_rounds: usize) -> Vec<(usize, usize)> {
+    let mut targets = Vec::new();
+    let mut kept = 0usize;
+    for (index, message) in messages.iter().enumerate().rev() {
+        if message.get("role").and_then(Value::as_str) != Some("assistant") {
+            continue;
+        }
+        let Some(reasoning) = message.get("reasoning_content").and_then(Value::as_str) else {
+            continue;
+        };
+        if reasoning.is_empty() {
+            continue;
+        }
+        if kept < keep_rounds {
+            kept += 1;
+            continue;
+        }
+        targets.push((index, reasoning.chars().count()));
+    }
+    targets
+}
+
+/// What a trim would blank right now: `(messages, characters)` of old
+/// reasoning. The engine reads this before cutting, because a cut costs a
+/// prefix-cache break at the oldest blanked message and is only worth it once
+/// enough has accumulated (see `REASONING_TRIM_MIN_BLANKABLE_CHARS`).
+pub(crate) fn blankable_reasoning(messages: &[Value], keep_rounds: usize) -> (usize, usize) {
+    let targets = reasoning_trim_targets(messages, keep_rounds);
+    (
+        targets.len(),
+        targets.iter().map(|(_, chars)| *chars).sum(),
+    )
+}
+
+/// Blank the `reasoning_content` of every assistant message older than the
+/// newest `keep_rounds` that carry one, returning `(blanked, characters)`.
+///
+/// A thinking model sends each earlier round's reasoning back with every
+/// later request — measured on this repo's own traffic: 325 rounds in one
+/// turn, reasoning 53% of the final 348K-token prompt. Blanking the old ones
+/// removes that from every remaining round.
+///
+/// The field is set to an empty string and never removed: DeepSeek-family
+/// providers reject an assistant message that lacks the key altogether
+/// (`llm_client::ensure_reasoning_passthrough` injects `""` for the same
+/// reason), so an empty string keeps the shape valid. Idempotent — a second
+/// call on the same list finds nothing left to blank.
+pub(crate) fn trim_old_reasoning(messages: &mut [Value], keep_rounds: usize) -> (usize, usize) {
+    let targets = reasoning_trim_targets(messages, keep_rounds);
+    let chars: usize = targets.iter().map(|(_, chars)| *chars).sum();
+    for (index, _) in &targets {
+        messages[*index]["reasoning_content"] = Value::String(String::new());
+    }
+    (targets.len(), chars)
+}
+
+/// Block-level fingerprint of one request's prompt: one hash for the `tools`
+/// array and one per message, in send order.
+///
+/// Two requests of the same session can then be compared to say where the
+/// prompt prefix first diverged — which is what decides whether the provider's
+/// prefix cache hits. Keeping only the fingerprints (not the rendered prompt)
+/// makes a per-session previous-request baseline cheap enough to hold in
+/// memory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PromptShape {
+    pub tools: u64,
+    pub blocks: Vec<u64>,
+}
+
+/// FNV-1a 64 over the block's JSON — the same hash `db::payload_fingerprint`
+/// uses, kept as an integer so no hex string is allocated per block.
+fn fingerprint_block(text: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+pub(crate) fn prompt_shape(snapshot: &Value) -> PromptShape {
+    let tools = snapshot
+        .get("tools")
+        .map(|tools| fingerprint_block(&tools.to_string()))
+        .unwrap_or(0);
+    let blocks = snapshot
+        .get("messages")
+        .and_then(Value::as_array)
+        .map(|messages| {
+            messages
+                .iter()
+                .map(|message| fingerprint_block(&message.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    PromptShape { tools, blocks }
+}
+
+/// Name of the block at `index` of the prompt, for the `prefix_break` note.
+fn block_kind(message: &Value) -> &'static str {
+    let role = message.get("role").and_then(Value::as_str).unwrap_or("?");
+    if role == "system" {
+        return "system";
+    }
+    let content = content_to_text(message.get("content").unwrap_or(&Value::Null));
+    if content.starts_with(CONTEXT_SUMMARY_MARKER) {
+        return "summary";
+    }
+    if content.starts_with("INTERNAL CONTEXT - ACTIVE SKILLS")
+        || content.starts_with("INTERNAL CONTEXT - DYNAMICALLY LOADED SKILL")
+    {
+        return "skills";
+    }
+    if content.starts_with(CONTEXT_TODO_MARKER) {
+        return "todo";
+    }
+    if content.starts_with(CONTEXT_TURN_MARKER) {
+        return "turn";
+    }
+    if content.starts_with(CONTEXT_MISSION_MARKER) {
+        return "mission";
+    }
+    if content.starts_with(CONTEXT_GOAL_MARKER) {
+        return "goal";
+    }
+    if content.starts_with(CONTEXT_BUDGET_MARKER) {
+        return "budget";
+    }
+    match role {
+        "tool" => "tool",
+        "assistant" => "assistant",
+        "user" => "user",
+        _ => "message",
+    }
+}
+
+/// Where `current` first diverges from the previous request of the session,
+/// as the short token stored in `api_requests.prefix_break`: `tools` or
+/// `system@0` mean the whole prompt cache is gone; `<kind>@<index>` means the
+/// tokens before that block are still cached; `truncated@<n>` means the list
+/// got shorter (a compression); `model` means the request went to a different
+/// model. `None` — the previous prompt is a pure prefix of this one — is the
+/// cache-hit case and what every appended round should report.
+pub(crate) fn first_prefix_break(
+    previous: &PromptShape,
+    previous_model: &str,
+    current: &PromptShape,
+    current_model: &str,
+    messages: &[Value],
+) -> Option<String> {
+    if previous_model != current_model {
+        return Some("model".to_string());
+    }
+    if previous.tools != current.tools {
+        return Some("tools".to_string());
+    }
+    let common = previous.blocks.len().min(current.blocks.len());
+    for index in 0..common {
+        if previous.blocks[index] != current.blocks[index] {
+            let kind = messages.get(index).map(block_kind).unwrap_or("message");
+            return Some(format!("{kind}@{index}"));
+        }
+    }
+    if current.blocks.len() < previous.blocks.len() {
+        return Some(format!("truncated@{}", current.blocks.len()));
+    }
+    None
 }
 
 /// Character budget for the transcript fed to the summarizer, derived from the

@@ -1353,6 +1353,12 @@ fn log_request_round(
     });
 }
 
+/// Sessions whose last request shape is remembered for `prefix_break`.
+const PROMPT_SHAPE_SESSIONS: usize = 32;
+/// A round whose prefix matched but whose cache hit fell below this is worth a
+/// WARN line (TTL expiry, provider-side eviction, or a break we could not name).
+const PROMPT_CACHE_HIT_WARN_RATIO: f64 = 0.9;
+
 /// The blocking half of [`log_request_round`].
 ///
 /// Metrics only: the full prompt is stored (capped) in
@@ -1383,6 +1389,37 @@ fn write_request_round(
         ),
         None => (None, None, None),
     };
+    // Where this round's prompt prefix first diverges from the previous round
+    // of the same session — `None` is the pure-append (cache-hit) case. Only
+    // block-level fingerprints are kept between rounds, so a 1 MB prompt costs
+    // one pass of hashing and leaves nothing of itself in memory.
+    let prefix_break = {
+        let shape = crate::llm_complete::prompt_shape(request_snapshot);
+        let messages = request_snapshot
+            .get("messages")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let mut shapes = crate::util::lock_recover(&state.prompt_shapes);
+        let previous = shapes.get(session_id).cloned();
+        if previous.is_none() && shapes.len() >= PROMPT_SHAPE_SESSIONS {
+            shapes.clear();
+        }
+        shapes.insert(
+            session_id.to_string(),
+            (active_model.to_string(), shape.clone()),
+        );
+        match previous {
+            Some((previous_model, previous_shape)) => crate::llm_complete::first_prefix_break(
+                &previous_shape,
+                &previous_model,
+                &shape,
+                active_model,
+                messages,
+            ),
+            None => Some("cold".to_string()),
+        }
+    };
     match &result {
         Ok(sr) => {
             // Log successful request
@@ -1408,8 +1445,8 @@ fn write_request_round(
             // (~92 KiB per request). This table keeps the metrics.
             let api_row_error = db
                 .execute(
-                    "INSERT INTO api_requests (session_id, model, response_content, reasoning_content, tool_calls, finish_reason, prompt_tokens, completion_tokens, cached_tokens, reasoning_ms, first_token_ms, duration_ms, user_chars, body_chars, prompt_estimate) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                    "INSERT INTO api_requests (session_id, model, response_content, reasoning_content, tool_calls, finish_reason, prompt_tokens, completion_tokens, cached_tokens, reasoning_ms, first_token_ms, duration_ms, user_chars, body_chars, prompt_estimate, prefix_break) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
                     rusqlite::params![
                         session_id,
                         active_model,
@@ -1426,6 +1463,7 @@ fn write_request_round(
                         user_chars,
                         body_chars,
                         prompt_estimate,
+                        prefix_break.as_deref(),
                     ],
                 )
                 .err();
@@ -1457,6 +1495,11 @@ fn write_request_round(
                         }),
                     );
                 }
+                // Where the prefix broke relative to the previous round of
+                // this session: `null` for a pure append, otherwise `cold` /
+                // `<kind>@<index>` / `tools` / `model` / `truncated@<n>`. A
+                // row written before this column existed has no key at all.
+                meta.insert("prefix_break".into(), json!(prefix_break));
                 if let Some(ms) = sr.timing.reasoning_ms {
                     meta.insert("reasoning_ms".into(), json!(ms));
                 }
@@ -1500,6 +1543,25 @@ fn write_request_round(
                     session_id, sr.finish_reason, duration_ms
                 ),
             );
+            // A hit ratio below the warn line with a named break is the reading
+            // the `prefix_break` column exists for: "the cache missed" becomes
+            // "this block changed". `cold` is a session start, not a break.
+            if let Some(cached) = sr.cached_tokens {
+                if sr.prompt_tokens > 0 {
+                    let hit_ratio = cached as f64 / sr.prompt_tokens as f64;
+                    let kind = prefix_break.as_deref().unwrap_or("matched");
+                    if hit_ratio < PROMPT_CACHE_HIT_WARN_RATIO && kind != "cold" {
+                        log_app_event(
+                            state,
+                            "WARN",
+                            format!(
+                                "prompt cache break: session_id={session_id}, kind={kind}, hit_ratio={hit_ratio:.3}, cached_tokens={cached}/{}, model={active_model}",
+                                sr.prompt_tokens
+                            ),
+                        );
+                    }
+                }
+            }
         }
         Err(err) => {
             // Log failed request (metrics only — see the success branch for
@@ -1507,8 +1569,8 @@ fn write_request_round(
             let db = crate::db::lock_db(&state);
             let api_row_error = db
                 .execute(
-                    "INSERT INTO api_requests (session_id, model, finish_reason, duration_ms, error, user_chars, body_chars, prompt_estimate) \
-                     VALUES (?1, ?2, 'error', ?3, ?4, ?5, ?6, ?7)",
+                    "INSERT INTO api_requests (session_id, model, finish_reason, duration_ms, error, user_chars, body_chars, prompt_estimate, prefix_break) \
+                     VALUES (?1, ?2, 'error', ?3, ?4, ?5, ?6, ?7, ?8)",
                     rusqlite::params![
                         session_id,
                         active_model,
@@ -1517,14 +1579,17 @@ fn write_request_round(
                         user_chars,
                         body_chars,
                         prompt_estimate,
+                        prefix_break.as_deref(),
                     ],
                 )
                 .err();
             // Log to interaction_log table
             let request_body_display = request_snapshot.to_string();
-            let prompt_metadata =
-                json!({ "prompt": prompt_digest(request_snapshot, &request_body_display) })
-                    .to_string();
+            let prompt_metadata = json!({
+                "prompt": prompt_digest(request_snapshot, &request_body_display),
+                "prefix_break": prefix_break,
+            })
+            .to_string();
             log_interaction(
                 &db,
                 &session_id,
@@ -2787,6 +2852,10 @@ pub(crate) async fn run_chat_turn(
     // calls. Reactive / post-response paths still cover the rest of the turn.
     let mut predictive_compress_saturated = false;
     let mut pairing_repair_used = false;
+    // Measured ratio of the provider's reported `prompt_tokens` over our own
+    // estimate for the same request (EWMA). `None` until this turn's first
+    // response lands; see `scaled_estimate` / `next_prompt_scale`.
+    let mut prompt_scale: Option<f32> = None;
 
     let (mut tools_list, mut mcp_tool_map, mut tools_revision) = build_turn_tools(
         &state,
@@ -2960,6 +3029,45 @@ pub(crate) async fn run_chat_turn(
         // per-model window counts, never an output-token cap.
         let effective_max_tokens = turn_window_tokens;
 
+        // ── Reasoning replay trim ───────────────────────────────────────────
+        // A thinking model sends every earlier round's `reasoning_content`
+        // back with the next request, and in a long turn that is the bulk of
+        // the prompt. `reasoning_replay_keep_rounds` keeps the newest rounds
+        // verbatim and blanks the rest — blanked, not deleted: a provider that
+        // requires the key rejects a message without it (see
+        // `ensure_reasoning_passthrough`).
+        //
+        // A blanking changes bytes at the oldest blanked message, so the
+        // provider's prefix cache holds up to there and re-prefills what
+        // follows. The gate is what keeps that affordable: only a batch of
+        // at least `REASONING_TRIM_MIN_BLANKABLE_CHARS` characters, in a
+        // prompt of at least `REASONING_TRIM_MIN_PROMPT_TOKENS`, is cut —
+        // roughly every 8 rounds at this repo's traffic, so a cut re-prefills
+        // ~12 rounds instead of a whole context.
+        if let Some(keep_rounds) = config.reasoning_replay_keep_rounds {
+            let keep_rounds = keep_rounds as usize;
+            let before_trim = estimate_prompt_tokens(&all_messages, &tools_list);
+            if before_trim >= REASONING_TRIM_MIN_PROMPT_TOKENS {
+                let (blankable, chars) = blankable_reasoning(&all_messages, keep_rounds);
+                if blankable > 0 && chars >= REASONING_TRIM_MIN_BLANKABLE_CHARS {
+                    let (blanked, chars) = trim_old_reasoning(&mut all_messages, keep_rounds);
+                    log_event(
+                        &state,
+                        "INFO",
+                        format!(
+                            "reasoning replay trimmed: session_id={}, keep_rounds={}, blanked_messages={}, blanked_chars={}, prompt_estimate_before={}, prompt_estimate_after={}",
+                            session_id,
+                            keep_rounds,
+                            blanked,
+                            chars,
+                            before_trim,
+                            estimate_prompt_tokens(&all_messages, &tools_list),
+                        ),
+                    );
+                }
+            }
+        }
+
         // ── Predictive compression pre-check ────────────────────────────────
         // The post-response ratio check can only fire once a request came
         // back with usage figures. A single request carrying large tool
@@ -2970,7 +3078,10 @@ pub(crate) async fn run_chat_turn(
         if !predictive_compress_saturated
             && compressions_this_turn < CONTEXT_MAX_COMPRESSIONS_PER_TURN
         {
-            let estimated_prompt_tokens = estimate_prompt_tokens(&all_messages, &tools_list);
+            let raw_prompt_estimate = estimate_prompt_tokens(&all_messages, &tools_list);
+            // The raw estimate is corrected by the measured scale once a
+            // response of this turn reported real usage (see `prompt_scale`).
+            let estimated_prompt_tokens = scaled_estimate(raw_prompt_estimate, prompt_scale);
             let precheck_threshold =
                 (effective_max_tokens as f32 * CONTEXT_PRECHECK_RATIO) as usize;
             if estimated_prompt_tokens >= precheck_threshold {
@@ -2995,14 +3106,22 @@ pub(crate) async fn run_chat_turn(
                         &state,
                         "INFO",
                         format!(
-                            "predictive context compression: session_id={}, estimated_prompt_tokens={}, max_tokens={}",
-                            session_id, estimated_prompt_tokens, effective_max_tokens
+                            "predictive context compression: session_id={}, estimated_prompt_tokens={}, raw_estimate={}, scale={:?}, max_tokens={}",
+                            session_id,
+                            estimated_prompt_tokens,
+                            raw_prompt_estimate,
+                            prompt_scale,
+                            effective_max_tokens
                         ),
                     );
                     // If the estimate is still above the threshold after
                     // summarizing everything summarizable, the remaining bulk
                     // is static — stop pre-checking this turn.
-                    if estimate_prompt_tokens(&all_messages, &tools_list) >= precheck_threshold {
+                    if scaled_estimate(
+                        estimate_prompt_tokens(&all_messages, &tools_list),
+                        prompt_scale,
+                    ) >= precheck_threshold
+                    {
                         predictive_compress_saturated = true;
                         log_event(
                             &state,
@@ -3016,6 +3135,9 @@ pub(crate) async fn run_chat_turn(
             }
         }
 
+        // The estimate of exactly what this request sends — the anchor the
+        // measured scale is updated from once the provider reports usage.
+        let sent_estimate = estimate_prompt_tokens(&all_messages, &tools_list);
         let mut req_body = json!({
             "model": active_model,
             "messages": all_messages,
@@ -3178,6 +3300,10 @@ pub(crate) async fn run_chat_turn(
         // Turn-scoped usage totals for the live snapshot (the footer the
         // frontend sums from `chat-usage`); a re-attaching webview seeds the
         // same figures instead of restarting from zero.
+        // The provider's reported `prompt_tokens` is ground truth for the body
+        // that was just sent, so each response re-calibrates the estimator's
+        // scale before the next round's pre-check reads it.
+        prompt_scale = next_prompt_scale(prompt_scale, sr.prompt_tokens, sent_estimate);
         turn.record_usage(
             sr.prompt_tokens as u64,
             sr.completion_tokens as u64,

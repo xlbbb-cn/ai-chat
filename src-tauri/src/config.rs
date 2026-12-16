@@ -205,6 +205,19 @@ pub struct AppConfig {
     /// for other providers.
     #[serde(default)]
     pub ds_format: bool,
+    /// How many of the newest assistant rounds keep their `reasoning_content`
+    /// when the next request is built (`None` = keep every round, the default;
+    /// `Some(k)` = blank the reasoning of everything older than the newest `k`
+    /// that carry it — the field stays, as an empty string, because a provider
+    /// rejects an assistant message without the key, see
+    /// `llm_client::ensure_reasoning_passthrough`). A thinking model replays
+    /// every earlier round's reasoning into each later round, and in a long
+    /// turn that is the bulk of the prompt. Off by default because blanking
+    /// costs a prompt-prefix break at the oldest blanked message — see
+    /// `llm_complete::context::trim_old_reasoning` and the gate in
+    /// `llm_complete::engine`.
+    #[serde(default)]
+    pub reasoning_replay_keep_rounds: Option<u32>,
     /// Per-request correlation: the chat session id is forwarded under this
     /// name on every upstream request. Blank/absent → `x-conversation-id`.
     #[serde(default)]
@@ -448,6 +461,7 @@ impl Default for AppConfig {
             model_catalog: vec!["gpt-4o-mini".to_string()],
             model_settings: ModelSettings::default(),
             ds_format: false,
+            reasoning_replay_keep_rounds: None,
             conversation_id_header: None,
             custom_headers: vec![],
             model_context_lengths: HashMap::new(),

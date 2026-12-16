@@ -1471,6 +1471,7 @@ pub fn run() {
                 session_activity,
                 background_tasks: Default::default(),
                 session_memories: Mutex::new(Default::default()),
+                prompt_shapes: Mutex::new(Default::default()),
                 tool_guard: Default::default(),
                 startup_maintenance: Mutex::new(Default::default()),
             });

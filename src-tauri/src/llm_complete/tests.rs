@@ -1355,6 +1355,133 @@ fn estimate_prompt_tokens_counts_messages_and_tools() {
     assert_eq!(estimate_prompt_tokens(&[], &[]), 0);
 }
 
+#[test]
+fn estimate_prompt_tokens_counts_reasoning_content() {
+    let per = |chars: usize| (chars + TOKEN_ESTIMATE_CHARS_PER_TOKEN - 1) / TOKEN_ESTIMATE_CHARS_PER_TOKEN;
+    let plain = vec![json!({ "role": "assistant", "content": "abcd" })];
+    let with_reasoning = vec![json!({
+        "role": "assistant",
+        "content": "abcd",
+        "reasoning_content": "abcdefgh"
+    })];
+    assert_eq!(
+        estimate_prompt_tokens(&with_reasoning, &[]),
+        estimate_prompt_tokens(&plain, &[]) + per(8)
+    );
+    // A reasoning-only message (a DeepSeek tool-call round) counts too — this
+    // is the block the estimate used to drop entirely.
+    let reasoning_only = vec![json!({ "role": "assistant", "reasoning_content": "abcdefgh" })];
+    assert_eq!(estimate_prompt_tokens(&reasoning_only, &[]), per(8));
+}
+
+#[test]
+fn scaled_estimate_applies_the_measured_scale_and_clamps() {
+    assert_eq!(scaled_estimate(1000, None), 1000);
+    assert_eq!(scaled_estimate(1000, Some(1.5)), 1500);
+    // A scale outside the band is clamped, not honoured.
+    assert_eq!(scaled_estimate(1000, Some(10.0)), 2500);
+    assert_eq!(scaled_estimate(1000, Some(0.1)), 800);
+    // Zero stays zero, a non-finite reading is ignored.
+    assert_eq!(scaled_estimate(0, Some(2.0)), 0);
+    assert_eq!(scaled_estimate(1000, Some(f32::NAN)), 1000);
+}
+
+#[test]
+fn next_prompt_scale_is_an_ewma_clamped_to_the_band() {
+    // The first reading sets the scale outright.
+    assert_eq!(next_prompt_scale(None, 1200, 1000), Some(1.2));
+    // Later readings average in.
+    let next = next_prompt_scale(Some(1.0), 2000, 1000).unwrap();
+    assert!((next - 1.5).abs() < 1e-6, "{next}");
+    // No usage / empty prompt leaves the previous value untouched.
+    assert_eq!(next_prompt_scale(Some(1.2), 0, 1000), Some(1.2));
+    assert_eq!(next_prompt_scale(Some(1.2), 1200, 0), Some(1.2));
+    assert_eq!(next_prompt_scale(None, 0, 0), None);
+    // A wild report is clamped before it enters the average.
+    let wild = next_prompt_scale(None, 9_000, 1000).unwrap();
+    assert!((wild - MAX_TOKEN_ESTIMATE_SCALE).abs() < 1e-6, "{wild}");
+}
+
+#[test]
+fn first_prefix_break_names_the_first_differing_block() {
+    let system = json!({ "role": "system", "content": "sys" });
+    let user = json!({ "role": "user", "content": "hi" });
+    let assistant = json!({ "role": "assistant", "content": "hello" });
+    let snapshot = |messages: Vec<Value>, tools: Vec<Value>| {
+        json!({ "messages": messages, "tools": tools })
+    };
+    let kind_of = |previous: &Value, current: &Value, same_model: bool| {
+        first_prefix_break(
+            &prompt_shape(previous),
+            "model-a",
+            &prompt_shape(current),
+            if same_model { "model-a" } else { "model-b" },
+            current["messages"].as_array().unwrap(),
+        )
+    };
+
+    let base = snapshot(vec![system.clone(), user.clone()], vec![]);
+    // A pure append is the cache-hit case: nothing broke.
+    let grown = snapshot(
+        vec![system.clone(), user.clone(), assistant.clone()],
+        vec![],
+    );
+    assert_eq!(kind_of(&base, &grown, true), None);
+
+    // A changed tool list moves every following token: whole-prompt loss.
+    let tooled = snapshot(
+        vec![system.clone(), user.clone()],
+        vec![json!({ "type": "function", "function": { "name": "t" } })],
+    );
+    assert_eq!(kind_of(&base, &tooled, true).as_deref(), Some("tools"));
+
+    // A different model is named before any block comparison.
+    assert_eq!(kind_of(&base, &tooled, false).as_deref(), Some("model"));
+
+    // The system prompt changed → the very first block.
+    let other_system = snapshot(
+        vec![
+            json!({ "role": "system", "content": "sys v2" }),
+            user.clone(),
+        ],
+        vec![],
+    );
+    assert_eq!(
+        kind_of(&base, &other_system, true).as_deref(),
+        Some("system@0")
+    );
+
+    // A compaction swaps the user turn for a session summary.
+    let summary = json!({
+        "role": "user",
+        "content": format!("{CONTEXT_SUMMARY_MARKER}\nsummary body")
+    });
+    let compacted = snapshot(vec![system.clone(), summary], vec![]);
+    assert_eq!(
+        kind_of(&base, &compacted, true).as_deref(),
+        Some("summary@1")
+    );
+
+    // A changing volatile block is named by its marker.
+    let todo = json!({
+        "role": "user",
+        "content": format!("{CONTEXT_TODO_MARKER}\n- [ ] a")
+    });
+    let todo_v2 = json!({
+        "role": "user",
+        "content": format!("{CONTEXT_TODO_MARKER}\n- [x] a")
+    });
+    let before = snapshot(vec![system.clone(), todo], vec![]);
+    let after = snapshot(vec![system.clone(), todo_v2], vec![]);
+    assert_eq!(kind_of(&before, &after, true).as_deref(), Some("todo@1"));
+
+    // A shorter list is a truncation, not an append.
+    assert_eq!(
+        kind_of(&grown, &base, true).as_deref(),
+        Some("truncated@2")
+    );
+}
+
 // ─── Empty-completion detection ─────────────────────────────────────────────
 //
 // A relay can close an aborted generation with a usage chunk and `[DONE]` and
@@ -1808,4 +1935,47 @@ fn parts_signature_names_the_message_index() {
         stream::content_parts_signature(&json!({})),
         "parts=n/a"
     );
+}
+
+#[test]
+fn trim_old_reasoning_keeps_the_newest_rounds_and_blanks_the_rest() {
+    let round = |content: &str, reasoning: &str| {
+        json!({
+            "role": "assistant",
+            "content": content,
+            "reasoning_content": reasoning
+        })
+    };
+    let mut messages = vec![
+        round("r1", "aaaa"),
+        json!({ "role": "user", "content": "q" }),
+        round("r2", "bbbbbb"),
+        round("r3", "cc"),
+    ];
+    // The two newest rounds keep their reasoning; the oldest is blanked.
+    assert_eq!(blankable_reasoning(&messages, 2), (1, 4));
+    assert_eq!(trim_old_reasoning(&mut messages, 2), (1, 4));
+    // The field is still there as an empty string — a missing key is a 400.
+    assert_eq!(messages[0]["reasoning_content"], json!(""));
+    assert_eq!(messages[2]["reasoning_content"], json!("bbbbbb"));
+    assert_eq!(messages[3]["reasoning_content"], json!("cc"));
+    // Nothing left to blank: a second pass is a no-op.
+    assert_eq!(trim_old_reasoning(&mut messages, 2), (0, 0));
+    // With the window at zero the two remaining ones become blankable, and
+    // the already-blank one is not counted again.
+    assert_eq!(blankable_reasoning(&messages, 0), (2, 8));
+}
+
+#[test]
+fn trim_old_reasoning_only_touches_assistant_messages() {
+    let mut messages = vec![
+        json!({ "role": "user", "reasoning_content": "ui-note" }),
+        json!({ "role": "assistant", "content": "a", "reasoning_content": "think" }),
+        json!({ "role": "assistant", "content": "b" }),
+    ];
+    assert_eq!(trim_old_reasoning(&mut messages, 0), (1, 5));
+    assert_eq!(messages[0]["reasoning_content"], json!("ui-note"));
+    assert_eq!(messages[1]["reasoning_content"], json!(""));
+    // An assistant message without the field is left alone (no key added).
+    assert!(messages[2].get("reasoning_content").is_none());
 }

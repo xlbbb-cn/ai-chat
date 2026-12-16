@@ -362,6 +362,7 @@ fn init_schema(db: &Connection) -> rusqlite::Result<()> {
             user_chars INTEGER, \
             body_chars INTEGER, \
             prompt_estimate INTEGER, \
+            prefix_break TEXT, \
             error TEXT\
         )",
         [],
@@ -404,6 +405,15 @@ fn init_schema(db: &Connection) -> rusqlite::Result<()> {
     );
     let _ = db.execute(
         "ALTER TABLE api_requests ADD COLUMN prompt_estimate INTEGER",
+        [],
+    );
+    // Where this round's prompt prefix first diverged from the previous round
+    // of the same session (`cold` = no previous fingerprint was known, `None`
+    // = the previous prompt was a pure prefix of this one — the cache-hit
+    // case). Comes from `llm_complete::first_prefix_break`; NULL also covers
+    // rows written before the column existed.
+    let _ = db.execute(
+        "ALTER TABLE api_requests ADD COLUMN prefix_break TEXT",
         [],
     );
     db.execute(
@@ -673,6 +683,7 @@ fn verify_schema(db: &Connection) -> rusqlite::Result<()> {
                 "user_chars",
                 "body_chars",
                 "prompt_estimate",
+                "prefix_break",
             ],
         ),
         (

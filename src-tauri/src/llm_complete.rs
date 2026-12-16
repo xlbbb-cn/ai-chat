@@ -341,6 +341,23 @@ const CONTEXT_LEDGER_ARG_CHARS: usize = 120;
 /// dividing — the estimate is then conservative rather than 2-3x too low,
 /// which is what made the pre-check blind to Chinese prompts.
 const TOKEN_ESTIMATE_CHARS_PER_TOKEN: usize = 4;
+/// Clamp on the measured scale between a provider's reported `prompt_tokens`
+/// and our own estimate for the same request (see `scaled_estimate`). Fitted
+/// estimates (reasoning included) land around 1.0–1.2; the band tolerates a
+/// different tokenizer without letting one odd usage report move the
+/// pre-check threshold by more than this.
+const MIN_TOKEN_ESTIMATE_SCALE: f32 = 0.8;
+const MAX_TOKEN_ESTIMATE_SCALE: f32 = 2.5;
+/// Gate for trimming replayed reasoning (`config::reasoning_replay_keep_rounds`
+/// → `context::trim_old_reasoning`): below this prompt estimate the trim is
+/// skipped entirely — the turn is too short for the prefix re-prefill a trim
+/// costs to pay for itself.
+const REASONING_TRIM_MIN_PROMPT_TOKENS: usize = 60_000;
+/// …and the cut itself waits until at least this many characters of old
+/// reasoning have accumulated. Batching the cuts (roughly every 8 rounds at
+/// this repo's own traffic: ~600 reasoning tokens a round) is what amortises
+/// the re-prefill of everything after the oldest blanked message.
+const REASONING_TRIM_MIN_BLANKABLE_CHARS: usize = 20_000;
 /// Predictive pre-check trigger, as a fraction of the context window. Fires
 /// before a request whose estimated prompt already approaches the cap.
 const CONTEXT_PRECHECK_RATIO: f32 = 0.9;

@@ -169,6 +169,12 @@ pub struct AppState {
     pub session_memories: Mutex<
         std::collections::HashMap<String, std::collections::HashMap<String, serde_json::Value>>,
     >,
+    /// Block-level fingerprint of the last request each session sent — the
+    /// baseline `api_requests.prefix_break` compares a round against (see
+    /// `llm_complete::PromptShape`). Value is `(model, shape)`. In-memory and
+    /// bounded to a few sessions; after a restart the next round reads `cold`.
+    pub prompt_shapes:
+        Mutex<std::collections::HashMap<String, (String, crate::llm_complete::PromptShape)>>,
     /// Tools disabled for the rest of a chat session after repeated failures
     /// (Settings → Advanced). Shared by the main agent, its helper and every
     /// sub-agent of the session; in-memory only, cleared when the limit is

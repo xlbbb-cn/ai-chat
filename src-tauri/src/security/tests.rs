@@ -49,6 +49,30 @@ fn accounting_handles_a_body_without_messages() {
 }
 
 #[test]
+fn accounting_counts_reasoning_content() {
+    let reasoning = "thinking about the request for a while";
+    let plain = json!({
+        "messages": [{ "role": "assistant", "content": "hello" }],
+    });
+    let thought = json!({
+        "messages": [{
+            "role": "assistant",
+            "content": "hello",
+            "reasoning_content": reasoning,
+        }],
+    });
+    let plain_accounting = body_accounting(&plain);
+    let thought_accounting = body_accounting(&thought);
+    // role + content + the 3-token template overhead are identical on both
+    // sides, so the delta is exactly the reasoning block — the part the
+    // estimate used to drop (measured ~1.6× low on long DeepSeek turns).
+    assert_eq!(
+        thought_accounting.prompt_estimate - plain_accounting.prompt_estimate,
+        count_tokens(reasoning)
+    );
+}
+
+#[test]
 fn baseline_verdict_follows_the_thresholds() {
     assert_eq!(judge_baseline(None), ("unknown", None));
     assert_eq!(judge_baseline(Some(8)).0, "clean");
