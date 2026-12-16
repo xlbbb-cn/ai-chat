@@ -358,12 +358,25 @@
 }
 
 /* An image a reply embedded (see `SAFE_IMAGE_SRC`): it must never widen the
-   bubble past the transcript column. */
+   bubble past the transcript column, and it must not push the turn it belongs
+   to out of view either. The height cap scales the picture down by its own
+   aspect ratio — nothing is cropped, the whole image stays visible — and the
+   full size is one click away in the viewer (`components/ImageLightbox.tsx`).
+   420px is the same ceiling a figure card gets. */
 .message-content img.message-image {
   display: block;
   max-width: 100%;
+  max-height: 420px;
   height: auto;
   border-radius: var(--r-sm);
+  cursor: zoom-in;
+}
+
+/* The picture is a button in all but name (the markdown rule gives it
+   `role="button"` and a tab stop), so it takes the ring every control wears. */
+.message-content img.message-image:focus-visible {
+  outline: 1px solid var(--c-accent-text);
+  outline-offset: 1px;
 }
 
 /* Per-character typewriter: every character that was not fully revealed when
@@ -703,13 +716,21 @@
 .message-attachment-thumb {
   display: inline-flex;
   align-items: center;
-  text-decoration: none;
+  padding: 0;
   border-radius: var(--r-md);
   overflow: hidden;
   background: var(--c-surface);
   border: 1px solid var(--ts-cloud);
   max-width: 180px;
+  cursor: zoom-in;
   transition: border-color 0.33s var(--ts-ease);
+}
+
+/* A thumb is a button, not a link: it opens the same viewer a reply's own
+   image does, so the transcript stops handing a `data:` URL to a new window. */
+.message-attachment-thumb:focus-visible {
+  outline: 1px solid var(--c-accent-text);
+  outline-offset: 1px;
 }
 
 .chat-message.assistant .message-attachment-thumb {

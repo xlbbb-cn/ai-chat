@@ -1186,6 +1186,30 @@ reserves no space.
   failure bubble. The turn stays on disk with its `status: "error"` for history
   and for the retry path, but the user-facing report is the notice alone.
 
+#### Image viewer (`components/ImageLightbox.tsx`)
+
+The whole picture behind a capped one in the transcript (see *Chat transcript*).
+One layer, opened by a click or by `Enter`/`Space` on the picture's tab stop:
+
+- **Scrim and sheet:** the modal recipe above — `rgba(128,128,128,.65)` +
+  `blur(var(--glass-blur-scrim))`, then a `--c-surface` card with 1px
+  `--c-border-i` and a 4px radius. **No shadow**, and opacity is the only
+  motion (no scale, no travel); `prefers-reduced-motion` removes the fade.
+- **The picture fits the window,** never the reverse:
+  `max-width: calc(100vw - 96px)`, `max-height: calc(100vh - 128px)`, aspect
+  ratio preserved. The card stays centred and inside the viewport at every
+  breakpoint, and the bar under the picture keeps 24px for the close control.
+- **Closes on `Esc`, the scrim and `×`.** Focus moves to the `×` when the layer
+  opens (a picture is not focusable content) and back to the picture on close.
+  The `Esc` listener is registered in the capture phase and stops there, so the
+  composer's `Esc` (clear) cannot also fire underneath a modal — the same
+  discipline `TurnGate` applies to clicks.
+- **A workspace image adds "Show in folder"** (the `.file-path-token` action,
+  `openWorkspaceTarget(path, "reveal")`); a remote or inline one shows only the
+  close control. A local picture whose sandbox read has not answered yet is a
+  1×1 placeholder and refuses to open (`data-hydrated`), and the alt text is
+  what names the dialog.
+
 #### Turn gate — approval and question (`components/TurnGate.tsx`)
 
 Every blocking ask — a risky-command approval and a `todos ask` form — is the
@@ -1470,6 +1494,13 @@ This is the one place with a deliberate asymmetry:
   them: the assistant stays transparent, and that stays true per bubble.
 - **User turn is the only card**: `--c-surface-2` fill, 4px radius,
   `padding: 10px 12px`, right-aligned, `max-width: 80%`.
+- **A picture in a reply is capped before it is opened.** `.message-image` is
+  `max-width: 100%` + `max-height: 420px` — the figure card's own ceiling — so a
+  long screenshot shrinks by its aspect ratio instead of pushing its turn out of
+  view, and nothing is cropped. The whole image is one click (or `Enter`/`Space`
+  on its tab stop) away in the viewer above. An image attachment in a user turn
+  is a `button` with the same behaviour, never a link: `target="_blank"` on a
+  `data:` URL is not a picture, it is a stray window.
 - Reasoning, tool-call groups, code blocks and tables use `--c-surface-2` with
   4px radius and `--c-border-s` internals.
 - **Mid-turn injections fold at three lines.** What the user pushed into a

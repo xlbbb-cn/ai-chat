@@ -1,0 +1,109 @@
+/* The full-window view of one picture from a message (see ImageLightbox.tsx).
+   Recipe: interface-design.md → Overlays and popups — the documented modal
+   scrim, then a `--c-surface` sheet with one hairline and a 4px radius. No
+   shadow: the colour step against the scrim is what lifts it, the same
+   discipline the rest of the interface follows. */
+
+.image-viewer-backdrop {
+  position: fixed;
+  inset: 0;
+  /* Above the side panel (900) and the markdown editor (1990 is a takeover
+     that cannot be open with a transcript click); the titlebar's 2000 stays on
+     top, so the window controls remain reachable. */
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  background: rgba(128, 128, 128, 0.65);
+  -webkit-backdrop-filter: blur(var(--glass-blur-scrim));
+  backdrop-filter: blur(var(--glass-blur-scrim));
+  animation: image-viewer-fade var(--t-dur) var(--t-ease) both;
+}
+
+.image-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 100%;
+  max-height: 100%;
+  padding: 8px;
+  border: 1px solid var(--c-border-i);
+  border-radius: var(--r-sm);
+  background: var(--c-surface);
+  animation: image-viewer-fade var(--t-dur) var(--t-ease) both;
+}
+
+/* The caps leave room for the card's padding and bar plus the scrim's own
+   inset (2 × 28px), so the frame never touches the window edge; the picture
+   scales by its own aspect ratio and is never cropped. */
+.image-viewer-pic {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: calc(100vw - 96px);
+  max-height: calc(100vh - 128px);
+  object-fit: contain;
+  border-radius: var(--r-sm);
+  /* Inspecting a picture should not offer a text caret or a drag ghost. */
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.image-viewer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-height: 24px;
+}
+
+/* Only a workspace image has a path to reveal; a remote or inline one shows
+   the close control alone. The label is the action, the full path is its
+   tooltip — a path is often longer than the picture is wide. */
+.image-viewer-reveal {
+  margin-right: auto;
+  padding: 2px 6px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--c-muted);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+  max-width: 60ch;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  transition: background-color var(--t-dur) var(--t-ease),
+    color var(--t-dur) var(--t-ease);
+}
+
+.image-viewer-reveal:hover {
+  background: var(--c-hover);
+  color: var(--c-text);
+}
+
+.image-viewer-reveal:focus-visible {
+  outline: 1px solid var(--c-accent-text);
+  outline-offset: 1px;
+}
+
+/* Opacity only: the layer materialises, it does not travel. */
+@keyframes image-viewer-fade {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .image-viewer-backdrop,
+  .image-viewer {
+    animation: none;
+  }
+}

@@ -304,6 +304,10 @@ export function filePathToken(raw: string): string | null {
  * re-reading the same file, and a refused path stays refused. A refusal is
  * silent — the alt text the markdown carried is better than a broken glyph,
  * and a streaming reply must not interrupt itself to report a missing file.
+ *
+ * An element carries `data-hydrated` once its picture is in place. Until then
+ * it is a 1×1 placeholder, which is what the viewer checks before opening it
+ * (`openImagePreview` in `ChatMessage.tsx`).
  */
 /** Cap on cached data URLs: a reply references a handful of images, and each
  *  entry can hold ~10 MB of base64, so the cache is bounded FIFO — eviction
@@ -344,6 +348,7 @@ export function hydrateLocalImages(
             cacheLocalImage(src, dataUrl);
             if (img.isConnected && img.dataset.localSrc === src) {
               img.src = dataUrl;
+              img.dataset.hydrated = "1";
             }
           })
           .catch(() => {
@@ -355,6 +360,7 @@ export function hydrateLocalImages(
       }
       if (cached) {
         img.src = cached;
+        img.dataset.hydrated = "1";
       } else {
         img.replaceWith(document.createTextNode(img.alt || src));
       }

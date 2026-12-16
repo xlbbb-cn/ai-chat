@@ -112,6 +112,10 @@ export function createMarkdown(): MarkdownIt {
   // path: it renders as a placeholder the layout effect fills from the Rust
   // sandbox (`hydrateLocalImages`), and falls back to its alt text when the
   // sandbox refuses it.
+  // Either way the element is a button in all but name: the transcript caps
+  // its height and a click opens the full-window viewer
+  // (`components/ImageLightbox.tsx`), so it carries the role and the tab stop
+  // that make that reachable from the keyboard.
   instance.renderer.rules.image = (tokens, idx, options, _env, self) => {
     const token = tokens[idx];
     const src = token.attrGet("src") ?? "";
@@ -121,11 +125,13 @@ export function createMarkdown(): MarkdownIt {
       token.attrSet("loading", "lazy");
       token.attrSet("referrerpolicy", "no-referrer");
       token.attrJoin("class", "message-image");
+      token.attrSet("role", "button");
+      token.attrSet("tabindex", "0");
       return self.renderToken(tokens, idx, options);
     }
     const local = localImageSrc(src);
     if (local) {
-      return `<img class="message-image message-image-local" alt="${escapeHtml(
+      return `<img class="message-image message-image-local" role="button" tabindex="0" alt="${escapeHtml(
         alt || local,
       )}" loading="lazy" data-local-src="${escapeHtml(local)}" src="${TRANSPARENT_PIXEL}">`;
     }

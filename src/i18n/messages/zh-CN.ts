@@ -365,6 +365,12 @@ const zhCN: Messages = {
     // 回复正文中的文件路径：与 @mention 同色强调，点击在文件管理器中定位。
     filePathRevealTitle: "点击在文件管理器中定位此文件",
     filePathRevealFailed: "无法定位此文件：{error}",
+    // 回复中图片的全窗查看（ImageLightbox）。
+    imagePreview: {
+      title: "图片",
+      close: "关闭这张图片",
+      reveal: "在文件夹中显示",
+    },
     foldLess: "收起",
     continue: "继续",
     // 本轮花费，显示在回复下方的操作按钮右侧。

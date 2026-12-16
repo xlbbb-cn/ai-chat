@@ -20,9 +20,11 @@ src/                       # React 19 + TS frontend
   utils/theme.ts           # DOM-only theme / glass / vibrancy helpers used by App
   utils/messageMarkdown.ts # markdown-it instance and the text-only views of a
                            # reply (plain text, system notes, attachments) — the
-                           # React-free half of ChatMessage.tsx
+                           # React-free half of ChatMessage.tsx; its image rule
+                           # is where a picture becomes a focusable open target
   utils/messageHighlights.ts # `@file`, path, skill and agent mention highlighting
-                           # plus local-image hydration (Tauri stat); DOM-free rules
+                           # plus local-image hydration (Tauri stat) and the
+                           # `data-hydrated` mark the viewer gates on; DOM-free rules
   utils/messageStream.ts   # streamed-text reveal (`useStreamedText`) and the
                            # writing indicator; DOM-free timing rules
   utils/settingsTheme.ts   # palette / glass / voice option tables for SettingsPanel
@@ -41,7 +43,8 @@ src/                       # React 19 + TS frontend
                            # MarkdownPreview, ResumeStrip, TodoList,
                            # PluginManagerPanel (with PluginField, one settings
                            # control per schema kind),
-                           # ToolCallGroup, Portal,
+                           # ImageLightbox (the full-window view of one picture
+                           # from a message), ToolCallGroup, Portal,
                            # TitleBar, DotMatrix (the React seat over the
                            # particle painter — running / thinking /
                            # background status lights)

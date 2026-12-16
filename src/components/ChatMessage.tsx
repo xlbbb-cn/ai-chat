@@ -6,6 +6,7 @@ import type {
 } from "../types";
 import {
   memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -16,6 +17,7 @@ import { BackgroundTaskGroup } from "./BackgroundTaskGroup";
 import { ToolCallGroup } from "./ToolCallGroup";
 import { TodoList } from "./TodoList";
 import { DotMatrix } from "./DotMatrix";
+import { ImageLightbox, type PreviewImage } from "./ImageLightbox";
 import { loadRowReasoning, loadRowToolCalls } from "../api";
 import { parseStoredToolCalls } from "../historyRows";
 import { exportHtmlAsPdf, type PdfExportResult } from "../utils/pdfExport";
@@ -610,6 +612,10 @@ function ChatMessageRow({
   // Deliberately no dependency array: the check runs after every commit so the
   // pen is back before paint, even when the HTML itself did not change.
   const contentRef = useRef<HTMLDivElement>(null);
+  /** The picture the full-window viewer is showing, if any. */
+  const [preview, setPreview] = useState<PreviewImage | null>(null);
+  /** The `<img>` the viewer was opened from: focus goes back there on close. */
+  const previewTriggerRef = useRef<HTMLImageElement | null>(null);
   const streamedTextRef = useRef("");
   const renderedHtmlRef = useRef("");
   /** What is in the body right now, so a flush can patch only the tail. */
@@ -1080,6 +1086,33 @@ function ChatMessageRow({
     }
   });
 
+  /**
+   * Open the full-window viewer on a picture in this message.
+   *
+   * A local image is a 1×1 placeholder until the sandbox answers
+   * (`hydrateLocalImages` marks the element once its data URL is in place), so
+   * an unmarked one is refused — opening it would show a transparent pixel.
+   * Everything else the body shows is already loadable, and the viewer is
+   * handed the same src: the picture is never read twice.
+   */
+  const openImagePreview = (img: HTMLImageElement) => {
+    const local = img.dataset.localSrc ?? "";
+    if (local && img.dataset.hydrated !== "1") return;
+    const src = img.currentSrc || img.src;
+    if (!src) return;
+    previewTriggerRef.current = img;
+    setPreview({ src, alt: img.alt || local, local: local || undefined });
+  };
+
+  const closeImagePreview = useCallback(() => {
+    const trigger = previewTriggerRef.current;
+    previewTriggerRef.current = null;
+    setPreview(null);
+    // Streaming may have rebuilt the body meanwhile; a detached element simply
+    // takes no focus.
+    if (trigger?.isConnected) trigger.focus();
+  }, []);
+
   return (
     <div
       className={`chat-message-shell ${isUser ? "user" : "assistant"}`}
@@ -1250,10 +1283,30 @@ function ChatMessageRow({
               );
               return;
             }
+            // A picture in the reply: the transcript shows a capped version,
+            // the viewer shows the whole one.
+            const image = target.closest(
+              "img.message-image",
+            ) as HTMLImageElement | null;
+            if (image) {
+              openImagePreview(image);
+              return;
+            }
             const link = target.closest("a");
             if (link) {
               e.preventDefault();
             }
+          }}
+          onKeyDown={(e) => {
+            // The image rule gives every picture a tab stop, so it has to
+            // answer the keyboard the way the mouse already does.
+            if (e.key !== "Enter" && e.key !== " ") return;
+            const image = (e.target as HTMLElement).closest(
+              "img.message-image",
+            ) as HTMLImageElement | null;
+            if (!image) return;
+            e.preventDefault();
+            openImagePreview(image);
           }}
         />
         {/* Notes about this turn: one flat card at the end of the reply, so
@@ -1296,16 +1349,23 @@ function ChatMessageRow({
         {imageAttachments.length > 0 && (
           <div className="message-attachments">
             {imageAttachments.map((att, i) => (
-              <a
+              <button
                 key={`${att.name}-${i}`}
+                type="button"
                 className="message-attachment-thumb"
-                href={att.data_url}
-                target="_blank"
-                rel="noopener noreferrer"
                 title={mentionDisplayName(att.name)}
+                onClick={() => {
+                  // A thumb has no `<img>` in the body to hand focus back to.
+                  previewTriggerRef.current = null;
+                  setPreview({
+                    // The filter above keeps only thumbs that carry one.
+                    src: att.data_url!,
+                    alt: mentionDisplayName(att.name),
+                  });
+                }}
               >
                 <img src={att.data_url} alt={mentionDisplayName(att.name)} />
-              </a>
+              </button>
             ))}
           </div>
         )}
@@ -1403,6 +1463,20 @@ function ChatMessageRow({
             {t("common.retry")}
           </button>
         </div>
+      )}
+      {preview && (
+        <ImageLightbox
+          image={preview}
+          onClose={closeImagePreview}
+          onReveal={(path) => {
+            openWorkspaceTarget(path, "reveal").catch((error) => {
+              onNotice?.(
+                t("chat.filePathRevealFailed", { error: String(error) }),
+                "warning",
+              );
+            });
+          }}
+        />
       )}
     </div>
   );

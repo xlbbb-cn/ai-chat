@@ -412,6 +412,12 @@ const en = {
     // A file path inside a reply: accent like a mention, click reveals.
     filePathRevealTitle: "Click to reveal this file in the file manager",
     filePathRevealFailed: "Could not reveal this file: {error}",
+    // The full-window view of one picture from a reply (ImageLightbox).
+    imagePreview: {
+      title: "Image",
+      close: "Close this picture",
+      reveal: "Show in folder",
+    },
     foldLess: "Show less",
     continue: "Continue",
     // One turn's cost, shown next to a finished reply's action buttons.
