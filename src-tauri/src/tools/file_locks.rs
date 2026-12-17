@@ -476,9 +476,13 @@ mod tests {
             PathBuf::from(r"E:\ws\manuals\create-subagent.md"),
         );
         #[cfg(not(windows))]
+        // `Path` equality already normalises a `.` inside a path and repeated
+        // separators, so those cannot stand in for "two spellings of one file"
+        // here: the pair that differs as *paths* but not as *lock keys* is a
+        // leading `./`, which `lock_key` drops as a `CurDir` component.
         let (recorded, looked_up) = (
-            PathBuf::from("/ws/manuals/create-subagent.md"),
-            PathBuf::from("/ws/./manuals//create-subagent.md"),
+            PathBuf::from("ws/manuals/create-subagent.md"),
+            PathBuf::from("./ws/manuals/create-subagent.md"),
         );
 
         assert_ne!(recorded, looked_up, "the two spellings must start out distinct");

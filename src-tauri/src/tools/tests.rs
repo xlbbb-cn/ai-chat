@@ -1897,12 +1897,16 @@ fn resolve_safe_path_allows_new_file_inside_workspace() {
     use std::os::unix::fs::symlink;
 
     let workspace_root = make_temp_dir("resolve-safe-newfile");
+    // The resolver canonicalises: on macOS `temp_dir()` is `/var/folders/…`,
+    // a symlink to `/private/var/folders/…`, so the raw root would never
+    // match the resolved path — the assertion compares the canonical form.
+    let canonical_root = workspace_root.canonicalize().unwrap();
     let subdir = workspace_root.join("sub");
     fs::create_dir_all(&subdir).unwrap();
 
     // New file in a normal subdirectory resolves to the canonical parent.
     let resolved = super::resolve_safe_path(&workspace_root, "./sub/newfile.txt").unwrap();
-    assert!(resolved.starts_with(&workspace_root));
+    assert!(resolved.starts_with(&canonical_root));
     assert_eq!(resolved.file_name().unwrap(), "newfile.txt");
 
     // New file through a symlink that stays inside the workspace is allowed.
@@ -1911,7 +1915,7 @@ fn resolve_safe_path_allows_new_file_inside_workspace() {
     let link = workspace_root.join("link");
     symlink(&inner, &link).unwrap();
     let resolved = super::resolve_safe_path(&workspace_root, "./link/newfile.txt").unwrap();
-    assert!(resolved.starts_with(&workspace_root));
+    assert!(resolved.starts_with(&canonical_root));
 
     let _ = fs::remove_dir_all(&workspace_root);
 }

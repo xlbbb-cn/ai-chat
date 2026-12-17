@@ -900,8 +900,12 @@ mod tests {
         // `config.yaml` is replaced by the stripped copy, not skipped.
         assert_eq!(report.skipped, 0);
         assert!(report.files >= 4);
-        // What stayed behind is named, so the panel can tell the user.
-        assert_eq!(report.skipped_names, vec![".env", "main.py.bak.1"]);
+        // What stayed behind is named, so the panel can tell the user. The
+        // order is the directory's, not ours (it differs between APFS and
+        // ext4), so compare the set.
+        let mut skipped = report.skipped_names.clone();
+        skipped.sort();
+        assert_eq!(skipped, vec![".env", "main.py.bak.1"]);
         assert!(
             !report
                 .skipped_names
