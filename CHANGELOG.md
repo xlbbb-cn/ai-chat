@@ -11,6 +11,100 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.16.0](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.16.0) — 2026-12-17
+
+### 新增
+
+- **platform**: 平台代码迁入 platform/，macOS 增加菜单栏状态图标 ([`53efd43`](https://github.com/xlbbb-cn/ai-chat/commit/53efd43239d18b32470974ab6223b9e4ccbee2de))
+  - 新增 src-tauri/src/platform/{mod.rs, macos/, windows/, linux/}，mod.rs 为跨平台门面（apply_window_backdrop / apply_card_backdrop / card_work_area / disable_default_context_menu / setup_status_bar / note_turn_state）
+  - window.rs / notify.rs 的窗口平台分支迁入 platforms；webview_menu.rs 并入 platform/windows/context_menu.rs
+  - platform/macos/status_bar.rs 新增菜单栏兔子图标：首页会眨眼兔子（模板位图，4.6s 眨眼周期），左键唤起并聚焦窗口，右键菜单（新建对话 / 退出，文案跟随 config.language），标题为运行中会话数徽章（turn-state 同源计数），由 turn::emit_turn_state 统一驱动
+  - 仅 primary 实例创建图标；tauri 的 tray-icon feature 仅声明在 macOS 目标依赖
+  - 图标直径经反馈调整为占据 18pt 菜单栏高度的 4/5（约 14pt）
+- **memory**: memory_long_horizon_fixture ([`659f503`](https://github.com/xlbbb-cn/ai-chat/commit/659f503afc43a817604138c58c277eae31f7f0c7))
+- **memory**: recall at execution events, gate every write, trace the turn ([`0efc017`](https://github.com/xlbbb-cn/ai-chat/commit/0efc0170085c6ae913ff0bb93806cf7ec358397f))
+  - tools/memory/hint.rs: 把排序抽成唯一入口 `rank_hint_candidates` / `render_memory_hint`，`HintCandidate` 带 `tier`、`hint_score` 返回 `(score, tier)`，新增 `build_round_memory_hint`（只要 name/tag 命中、跳过本 turn 已注入的 key、同样 200 字符预算）。turn-start hint 冻结在用户消息里，长工具循环中那句一字不变，卡住的那一步从来查不到记忆
+  - tools/memory/gate.rs（新）: `check_evolution_candidate` 取最多 8 个 curated anchor（非 auto、confidence ≥ 4）按自身 title 重放同一套排序，候选把任一 anchor 挤出渲染块就拒收并点名该 anchor；低信任写入、无变化的确认、anchor 自身豁免
+  - tools/memory/trace.rs（新）: 每 turn 一份 JSON 落 `<workspace>/.data/evolution/trace/`（注入的 key、逐步工具名/成败/失败行、终态），保留最新 100 份，只存摘要不存工具输出
+  - tools/memory/write.rs: 只在 ranking 能看见的变化上过 gate（确认与冲突删除路径不受影响）
+  - llm_complete/{engine,context,tests}.rs: `build_initial_messages` 回传 turn-start 注入的 key；`ToolRound` 带 `TurnTrace` 逐步骤记账，`TurnTraceGuard` 的 Drop 兜底写盘（答案/报错/Stop 都留证据）；每轮工具之后把「工具名 + 失败行 + 未完成 todo 标题」的召回结果作为 request-only 尾部 system 注（`CONTEXT_MEMORY_STEP_MARKER`），不进 `all_messages`、不落历史、不动缓存前缀；`prompt_shape` 跳过尾部 step note，否则每个工具轮都会报一个提供方从没看见的 `prefix_break`
+  - tools/todos.rs: `unresolved_titles` 把模型自报的未完成目标交给召回当「状态」用（只是查询条件，从不作为完成证据）
+  - workspace.rs: `evolution_state_root`（`.data/evolution`）
+  - evolution_maintenance.rs: inventory 增加失败 turn（含注入 key 与失败步骤）、逐 key 使用率、stale `auto` 候选（只提案不自动删）；prompt 新增第 6 步「诊断失败 turn」并强制 cite `<session>#<turn>`、禁止一次性规则；`PassBudgets` 把 prompt 写着的上限变成硬拒绝（add ≤10 / delete ≤40 / consolidate ≤10 / skill_merge ≤10）；每次 pass 追加一行到 `.data/evolution/passes.jsonl`
+  - docs/agents/{architecture,modules}.md + AGENTS.md: 记下新的召回/门/轨迹/维护契约
+- **tools**: parallel_tool_calls on the wire follows the Tools panel switch ([`7af3da0`](https://github.com/xlbbb-cn/ai-chat/commit/7af3da0b1f13974b7a2f178ff0987dd843c42dbb))
+  - `llm_client::apply_parallel_tool_calls` 只在请求带非空 `tools` 时写 `parallel_tool_calls: true/false`（OpenAI 对无 tools 的请求会拒绝这个字段）。 主请求（`llm_complete/engine.rs`）与子智能体请求（`agents/helper.rs`）都传 `config.parallel_tools && config.max_parallel_tools > 1` —— 与系统提示宣传批量 用的是同一个谓词，提示和请求不会互相矛盾。
+  - 开关关闭时写 `false` 而不是省略：默认 `true` 的网关会因此停止发出 只会被排队的多个调用。`supervisor`（只有一个工具）与 `evolution_maintenance` （顺序执行，从不并行）不发这个字段。
+  - 兜底：严格网关把该字段当未知字段回 400 时，`stream_llm_request` 从请求体 删掉它并重试一次（`is_parallel_tool_calls_rejection`），把一次 400 变成 一次无害重试而不是整轮失败。
+  - 文案与文档：`parallelToolsHint` 补一句“关闭后模型每轮只发一个调用”； `config.parallel_tools` 注释、`docs/agents/turn-policy.md`、 `docs/wiki/{zh,en}/tools-overview.md`、`AGENTS.md` 同步。
+
+### 修复
+
+- **tests**: three assertions depended on the host filesystem, not the code ([`4844929`](https://github.com/xlbbb-cn/ai-chat/commit/4844929e37b9b9136e8b277c8c0245fd6fee59cb))
+  - `plugins::package` compared `skipped_names` against `[".env", "main.py.bak.1"]`, an order nothing promises: it is the directory's readdir order, and ext4 (CI) hands it back differently from APFS (here). Compare the sorted set, as the sibling symlink test already does.
+  - `tools::file_locks` asserted that `/ws/./manuals//x` and `/ws/manuals/x` "start out distinct". `Path` equality compares `components()`, which normalises away a `.` and repeated separators on every platform, so the two were the same path — the assertion could never hold. The spelling pair that actually differs as paths but not as lock keys is a leading `./`, which `lock_key` drops as a `CurDir` component.
+  - `tools::tests::resolve_safe_path_allows_new_file_inside_workspace` compared the resolved (canonical) path against the raw `temp_dir()` root; on macOS that root is `/var/folders/…`, a symlink to `/private/var/folders/…`, so `starts_with` failed on the spelling, not on the resolution.
+- **plugins**: the bridge's save_history arm reads turn_id again ([`55e4024`](https://github.com/xlbbb-cn/ai-chat/commit/55e4024274adb8e1f89b19bc7e26dd750263d939))
+  - 生成器：切分参数前先剥掉 `//` 与 `/* */` 注释，并断言推断出的参数名是 Rust 标识符（不合规直接 SystemExit），同类问题不会再静默生成。
+  - `catalog.rs`：该臂恢复为 `args.opt("turn_id")?`。
+  - 测试：`every_argument_key_is_a_plain_name` 扫描桥臂里的所有 `args.req/opt` 键，凡是不是纯 snake_case 的键直接失败（用修复前的文件跑过，确实报红）。
+- **db**: the launch pass works on its own connection, not the window's ([`e412194`](https://github.com/xlbbb-cn/ai-chat/commit/e41219466b2ac3874a949ec1621c48914e3239eb))
+  - 新增 `db::maintenance_connection(path)`：`open_db`（带 `BUSY_TIMEOUT`、 WAL、把旧库补到当前 schema）；`run_launch_pass` 开头打开它，`checkpoint_wal` 与 `archive_backfill` 改成接收 `&Connection`。
+  - 进 `compact_logs_at` 前先 `drop(db)`：重写要自己一条连接，`VACUUM` 不该 被一个还开着的读者拖到 `BUSY_TIMEOUT`。
+  - 打不开文件时记一条 WARN 并收敛到 `failed`，行为和原来锁被 poison 时一致。
+  - 测试 `the_launch_pass_runs_on_its_own_connection`：应用连接开着一个读快照 （窗口正在读对话）时，pass 自己的连接能完成 prune，两边各看到一致的快照。
+  - 文档：`docs/agents/architecture.md` 的 Launch 一节加第三条规则， `docs/agents/modules.md` 记上 `ipc/off_ui.rs`，AGENTS.md 变更表加一行。
+- **instance**: the primary lock is a real Windows file lock, warning list empty ([`d329889`](https://github.com/xlbbb-cn/ai-chat/commit/d32988997ba1715998000e2445914049c62c581c))
+  - instance.rs: `try_lock_exclusive` 只有 unix 分支，Windows 落到 `Unsupported`，`PrimaryGuard::acquire` 永远 `Err` → 角色退回 pid 协议，7 个 `instance::tests` 在 "no file lock on this platform" 上 panic；补 `#[cfg(windows)]` 分支用 `LockFileEx(LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY)` 锁第 0 字节，只有 `ERROR_LOCK_VIOLATION`(33) 才算「被别人持有」，其它错误仍是 `Err`（说不清不能读成角色空闲）；std 以 FILE_SHARE_DELETE 打开，所以 `shutdown` 在 guard 持有期间仍能 unlink
+  - src-tauri/Cargo.toml: windows-sys 加 `Win32_System_IO`（`OVERLAPPED` 所在）
+  - llm_client.rs / plugins/bridge/catalog.rs / tools/risk/mod.rs: 清掉 5 个测试期 warning（两个多余 import、一个不需要的 mut、一个未使用的 `Args` 绑定、从未被调用的 `debug_parse`）
+  - docs/agents/turn-policy.md + AGENTS.md: `prefix_break` 段说明 step note 不算 shape 的 block
+- **site**: architecture.html published again, wiki bumped to v3.15.7 ([`a623e4c`](https://github.com/xlbbb-cn/ai-chat/commit/a623e4c193df4301e6c60f9f51139adc7bf55a32))
+  - gen-architecture: resolve `OUT` from the repo root, not the script directory, so moving the script can no longer break the publish path
+  - ignore `scripts/site/` and drop the build artifact that `99ae900` committed by mistake
+  - gen-wiki: fail when `nav.json` docsVersion drifts from package.json (it sat at 3.13.2 while the app shipped 3.15.7)
+  - wiki: bump to v3.15.7 and document what 3.14/3.15 added — MCP schema cost measurement and description truncation, prompt estimates now counting reasoning alongside `reasoning_replay_keep_rounds` and the `prefix_break` cache marker, height-limited in-reply images with the lightbox, and turn archives plus the four `turn_*` tables
+  - architecture figure: derive the footer facts (152 commands, 61 event constants, 13 tables, 196 files) and the version instead of hardcoding them, and retarget the module paths the 3.15 refactor moved — `mcp.rs`->`mcp/`, `db.rs`->`db/`, `turn_guard.rs`->`turn/`, `risk.rs`->`security.rs`, `agents.rs`->`agents/`
+  - docs/agents/workflow.md: the four stale `docs/gen.py` references, plus the constraint that `OUT` resolves from the repo root and `scripts/site/` must never appear
+
+### 性能
+
+- **ipc**: database commands run on the blocking pool, not the UI thread ([`b47190f`](https://github.com/xlbbb-cn/ai-chat/commit/b47190fcf7a9908c23a1923a20828d9b8efe87ee))
+  - 新增 `ipc::off_ui::db`：`spawn_blocking` + 取 managed state，任务 panic 时 用原 payload 重新抛回（和它在主线程上发生时一样）。
+  - `ipc/history.rs` 里 16 个锁 db 的命令、`ipc/chat.rs` 的 `get_session_model` 与 `list_session_activity`、`ipc/agents.rs` 的 `list_agent_missions` 与 `list_mission_bus_messages` 改成 `async fn` + `AppHandle`，在阻塞池上跑。
+  - 插件桥（`plugins/bridge/catalog.rs` 的对应分支、`bridge/chat.rs`）改调 `crate::db::*`：它在自己的线程上分发，不需要这一层。
+  - `get_startup_maintenance_state` 只锁 `startup_maintenance`，保持同步。
+- **ui**: 低配电脑兼容 — 毛玻璃默认关闭，off 档改用不透明假毛玻璃 ([`ff56cb8`](https://github.com/xlbbb-cn/ai-chat/commit/ff56cb8305c1a7f5d169563702ee9e2cb62da60b))
+  - 默认值与迁移：`glass_effect` 的缺省改为 `off`（`utils/theme.ts`、`SettingsPanel.tsx`、`notify.tsx`、`plugin-manager.tsx`、`start-screen-gallery.tsx`、`lib.rs`、`notify.rs`）；`lib.rs` 对磁盘上已存在的配置一次性写入 `standard`，老配置保持原来的毛玻璃，只有新装落在 `off`。
+  - 假毛玻璃材质：`App.css` 把 `off` 的值提到 `:root`（配置到达前的首屏就是无滤镜的廉价外观），新增 `--glass-faux`（不透明两段渐变，浅色 surface → 5% ink，深色 2% ink → surface；实测六组配色 `--c-muted` 最低 4.83 / 4.70，守住 4.5:1 底线）。`subtle/standard/strong` 收进一个块，原样还原 0.62 透明、180% 饱和与模糊。
+  - 去掉滤镜层：15 处 `backdrop-filter` 改为 `var(--glass-filter)` / `var(--glass-scrim-filter)`，`off` 解析为 `none`（声明 `blur(0px)` 仍会分配 backdrop 层，软件合成下遮罩+滚动 30fps → 60fps）；`.input-area` 补 `position: relative`，补回 backdrop-filter 消失后丢失的包含块（`.usage-panel` / `.composer-drop`）。
+  - 文档与文案：`docs/agents/interface-design.md` 玻璃章重写；中英提示改为说明默认关闭与三档还原；探针 `glass-perf-probe` 改为按新 token 取配置（subtle/standard/strong/off）。
+  - 验证：`tsc --noEmit`、`vite build`、`cargo check` 通过；真实几何（2560×1440 @175%）探针：GPU 路径各档 60fps；软件路径遮罩+滚动 standard 5.8fps、off 60fps；`standard` 档 computed style 与改前逐值相同（blur(20px) saturate(1.8)、rgba(255,255,255,0.62)）。AGENTS.md 的变更行落在并行会话的 a623e4c 里（对方 `git add -A` 带走）。
+- **tools**: a parallel round keeps its slots full, and MCP runs per server ([`736bcac`](https://github.com/xlbbb-cn/ai-chat/commit/736bcac644e2580a5a8d1fd4696b5e09d8623cfd))
+  - `tools::batch::run_round`（`buffer_unordered`）取代 `chunks(max_parallel)` + `join_all`： 空出一个位置就立刻开始下一个调用；Stop 在“下一个调用将要开始”的那一刻读取； 被 blocked 的调用不参与分段，不再把并发段切开。两个循环都用它， 子智能体的耗时也从调用开始计（以前从规划时刻起算，把等待算进了自己头上）。
+  - MCP 按服务器并发：`McpSession` 每个 stdio 进程各自一把锁（map 只用于查表）， `turn.mcp` 不再是 `Mutex<McpSession>`，`invoke_mcp_tool_in` / `get_server_tools_in` 只在 stdio 分支才碰 session —— 以前整段会话一把锁，并行段里的 MCP 调用 （包括 HTTP/SSE）实际是逐个执行的。
+  - `run_shell` 按 `run_type` 分类：`serve` 的 start/stop/list 是独占段 （以前和 direct 一样并发，同一轮里 stop 可能先于 start 执行）。
+  - 流式解析对不规范 relay 加固：缺 `index` 的 delta 按 `id` 归位（以前全部落进 0 号槽， 两个并行调用的 arguments 被拼在一起）；`index` 有上限；`function.name` 分片时拼接而不是覆盖；稀疏 `index` 留下的空槽在收尾时剔除。
+  - 行事件：`start` 在该调用真正开始时发、`done` 在它结束时发，不再等整轮跑完； 失败计数与 `tool_guard` 判定仍按 `tool_calls` 顺序在整轮之后结算。
+
+### 重构
+
+- **platform**: 全部平台相关代码迁入 platform/ 按 OS 分域存放 ([`3318009`](https://github.com/xlbbb-cn/ai-chat/commit/3318009ed7a5ad4ad215387855c204e6b4ddcf54))
+  - platform/{macos,windows,linux}/ 新增 locale / sleep_lock / browser / process / shell / fs 域文件，及 macOS menu、Windows takeover/dialog；每个目标只编译 自己的目录，单一 OS 能力（menu、takeover、dialog、代码页解码、login shell 探测、状态栏）在 platform/mod.rs 门面用 cfg 分发，不再为其他系统留空壳。
+  - 业务文件（agents/cli、env、executable、fatal、html_pdf、instance、lib、 mcp/*、plugins/*、process_guard、system_locale、takeover、tools/*、window、 workspace）去掉全部运行期 cfg(target_os|windows|unix) 分支，改调门面； agents/cli 去掉 SpawnTarget/spawn_target/quote_windows_argument，tools/process 去掉 Windows 解码与 shell 包装函数，tools/timer 去掉内嵌 mod platform。
+  - 行为逐字保留，无新依赖；docs/agents/modules.md 与 AGENTS.md 更改记录同步。
+  - 验证：cargo check 零警告；cargo test --lib 1026 passed + 本机既有 3 条基线 失败；clippy 新增平台代码无告警。Windows 目标因 zstd-sys 需 Windows C 工具链 无法本机交叉检查，改为脚本核对门面↔三平台实现一致并逐字审阅。
+
+### 杂项
+
+- bump version to 3.16.0 ([`e8feb6b`](https://github.com/xlbbb-cn/ai-chat/commit/e8feb6bb1ec4603d6d59fcc725f70a392333f4ff))
+- **ci**: the module baseline accepts the platform/ edges ([`38ca272`](https://github.com/xlbbb-cn/ai-chat/commit/38ca272b9a2906efa1517a2cd50c901255378f1f))
+  - The platform refactor is what the new edges are: every OS capability moved into `src-tauri/src/platform/`, so each caller now depends on the facade and the facade depends on `events` / `executable` / `process_guard` / `system_locale` / `takeover` / `util`. That is the intended shape, not a layering slip — the alternative is the `cfg(target_os)` scatter the module was built to end.
+  - `db`/`llm_complete`/`plugins` ↔ `turn_context`, `mcp`/`state` -> `llm_complete` and `platform -> events` come from the same move and the turn-context split.
+  - Four edges no longer exist and are tightened away: `ipc -> webview_menu`, `notify -> webview_menu` (merged into `platform/windows/context_menu.rs`), `tools -> executable`, `window -> util`.
+
+**完整对比**：[v3.15.7...v3.16.0](https://github.com/xlbbb-cn/ai-chat/compare/v3.15.7...v3.16.0)
+
 ## [v3.15.7](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.15.7) — 2026-12-16
 
 ### 新增
@@ -930,31 +1024,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 - **changelog**: v3.13.1 ([`1b19c53`](https://github.com/xlbbb-cn/ai-chat/commit/1b19c53bb37a0098d29a9d39ab04c92845f9eeed))
 
 **完整对比**：[v3.13.1...v3.13.2](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.1...v3.13.2)
-
-## [v3.13.1](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.1) — 2026-12-05
-
-### 修复
-
-- **settings**: gate Clear logs / Compact DB on the running turn and veil the busy one ([`9632380`](https://github.com/xlbbb-cn/ai-chat/commit/9632380999644f0b9d646b6e30bcac6c3db21f16))
-  - 两个按钮在有请求进行时一起禁用：原来只挡住 Compact DB，清理日志在对话中仍可点。
-  - 运行中的按钮盖一层遮罩 + 旋转图标：标签保持占位（宽度不跳），文字设成透明只为屏幕阅读器保留，不再和遮罩糊在一起。
-  - 遮罩盖满 3px 透明边框，`aria-busy` 取消共享的 :disabled 50% 透明度；color-mix 之前先给一个不透明背景兜底。
-  - 三语补 `settings.debug.clearTurnActive`（清理按钮的对话中提示）。
-
-### 重构
-
-- **monitor**: drop the clear/compact buttons from the monitor header ([`c2e11a9`](https://github.com/xlbbb-cn/ai-chat/commit/c2e11a9cf716eaa4681df94407cf315f28687e69))
-  - 清空日志与压缩数据库只在设置 → 调试里操作：监视器是只读的观察窗，不该再有第二个下重手的入口
-  - 一并删掉随之无用的 maintenance / status 状态、两个处理函数、.monitor-status 样式和两条 i18n 文案
-  - 刷新按钮不再等维护动作，只看 busy / loading
-  - 顶栏保留「删除会话后压缩」开关，它管的是删聊天那条路径，与这两个按钮无关
-
-### 文档
-
-- **changelog**: v3.13.0 ([`35f84e2`](https://github.com/xlbbb-cn/ai-chat/commit/35f84e251c1641b7c93e803d7823cf7233eee765))
-
-### 杂项
-
-- bump version to 3.13.1 ([`d7d7a92`](https://github.com/xlbbb-cn/ai-chat/commit/d7d7a92400240e3107f87af4e1cdf2cce8b317c7))
-
-**完整对比**：[v3.13.0...v3.13.1](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.0...v3.13.1)
