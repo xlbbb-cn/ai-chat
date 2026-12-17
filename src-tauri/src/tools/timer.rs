@@ -445,6 +445,9 @@ impl TimerRegistry {
 fn emit_state(app: &AppHandle) {
     let list = app.state::<TimerRegistry>().list();
     crate::events::emit(&app, crate::events::TIMER_STATE, list);
+    // The menu bar menu lists the pending timers from this same registry —
+    // every mutation already lands here, so its rows cannot go stale.
+    crate::platform::refresh_status_menu(app);
 }
 
 /// Wait until `entry.fire_at`, then fire it.

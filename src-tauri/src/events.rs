@@ -97,6 +97,16 @@ pub const SYNTAX_ERROR: &str = "syntax-error";
 /// none (`null`). The webview runs the same path as its New chat button — a
 /// running foreground turn is handed off to its driver, then the view resets.
 pub const TRAY_NEW_CHAT: &str = "tray-new-chat";
+/// The menu bar menu's *Settings…* row: the backend already brought the window
+/// forward; the webview opens the sidebar panel named in the payload.
+pub const TRAY_OPEN_PANEL: &str = "tray-open-panel";
+
+/// Payload of [`TRAY_OPEN_PANEL`]: the sidebar panel to open (`settings`,
+/// `history`, …) — the same names `plugin-ui`'s `open_panel` verb takes.
+#[derive(Debug, Clone, Serialize)]
+pub struct TrayOpenPanel {
+    pub panel: String,
+}
 
 // ─── Plugins ─────────────────────────────────────────────────────────────────
 

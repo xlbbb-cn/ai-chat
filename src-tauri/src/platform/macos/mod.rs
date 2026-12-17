@@ -13,7 +13,7 @@ pub(crate) mod sleep_lock;
 mod status_bar;
 
 pub(crate) use backdrop::{apply_card_backdrop, apply_window_backdrop, card_work_area};
-pub(crate) use status_bar::{note_gates, note_turn_state, setup_status_bar};
+pub(crate) use status_bar::{note_gates, note_turn_state, refresh_status_menu, setup_status_bar};
 
 use tauri::{AppHandle, WebviewWindow};
 

@@ -747,6 +747,52 @@ pub(crate) fn list_history_sessions(
     query_history_sessions(&db, keyword.as_deref()).map_err(|e| e.to_string())
 }
 
+/// One session's display label — the History panel's rule as a single query:
+/// the custom title when one is set, otherwise the first user message's text
+/// (a multimodal row resolves to its first `text` part), flattened to one
+/// line. `None` when the session has neither: a conversation that was never
+/// stored has nothing to be called.
+///
+/// The caller is the macOS menu bar menu, which names the running
+/// conversations; it reads at most a few rows per conversation, never a list.
+pub(crate) fn session_label(conn: &Connection, session_id: &str) -> Option<String> {
+    let title = conn
+        .query_row(
+            "SELECT COALESCE(title, '') FROM session_meta WHERE session_id = ?1",
+            rusqlite::params![session_id],
+            |row| row.get::<_, String>(0),
+        )
+        .ok()
+        .map(|title| flatten_label(&title))
+        .filter(|title| !title.is_empty());
+    let raw = match title {
+        Some(title) => title,
+        None => conn
+            .query_row(
+                "SELECT substr( \
+                     CASE WHEN json_valid(content) AND json_type(content) = 'array' \
+                          THEN COALESCE(( \
+                              SELECT je.value ->> 'text' FROM json_each(content) je \
+                              WHERE je.value ->> 'type' = 'text' LIMIT 1 \
+                          ), '') \
+                          ELSE content END, 1, 200) \
+                 FROM history WHERE session_id = ?1 AND role = 'user' \
+                 ORDER BY id ASC LIMIT 1",
+                rusqlite::params![session_id],
+                |row| row.get::<_, String>(0),
+            )
+            .ok()?,
+    };
+    let flat = flatten_label(&raw);
+    (!flat.is_empty()).then_some(flat)
+}
+
+/// Whitespace-collapse a label to one line (menu rows and tooltips are single
+/// line: a pasted multi-line message would otherwise break the row).
+fn flatten_label(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Load all messages of one session (no truncation).
 pub(crate) fn load_session_messages(
     session_id: String,

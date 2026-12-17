@@ -536,6 +536,44 @@ fn session_list_clamps_title_snippet() {
     );
 }
 
+/// One session's label for the menu bar: the custom title wins, otherwise the
+/// first user message (multimodal rows resolve to their text part), flattened
+/// to one line; nothing stored means no label.
+#[test]
+fn session_label_prefers_the_title_then_the_first_message() {
+    let conn = test_conn();
+    insert(&conn, "first-msg", "user", "  hello\n  world  ");
+    insert(&conn, "titled", "user", "first message");
+    conn.execute(
+        "INSERT INTO session_meta (session_id, title) VALUES (?1, ?2)",
+        rusqlite::params!["titled", "My thread"],
+    )
+    .unwrap();
+    let multimodal = r#"[{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}},{"type":"text","text":"describe this chart"}]"#;
+    insert(&conn, "multi", "user", multimodal);
+    insert(&conn, "assistant-only", "assistant", "no user row");
+
+    assert_eq!(session_label(&conn, "titled").as_deref(), Some("My thread"));
+    assert_eq!(session_label(&conn, "first-msg").as_deref(), Some("hello world"));
+    assert_eq!(session_label(&conn, "multi").as_deref(), Some("describe this chart"));
+    // No user message and no title: nothing to call the conversation.
+    assert_eq!(session_label(&conn, "assistant-only"), None);
+    assert_eq!(session_label(&conn, "never-stored"), None);
+}
+
+/// A blank title does not shadow the first message.
+#[test]
+fn session_label_ignores_a_blank_title() {
+    let conn = test_conn();
+    insert(&conn, "s", "user", "the real title");
+    conn.execute(
+        "INSERT INTO session_meta (session_id, title) VALUES (?1, ?2)",
+        rusqlite::params!["s", "   "],
+    )
+    .unwrap();
+    assert_eq!(session_label(&conn, "s").as_deref(), Some("the real title"));
+}
+
 /// Regression: opening a session must load all of its messages, even when
 /// the session alone exceeds the old global 500-row window.
 #[test]

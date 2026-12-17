@@ -11,11 +11,16 @@
 //! - **Left click**: show the main window and focus it — the status item is
 //!   the app's persistent entry point, so it has to bring the window back from
 //!   minimized or hidden.
-//! - **Right click**: opens a menu — *New Chat* (bring the window forward,
-//!   then `tray-new-chat`, on which the frontend runs the New chat path: hand
-//!   a running foreground turn off to its driver, then reset the view), a
-//!   separator, and *Quit*. Both labels follow the app's UI language
-//!   (`config.language`).
+//! - **Right click**: opens the menu. Its live sections list what only the
+//!   backend knows — the gates waiting for the user, the running sessions and
+//!   the pending timers — and its fixed rows are *New Chat* (bring the window
+//!   forward, then `tray-new-chat`, on which the frontend runs the New chat
+//!   path: hand a running foreground turn off to its driver, then reset the
+//!   view), *Open Workspace Folder*, *Settings…* (`tray-open-panel`) and
+//!   *Quit*. Every label follows the app's UI language (`config.language`).
+//!   The sections are rebuilt by [`refresh_status_menu`] after every change
+//!   they read — a tray menu cannot be rebuilt at open time, because
+//!   `tray-icon` opens it on the same mouse-down it reports.
 //! - **Badge**: `TrayIcon::set_title` prints the count of running sessions
 //!   beside the icon (hidden at 0). The count is fed by the `turn-state`
 //!   stream — the same source as the History panel and toolbar counters — with
@@ -31,7 +36,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use tauri::image::Image;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager};
 
@@ -41,6 +46,20 @@ const TRAY_ID: &str = "rabbit-status";
 /// The right-click menu's New Chat item. The webview event it triggers is
 /// `crate::events::TRAY_NEW_CHAT`.
 const NEW_CHAT_MENU_ID: &str = "tray-new-chat";
+/// Fixed rows: open the workspace folder in the OS file manager, and the
+/// settings panel in the window (`crate::events::TRAY_OPEN_PANEL`).
+const OPEN_WORKSPACE_MENU_ID: &str = "tray-open-workspace";
+const SETTINGS_MENU_ID: &str = "tray-settings";
+/// A live row carries its target in the menu id, so a click needs nothing but
+/// the id: `tray-open:<session id>` brings the window back on that
+/// conversation (a waiting gate's or a running turn's), and
+/// `tray-timer:<timer id>` cancels that pending timer.
+const OPEN_SESSION_PREFIX: &str = "tray-open:";
+const CANCEL_TIMER_PREFIX: &str = "tray-timer:";
+/// Longest text one live row prints, in characters. A native menu item has no
+/// clamp of its own, so a pasted 100 KB first message would widen the menu past
+/// the screen; past this the row ellipsises.
+const MAX_ROW_CHARS: usize = 28;
 
 /// The bitmap's pixel size. `tray-icon` scales the image to 18pt high, so
 /// 36 px is that height at 2x (Retina); the width is a little wider than tall
@@ -139,6 +158,17 @@ struct Labels {
     /// What the tooltip calls a conversation blocked on the user
     /// ("waiting for you").
     waiting: &'static str,
+    /// The live sections' disabled header rows.
+    waiting_section: &'static str,
+    running_section: &'static str,
+    timers_section: &'static str,
+    /// The prefix a waiting row carries for each kind of gate.
+    approve: &'static str,
+    answer: &'static str,
+    /// The verb a timer row's label starts with ("cancel that timer").
+    cancel_timer: &'static str,
+    open_workspace: &'static str,
+    settings: &'static str,
 }
 
 /// Labels for a config `language` value (`en`, `zh-CN`; a pre-3.14 `zh-TW`
@@ -151,11 +181,27 @@ fn labels_for(language: Option<&str>) -> Labels {
             new_chat: "新建对话",
             quit: "退出 Rabbit Chat Studio",
             waiting: "待你应答",
+            waiting_section: "待你应答",
+            running_section: "运行中",
+            timers_section: "定时器",
+            approve: "授权：",
+            answer: "回答：",
+            cancel_timer: "取消",
+            open_workspace: "打开工作区文件夹",
+            settings: "设置…",
         },
         _ => Labels {
             new_chat: "New Chat",
             quit: "Quit Rabbit Chat Studio",
             waiting: "waiting for you",
+            waiting_section: "Waiting for you",
+            running_section: "Running",
+            timers_section: "Timers",
+            approve: "Approve: ",
+            answer: "Answer: ",
+            cancel_timer: "Cancel",
+            open_workspace: "Open Workspace Folder",
+            settings: "Settings…",
         },
     }
 }
@@ -259,13 +305,344 @@ fn rabbit_icon(eyes_closed: bool) -> Image<'static> {
     )
 }
 
-/// Right-click menu: start a new conversation, or quit the app.
+/// One clickable row of the menu's live sections.
+#[derive(Debug, Clone, PartialEq)]
+struct MenuRow {
+    id: String,
+    label: String,
+}
+
+/// Collapse `text` to one line and clamp it to `MAX_ROW_CHARS`, ellipsised.
+fn clamp_row(text: &str) -> String {
+    let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out: String = flat.chars().take(MAX_ROW_CHARS).collect();
+    if flat.chars().count() > MAX_ROW_CHARS {
+        out.push('…');
+    }
+    out
+}
+
+/// The first non-blank line of `text`, trimmed.
+fn first_line(text: &str) -> Option<&str> {
+    text.lines().map(str::trim).find(|line| !line.is_empty())
+}
+
+/// Remaining time in a timer row: `12m`, `1h 5m`, `30s`.
+fn remaining_text(seconds: u64) -> String {
+    if seconds >= 3600 {
+        format!("{}h {}m", seconds / 3600, (seconds % 3600) / 60)
+    } else if seconds >= 60 {
+        format!("{}m", seconds / 60)
+    } else {
+        format!("{seconds}s")
+    }
+}
+
+/// A timer row's label: the verb says what the click does, then the timer's
+/// own label and how long it has left — `Cancel: daily · 12m`.
+fn timer_row_label(labels: &Labels, label: &str, remaining_secs: u64) -> String {
+    format!(
+        "{}: {} · {}",
+        labels.cancel_timer,
+        clamp_row(label),
+        remaining_text(remaining_secs)
+    )
+}
+
+/// A section header: the name and how many rows it has, e.g. `Running (2)`.
+fn section_title(name: &str, count: usize) -> String {
+    format!("{name} ({count})")
+}
+
+/// The gates blocked on the user, one row each: an approval shows the command
+/// it wants to run (its first line), a question its first question's title.
+/// Clicking the row opens the conversation the gate belongs to.
+fn waiting_rows(app: &AppHandle, labels: &Labels) -> Vec<MenuRow> {
+    let Some(state) = app.try_state::<crate::AppState>() else {
+        return Vec::new();
+    };
+    let mut rows = Vec::new();
+    if let Ok(slots) = state.confirm.sender.lock() {
+        for pending in slots.values() {
+            let code = pending
+                .payload
+                .get("code")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let reason = pending
+                .payload
+                .get("reason")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let text = first_line(code).or_else(|| first_line(reason)).unwrap_or("");
+            rows.push(MenuRow {
+                id: format!("{OPEN_SESSION_PREFIX}{}", pending.session_id),
+                label: format!("{}{}", labels.approve, clamp_row(text)),
+            });
+        }
+    }
+    if let Ok(slots) = state.confirm.todo_ask.lock() {
+        for pending in slots.values() {
+            let question = pending
+                .payload
+                .pointer("/questions/0/title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let topic = pending
+                .payload
+                .get("topic")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let session_id = pending
+                .payload
+                .get("session_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let text = first_line(question)
+                .or_else(|| first_line(topic))
+                .unwrap_or("");
+            rows.push(MenuRow {
+                id: format!("{OPEN_SESSION_PREFIX}{session_id}"),
+                label: format!("{}{}", labels.answer, clamp_row(text)),
+            });
+        }
+    }
+    rows
+}
+
+/// One running session's label: its custom title, else its first user
+/// message (`crate::db::session_label`), else the short session id. The
+/// database lock is only *tried*: a tray menu must never wait on a query that
+/// is running elsewhere.
+fn session_label(app: &AppHandle, session_id: &str) -> String {
+    let short_id: String = session_id.chars().take(8).collect();
+    let Some(state) = app.try_state::<crate::AppState>() else {
+        return short_id;
+    };
+    let label = match state.db.try_lock() {
+        Ok(conn) => crate::db::session_label(&conn, session_id),
+        Err(_) => None,
+    };
+    label
+        .map(|text| clamp_row(&text))
+        .filter(|text| !text.is_empty())
+        .unwrap_or(short_id)
+}
+
+/// The running turns, one row each, named by their conversation.
+fn running_rows(app: &AppHandle) -> Vec<MenuRow> {
+    let sessions: Vec<String> = crate::util::lock_recover(&RUNNING_SESSIONS).clone();
+    sessions
+        .into_iter()
+        .map(|session_id| MenuRow {
+            label: session_label(app, &session_id),
+            id: format!("{OPEN_SESSION_PREFIX}{session_id}"),
+        })
+        .collect()
+}
+
+/// The pending timers, one row each; clicking the row cancels it.
+fn timer_rows(app: &AppHandle, labels: &Labels) -> Vec<MenuRow> {
+    let Some(registry) = app.try_state::<crate::tools::timer::TimerRegistry>() else {
+        return Vec::new();
+    };
+    registry
+        .list()
+        .into_iter()
+        .map(|timer| MenuRow {
+            id: format!("{CANCEL_TIMER_PREFIX}{}", timer.id),
+            label: timer_row_label(
+                labels,
+                &timer.label,
+                (timer.remaining_ms() / 1000).max(0) as u64,
+            ),
+        })
+        .collect()
+}
+
+/// Right-click menu: the live sections (waiting gates, running sessions,
+/// pending timers) over the fixed rows. Rebuilt by [`refresh_status_menu`]
+/// after every change the sections read, so the menu never offers a row for
+/// something that already ended — and never misses something that just began.
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let labels = labels(app);
-    let new_chat = MenuItem::with_id(app, NEW_CHAT_MENU_ID, labels.new_chat, true, None::<&str>)?;
-    let separator = PredefinedMenuItem::separator(app)?;
-    let quit = PredefinedMenuItem::quit(app, Some(labels.quit))?;
-    Menu::with_items(app, &[&new_chat, &separator, &quit])
+    let mut items: Vec<Box<dyn IsMenuItem<tauri::Wry>>> = Vec::new();
+
+    let waiting = waiting_rows(app, &labels);
+    let running = running_rows(app);
+    for (rows, title) in [
+        (&waiting, section_title(labels.waiting_section, waiting.len())),
+        (&running, section_title(labels.running_section, running.len())),
+    ] {
+        if rows.is_empty() {
+            continue;
+        }
+        // A disabled row is the section header: native menus have no other
+        // way to say what a group of rows is.
+        items.push(Box::new(MenuItem::new(app, title, false, None::<&str>)?));
+        for row in rows {
+            items.push(Box::new(MenuItem::with_id(
+                app,
+                row.id.as_str(),
+                row.label.as_str(),
+                true,
+                None::<&str>,
+            )?));
+        }
+    }
+    if !waiting.is_empty() || !running.is_empty() {
+        items.push(Box::new(PredefinedMenuItem::separator(app)?));
+    }
+
+    items.push(Box::new(MenuItem::with_id(
+        app,
+        NEW_CHAT_MENU_ID,
+        labels.new_chat,
+        true,
+        None::<&str>,
+    )?));
+
+    let timers = timer_rows(app, &labels);
+    if !timers.is_empty() {
+        items.push(Box::new(PredefinedMenuItem::separator(app)?));
+        let mut timer_items: Vec<MenuItem<tauri::Wry>> = Vec::new();
+        for row in &timers {
+            timer_items.push(MenuItem::with_id(
+                app,
+                row.id.as_str(),
+                row.label.as_str(),
+                true,
+                None::<&str>,
+            )?);
+        }
+        let refs: Vec<&dyn IsMenuItem<tauri::Wry>> = timer_items
+            .iter()
+            .map(|item| item as &dyn IsMenuItem<tauri::Wry>)
+            .collect();
+        items.push(Box::new(Submenu::with_items(
+            app,
+            labels.timers_section,
+            true,
+            &refs,
+        )?));
+    }
+
+    items.push(Box::new(PredefinedMenuItem::separator(app)?));
+    items.push(Box::new(MenuItem::with_id(
+        app,
+        OPEN_WORKSPACE_MENU_ID,
+        labels.open_workspace,
+        true,
+        None::<&str>,
+    )?));
+    items.push(Box::new(MenuItem::with_id(
+        app,
+        SETTINGS_MENU_ID,
+        labels.settings,
+        true,
+        None::<&str>,
+    )?));
+    items.push(Box::new(PredefinedMenuItem::separator(app)?));
+    items.push(Box::new(PredefinedMenuItem::quit(app, Some(labels.quit))?));
+
+    let refs: Vec<&dyn IsMenuItem<tauri::Wry>> = items
+        .iter()
+        .map(|item| item.as_ref())
+        .collect();
+    Menu::with_items(app, &refs)
+}
+
+/// What one click on the menu means, decoded from the item's id alone.
+#[derive(Debug, PartialEq)]
+enum MenuAction<'a> {
+    NewChat,
+    OpenWorkspace,
+    Settings,
+    /// Bring the window back on this conversation.
+    OpenSession(&'a str),
+    /// Cancel this pending timer.
+    CancelTimer(&'a str),
+    /// Some other menu's row (the app menu, a window menu): not ours.
+    Other,
+}
+
+fn menu_action(id: &str) -> MenuAction<'_> {
+    if id == NEW_CHAT_MENU_ID {
+        MenuAction::NewChat
+    } else if id == OPEN_WORKSPACE_MENU_ID {
+        MenuAction::OpenWorkspace
+    } else if id == SETTINGS_MENU_ID {
+        MenuAction::Settings
+    } else if let Some(session_id) = id.strip_prefix(OPEN_SESSION_PREFIX) {
+        MenuAction::OpenSession(session_id)
+    } else if let Some(timer_id) = id.strip_prefix(CANCEL_TIMER_PREFIX) {
+        MenuAction::CancelTimer(timer_id)
+    } else {
+        MenuAction::Other
+    }
+}
+
+/// One click on a tray menu row. The tray's `on_menu_event` is a global menu
+/// listener, so ids that are not ours fall through to nothing.
+fn handle_menu_event(app: &AppHandle, id: &str) {
+    match menu_action(id) {
+        MenuAction::NewChat => new_conversation(app),
+        MenuAction::OpenWorkspace => {
+            let _ = crate::app_open_workspace_dir(app.clone());
+        }
+        MenuAction::Settings => {
+            crate::focus_main_window(app);
+            crate::events::emit(
+                app,
+                crate::events::TRAY_OPEN_PANEL,
+                crate::events::TrayOpenPanel {
+                    panel: "settings".to_string(),
+                },
+            );
+        }
+        MenuAction::OpenSession(session_id) => {
+            crate::focus_main_window(app);
+            if !session_id.is_empty() {
+                // The window opens it by id from the stored rows or a running
+                // driver — the same path a notification-card click takes.
+                crate::events::emit_to(
+                    app,
+                    "main",
+                    crate::events::NOTIFY_OPEN_SESSION,
+                    crate::events::NotifyOpen {
+                        session_id: session_id.to_string(),
+                    },
+                );
+            }
+        }
+        MenuAction::CancelTimer(timer_id) => {
+            // A timer that already fired is no longer in the registry: the
+            // cancel answers "no pending timer" and nothing else happens.
+            let _ = crate::tools::timer::cancel(app, timer_id);
+        }
+        MenuAction::Other => {}
+    }
+}
+
+/// Rebuild the right-click menu from the live state.
+///
+/// The menu cannot be rebuilt *at* open time: `tray-icon` opens it on the
+/// same mouse-down that reports the click, so the menu that opens is the one
+/// set before it. Instead every funnel the sections read calls this —
+/// `note_turn_state` (running turns), `note_gates` (waiting gates) and the
+/// timer registry's `emit_state` (pending timers).
+pub(crate) fn refresh_status_menu(app: &AppHandle) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return;
+    };
+    match build_menu(app) {
+        Ok(menu) => {
+            if let Err(err) = tray.set_menu(Some(menu)) {
+                eprintln!("status bar menu: {err}");
+            }
+        }
+        Err(err) => eprintln!("status bar menu: {err}"),
+    }
 }
 
 /// Install the menu bar status item — primary instance only.
@@ -296,9 +673,7 @@ pub(crate) fn setup_status_bar(app: &AppHandle) {
                 }
             })
             .on_menu_event(|app, event| {
-                if event.id().as_ref() == NEW_CHAT_MENU_ID {
-                    new_conversation(app);
-                }
+                handle_menu_event(app, event.id().as_ref());
             })
             .build(app)
     });
@@ -312,6 +687,9 @@ pub(crate) fn setup_status_bar(app: &AppHandle) {
     // The badge may already have a count when the item appears (an early
     // plugin turn); apply whatever the stream has recorded so far.
     apply_badge(app);
+    // Same for the live sections: timers restored from disk and a gate that
+    // was already open belong in the first menu the user can open.
+    refresh_status_menu(app);
 
     // Blink: the same 4.6s cycle as the homepage face. Both frames are rendered
     // once; the task swaps them with the atomic template setter so a swap never
@@ -366,6 +744,7 @@ pub(crate) fn note_turn_state(app: &AppHandle, state: &crate::events::TurnState)
         track_running(&mut running, &state.session_id, state.running);
     }
     apply_badge(app);
+    refresh_status_menu(app);
 }
 
 /// How many conversations are blocked on the user — an approval or a question
@@ -373,6 +752,7 @@ pub(crate) fn note_turn_state(app: &AppHandle, state: &crate::events::TurnState)
 pub(crate) fn note_gates(app: &AppHandle, waiting: usize) {
     WAITING_GATES.store(waiting, Ordering::SeqCst);
     apply_badge(app);
+    refresh_status_menu(app);
 }
 
 #[cfg(test)]
@@ -461,6 +841,42 @@ mod tests {
         assert_eq!(tooltip_text(&en, 0), "Rabbit Chat Studio");
         assert_eq!(tooltip_text(&en, 2), "Rabbit Chat Studio — 2 waiting for you");
         assert_eq!(tooltip_text(&zh, 1), "Rabbit Chat Studio — 1 待你应答");
+    }
+
+    #[test]
+    fn the_menu_decodes_each_row_id() {
+        assert_eq!(menu_action(NEW_CHAT_MENU_ID), MenuAction::NewChat);
+        assert_eq!(menu_action(OPEN_WORKSPACE_MENU_ID), MenuAction::OpenWorkspace);
+        assert_eq!(menu_action(SETTINGS_MENU_ID), MenuAction::Settings);
+        assert_eq!(
+            menu_action("tray-open:session-42"),
+            MenuAction::OpenSession("session-42")
+        );
+        assert_eq!(
+            menu_action("tray-timer:timer-7"),
+            MenuAction::CancelTimer("timer-7")
+        );
+        // The app menu's ids and anything unknown are not the tray's rows.
+        assert_eq!(menu_action("open-app-data-dir"), MenuAction::Other);
+        assert_eq!(menu_action(""), MenuAction::Other);
+    }
+
+    #[test]
+    fn the_live_rows_clamp_and_format() {
+        // A waiting row shows the command's first line, not the risk report.
+        assert_eq!(first_line("\n  rm -rf build\nsecond line"), Some("rm -rf build"));
+        assert_eq!(first_line("  \n\t"), None);
+        // Long text is clamped and ellipsised; whitespace collapses.
+        assert_eq!(clamp_row("  rm -rf\n  build  "), "rm -rf build");
+        let long = "x".repeat(MAX_ROW_CHARS + 4);
+        assert_eq!(clamp_row(&long), format!("{}…", "x".repeat(MAX_ROW_CHARS)));
+        // A timer row says what the click does and how long is left.
+        let zh = labels_for(Some("zh-CN"));
+        let en = labels_for(Some("en"));
+        assert_eq!(timer_row_label(&en, "daily", 720), "Cancel: daily · 12m");
+        assert_eq!(timer_row_label(&zh, "日报", 30), "取消: 日报 · 30s");
+        assert_eq!(remaining_text(3600 + 300), "1h 5m");
+        assert_eq!(section_title(&en.running_section, 2), "Running (2)");
     }
 
     #[test]

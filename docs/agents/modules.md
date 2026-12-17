@@ -89,7 +89,7 @@ src-tauri/
                            #   `target_os` check), dispatched by `cfg`. Domains per OS:
                            #   - window: backdrop / card / work area / context menu / app menu /
                            #     dock restore / status bar (`setup_status_bar`, `note_turn_state`,
-                           #     `note_gates`)
+                           #     `note_gates`, `refresh_status_menu`)
                            #   - locale (`locale_tag`), sleep lock (`sleep_lock_apply`),
                            #     PDF engine candidates, fatal dialog (Windows MessageBoxW),
                            #     stale-instance takeover (Windows), code-page decoding
@@ -107,7 +107,10 @@ src-tauri/
     macos/                 #   backdrop.rs (NSVisualEffectView main frame + Popover card),
                            #     status_bar.rs (menu bar rabbit: blink, running-session
                            #     badge with a waiting-gate `!<n>` ahead of it, tooltip,
-                           #     left click focuses / right-click menu New Chat + Quit,
+                           #     left click focuses / right-click menu whose live sections
+                           #     list the waiting gates, running sessions and pending
+                           #     timers over New Chat / Open Workspace Folder / Settings… /
+                           #     Quit, refreshed by `refresh_status_menu`,
                            #     labels following config.language), menu.rs (native app menu),
                            #     locale.rs, sleep_lock.rs (IOKit), browser.rs, process.rs,
                            #     shell.rs (login shell / zsh), fs.rs

@@ -51,7 +51,7 @@ import { Portal } from "./components/Portal";
 import { SidebarPanel } from "./components/SidebarPanel";
 import { TitleBar } from "./components/TitleBar";
 import { ChatNotice } from "./components/ChatNotice";
-import { runPluginUi } from "./uiBridge";
+import { isSidebarPanel, runPluginUi } from "./uiBridge";
 import type {
   ChatNoticeAction,
   ChatNoticeState,
@@ -3252,6 +3252,18 @@ export default function App() {
   useEffect(() => {
     const unlisten = listen("tray-new-chat", () => {
       void newChatRef.current();
+    });
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, []);
+
+  // The menu bar menu's Settings… row: the backend has already brought the
+  // window forward; open the panel it named — the same set a plugin's
+  // `ui.open_panel` verb may open.
+  useEffect(() => {
+    const unlisten = listen<{ panel: string }>("tray-open-panel", (e) => {
+      if (isSidebarPanel(e.payload.panel)) setSidebar(e.payload.panel);
     });
     return () => {
       unlisten.then((fn) => fn());

@@ -90,6 +90,14 @@ pub(crate) fn note_gates(app: &AppHandle, waiting: usize) {
     os::note_gates(app, waiting)
 }
 
+/// Rebuild the status bar's right-click menu from the live state. Called by
+/// the funnels the menu's sections read (a turn starting or settling, a gate
+/// opening or closing, a timer being scheduled or cancelled) — a tray menu
+/// cannot be rebuilt at open time. No-op on the other platforms.
+pub(crate) fn refresh_status_menu(app: &AppHandle) {
+    os::refresh_status_menu(app)
+}
+
 /// Re-show the app in the Dock before focusing its window: on macOS a window
 /// brought forward from the status bar must not leave the app hidden behind
 /// another one. No-op elsewhere.

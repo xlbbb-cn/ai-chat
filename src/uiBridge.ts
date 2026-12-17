@@ -23,6 +23,15 @@ const PANELS = ["settings", "skills", "history", "tools", "mcp", "agents"] as co
 type Panel = (typeof PANELS)[number];
 
 /**
+ * Whether `name` is one of the window's sidebar panels (the `Sidebar` union
+ * without `null`). A plugin's `ui.open_panel` verb and the tray menu's
+ * Settings… row both check this set before they open anything.
+ */
+export function isSidebarPanel(name: string): name is Panel {
+  return (PANELS as readonly string[]).includes(name);
+}
+
+/**
  * Run one command. Returns what was done, for the caller's log; an unknown
  * panel is reported as `ignored` rather than thrown — the bridge already
  * refused it, so reaching here means the event did not come from the bridge.
@@ -36,10 +45,9 @@ export function runPluginUi(cmd: PluginUiCommand, host: PluginUiHost): string {
       return `open_session ${sid}`;
     }
     case "open_panel": {
-      const panel = cmd.panel as Panel;
-      if (!PANELS.includes(panel)) return `ignored: unknown panel ${cmd.panel}`;
-      host.openPanel(panel);
-      return `open_panel ${panel}`;
+      if (!isSidebarPanel(cmd.panel)) return `ignored: unknown panel ${cmd.panel}`;
+      host.openPanel(cmd.panel);
+      return `open_panel ${cmd.panel}`;
     }
     case "toast": {
       const text = cmd.text?.trim();

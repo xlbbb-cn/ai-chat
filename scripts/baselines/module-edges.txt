@@ -135,11 +135,13 @@ pdf_mentions -> mention_cache
 pdf_mentions -> util
 pdf_mentions -> workspace
 pdf_mentions -> workspace_files
+platform -> db
 platform -> events
 platform -> executable
 platform -> process_guard
 platform -> system_locale
 platform -> takeover
+platform -> tools
 platform -> util
 plugins -> db
 plugins -> env

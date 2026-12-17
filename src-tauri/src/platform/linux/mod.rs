@@ -68,3 +68,6 @@ pub(crate) fn note_turn_state(_app: &AppHandle, _state: &crate::events::TurnStat
 
 /// No status bar item yet, so nothing shows the waiting-gate count.
 pub(crate) fn note_gates(_app: &AppHandle, _waiting: usize) {}
+
+/// No status bar item yet, so there is no menu to rebuild.
+pub(crate) fn refresh_status_menu(_app: &AppHandle) {}
