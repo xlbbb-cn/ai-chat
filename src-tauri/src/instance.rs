@@ -168,9 +168,53 @@ fn try_lock_exclusive(file: &fs::File) -> io::Result<bool> {
     Err(err)
 }
 
-/// Outside unix there is no handle this build can take, so the pid protocol in
-/// [`claim_file`] stays the decision there.
-#[cfg(not(unix))]
+/// `LockFileEx(LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY)` on the
+/// first byte: `Ok(true)` taken, `Ok(false)` held elsewhere.
+///
+/// The Windows counterpart of `flock(LOCK_EX | LOCK_NB)`. A byte-range lock
+/// belongs to the open handle, conflicts are reported between handles (also
+/// within one process), and the kernel drops it when the handle closes or the
+/// process dies — the same "dropping the guard is this process exiting"
+/// semantics, so `taskkill /F` still needs no cleanup hook. `std` opens files
+/// with `FILE_SHARE_DELETE`, so `shutdown` can still unlink the record while
+/// the guard is held.
+#[cfg(windows)]
+fn try_lock_exclusive(file: &fs::File) -> io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        LockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY,
+    };
+    use windows_sys::Win32::System::IO::OVERLAPPED;
+
+    // All-zero is the documented "one byte at offset 0, no event" request.
+    let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+    let acquired = unsafe {
+        LockFileEx(
+            file.as_raw_handle() as _,
+            LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+            0,
+            1,
+            0,
+            &mut overlapped,
+        )
+    };
+    if acquired != 0 {
+        return Ok(true);
+    }
+    let err = io::Error::last_os_error();
+    // ERROR_LOCK_VIOLATION: another handle holds the byte range. Every other
+    // failure (a file system that cannot lock) stays an error, because the
+    // caller must not read "cannot tell" as "the role is free".
+    const ERROR_LOCK_VIOLATION: i32 = 33;
+    if err.raw_os_error() == Some(ERROR_LOCK_VIOLATION) {
+        return Ok(false);
+    }
+    Err(err)
+}
+
+/// Outside unix and Windows there is no handle this build can take, so the pid
+/// protocol in [`claim_file`] stays the decision there.
+#[cfg(not(any(unix, windows)))]
 fn try_lock_exclusive(_file: &fs::File) -> io::Result<bool> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,

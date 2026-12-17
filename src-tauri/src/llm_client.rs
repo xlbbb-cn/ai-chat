@@ -2259,8 +2259,6 @@ pub(crate) fn log_interaction(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
-    use std::time::Instant;
 
     /// The answer arrives as bytes and the network chooses where a chunk ends,
     /// not the text: a 3-byte 汉字 straddling two chunks used to decode as two
@@ -2588,7 +2586,7 @@ mod tests {
 
     #[test]
     fn kimi_gets_its_documented_request_limits() {
-        let mut config = crate::AppConfig::default();
+        let config = crate::AppConfig::default();
         let mut body = serde_json::json!({ "temperature": 0.7 });
         apply_reasoning_config(&mut body, &config, "kimi-k3.1-pro", "");
         assert_eq!(body["max_tokens"], 16_000);

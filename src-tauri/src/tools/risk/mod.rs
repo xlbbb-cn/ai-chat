@@ -953,9 +953,3 @@ pub fn generate_risk_report(cmd_type: &str, code: &str, request_id: &str) -> Ris
         timestamp: chrono::Utc::now().to_rfc3339(),
     }
 }
-
-#[cfg(test)]
-pub(crate) fn debug_parse(code: &str) -> String {
-    let (root, errs) = bash_parser::parse(code);
-    format!("{:#?}\nerrs={:#?}", root, errs)
-}
