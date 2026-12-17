@@ -81,18 +81,24 @@ pub(crate) fn list_deliverables(
 }
 
 #[tauri::command]
-pub(crate) fn list_agent_missions(
-    state: State<'_, AppState>,
+pub(crate) async fn list_agent_missions(
     session_id: String,
+    app: tauri::AppHandle,
 ) -> Result<Vec<MissionStateView>, String> {
-    crate::agents::list_agent_missions(state, session_id)
+    crate::ipc::off_ui::db(&app, move |_, state| {
+        crate::agents::list_agent_missions(state, session_id)
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn list_mission_bus_messages(
-    state: tauri::State<'_, AppState>,
+pub(crate) async fn list_mission_bus_messages(
     mission_id: String,
     limit: Option<usize>,
+    app: tauri::AppHandle,
 ) -> Result<Vec<AgentBusMessageView>, String> {
-    crate::agents::mbus::list_mission_bus_messages(state, mission_id, limit)
+    crate::ipc::off_ui::db(&app, move |_, state| {
+        crate::agents::mbus::list_mission_bus_messages(state, mission_id, limit)
+    })
+    .await
 }

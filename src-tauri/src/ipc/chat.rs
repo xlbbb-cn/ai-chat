@@ -1,6 +1,11 @@
 //! Commands for `chat` — thin forwarders to the domain modules.
 //!
 //! Keep the argument names identical to `src/api.ts`: they are the wire names.
+//!
+//! The commands that reach `AppState::db` (`get_session_model`,
+//! `list_session_activity`) are `async` and run on the blocking pool through
+//! [`crate::ipc::off_ui`]; the rest only touch in-memory registries and stay
+//! sync.
 
 use crate::llm_client::ChatMessage;
 use crate::tools;
@@ -56,15 +61,18 @@ pub(crate) async fn chat_completion(
 /// restart would answer with the global default and look — to the pin rule in
 /// `run_chat_turn` — like a mid-session switch.
 #[tauri::command]
-pub(crate) fn get_session_model(
+pub(crate) async fn get_session_model(
     session_id: String,
-    state: State<'_, AppState>,
+    app: AppHandle,
 ) -> Option<String> {
-    state
-        .db
-        .lock()
-        .ok()
-        .and_then(|db| crate::db::get_session_model(&db, &session_id))
+    crate::ipc::off_ui::db(&app, move |_, state| {
+        state
+            .db
+            .lock()
+            .ok()
+            .and_then(|db| crate::db::get_session_model(&db, &session_id))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -86,12 +94,14 @@ pub(crate) fn list_active_turns(state: State<'_, AppState>) -> Vec<crate::turn::
 /// background / timer / todo load. Shared by the History panel and the chat
 /// header; `viewer` marks which row is this window's session.
 #[tauri::command]
-pub(crate) fn list_session_activity(
+pub(crate) async fn list_session_activity(
     app: AppHandle,
-    state: State<'_, AppState>,
     viewer: Option<String>,
 ) -> Vec<crate::tools::session_activity::SessionActivityView> {
-    crate::tools::session_activity::snapshot(&app, &state, viewer.as_deref())
+    crate::ipc::off_ui::db(&app, move |app, state| {
+        crate::tools::session_activity::snapshot(app, &state, viewer.as_deref())
+    })
+    .await
 }
 
 #[tauri::command]

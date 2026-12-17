@@ -1,6 +1,11 @@
 //! Commands for `history` — thin forwarders to the domain modules.
 //!
 //! Keep the argument names identical to `src/api.ts`: they are the wire names.
+//!
+//! Every command here reaches `AppState::db`, the one `Mutex<Connection>` the
+//! whole process shares, so each is `async` and awaits the call on the blocking
+//! pool through [`crate::ipc::off_ui`] — a sync command would wait for that lock
+//! on the main thread and freeze the window with it.
 
 use crate::db::CompactResult;
 use crate::db::HistoryRecord;
@@ -25,7 +30,7 @@ pub(crate) fn get_startup_maintenance_state(
 }
 
 #[tauri::command]
-pub(crate) fn save_history(
+pub(crate) async fn save_history(
     session_id: String,
     role: String,
     content: String,
@@ -40,38 +45,47 @@ pub(crate) fn save_history(
     // before its turn id is minted). Carrying it makes the write an upsert over
     // the provisional row the backend stored when the turn ended.
     turn_id: Option<String>,
-    state: tauri::State<'_, crate::AppState>,
+    app: tauri::AppHandle,
 ) -> Result<i64, String> {
-    crate::db::save_history(
-        session_id,
-        role,
-        content,
-        tool_calls,
-        reasoning_content,
-        attachments,
-        injections,
-        error,
-        status,
-        usage_meta,
-        turn_id,
-        state,
-    )
+    crate::ipc::off_ui::db(&app, move |_, state| {
+        crate::db::save_history(
+            session_id,
+            role,
+            content,
+            tool_calls,
+            reasoning_content,
+            attachments,
+            injections,
+            error,
+            status,
+            usage_meta,
+            turn_id,
+            state,
+        )
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn list_history_sessions(
+pub(crate) async fn list_history_sessions(
     keyword: Option<String>,
-    state: tauri::State<'_, crate::AppState>,
+    app: tauri::AppHandle,
 ) -> Result<Vec<HistorySessionSummary>, String> {
-    crate::db::list_history_sessions(keyword, state)
+    crate::ipc::off_ui::db(&app, move |_, state| {
+        crate::db::list_history_sessions(keyword, state)
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn load_session_messages(
+pub(crate) async fn load_session_messages(
     session_id: String,
-    state: tauri::State<'_, crate::AppState>,
+    app: tauri::AppHandle,
 ) -> Result<Vec<HistoryRecord>, String> {
-    crate::db::load_session_messages(session_id, state)
+    crate::ipc::off_ui::db(&app, move |_, state| {
+        crate::db::load_session_messages(session_id, state)
+    })
+    .await
 }
 
 /// One page of a conversation, oldest first — what the chat view mounts.
@@ -80,13 +94,16 @@ pub(crate) fn load_session_messages(
 /// newest page), `limit` defaults to a screenful of turns. A page is
 /// turn-aligned, so it never opens with the answer to a question above it.
 #[tauri::command]
-pub(crate) fn load_session_messages_page(
+pub(crate) async fn load_session_messages_page(
     session_id: String,
     before_id: Option<i64>,
     limit: Option<usize>,
-    state: tauri::State<'_, crate::AppState>,
+    app: tauri::AppHandle,
 ) -> Result<crate::db::SessionMessagesPage, String> {
-    crate::db::load_session_messages_page(session_id, before_id, limit, state)
+    crate::ipc::off_ui::db(&app, move |_, state| {
+        crate::db::load_session_messages_page(session_id, before_id, limit, state)
+    })
+    .await
 }
 
 /// The full thinking text of one stored row.
@@ -96,12 +113,15 @@ pub(crate) fn load_session_messages_page(
 /// collapsed card, and it is the largest payload a turn stores. `None` means
 /// the row never had one — an assistant turn that did not think.
 #[tauri::command]
-pub(crate) fn load_row_reasoning(
+pub(crate) async fn load_row_reasoning(
     row_id: i64,
-    state: tauri::State<'_, crate::AppState>,
+    app: tauri::AppHandle,
 ) -> Result<Option<String>, String> {
-    let db = crate::db::lock_db(&state);
-    crate::db::read_reasoning(&db, row_id).map_err(|e| e.to_string())
+    crate::ipc::off_ui::db(&app, move |_, state| {
+        let db = crate::db::lock_db(&state);
+        crate::db::read_reasoning(&db, row_id).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// The full tool-call list of one stored row.
@@ -111,12 +131,15 @@ pub(crate) fn load_row_reasoning(
 /// only draws those. The list itself arrives the first time the group is opened
 /// and is the stored string verbatim, so every field of every entry survives.
 #[tauri::command]
-pub(crate) fn load_row_tool_calls(
+pub(crate) async fn load_row_tool_calls(
     row_id: i64,
-    state: tauri::State<'_, crate::AppState>,
+    app: tauri::AppHandle,
 ) -> Result<Option<String>, String> {
-    let db = crate::db::lock_db(&state);
-    crate::db::read_tool_calls(&db, row_id).map_err(|e| e.to_string())
+    crate::ipc::off_ui::db(&app, move |_, state| {
+        let db = crate::db::lock_db(&state);
+        crate::db::read_tool_calls(&db, row_id).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// The bridge's page read: complete rows, unlike the transcript's.
@@ -134,76 +157,90 @@ pub(crate) fn load_session_messages_page_full(
 }
 
 #[tauri::command]
-pub(crate) fn delete_history(
+pub(crate) async fn delete_history(
     session_id: String,
     app: tauri::AppHandle,
-    state: tauri::State<'_, crate::AppState>,
 ) -> Result<(), String> {
-    // A pending timer resumes its session by re-injecting `message` as a new
-    // user turn; on a deleted conversation that would resurrect it as a chat
-    // with no transcript. The detached sleeper becomes a no-op once its id is
-    // gone from the registry. The data layer calls back for this step so it
-    // stays free of any tools dependency.
-    let app_for_timers = app.clone();
-    crate::db::delete_history(session_id, app, state.clone(), move |session_id| {
-        let cancelled = crate::tools::timer::cancel_for_session(&app_for_timers, session_id);
-        if cancelled > 0 {
-            crate::util::lock_recover(&state.logger).log(
-                "INFO",
-                &format!("Cancelled {cancelled} pending timer(s) of the deleted session"),
-            );
-        }
+    crate::ipc::off_ui::db(&app, move |app, state| {
+        // A pending timer resumes its session by re-injecting `message` as a new
+        // user turn; on a deleted conversation that would resurrect it as a chat
+        // with no transcript. The detached sleeper becomes a no-op once its id is
+        // gone from the registry. The data layer calls back for this step so it
+        // stays free of any tools dependency.
+        let app_for_timers = app.clone();
+        crate::db::delete_history(session_id, app.clone(), state.clone(), move |session_id| {
+            let cancelled = crate::tools::timer::cancel_for_session(&app_for_timers, session_id);
+            if cancelled > 0 {
+                crate::util::lock_recover(&state.logger).log(
+                    "INFO",
+                    &format!("Cancelled {cancelled} pending timer(s) of the deleted session"),
+                );
+            }
+        })
     })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn delete_message(
+pub(crate) async fn delete_message(
     message_id: i64,
-    state: tauri::State<'_, crate::AppState>,
+    app: tauri::AppHandle,
 ) -> Result<(), String> {
-    crate::db::delete_message(message_id, state)
+    crate::ipc::off_ui::db(&app, move |_, state| {
+        crate::db::delete_message(message_id, state)
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn delete_messages_after(
+pub(crate) async fn delete_messages_after(
     session_id: String,
     after_message_id: i64,
-    state: tauri::State<'_, crate::AppState>,
+    app: tauri::AppHandle,
 ) -> Result<usize, String> {
-    crate::db::delete_messages_after(session_id, after_message_id, state)
+    crate::ipc::off_ui::db(&app, move |_, state| {
+        crate::db::delete_messages_after(session_id, after_message_id, state)
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn fork_session(
+pub(crate) async fn fork_session(
     source_session_id: String,
     new_session_id: String,
     up_to_message_id: i64,
-    state: tauri::State<'_, crate::AppState>,
+    app: tauri::AppHandle,
 ) -> Result<i64, String> {
-    crate::db::fork_session(source_session_id, new_session_id, up_to_message_id, state)
+    crate::ipc::off_ui::db(&app, move |_, state| {
+        crate::db::fork_session(source_session_id, new_session_id, up_to_message_id, state)
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn list_session_meta(
-    state: tauri::State<'_, crate::AppState>,
+pub(crate) async fn list_session_meta(
+    app: tauri::AppHandle,
 ) -> Result<Vec<SessionMeta>, String> {
-    crate::db::list_session_meta(state)
+    crate::ipc::off_ui::db(&app, move |_, state| crate::db::list_session_meta(state)).await
 }
 
 #[tauri::command]
-pub(crate) fn update_session_meta(
+pub(crate) async fn update_session_meta(
     session_id: String,
     title: Option<String>,
     favorite: Option<bool>,
     archived: Option<bool>,
-    state: tauri::State<'_, crate::AppState>,
+    app: tauri::AppHandle,
 ) -> Result<(), String> {
-    crate::db::update_session_meta(session_id, title, favorite, archived, state)
+    crate::ipc::off_ui::db(&app, move |_, state| {
+        crate::db::update_session_meta(session_id, title, favorite, archived, state)
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn clear_logs(state: tauri::State<'_, crate::AppState>) -> Result<usize, String> {
-    crate::db::clear_logs(state)
+pub(crate) async fn clear_logs(app: tauri::AppHandle) -> Result<usize, String> {
+    crate::ipc::off_ui::db(&app, move |_, state| crate::db::clear_logs(state)).await
 }
 
 #[tauri::command]
@@ -215,25 +252,31 @@ pub(crate) async fn compact_database(
 }
 
 #[tauri::command]
-pub(crate) fn list_interactions(
+pub(crate) async fn list_interactions(
     session_id: String,
-    state: tauri::State<'_, crate::AppState>,
+    app: tauri::AppHandle,
 ) -> Result<Vec<InteractionLogRecord>, String> {
-    crate::db::list_interactions(session_id, state)
+    crate::ipc::off_ui::db(&app, move |_, state| {
+        crate::db::list_interactions(session_id, state)
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn get_interaction(
+pub(crate) async fn get_interaction(
     id: i64,
-    state: tauri::State<'_, crate::AppState>,
+    app: tauri::AppHandle,
 ) -> Result<InteractionLogDetail, String> {
-    crate::db::get_interaction(id, state)
+    crate::ipc::off_ui::db(&app, move |_, state| crate::db::get_interaction(id, state)).await
 }
 
 #[tauri::command]
-pub(crate) fn get_session_stats(
+pub(crate) async fn get_session_stats(
     session_id: String,
-    state: tauri::State<'_, crate::AppState>,
+    app: tauri::AppHandle,
 ) -> Result<SessionStats, String> {
-    crate::db::get_session_stats(session_id, state)
+    crate::ipc::off_ui::db(&app, move |_, state| {
+        crate::db::get_session_stats(session_id, state)
+    })
+    .await
 }

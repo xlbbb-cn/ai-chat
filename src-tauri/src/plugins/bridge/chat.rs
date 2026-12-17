@@ -53,7 +53,7 @@ pub(super) fn chat_new(caller: &Caller, args: &Args) -> Result<Value, String> {
         _ => uuid::Uuid::new_v4().to_string(),
     };
     let title: Option<String> = args.opt("title")?;
-    crate::ipc::history::update_session_meta(
+    crate::db::update_session_meta(
         session_id.clone(),
         title.clone(),
         None,
@@ -88,14 +88,14 @@ pub(super) fn chat_append(caller: &Caller, args: &Args) -> Result<Value, String>
     let content = content_text(&content)?;
     // `INSERT OR IGNORE`: a plugin may append to a session id it minted itself,
     // and the row has to exist for History to list it.
-    crate::ipc::history::update_session_meta(
+    crate::db::update_session_meta(
         session_id.clone(),
         None,
         None,
         None,
         caller.state()?,
     )?;
-    let row_id = crate::ipc::history::save_history(
+    let row_id = crate::db::save_history(
         session_id.clone(),
         role.clone(),
         content,
@@ -372,14 +372,14 @@ pub(super) fn write_send(
     // exists at all — `chat.send` into an id nobody created must still appear in
     // History, and the sidebar is built from this table.
     let title = created.then(|| title_from(&text, session_id));
-    crate::ipc::history::update_session_meta(
+    crate::db::update_session_meta(
         session_id.to_string(),
         title,
         None,
         None,
         caller.state()?,
     )?;
-    let row_id = crate::ipc::history::save_history(
+    let row_id = crate::db::save_history(
         session_id.to_string(),
         "user".to_string(),
         text,
