@@ -41,7 +41,7 @@ crate/二进制名：`rabbit-chat-studio`（`src-tauri/Cargo.toml`），库目�
 │ instance.rs        单实例 / 影子窗口（配置分叉）                              │
 │ pdf_mentions.rs    `@paper.pdf#pages` → Markdown（经 pdf2md-rs）              │
 │ doc_mentions.rs    `@report.docx#N` → Markdown（docx/odt/pptx/xlsx）        │
-│ mcp.rs             stdio / SSE / HTTP / Streamable HTTP                       │
+│ mcp/               stdio / SSE / HTTP / Streamable HTTP                       │
 │ skills.rs          SKILL.md 解析、技能状态                                     │
 │ workspace.rs       <工作区>/.data 布局                                        │
 │ backup.rs          导出/导入 zip                                              │
@@ -52,7 +52,7 @@ crate/二进制名：`rabbit-chat-studio`（`src-tauri/Cargo.toml`），库目�
 │ process_guard.rs   子进程登记与进程树清理                                     │
 │ tools/             文件、命令、patch、搜索、风险、记忆、待办、                 │
 │                    定时器、后台任务、自建 MCP（mcp_self）                     │
-│ db.rs              SQLite：history / api_requests / interaction_log / missions│
+│ db/                SQLite：history / api_requests / interaction_log / missions│
 └──────────────────────────────────────┬──────────────────────────────────────┘
                                        ▼
                          <工作区>/.data/chat.db + 文件状态
@@ -149,10 +149,10 @@ ai-chat/
 │  ├─ src/agents/mbus.rs        任务总线（发布/订阅 + 状态登记）
 │  ├─ src/agents/supervisor.rs  规划器监督器
 │  ├─ src/instance.rs           单实例 / 影子窗口
-│  ├─ src/turn_guard.rs         轮次预算 + 工具失败守卫
+│  ├─ src/turn/                 一轮对话的底座：预算、失败守卫、进度、注册表
 │  ├─ src/pdf_mentions.rs       `@paper.pdf#pages` 转换 + 缓存
 │  ├─ src/doc_mentions.rs       `@report.docx#N` 转换 + 缓存
-│  ├─ src/mcp.rs                MCP 客户端
+│  ├─ src/mcp/                  MCP 客户端（stdio / SSE / HTTP / Streamable HTTP）
 │  ├─ src/skills.rs             SKILL.md 解析、技能状态
 │  ├─ src/workspace_files.rs    `@` 提及用的工作区文件列表
 │  ├─ src/workspace.rs          `.data` 布局
@@ -161,6 +161,9 @@ ai-chat/
 │  ├─ src/update.rs             更新检查/下载
 │  ├─ src/logger.rs             文件/终端日志
 │  ├─ src/process_guard.rs      子进程清理
+│  ├─ src/platform/             每个 OS 一个目录（macos / windows / linux），门面在 platform/mod.rs
+│  ├─ src/ipc/                  命令层；off_ui.rs 把会锁 db 的命令挪到阻塞池
+│  ├─ src/db/                   SQLite 模块：history / 日志 / 归档 / 维护 pass
 │  ├─ src/tools/                工具实现
 │  │  ├─ mod.rs                 派发/schema/测试
 │  │  ├─ file_actions.rs
@@ -183,14 +186,13 @@ ai-chat/
 │  ├─ sync-version.cjs          三方版本同步
 │  ├─ gen-changelog.cjs         由 git tag/提交生成 CHANGELOG.md
 │  ├─ gen-wiki.mjs              docs/wiki/*.md → docs/site/wiki/**.html
+│  ├─ gen-architecture.py       CI 里生成 docs/site/architecture.html
 │  ├─ build-msix.ps1            MSIX 打包
 │  └─ capture-store-screenshots.ps1
 ├─ docs/
 │  ├─ wiki/                     Wiki 源：nav.json + en/ + zh/
 │  ├─ site/                     GitHub Pages（纯静态，无构建步骤）
-│  ├─ gen.py                    CI 里生成 site/architecture.html
 │  ├─ store/                    商店上架素材
-│  ├─ interface-design.md                 界面设计规范
 │  └─ agents/                   开发文档：架构 / 技术栈 / 模块 / 界面设计 / 工作流
 ├─ .github/workflows/           pages.yml / release.yml / store.yml / winget.yml
 ├─ AGENTS.md                    文档索引（规则在 docs/agents/）
@@ -255,7 +257,7 @@ npm run tauri build
 文档与打包：
 
 ```bash
-python3 docs/gen.py              # 生成 docs/site/architecture.html
+python3 scripts/gen-architecture.py  # 生成 docs/site/architecture.html
 node scripts/gen-wiki.mjs        # docs/wiki → docs/site/wiki
 node scripts/gen-changelog.cjs   # 由 git 重新生成 CHANGELOG.md（只保留最近 20 个版本）
 pwsh scripts/build-msix.ps1      # MSIX 包（Windows + makeappx）

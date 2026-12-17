@@ -67,6 +67,16 @@ Top controls:
 - **Compact database** applies the policy again and runs `VACUUM`;
 - **chat history `history` is never pruned automatically**.
 
+The launch pass itself (attachment scan, `PRAGMA quick_check`, the archive
+backfill, the retention purge) **runs on its own database connection**, so the
+window's `Mutex<Connection>` stays empty for the whole of it; and every command
+that locks it (the 16 reads in `ipc/history.rs`, `get_session_model`,
+`list_session_activity`, the two mission-board ones) now runs on the
+**blocking pool** instead of the UI thread. A slow pass therefore cannot get
+the window painted as "not responding" — before, those synchronous commands
+queued on the main thread behind the lock, and five seconds without pumping a
+message was exactly what happened.
+
 `log_payload_retention_days` (default 14, `0` keeps the text forever) is a
 second, shorter window and it works on *text* only: past it a row keeps its
 counts, token totals, duration, tool name and the fingerprint of its payload in

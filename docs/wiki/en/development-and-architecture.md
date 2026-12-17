@@ -51,7 +51,7 @@ Crate/binary name: `rabbit-chat-studio` (`src-tauri/Cargo.toml`), library target
 │ process_guard.rs   child registry and process-tree cleanup                    │
 │ tools/             files, commands, patches, search, risk, memory, todos,     │
 │                    timers, background tasks, self-built MCP (mcp_self)       │
-│ db.rs              SQLite: history / api_requests / interaction_log / missions│
+│ db/                SQLite: history / api_requests / interaction_log / missions│
 └──────────────────────────────────────┬──────────────────────────────────────┘
                                        ▼
                          <workspace>/.data/chat.db + file state
@@ -148,10 +148,10 @@ ai-chat/
 │  ├─ src/agents/mbus.rs        mission bus (pub/sub + status registry)
 │  ├─ src/agents/supervisor.rs  planner supervisor
 │  ├─ src/instance.rs           single instance / shadow windows
-│  ├─ src/turn_guard.rs         turn budget + tool-failure guard
+│  ├─ src/turn/                 the base of one chat turn: budget, failure guard, progress, registry
 │  ├─ src/pdf_mentions.rs       `@paper.pdf#pages` conversion + cache
 │  ├─ src/doc_mentions.rs       `@report.docx#N` conversion + cache
-│  ├─ src/mcp.rs                MCP client
+│  ├─ src/mcp/                  MCP client (stdio / SSE / HTTP / Streamable HTTP)
 │  ├─ src/skills.rs             SKILL.md parsing, skill status
 │  ├─ src/workspace_files.rs    workspace file listing for `@` mentions
 │  ├─ src/workspace.rs          `.data` layout
@@ -160,6 +160,9 @@ ai-chat/
 │  ├─ src/update.rs             update check/download
 │  ├─ src/logger.rs             file/terminal logging
 │  ├─ src/process_guard.rs      child cleanup
+│  ├─ src/platform/             one folder per OS (macos / windows / linux), facade in platform/mod.rs
+│  ├─ src/ipc/                  command layer; off_ui.rs moves the db-locking commands to the blocking pool
+│  ├─ src/db/                   SQLite module: history / logs / archive / maintenance pass
 │  ├─ src/tools/                tool implementations
 │  │  ├─ mod.rs                 dispatch/schema/tests
 │  │  ├─ file_actions.rs
@@ -182,14 +185,13 @@ ai-chat/
 │  ├─ sync-version.cjs          3-way version sync
 │  ├─ gen-changelog.cjs         CHANGELOG.md from git tags/commits
 │  ├─ gen-wiki.mjs              docs/wiki/*.md → docs/site/wiki/**.html
+│  ├─ gen-architecture.py       generates docs/site/architecture.html in CI
 │  ├─ build-msix.ps1            MSIX packaging
 │  └─ capture-store-screenshots.ps1
 ├─ docs/
 │  ├─ wiki/                     wiki source: nav.json + en/ + zh/
 │  ├─ site/                     GitHub Pages (static, no build step)
-│  ├─ gen.py                    generates site/architecture.html in CI
 │  ├─ store/                    Store listing assets
-│  ├─ interface-design.md                 UI design spec
 │  └─ agents/                   developer docs: architecture / tech stack / modules / interface / workflow
 ├─ .github/workflows/           pages.yml / release.yml / store.yml / winget.yml
 ├─ AGENTS.md                    docs index — the rules live in docs/agents/
@@ -254,7 +256,7 @@ npm run tauri build
 Documentation and packaging:
 
 ```bash
-python3 docs/gen.py              # architecture.html into docs/site
+python3 scripts/gen-architecture.py  # architecture.html into docs/site
 node scripts/gen-wiki.mjs        # docs/wiki → docs/site/wiki
 node scripts/gen-changelog.cjs   # regenerate CHANGELOG.md from git (keeps the newest 20 versions)
 pwsh scripts/build-msix.ps1      # MSIX bundle (Windows + makeappx)

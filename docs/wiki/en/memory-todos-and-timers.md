@@ -78,6 +78,18 @@ MEMORY (matched, verify before relying): build-tag-first · python-default
 - On `memory search`, `uses` is bumped only for the matches the reply actually lists (at most 12 credible ones), not for every credible hit a broad query found.
 - Turn it off with **Settings → Advanced → Attach a memory hint to user input** (`config.memory_hint`, default on). The hint exists only in the request sent to the model; the stored message remains exactly what the user typed.
 
+#### The second recall: a step note inside a long tool loop
+
+The turn-start hint frozen into the user message never changes during the turn — in a long tool loop it still states the original instruction, while the step that is stuck has long since moved to another topic. So after each tool round the app ranks again on **the tool name + the failing line + the titles of the open todos**, and attaches the result as a **request-only tail system note** (`CONTEXT_MEMORY_STEP_MARKER`):
+
+- name and tag hits only, keys already placed this turn skipped, the same 200-character budget — it is a supplement, not a second full hint;
+- it never enters `all_messages`, is never stored in the history, and is **not part of `prompt_shape`**: the next round's messages take that slot, and the note sits behind every cached byte — left in the fingerprint it would report a `prefix_break` on *every* tool round that the provider never saw;
+- a regression fixture of four real episodes (`memory_long_horizon_fixture`) turns this into a number: 0/4 recovered with the turn-start hint alone, 4/4 with the step note.
+
+#### The write gate and the per-turn trace
+
+An automatic `evolution` write passes a gate first (`tools/memory/gate.rs`): up to 8 curated anchors (non-auto, `confidence ≥ 4`) hold the rendered block in the same ranking order, and a candidate that would push any of them out of the budget is refused and the anchor is named — low-trust writes, confirmations that change nothing, and the anchors themselves are exempt. Every turn also leaves a trace in `<workspace>/.data/evolution/trace/` (the newest 100 are kept): which keys were placed, what each step ran, which step failed (the failing line as it was), and how the turn ended; summaries only, never tool output.
+
 ### Trust calibration (`evolution`)
 
 A retrieved fact is a **claim**, not the truth. That is why this scope carries calibration rules:

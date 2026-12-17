@@ -123,7 +123,7 @@ dangerous, system_config, user_software, user_data, external_agent, *
 | --- | --- | --- | --- |
 | `theme` | string? | `auto` | `auto` / `light` / `dark` |
 | `palette` | string? | `default` | 配色：`default` / `cream` / `macaron`（马卡龙，粉白马卡龙色系，玫瑰粉强调色）；各有浅色与深色两套 token。旧配置中的 `sakura` 会在加载时迁移为 `default` |
-| `glass_effect` | string? | `standard` | 毛玻璃强度：`off` / `subtle` / `standard` / `strong`（设置 → 外观 → 毛玻璃）；缺省按 `standard`，`off` 时标题栏、工具栏与面板头改为不透明 |
+| `glass_effect` | string? | `off` | 毛玻璃强度：`off` / `subtle` / `standard` / `strong`（设置 → 外观 → 毛玻璃）；缺省按 `off`，即不透明假毛玻璃（不申请任何 backdrop 图层）。已有配置文件首次读入时会补成 `standard`，所以老用户看到的档位不会变，只有全新配置才从 `off` 起步 |
 | `chat_background` | string? | 无 | 可选的聊天区背景照片，保存为应用数据目录下的相对路径，例如 `backgrounds/chat-background-<id>.png`。在「设置 → 外观 → 聊天区背景」选择后立即把文件复制到 `<应用数据目录>/backgrounds/` |
 | `notify_when_hidden` | boolean | `true` | 窗口最小化或失去焦点时，回合结束（成功/失败）弹桌面通知卡并播放提示音（设置 → 运行 → 允许通知）；被用户停止的回合不通知。见 [界面与聊天](界面与聊天#通知卡) |
 | `single_instance` | boolean | `false` | 仅发布版。开：第二次启动只聚焦已有窗口。关：每次启动都是一个窗口（见[多窗口](#多窗口)）。下次启动生效 |
