@@ -1233,6 +1233,17 @@ pub fn run() {
             let removed_palette = config.palette.as_deref() == Some("sakura");
             config.normalize_removed_palette();
             config.voice.normalize();
+            // Frosted glass became opt-in: the default is now `off` — the opaque
+            // "faux glass" band, no `backdrop-filter`, no native backdrop (see
+            // docs/agents/interface-design.md, "Frosted glass"). A profile that
+            // already has a config file predates that default, so it keeps the
+            // glass it has been showing: stamp `standard` once. A fresh install
+            // has no file yet and stays unset, which every reader treats as
+            // `off`. A level already in the file is a `Some(...)` and untouched.
+            let legacy_glass_default = config_path.exists() && config.glass_effect.is_none();
+            if legacy_glass_default {
+                config.glass_effect = Some("standard".to_string());
+            }
 
             // Resolve the active workspace first: the database, memory, todo
             // lists and skills all live in its hidden `.data` directory, so the
@@ -1267,7 +1278,7 @@ pub fn run() {
             // decision, not a default — a pick in Settings or an imported
             // backup is never overwritten — so the UI cannot silently switch
             // language later when the system language changes.
-            let mut config_dirty = removed_palette;
+            let mut config_dirty = removed_palette || legacy_glass_default;
             let mut adopted_language: Option<String> = None;
             if !config
                 .language
@@ -1511,7 +1522,7 @@ pub fn run() {
                         config
                             .glass_effect
                             .clone()
-                            .unwrap_or_else(|| "standard".to_string()),
+                            .unwrap_or_else(|| "off".to_string()),
                         config.theme.as_deref() == Some("dark"),
                     )
                 };

@@ -50,10 +50,16 @@ export function applyTheme(theme: ThemeMode | undefined, palette: Palette | unde
   }
 }
 
-/** The glass level currently painted on `<html>`. */
+/**
+ * The glass level currently painted on `<html>`.
+ *
+ * Anything unset reads as `off`: that is the default level now (`:root` in
+ * `App.css` carries it, so the first paint before the config arrives is
+ * already the opaque, filter-free one).
+ */
 export function currentGlassEffect(): GlassEffect {
   const level = document.documentElement.getAttribute("data-glass");
-  return level === "off" || level === "subtle" || level === "strong" ? level : "standard";
+  return level === "off" || level === "subtle" || level === "strong" ? level : "off";
 }
 
 /**
@@ -92,9 +98,14 @@ export function applyWindowVibrancy(level: GlassEffect, dark: boolean) {
  * `data-glass` selects the `--glass-*` token block in `src/App.css`. The level
  * is independent of the light / dark and palette dimensions (and of the OS
  * scheme), so it is applied on its own rather than through `applyTheme`.
+ *
+ * A config without a value gets `off` — the opaque "faux glass" band with no
+ * `backdrop-filter` and no native backdrop. The backend stamps `standard` into
+ * a config that predates that default (`lib.rs`), so only a fresh profile
+ * lands here with nothing set.
  */
 export function applyGlassEffect(glass: GlassEffect | undefined) {
-  const level = glass ?? "standard";
+  const level = glass ?? "off";
   document.documentElement.setAttribute("data-glass", level);
   // The desktop seen *through* the window is blurred by the compositor, not by
   // `backdrop-filter`, so the level also drives a native Mica / Acrylic call.

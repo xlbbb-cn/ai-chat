@@ -72,9 +72,10 @@ function applyWindowTheme(config: AppConfig) {
     config.palette === "cream" || config.palette === "macaron" ? config.palette : "default"
   );
   const glass = config.glass_effect;
+  // Unset reads as `off`, matching `applyGlassEffect()` in the main window.
   root.setAttribute(
     "data-glass",
-    glass === "off" || glass === "subtle" || glass === "strong" ? glass : "standard"
+    glass === "off" || glass === "subtle" || glass === "strong" ? glass : "off"
   );
 }
 

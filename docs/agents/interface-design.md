@@ -149,33 +149,75 @@ All tokens live in `src/App.css`. Nothing else may define colour/radius/motion.
 #### Frosted glass (`--glass-*`)
 
 The blur is a third, independent dimension, next to `data-theme` and
-`data-palette` (see “Theming” below). Every translucent surface reads the same
-tokens, so the strength is one global setting instead of a per-component
-decision, and `off` is a supported look rather than a broken one.
+`data-palette` (see “Theming” below). Every surface that samples what is behind
+it reads the same tokens, so the strength is one global setting instead of a
+per-component decision.
 
-| Token | Standard | Role |
-|---|---|---|
-| `--glass-blur` | `20px` | Blur of the frosted bars: titlebar, toolbar, input area, popups |
-| `--glass-blur-scrim` | `8px` | Blur of modal backdrops — a smaller radius keeps a full-window scrim cheap |
-| `--glass-saturate` | `180%` | Saturation boost paired with the blur on **every** glass surface, so a tinted band lifts the colour behind it instead of greying it out. `off` sets `100%` |
-| `--glass-backdrop` | `var(--c-toolbar)` | The fill the glass sits on |
-| `--glass-transcript` | `var(--c-bg)` | Fill of the reading column. The canvas at every glass level — a translucent sheet over the canvas it already is cannot be seen, it can only flatten Cream's wash — and `color-mix(in srgb, var(--c-bg) 94%, transparent)` under `data-vibrancy`, where the desktop is behind it |
-| `--glass-transcript-image` | `var(--c-bg-image)` | The palette wash under the transcript; `none` while the sheet is translucent |
-| `--glass-canvas` | `transparent` | Canvas of a panel mounted in the sidebar: the opaque shell is the fill, a panel never brings its own |
-| `--glass-edge` | `inset 0 1px 0 rgba(255,255,255,.55)` | The specular 1px inner highlight, window top edge only (dark: `.07`) |
-| `--c-window` | `color-mix(in srgb, var(--c-surface) 40%, transparent)` | Window-frame tint, only defined under `html[data-vibrancy]` (see *Window vibrancy*) |
+**`off` is the default.** `:root` carries it, so the first paint before the
+config arrives is already the cheap one — and it is a designed look, not an
+absence: the *faux glass* sheet. A band at `off` is opaque and declares no
+filter at all (nothing is composited), and it still reads as a layered surface
+because `--glass-faux` is an opaque two-stop sheen mixed from the palette's own
+surface and ink. The three translucent levels restore exactly what the app
+showed while glass was the default: the 0.62-alpha `--c-toolbar` fill, the 180%
+saturation lift, the blur, and — through `data-vibrancy` — the desktop behind
+the window. `lib.rs` stamps `standard` into a config that predates this
+default, so an existing profile keeps its glass; only a fresh one starts at
+`off`.
+
+| Token | `off` (default) | `subtle` / `standard` / `strong` | Role |
+|---|---|---|---|
+| `--glass-blur` | `0px` | `12px` / `20px` / `32px` | Blur of the frosted bars: titlebar, toolbar, input area, start-screen veil |
+| `--glass-blur-scrim` | `0px` | `6px` / `8px` / `14px` | Blur of modal backdrops — a smaller radius keeps a full-window scrim cheap |
+| `--glass-saturate` | `100%` | `180%` | Saturation lift paired with the blur, so a tinted band lifts the colour behind it instead of greying it out |
+| `--glass-filter` | `none` | `blur(var(--glass-blur)) saturate(var(--glass-saturate))` | The complete filter list for a frame band |
+| `--glass-scrim-filter` | `none` | `blur(var(--glass-blur-scrim))` | The complete filter list for a modal scrim |
+| `--glass-backdrop` | `var(--glass-faux)` | `var(--c-toolbar)` | The fill the glass sits on |
+| `--glass-sheen-top` / `--glass-sheen-bottom` | `var(--c-surface)` / 5% ink (dark: 2% ink / `var(--c-surface)`) | — | The faux sheet's two stops |
+| `--glass-faux` | opaque 2-stop gradient | — | The faux-glass fill (below) |
+| `--glass-transcript` | `var(--c-bg)` | `var(--c-bg)` | Fill of the reading column. The canvas at every glass level — a translucent sheet over the canvas it already is cannot be seen, it can only flatten Cream's wash — and `color-mix(in srgb, var(--c-bg) 94%, transparent)` under `data-vibrancy`, where the desktop is behind it |
+| `--glass-transcript-image` | `var(--c-bg-image)` | `var(--c-bg-image)` | The palette wash under the transcript; `none` while the sheet is translucent |
+| `--glass-canvas` | `transparent` | `transparent` | Canvas of a panel mounted in the sidebar: the opaque shell is the fill, a panel never brings its own |
+| `--glass-edge` | `inset 0 1px 0 rgba(255,255,255,.55)` | same | The specular 1px inner highlight, window top edge only (dark: `.07`) — kept at `off`, an opaque band has an edge too |
+| `--c-window` | — | `color-mix(in srgb, var(--c-surface) 40%, transparent)` | Window-frame tint, only defined under `html[data-vibrancy]` (see *Window vibrancy*) |
 
 The level lives in `AppConfig.glass_effect`, is written to `<html>` as
-`data-glass` (`applyGlassEffect()` in `src/App.tsx`) and selects a block in
-`App.css` placed **after** the palette blocks (same specificity as `:root`,
+`data-glass` (`applyGlassEffect()` in `src/utils/theme.ts`) and selects a block
+in `App.css` placed **after** the palette blocks (same specificity as `:root`,
 later wins):
 
 | `data-glass` | `--glass-blur` | `--glass-blur-scrim` | Note |
 |---|---|---|---|
-| `off` | `0px` | `0px` | Fill swaps to `--c-surface`, saturate to `100%`: with no blur a `.62`-alpha bar would show the transcript through it |
+| `off` | `0px` | `0px` | **Default.** Opaque `--glass-faux`, `--glass-filter` / `--glass-scrim-filter: none`, saturate `100%` — no `backdrop-filter` layer exists at this level |
 | `subtle` | `12px` | `6px` | |
-| `standard` | `20px` | `8px` | `:root` value, used when the config has no entry |
+| `standard` | `20px` | `8px` | The design's own blur; the level a config that predates the `off` default was stamped with |
 | `strong` | `32px` | `14px` | |
+
+**The faux glass (`--glass-faux`).** One opaque gradient in two stops,
+`linear-gradient(180deg, var(--glass-sheen-top) 0%, var(--glass-sheen-bottom) 100%)`.
+Light runs `--c-surface` → `color-mix(in srgb, var(--c-surface) 95%, var(--c-text))`
+(top lit, foot settling toward the ink); dark runs the other way, a 2% ink rim
+over the bare surface, because a lit top is what glass shows on a dark ground
+too. Those percentages are the ceiling, measured: the densest foot keeps
+`--c-muted` at 4.81:1 (light Cream) and the densest rim at 4.71:1 (Carbon Dark)
+against the 4.5 floor. It reads only `--c-surface` and `--c-text`, so every
+palette and both themes follow without a block of their own — and it is a
+paint-time gradient, not a filter: nothing recomputes per frame.
+
+**The filter is a token, never the functions.** Every call site writes
+`backdrop-filter: var(--glass-filter)` (bands) or
+`backdrop-filter: var(--glass-scrim-filter)` (scrims) — never
+`blur(var(--glass-blur)) saturate(...)`. `blur(0px) saturate(100%)` is an
+identity list, but it still allocates a backdrop layer: measured on the
+software-rendering path (`.data/scripts/glass-perf-probe.ps1`, `-Mode sw`), a
+full-window scrim over a scrolling transcript holds 30 fps while `blur(0px)` is
+declared and 60 fps only once it is `none`. On the GPU path every level holds
+60 fps (same probe, `-Mode gpu`, 2560×1440 @175%), so the gain is on the
+machines with no hardware compositing, plus the Acrylic the default no longer
+asks for (see *Window vibrancy*). Because `backdrop-filter` also creates a
+containing block for absolutely positioned descendants, a surface that loses
+its filter at `off` has to carry `position: relative` itself: `.input-area`
+does, for `.usage-panel` and `.composer-drop`.
 
 The ladder scales the **frame bands** only. The side panel and the page sheets
 carry no blur at any level — they are opaque (see *Control fills*), so there is
@@ -2062,7 +2104,7 @@ implemented with a token, or listed as a deliberate refusal.
 
 | Principle | Implementation |
 |---|---|
-| 通透与层级 — translucency carries the hierarchy | `--glass-backdrop` + `blur(--glass-blur)` + `saturate(--glass-saturate)` + `--glass-edge`, scaled globally by `data-glass`, with the DWM backdrop under `data-vibrancy`. A coloured block where a tinted surface would do is a regression. |
+| 通透与层级 — translucency carries the hierarchy | `--glass-backdrop` + `--glass-filter` (`blur(--glass-blur) saturate(--glass-saturate)`) + `--glass-edge`, scaled globally by `data-glass`, with the DWM backdrop under `data-vibrancy`; at the default `off` the same hierarchy is carried by the opaque `--glass-faux` sheet with no filter at all. A coloured block where a tinted surface would do is a regression. |
 | 克制与聚焦 — the conversation is the interface | One accent (`--c-accent`); the transcript stays the canvas `--c-bg` (it is glass only where a desktop is behind it); the chrome stays neutral. |
 | 细腻的光影 — specular detail | `--glass-edge` (1px inner top highlight), `--c-border` hairlines, and the two sanctioned shades: the scroll edge and `--shadow-side`. Nothing else. |
 
@@ -2070,7 +2112,7 @@ implemented with a token, or listed as a deliberate refusal.
 
 | Spec says | Here |
 |---|---|
-| `blur(24px) saturate(180%)` | `blur(--glass-blur)` — `20px` standard, `12` subtle, `32` strong, `0` off — always paired with `saturate(--glass-saturate)` (`180%`, `100%` when off). No surface carries a second radius: the side panel and the page sheets are opaque and carry none at all (PATCH v1.9) |
+| `blur(24px) saturate(180%)` | `--glass-filter` = `blur(var(--glass-blur)) saturate(var(--glass-saturate))` — `20px` standard, `12` subtle, `32` strong, `none` at the default `off` — written as that one token, never as the functions. No surface carries a second radius: the side panel and the page sheets are opaque and carry none at all (PATCH v1.9) |
 | `border: 1px solid rgba(255,255,255,.4)` | `--glass-edge` inner highlight (window top edge only), on top of the `--c-border` hairline |
 | `box-shadow: 0 8px 32px rgba(0,0,0,.08)` | **refused** — non-negotiable 3, no elevation. The one shading in the system is `--shadow-side`, which separates the floating side panel from the transcript it covers and casts on nothing else |
 | `border-radius: 16px` panels, `24px` pills | **refused** — non-negotiable 4. The 4px geometry is what keeps the app from reading as a web page imitating macOS |

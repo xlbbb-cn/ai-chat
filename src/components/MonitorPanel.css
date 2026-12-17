@@ -17,8 +17,8 @@
     z-index: 1000;
     /* Modal backdrop (docs/agents/interface-design.md → Overlays and popups). */
     background: rgba(128, 128, 128, 0.65);
-    -webkit-backdrop-filter: blur(var(--glass-blur-scrim));
-    backdrop-filter: blur(var(--glass-blur-scrim));
+    -webkit-backdrop-filter: var(--glass-scrim-filter);
+    backdrop-filter: var(--glass-scrim-filter);
     animation: fade-in 200ms ease;
 }
 

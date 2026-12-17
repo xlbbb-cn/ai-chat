@@ -679,7 +679,7 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                     <button
                       key={level.id}
                       type="button"
-                      className={`theme-seg-btn${(config.glass_effect ?? "standard") === level.id ? " active" : ""}`}
+                      className={`theme-seg-btn${(config.glass_effect ?? "off") === level.id ? " active" : ""}`}
                       onClick={() => {
                         setConfig((prev) => ({ ...prev, glass_effect: level.id }));
                         // Apply immediately so the blur change is visible in real time.

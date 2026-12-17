@@ -14,8 +14,8 @@
        the modal's top border and header are hidden behind the window chrome. */
     inset: var(--titlebar-h) 0 0 0;
     background: rgba(0, 0, 0, 0.45);
-    -webkit-backdrop-filter: blur(var(--glass-blur-scrim));
-    backdrop-filter: blur(var(--glass-blur-scrim));
+    -webkit-backdrop-filter: var(--glass-scrim-filter);
+    backdrop-filter: var(--glass-scrim-filter);
     display: flex;
     align-items: center;
     justify-content: center;

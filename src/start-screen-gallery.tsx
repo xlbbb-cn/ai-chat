@@ -59,7 +59,7 @@ function Gallery() {
   const { locale, setLocale } = useI18n();
   const [theme, setTheme] = useState<ThemeMode>("light");
   const [palette, setPalette] = useState<Palette>("default");
-  const [glass, setGlass] = useState<GlassEffect>("standard");
+  const [glass, setGlass] = useState<GlassEffect>("off");
   const [vibrancy, setVibrancy] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [leaving, setLeaving] = useState(false);

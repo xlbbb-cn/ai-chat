@@ -304,7 +304,7 @@ pub fn apply_notify_backdrop(app: &AppHandle) -> Option<String> {
             config
                 .glass_effect
                 .clone()
-                .unwrap_or_else(|| "standard".to_string()),
+                .unwrap_or_else(|| "off".to_string()),
             config.theme.as_deref() == Some("dark"),
         )
     };

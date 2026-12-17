@@ -574,7 +574,7 @@ const zhCN: Messages = {
       glassSubtle: "轻",
       glassStandard: "标准",
       glassStrong: "强",
-      glassHint: "标题栏、工具栏和面板头部的模糊强度；关闭则不透明。",
+      glassHint: "默认关闭：不透明假毛玻璃，无模糊更省性能；轻 / 标准 / 强恢复透明与模糊。",
       language: "语言",
       languageHint: "立即生效，并保存到配置中。",
       chatBackground: "聊天区背景",

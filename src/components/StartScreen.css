@@ -7,11 +7,12 @@
    a layout effect, i.e. before the frame is painted.
 
     The fill is the frame's glass, exactly as `.toolbar`, `.input-area` and
-    `.titlebar` use it: `--glass-backdrop` + the level's blur and saturation, so
-    `data-glass="off"`, a vibrancy backdrop and every palette follow without a
-    rule of their own. What sits *behind* that glass is the one thing this
-    surface controls: the app's own layers are hidden while it is up (see the
-    rule below), so it shows the window's backdrop and never the home page. */
+    `.titlebar` use it: `--glass-backdrop` + `--glass-filter` (the level's blur
+    and saturation, `none` at `off`), so `data-glass="off"`, a vibrancy backdrop
+    and every palette follow without a rule of their own. What sits *behind*
+    that glass is the one thing this surface controls: the app's own layers are
+    hidden while it is up (see the rule below), so it shows the window's
+    backdrop and never the home page. */
 .boot-veil,
 .start-screen {
   position: fixed;
@@ -22,8 +23,8 @@
   z-index: 1995;
   background: var(--glass-backdrop);
   background-origin: border-box;
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
   overflow: hidden;
 }
 

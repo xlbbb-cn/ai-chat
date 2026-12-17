@@ -11,8 +11,9 @@ export const PALETTES: { id: Palette; labelKey: MessageKey }[] = [
 export const CHAT_BACKGROUND_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 
 /**
- * Frosted-glass strengths. `standard` is the design's own blur (20px), so it
- * is what the row shows when the config carries no value; the block that the
+ * Frosted-glass strengths. `off` is the default — the opaque "faux glass" band
+ * with no blur at all — and `standard` is the design's own blur (20px), which
+ * `lib.rs` stamps into a config that predates that default. The block the
  * attribute selects lives in `src/App.css` (`[data-glass="..."]`).
  */
 export const GLASS_LEVELS: { id: GlassEffect; labelKey: MessageKey }[] = [

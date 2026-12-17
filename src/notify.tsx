@@ -67,9 +67,11 @@ function applyCardTheme(config: AppConfig) {
     config.palette === "cream" || config.palette === "macaron" ? config.palette : "default"
   );
   const glass = config.glass_effect;
+  // Unset reads as `off`, the same default `applyGlassEffect()` paints in the
+  // main window: the card is opaque and filter-free unless glass was chosen.
   root.setAttribute(
     "data-glass",
-    glass === "off" || glass === "subtle" || glass === "strong" ? glass : "standard"
+    glass === "off" || glass === "subtle" || glass === "strong" ? glass : "off"
   );
 }
 

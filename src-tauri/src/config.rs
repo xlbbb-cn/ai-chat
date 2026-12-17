@@ -387,7 +387,10 @@ pub struct AppConfig {
     /// Frosted-glass level (`off`, `subtle`, `standard`, `strong`). Persisted
     /// like `palette`; the backend never interprets the value — the frontend
     /// turns it into `data-glass`, which selects the `--glass-*` token block
-    /// in App.css. Missing means `standard` (the design's own blur).
+    /// in App.css. Missing means `off` (the opaque "faux glass" look: no
+    /// filter, nothing composited). `lib.rs` stamps `standard` into a config
+    /// that predates that default, so an existing profile keeps the glass it
+    /// has been showing.
     #[serde(default)]
     pub glass_effect: Option<String>,
     /// Chat transcript background photo, as an app-data-relative path

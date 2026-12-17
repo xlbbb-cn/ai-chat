@@ -650,7 +650,7 @@ const en = {
       glassStandard: "Standard",
       glassStrong: "Strong",
       glassHint:
-        "Blur the titlebar, toolbar and panel headers; off makes them opaque.",
+        "Off by default: opaque faux glass, no blur. Subtle / Standard / Strong restore translucency and blur.",
       language: "Language",
       languageHint: "Applies immediately and is stored in your configuration.",
       chatBackground: "Chat background",

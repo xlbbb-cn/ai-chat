@@ -263,17 +263,34 @@
      ends and the window chrome reads as one band across it. */
   --panel-header-h: 49px;
 
-  /* Frosted glass — one blur recipe for every translucent surface, scaled
-     globally by the level blocks below (`[data-glass="..."]`, written on
-     <html> by `applyGlassEffect` in App.tsx). `--glass-backdrop` is the fill
-     the glass sits on, so the "off" level can swap the 0.75-alpha
-     `--c-toolbar` for the opaque `--c-surface` without touching a call site.
-     Scrims (modal backdrops) get their own radius: they dim the whole window,
-     not a 49px band, and a smaller blur keeps them cheap. */
-  --glass-blur: 20px;
-  --glass-blur-scrim: 8px;
-  --glass-saturate: 180%;
-  --glass-backdrop: var(--c-toolbar);
+  /* Frosted glass — one blur recipe for every surface that samples what is
+     behind it, scaled by the level blocks below (`[data-glass="..."]`, written
+     on <html> by `applyGlassEffect` in utils/theme.ts).
+
+     `off` is the default: `:root` carries it, so the first paint before the
+     config arrives is already the cheap one. That level declares **no filter**
+     (`--glass-filter` / `--glass-scrim-filter: none`), so no backdrop layer is
+     allocated at all — a declared `blur(0px)` still costs one — and its bands
+     are opaque: they paint `--glass-faux`, a two-stop sheen mixed from the
+     palette's own surface and ink, so the chrome still reads as layered sheets
+     without a compositor blur or a transparent window. The three translucent
+     levels restore the fill, the saturation lift and the blur in one block
+     further down ("Frosted glass levels"). Scrims (modal backdrops) get their
+     own radius: they dim the whole window, not a 49px band, and a smaller blur
+     keeps them cheap. */
+  --glass-blur: 0px;
+  --glass-blur-scrim: 0px;
+  --glass-saturate: 100%;
+  --glass-filter: none;
+  --glass-scrim-filter: none;
+  /* The faux sheet's two stops — the lit top and the foot. Light runs surface →
+     5% ink; dark reverses it (a 2% ink rim over the surface, in
+     `[data-theme="dark"]`). Those are the largest mixes that keep `--c-muted`
+     ≥ 4.5:1 on the band: 4.81 on light Cream, 4.71 on Carbon Dark. */
+  --glass-sheen-top: var(--c-surface);
+  --glass-sheen-bottom: color-mix(in srgb, var(--c-surface) 95%, var(--c-text));
+  --glass-faux: linear-gradient(180deg, var(--glass-sheen-top) 0%, var(--glass-sheen-bottom) 100%);
+  --glass-backdrop: var(--glass-faux);
   /* The reading column. It keeps its own fill instead of `--glass-backdrop`
      because it is the one surface that must also *be* the page: it holds a wall
      of 13px text and it is the element that scrolls. Here — with nothing behind
@@ -447,6 +464,13 @@
   /* A lit top edge barely shows on a dark fill; it only has to break the
      silhouette, not shine. */
   --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+
+  /* Faux glass, dark half: the sheen runs the other way round — a faint rim of
+     the theme's own ink on the top stop over the bare surface (see
+     `--glass-faux` in :root). 2% is the ceiling: `--c-muted` on it measures
+     4.71:1 on Carbon Dark. */
+  --glass-sheen-top: color-mix(in srgb, var(--c-surface) 98%, var(--c-text));
+  --glass-sheen-bottom: var(--c-surface);
 
   /* The dark ceiling for the ambient ink: `--c-muted` on a frame band has only
      0.7 of headroom over 4.5:1 here, and a lighter wash spends it fast (see the
@@ -828,11 +852,16 @@ html[data-window="frame"][data-vibrancy] body::after {
 /* ══════════════════════════════════════════
    Frosted glass levels — Settings → Appearance.
 
-   `standard` is the value in :root, so only the other three levels need a
-   block. The blocks sit after the palette blocks on purpose: same specificity
-   as `:root`, later in the file wins. `off` also swaps the fill for the opaque
-   surface — a 0px blur over a 0.62-alpha `--c-toolbar` would just show the
-   transcript scrolling through the toolbar.
+   `off` is the default and lives in `:root` (see the `--glass-*` block there),
+   so it is the level the first paint carries; the blocks here sit after the
+   palette blocks on purpose (same specificity as `:root`, later in the file
+   wins). The three translucent levels share one block — the 0.62-alpha
+   `--c-toolbar` fill, the 180% saturation lift and the two filter lists — and
+   then set their own radii. `off` is repeated with its explicit values so the
+   look reads in one place and survives an edit to `:root`: an **opaque** faux
+   sheet (`--glass-faux`) with no filter at all, because a `.62`-alpha fill in
+   front of a static canvas with no blur is just a cheaper way to paint the
+   same tint — and `backdrop-filter: none` is what keeps the layer unallocated.
    It is also the one level the in-window fallback excludes (see "Glass without
    a window backdrop"): no blur means no glass, so that level keeps the flat
    canvas everywhere.
@@ -841,12 +870,28 @@ html[data-window="frame"][data-vibrancy] body::after {
   --glass-blur: 0px;
   --glass-blur-scrim: 0px;
   --glass-saturate: 100%;
-  --glass-backdrop: var(--c-surface);
+  --glass-filter: none;
+  --glass-scrim-filter: none;
+  --glass-backdrop: var(--glass-faux);
+}
+
+[data-glass="subtle"],
+[data-glass="standard"],
+[data-glass="strong"] {
+  --glass-saturate: 180%;
+  --glass-backdrop: var(--c-toolbar);
+  --glass-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  --glass-scrim-filter: blur(var(--glass-blur-scrim));
 }
 
 [data-glass="subtle"] {
   --glass-blur: 12px;
   --glass-blur-scrim: 6px;
+}
+
+[data-glass="standard"] {
+  --glass-blur: 20px;
+  --glass-blur-scrim: 8px;
 }
 
 [data-glass="strong"] {
@@ -943,8 +988,8 @@ html[data-vibrancy] .chat-area {
    place where `backdrop-filter` still earns its cost under vibrancy. */
 html[data-vibrancy] .file-mention-popup,
 html[data-vibrancy] .dropdown-popup {
-  -webkit-backdrop-filter: blur(var(--glass-blur-scrim));
-  backdrop-filter: blur(var(--glass-blur-scrim));
+  -webkit-backdrop-filter: var(--glass-scrim-filter);
+  backdrop-filter: var(--glass-scrim-filter);
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
@@ -1013,8 +1058,8 @@ html[data-glass-fallback]:not([data-glass="off"]) .chat-area {
    hides everything behind it. */
 html[data-glass-fallback]:not([data-glass="off"]) .file-mention-popup,
 html[data-glass-fallback]:not([data-glass="off"]) .dropdown-popup {
-  -webkit-backdrop-filter: blur(var(--glass-blur-scrim));
-  backdrop-filter: blur(var(--glass-blur-scrim));
+  -webkit-backdrop-filter: var(--glass-scrim-filter);
+  backdrop-filter: var(--glass-scrim-filter);
 }
 
 body {
@@ -1064,8 +1109,8 @@ body {
   height: var(--titlebar-h);
   padding: 0 6px 0 12px;
   background: var(--glass-backdrop);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
   border-bottom: none;
   user-select: none;
   -webkit-user-select: none;
@@ -1705,8 +1750,8 @@ body {
   /* Origin after the shorthand: Cream's gradient runs under the transparent
      border too, so the 1px track is painted rather than left blank. */
   background-origin: border-box;
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
   flex-shrink: 0;
   z-index: 10;
 }
@@ -2812,10 +2857,17 @@ button.rabbit-hop-bunny:focus-visible {
   gap: 8px;
   padding: 10px 12px 12px;
   border-top: 1px solid transparent;
+  /* Positioned so the band stays the containing block for `.usage-panel` and
+     `.composer-drop`, which are absolutely positioned inside it. It used to be
+     the `backdrop-filter` doing that (a filter creates a containing block for
+     absolutely positioned descendants); at `off` the filter is `none`, and
+     without this the bar and the drop target would resolve against
+     `.chat-area` instead. */
+  position: relative;
   background: var(--glass-backdrop);
   background-origin: border-box;
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
   flex-shrink: 0;
 }
 
