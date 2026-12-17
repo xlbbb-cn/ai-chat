@@ -421,6 +421,19 @@ pub(in crate::tools::memory) fn upsert_evolution_entry_with_source(
     if !deleted {
         confidence_before = stored_confidence;
     }
+    // What the hint can see of this entry *now*, before the write: a plain
+    // confirmation changes nothing about the ranking, so the admission gate
+    // below must not refuse a shape that was already on disk (see `gate.rs`).
+    let gate_before: Option<(String, String, Vec<String>, u32)> = if created {
+        None
+    } else {
+        Some((
+            entry.meta.title.clone(),
+            entry.body.clone(),
+            entry.meta.tags.clone(),
+            entry.meta.confidence,
+        ))
+    };
     if created {
         entry.meta.evidence = 1;
     } else {
@@ -487,6 +500,27 @@ pub(in crate::tools::memory) fn upsert_evolution_entry_with_source(
     }
     if entry.meta.confidence == 0 {
         entry.meta.confidence = 3;
+    }
+
+    // ── Admission gate ──────────────────────────────────────────────────────
+    // Nothing on the write path used to ask whether the memory still answers
+    // the questions it answered before: the hint budget fits two or three
+    // titles, so an extra look-alike entry can take the slot an anchor needs.
+    // A candidate that would do that is refused here, before it reaches disk;
+    // the refusal names the anchor so the writer can merge into it instead.
+    let visible_change = gate_before
+        .as_ref()
+        .map(|(title, body, tags, confidence)| {
+            title != &entry.meta.title
+                || body != &entry.body
+                || tags != &entry.meta.tags
+                || *confidence != entry.meta.confidence
+        })
+        .unwrap_or(true);
+    if visible_change {
+        if let Some(reason) = check_evolution_candidate(workspace_dir, &entry) {
+            return Err(reason);
+        }
     }
 
     let target = dir.join(format!("{}.md", safe_memory_key(&entry.meta.key)));

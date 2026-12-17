@@ -530,7 +530,9 @@ fn build_prompt_bundle(
 /// the persisted summary (when its boundary still matches), the conversation
 /// history and the dynamic tail blocks (todo list, mission report, last user
 /// message, plus the memory hint prefixed to it). Returns the coverage
-/// bookkeeping the compressor needs.
+/// bookkeeping the compressor needs, and the memory keys the hint placed —
+/// the turn's trace and its per-step notes both need to know what the model
+/// was already pointed at.
 fn build_initial_messages(
     app: &AppHandle,
     state: &AppState,
@@ -540,8 +542,10 @@ fn build_initial_messages(
     system_content: &str,
     loaded_skills_content: &str,
     orchestration: Option<&agents::OrchestrationOutcome>,
-) -> (Vec<Value>, CoverageState) {
+) -> (Vec<Value>, CoverageState, Vec<String>) {
     let mut all_messages: Vec<Value> = Vec::new();
+    // Keys the turn-start hint placed (`build_memory_hint` below).
+    let mut memory_hint_keys: Vec<String> = Vec::new();
     // ── Message layout (prompt-cache conscious) ─────────────────────────────
     // Static prefix first (system prompt, skill context), then the persisted
     // summary (stable across turns — only a new compression rewrites it), then
@@ -791,6 +795,7 @@ fn build_initial_messages(
                 &user_text,
                 config.self_evolution_mode,
             ) {
+                memory_hint_keys = hint.keys.clone();
                 content = prepend_memory_hint(&m.content, &hint.text);
                 // Keys only — the facts themselves already travel upstream and
                 // copying them into the log would just duplicate the prompt.
@@ -809,7 +814,7 @@ fn build_initial_messages(
         all_messages.push(json!({ "role": m.role, "content": content }));
     }
 
-    (all_messages, summary_coverage)
+    (all_messages, summary_coverage, memory_hint_keys)
 }
 
 /// The selector's decision, rendered for the turn tail.
@@ -1784,6 +1789,66 @@ fn apply_compression_outcome(
 
 /// Everything the tool round needs, bundled so the round reads as one unit
 /// instead of a 260-line stretch inside the request loop.
+/// Holds one turn's structured trace and writes it on the way out — on the
+/// answer path, on an upstream error and on Stop alike.
+///
+/// A guard rather than a call at the end of the turn: `run_chat_turn` has many
+/// exits, and the failing ones are exactly the turns a maintenance pass wants
+/// to read. `Drop` is the safety net; the answer path calls [`Self::finish`]
+/// first so a completed turn is not filed as `incomplete`.
+struct TurnTraceGuard {
+    workspace_dir: std::path::PathBuf,
+    trace: crate::tools::memory::TurnTrace,
+    enabled: bool,
+    written: bool,
+}
+
+impl TurnTraceGuard {
+    fn new(
+        workspace_dir: std::path::PathBuf,
+        trace: crate::tools::memory::TurnTrace,
+        enabled: bool,
+    ) -> Self {
+        Self {
+            workspace_dir,
+            trace,
+            enabled,
+            written: false,
+        }
+    }
+
+    fn finish(&mut self, outcome: &str) {
+        if !self.enabled || self.written {
+            return;
+        }
+        self.trace.outcome = outcome.to_string();
+        self.written = true;
+        // Best-effort: a trace that cannot be written must never fail a turn.
+        let _ = crate::tools::memory::write_turn_trace(&self.workspace_dir, &self.trace);
+    }
+}
+
+impl std::ops::Deref for TurnTraceGuard {
+    type Target = crate::tools::memory::TurnTrace;
+    fn deref(&self) -> &Self::Target {
+        &self.trace
+    }
+}
+
+impl std::ops::DerefMut for TurnTraceGuard {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.trace
+    }
+}
+
+impl Drop for TurnTraceGuard {
+    fn drop(&mut self) {
+        // A path that never reached `finish` (an early return, a cancelled
+        // turn) still leaves its evidence: "incomplete" is itself a diagnosis.
+        self.finish("incomplete");
+    }
+}
+
 struct ToolRound<'a> {
     app: &'a AppHandle,
     state: &'a AppState,
@@ -1807,6 +1872,9 @@ struct ToolRound<'a> {
     /// reads it to tell "armed in this turn" from "left over from an earlier
     /// turn" (see `goal_suspension`).
     timer_armed: &'a mut bool,
+    /// The turn's structured trace: every step this round executes is recorded
+    /// here (`tools::memory::trace`).
+    trace: &'a mut crate::tools::memory::TurnTrace,
 }
 
 /// Await one tool call and report how long it took.
@@ -1850,6 +1918,7 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
         memory_tool_called,
         budget_stop,
         timer_armed,
+        trace,
     } = round;
     let mut pending_skill_context_messages: Vec<Value> = vec![];
     struct PlannedCall {
@@ -2244,6 +2313,19 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
             // see `ToolResult::counts_as_failure`.
             let failed = result.counts_as_failure(turn_cancelled.load(Ordering::SeqCst));
             settled_ok = !failed;
+            // One line per executed step in the turn's trace: the failure
+            // line for a failed call, the last line of the output otherwise.
+            // A background-routed call has not run yet, so it is not a step.
+            if !backgrounded {
+                trace.note_step(
+                    &call.name,
+                    settled_ok,
+                    outcome
+                        .error
+                        .as_deref()
+                        .or(outcome.last_line.as_deref()),
+                );
+            }
             // A timer that was armed (not refused, not failed) is what makes
             // the session's pending timers a reason to suspend the goal loop.
             if call.name == "timer_set" && settled_ok {
@@ -2796,7 +2878,7 @@ pub(crate) async fn run_chat_turn(
         &session_id,
         subagents_enabled,
     );
-    let (mut all_messages, mut summary_coverage) = build_initial_messages(
+    let (mut all_messages, mut summary_coverage, initial_hint_keys) = build_initial_messages(
         &app,
         &state,
         &config,
@@ -2977,6 +3059,28 @@ pub(crate) async fn run_chat_turn(
     // the `memory` tool, so the automatic fallback doesn't duplicate it.
     let mut final_answer: Option<String> = None;
     let mut memory_tool_called = false;
+
+    // ── Structured turn trace ───────────────────────────────────────────────
+    // What the memory layer pointed at, which tools ran and how the turn ended
+    // (`tools::memory::trace`). This is the evidence the maintenance pass
+    // diagnoses from — without it a pass can tidy the corpus but can never ask
+    // "which memory was in front of the model when this turn failed". Only
+    // self-evolution keeps one: that is the only mode that reads it.
+    let memory_hint_enabled = config.memory_hint
+        && config
+            .effective_tools()
+            .iter()
+            .any(|tool| tool == "memory");
+    let trace_workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
+    let mut trace = TurnTraceGuard::new(
+        trace_workspace_dir.clone(),
+        crate::tools::memory::TurnTrace::new(&session_id, &turn_id, &last_user_text(&messages)),
+        config.self_evolution_mode && memory_hint_enabled,
+    );
+    trace.note_keys(&initial_hint_keys);
+    // The per-step pointer for the next request (rebuilt after every tool
+    // round, request-only — see `CONTEXT_MEMORY_STEP_MARKER`).
+    let mut step_memory_note: Option<String> = None;
 
     // Skills loaded dynamically during this turn (the model can request the
     // same skill again in a later tool-call round of the same turn).
@@ -3245,6 +3349,18 @@ pub(crate) async fn run_chat_turn(
             "stream": true,
             "stream_options": { "include_usage": true }
         });
+        // The per-step memory pointer, at the very tail of the request and
+        // only in the request: it is not in `all_messages`, so it never
+        // enters the stored history nor accumulates across rounds, and being
+        // last it moves no byte of the cached prefix.
+        if let Some(note) = &step_memory_note {
+            if let Some(messages) = req_body["messages"].as_array_mut() {
+                messages.push(json!({
+                    "role": "system",
+                    "content": format!("{CONTEXT_MEMORY_STEP_MARKER}\n{note}")
+                }));
+            }
+        }
         // Never strip `tools` from a request. The array is rendered in front of
         // the messages, so removing it would move every following token and
         // throw away the whole prompt cache for this request. The wrap-up
@@ -3909,6 +4025,9 @@ nudges={goal_nudges}, unfinished={unfinished}"
         // limit no longer stops the calls beside it, because those are already
         // running. The verdict applies from the next round on.
         turn.set_phase("tools");
+        // Where this round's steps start in the trace, so the per-step memory
+        // lookup below reads exactly the tools this round ran.
+        let steps_before = trace.steps.len();
         run_tool_round(
             ToolRound {
                 app: &app,
@@ -3930,13 +4049,62 @@ nudges={goal_nudges}, unfinished={unfinished}"
                 memory_tool_called: &mut memory_tool_called,
                 budget_stop: &mut budget_stop,
                 timer_armed: &mut timer_armed_this_turn,
+                trace: &mut trace,
             },
             &sr,
             &mut all_messages,
         )
         .await;
+
+        // ── Per-step memory recall ───────────────────────────────────────────
+        // The turn-start hint is frozen into the newest user message, which
+        // sits inside the cached prefix: in a long tool loop that message never
+        // changes, so the memories matching what the agent is doing *now* — the
+        // tool that just ran, the error it just got, the goal still open — were
+        // never looked up. Ask again here, on this step's own state, and let
+        // the answer ride at the very tail of the next request.
+        step_memory_note = None;
+        if memory_hint_enabled {
+            let mut parts: Vec<String> = Vec::new();
+            for step in &trace.steps[steps_before..] {
+                parts.push(step.tool.clone());
+                if !step.ok && !step.summary.is_empty() {
+                    parts.push(step.summary.clone());
+                }
+            }
+            parts.extend(crate::tools::todos::unresolved_titles(
+                &trace_workspace_dir,
+                &session_id,
+                3,
+            ));
+            if !parts.is_empty() {
+                if let Some(hint) = crate::tools::memory::build_round_memory_hint(
+                    &trace_workspace_dir,
+                    &parts.join(" "),
+                    &trace.injected,
+                    config.self_evolution_mode,
+                ) {
+                    step_memory_note = Some(hint.text.clone());
+                    trace.note_keys(&hint.keys);
+                    log_event(
+                        &state,
+                        "DEBUG",
+                        format!(
+                            "memory step note queued: session_id={session_id} chars={} keys={}",
+                            hint.text.chars().count(),
+                            hint.keys.join(",")
+                        ),
+                    );
+                }
+            }
+        }
     }
 
+    trace.finish(if final_answer.is_some() {
+        "completed"
+    } else {
+        "incomplete"
+    });
     record_turn_conclusion(
         &app,
         &state,

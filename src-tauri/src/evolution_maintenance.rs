@@ -66,6 +66,115 @@ const BUDGET_FALLBACK: &str = "Evolution maintenance reached its round/tool budg
 /// exactly these; this list is the hard gate if it invents another name.
 const ALLOWED_TOOLS: [&str; 3] = ["memory", "file_actions", "skill_merge"];
 
+/// Hard ceiling of one pass, per kind of write.
+///
+/// The prompt already states these numbers ("handle at most 10 groups per
+/// pass", "delete at most 40 entries per pass") and nothing enforced them: a
+/// pass that ignored the instruction could merge away a whole skill tree in one
+/// run. A ceiling is also what keeps a pass a *candidate* rather than a
+/// rewrite — small enough to read in the report, and counted into the pass log
+/// so the next pass can see what the previous one committed.
+const MAX_MEMORY_ADDS_PER_PASS: u32 = 10;
+const MAX_MEMORY_DELETES_PER_PASS: u32 = 40;
+const MAX_MEMORY_CONSOLIDATIONS_PER_PASS: u32 = 10;
+const MAX_SKILL_MERGES_PER_PASS: u32 = 10;
+
+/// What one pass has already committed, by kind of write.
+#[derive(Default)]
+struct PassBudgets {
+    memory_adds: u32,
+    memory_deletes: u32,
+    memory_consolidations: u32,
+    skill_merges: u32,
+}
+
+impl PassBudgets {
+    /// Count one call against the pass ceiling.
+    ///
+    /// `Err(notice)` is the tool result the model receives instead of the call
+    /// running: the ceiling is enforced, not merely stated. A read-only call
+    /// (`memory get`/`search`/`list`, `file_actions read`) is free.
+    fn admit(&mut self, name: &str, args: &str) -> Result<(), String> {
+        let parsed: Value = serde_json::from_str(args).unwrap_or_default();
+        match name {
+            "skill_merge" => {
+                if self.skill_merges >= MAX_SKILL_MERGES_PER_PASS {
+                    return Err(format!(
+                        "Error: this pass has already merged {MAX_SKILL_MERGES_PER_PASS} skill groups. Report the remaining overlaps as deferred and finish the pass."
+                    ));
+                }
+                self.skill_merges += 1;
+            }
+            "memory" => match parsed["action"].as_str().unwrap_or("") {
+                "add" => {
+                    if self.memory_adds >= MAX_MEMORY_ADDS_PER_PASS {
+                        return Err(format!(
+                            "Error: this pass has already written {MAX_MEMORY_ADDS_PER_PASS} memory entries. Report the remaining merges as deferred and finish the pass."
+                        ));
+                    }
+                    self.memory_adds += 1;
+                }
+                "delete" => {
+                    if self.memory_deletes >= MAX_MEMORY_DELETES_PER_PASS {
+                        return Err(format!(
+                            "Error: this pass has already deleted {MAX_MEMORY_DELETES_PER_PASS} memory entries. Report the rest as deferred and finish the pass."
+                        ));
+                    }
+                    self.memory_deletes += 1;
+                }
+                "consolidate" if parsed["phase"].as_str().unwrap_or("") == "apply" => {
+                    if self.memory_consolidations >= MAX_MEMORY_CONSOLIDATIONS_PER_PASS {
+                        return Err(format!(
+                            "Error: this pass has already archived {MAX_MEMORY_CONSOLIDATIONS_PER_PASS} clusters. Report the rest as deferred and finish the pass."
+                        ));
+                    }
+                    self.memory_consolidations += 1;
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// One-line summary of what the pass committed.
+    fn summary(&self) -> String {
+        format!(
+            "memory_adds={} memory_deletes={} consolidations={} skill_merges={}",
+            self.memory_adds,
+            self.memory_deletes,
+            self.memory_consolidations,
+            self.skill_merges
+        )
+    }
+}
+
+/// Where the pass log lives (`<workspace>/.data/evolution/passes.jsonl`).
+///
+/// One line per pass, appended: what it committed, how long it took and how it
+/// ended. It is the audit trail a pass cannot rewrite — the report the model
+/// writes is prose, this is the count.
+fn pass_log_path(workspace_dir: &Path) -> std::path::PathBuf {
+    crate::workspace::evolution_state_root(workspace_dir).join("passes.jsonl")
+}
+
+/// Append one pass record. Best-effort like every other trace write.
+fn append_pass_record(workspace_dir: &Path, line: &str) {
+    use std::io::Write;
+    let path = pass_log_path(workspace_dir);
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&path) else {
+        return;
+    };
+    let record = json!({
+        "at": chrono::Utc::now().to_rfc3339(),
+        "detail": line,
+    });
+    let _ = writeln!(file, "{}", record);
+}
+
 /// True when the next request must be the wrap-up request: the last round,
 /// fewer than two tool calls left in the budget, or the wall clock nearly spent.
 /// The time clause matters because a pass has 15 minutes: without it, a long
@@ -124,6 +233,7 @@ fn record_progress(
     total_tokens: u32,
     started: Instant,
     working_memory: &[Value],
+    budgets: &PassBudgets,
 ) {
     let activity = summarize_recent_activity(working_memory);
     let content = format!(
@@ -153,6 +263,14 @@ fn record_progress(
             format!("failed to save evolution maintenance progress: {error}"),
         ),
     }
+    append_pass_record(
+        workspace_dir,
+        &format!(
+            "outcome={reason} round={round} tool_calls={tool_calls_count} tokens={total_tokens} elapsed={}s {}",
+            started.elapsed().as_secs(),
+            budgets.summary()
+        ),
+    );
 }
 
 /// Write the resume note into the evolution memory. Kept separate from
@@ -218,6 +336,7 @@ fn stopped_with_progress(
     total_tokens: u32,
     started: Instant,
     working_memory: &[Value],
+    budgets: &PassBudgets,
 ) -> Result<String, String> {
     record_progress(
         state,
@@ -228,6 +347,7 @@ fn stopped_with_progress(
         total_tokens,
         started,
         working_memory,
+        budgets,
     );
     Ok("stopped".to_string())
 }
@@ -463,6 +583,9 @@ async fn run_inner(
     let mut tool_calls_count: u32 = 0;
     let mut budget_wrap_up_sent = false;
     let mut phase = "inventory";
+    // What this pass has committed so far, against the per-kind ceilings in
+    // `PassBudgets` — stated in the prompt, enforced here.
+    let mut budgets = PassBudgets::default();
 
     log(
         state,
@@ -484,6 +607,7 @@ async fn run_inner(
                 total_tokens,
                 started,
                 &working_memory,
+                &budgets,
             );
         }
         if started.elapsed() > MAX_WALL_CLOCK {
@@ -496,6 +620,7 @@ async fn run_inner(
                 total_tokens,
                 started,
                 &working_memory,
+                &budgets,
             );
             return Err(format!(
                 "Evolution maintenance timed out after {} minutes without finishing.",
@@ -603,6 +728,7 @@ async fn run_inner(
                         total_tokens,
                         started,
                         &working_memory,
+                        &budgets,
                     );
                 }
                 if budget_low {
@@ -615,6 +741,7 @@ async fn run_inner(
                         total_tokens,
                         started,
                         &working_memory,
+                        &budgets,
                     );
                     log(
                         state,
@@ -632,6 +759,7 @@ async fn run_inner(
                     total_tokens,
                     started,
                     &working_memory,
+                    &budgets,
                 );
                 return Err(error);
             }
@@ -649,6 +777,7 @@ async fn run_inner(
                 total_tokens,
                 started,
                 &working_memory,
+                &budgets,
             );
         }
 
@@ -674,9 +803,18 @@ async fn run_inner(
                     total_tokens,
                     started,
                     &working_memory,
+                    &budgets,
                 );
             } else {
                 clear_progress(state, &workspace_dir);
+                append_pass_record(
+                    &workspace_dir,
+                    &format!(
+                        "outcome=completed round={round} tool_calls={tool_calls_count} tokens={total_tokens} elapsed={}s {}",
+                        started.elapsed().as_secs(),
+                        budgets.summary()
+                    ),
+                );
             }
             return Ok(if answer.is_empty() {
                 if budget_low {
@@ -709,6 +847,7 @@ async fn run_inner(
                 total_tokens,
                 started,
                 &working_memory,
+                &budgets,
             );
             return Ok(BUDGET_FALLBACK.to_string());
         }
@@ -750,6 +889,7 @@ async fn run_inner(
                     total_tokens,
                     started,
                     &working_memory,
+                    &budgets,
                 );
             }
             if tool_calls_count >= MAX_TOOL_CALLS {
@@ -771,6 +911,8 @@ async fn run_inner(
                 crate::tools::ToolResult::error(format!(
                     "Error: tool '{name}' is not available in the evolution maintenance turn. Use memory, file_actions or skill_merge."
                 ))
+            } else if let Err(notice) = budgets.admit(name, args) {
+                crate::tools::ToolResult::error(notice)
             } else if name == "file_actions" {
                 match file_action_guard(&workspace_dir, &skills_root, args) {
                     Ok(()) => {
@@ -842,6 +984,7 @@ async fn run_inner(
         total_tokens,
         started,
         &working_memory,
+        &budgets,
     );
     Ok(BUDGET_FALLBACK.to_string())
 }
@@ -982,23 +1125,46 @@ fn build_system_prompt(workspace_dir: &Path) -> String {
               `keys` and the full `skill_md`.\n\
             - One apply per cluster. Do not archive keys that are not in the plan. If the plan \
               says no cluster is large enough, skip this step.\n\
-         6. Prune stale evolution entries. An entry recorded at low confidence (trust 2 or \
+         6. Diagnose failed turns. The inventory lists the traced turns that failed together \
+         with the memory keys that were injected into them (the newest five) and how often each \
+         key was consulted. For each listed turn, at most five per pass:\n\
+            - Read every injected entry with `memory` action `get` before judging it.\n\
+            - Fix what the failure is evidence against: an outdated command, the wrong \
+              interpreter, a path that moved, a gotcha missing its flag. Rewrite the entry with \
+              `memory` action `add` on the SAME key (the stored body is replaced), stating the \
+              correction the failure proves.\n\
+            - Change nothing when the injected entries were merely irrelevant to the failure: an \
+              entry that happened to be present is not a wrong entry, and most turns fail for \
+              reasons no memory can fix.\n\
+            - Never record a one-off detail of that single turn — a scratch path, a temporary \
+              workaround, a trick that only helped there. A rule learned from one turn and \
+              useless to the next is noise.\n\
+            - Cite the trace id (`<session>#<turn>`) and the component you changed in the \
+              report, one line per diagnosis.\n\
+         7. Prune stale evolution entries. An entry recorded at low confidence (trust 2 or \
          below) is a claim you must re-verify: check it against the real environment and, when it \
          is wrong, call `memory` `add` with the same key and `conflict: true` — the record is \
          deleted. Legacy entries an older build demoted (`contradictions` > 0, confidence 1) are \
          stale: delete them with `memory delete` instead of folding them into a trusted entry. Use \
          `memory list` / `search` on the evolution scope for anything the inventory missed. Never \
          invent facts. Never edit memory files with `file_actions`.\n\
-         7. Verify and report. List skills and evolution memory again. If you are running low on \
+         8. Verify and report. List skills and evolution memory again. If you are running low on \
          rounds or tool calls, stop starting new work and report what is already saved. Report:\n\
             - noise entries forgotten (scope/key), or \"none\", plus the candidates you kept and \
               why;\n\
             - duplicate memory merged (group → kept key) or \"none\";\n\
             - stale or conflicting entries deleted or \"none\";\n\
+            - traces diagnosed (trace id → entry changed) or \"none\";\n\
             - clusters archived (keys → skill) or \"none\";\n\
             - skills merged (old → new) or \"none\";\n\
             - anything deferred and why.\n\n\
          RULES\n\
+         - Every memory edit must answer something the inventory listed — a failed trace, a \
+           noise line, a duplicate group, a cluster plan, or the low-confidence list. An edit \
+           with none of those behind it is guesswork.\n\
+         - The per-pass ceilings are enforced by the app (10 new entries, 40 deletes, 10 \
+           archives, 10 skill merges). A refusal means: stop that kind of work, report the rest \
+           as deferred, and finish the pass.\n\
          - The inventory may list global experience packages: they live in app-data and are \
            read-only for you. Never edit, delete, re-pack or archive one; propose a `distill` \
            (merge) or a retire in the report and stop there.\n\
@@ -1256,8 +1422,167 @@ fn build_inventory(workspace_dir: &Path, app_data: Option<&Path>) -> String {
         out.push_str(&clip(&progress, 3_000));
         out.push('\n');
     }
+    out.push_str(&trace_inventory(workspace_dir));
     out.push_str(&experience_inventory(app_data));
     out
+}
+
+/// Days without a rewrite after which an unreferenced `auto` entry counts as
+/// stale. Long enough that "nobody asked for it yet" is not the same as "it
+/// never helped".
+const STALE_AFTER_DAYS: i64 = 14;
+
+/// Fewest retained traces before "never injected" means anything. Below this
+/// the window is too small to convict an entry.
+const STALE_MIN_TRACES: usize = 10;
+
+/// The diagnostic half of the inventory: which turns failed, which memories
+/// were in front of the model when they did, and which automatic entries no
+/// turn has ever asked for.
+///
+/// This is what the pass diagnoses *from* (see `tools::memory::trace`). Before
+/// it there was no evidence at all: the pass could see the corpus and nothing
+/// about how it had been used, so it could tidy a duplicate but never answer
+/// "which memory made this turn worse".
+fn trace_inventory(workspace_dir: &Path) -> String {
+    let traces = crate::tools::memory::recent_traces(
+        workspace_dir,
+        crate::tools::memory::TRACE_KEEP_FILES,
+    );
+    let (usage, read) = crate::tools::memory::key_usage(workspace_dir);
+    let mut out = String::new();
+    out.push_str(&format!(
+        "\nTurn traces: {} kept on disk, {} read (newest first).\n",
+        traces.len(),
+        read
+    ));
+    if traces.is_empty() {
+        out.push_str(
+            "- (none yet — no turn has run with the self-evolution mode and the memory tool on)\n",
+        );
+    } else {
+        let failed: Vec<&crate::tools::memory::TurnTrace> =
+            traces.iter().filter(|trace| trace.failed()).collect();
+        out.push_str(&format!(
+            "Failed turns to diagnose: {} of {}. Read the entry before judging it; a memory that \
+             was merely injected into a failed turn is not a wrong memory.\n",
+            failed.len(),
+            traces.len()
+        ));
+        if failed.is_empty() {
+            out.push_str("- (none: every traced turn finished without a failed step)\n");
+        }
+        for trace in failed.iter().take(5) {
+            let failed_steps: Vec<String> = trace
+                .steps
+                .iter()
+                .filter(|step| !step.ok)
+                .map(|step| format!("{} → {}", step.tool, clip(&step.summary, 80)))
+                .collect();
+            out.push_str(&format!(
+                "- trace {}#{} | outcome {} | {} step(s), {} failed | injected: {} | failed step: {}\n",
+                clip(&trace.session_id, 24),
+                clip(&trace.turn_id, 24),
+                clip(&trace.outcome, 20),
+                trace.steps.len(),
+                failed_steps.len(),
+                if trace.injected.is_empty() {
+                    "none".to_string()
+                } else {
+                    trace.injected.join(", ")
+                },
+                if failed_steps.is_empty() {
+                    "none".to_string()
+                } else {
+                    failed_steps.join(" | ")
+                },
+            ));
+        }
+
+        let mut ranked: Vec<(&String, &crate::tools::memory::KeyUsage)> = usage.iter().collect();
+        ranked.sort_by(|left, right| {
+            right
+                .1
+                .hits
+                .cmp(&left.1.hits)
+                .then_with(|| left.0.cmp(right.0))
+        });
+        out.push_str(&format!(
+            "\nMemory consulted across those {} trace(s) (key: turns injected, of which failed):\n",
+            read
+        ));
+        if ranked.is_empty() {
+            out.push_str("- (no memory was injected into any traced turn)\n");
+        }
+        for (key, usage) in ranked.iter().take(10) {
+            out.push_str(&format!(
+                "- {key}: {} injected, {} in a failed turn\n",
+                usage.hits, usage.failed_hits
+            ));
+        }
+        if ranked.len() > 10 {
+            out.push_str(&format!("- (+{} more keys)\n", ranked.len() - 10));
+        }
+    }
+
+    // Automatic entries no traced turn ever asked for. A proposal list only:
+    // the pass decides, and an entry it keeps is kept.
+    let stale: Vec<crate::tools::memory::EvolutionEntry> =
+        crate::tools::memory::load_evolution_entries(workspace_dir)
+            .into_iter()
+            .filter(|entry| entry.meta.source == "auto")
+            .filter(|entry| usage.get(&entry.meta.key).map(|u| u.hits).unwrap_or(0) == 0)
+            .filter(|entry| entry_age_days(entry).map(|days| days >= STALE_AFTER_DAYS).unwrap_or(false))
+            .collect();
+    out.push_str(&format!(
+        "\nStale candidates: {} automatic entry(ies) never injected into the {} traced turn(s) \
+         and untouched for {} day(s) — propose, then judge each one.\n",
+        stale.len(),
+        read,
+        STALE_AFTER_DAYS
+    ));
+    if read < STALE_MIN_TRACES {
+        out.push_str(&format!(
+            "- (too little evidence: {} traced turn(s), at least {} are needed before \
+             \"never injected\" means anything)\n",
+            read, STALE_MIN_TRACES
+        ));
+    } else if stale.is_empty() {
+        out.push_str("- (none)\n");
+    }
+    if read >= STALE_MIN_TRACES {
+        for entry in stale.iter().take(10) {
+            out.push_str(&format!(
+                "- scope: evolution | key: {} | title: {} | body: {}\n",
+                entry.meta.key,
+                clip(
+                    if entry.meta.title.trim().is_empty() {
+                        &entry.meta.key
+                    } else {
+                        entry.meta.title.trim()
+                    },
+                    80
+                ),
+                clip(&entry.body, 120),
+            ));
+        }
+    }
+    out
+}
+
+/// How long since the entry last changed, in days.
+fn entry_age_days(entry: &crate::tools::memory::EvolutionEntry) -> Option<i64> {
+    let stamp = if entry.meta.updated_at.trim().is_empty() {
+        entry.meta.created_at.trim()
+    } else {
+        entry.meta.updated_at.trim()
+    };
+    if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(stamp) {
+        return Some((chrono::Utc::now() - parsed.with_timezone(&chrono::Utc)).num_days());
+    }
+    let modified = entry.path.as_deref().and_then(|path| fs::metadata(path).ok()?.modified().ok())?;
+    let elapsed = std::time::SystemTime::now().duration_since(modified).ok()?;
+    Some(elapsed.as_secs() as i64 / 86_400)
 }
 
 fn find_skill_file(dir: &Path) -> Option<PathBuf> {

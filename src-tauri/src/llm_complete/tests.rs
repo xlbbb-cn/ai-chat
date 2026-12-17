@@ -1482,6 +1482,58 @@ fn first_prefix_break_names_the_first_differing_block() {
     );
 }
 
+/// The per-step memory note rides at the tail of one request and is replaced
+/// by the next round's messages. It must not count as a block of the shape,
+/// or every tool round would report a prefix break the provider never saw.
+#[test]
+fn the_step_memory_note_is_not_part_of_the_prompt_shape() {
+    let system = json!({ "role": "system", "content": "sys" });
+    let user = json!({ "role": "user", "content": "hi" });
+    let assistant = json!({ "role": "assistant", "content": "hello" });
+    let tool = json!({ "role": "tool", "tool_call_id": "c1", "content": "ok" });
+    let note = |title: &str| {
+        json!({
+            "role": "system",
+            "content": format!("{CONTEXT_MEMORY_STEP_MARKER}\nMEMORY (matched, verify before relying): {title}")
+        })
+    };
+    let snapshot = |messages: Vec<Value>| json!({ "messages": messages });
+
+    let round_one = snapshot(vec![
+        system.clone(),
+        user.clone(),
+        assistant.clone(),
+        tool.clone(),
+        note("step one"),
+    ]);
+    let round_two = snapshot(vec![
+        system.clone(),
+        user.clone(),
+        assistant.clone(),
+        tool.clone(),
+        assistant.clone(),
+        tool.clone(),
+        note("step two"),
+    ]);
+
+    assert_eq!(
+        prompt_shape(&round_one).blocks.len(),
+        4,
+        "the trailing note is not a block"
+    );
+    assert_eq!(
+        first_prefix_break(
+            &prompt_shape(&round_one),
+            "model-a",
+            &prompt_shape(&round_two),
+            "model-a",
+            round_two["messages"].as_array().unwrap(),
+        ),
+        None,
+        "a note behind the last message must not report a prefix break"
+    );
+}
+
 // ─── Empty-completion detection ─────────────────────────────────────────────
 //
 // A relay can close an aborted generation with a usage chunk and `[DONE]` and

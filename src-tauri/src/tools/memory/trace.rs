@@ -1,0 +1,218 @@
+//! `trace` part of the memory tool (see `mod.rs`).
+//!
+//! The structured trace of one chat turn: which memory keys the harness
+//! pointed at, which tools ran and which of them failed, and how the turn
+//! ended. One JSON file per turn under `<workspace>/.data/evolution/trace/`.
+//!
+//! Why it exists. Memory could already be *written* and *maintained*, but not
+//! *diagnosed*: the maintenance pass saw the corpus, never the turns it was
+//! supposed to serve, so it could tidy a duplicate but never answer "which
+//! memory made this turn worse". A trace is that missing evidence — it is what
+//! turns "the memory feels noisy" into "entry X was injected in three turns
+//! that failed at the same tool".
+//!
+//! It is a trace, not a transcript: keys, tool names and one line per step —
+//! never a tool's output, never the model's prose. The bodies already live in
+//! the corpus, and the request log already carries the rest.
+//!
+//! Only `self_evolution` asks for one (`llm_complete::engine` gates it), so a
+//! workspace without the mode writes nothing here.
+
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use super::*;
+
+/// How many turn traces are kept on disk. The window is what the maintenance
+/// pass reads, and a per-turn file grows without a bound otherwise.
+pub const TRACE_KEEP_FILES: usize = 100;
+
+/// Cap of the one-line step summary a trace stores.
+const TRACE_STEP_SUMMARY_CHARS: usize = 160;
+
+/// Cap of the user instruction a trace stores.
+const TRACE_USER_TEXT_CHARS: usize = 200;
+
+/// One tool step of a turn.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TraceStep {
+    pub tool: String,
+    pub ok: bool,
+    /// The failure line of a failed call, the last line of the output when it
+    /// worked. One line, truncated — the point is to recognise the step, not
+    /// to replay it.
+    pub summary: String,
+}
+
+/// One turn's record (see the module docs).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TurnTrace {
+    pub session_id: String,
+    pub turn_id: String,
+    pub started_at: String,
+    /// Head of the user instruction this turn answered.
+    pub user_text: String,
+    /// Keys the memory layer pointed at, in injection order and without
+    /// repeats. A hint is still not a use: this records what the model was
+    /// *shown*, and `uses` keeps meaning "explicitly retrieved".
+    pub injected: Vec<String>,
+    pub steps: Vec<TraceStep>,
+    /// `completed` | `error` | `incomplete` (the turn never reached an end).
+    pub outcome: String,
+}
+
+impl TurnTrace {
+    pub fn new(session_id: &str, turn_id: &str, user_text: &str) -> Self {
+        Self {
+            session_id: session_id.to_string(),
+            turn_id: turn_id.to_string(),
+            started_at: chrono::Utc::now().to_rfc3339(),
+            user_text: one_line(user_text, TRACE_USER_TEXT_CHARS),
+            injected: Vec::new(),
+            steps: Vec::new(),
+            outcome: "incomplete".to_string(),
+        }
+    }
+
+    /// Record the keys a hint placed (the turn-start hint's keys are handed
+    /// over by `build_initial_messages` without its rendered text).
+    pub fn note_keys(&mut self, keys: &[String]) {
+        for key in keys {
+            if !self.injected.iter().any(|seen| seen == key) {
+                self.injected.push(key.clone());
+            }
+        }
+    }
+
+    /// Record one tool step. `summary` is the failure line for a failed call
+    /// and the last output line otherwise.
+    pub fn note_step(&mut self, tool: &str, ok: bool, summary: Option<&str>) {
+        self.steps.push(TraceStep {
+            tool: tool.to_string(),
+            ok,
+            summary: one_line(summary.unwrap_or(""), TRACE_STEP_SUMMARY_CHARS),
+        });
+    }
+
+    /// Whether there is anything worth writing: a turn that neither looked a
+    /// memory up nor ran a tool says nothing about the memory.
+    pub fn has_evidence(&self) -> bool {
+        !self.injected.is_empty() || !self.steps.is_empty()
+    }
+
+    /// A turn that failed somewhere: it ended in an error, or one of its tool
+    /// calls failed.
+    pub fn failed(&self) -> bool {
+        self.outcome != "completed" || self.steps.iter().any(|step| !step.ok)
+    }
+
+}
+
+/// Where the traces live (`<workspace>/.data/evolution/trace`).
+pub fn trace_dir(workspace_dir: &Path) -> PathBuf {
+    crate::workspace::evolution_state_root(workspace_dir).join("trace")
+}
+
+/// Write one trace and keep the newest [`TRACE_KEEP_FILES`] of them.
+///
+/// Best-effort by design: a trace that cannot be written must never fail a
+/// turn. Returns the path when the file landed.
+pub fn write_turn_trace(workspace_dir: &Path, trace: &TurnTrace) -> Option<PathBuf> {
+    if !trace.has_evidence() {
+        return None;
+    }
+    let dir = trace_dir(workspace_dir);
+    fs::create_dir_all(&dir).ok()?;
+    let name = format!(
+        "{}_{}.json",
+        safe_memory_key(&trace.session_id),
+        safe_memory_key(&trace.turn_id)
+    );
+    let path = dir.join(name);
+    let body = serde_json::to_string_pretty(trace).ok()?;
+    crate::workspace::write_atomic(&path, body.as_bytes()).ok()?;
+    prune_traces(&dir);
+    Some(path)
+}
+
+/// Drop the oldest traces past the window.
+fn prune_traces(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
+        .filter_map(|path| {
+            let modified = fs::metadata(&path).ok()?.modified().ok()?;
+            Some((modified, path))
+        })
+        .collect();
+    if files.len() <= TRACE_KEEP_FILES {
+        return;
+    }
+    files.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+    let drop_count = files.len() - TRACE_KEEP_FILES;
+    for (_, path) in files.into_iter().take(drop_count) {
+        let _ = fs::remove_file(path);
+    }
+}
+
+/// The retained traces, newest first, at most `limit`.
+pub fn recent_traces(workspace_dir: &Path, limit: usize) -> Vec<TurnTrace> {
+    let dir = trace_dir(workspace_dir);
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("json"))
+        .filter_map(|path| {
+            let modified = fs::metadata(&path).ok()?.modified().ok()?;
+            Some((modified, path))
+        })
+        .collect();
+    files.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| right.1.cmp(&left.1)));
+    files
+        .into_iter()
+        .take(limit)
+        .filter_map(|(_, path)| {
+            let raw = fs::read_to_string(&path).ok()?;
+            serde_json::from_str::<TurnTrace>(&raw).ok()
+        })
+        .collect()
+}
+
+/// How often one memory key was pointed at across the retained traces.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeyUsage {
+    /// Traces in which the key was injected.
+    pub hits: u32,
+    /// Of those, the ones that failed somewhere (`TurnTrace::failed`).
+    pub failed_hits: u32,
+}
+
+/// Per-key usage over every retained trace, plus how many traces were read.
+///
+/// The window size is part of the result on purpose: "no hits" only means
+/// something when the window is not empty, and the caller prints both.
+pub fn key_usage(workspace_dir: &Path) -> (HashMap<String, KeyUsage>, usize) {
+    let traces = recent_traces(workspace_dir, TRACE_KEEP_FILES);
+    let total = traces.len();
+    let mut usage: HashMap<String, KeyUsage> = HashMap::new();
+    for trace in &traces {
+        let failed = trace.failed();
+        for key in &trace.injected {
+            let entry = usage.entry(key.clone()).or_default();
+            entry.hits = entry.hits.saturating_add(1);
+            if failed {
+                entry.failed_hits = entry.failed_hits.saturating_add(1);
+            }
+        }
+    }
+    (usage, total)
+}

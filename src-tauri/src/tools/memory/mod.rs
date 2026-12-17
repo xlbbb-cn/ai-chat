@@ -10,7 +10,8 @@
 // `entry` (paths, entry model, parse / serialize), `load` (ranking, parse
 // cache, prompt rendering), `hint` (request hint), `write` (upsert / merge /
 // archive), `consolidate` (clusters, apply guard, auto conclusion), `sweep`
-// (noise / duplicates), `handler` (the tool call), `panel` (read-only commands).
+// (noise / duplicates), `gate` (admission gate), `trace` (per-turn structured
+// trace), `handler` (the tool call), `panel` (read-only commands).
 
 #[cfg(test)]
 use crate::util::truncate_with_ellipsis;
@@ -25,11 +26,13 @@ use std::sync::Arc;
 
 mod consolidate;
 mod entry;
+mod gate;
 mod handler;
 mod hint;
 mod load;
 mod panel;
 mod sweep;
+mod trace;
 mod write;
 
 // The crate keeps one namespace: `tools::memory::X` resolves as before the split.
@@ -37,12 +40,14 @@ mod write;
 pub use consolidate::*;
 #[allow(unused_imports)]
 pub use entry::*;
+pub use gate::*;
 pub(super) use handler::handle_memory_tool;
 pub(in crate::tools::memory) use handler::*;
 pub use hint::*;
 pub use load::*;
 pub use panel::*;
 pub use sweep::*;
+pub use trace::*;
 pub use write::*;
 
 // Items private to the memory module, re-exported at that same visibility so
@@ -2741,6 +2746,7 @@ mod tests {
             confidence: 3,
             importance: 3,
             score: 0,
+            tier: 0,
             verified: true,
             views,
         };
@@ -2758,5 +2764,211 @@ mod tests {
             "only the word a memory carries survives: {picked:?}"
         );
         assert!(picked.contains(&word));
+    }
+
+    // ─── Per-step recall (execution-event invocation) ────────────────────────
+
+    /// The per-step note keeps name/tag hits only. A tool name or an error line
+    /// is two or three words, so a shared word in a prose body — enough for the
+    /// turn-start hint — is not evidence that the entry is about this step.
+    #[test]
+    fn a_step_note_ignores_a_body_only_match() {
+        let workspace = TempWorkspace::new("round-note");
+        write_entry(
+            &workspace,
+            "crash-dump-notes",
+            "Crash dump notes",
+            4,
+            3,
+            "A windbg symbols cache lives beside the dump.",
+        );
+
+        // Two keywords in the prose, none in the name: the turn-start hint
+        // takes it (a credible body match), the step note must not.
+        assert!(
+            build_memory_hint(&workspace.dir, "windbg symbols", true).is_some(),
+            "the turn-start hint still answers a credible body match"
+        );
+        assert!(
+            build_round_memory_hint(&workspace.dir, "windbg symbols", &[], true).is_none(),
+            "a prose word must not trigger a step note"
+        );
+
+        // The entry's own name is what a step note answers on.
+        let note = build_round_memory_hint(&workspace.dir, "crash dump again", &[], true)
+            .expect("the title matches the step");
+        assert_eq!(note.keys, vec!["crash-dump-notes"]);
+        assert!(note.text.starts_with(MEMORY_HINT_HEADER), "{}", note.text);
+    }
+
+    /// A key the turn already placed is not pointed at a second time: the note
+    /// stays a pointer at something new instead of repeating the same line on
+    /// every round of a long tool loop.
+    #[test]
+    fn a_step_note_skips_a_key_the_turn_already_placed() {
+        let workspace = TempWorkspace::new("round-note-dedupe");
+        write_entry(
+            &workspace,
+            "crash-dump-notes",
+            "Crash dump notes",
+            4,
+            3,
+            "A windbg symbols cache lives beside the dump.",
+        );
+        let already = vec!["crash-dump-notes".to_string()];
+        assert!(
+            build_round_memory_hint(&workspace.dir, "crash dump", &already, true).is_none(),
+            "the same key must not be injected twice in one turn"
+        );
+        // Nothing matches a step nobody has a memory about.
+        assert!(build_round_memory_hint(&workspace.dir, "queen bee", &[], true).is_none());
+    }
+
+    // ─── Admission gate ─────────────────────────────────────────────────────
+
+    /// Three entries whose 48-character titles fill the hint budget, so only
+    /// one more of them can ever be placed.
+    fn gate_corpus(workspace: &TempWorkspace) {
+        write_entry(
+            workspace,
+            "anchor-entry",
+            "Zulu yoke alpha pipeline widget integration notes today",
+            4,
+            3,
+            "anchor body",
+        );
+        write_entry(
+            workspace,
+            "filler-one",
+            "Zulu yoke bravo pipeline widget integration notes today",
+            5,
+            3,
+            "filler one body",
+        );
+        write_entry(
+            workspace,
+            "filler-two",
+            "Zulu yoke charlie pipeline widget integration notes today",
+            5,
+            4,
+            "filler two body",
+        );
+    }
+
+    /// A candidate that would take the last slot from a trusted entry is
+    /// refused, and the refusal names the anchor it would bury.
+    #[test]
+    fn the_gate_refuses_a_candidate_that_buries_an_anchor() {
+        let workspace = TempWorkspace::new("gate-bury");
+        gate_corpus(&workspace);
+
+        // Baseline: the three entries fit the budget, so the anchor is placed.
+        let candidate = EvolutionEntry {
+            meta: EvolutionMeta {
+                format_version: EVOLUTION_FORMAT_VERSION,
+                key: "candidate-entry".to_string(),
+                title: "Zulu yoke delta pipeline widget integration notes today".to_string(),
+                kind: "fact".to_string(),
+                importance: 5,
+                confidence: 5,
+                source: "verified".to_string(),
+                ..EvolutionMeta::default()
+            },
+            summary: "candidate body".to_string(),
+            body: "candidate body".to_string(),
+            path: None,
+        };
+        let reason = check_evolution_candidate(&workspace.dir, &candidate)
+            .expect("the fourth title pushes the weakest anchor out of the hint");
+        assert!(reason.contains("anchor-entry"), "{reason}");
+        assert!(reason.contains("memory gate"), "{reason}");
+    }
+
+    /// An unrelated entry is admitted, and so is a confirmation of an entry
+    /// that is already stored (its slot is being kept, not taken).
+    #[test]
+    fn the_gate_admits_a_neutral_candidate_and_a_confirmation() {
+        let workspace = TempWorkspace::new("gate-admit");
+        gate_corpus(&workspace);
+
+        let neutral = EvolutionEntry {
+            meta: EvolutionMeta {
+                format_version: EVOLUTION_FORMAT_VERSION,
+                key: "neutral-entry".to_string(),
+                title: "Quebec harbour pilot notes for the eastern channel".to_string(),
+                kind: "fact".to_string(),
+                importance: 4,
+                confidence: 4,
+                source: "verified".to_string(),
+                ..EvolutionMeta::default()
+            },
+            summary: "harbour body".to_string(),
+            body: "harbour body".to_string(),
+            path: None,
+        };
+        assert!(
+            check_evolution_candidate(&workspace.dir, &neutral).is_none(),
+            "an entry no anchor query matches cannot bury one"
+        );
+
+        let entries = load_evolution_entries(&workspace.dir);
+        let anchor = entries
+            .iter()
+            .find(|entry| entry.meta.key == "anchor-entry")
+            .expect("the anchor was written")
+            .clone();
+        assert!(
+            check_evolution_candidate(&workspace.dir, &anchor).is_none(),
+            "re-confirming a stored entry keeps its own slot"
+        );
+        // A low-trust write is never injected at all, so the gate stays out of it.
+        let mut low = neutral.clone();
+        low.meta.key = "low-trust".to_string();
+        low.meta.confidence = 2;
+        assert!(check_evolution_candidate(&workspace.dir, &low).is_none());
+    }
+
+    // ─── Structured trace ───────────────────────────────────────────────────
+
+    #[test]
+    fn a_trace_records_injected_keys_and_tool_steps() {
+        let workspace = TempWorkspace::new("trace");
+        let mut trace = TurnTrace::new("sess-1", "turn-1", "fix the build\nplease");
+        assert!(!trace.has_evidence());
+        assert!(
+            write_turn_trace(&workspace.dir, &trace).is_none(),
+            "a turn that neither looked a memory up nor ran a tool leaves no file"
+        );
+
+        trace.note_keys(&["python-default".to_string(), "build-tag".to_string()]);
+        trace.note_step("run_shell", false, Some("exit code 1: missing tag"));
+        trace.note_step("file_actions", true, Some("patched"));
+        trace.outcome = "completed".to_string();
+        let path = write_turn_trace(&workspace.dir, &trace).expect("a trace with evidence lands");
+        assert!(path.exists());
+
+        let read = recent_traces(&workspace.dir, TRACE_KEEP_FILES);
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0].injected, vec!["python-default", "build-tag"]);
+        assert_eq!(read[0].steps.len(), 2);
+        assert!(read[0].failed(), "a failed step marks the turn as failed");
+
+        let (usage, total) = key_usage(&workspace.dir);
+        assert_eq!(total, 1);
+        assert_eq!(usage["build-tag"].hits, 1);
+        assert_eq!(usage["build-tag"].failed_hits, 1);
+        assert_eq!(usage["python-default"].hits, 1);
+    }
+
+    #[test]
+    fn the_trace_window_drops_the_oldest_files() {
+        let workspace = TempWorkspace::new("trace-prune");
+        for index in 0..(TRACE_KEEP_FILES + 3) {
+            let mut trace = TurnTrace::new("s", &format!("turn-{index:03}"), "x");
+            trace.note_keys(&[format!("k{index}")]);
+            write_turn_trace(&workspace.dir, &trace).expect("written");
+        }
+        let files = fs::read_dir(trace_dir(&workspace.dir)).unwrap().count();
+        assert_eq!(files, TRACE_KEEP_FILES);
     }
 }

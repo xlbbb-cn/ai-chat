@@ -245,6 +245,13 @@ const CONTEXT_TODO_MARKER: &str = "INTERNAL CONTEXT - ACTIVE TODO LIST";
 /// — sit at the tail of the request, so the system prompt stays byte-identical
 /// between turns and the provider's prefix cache survives.
 const CONTEXT_TURN_MARKER: &str = "INTERNAL CONTEXT - THIS TURN";
+/// The per-step memory pointer: a request-only `system` note appended after
+/// every tool round, holding the titles of the memories that match the step
+/// that just ran (see `tools::memory::build_round_memory_hint`). It is never
+/// added to `all_messages`, so it neither enters the stored history nor
+/// accumulates — and because it rides at the very tail of the request, the
+/// cached prefix is untouched.
+const CONTEXT_MEMORY_STEP_MARKER: &str = "INTERNAL CONTEXT - THIS STEP'S MEMORY";
 const CONTEXT_MISSION_MARKER: &str = "INTERNAL CONTEXT - MULTI-AGENT MISSION RESULTS";
 /// Marks the system message that turns the last budgeted request into a
 /// wrap-up request (no tools) once the turn's round / tool-call budget is

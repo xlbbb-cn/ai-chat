@@ -308,6 +308,29 @@ pub fn active_list_snapshot(
     Ok(Some(load_list(workspace, session_id, &list_id)?))
 }
 
+/// Titles of the items still open (`pending` / `in_progress`), at most `limit`.
+///
+/// The model's declared plan is the one piece of *state* the harness has while
+/// a long turn runs, and the per-step memory lookup (`llm_complete::engine`)
+/// asks it what the open goals are — an entry about the step that is stuck can
+/// then surface on a round whose tool name alone would not have matched.
+///
+/// Self-declared, so it is a query only: nothing here treats a declared status
+/// as evidence that the work was done.
+pub fn unresolved_titles(workspace: &Path, session_id: &str, limit: usize) -> Vec<String> {
+    let Ok(Some(summary)) = active_list_snapshot(workspace, session_id) else {
+        return Vec::new();
+    };
+    summary
+        .todos
+        .iter()
+        .filter(|todo| todo.status == "pending" || todo.status == "in_progress")
+        .map(|todo| todo.title.trim().to_string())
+        .filter(|title| !title.is_empty())
+        .take(limit)
+        .collect()
+}
+
 pub fn add_todo(
     app: &AppHandle,
     session_id: &str,

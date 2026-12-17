@@ -140,6 +140,17 @@ pub fn skills_root(workspace_dir: &Path) -> PathBuf {
     data_root(workspace_dir).join("skills")
 }
 
+/// Workspace self-evolution pipeline state (`<workspace>/.data/evolution`).
+///
+/// Not the evolution *memory* (`memory/evolution` — the ranked facts): this is
+/// what the pipeline that maintains it leaves behind — one structured turn
+/// trace per turn under `trace/`, and the maintenance passes' own log. Kept
+/// beside the memory rather than inside it so no scan, consolidation plan or
+/// backup of the memory store ever reads a trace as a fact.
+pub fn evolution_state_root(workspace_dir: &Path) -> PathBuf {
+    data_root(workspace_dir).join("evolution")
+}
+
 /// Workspace script library root (`<workspace>/.data/scripts`).
 ///
 /// `run_shell` prepends this directory to every child's `PATH`, so a `.ps1` /

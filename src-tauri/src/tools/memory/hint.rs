@@ -86,6 +86,7 @@ pub struct MemoryHint {
     pub keys: Vec<String>,
 }
 
+#[derive(Clone)]
 pub(in crate::tools::memory) struct HintCandidate {
     pub(in crate::tools::memory) key: String,
     /// The only thing the block renders: the entry's curated, collapsed and
@@ -95,6 +96,11 @@ pub(in crate::tools::memory) struct HintCandidate {
     pub(in crate::tools::memory) importance: u32,
     /// Evidence score of the best keyword match (`0` = no match, filtered out).
     pub(in crate::tools::memory) score: u32,
+    /// Which field matched: 3 = the curated name, 2 = the tags, 1 = the body
+    /// only. The per-step note keeps `ROUND_HINT_MIN_TIER` and above — a tool
+    /// name or an error line is a handful of words, and one shared word in a
+    /// prose body is not evidence that the entry is about this step.
+    pub(in crate::tools::memory) tier: u32,
     /// A person (or the model on their behalf) wrote this fact down after
     /// seeing the result; `auto` entries are recorded by the maintenance turn
     /// without that check. It is a tie-breaker behind `confidence` — the
@@ -105,6 +111,9 @@ pub(in crate::tools::memory) struct HintCandidate {
     /// with the entry cache, so a warm turn clones nothing.
     pub(in crate::tools::memory) views: Arc<EntryViews>,
 }
+
+/// Lowest match tier a per-step note accepts (see [`build_round_memory_hint`]).
+pub(in crate::tools::memory) const ROUND_HINT_MIN_TIER: u32 = HINT_TAG_WEIGHT;
 
 /// Build the confidence-ranked hint for one user message.
 ///
@@ -120,31 +129,79 @@ pub fn build_memory_hint(
     include_evolution: bool,
 ) -> Option<MemoryHint> {
     // Cheap bail-out first: an empty message must not touch the disk.
-    let query_tokens = hint_keywords(query);
-    if query_tokens.is_empty() {
+    if hint_keywords(query).is_empty() {
         return None;
     }
-
-    let query_ordered = tokenize_multi(query);
     let candidates = hint_candidates(workspace_dir, include_evolution);
+    let ranked = rank_hint_candidates(candidates, query);
+    render_memory_hint(&ranked)
+}
+
+/// The per-step note: the same ranking, asked at an *execution event* instead
+/// of at the turn's start.
+///
+/// The turn-start hint is frozen into the newest user message, which sits
+/// inside the cached prefix: in a long tool loop that message never changes, so
+/// the memories that match what the agent is doing *now* — the tool it just
+/// ran, the error it just got, the goal that is still open — were never looked
+/// up at all. This runs after every tool round, on a query built from that
+/// step's own state, and keeps only name/tag hits.
+///
+/// `exclude_keys` is what the turn already placed (the turn-start hint and the
+/// earlier steps): a key is pointed at once per turn, so the note stays a
+/// pointer at something new instead of repeating the same line every round.
+pub fn build_round_memory_hint(
+    workspace_dir: &Path,
+    query: &str,
+    exclude_keys: &[String],
+    include_evolution: bool,
+) -> Option<MemoryHint> {
+    if hint_keywords(query).is_empty() {
+        return None;
+    }
+    let candidates: Vec<HintCandidate> = hint_candidates(workspace_dir, include_evolution)
+        .into_iter()
+        .filter(|candidate| !exclude_keys.iter().any(|key| key == &candidate.key))
+        .collect();
+    let mut ranked = rank_hint_candidates(candidates, query);
+    ranked.retain(|candidate| candidate.tier >= ROUND_HINT_MIN_TIER);
+    render_memory_hint(&ranked)
+}
+
+/// Score, sort and title-dedupe the candidates for one query.
+///
+/// The one ranking every caller shares — the turn-start hint, the per-step
+/// note and the admission gate (`gate.rs`) — so the gate can never guard a
+/// ranking the request path does not use.
+pub(in crate::tools::memory) fn rank_hint_candidates(
+    candidates: Vec<HintCandidate>,
+    query: &str,
+) -> Vec<HintCandidate> {
+    let query_tokens = hint_keywords(query);
+    if query_tokens.is_empty() {
+        return Vec::new();
+    }
+    let query_ordered = tokenize_multi(query);
     let keywords = pick_hint_keywords(query_tokens, &candidates);
     if keywords.is_empty() {
-        return None;
+        return Vec::new();
     }
     let mut ranked: Vec<HintCandidate> = candidates
         .into_iter()
         .filter_map(|mut candidate| {
-            candidate.score = hint_score(
+            let (score, tier) = hint_score(
                 &candidate.views,
                 &keywords,
                 &query_ordered,
                 candidate.confidence,
-            );
-            (candidate.score > 0).then_some(candidate)
+            )?;
+            candidate.score = score;
+            candidate.tier = tier;
+            (score > 0).then_some(candidate)
         })
         .collect();
     if ranked.is_empty() {
-        return None;
+        return Vec::new();
     }
 
     // Evidence first: which field matched, how much of the query it covers, and
@@ -166,8 +223,20 @@ pub fn build_memory_hint(
     // line. The sort put the better-evidenced one first, so keep that.
     let mut seen_titles: HashSet<String> = HashSet::new();
     ranked.retain(|candidate| seen_titles.insert(normalize_text(&candidate.title)));
+    ranked
+}
 
-    let (text, placed) = render_hint(&ranked, MEMORY_HINT_BUDGET_CHARS)?;
+/// Render one ranked list into the single-line block, reporting the keys it
+/// actually placed inside the character budget.
+///
+/// Shared by both builders: the per-step note spends the very same
+/// `MEMORY_HINT_BUDGET_CHARS`, so two pointers can never together outgrow the
+/// one the turn start placed.
+pub(in crate::tools::memory) fn render_memory_hint(ranked: &[HintCandidate]) -> Option<MemoryHint> {
+    if ranked.is_empty() {
+        return None;
+    }
+    let (text, placed) = render_hint(ranked, MEMORY_HINT_BUDGET_CHARS)?;
     Some(MemoryHint {
         text,
         keys: ranked[..placed]
@@ -299,6 +368,7 @@ pub(in crate::tools::memory) fn hint_candidates(
                 confidence: entry.meta.confidence,
                 importance: entry.meta.importance,
                 score: 0,
+                tier: 0,
                 verified: entry.meta.source != "auto",
                 views: Arc::clone(&cached.views),
             });
@@ -324,6 +394,7 @@ pub(in crate::tools::memory) fn hint_candidates(
             confidence: FILE_MEMORY_CONFIDENCE,
             importance: FILE_MEMORY_IMPORTANCE,
             score: 0,
+            tier: 0,
             verified: true,
             views: Arc::clone(&note.views),
         });
@@ -582,32 +653,34 @@ pub(in crate::tools::memory) fn entry_field_texts(entry: &EvolutionEntry) -> [St
     ]
 }
 
-/// Score one candidate, or `0` when it is not a usable match.
+/// Score one candidate, or `None` when it is not a usable match.
 ///
 /// `is_credible` still gates it: a **body-only** match needs two distinct
 /// keywords, because one common word is not evidence that the entry is *about*
-/// the question.
+/// the question. The second value is the tier of the best match (3 = name,
+/// 2 = tags, 1 = body), which the per-step note filters on.
 pub(in crate::tools::memory) fn hint_score(
     views: &EntryViews,
     keywords: &HashSet<String>,
     query_ordered: &[String],
     confidence: u32,
-) -> u32 {
+) -> Option<(u32, u32)> {
     let Some(hit) = keyword_match(&views.fields, keywords) else {
-        return 0;
+        return None;
     };
     if !hit.is_credible() {
-        return 0;
+        return None;
     }
     let mut name_tokens: Vec<String> =
         Vec::with_capacity(views.multi[0].len() + views.multi[1].len());
     name_tokens.extend(views.multi[0].iter().cloned());
     name_tokens.extend(views.multi[1].iter().cloned());
     let phrase = phrase_match(&name_tokens, query_ordered);
-    hit.tier * HINT_TIER_SCORE
+    let score = hit.tier * HINT_TIER_SCORE
         + hit.hits.min(HINT_HIT_SCORE_CAP) as u32 * HINT_HIT_SCORE
         + if phrase { HINT_PHRASE_SCORE } else { 0 }
-        + confidence
+        + confidence;
+    Some((score, hit.tier))
 }
 
 /// Upper bound of one `search` result list; the rest is a pointer line.

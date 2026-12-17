@@ -1150,13 +1150,29 @@ pub(crate) fn prompt_shape(snapshot: &Value) -> PromptShape {
         .get("messages")
         .and_then(Value::as_array)
         .map(|messages| {
-            messages
+            // The per-step memory note rides at the very tail of the request
+            // and is gone by the next round (the messages that follow it
+            // occupy its slot). It is appended after everything, so no cache
+            // can ever hold it and it costs the prefix nothing — but left in
+            // the shape it would report a prefix break on every tool round.
+            let mut shown = messages.len();
+            while shown > 0 && is_step_memory_note(&messages[shown - 1]) {
+                shown -= 1;
+            }
+            messages[..shown]
                 .iter()
                 .map(|message| fingerprint_block(&message.to_string()))
                 .collect()
         })
         .unwrap_or_default();
     PromptShape { tools, blocks }
+}
+
+/// Is this the request-only per-step memory pointer?
+fn is_step_memory_note(message: &Value) -> bool {
+    message.get("role").and_then(Value::as_str) == Some("system")
+        && content_to_text(message.get("content").unwrap_or(&Value::Null))
+            .starts_with(CONTEXT_MEMORY_STEP_MARKER)
 }
 
 /// Name of the block at `index` of the prompt, for the `prefix_break` note.

@@ -128,7 +128,8 @@ src-tauri/
     mod.rs                 #   dispatch/schemas/shared helpers (+ tests)
     execute/               #   execute_tool dispatcher + mission/skill_read/run_shell
     memory/                #   memory tool: mod.rs, entry, load, hint, write, consolidate,
-                           #     sweep, handler, panel (session/user/repo + "all" fan-out)
+                           #     sweep, gate (admission gate), trace (per-turn structured trace),
+                           #     handler, panel (session/user/repo + "all" fan-out)
     file_actions.rs        #   file_actions handler, backups, diff compare
     patch.rs               #   LLM-hardened unified patch parser/applier
     paths.rs               #   workspace sandbox + shell cwd validation
