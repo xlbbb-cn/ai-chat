@@ -898,6 +898,35 @@ mod tests {
         }
     }
 
+    /// A bridge arm reads its arguments by name, and a key that is not a plain
+    /// snake_case word is one no caller can send: the argument arrives as
+    /// missing. The generator takes the key from the command's own parameter
+    /// list, and a `//` comment inside that list once collapsed into the name —
+    /// `args.opt("// The turn this row belongs to … turn_id")` — so `turn_id`
+    /// never reached `save_history` over the bridge.
+    #[test]
+    fn every_argument_key_is_a_plain_name() {
+        let catalog = include_str!("catalog.rs");
+        for (n, line) in catalog.lines().enumerate() {
+            for marker in ["args.req(\"", "args.opt(\""] {
+                let mut rest = line;
+                while let Some(at) = rest.find(marker) {
+                    let after = &rest[at + marker.len()..];
+                    let key = after.split('"').next().unwrap_or("");
+                    assert!(
+                        !key.is_empty()
+                            && key
+                                .chars()
+                                .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_'),
+                        "catalog.rs:{}: argument key {key:?} is not a plain name",
+                        n + 1
+                    );
+                    rest = &after[key.len()..];
+                }
+            }
+        }
+    }
+
     #[test]
     fn an_unknown_method_names_itself() {
         let bridge = Bridge::new(None);

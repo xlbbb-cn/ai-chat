@@ -124,7 +124,7 @@ def parse():
                 elif text[i] == ")":
                     depth -= 1
                 i += 1
-            raw = " ".join(text[start:i - 1].split())
+            raw = " ".join(strip_comments(text[start:i - 1]).split())
             ret = " ".join(text[i:text.find("{", i)].split())
             doc = []
             for line in reversed(text[:match.start()].split("\n")):
@@ -143,6 +143,11 @@ def parse():
                 name = name.strip()
                 if name.startswith("mut "):
                     name = name[4:].strip()
+                if not re.fullmatch(r"[a-z_][a-z0-9_]*", name):
+                    raise SystemExit(
+                        f'{sig.group(3)}: cannot read the name of the parameter `{name!r}` — '
+                        "a comment the parser did not strip?"
+                    )
                 params.append((name, " ".join(typ.split())))
             rows.append(
                 {
@@ -155,6 +160,20 @@ def parse():
                 }
             )
     return rows
+
+
+def strip_comments(text):
+    """Drop comments from a parameter list before it is split into parameters.
+
+    A parameter may carry a `//` note of its own — `save_history`'s `turn_id`
+    does. Collapsed to one line the note lands inside the *next* parameter's
+    name, and the generated arm then asks for an argument key nobody sends
+    (`args.opt("// The turn this row belongs to ...")`): the build stays green
+    because an argument key is only a string. Strip them here, and let the
+    identifier check in `parse()` fail loudly if one ever gets through again.
+    """
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    return "\n".join(line.split("//", 1)[0] for line in text.split("\n"))
 
 
 def split_top(text):
