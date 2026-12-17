@@ -125,20 +125,8 @@ pub(crate) fn normalize_input_path(input: &str) -> String {
         }
     }
 
-    #[cfg(windows)]
-    {
-        // Windows accepts both separators; the workspace-relative form this
-        // toolchain stores and echoes uses `/` only.
-        value = value.replace('\\', "/");
-        // No Windows path is rooted at `/` alone (`C:/…` carries a prefix), so
-        // a leading slash can only mean "relative to the workspace root":
-        // models write `/src/App.tsx` when they mean `src/App.tsx`.
-        while value.starts_with('/') {
-            value.remove(0);
-        }
-    }
 
-    value
+    crate::platform::normalize_input_spelling(value)
 }
 
 /// Resolve a model-supplied path to `(absolute, workspace-relative)`.
@@ -168,13 +156,11 @@ pub(crate) fn workspace_relative_display(root_dir: &Path, path: &Path) -> String
         .strip_prefix(&canonical_root)
         .or_else(|_| path.strip_prefix(root_dir))
         .unwrap_or(path);
-    let text = relative.to_string_lossy();
-    #[cfg(windows)]
-    let text = text.replace('\\', "/");
+    let text = crate::platform::forward_slashes(relative.to_string_lossy().to_string());
     if text.is_empty() {
         ".".to_string()
     } else {
-        text.to_string()
+        text
     }
 }
 
@@ -315,18 +301,9 @@ pub(super) fn ensure_mutation_target_allowed(
     Ok(())
 }
 
-#[cfg(windows)]
-fn quote_cmd_path(path: &Path) -> String {
-    format!("\"{}\"", path.display().to_string().replace('"', "\"\""))
-}
-
+/// Quote one value as a PowerShell literal: single quotes, `'` doubled.
 fn quote_powershell_literal(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
-}
-
-#[cfg(not(windows))]
-fn quote_posix_literal(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\"'\"'"))
 }
 
 /// Prefixes a shell script with a `cd` into `start_dir` so a `run_shell` call
@@ -343,20 +320,6 @@ pub(super) fn build_workspace_scoped_shell_code(
             quote_powershell_literal(&start_dir.display().to_string()),
             code
         ),
-        _ => {
-            #[cfg(windows)]
-            {
-                format!("cd /d {} && {}", quote_cmd_path(start_dir), code)
-            }
-
-            #[cfg(not(windows))]
-            {
-                format!(
-                    "cd {}\n{}",
-                    quote_posix_literal(&start_dir.display().to_string()),
-                    code
-                )
-            }
-        }
+        _ => crate::platform::cd_prefixed_shell_code(start_dir, code),
     }
 }

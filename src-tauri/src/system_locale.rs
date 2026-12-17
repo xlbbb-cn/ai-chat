@@ -28,7 +28,7 @@ pub fn is_supported(value: &str) -> bool {
 /// Linux, `defaults` unavailable on macOS): the caller leaves `language`
 /// unset and the frontend's own detection decides.
 pub fn detect() -> Option<&'static str> {
-    from_tag(&platform_tag()?)
+    from_tag(&crate::platform::locale_tag()?)
 }
 
 /// Map a locale tag (`zh_CN`, `zh-Hant-TW`, `de-DE`, …) to a bundled locale.
@@ -46,53 +46,6 @@ fn from_tag(tag: &str) -> Option<&'static str> {
         return Some("zh-CN");
     }
     Some("en")
-}
-
-/// The raw tag, per platform.
-#[cfg(windows)]
-fn platform_tag() -> Option<String> {
-    use windows_sys::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName};
-
-    // LOCALE_NAME_MAX_LENGTH. The call reports the length including the NUL.
-    let mut buffer = [0u16; 85];
-    // The user's UI language (what Explorer and Settings themselves use), not
-    // the formatting locale: a config may prefer en-US while the UI is Chinese.
-    let langid = unsafe { GetUserDefaultUILanguage() };
-    // A LANGID is an LCID with the default sort order.
-    let len =
-        unsafe { LCIDToLocaleName(langid as u32, buffer.as_mut_ptr(), buffer.len() as i32, 0) };
-    if len <= 0 {
-        return None;
-    }
-    Some(String::from_utf16_lossy(&buffer[..len as usize - 1]))
-}
-
-#[cfg(target_os = "macos")]
-fn platform_tag() -> Option<String> {
-    // No Foundation binding in this build and this runs at most once per
-    // install, so read the global preference through the system tool.
-    let output = std::process::Command::new("defaults")
-        .args(["read", "-g", "AppleLocale"])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
-}
-
-#[cfg(target_os = "linux")]
-fn platform_tag() -> Option<String> {
-    ["LC_ALL", "LC_MESSAGES", "LANG"]
-        .iter()
-        .find_map(|key| std::env::var(key).ok())
-        // `zh_CN.UTF-8` -> `zh_CN`; the codeset never carries the language.
-        .map(|value| value.split('.').next().unwrap_or_default().to_string())
-}
-
-#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-fn platform_tag() -> Option<String> {
-    None
 }
 
 #[cfg(test)]

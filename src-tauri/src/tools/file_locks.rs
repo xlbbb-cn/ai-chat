@@ -133,47 +133,11 @@ pub(crate) fn normalize_path(path: &Path) -> PathBuf {
 /// Key for the registry's per-path maps. `normalize_path` plus the fold that
 /// makes one file one entry across the two ways a path reaches the registry.
 ///
-/// Windows: `Path::canonicalize` (the last step of `resolve_safe_path`)
-/// returns a *verbatim* path — `\\?\E:\ai-chat\...` — and that is what a
-/// `file_actions read` records under. The authoring gates
-/// (`manuals::require_read` for `agent_admin save` and `mcp_self write`) build
-/// the same file by plain `join` and look up `E:\ai-chat\...`. The two
-/// `PathBuf`s compare unequal, so the gate never saw the read and answered
-/// "read the manual first" on every call, whatever the session had read.
-/// Dropping the verbatim marker (and folding the case-insensitive drive
-/// letter) lands both on the plain spelling.
-#[cfg(windows)]
+/// Key a path is recorded under: the platform folds what Windows would
+/// otherwise spell two ways (`\\?\` verbatim prefix, drive-letter case).
 fn lock_key(path: &Path) -> PathBuf {
-    use std::path::Prefix;
-
-    // Only a drive-rooted path is rewritten; UNC (`\\?\UNC\server\share`),
-    // device and verbatim-without-drive prefixes keep their own key.
-    let drive = match path.components().next() {
-        Some(Component::Prefix(prefix)) => match prefix.kind() {
-            Prefix::VerbatimDisk(disk) | Prefix::Disk(disk) => Some(disk),
-            _ => None,
-        },
-        _ => None,
-    };
-    match drive {
-        Some(disk) => {
-            let rest = path
-                // `E:` / `\\?\E:` — the prefix is one component.
-                .components()
-                .skip_while(|c| matches!(c, Component::Prefix(_)))
-                .collect::<PathBuf>();
-            let plain = PathBuf::from(format!("{}:\\", disk.to_ascii_uppercase() as char)).join(rest);
-            normalize_path(&plain)
-        }
-        None => normalize_path(path),
-    }
+    crate::platform::lock_key(path)
 }
-
-#[cfg(not(windows))]
-fn lock_key(path: &Path) -> PathBuf {
-    normalize_path(path)
-}
-
 
 /// Session key used when the caller has no chat session (a panel-driven call,
 /// a background task without one). Such callers do not participate in the

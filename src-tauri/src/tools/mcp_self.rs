@@ -628,62 +628,15 @@ struct RuntimeSpec {
 }
 
 fn resolve_runtime(runtime: &str) -> Result<RuntimeSpec, String> {
-    #[cfg(windows)]
-    let (command, leading_args, ext): (String, Vec<String>, &'static str) = match runtime {
-        "python" => (pick(&["python", "python3", "py"]), Vec::new(), "py"),
-        "node" => (pick(&["node", "nodejs"]), Vec::new(), "js"),
-        "shell" => (
-            pick(&["powershell", "pwsh"]),
-            [
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-            ]
-            .iter()
-            .map(|arg| arg.to_string())
-            .collect(),
-            "ps1",
-        ),
-        other => {
-            return Err(format!(
-                "unknown runtime '{other}'; use python | node | shell"
-            ))
-        }
-    };
-    #[cfg(not(windows))]
-    let (command, leading_args, ext): (String, Vec<String>, &'static str) = match runtime {
-        "python" => (pick(&["python3", "python"]), Vec::new(), "py"),
-        "node" => (pick(&["node", "nodejs"]), Vec::new(), "js"),
-        "shell" => (pick(&["bash", "sh"]), Vec::new(), "sh"),
-        other => {
-            return Err(format!(
-                "unknown runtime '{other}'; use python | node | shell"
-            ))
-        }
-    };
-
+    // The runtime table is the platform's (`platform::runtime_spec`): Windows
+    // prefers `python`/`py` and runs `shell` in PowerShell, Unix prefers
+    // `python3` and runs `shell` in bash/sh.
+    let (command, leading_args, ext) = crate::platform::runtime_spec(runtime)?;
     Ok(RuntimeSpec {
         command,
         leading_args,
         ext,
     })
-}
-
-/// First interpreter of `candidates` that exists on PATH.
-///
-/// The app process PATH can be narrower than a login shell's (that is exactly
-/// why `mcp::build_stdio_cmd` launches stdio servers through `$SHELL -l -c`),
-/// so an inconclusive probe returns the first candidate instead of failing:
-/// `tools/list` then reports the real error with the spawn output.
-fn pick(candidates: &[&str]) -> String {
-    candidates
-        .iter()
-        .find(|candidate| mcp::command_exists(candidate))
-        .or_else(|| candidates.first())
-        .map(|candidate| (*candidate).to_string())
-        .unwrap_or_default()
 }
 
 /// `name` → folder slug (`Weather Tools!` → `weather-tools`), never empty.

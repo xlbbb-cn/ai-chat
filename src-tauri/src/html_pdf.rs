@@ -38,73 +38,8 @@ const STDERR_TAIL: usize = 400;
 /// last, so a file without it may still be growing.
 const PDF_TRAILER: &[u8] = b"%%EOF";
 
-/// Directories a per-machine or per-user browser install lives under.
-#[cfg(target_os = "windows")]
-fn install_roots() -> Vec<PathBuf> {
-    ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"]
-        .iter()
-        .filter_map(|key| std::env::var_os(key))
-        .map(PathBuf::from)
-        .collect()
-}
-
-#[cfg(not(target_os = "windows"))]
-fn install_roots() -> Vec<PathBuf> {
-    Vec::new()
-}
-
-/// Browser executables relative to an install root (Windows layout).
-#[cfg(target_os = "windows")]
-const INSTALL_RELATIVE: &[&str] = &[
-    "Microsoft\\Edge\\Application\\msedge.exe",
-    "Google\\Chrome\\Application\\chrome.exe",
-];
-
-#[cfg(not(target_os = "windows"))]
-const INSTALL_RELATIVE: &[&str] = &[];
-
-/// Browser executables at a fixed path (macOS bundles).
-#[cfg(target_os = "macos")]
-const ABSOLUTE_CANDIDATES: &[&str] = &[
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-    "/Applications/Chromium.app/Contents/MacOS/Chromium",
-];
-
-#[cfg(not(target_os = "macos"))]
-const ABSOLUTE_CANDIDATES: &[&str] = &[];
-
-/// Executable names on `PATH` — the way a Linux package manager installs them.
-#[cfg(target_os = "windows")]
-const PATH_NAMES: &[&str] = &["msedge.exe", "chrome.exe"];
-
-#[cfg(not(target_os = "windows"))]
-const PATH_NAMES: &[&str] = &[
-    "google-chrome",
-    "google-chrome-stable",
-    "microsoft-edge",
-    "chromium",
-    "chromium-browser",
-];
-
 fn engine_candidates() -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for root in install_roots() {
-        for relative in INSTALL_RELATIVE {
-            out.push(root.join(relative));
-        }
-    }
-    for absolute in ABSOLUTE_CANDIDATES {
-        out.push(PathBuf::from(absolute));
-    }
-    if let Some(paths) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&paths) {
-            for name in PATH_NAMES {
-                out.push(dir.join(name));
-            }
-        }
-    }
-    out
+    crate::platform::chromium_candidates()
 }
 
 /// The first Chromium engine installed on this machine, if any.

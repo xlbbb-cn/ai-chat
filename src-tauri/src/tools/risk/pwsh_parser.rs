@@ -115,19 +115,9 @@ fn static_expected(s: &str) -> &'static str {
     }
 }
 
-/// `CREATE_NO_WINDOW`: start the child without a console window.
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-#[cfg(windows)]
+/// No console window on Windows; unchanged elsewhere (`platform::no_window`).
 fn no_window(cmd: &mut std::process::Command) -> &mut std::process::Command {
-    use std::os::windows::process::CommandExt;
-    cmd.creation_flags(CREATE_NO_WINDOW)
-}
-
-#[cfg(not(windows))]
-fn no_window(cmd: &mut std::process::Command) -> &mut std::process::Command {
-    cmd
+    crate::platform::no_window(cmd)
 }
 
 fn lower(nodes: &[PwshNode], src: &str) -> Node {

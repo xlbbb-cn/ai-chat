@@ -1,8 +1,18 @@
-//! Windows-specific code: window glass (`backdrop.rs`) and the WebView2
-//! context menu switch (`context_menu.rs`).
+//! Windows-specific code: window glass (`backdrop.rs`), the WebView2 context
+//! menu switch (`context_menu.rs`), stale-instance takeover (`takeover.rs`),
+//! the fatal-error dialog (`dialog.rs`) and the per-domain helpers
+//! `platform/mod.rs` dispatches to.
 
-mod backdrop;
+pub(crate) mod backdrop;
+pub(crate) mod browser;
 mod context_menu;
+pub(crate) mod dialog;
+pub(crate) mod fs;
+pub(crate) mod locale;
+pub(crate) mod process;
+pub(crate) mod shell;
+pub(crate) mod sleep_lock;
+pub(crate) mod takeover;
 
 pub(crate) use backdrop::{apply_card_backdrop, apply_window_backdrop, card_work_area};
 pub(crate) use context_menu::disable_default_context_menu;

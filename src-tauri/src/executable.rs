@@ -79,43 +79,7 @@ fn find_with_extensions(candidate: &Path) -> Option<PathBuf> {
         return Some(candidate.to_path_buf());
     }
 
-    #[cfg(windows)]
-    {
-        let ext = candidate
-            .extension()
-            .and_then(|value| value.to_str())
-            .map(|value| value.to_ascii_lowercase());
-        let already_has_extension =
-            matches!(ext.as_deref(), Some("exe" | "cmd" | "bat" | "com" | "ps1"));
-        if !already_has_extension {
-            for extension in windows_path_extensions() {
-                let with_ext = PathBuf::from(format!("{}{}", candidate.display(), extension));
-                if with_ext.is_file() {
-                    return Some(with_ext);
-                }
-            }
-        }
-    }
-
-    None
-}
-
-#[cfg(windows)]
-fn windows_path_extensions() -> Vec<String> {
-    let raw = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
-    let mut extensions: Vec<String> = raw
-        .split(';')
-        .map(|value| value.trim())
-        .filter(|value| !value.is_empty())
-        .map(|value| value.to_lowercase())
-        .collect();
-    if !extensions.iter().any(|value| value == ".ps1") {
-        extensions.push(".ps1".to_string());
-    }
-    if extensions.is_empty() {
-        extensions.push(".exe".to_string());
-    }
-    extensions
+    crate::platform::find_with_extension(candidate)
 }
 
 #[cfg(test)]

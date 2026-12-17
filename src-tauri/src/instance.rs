@@ -144,82 +144,12 @@ impl PrimaryGuard {
             .create(true)
             .truncate(false)
             .open(root.join(PRIMARY_GUARD_FILE))?;
-        match try_lock_exclusive(&file) {
+        match crate::platform::try_lock_file(&file) {
             Ok(true) => Ok(Some(Self { _file: file })),
             Ok(false) => Ok(None),
             Err(err) => Err(err),
         }
     }
-}
-
-/// `flock(LOCK_EX | LOCK_NB)`: `Ok(true)` taken, `Ok(false)` held elsewhere.
-#[cfg(unix)]
-fn try_lock_exclusive(file: &fs::File) -> io::Result<bool> {
-    use std::os::unix::io::AsRawFd;
-    let acquired = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-    if acquired == 0 {
-        return Ok(true);
-    }
-    let err = io::Error::last_os_error();
-    // EWOULDBLOCK and EAGAIN are the same number on Linux and on macOS.
-    if err.raw_os_error() == Some(libc::EWOULDBLOCK) {
-        return Ok(false);
-    }
-    Err(err)
-}
-
-/// `LockFileEx(LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY)` on the
-/// first byte: `Ok(true)` taken, `Ok(false)` held elsewhere.
-///
-/// The Windows counterpart of `flock(LOCK_EX | LOCK_NB)`. A byte-range lock
-/// belongs to the open handle, conflicts are reported between handles (also
-/// within one process), and the kernel drops it when the handle closes or the
-/// process dies — the same "dropping the guard is this process exiting"
-/// semantics, so `taskkill /F` still needs no cleanup hook. `std` opens files
-/// with `FILE_SHARE_DELETE`, so `shutdown` can still unlink the record while
-/// the guard is held.
-#[cfg(windows)]
-fn try_lock_exclusive(file: &fs::File) -> io::Result<bool> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        LockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY,
-    };
-    use windows_sys::Win32::System::IO::OVERLAPPED;
-
-    // All-zero is the documented "one byte at offset 0, no event" request.
-    let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
-    let acquired = unsafe {
-        LockFileEx(
-            file.as_raw_handle() as _,
-            LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
-            0,
-            1,
-            0,
-            &mut overlapped,
-        )
-    };
-    if acquired != 0 {
-        return Ok(true);
-    }
-    let err = io::Error::last_os_error();
-    // ERROR_LOCK_VIOLATION: another handle holds the byte range. Every other
-    // failure (a file system that cannot lock) stays an error, because the
-    // caller must not read "cannot tell" as "the role is free".
-    const ERROR_LOCK_VIOLATION: i32 = 33;
-    if err.raw_os_error() == Some(ERROR_LOCK_VIOLATION) {
-        return Ok(false);
-    }
-    Err(err)
-}
-
-/// Outside unix and Windows there is no handle this build can take, so the pid
-/// protocol in [`claim_file`] stays the decision there.
-#[cfg(not(any(unix, windows)))]
-fn try_lock_exclusive(_file: &fs::File) -> io::Result<bool> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "no file lock on this platform",
-    ))
 }
 
 impl Instance {
@@ -696,39 +626,7 @@ pub(crate) fn pid_is_alive(pid: u32) -> bool {
     if pid == 0 || pid > i32::MAX as u32 {
         return false;
     }
-
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
-        use windows_sys::Win32::System::Threading::{
-            OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
-        };
-        // `PROCESS_SYNCHRONIZE` is the cheapest access right that lets us wait
-        // on the process, and it is enough to tell "running" from "exited".
-        let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
-        if handle.is_null() {
-            return false;
-        }
-        let wait = unsafe { WaitForSingleObject(handle, 0) };
-        unsafe { CloseHandle(handle) };
-        return wait == WAIT_TIMEOUT;
-    }
-
-    #[cfg(unix)]
-    {
-        // `kill(pid, 0)` probes for existence; EPERM still means "alive, owned
-        // by somebody else".
-        match unsafe { libc::kill(pid as libc::pid_t, 0) } {
-            0 => true,
-            _ => io::Error::last_os_error().raw_os_error() == Some(libc::EPERM),
-        }
-    }
-
-    #[cfg(not(any(windows, unix)))]
-    {
-        let _ = pid;
-        true
-    }
+    crate::platform::pid_alive(pid)
 }
 
 #[cfg(test)]

@@ -114,20 +114,12 @@ pub fn ready_path(root: &Path) -> PathBuf {
 /// The `bin/` (`Scripts/` on Windows) directory of a venv — the one that goes
 /// on a child's `PATH` when the venv is mounted.
 pub fn venv_bin_dir(venv: &Path) -> PathBuf {
-    if cfg!(windows) {
-        venv.join("Scripts")
-    } else {
-        venv.join("bin")
-    }
+    venv.join(crate::platform::venv_bin_dir_name())
 }
 
 /// The launcher name a venv exposes on this platform.
-fn python_file_name() -> &'static str {
-    if cfg!(windows) {
-        "python.exe"
-    } else {
-        "python"
-    }
+fn python_file_name() -> String {
+    crate::platform::exe_name("python")
 }
 
 /// The interpreter a venv exposes on this platform.
@@ -480,7 +472,7 @@ pub(crate) fn prepend_to_path(dirs: &[&Path]) -> std::ffi::OsString {
     std::env::join_paths(paths).unwrap_or_else(|_| {
         // A mounted directory holding the platform separator cannot be joined;
         // fall back to the mounts alone instead of the inherited PATH.
-        let separator = if cfg!(windows) { ";" } else { ":" };
+        let separator = crate::platform::path_list_separator();
         dirs.iter()
             .map(|dir| dir.display().to_string())
             .collect::<Vec<_>>()

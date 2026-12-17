@@ -8,14 +8,11 @@ use std::time::Duration;
 
 use super::result::ToolResult;
 
-#[derive(Clone, Copy)]
-pub(crate) enum OutputDecodeHint {
-    Default,
-    CmdShell,
-    PowerShell,
-}
+/// Which code page the child's output most likely speaks, so Windows can
+/// decode it before falling back to lossy UTF-8 (`platform::DecodeHint`).
+pub(crate) use crate::platform::DecodeHint as OutputDecodeHint;
 
-pub(crate) fn decode_process_bytes(bytes: &[u8], _hint: OutputDecodeHint) -> String {
+pub(crate) fn decode_process_bytes(bytes: &[u8], hint: OutputDecodeHint) -> String {
     if bytes.is_empty() {
         return String::new();
     }
@@ -28,8 +25,7 @@ pub(crate) fn decode_process_bytes(bytes: &[u8], _hint: OutputDecodeHint) -> Str
         return decoded.to_string();
     }
 
-    #[cfg(windows)]
-    if let Some(decoded) = decode_windows_process_bytes(bytes, _hint) {
+    if let Some(decoded) = crate::platform::decode_native(bytes, hint) {
         return decoded;
     }
 
@@ -69,128 +65,7 @@ fn utf16_units_be(bytes: &[u8]) -> Vec<u16> {
 }
 
 #[cfg(windows)]
-fn decode_windows_process_bytes(bytes: &[u8], hint: OutputDecodeHint) -> Option<String> {
-    use windows_sys::Win32::Globalization::{GetACP, GetOEMCP};
-
-    let mut code_pages = vec![65001];
-    match hint {
-        OutputDecodeHint::CmdShell => {
-            code_pages.push(unsafe { GetOEMCP() });
-            code_pages.push(unsafe { GetACP() });
-        }
-        _ => {
-            code_pages.push(unsafe { GetACP() });
-            code_pages.push(unsafe { GetOEMCP() });
-        }
-    }
-
-    decode_windows_process_bytes_with_code_pages(bytes, &code_pages)
-}
-
-#[cfg(windows)]
-pub(super) fn decode_windows_process_bytes_with_code_pages(
-    bytes: &[u8],
-    code_pages: &[u32],
-) -> Option<String> {
-    let mut attempted = Vec::new();
-    for &code_page in code_pages {
-        if code_page == 0 || attempted.contains(&code_page) {
-            continue;
-        }
-        attempted.push(code_page);
-        if let Some(decoded) = decode_windows_code_page(bytes, code_page) {
-            return Some(decoded);
-        }
-    }
-    None
-}
-
-#[cfg(windows)]
-fn decode_windows_code_page(bytes: &[u8], code_page: u32) -> Option<String> {
-    use windows_sys::Win32::Globalization::{MultiByteToWideChar, MB_ERR_INVALID_CHARS};
-
-    let flags = if code_page == 65001 {
-        MB_ERR_INVALID_CHARS
-    } else {
-        0
-    };
-
-    let wide_len = unsafe {
-        MultiByteToWideChar(
-            code_page,
-            flags,
-            bytes.as_ptr(),
-            bytes.len() as i32,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    if wide_len <= 0 {
-        return None;
-    }
-
-    let mut wide = vec![0u16; wide_len as usize];
-    let written = unsafe {
-        MultiByteToWideChar(
-            code_page,
-            flags,
-            bytes.as_ptr(),
-            bytes.len() as i32,
-            wide.as_mut_ptr(),
-            wide_len,
-        )
-    };
-    if written <= 0 {
-        return None;
-    }
-
-    Some(String::from_utf16_lossy(&wide[..written as usize]))
-}
-
-#[cfg_attr(not(windows), allow(dead_code))]
-fn wrap_cmd_script_for_utf8(code: &str) -> String {
-    #[cfg(windows)]
-    {
-        format!("chcp 65001>nul & {code}")
-    }
-    #[cfg(not(windows))]
-    {
-        code.to_string()
-    }
-}
-
-fn wrap_powershell_script_for_utf8(code: &str) -> String {
-    #[cfg(windows)]
-    {
-        return format!(
-            "$utf8NoBom = New-Object System.Text.UTF8Encoding($false); \
-[Console]::InputEncoding = $utf8NoBom; \
-[Console]::OutputEncoding = $utf8NoBom; \
-$OutputEncoding = $utf8NoBom; \
-chcp 65001 > $null; \
-{code}"
-        );
-    }
-
-    #[cfg(not(windows))]
-    {
-        code.to_string()
-    }
-}
-
-/// PowerShell 7+ (`pwsh`) when it is installed, else the built-in Windows
-/// PowerShell — which is what a Windows build's `run_shell` uses, so the
-/// modern shell is preferred rather than required.
-fn pwsh_program() -> &'static str {
-    static PROGRAM: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
-    PROGRAM.get_or_init(|| {
-        if crate::executable::resolve_executable("pwsh").is_ok() {
-            "pwsh"
-        } else {
-            "powershell"
-        }
-    })
-}
+pub(super) use crate::platform::decode_with_code_pages as decode_windows_process_bytes_with_code_pages;
 
 fn format_process_output(output: std::process::Output, hint: OutputDecodeHint) -> ToolResult {
     let stdout = decode_process_bytes(&output.stdout, hint);
@@ -225,11 +100,7 @@ fn format_process_output(output: std::process::Output, hint: OutputDecodeHint) -
 }
 
 pub(crate) fn decode_hint_for_shell(cmd_type: &str) -> OutputDecodeHint {
-    match cmd_type {
-        "bash" | "sh" if cfg!(windows) => OutputDecodeHint::CmdShell,
-        "powershell" | "pwsh" => OutputDecodeHint::PowerShell,
-        _ => OutputDecodeHint::Default,
-    }
+    crate::platform::decode_hint_for_shell(cmd_type)
 }
 
 /// Extra environment mounted into a child this module launches.
@@ -269,64 +140,12 @@ pub(crate) fn build_command_with_path(
     mounts: Mounts<'_>,
 ) -> Result<tokio::process::Command, String> {
     let mut cmd = match cmd_type {
-        "bash" | "sh" => {
-            #[cfg(windows)]
-            let c = {
-                let mut cmd = tokio::process::Command::new("cmd.exe");
-                let wrapped = wrap_cmd_script_for_utf8(code);
-                cmd.args(["/D", "/S", "/C", &wrapped]);
-                cmd
-            };
-
-            #[cfg(not(windows))]
-            let c = {
-                // Use the user's login shell (`$SHELL`) with `-l -c` so
-                // that shell init files are sourced, picking up PATH
-                // modifications from nvm, Homebrew, rustup, etc.
-                // `.zshrc` / `.bashrc` are only loaded for interactive
-                // shells, so we source them explicitly here.
-                let shell = std::env::var("SHELL").unwrap_or_else(|_| {
-                    #[cfg(target_os = "macos")]
-                    {
-                        "/bin/zsh".to_string()
-                    }
-                    #[cfg(not(target_os = "macos"))]
-                    {
-                        "/bin/sh".to_string()
-                    }
-                });
-                let shell_name = std::path::Path::new(&shell)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("sh");
-                let source_rc = match shell_name {
-                    "zsh" => "[ -r ~/.zshrc ] && source ~/.zshrc; ",
-                    "bash" => "[ -r ~/.bashrc ] && source ~/.bashrc; ",
-                    _ => "",
-                };
-                let full_cmd = format!("{}{}", source_rc, code);
-                let mut cmd = tokio::process::Command::new(&shell);
-                cmd.args(["-l", "-c", &full_cmd]);
-                cmd
-            };
-
-            c
-        }
-        "powershell" | "pwsh" => {
-            // `pwsh` (the Windows build's shell) runs PowerShell 7+ when it is
-            // installed and falls back to Windows PowerShell; the explicit
-            // `powershell` cmd_type keeps the built-in shell, so existing
-            // 5.1-only scripts are not silently moved to a different engine.
-            let program = if cmd_type == "pwsh" {
-                pwsh_program()
-            } else {
-                "powershell"
-            };
-            let mut c = tokio::process::Command::new(program);
-            let wrapped = wrap_powershell_script_for_utf8(code);
-            c.args(["-NoProfile", "-NonInteractive", "-Command", &wrapped]);
-            c
-        }
+        "bash" | "sh" => crate::platform::posix_shell_command(code),
+        // `pwsh` (the Windows build's shell) runs PowerShell 7+ when it is
+        // installed and falls back to Windows PowerShell; the explicit
+        // `powershell` cmd_type keeps the built-in shell, so existing
+        // 5.1-only scripts are not silently moved to a different engine.
+        "powershell" | "pwsh" => crate::platform::powershell_command(cmd_type == "pwsh", code),
         _ => return Err(format!("Unsupported command type: {}", cmd_type)),
     };
 
@@ -375,18 +194,7 @@ fn finish_command(
         cmd.env("PATH", crate::env::prepend_to_path(&dirs));
     }
 
-    #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    #[cfg(unix)]
-    {
-        // Own process group, so a timeout/cancel can kill the whole tree (see
-        // `crate::process_guard::kill_process_tree`).
-        cmd.process_group(0);
-    }
+    crate::platform::configure_spawn(cmd);
 
     // A dropped run (e.g. the 30s timeout future in `execute_tool`) must not
     // leave the child running.

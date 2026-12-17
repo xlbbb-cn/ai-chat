@@ -251,20 +251,11 @@ pub(crate) fn machine_label() -> &'static str {
     })
 }
 
-/// Interpreter every `run_shell` call uses in this build. The desktop platform
-/// is known at compile time, so the model never chooses a shell per call:
-/// Windows builds run PowerShell (`pwsh`, falling back to Windows PowerShell),
-/// Linux/macOS builds run bash.
-#[cfg(windows)]
-pub(crate) const RUN_SHELL_TYPE: &str = "pwsh";
-#[cfg(not(windows))]
-pub(crate) const RUN_SHELL_TYPE: &str = "bash";
-
-/// Script language the prompt tells the model to write, matching [`RUN_SHELL_TYPE`].
-#[cfg(windows)]
-pub(crate) const RUN_SHELL_LANGUAGE: &str = "PowerShell (pwsh)";
-#[cfg(not(windows))]
-pub(crate) const RUN_SHELL_LANGUAGE: &str = "bash";
+/// Interpreter every `run_shell` call uses in this build, and the script
+/// language the prompt tells the model to write. Both are the platform's own
+/// choice (`platform::{RUN_SHELL_TYPE, RUN_SHELL_LANGUAGE}`): Windows builds run
+/// PowerShell (`pwsh`, falling back to Windows PowerShell), Linux/macOS run bash.
+pub(crate) use crate::platform::{RUN_SHELL_LANGUAGE, RUN_SHELL_TYPE};
 
 /// Parse the `arguments` blob the model attached to a tool call.
 ///

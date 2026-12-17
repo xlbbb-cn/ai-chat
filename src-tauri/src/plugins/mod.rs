@@ -119,25 +119,7 @@ impl PluginRuntime {
                     "Node.js was not found on PATH (install it or set the plugin's `command`)"
                         .to_string()
                 }),
-            PluginRuntime::Shell => {
-                #[cfg(windows)]
-                {
-                    resolve_first(&["pwsh", "powershell"], extra_dirs)
-                        .map(|program| {
-                            (
-                                program,
-                                flags(&["-NoProfile", "-NonInteractive", "-File"]),
-                            )
-                        })
-                        .ok_or_else(|| "PowerShell (pwsh) was not found on PATH".to_string())
-                }
-                #[cfg(not(windows))]
-                {
-                    resolve_first(&["bash", "sh"], extra_dirs)
-                        .map(|program| (program, flags(&[])))
-                        .ok_or_else(|| "bash was not found on PATH".to_string())
-                }
-            }
+            PluginRuntime::Shell => crate::platform::plugin_shell_interpreter(extra_dirs),
             PluginRuntime::Exec | PluginRuntime::Auto => Err(
                 "this runtime is started from the entry path itself, not an interpreter".to_string(),
             ),

@@ -38,11 +38,6 @@ const WAIT_POLL_MS: u64 = 250;
 /// How long to wait for the output pumps after the child exited. A grandchild
 /// holding the pipe open must not block the result forever.
 const PUMP_DRAIN_MS: u64 = 1_500;
-/// `cmd.exe /C` gives up well before the OS command-line limit.
-const WINDOWS_CMD_LINE_LIMIT: usize = 8_000;
-/// CreateProcess accepts at most 32767 UTF-16 code units.
-const WINDOWS_CREATE_PROCESS_LIMIT: usize = 32_000;
-
 // ─── Public types ─────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize)]
@@ -83,134 +78,16 @@ const NO_COLOR_ENV: &[(&str, &str)] = &[
     ("TERM", "dumb"),
 ];
 
-enum SpawnTarget {
-    Direct(PathBuf),
-    /// Windows `.cmd` / `.bat` shim — must go through `cmd.exe`.
-    /// Constructed only on Windows; the match arm still exists elsewhere.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    CmdShim(PathBuf),
-    /// PowerShell script — must go through `powershell -File`.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    PsFile(PathBuf),
-}
-
-fn spawn_target(program: &Path) -> SpawnTarget {
-    #[cfg(windows)]
-    {
-        let ext = program
-            .extension()
-            .and_then(|value| value.to_str())
-            .map(|value| value.to_ascii_lowercase())
-            .unwrap_or_default();
-        match ext.as_str() {
-            "cmd" | "bat" => return SpawnTarget::CmdShim(program.to_path_buf()),
-            "ps1" => return SpawnTarget::PsFile(program.to_path_buf()),
-            _ => {}
-        }
-    }
-    let _ = program;
-    SpawnTarget::Direct(program.to_path_buf())
-}
-
-/// Output decode hint matching how the process was launched, so Windows code
-/// pages are handled the same way `run_command` handles them.
-fn decode_hint_for(target: &SpawnTarget) -> OutputDecodeHint {
-    match target {
-        SpawnTarget::CmdShim(_) => OutputDecodeHint::CmdShell,
-        SpawnTarget::PsFile(_) => OutputDecodeHint::PowerShell,
-        SpawnTarget::Direct(_) => OutputDecodeHint::Default,
-    }
-}
-
-/// Quote one argument for the Windows command line as re-parsed by
-/// `CommandLineToArgvW` (the CRT/Go/Rust convention): wrap in double quotes and
-/// escape embedded quotes, doubling any run of backslashes directly before a
-/// quote. Inside the quotes cmd.exe treats `& | < > ^ ( )` literally, so only
-/// `%VAR%` expansion (rare in prompts) can still alter the text — that is what
-/// the `stdin` prompt mode is for.
-fn quote_windows_argument(argument: &str) -> String {
-    if argument.is_empty() {
-        return "\"\"".to_string();
-    }
-    let needs_quotes = argument
-        .chars()
-        .any(|ch| ch.is_whitespace() || "\"&|<>^()".contains(ch));
-    if !needs_quotes {
-        return argument.to_string();
-    }
-
-    let mut out = String::with_capacity(argument.len() + 2);
-    out.push('"');
-    let mut backslashes = 0usize;
-    for ch in argument.chars() {
-        match ch {
-            '\\' => {
-                backslashes += 1;
-                out.push('\\');
-            }
-            '"' => {
-                for _ in 0..backslashes {
-                    out.push('\\');
-                }
-                out.push_str("\\\"");
-                backslashes = 0;
-            }
-            _ => {
-                backslashes = 0;
-                out.push(ch);
-            }
-        }
-    }
-    for _ in 0..backslashes {
-        out.push('\\');
-    }
-    out.push('"');
-    out
-}
-
 fn build_command(
-    target: &SpawnTarget,
+    program: &Path,
     args: &[String],
     env: &[KeyValue],
     cwd: &Path,
 ) -> tokio::process::Command {
-    let mut command = match target {
-        SpawnTarget::Direct(program) => {
-            let mut command = tokio::process::Command::new(program);
-            command.args(args);
-            command
-        }
-        SpawnTarget::CmdShim(program) => {
-            // `cmd.exe /D /S /C "<quoted program> <quoted args>"` — the outer
-            // quote pair is required for `/S` to strip exactly one level.
-            let inner = std::iter::once(quote_windows_argument(&program.to_string_lossy()))
-                .chain(args.iter().map(|arg| quote_windows_argument(arg)))
-                .collect::<Vec<_>>()
-                .join(" ");
-            let wrapped = format!("\"{}\"", inner);
-            let comspec = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_string());
-            let mut command = tokio::process::Command::new(comspec);
-            command.args(["/D", "/S", "/C", &wrapped]);
-            command
-        }
-        SpawnTarget::PsFile(script) => {
-            let mut command = tokio::process::Command::new("powershell.exe");
-            command.args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-            ]);
-            command.arg(script);
-            // Everything after `-File <script>` is passed through to the script
-            // as literal strings: PowerShell parses none of it, so the arguments
-            // must NOT be quoted for PowerShell (adding `'…'` would hand the
-            // script a value that literally contains the quotes).
-            command.args(args);
-            command
-        }
-    };
+    // `platform::script_command` applies the OS's launch conventions: on
+    // Windows a `.cmd`/`.bat` shim goes through `cmd.exe /D /S /C`, a `.ps1`
+    // through `powershell -File`; elsewhere the program runs directly.
+    let mut command = crate::platform::script_command(program, args);
 
     for (key, value) in NO_COLOR_ENV {
         command.env(key, value);
@@ -234,16 +111,7 @@ fn build_command(
         .stderr(Stdio::piped());
     // Never leave an orphaned agent behind if the future is dropped.
     command.kill_on_drop(true);
-    #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    #[cfg(unix)]
-    {
-        // Own process group so timeout/cancel can kill the whole tree.
-        command.process_group(0);
-    }
+    crate::platform::configure_spawn(&mut command);
     command
 }
 
@@ -682,10 +550,9 @@ pub fn describe_run(
 /// executable path and the CLI's version output before an agent uses it.
 pub async fn probe(command: &str, args: &[String]) -> Result<CliProbe, String> {
     let resolved = resolve_executable(command)?;
-    let target = spawn_target(&resolved);
-    let decode_hint = decode_hint_for(&target);
+    let decode_hint = crate::platform::decode_hint_for_program(&resolved);
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let mut child = build_command(&target, args, &[], &cwd)
+    let mut child = build_command(&resolved, args, &[], &cwd)
         .spawn()
         .map_err(|e| format!("Failed to start '{}': {e}", resolved.display()))?;
     let _tracked = track_child(&child, format!("cli-agent probe '{command}'"));
@@ -819,18 +686,15 @@ pub async fn run(
             .iter()
             .map(|arg| arg.chars().count() + 1)
             .sum::<usize>();
-    let shim_limit = matches!(spawn_target(&resolved), SpawnTarget::CmdShim(_))
-        .then_some(WINDOWS_CMD_LINE_LIMIT)
-        .unwrap_or(WINDOWS_CREATE_PROCESS_LIMIT);
-    if cfg!(windows) && !use_stdin && raw_length > shim_limit {
+    let limit = crate::platform::command_line_limit(&resolved);
+    if !use_stdin && raw_length > limit {
         return Err(format!(
-            "the rendered command line is {raw_length} characters, above the Windows limit ({shim_limit}). Set this agent's prompt delivery to `stdin`, or shorten the prompt."
+            "the rendered command line is {raw_length} characters, above the platform limit ({limit}). Set this agent's prompt delivery to `stdin`, or shorten the prompt."
         ));
     }
 
-    let target = spawn_target(&resolved);
-    let decode_hint = decode_hint_for(&target);
-    let mut child = build_command(&target, &rendered_args, &settings.env, &cwd)
+    let decode_hint = crate::platform::decode_hint_for_program(&resolved);
+    let mut child = build_command(&resolved, &rendered_args, &settings.env, &cwd)
         .spawn()
         .map_err(|e| format!("failed to start '{}': {e}", resolved.display()))?;
     let _tracked = track_child(&child, format!("cli-agent '{}'", agent.name));
@@ -1221,18 +1085,6 @@ mod tests {
     }
 
     #[test]
-    fn windows_quoting_handles_quotes_and_backslashes() {
-        assert_eq!(quote_windows_argument("plain"), "plain");
-        assert_eq!(quote_windows_argument("two words"), "\"two words\"");
-        assert_eq!(quote_windows_argument("say \"hi\""), "\"say \\\"hi\\\"\"");
-        // Trailing backslash must be doubled so it does not escape the quote.
-        assert_eq!(
-            quote_windows_argument("C:\\dir with space\\"),
-            "\"C:\\dir with space\\\\\""
-        );
-    }
-
-    #[test]
     fn absolute_paths_resolve_when_the_file_exists() {
         let exe = std::env::current_exe().expect("test executable path");
         let resolved = resolve_executable(&exe.to_string_lossy()).expect("resolve current exe");
@@ -1246,8 +1098,7 @@ mod tests {
     #[tokio::test]
     async fn children_get_a_pwd_that_matches_their_working_directory() {
         let dir = std::env::temp_dir();
-        let target = SpawnTarget::Direct(PathBuf::from("/usr/bin/env"));
-        let output = build_command(&target, &[], &[], &dir)
+        let output = build_command(Path::new("/usr/bin/env"), &[], &[], &dir)
             .output()
             .await
             .expect("run /usr/bin/env");

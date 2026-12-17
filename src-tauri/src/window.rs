@@ -61,8 +61,8 @@ pub(crate) fn persisted_single_instance(identifier: &str) -> bool {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[allow(dead_code)] // release-only: debug builds never register the plugin
 pub(crate) fn focus_main_window(app: &AppHandle) {
-    #[cfg(target_os = "macos")]
-    let _ = app.show();
+    // On macOS the app may be hidden (no Dock icon): re-show it first.
+    crate::platform::restore_app_in_dock(app);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();

@@ -8,6 +8,13 @@
 //! webview's own right-click menu is handled by the page-level guard in
 //! `src/utils/contextMenu.ts`.
 
+pub(crate) mod browser;
+pub(crate) mod fs;
+pub(crate) mod locale;
+pub(crate) mod process;
+pub(crate) mod shell;
+pub(crate) mod sleep_lock;
+
 use tauri::{AppHandle, Manager, WebviewWindow};
 
 /// Extra bottom margin where no work-area query exists — covers a bottom panel

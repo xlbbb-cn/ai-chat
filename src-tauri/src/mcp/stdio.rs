@@ -447,11 +447,7 @@ pub(super) fn build_stdio_cmd(
     let mut cmd = build_stdio_cmd_inner(server, pipe_stderr);
     cmd.current_dir(workspace_dir);
     cmd.env("PWD", workspace_dir);
-    #[cfg(unix)]
-    {
-        // Own process group, so app exit / stop can kill the whole tree.
-        cmd.process_group(0);
-    }
+    crate::platform::configure_spawn(&mut cmd);
     cmd
 }
 
@@ -474,12 +470,7 @@ pub(super) fn build_stdio_cmd(
 /// don't read stderr (i.e. would block on a noisy server) should pass
 /// `false` and let stderr go to `/dev/null`.
 pub(super) fn build_stdio_cmd_inner(server: &McpServer, pipe_stderr: bool) -> tokio::process::Command {
-
     use std::process::Stdio;
-
-    
-
-
 
     let stderr_cfg = if pipe_stderr {
         Stdio::piped()
@@ -487,130 +478,25 @@ pub(super) fn build_stdio_cmd_inner(server: &McpServer, pipe_stderr: bool) -> to
         Stdio::null()
     };
 
-    #[cfg(windows)]
-    {
-        use std::path::Path;
-        // 提取文件名，例如 "python.exe" -> "python"
-        let cmd_path = Path::new(server.command.trim());
-        let file_stem = cmd_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or(server.command.trim())
-            .to_lowercase();
-        let is_absolute =
-            cmd_path.is_absolute() || server.command.contains('\\') || server.command.contains('/');
-
-        // 判断是否是脚本命令（通常需要 Shell 才能运行）
-        let is_batch_script = cmd_path
-            .extension()
-            .and_then(|s| s.to_str())
-            .map(|s| s.eq_ignore_ascii_case("cmd") || s.eq_ignore_ascii_case("bat"))
-            .unwrap_or(false);
-
-        // 这些通常是 .cmd 封装（在 Windows 上），需要 Shell 帮忙解析 PATH 或执行
-        let is_shell_dependent_tool = matches!(
-            file_stem.as_str(),
-            "npx" | "npm" | "pnpm" | "yarn" | "uvx" | "ux" | "conda"
-        );
-
-        let needs_shell_wrap = (!is_absolute && is_shell_dependent_tool) || is_batch_script;
-
-        if needs_shell_wrap {
-            // ==========================================
-            // 进入 PowerShell 包装逻辑 (保留你原本的代码)
-            // ==========================================
-            let mut args_str = shell_escape_powershell(&server.command);
-            for arg in &server.args {
-                args_str.push(' ');
-                args_str.push_str(&shell_escape_powershell(arg));
-            }
-            let wrapped = format!(
-                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; [Console]::InputEncoding = [System.Text.Encoding]::UTF8; & {args_str}"
-            );
-            let mut cmd = tokio::process::Command::new("powershell.exe");
-            cmd.args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-Command",
-                &wrapped,
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(stderr_cfg);
-            for (k, v) in &server.env {
-                cmd.env(k, v);
-            }
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-            return cmd;
+    // Windows routes `.cmd` shims and PATH-dependent tools (`npx`, `uvx`, …)
+    // through PowerShell; Unix routes bare names through the login shell so
+    // nvm / Homebrew / rustup / pyenv on its PATH resolve. Otherwise the
+    // command is spawned directly.
+    let mut cmd = match crate::platform::stdio_wrapper(&server.command, &server.args) {
+        Some(wrapped) => wrapped,
+        None => {
+            let mut cmd = tokio::process::Command::new(&server.command);
+            cmd.args(&server.args);
+            cmd
         }
-    }
-
-    #[cfg(unix)]
-    {
-        let is_absolute = server.command.starts_with('/');
-        if !is_absolute {
-            let mut shell_cmd = server.command.clone();
-            for arg in &server.args {
-                shell_cmd.push(' ');
-                shell_cmd.push_str(&shell_quote_unix(arg));
-            }
-
-            // Use the user's login shell (`$SHELL`) with `-l -c` so that
-            // shell init files (`.profile`, `.bashrc`, `.zshrc`) are
-            // sourced.  GUI apps don't inherit the full PATH from the
-            // interactive shell, so wrapping through a login shell is the
-            // only portable way to make commands like `npx` work.
-            // `.zshrc` / `.bashrc` are normally NOT sourced by login
-            // shells (only interactive ones), so we also source them
-            // explicitly when the shell is zsh or bash.
-            let shell = std::env::var("SHELL").unwrap_or_else(|_| {
-                #[cfg(target_os = "macos")]
-                {
-                    "/bin/zsh".to_string()
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
-                    "/bin/sh".to_string()
-                }
-            });
-            let shell_name = std::path::Path::new(&shell)
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("sh");
-            let source_rc = match shell_name {
-                "zsh" => "[ -r ~/.zshrc ] && source ~/.zshrc; ",
-                "bash" => "[ -r ~/.bashrc ] && source ~/.bashrc; ",
-                _ => "",
-            };
-            let full_cmd = format!("{}{}", source_rc, shell_cmd);
-            let mut cmd = tokio::process::Command::new(&shell);
-            cmd.args(["-l", "-c", &full_cmd])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(stderr_cfg);
-            for (k, v) in &server.env {
-                cmd.env(k, v);
-            }
-            return cmd;
-        }
-    }
-
-    let mut cmd = tokio::process::Command::new(&server.command);
-    cmd.args(&server.args)
-        .stdin(Stdio::piped())
+    };
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(stderr_cfg);
     for (k, v) in &server.env {
         cmd.env(k, v);
     }
-    #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    crate::platform::configure_spawn(&mut cmd);
     cmd
 }
 
@@ -654,37 +540,6 @@ pub(super) fn spawn_stderr_drain<R: tokio::io::AsyncRead + Unpin + Send + 'stati
         }
     });
 }
-
-#[cfg(windows)]
-pub(super) fn shell_escape_powershell(s: &str) -> String {
-    if s.is_empty() {
-        return "''".to_string();
-    }
-    let needs_quotes = s.contains(' ')
-        || s.contains('"')
-        || s.contains('\t')
-        || s.contains('&')
-        || s.contains('|')
-        || s.contains(';')
-        || s.contains('>')
-        || s.contains('<')
-        || s.contains('$')
-        || s.contains('`')
-        || s.contains('(')
-        || s.contains(')');
-    if needs_quotes {
-        let escaped = s.replace('\'', "''");
-        format!("'{}'", escaped)
-    } else {
-        s.to_string()
-    }
-}
-
-#[cfg(unix)]
-pub(super) fn shell_quote_unix(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
 
 /// Kill-on-drop owner for the isolated process, so cancellation or a timeout
 /// cannot leave a server child behind (dropping the future skips the normal

@@ -138,7 +138,7 @@ async fn prepare_python(
     let uv = crate::executable::resolve_executable_in("uv", env_dirs)
         .ok()
         .map(|path| path.display().to_string());
-    let pip = crate::env::venv_bin_dir(venv).join(if cfg!(windows) { "pip.exe" } else { "pip" });
+    let pip = crate::env::venv_bin_dir(venv).join(crate::platform::exe_name("pip"));
     let (program, args) = match uv {
         Some(uv) => (
             uv,
@@ -296,10 +296,9 @@ fn shell_line(program: &str, args: &[String]) -> Result<String, String> {
         return Err("a path or argument carries a double quote".to_string());
     }
     let mut line = String::new();
-    if cfg!(windows) {
-        // `RUN_SHELL_TYPE` is `pwsh` on Windows; `&` starts a quoted command.
-        line.push_str("& ");
-    }
+    // `& ` on Windows, where `RUN_SHELL_TYPE` is `pwsh` and `&` starts a
+    // quoted command; nothing on Unix.
+    line.push_str(crate::platform::shell_command_prefix());
     for (index, value) in values.iter().enumerate() {
         if index > 0 {
             line.push(' ');

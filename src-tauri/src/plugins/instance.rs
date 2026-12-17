@@ -831,12 +831,6 @@ fn build_command(
         command.env(key, value);
     }
 
-    #[cfg(unix)]
-    {
-        // Own process group, so app exit / stop can kill the whole tree.
-        command.process_group(0);
-    }
-
     Ok(command)
 }
 
@@ -929,31 +923,11 @@ fn resolve_entry(plugin: &Plugin) -> Result<std::path::PathBuf, String> {
 /// a `cmd.exe` wrapper for `.cmd` / `.bat` shims, which `CreateProcess` cannot
 /// start directly.
 fn spawn_command(program: &Path, args: &[String]) -> tokio::process::Command {
-    #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-        let is_batch = program
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .map(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
-            .unwrap_or(false);
-        let mut command = if is_batch {
-            let mut command = tokio::process::Command::new("cmd.exe");
-            command.arg("/C").arg(program);
-            command
-        } else {
-            tokio::process::Command::new(program)
-        };
-        command.args(args);
-        command.creation_flags(CREATE_NO_WINDOW);
-        command
-    }
-    #[cfg(not(windows))]
-    {
-        let mut command = tokio::process::Command::new(program);
-        command.args(args);
-        command
-    }
+    // `platform::plugin_command` wraps `.cmd`/`.bat` shims through `cmd.exe` on
+    // Windows; `configure_spawn` adds the process group (Unix, so app exit /
+    // stop kills the whole tree) and the hidden console (Windows).
+    let mut command = crate::platform::plugin_command(program, args);
+    crate::platform::configure_spawn(&mut command);
+    command
 }
 

@@ -222,54 +222,7 @@ fn test_stdio_config(server: &McpServer) -> Result<String, String> {
 
 /// Check if a command exists in PATH (cross-platform, no spawn).
 pub(crate) fn command_exists(cmd: &str) -> bool {
-    use std::path::Path;
-
-    // If it's an absolute path, check directly
-    let path = Path::new(cmd);
-    if path.is_absolute() {
-        return path.exists();
-    }
-
-    // On Unix the stdio child is actually launched through the user's login
-    // shell (`build_stdio_cmd_inner`), which sources the init files and
-    // therefore resolves Homebrew / nvm / rustup / pyenv binaries that are
-    // NOT on this GUI process's own PATH (a Dock-launched app only inherits
-    // `/usr/bin:/bin:...`). Check through the same shell so the pre-flight
-    // verdict matches what the spawn will actually do — otherwise `npx` is
-    // rejected right before a launch that would have succeeded.
-    #[cfg(unix)]
-    {
-        if command_exists_via_login_shell(cmd) {
-            return true;
-        }
-    }
-
-    // Search PATH entries
-    if let Ok(path_var) = std::env::var("PATH") {
-        let separator = if cfg!(windows) { ';' } else { ':' };
-        for dir in path_var.split(separator) {
-            let candidate = Path::new(dir).join(cmd);
-            if candidate.exists() {
-                return true;
-            }
-            // On Windows also check with .exe extension
-            if cfg!(windows) {
-                let with_exe = Path::new(dir).join(format!("{cmd}.exe"));
-                if with_exe.exists() {
-                    return true;
-                }
-                let with_cmd = Path::new(dir).join(format!("{cmd}.cmd"));
-                if with_cmd.exists() {
-                    return true;
-                }
-                let with_bat = Path::new(dir).join(format!("{cmd}.bat"));
-                if with_bat.exists() {
-                    return true;
-                }
-            }
-        }
-    }
-    false
+    crate::platform::command_exists(cmd)
 }
 
 /// Resolve a bare command name the way `build_stdio_cmd_inner` will launch
@@ -277,42 +230,10 @@ pub(crate) fn command_exists(cmd: &str) -> bool {
 /// `.bashrc` exactly like the real spawn does. Returns `false` for an empty
 /// name or when the shell probe itself fails (the caller then falls back to
 /// the plain PATH scan).
-#[cfg(unix)]
+/// Thin test-only alias: production goes through `platform::command_exists`.
+#[cfg(all(test, unix))]
 pub(super) fn command_exists_via_login_shell(cmd: &str) -> bool {
-    let cmd = cmd.trim();
-    if cmd.is_empty() || cmd.contains('/') {
-        return false;
-    }
-
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| {
-        #[cfg(target_os = "macos")]
-        {
-            "/bin/zsh".to_string()
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            "/bin/sh".to_string()
-        }
-    });
-    let shell_name = std::path::Path::new(&shell)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("sh");
-    let source_rc = match shell_name {
-        "zsh" => "[ -r ~/.zshrc ] && source ~/.zshrc; ",
-        "bash" => "[ -r ~/.bashrc ] && source ~/.bashrc; ",
-        _ => "",
-    };
-    let probe = format!("{source_rc}command -v -- {cmd} >/dev/null 2>&1");
-
-    std::process::Command::new(&shell)
-        .args(["-l", "-c", &probe])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
+    crate::platform::command_exists_via_login_shell(cmd)
 }
 
 /// Test HTTP-based MCP servers by sending a real `initialize` request.

@@ -456,13 +456,7 @@ fn extract(
         }
         files += 1;
         // A shell or `exec` entry keeps the bit it was packed with.
-        #[cfg(unix)]
-        if let Some(mode) = entry.unix_mode() {
-            use std::os::unix::fs::PermissionsExt;
-            if mode & 0o111 != 0 {
-                let _ = fs::set_permissions(&target, fs::Permissions::from_mode(mode & 0o777));
-            }
-        }
+        crate::platform::restore_exec_mode(&target, entry.unix_mode());
     }
     if !staging.join(MANIFEST_FILE).is_file() {
         return Err(format!("the archive carries no {MANIFEST_FILE}"));

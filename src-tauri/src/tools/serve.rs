@@ -376,115 +376,12 @@ fn stop_entry(process: ServeProcess) -> String {
     )
 }
 
-/// True when the pid can no longer be waited on. Platform notes:
-/// - Windows: wait on a fresh `PROCESS_SYNCHRONIZE` handle; an unreachable
-///   OpenProcess (invalid pid, exited and reaped) counts as gone. Signal
-///   happens at process termination, independent of any reaping.
-/// - Linux: `/proc/<pid>/stat` state — a zombie means the process is dead
-///   (every resource freed except the pid slot), so it counts as gone.
-/// - macOS: the same state, read through `sysctl(KERN_PROC_PID)`. The
-///   reaper is the watcher task `start` spawns, and it may not have run yet
-///   when turn-end shutdown verifies the kill — a zombie that reads as alive
-///   makes `verify_trees_exited` spend the whole deadline, re-kill the tree
-///   and report a false "NOT confirmed".
-/// - Other Unix: `kill(pid, 0)`.
-#[cfg(windows)]
+/// True when the pid can no longer be waited on: `platform::pid_gone`
+/// (Windows `WaitForSingleObject`, Linux `/proc/<pid>/stat`, macOS `sysctl`
+/// `p_stat` — a not-yet-reaped zombie still counts as gone — and `kill(pid, 0)`
+/// on other Unix).
 fn pid_gone(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
-    };
-
-    unsafe {
-        let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
-        if handle.is_null() {
-            return true;
-        }
-        let waited = WaitForSingleObject(handle, 0);
-        let _ = CloseHandle(handle);
-        waited == WAIT_OBJECT_0
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn pid_gone(pid: u32) -> bool {
-    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
-        return true; // No /proc entry: the process is gone.
-    };
-    // Format: `pid (comm) state ...` — comm may contain spaces/parens, so
-    // locate the state after the LAST ')'.
-    let Some(rest) = stat.rsplit_once(')').map(|(_, rest)| rest) else {
-        return true;
-    };
-    // State is the first non-space field; 'Z' = zombie = dead.
-    !rest.trim_start().starts_with('Z')
-}
-
-/// Size of the kernel's `struct kinfo_proc` on macOS (64-bit). The `libc`
-/// crate exports no `kinfo_proc` for macOS, so [`KinfoProcHead`] restates
-/// only its head and pads the rest out to this size.
-#[cfg(target_os = "macos")]
-const KINFO_PROC_SIZE: usize = 648;
-
-/// The head of macOS's `struct kinfo_proc` up to `p_pid`; the remaining bytes
-/// are padding. The offsets are pinned by the compile-time asserts below and
-/// were verified against the macOS SDK (`p_stat` at 36, `p_pid` at 40).
-#[cfg(target_os = "macos")]
-#[repr(C)]
-struct KinfoProcHead {
-    /// `p_un` (16 bytes), `p_vmspace`, `p_sigacts`.
-    _head: [u8; 32],
-    _p_flag: libc::c_int,
-    p_stat: libc::c_char,
-    p_pid: libc::c_int,
-    _rest: [u8; KINFO_PROC_SIZE - 44],
-}
-
-#[cfg(target_os = "macos")]
-const _: () = {
-    assert!(std::mem::size_of::<KinfoProcHead>() == KINFO_PROC_SIZE);
-    assert!(std::mem::offset_of!(KinfoProcHead, p_stat) == 36);
-    assert!(std::mem::offset_of!(KinfoProcHead, p_pid) == 40);
-};
-
-#[cfg(target_os = "macos")]
-fn pid_gone(pid: u32) -> bool {
-    use libc::{c_int, c_void, sysctl, CTL_KERN, KERN_PROC, KERN_PROC_PID};
-
-    let mut info: KinfoProcHead = unsafe { std::mem::zeroed() };
-    let mut mib: [c_int; 4] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid as c_int];
-    let mut len = std::mem::size_of::<KinfoProcHead>();
-    let ok = unsafe {
-        sysctl(
-            mib.as_mut_ptr(),
-            4,
-            &mut info as *mut KinfoProcHead as *mut c_void,
-            &mut len,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    // sysctl returns success with a zeroed entry when no such pid exists.
-    if ok == 0 {
-        return info.p_pid == 0 || info.p_stat as u32 == libc::SZOMB;
-    }
-
-    // sysctl refused (sandbox / EPERM): fall back to the signal check, which
-    // only errs on the side of "still alive".
-    let delivered = unsafe { libc::kill(pid as i32, 0) };
-    delivered == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-}
-
-#[cfg(all(unix, not(target_os = "linux"), not(target_os = "macos")))]
-fn pid_gone(pid: u32) -> bool {
-    let delivered = unsafe { libc::kill(pid as i32, 0) };
-    delivered == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-}
-
-#[cfg(not(any(windows, unix)))]
-fn pid_gone(pid: u32) -> bool {
-    let _ = pid;
-    true
+    crate::platform::pid_gone(pid)
 }
 
 /// Wait until every `(id, pid)` tree is confirmed gone, re-killing the whole

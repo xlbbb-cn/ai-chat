@@ -79,18 +79,44 @@ src-tauri/
   src/state.rs             # AppState, ConfirmState (per-conversation gate)
   src/window.rs            # single-instance probe, focus_main_window, create_main_window,
                            #   set_window_vibrancy (re-exported from lib.rs as `crate::X`)
-  src/platform/            # platform-specific code, one folder per OS; `mod.rs` is the
-                           #   facade every caller uses (apply_window_backdrop /
-                           #   apply_card_backdrop / card_work_area /
-                           #   disable_default_context_menu / setup_status_bar /
-                           #   note_turn_state), dispatched by `cfg(target_os)`
+  src/platform/            # THE only home for platform-specific code — one folder per OS
+                           #   (`macos/`, `windows/`, `linux/`, plus any other non-macOS,
+                           #   non-Windows unix); only the active target's folder compiles.
+                           #   `mod.rs` is the facade every caller uses (no caller writes a
+                           #   `target_os` check), dispatched by `cfg`. Domains per OS:
+                           #   - window: backdrop / card / work area / context menu / app menu /
+                           #     dock restore / status bar (`setup_status_bar`, `note_turn_state`)
+                           #   - locale (`locale_tag`), sleep lock (`sleep_lock_apply`),
+                           #     PDF engine candidates, fatal dialog (Windows MessageBoxW),
+                           #     stale-instance takeover (Windows), code-page decoding
+                           #     (`DecodeHint`, `decode_native`, `decode_with_code_pages`)
+                           #   - process: pid probes (`pid_alive`/`pid_gone`), file lock,
+                           #     spawn flags (`configure_spawn`/`no_window`), job object or
+                           #     process-group kill, `script_command`/`plugin_command`,
+                           #     `find_with_extension`, `command_exists`, command-line limit
+                           #   - shell: `RUN_SHELL_TYPE`/`RUN_SHELL_LANGUAGE`, posix/powershell
+                           #     commands, `stdio_wrapper`, `plugin_shell_interpreter`,
+                           #     `runtime_spec`, `shell_command_prefix`, `cd_prefixed_shell_code`
+                           #   - fs: `lock_key`, `mark_hidden`, `restore_exec_mode`,
+                           #     `normalize_input_spelling`, `forward_slashes`, `same_path`,
+                           #     `venv_bin_dir_name`, `exe_name`, `path_list_separator`
     macos/                 #   backdrop.rs (NSVisualEffectView main frame + Popover card),
                            #     status_bar.rs (menu bar rabbit: blink, running-session
                            #     badge, left click focuses / right-click menu New Chat + Quit,
-                           #     labels following config.language)
+                           #     labels following config.language), menu.rs (native app menu),
+                           #     locale.rs, sleep_lock.rs (IOKit), browser.rs, process.rs,
+                           #     shell.rs (login shell / zsh), fs.rs
     windows/               #   backdrop.rs (Acrylic / Mica, DWM card rounding, monitor
-                           #     work area), context_menu.rs (WebView2 context menu off)
-    linux/                 #   no window backdrop; monitor work area + dock margin; no-ops
+                           #     work area), context_menu.rs (WebView2 context menu off),
+                           #     takeover.rs (close a stale same-workspace instance),
+                           #     dialog.rs (fatal MessageBoxW), locale.rs (UI language),
+                           #     sleep_lock.rs, browser.rs, process.rs (job object, code pages,
+                           #     PATHEXT, PowerShell/cmd shims), shell.rs (pwsh + UTF-8),
+                           #     fs.rs (verbatim lock key, hidden attribute, Scripts/)
+    linux/                 #   no window backdrop; monitor work area + dock margin; locale.rs
+                           #     (env vars), sleep_lock.rs (logind + screensaver over D-Bus),
+                           #     browser.rs, process.rs (/proc, process group), shell.rs
+                           #     (bash/sh), fs.rs
   src/events.rs            # event-name constants + payload structs (push IPC contract)
   src/ipc/                 # thin #[tauri::command] layer, one module per domain
     app.rs config.rs chat.rs evolution.rs history.rs skills.rs experiences.rs

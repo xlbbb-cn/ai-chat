@@ -402,18 +402,9 @@ fn describe_missing(dir: &Path, err: &std::io::Error) -> String {
     format!("'{}' does not exist ({err})", dir.display())
 }
 
-/// Windows paths compare case- and separator-insensitively.
+/// Platform path comparison (`platform::same_path`).
 fn same_path(a: &Path, b: &Path) -> bool {
-    let normalize = |path: &Path| {
-        let text = path.to_string_lossy().replace('\\', "/");
-        let text = text.trim_end_matches('/').to_string();
-        if cfg!(windows) {
-            text.to_lowercase()
-        } else {
-            text
-        }
-    };
-    normalize(a) == normalize(b)
+    crate::platform::same_path(a, b)
 }
 
 /// The workspace a window opens at startup.
@@ -473,22 +464,9 @@ pub fn resolve_startup_workspace(configured: Option<&Path>, default: PathBuf) ->
     }
 }
 
-#[cfg(windows)]
+/// Hide the workspace state directory (`platform::mark_hidden`).
 fn mark_hidden(path: &Path) {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::{SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN};
-
-    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
-    wide.push(0);
-    // Best effort: hiding is cosmetic, a failure must never abort startup.
-    unsafe {
-        SetFileAttributesW(wide.as_ptr(), FILE_ATTRIBUTE_HIDDEN);
-    }
-}
-
-#[cfg(not(windows))]
-fn mark_hidden(_path: &Path) {
-    // A dot-prefixed name is already hidden on Unix-like systems.
+    crate::platform::mark_hidden(path);
 }
 
 #[cfg(test)]

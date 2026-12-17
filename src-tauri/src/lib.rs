@@ -4,8 +4,6 @@ use std::sync::atomic::AtomicU64;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::time::Instant;
-#[cfg(target_os = "macos")]
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -94,12 +92,12 @@ pub fn startup_elapsed_ms() -> u128 {
     STARTED.get().map(|t| t.elapsed().as_millis()).unwrap_or(0)
 }
 
-const OPEN_APP_DATA_DIR_MENU_ID: &str = "open-app-data-dir";
-const OPEN_WORKSPACE_DIR_MENU_ID: &str = "open-workspace-dir";
-const SAVE_BACKUP_MENU_ID: &str = "save-backup";
-const RESTORE_BACKUP_MENU_ID: &str = "restore-backup";
-const MARKDOWN_EDIT_MENU_ID: &str = "markdown-edit";
-const OPEN_ISSUE_MENU_ID: &str = "open-issue";
+pub(crate) const OPEN_APP_DATA_DIR_MENU_ID: &str = "open-app-data-dir";
+pub(crate) const OPEN_WORKSPACE_DIR_MENU_ID: &str = "open-workspace-dir";
+pub(crate) const SAVE_BACKUP_MENU_ID: &str = "save-backup";
+pub(crate) const RESTORE_BACKUP_MENU_ID: &str = "restore-backup";
+pub(crate) const MARKDOWN_EDIT_MENU_ID: &str = "markdown-edit";
+pub(crate) const OPEN_ISSUE_MENU_ID: &str = "open-issue";
 /// Where "Report an issue..." sends the user. Fixed on purpose — see
 /// `open_issue_page`.
 const ISSUE_URL: &str = "https://github.com/xlbbb-cn/ai-chat/issues/new";
@@ -1075,107 +1073,13 @@ pub fn run() {
                 .expect("failed to get app data dir");
             fs::create_dir_all(&data_dir).ok();
 
-            // Only macOS gets a native menu bar: there it lands in the
-            // system-wide bar, which is how a Mac app exposes these commands.
-            // On GTK/Win32 `set_menu` instead draws a bar *inside* the window,
-            // stacked above our decorations-less custom titlebar — so those
-            // platforms rely on the titlebar's `⋯` menu, which carries the
-            // very same entries (see `TitleBar.tsx`).
-            #[cfg(target_os = "macos")]
-            {
-                let open_app_data_dir_item = MenuItem::with_id(
-                    app,
-                    OPEN_APP_DATA_DIR_MENU_ID,
-                    "Open App Data Directory",
-                    true,
-                    None::<&str>,
-                )
-                .expect("failed to create menu item");
-                let open_workspace_dir_item = MenuItem::with_id(
-                    app,
-                    OPEN_WORKSPACE_DIR_MENU_ID,
-                    "Open Workspace Directory",
-                    true,
-                    None::<&str>,
-                )
-                .expect("failed to create workspace menu item");
-                let save_backup_item = MenuItem::with_id(
-                    app,
-                    SAVE_BACKUP_MENU_ID,
-                    "Save Backup...",
-                    true,
-                    None::<&str>,
-                )
-                .expect("failed to create menu item");
-                let restore_backup_item = MenuItem::with_id(
-                    app,
-                    RESTORE_BACKUP_MENU_ID,
-                    "Restore Backup...",
-                    true,
-                    None::<&str>,
-                )
-                .expect("failed to create menu item");
-                let markdown_edit_item = MenuItem::with_id(
-                    app,
-                    MARKDOWN_EDIT_MENU_ID,
-                    "Markdown Edit...",
-                    true,
-                    None::<&str>,
-                )
-                .expect("failed to create tools menu item");
-                let file_menu = Submenu::with_items(
-                    app,
-                    "File",
-                    true,
-                    &[
-                        &save_backup_item,
-                        &restore_backup_item,
-                        &open_app_data_dir_item,
-                        &open_workspace_dir_item,
-                    ],
-                )
-                .expect("failed to create app menu");
-                let tools_menu = Submenu::with_items(app, "Tools", true, &[&markdown_edit_item])
-                    .expect("failed to create tools menu");
-
-                // Standard Edit menu for copy/paste/select-all keyboard shortcuts
-                let edit_menu = Submenu::with_items(
-                    app,
-                    "Edit",
-                    true,
-                    &[
-                        &PredefinedMenuItem::undo(app, None::<&str>)
-                            .expect("failed to create undo menu item"),
-                        &PredefinedMenuItem::redo(app, None::<&str>)
-                            .expect("failed to create redo menu item"),
-                        &PredefinedMenuItem::separator(app).expect("failed to create separator"),
-                        &PredefinedMenuItem::cut(app, None::<&str>)
-                            .expect("failed to create cut menu item"),
-                        &PredefinedMenuItem::copy(app, None::<&str>)
-                            .expect("failed to create copy menu item"),
-                        &PredefinedMenuItem::paste(app, None::<&str>)
-                            .expect("failed to create paste menu item"),
-                        &PredefinedMenuItem::select_all(app, None::<&str>)
-                            .expect("failed to create select all menu item"),
-                    ],
-                )
-                .expect("failed to create edit menu");
-
-                let issue_item = MenuItem::with_id(
-                    app,
-                    OPEN_ISSUE_MENU_ID,
-                    "Report an Issue...",
-                    true,
-                    None::<&str>,
-                )
-                .expect("failed to create issue menu item");
-                let help_menu =
-                    Submenu::with_items(app, "Help", true, &[&issue_item])
-                        .expect("failed to create help menu");
-                let menu = Menu::with_items(app, &[&file_menu, &edit_menu, &tools_menu, &help_menu])
-                    .expect("failed to create app menu");
-                app.set_menu(menu).expect("failed to set app menu");
-            }
+            // Only macOS gets a native menu bar (`platform::install_app_menu`):
+            // there it lands in the system-wide bar. On GTK/Win32 `set_menu`
+            // would draw a bar *inside* the window, stacked above our
+            // decorations-less custom titlebar — so those platforms rely on
+            // the titlebar's `⋯` menu, which carries the very same entries
+            // (see `TitleBar.tsx`).
+            crate::platform::install_app_menu(app);
 
             // Multi-instance: drop copies left behind by killed windows, then
             // settle this process's role. The primary keeps using the shared
