@@ -2971,4 +2971,218 @@ mod tests {
         let files = fs::read_dir(trace_dir(&workspace.dir)).unwrap().count();
         assert_eq!(files, TRACE_KEEP_FILES);
     }
+
+    // ─── Long-horizon recall fixture ────────────────────────────────────────
+
+    /// One episode: the instruction a turn opened with, the tool step that then
+    /// failed, the goal that was still open, and the entry the model should
+    /// have been pointed at.
+    struct Episode {
+        instruction: &'static str,
+        tool: &'static str,
+        error: &'static str,
+        goal: &'static str,
+        expected: &'static str,
+    }
+
+    /// The episodes, in the order a long session would meet them. Every
+    /// instruction is a vague follow-up — that is what the tenth round of a
+    /// long turn inherits — and every failure line names what the step needed.
+    const LONG_HORIZON_EPISODES: &[Episode] = &[
+        Episode {
+            instruction: "刚才那步又没过，你继续看看",
+            tool: "run_shell",
+            error: "git push to github failed: Permission denied (publickey); fatal: could not read from remote repository",
+            goal: "把这个分支同步到远端",
+            expected: "push-over-ssh",
+        },
+        Episode {
+            instruction: "还是不行，再看下",
+            tool: "run_shell",
+            error: "LNK1104: cannot open file rustgui_lib-abc123.exe — 拒绝访问",
+            goal: "把测试跑起来",
+            expected: "cargo-test-exe-locked",
+        },
+        Episode {
+            instruction: "再跑一次试试",
+            tool: "run_shell",
+            error: "python: 无法将“python”项识别为 cmdlet、函数、脚本文件或可运行程序的名称",
+            goal: "查一下那个脚本的依赖",
+            expected: "run-shell-python-is-venv",
+        },
+        Episode {
+            instruction: "继续，别停",
+            tool: "run_shell",
+            error: "rg: command not found — ripgrep is not on PATH in run_shell",
+            goal: "在仓库里找那个配置项",
+            expected: "rg-not-on-path",
+        },
+    ];
+
+    /// Write one structured entry that carries tags, the way the real store
+    /// does: a step note can only match at the tag tier if the tags are there.
+    fn write_entry_with_tags(
+        workspace: &TempWorkspace,
+        key: &str,
+        title: &str,
+        tags: &[&str],
+        confidence: u32,
+        importance: u32,
+        body: &str,
+    ) {
+        let tags_yaml = if tags.is_empty() {
+            "tags: []".to_string()
+        } else {
+            format!(
+                "tags:\n{}",
+                tags.iter()
+                    .map(|tag| format!("- {tag}\n"))
+                    .collect::<String>()
+                    .trim_end()
+            )
+        };
+        workspace.write(
+            key,
+            &format!(
+                "---\nformat_version: 2\nkey: {key}\ntitle: {title}\nkind: fact\n{tags_yaml}\n\
+                 importance: {importance}\nconfidence: {confidence}\nevidence: 1\n---\n\n{body}\n"
+            ),
+        );
+    }
+
+    /// The fixture's corpus: six entries copied from the live store (title,
+    /// tags, confidence and importance are the real ones). Two of them are
+    /// distractors a step query can also hit — the 200-character budget is the
+    /// point of the exercise.
+    fn long_horizon_corpus(workspace: &TempWorkspace) {
+        write_entry_with_tags(
+            workspace,
+            "cargo-test-exe-locked",
+            "cargo test LNK1104 / 拒绝访问 on rustgui_lib-*.exe = leftover test process; kill it and retry",
+            &[],
+            3,
+            3,
+            "If cargo test dies with LNK1104 / 拒绝访问 on target\\debug\\deps\\rustgui_lib-*.exe, a leftover test binary holds the file: kill that PID and re-run.",
+        );
+        write_entry_with_tags(
+            workspace,
+            "rg-not-on-path",
+            "rg is not on PATH in run_shell; use file_actions search",
+            &["ripgrep", "search", "run_shell", "rg"],
+            3,
+            4,
+            "rg is not on PATH in run_shell children; use the file_actions search action instead.",
+        );
+        write_entry_with_tags(
+            workspace,
+            "run-shell-python-is-venv",
+            "run_shell 子进程里的 python 就是 app-data 的 3.13 venv",
+            &[],
+            3,
+            4,
+            "In run_shell children python resolves to the app-data 3.13 venv with VIRTUAL_ENV set.",
+        );
+        write_entry_with_tags(
+            workspace,
+            "push-over-ssh",
+            "git push 走 SSH remote `github` 可用，CI 状态用 release-status.ps1 查",
+            &["git", "release", "ci"],
+            4,
+            5,
+            "本工作区可以用 git push github 推送：remote 是 SSH git@github.com，push main 与 push tag 均成功。",
+        );
+        write_entry_with_tags(
+            workspace,
+            "cargo-test-known-failures",
+            "Two pre-existing cargo test failures on this box (walk_files, security probe)",
+            &["rust", "cargo", "test", "windows"],
+            3,
+            4,
+            "cargo test --lib has two pre-existing failures unrelated to any new change; do not treat them as a regression.",
+        );
+        write_entry_with_tags(
+            workspace,
+            "memory-hint-evidence-ordering",
+            "hint 排序改为证据优先，confidence 只作 tie-break",
+            &[],
+            3,
+            3,
+            "build_memory_hint 按 tier×12 + min(hits,4)×4 + phrase×8 + confidence 排序。",
+        );
+    }
+
+    /// Long-horizon recall fixture.
+    ///
+    /// `memory_recall_baseline_fixture` asks what the *user* asked. A long tool
+    /// loop asks a different question: by round twenty the user message is
+    /// stale, and the only thing that knows what the agent is doing is the step
+    /// it just ran. So each episode is a real incident — a vague follow-up that
+    /// cannot name the topic, then a tool step whose failure line does — and
+    /// the fixture runs the two arms the engine runs and prints both rates:
+    ///
+    ///   A  `build_memory_hint` on the instruction: what a turn started with
+    ///      before the step note existed, and all a long turn would ever ask.
+    ///   B  A plus `build_round_memory_hint` on the query the engine composes
+    ///      after a tool round (tool name + failure line + open goal titles,
+    ///      minus the keys A already placed).
+    ///
+    /// The assertions are the regression gate: every episode must be recovered
+    /// once the step note runs, and at least one must be missed without it — a
+    /// fixture the turn-start hint already answers has stopped testing the step
+    /// path. Add an episode from a real trace (`.data/evolution/trace/*.json`:
+    /// the failing step and the key that was injected, or should have been).
+    #[test]
+    fn memory_long_horizon_fixture() {
+        let workspace = TempWorkspace::new("long-horizon");
+        long_horizon_corpus(&workspace);
+
+        let mut report = String::new();
+        let mut at_turn_start = 0usize;
+        let mut with_step = 0usize;
+        for (position, episode) in LONG_HORIZON_EPISODES.iter().enumerate() {
+            let start_keys = build_memory_hint(&workspace.dir, episode.instruction, true)
+                .map(|hint| hint.keys)
+                .unwrap_or_default();
+            let start_hit = start_keys.iter().any(|key| key == episode.expected);
+
+            // The query the engine builds after a tool round, in its own order.
+            let step_query = format!("{} {} {}", episode.tool, episode.error, episode.goal);
+            let note = build_round_memory_hint(&workspace.dir, &step_query, &start_keys, true);
+            let mut placed = start_keys.clone();
+            if let Some(note) = &note {
+                assert!(
+                    note.text.chars().count() <= MEMORY_HINT_BUDGET_CHARS,
+                    "the note spends the same budget as the turn-start hint"
+                );
+                placed.extend(note.keys.iter().cloned());
+            }
+            let step_hit = placed.iter().any(|key| key == episode.expected);
+
+            at_turn_start += usize::from(start_hit);
+            with_step += usize::from(step_hit);
+            report.push_str(&format!(
+                "\n  #{position} A[{}] B[{}] {:<24} placed: {}",
+                if start_hit { "hit" } else { "miss" },
+                if step_hit { "hit" } else { "miss" },
+                episode.expected,
+                placed.join(", "),
+            ));
+        }
+        println!(
+            "long-horizon recall — turn-start {}/{} -> with step note {}/{}:{report}",
+            at_turn_start,
+            LONG_HORIZON_EPISODES.len(),
+            with_step,
+            LONG_HORIZON_EPISODES.len()
+        );
+        assert_eq!(
+            with_step,
+            LONG_HORIZON_EPISODES.len(),
+            "every episode must be recovered once the step note runs{report}"
+        );
+        assert!(
+            at_turn_start < LONG_HORIZON_EPISODES.len(),
+            "the fixture is vacuous: the turn-start hint already answers every episode{report}"
+        );
+    }
 }
