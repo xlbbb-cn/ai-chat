@@ -84,6 +84,9 @@ src-tauri/
     app.rs config.rs chat.rs evolution.rs history.rs skills.rs experiences.rs
     mcp.rs agents.rs tools.rs workspace.rs update.rs figures.rs notify.rs
     security.rs
+    off_ui.rs              #   `db()` — awaits a database command on the blocking
+                           #     pool (a sync command runs on the main thread and
+                           #     would freeze the window while it waits for the lock)
   src/mcp/                 # MCP client: mod.rs (panel service + commands), types.rs,
                            #   config.rs (both rosters), stdio.rs (process pool, JSON-RPC),
                            #   http.rs (SSE / streamable HTTP), tools.rs (invoke, result, schema_cost,

@@ -663,8 +663,7 @@ fn publish(app: &tauri::AppHandle, step: MaintenancePhase, bytes_before: i64, by
 ///
 /// Best effort: a turn that is reading holds the log open, which is a `busy`
 /// answer rather than an error, and the next launch tries again.
-fn checkpoint_wal(state: &crate::AppState) {
-    let Ok(db) = state.db.lock() else { return };
+fn checkpoint_wal(db: &Connection, state: &crate::AppState) {
     match db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
         Ok((
             row.get::<_, i64>(0)?,
@@ -699,13 +698,12 @@ const ARCHIVE_BACKFILL_BATCHES: usize = 10;
 /// interruptible: a batch that does not finish is simply re-read next time, and
 /// a conversation still waiting keeps reading exactly as it did before this
 /// build — slower, never wrong.
-fn archive_backfill(state: &crate::AppState) {
-    let Ok(db) = state.db.lock() else { return };
+fn archive_backfill(db: &Connection, state: &crate::AppState) {
     // Repair before filling: `backfill` cannot write into a damaged page, so a
     // launch that skipped this would leave the archive broken for good and log
     // the same failure every time. Costs one `quick_check` per launch; a sound
     // file answers `ok` and nothing else happens. See `db::heal_archive`.
-    match crate::db::heal_archive(&db) {
+    match crate::db::heal_archive(db) {
         crate::db::Health::Sound => {}
         crate::db::Health::ArchiveRebuilt { problems, rows } => {
             crate::util::lock_recover(&state.logger).log(
@@ -733,7 +731,7 @@ fn archive_backfill(state: &crate::AppState) {
         if state.turns.any() {
             break;
         }
-        match crate::db::backfill(&db, crate::db::BACKFILL_BATCH) {
+        match crate::db::backfill(db, crate::db::BACKFILL_BATCH) {
             Ok(0) => break,
             Ok(done) => projected += done,
             Err(err) => {
@@ -744,7 +742,7 @@ fn archive_backfill(state: &crate::AppState) {
         }
     }
     if projected > 0 {
-        let pending = crate::db::pending_rows(&db).unwrap_or(0);
+        let pending = crate::db::pending_rows(db).unwrap_or(0);
         crate::util::lock_recover(&state.logger).log(
             "INFO",
             &format!(
@@ -784,6 +782,24 @@ pub fn startup_maintenance(app: tauri::AppHandle) {
     });
 }
 
+/// The pass's own connection to the workspace database.
+///
+/// The pass used to take `AppState::db` — the one connection the whole window
+/// shares — for every step it took: the attachment scan, a `quick_check` over
+/// the file, the payload scan, the prune. Each of those held that lock for as
+/// long as it ran, so every command the webview sent meanwhile queued behind
+/// them. WAL is built for this: this connection reads and writes next to the
+/// app's, SQLite serialises the writers, and `BUSY_TIMEOUT` covers the wait.
+///
+/// `open_db` rather than a bare `Connection::open`, for the reason the
+/// compaction brings its own schema along: the steps below assume the current
+/// shape (`prune_log_payloads` reads `prompt_base`, the backfill needs the
+/// archive tables), and this is a second connection that may be the first to
+/// see a file written by an older build.
+pub(super) fn maintenance_connection(path: &std::path::Path) -> rusqlite::Result<Connection> {
+    crate::db::open_db(path)
+}
+
 /// The blocking half of [`startup_maintenance`]: one pass over the database,
 /// returning the phase it settled on. Every exit goes through the return value,
 /// because the caller publishes it — an early `return` here would leave the
@@ -799,11 +815,19 @@ fn run_launch_pass(app: &tauri::AppHandle) -> (MaintenancePhase, i64, i64) {
             config.log_payload_retention_days as i64,
         )
     };
+    // The pass works on its own connection, not on `state.db`: the window's
+    // connection stays free while this runs, so a command the webview sends
+    // during the pass never queues behind a `quick_check` or a prune.
+    let db = match maintenance_connection(&db_path) {
+        Ok(db) => db,
+        Err(err) => {
+            crate::util::lock_recover(&state.logger)
+                .log("WARN", &format!("Launch database pass skipped: {err}"));
+            return (MaintenancePhase::Failed, 0, 0);
+        }
+    };
     {
-        let removed = match state.db.lock() {
-            Ok(db) => gc_attachments(&db),
-            Err(_) => 0,
-        };
+        let removed = gc_attachments(&db);
         if removed > 0 {
             crate::util::lock_recover(&state.logger).log(
                 "INFO",
@@ -816,17 +840,14 @@ fn run_launch_pass(app: &tauri::AppHandle) -> (MaintenancePhase, i64, i64) {
     // transcript, so a killed turn reads as interrupted instead of as a normal
     // answer that happens to stop mid-sentence. Cheap enough for every launch —
     // the table holds the running turns and nothing else.
-    let reaped = match state.db.lock() {
-        Ok(db) => {
-            // This process has no turns yet — the pass runs before the window
-            // exists — so its own pid is not evidence that a row's owner is
-            // alive: a reused pid would otherwise hide a dead turn for a day.
-            let mine = std::process::id();
-            crate::db::reap_interrupted(&db, crate::util::now_ms(), &|pid| {
-                pid != mine && crate::instance::pid_is_alive(pid)
-            })
-        }
-        Err(_) => Ok(Default::default()),
+    let reaped = {
+        // This process has no turns yet — the pass runs before the window
+        // exists — so its own pid is not evidence that a row's owner is
+        // alive: a reused pid would otherwise hide a dead turn for a day.
+        let mine = std::process::id();
+        crate::db::reap_interrupted(&db, crate::util::now_ms(), &|pid| {
+            pid != mine && crate::instance::pid_is_alive(pid)
+        })
     };
     match reaped {
         Ok(report) if report.turns > 0 => crate::util::lock_recover(&state.logger).log(
@@ -844,19 +865,16 @@ fn run_launch_pass(app: &tauri::AppHandle) -> (MaintenancePhase, i64, i64) {
     // written by an older build, or a turn whose projection lost a race with a
     // hard kill. Bounded per launch and idempotent — anything still missing
     // reads the old way, so a large backlog costs speed, never correctness.
-    archive_backfill(&state);
+    archive_backfill(&db, &state);
     // Fold what the last killed launch left in the sidecar into the file itself,
     // before the sizes below are measured: `db_size_bytes` is meant to describe
     // `chat.db`, not "chat.db plus whatever sits next to it".
-    checkpoint_wal(&state);
-    let (size, reclaimable, prunable) = match state.db.lock() {
-        Ok(db) => (
-            db_size_bytes(&db),
-            reclaimable_bytes(&db),
-            prunable_payload_bytes(&db, payload_days),
-        ),
-        Err(_) => return (MaintenancePhase::Failed, 0, 0),
-    };
+    checkpoint_wal(&db, &state);
+    let (size, reclaimable, prunable) = (
+        db_size_bytes(&db),
+        reclaimable_bytes(&db),
+        prunable_payload_bytes(&db, payload_days),
+    );
         // The payload window is a policy, not part of the compaction. It used
         // to run only inside `compact_logs_at`, so a database below the
         // compaction threshold — or one whose launch kept finding a running
@@ -865,10 +883,7 @@ fn run_launch_pass(app: &tauri::AppHandle) -> (MaintenancePhase, i64, i64) {
         // space itself comes back with the next compaction.
     // `prunable` was measured before it, so the threshold check below still
     // sees what is about to be dropped.
-    let purged = match state.db.lock() {
-        Ok(db) => prune_log_payloads(&db, payload_days),
-        Err(_) => Ok(0),
-    };
+    let purged = prune_log_payloads(&db, payload_days);
     match purged {
         Ok(0) => {}
         Ok(removed) => crate::util::lock_recover(&state.logger).log(
@@ -890,6 +905,10 @@ fn run_launch_pass(app: &tauri::AppHandle) -> (MaintenancePhase, i64, i64) {
         );
         return (MaintenancePhase::Deferred, size, size);
     }
+    // The rewrite opens a connection of its own and wants the file to itself,
+    // so this one goes first: a reader left open is what makes its `VACUUM`
+    // wait out `BUSY_TIMEOUT`.
+    drop(db);
     // The rewrite is the only long step, so it is the one worth announcing
     // before it starts rather than after it ends.
     publish(app, MaintenancePhase::Compacting, size, size);

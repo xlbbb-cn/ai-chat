@@ -173,7 +173,7 @@ The pass carries a small contract so a webview can *read* it instead of guessing
 | `AppState.startup_maintenance` | `src-tauri/src/lib.rs` | `Mutex<db::MaintenanceState>` — the truth a webview that loads *late* reads over `get_startup_maintenance_state` (`src/ipc/history.rs`) |
 | `db::publish` | `src-tauri/src/db/logs.rs` | Stores a step, then emits it — write-then-announce, never the other way round |
 
-Two rules keep the wait honest:
+Three rules keep the wait honest:
 
 - **`checking` is claimed synchronously in `setup`, before the blocking thread
   exists.** The webview loads in parallel with `setup`, so its query can land
@@ -182,10 +182,21 @@ Two rules keep the wait honest:
   For the same reason the frontend subscribes to the event *and* reads the
   command, and treats a rejected read (state not managed yet) as `idle`.
 - **The pass has no silent early return.** `run_launch_pass` returns the phase it
-  settled on and its caller publishes it, so a poisoned database lock or a failed
+  settled on and its caller publishes it, so an unopenable database or a failed
   `VACUUM` ends as `failed` instead of leaving a screen waiting for its ceiling
   (`START_VEIL_MAX_MS`, 12s). Nothing is lost when that ceiling fires: the pass
   owns its own connection and thread and keeps running behind the app.
+- **The pass owns the connection it works on, and no command waits on it.**
+  `run_launch_pass` opens its own `Connection` (`db::maintenance_connection`)
+  instead of locking `AppState.db`: every step — the attachment scan,
+  `quick_check`, the payload scan, the prune — used to hold the window's one
+  connection for as long as it took, and the commands the webview sent meanwhile
+  queued behind it. WAL lets the two connections work side by side;
+  `BUSY_TIMEOUT` covers the writers. On the other side of the same rule, every
+  `#[tauri::command]` that reaches `AppState::db` is `async` and runs on the
+  blocking pool through `ipc::off_ui::db` — a command that is not `async` runs
+  on the main thread, so a wait for that lock there stopped the window
+  repainting and Windows ghosted it as "not responding".
 
 ---
 

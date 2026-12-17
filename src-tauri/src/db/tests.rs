@@ -1479,6 +1479,78 @@ fn startup_vacuum_needs_something_to_reclaim() {
     );
 }
 
+/// The launch pass works on its own connection, so the app's stays free while
+/// it runs: every step (the attachment scan, `quick_check`, the payload prune)
+/// used to hold the window's one connection for as long as it took.
+///
+/// That only works if a second connection really can read and write the file
+/// while the app's connection is open on it. Here the app holds an open read
+/// snapshot — a window reading its transcript — the pass prunes an expired
+/// payload beside it, and each connection keeps to its own consistent picture.
+#[test]
+fn the_launch_pass_runs_on_its_own_connection() {
+    let dir = std::env::temp_dir().join(format!(
+        "chat-launch-pass-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("chat.db");
+    // The connection `setup` opens for the window.
+    let app = crate::db::open_db(&path).unwrap();
+    app.execute(
+        "INSERT INTO interaction_log (session_id, interaction_type, timestamp, input_data) \
+         VALUES ('s1', 'chat', datetime('now', '-40 days'), 'a payload past the window')",
+        [],
+    )
+    .unwrap();
+
+    app.execute_batch("BEGIN").unwrap();
+    let before: i64 = app
+        .query_row("SELECT length(input_data) FROM interaction_log", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert!(before > 0);
+
+    let pass = maintenance_connection(&path).unwrap();
+    let removed = gc_attachments(&pass);
+    let purged = prune_log_payloads(&pass, 30).unwrap();
+    assert_eq!(
+        (removed, purged),
+        (0, 1),
+        "the expired payload is the pass's to drop"
+    );
+    assert!(
+        db_size_bytes(&pass) > 0,
+        "the size the pass reports is measured on its own connection"
+    );
+    let _ = (reclaimable_bytes(&pass), prunable_payload_bytes(&pass, 30));
+
+    // The app's snapshot is untouched; the prune the pass committed on its own
+    // connection is what the app reads once that snapshot ends.
+    let still_there: i64 = app
+        .query_row("SELECT length(input_data) FROM interaction_log", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(still_there, before);
+    app.execute_batch("COMMIT").unwrap();
+    let after: i64 = app
+        .query_row(
+            "SELECT COALESCE(length(input_data), 0) FROM interaction_log",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(after, 0, "the prune is visible to the app connection");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The quit-time purge drops the log rows of a conversation that no longer
 /// has history, and keeps the ones a restart can still open — those carry
 /// the token/context stats the monitor shows.
