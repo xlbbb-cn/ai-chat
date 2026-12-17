@@ -20,10 +20,15 @@
 //!   beside the icon (hidden at 0). The count is fed by the `turn-state`
 //!   stream — the same source as the History panel and toolbar counters — with
 //!   one entry per `session_id`.
+//! - **Waiting for the user**: a blocked gate (an approval or a `todos ask`
+//!   form, counted from `AppState.confirm`) outranks the running count — the
+//!   badge becomes `!<n>` and the tooltip names the wait, because that is the
+//!   one thing on the bar the user has to answer.
 //!
 //! Only the primary instance installs the item (`multi-instance` shadow
 //! windows do not add a second rabbit).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -77,6 +82,10 @@ const EYE_CLOSED_MIN_HALF_PX: f32 = 0.9;
 /// Sessions with a running turn, as announced on `turn-state` — the count the
 /// badge shows.
 static RUNNING_SESSIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Conversations blocked on the user right now (an approval or a `todos ask`
+/// form). Fed by [`note_gates`], which `crate::note_gates` calls after every
+/// gate slot change — the backend's slots are the truth, not a frontend count.
+static WAITING_GATES: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, Copy)]
 struct Ellipse {
@@ -94,10 +103,17 @@ impl Ellipse {
     }
 }
 
-/// Badge text for the menu bar title: the running-session count, hidden at 0
-/// (`TrayIcon::set_title` on macOS prints it beside the icon).
-fn badge_title(count: usize) -> Option<String> {
-    (count > 0).then(|| count.to_string())
+/// Badge text for the menu bar title (`TrayIcon::set_title` on macOS prints it
+/// beside the icon), hidden when there is nothing to say.
+///
+/// A gate waiting for the user outranks the running count and carries a
+/// leading `!`, so `1` (one conversation is working) can never be read as the
+/// same thing as `!1` (one conversation is blocked on you).
+fn badge_title(running: usize, waiting: usize) -> Option<String> {
+    if waiting > 0 {
+        return Some(format!("!{waiting}"));
+    }
+    (running > 0).then(|| running.to_string())
 }
 
 /// Add or remove one session from the running list, returning how many are
@@ -120,6 +136,9 @@ fn track_running(running: &mut Vec<String>, session_id: &str, started: bool) -> 
 struct Labels {
     new_chat: &'static str,
     quit: &'static str,
+    /// What the tooltip calls a conversation blocked on the user
+    /// ("waiting for you").
+    waiting: &'static str,
 }
 
 /// Labels for a config `language` value (`en`, `zh-CN`; a pre-3.14 `zh-TW`
@@ -131,11 +150,24 @@ fn labels_for(language: Option<&str>) -> Labels {
         Some("zh-CN") | Some("zh-TW") => Labels {
             new_chat: "新建对话",
             quit: "退出 Rabbit Chat Studio",
+            waiting: "待你应答",
         },
         _ => Labels {
             new_chat: "New Chat",
             quit: "Quit Rabbit Chat Studio",
+            waiting: "waiting for you",
         },
+    }
+}
+
+/// The tooltip: the app's name, plus the wait when a gate is open. The name
+/// alone is what an idle bar says; a bar asking for an answer says so on
+/// hover, where the `!<n>` badge is invisible.
+fn tooltip_text(labels: &Labels, waiting: usize) -> String {
+    if waiting == 0 {
+        "Rabbit Chat Studio".to_string()
+    } else {
+        format!("Rabbit Chat Studio — {waiting} {}", labels.waiting)
     }
 }
 
@@ -147,6 +179,17 @@ fn labels(app: &AppHandle) -> Labels {
         // the OS now, the same mapping the frontend's detection mirrors.
         .or_else(|| crate::system_locale::detect().map(str::to_string));
     labels_for(language.as_deref())
+}
+
+/// Write the badge and the tooltip from the two counters the bar tracks.
+fn apply_badge(app: &AppHandle) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return;
+    };
+    let running = crate::util::lock_recover(&RUNNING_SESSIONS).len();
+    let waiting = WAITING_GATES.load(Ordering::SeqCst);
+    let _ = tray.set_title(badge_title(running, waiting));
+    let _ = tray.set_tooltip(Some(tooltip_text(&labels(app), waiting)));
 }
 
 /// One blink frame of the menu bar rabbit as a template bitmap: black with the
@@ -259,20 +302,16 @@ pub(crate) fn setup_status_bar(app: &AppHandle) {
             })
             .build(app)
     });
-    let tray = match built {
-        Ok(tray) => tray,
-        Err(err) => {
-            if let Some(state) = app.try_state::<crate::AppState>() {
-                crate::util::lock_recover(&state.logger)
-                    .log("WARN", &format!("Status bar item unavailable: {err}"));
-            }
-            return;
+    if let Err(err) = built {
+        if let Some(state) = app.try_state::<crate::AppState>() {
+            crate::util::lock_recover(&state.logger)
+                .log("WARN", &format!("Status bar item unavailable: {err}"));
         }
-    };
+        return;
+    }
     // The badge may already have a count when the item appears (an early
     // plugin turn); apply whatever the stream has recorded so far.
-    let count = crate::util::lock_recover(&RUNNING_SESSIONS).len();
-    let _ = tray.set_title(badge_title(count));
+    apply_badge(app);
 
     // Blink: the same 4.6s cycle as the homepage face. Both frames are rendered
     // once; the task swaps them with the atomic template setter so a swap never
@@ -322,13 +361,18 @@ fn new_conversation(app: &AppHandle) {
 
 /// Keep the running badge in step with one `turn-state` announcement.
 pub(crate) fn note_turn_state(app: &AppHandle, state: &crate::events::TurnState) {
-    let count = {
+    {
         let mut running = crate::util::lock_recover(&RUNNING_SESSIONS);
-        track_running(&mut running, &state.session_id, state.running)
-    };
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_title(badge_title(count));
+        track_running(&mut running, &state.session_id, state.running);
     }
+    apply_badge(app);
+}
+
+/// How many conversations are blocked on the user — an approval or a question
+/// form. Called by `crate::note_gates` whenever a gate slot changes.
+pub(crate) fn note_gates(app: &AppHandle, waiting: usize) {
+    WAITING_GATES.store(waiting, Ordering::SeqCst);
+    apply_badge(app);
 }
 
 #[cfg(test)]
@@ -392,9 +436,12 @@ mod tests {
 
     #[test]
     fn the_badge_title_counts_running_sessions_and_hides_zero() {
-        assert_eq!(badge_title(0), None);
-        assert_eq!(badge_title(1).as_deref(), Some("1"));
-        assert_eq!(badge_title(12).as_deref(), Some("12"));
+        assert_eq!(badge_title(0, 0), None);
+        assert_eq!(badge_title(1, 0).as_deref(), Some("1"));
+        assert_eq!(badge_title(12, 0).as_deref(), Some("12"));
+        // A blocked gate outranks the running count and says so with `!`.
+        assert_eq!(badge_title(0, 1).as_deref(), Some("!1"));
+        assert_eq!(badge_title(3, 2).as_deref(), Some("!2"));
 
         let mut running = Vec::new();
         assert_eq!(track_running(&mut running, "a", true), 1);
@@ -405,6 +452,15 @@ mod tests {
         // A settle for a session that was never counted changes nothing.
         assert_eq!(track_running(&mut running, "z", false), 1);
         assert_eq!(track_running(&mut running, "b", false), 0);
+    }
+
+    #[test]
+    fn the_tooltip_names_the_waiting_gates() {
+        let zh = labels_for(Some("zh-CN"));
+        let en = labels_for(Some("en"));
+        assert_eq!(tooltip_text(&en, 0), "Rabbit Chat Studio");
+        assert_eq!(tooltip_text(&en, 2), "Rabbit Chat Studio — 2 waiting for you");
+        assert_eq!(tooltip_text(&zh, 1), "Rabbit Chat Studio — 1 待你应答");
     }
 
     #[test]

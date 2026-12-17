@@ -843,6 +843,8 @@ async fn ask_user(
             },
         );
     }
+    // A question form is blocking the user: the menu bar badge says so.
+    crate::note_gates(app);
 
     crate::events::emit(&app, crate::events::TODO_ASK, payload);
 
@@ -881,6 +883,8 @@ async fn ask_user(
             slots.remove(session_id);
         }
     }
+    // The form is gone (answered, timed out or cancelled) — recount.
+    crate::note_gates(app);
     // Tell every window the form is gone (timeout, Stop, or a reply that came
     // from another window): a stale panel would keep asking for answers nobody
     // reads any more. The answering window already cleared its own panel.

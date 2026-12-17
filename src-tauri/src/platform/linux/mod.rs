@@ -65,3 +65,6 @@ pub(crate) fn setup_status_bar(_app: &AppHandle) {}
 
 /// No status bar item yet, so nothing tracks the running count.
 pub(crate) fn note_turn_state(_app: &AppHandle, _state: &crate::events::TurnState) {}
+
+/// No status bar item yet, so nothing shows the waiting-gate count.
+pub(crate) fn note_gates(_app: &AppHandle, _waiting: usize) {}

@@ -83,6 +83,13 @@ pub(crate) fn note_turn_state(app: &AppHandle, state: &crate::events::TurnState)
     os::note_turn_state(app, state)
 }
 
+/// How many conversations are blocked on the user right now (an approval or a
+/// `todos ask` form). The macOS status bar shows the count on the badge,
+/// ahead of the running-session count; no-op on the other platforms.
+pub(crate) fn note_gates(app: &AppHandle, waiting: usize) {
+    os::note_gates(app, waiting)
+}
+
 /// Re-show the app in the Dock before focusing its window: on macOS a window
 /// brought forward from the status bar must not leave the app hidden behind
 /// another one. No-op elsewhere.

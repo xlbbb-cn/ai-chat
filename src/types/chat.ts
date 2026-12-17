@@ -379,6 +379,36 @@ export interface ConfirmRisk {
 }
 
 /**
+ * One inline answer the desktop notification card offers for a blocked gate.
+ * Mirrors `NotifyAction` in `src-tauri/src/notify.rs`.
+ */
+export interface NotifyAction {
+  /** The wire value the click sends back: `allow` / `deny` for an approval,
+   *  the option's own text for a question answer. */
+  id: string;
+  /** The button's label, already in the app's UI language. */
+  label: string;
+  /** `danger` paints the label in `--c-danger` (a deny). */
+  tone?: "danger";
+}
+
+/**
+ * The blocked wait the notification card can answer in place — an approval or
+ * a single-question `todos ask` form. The card draws one button per action and
+ * replies with `confirm_command` / `todo_ask_reply`; absent, the card is the
+ * plain click-to-open toast.
+ */
+export interface NotifyGate {
+  /** The pending wait's request id — the reply commands match it, and the
+   *  card drops itself when that wait closes. */
+  request_id: string;
+  /** The question an `ask` action answers. Absent on an approval. */
+  question_id?: string;
+  /** Buttons in display order; empty means no action row. */
+  actions: NotifyAction[];
+}
+
+/**
  * One line of a sub-agent's live conversation (agents side panel).
  *
  * Consecutive streamed chunks of the same kind are merged into one entry, so a

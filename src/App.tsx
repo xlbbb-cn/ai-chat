@@ -92,9 +92,11 @@ import type {
   TodoAskAnswer,
   TodoListSummary,
   ConfirmRequest,
+  NotifyGate,
   AgentTranscriptEntry,
   AgentTranscriptTask,
 } from "./types";
+import { askGate, confirmGate } from "./notifyGate";
 import { convertibleUnit, extensionOf } from "./attachments";
 import {
   activeMentionQuery,
@@ -459,6 +461,11 @@ function notifyTurnSettled(
  *
  * `sessionId` is the conversation the ask blocks: clicking the card opens it,
  * so the approval or the question form is on screen when the user arrives.
+ *
+ * `gate` makes the card answerable in place (`notifyGate.ts` decides which
+ * asks qualify): the card shows the answers as buttons and the user can
+ * unblock the turn without opening the window. Without it the card is the
+ * click-to-open toast it has always been.
  */
 function notifyTurnBlocked(
   title: string,
@@ -470,6 +477,7 @@ function notifyTurnBlocked(
    *  window shows nothing for it, so the card is the only alert even when the
    *  main window is focused. */
   force = false,
+  gate?: NotifyGate,
 ) {
   if (!enabled) return;
   if (!force && document.visibilityState !== "hidden" && document.hasFocus()) return;
@@ -479,6 +487,7 @@ function notifyTurnBlocked(
     body.replace(/\s+/g, " ").trim().slice(0, 160),
     kind,
     sessionId,
+    gate,
   ).catch(() => {});
 }
 
@@ -2086,10 +2095,10 @@ export default function App() {
     notifySettled: (sid: string, ok: boolean, body: string) => {
       notifyTurnSettled(ok, body, notifyWhenHiddenRef.current, sid);
     },
-    notifyBlocked: (sid: string, title: string, body: string, kind: string) => {
+    notifyBlocked: (sid: string, title: string, body: string, kind: string, gate?: NotifyGate) => {
       // A background conversation's ask is never on screen: the card is the
       // only channel that reaches the user, so it fires even while focused.
-      notifyTurnBlocked(title, body, kind, sid, notifyWhenHiddenRef.current, true);
+      notifyTurnBlocked(title, body, kind, sid, notifyWhenHiddenRef.current, true, gate);
     },
     onUndelivered: (sid: string, items: { text: string }[]) => {
       setPendingAutoPrompts((prev) => [
@@ -2828,7 +2837,13 @@ export default function App() {
         "confirm",
         askSession,
         notifyWhenHiddenRef.current,
-        askSession !== sessionIdRef.current
+        askSession !== sessionIdRef.current,
+        // Allow / deny ride on the card itself; a sudo ask stays click-to-open
+        // (the password is typed in the dialog).
+        confirmGate(payload, {
+          allow: t("app.confirm.allow"),
+          deny: t("app.confirm.deny"),
+        }),
       );
       // Filed under the conversation it blocks, so another chat's open gate
       // is never overwritten by this one.
@@ -2874,7 +2889,10 @@ export default function App() {
         "ask",
         askSession,
         notifyWhenHiddenRef.current,
-        askSession !== sessionIdRef.current
+        askSession !== sessionIdRef.current,
+        // A single question whose options fit the card's row is answered from
+        // the card; anything else opens the form.
+        askGate(e.payload),
       );
     });
     // The backend closes the form on timeout, Stop, or a reply that arrived

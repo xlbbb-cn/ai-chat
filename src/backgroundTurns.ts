@@ -29,12 +29,14 @@ import type {
   ChatInjection,
   ConfirmRequest,
   Message,
+  NotifyGate,
   ToolCallEntry,
   TurnUsageMeta,
 } from "./types";
 import { stripControlMarkers, stripTrailingControlMarkers } from "./turnMarkers";
 import { isActiveStatus, settleInFlight } from "./toolKinds";
 import { notifyTitle } from "./turnSettle";
+import { confirmGate } from "./notifyGate";
 
 /**
  * Longest gap between two transcript notifications of one driver.
@@ -82,7 +84,15 @@ export interface DriverHost {
    *  reports, and clicking it opens that conversation — the driver's own is
    *  never the one on screen. */
   notifySettled: (sessionId: string, ok: boolean, body: string) => void;
-  notifyBlocked: (sessionId: string, title: string, body: string, kind: string) => void;
+  /** `gate` carries the card's inline answers, when the ask has any (see
+   *  `notifyGate.ts`). */
+  notifyBlocked: (
+    sessionId: string,
+    title: string,
+    body: string,
+    kind: string,
+    gate?: NotifyGate,
+  ) => void;
   /** Undelivered injections become the session's next user turn. */
   onUndelivered: (sessionId: string, items: { text: string }[]) => void;
   /** A risky command awaiting the user (badge + dialog when visible). */
@@ -380,7 +390,11 @@ export class BackgroundTurnDriver {
           this.sessionId,
           this.host.translate("app.notify.confirmTitle"),
           e.payload.reason || e.payload.code.split("\n")[0] || "",
-          "confirm"
+          "confirm",
+          confirmGate(e.payload, {
+            allow: this.host.translate("app.confirm.allow"),
+            deny: this.host.translate("app.confirm.deny"),
+          }),
         );
       }),
       listen<{ request_id: string }>("confirm-closed", (e) => {

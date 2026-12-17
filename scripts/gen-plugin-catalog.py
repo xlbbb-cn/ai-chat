@@ -91,6 +91,13 @@ SPECIAL_ARMS = {
     # to hand over, so it hides the card by label instead.
     "focus_main_from_notify": "json_ok(focus_main_from_notify(caller.app()?))",
     "hide_notify_card": "json_ok(hide_notify_card(caller.app()?))",
+    # `gate` stays `None`: the inline answers belong to the app's own pending
+    # gates, which a plugin cannot reach.
+    "show_notify_card": (
+        'json_try(crate::ipc::notify::show_notify_card(caller.app()?.clone(), '
+        'args.req("title")?, args.req("body")?, args.req("kind")?, '
+        'args.opt("session_id")?, None).await)'
+    ),
 }
 
 # Comment lines the generated file carries above one arm. Python `#` comments
@@ -100,7 +107,9 @@ ARM_NOTES = {
     "show_notify_card": [
         "`session_id` is optional over the bridge: a card that names a",
         "conversation is opened by its click, a nameless one only restores",
-        "the window.",
+        "the window. A plugin's card carries no gate actions: the inline",
+        "answers belong to the app's own pending gates, and a plugin cannot",
+        "reach those.",
     ],
 }
 

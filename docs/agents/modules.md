@@ -37,6 +37,9 @@ src/                       # React 19 + TS frontend
                            # first, and every reason not to
   pluginForm.ts            # plugin settings draft + validation: the client-side
                            # copy of `plugins/config.rs`'s rules, DOM-free
+  notifyGate.ts            # which blocked gate the notification card may answer
+                           # in place (approval allow/deny, a one-question form's
+                           # options), DOM-free + unit-tested
   components/              # ChatMessage, HistoryPanel, SettingsPanel,
                            # SkillsPanel, ToolsPanel, McpPanel, AgentsPanel,
                            # AgentMissionPanel, MonitorPanel, SecurityCheckCard,
@@ -85,7 +88,8 @@ src-tauri/
                            #   `mod.rs` is the facade every caller uses (no caller writes a
                            #   `target_os` check), dispatched by `cfg`. Domains per OS:
                            #   - window: backdrop / card / work area / context menu / app menu /
-                           #     dock restore / status bar (`setup_status_bar`, `note_turn_state`)
+                           #     dock restore / status bar (`setup_status_bar`, `note_turn_state`,
+                           #     `note_gates`)
                            #   - locale (`locale_tag`), sleep lock (`sleep_lock_apply`),
                            #     PDF engine candidates, fatal dialog (Windows MessageBoxW),
                            #     stale-instance takeover (Windows), code-page decoding
@@ -102,7 +106,8 @@ src-tauri/
                            #     `venv_bin_dir_name`, `exe_name`, `path_list_separator`
     macos/                 #   backdrop.rs (NSVisualEffectView main frame + Popover card),
                            #     status_bar.rs (menu bar rabbit: blink, running-session
-                           #     badge, left click focuses / right-click menu New Chat + Quit,
+                           #     badge with a waiting-gate `!<n>` ahead of it, tooltip,
+                           #     left click focuses / right-click menu New Chat + Quit,
                            #     labels following config.language), menu.rs (native app menu),
                            #     locale.rs, sleep_lock.rs (IOKit), browser.rs, process.rs,
                            #     shell.rs (login shell / zsh), fs.rs

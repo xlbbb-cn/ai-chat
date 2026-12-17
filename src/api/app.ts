@@ -9,6 +9,7 @@ import type {
   StartupMaintenanceState,
   UpdateInfo,
   UpdateDownloadProgress,
+  NotifyGate,
 } from "../types";
 
 /** Fetch the newest published GitHub release and compare it with this build. */
@@ -96,14 +97,25 @@ export async function onStartupMaintenance(
  * had already left does not drop them onto whatever was open before. Omitted
  * (a card raised by a plugin, which has no conversation) the click only
  * restores the window.
+ *
+ * `gate` makes the card answerable in place: the blocked approval or question
+ * it carries (`notifyGate.ts` decides which asks qualify), one button per
+ * action. Omitted, the card is the plain click-to-open toast.
  */
 export async function showNotifyCard(
   title: string,
   body: string,
   kind: string,
   sessionId?: string,
+  gate?: NotifyGate,
 ): Promise<void> {
-  await invoke("show_notify_card", { title, body, kind, sessionId: sessionId ?? null });
+  await invoke("show_notify_card", {
+    title,
+    body,
+    kind,
+    sessionId: sessionId ?? null,
+    gate: gate ?? null,
+  });
 }
 
 /**

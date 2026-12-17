@@ -687,6 +687,7 @@ pub(crate) fn get_active_todo_list(
 /// `request_id` must match the currently pending request; stale confirmations
 /// from an earlier dialog are ignored so they cannot approve the wrong command.
 pub(crate) fn confirm_command(
+    app: AppHandle,
     state: State<'_, AppState>,
     request_id: String,
     confirmed: bool,
@@ -711,6 +712,27 @@ pub(crate) fn confirm_command(
             password,
         });
     }
+    drop(slots);
+    note_gates(&app);
+}
+
+/// How many conversations are blocked on the user right now: a tool approval or
+/// a `todos ask` form. The two slots share one gate per conversation, so the
+/// same chat is never counted twice.
+pub(crate) fn waiting_gate_count(state: &AppState) -> usize {
+    let approvals = state.confirm.sender.lock().map(|slots| slots.len()).unwrap_or(0);
+    let asks = state.confirm.todo_ask.lock().map(|slots| slots.len()).unwrap_or(0);
+    approvals + asks
+}
+
+/// Hand the current waiting-gate count to the platform bar (the macOS menu bar
+/// badge). The one funnel for every gate slot change — register, answer,
+/// timeout, cancel — so the badge cannot drift from `AppState.confirm`.
+pub(crate) fn note_gates(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    crate::platform::note_gates(app, waiting_gate_count(&state));
 }
 
 /// The still-open approval request — a webview reload loses the listener and
@@ -750,6 +772,7 @@ pub(crate) fn get_pending_confirms(state: State<'_, AppState>) -> Vec<serde_json
 /// (the tool then tells the model the user skipped it). `request_id` must
 /// match the pending request, so a stale panel cannot answer a newer form.
 pub(crate) fn todo_ask_reply(
+    app: AppHandle,
     state: State<'_, AppState>,
     request_id: String,
     answers: Option<Vec<todos::TodoAskAnswer>>,
@@ -765,6 +788,8 @@ pub(crate) fn todo_ask_reply(
             let _ = tx.send(todos::TodoAskReply { answers });
         }
     }
+    drop(slots);
+    note_gates(&app);
 }
 
 /// The still-open `todos ask` form — a webview reload loses the listener and

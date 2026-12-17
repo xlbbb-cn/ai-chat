@@ -12,8 +12,9 @@ pub(crate) async fn show_notify_card(
     body: String,
     kind: String,
     session_id: Option<String>,
+    gate: Option<crate::notify::NotifyGate>,
 ) -> Result<(), String> {
-    crate::notify::show_notify_card(app, title, body, kind, session_id).await
+    crate::notify::show_notify_card(app, title, body, kind, session_id, gate).await
 }
 
 #[tauri::command]

@@ -122,6 +122,9 @@ pub(crate) async fn request_tool_confirmation(
             },
         );
     }
+    // One more conversation is blocked on the user: the menu bar badge and the
+    // tooltip say so without the window being open.
+    crate::note_gates(app);
 
     crate::events::emit(&app, crate::events::CONFIRM_REQUIRED, payload);
 
@@ -177,6 +180,9 @@ pub(crate) async fn request_tool_confirmation(
             slots.remove(&gate_key);
         }
     }
+    // The wait is over (answered, timed out or cancelled) — recount. A reply
+    // that already consumed the slot leaves the count where it was.
+    crate::note_gates(app);
 
     // Tell the UI the wait is over (answered, timed out, or the turn was
     // cancelled) so a gate that is no longer backed by this slot closes itself.

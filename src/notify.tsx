@@ -11,6 +11,12 @@
  * - click → `focus_main_from_notify` (main window back, card gone, and that
  *   conversation opened — by session id, wherever it lives in the history)
  * - 6 s auto-dismiss, paused while the pointer is over the card
+ * - a card that announces a blocked gate (`gate`, see `notifyGate.ts`) carries
+ *   that gate's answers as buttons: a click answers the wait right here
+ *   (`confirm_command` / `todo_ask_reply`, the same commands the in-app gate
+ *   uses) and the card goes. It runs no 6 s timer — the wait is still open —
+ *   and it drops itself when the backend announces the wait's close
+ *   (`confirm-closed` / `todo-ask-closed`), whatever closed it
  * - the glass look follows the main window's config: theme, palette and
  *   glass level are re-read from the config before every show, and the
  *   backdrop kind (`acrylic` / `mica` / macOS vibrancy / fallback wash)
@@ -20,8 +26,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { getConfig } from "./api";
-import type { AppConfig } from "./types";
+import { confirmCommand, getConfig, todoAskReply } from "./api";
+import type { AppConfig, NotifyAction, NotifyGate } from "./types";
 import "./App.css";
 import noticeImage from "./assets/notice1.png";
 // Release builds only: the card must not offer a browser context menu.
@@ -40,6 +46,9 @@ interface NotifyPayload {
    *  behind must land the user there, not on the one that was open. `null` on
    *  a card raised without one. */
   session_id?: string | null;
+  /** The blocked gate this card can answer in place, when it is the card of
+   *  one (`notifyGate.ts`). Absent: a plain click-to-open toast. */
+  gate?: NotifyGate | null;
 }
 
 const AUTO_DISMISS_MS = 6000;
@@ -104,6 +113,9 @@ function App() {
   /** Controls the fade: mounted → shown on the next frame. */
   const [shown, setShown] = useState(false);
   const [hovering, setHovering] = useState(false);
+  /** The action whose reply is in flight: every button is disabled until it
+   *  settles, so one gate is never answered twice from the same card. */
+  const [answering, setAnswering] = useState<string | null>(null);
   /** While the fade-out runs the content must stay on the card. */
   const itemRef = useRef<NotifyPayload | null>(null);
   /** Guards the fade-out against a show racing it mid-flight. */
@@ -146,6 +158,7 @@ function App() {
         itemRef.current = event.payload;
         setItem(event.payload);
         setHovering(false);
+        setAnswering(null);
         // Theme / palette / glass may have changed in the main window since
         // the last show; the backdrop kind may have changed with them.
         getConfig()
@@ -160,18 +173,57 @@ function App() {
       })
     );
 
+    // A gate card speaks for a wait that is still open: when the backend says
+    // the wait ended — answered in the main window, timed out, the turn
+    // stopped — the card has nothing left to say and goes with it.
+    const gateClosed = (requestId: string) => {
+      if (itemRef.current?.gate?.request_id === requestId) dismiss();
+    };
+    unlisteners.push(
+      listen<{ request_id: string }>("confirm-closed", (e) => gateClosed(e.payload.request_id))
+    );
+    unlisteners.push(
+      listen<{ request_id: string }>("todo-ask-closed", (e) => gateClosed(e.payload.request_id))
+    );
+
     return () => {
       unlisteners.forEach((p) => p.then((fn) => fn()).catch(() => {}));
     };
-  }, []);
+  }, [dismiss]);
 
   // Auto-dismiss: paused while the pointer is over the card, reset by every
   // new show (`shown` flips through false→true and `item` changes identity).
+  // A gate card runs no timer at all: the wait it announces is still open, and
+  // only the wait's own close (or an answer here) ends it.
+  const actions = item?.gate?.actions ?? [];
   useEffect(() => {
-    if (!item || !shown || hovering) return;
+    if (!item || !shown || hovering || actions.length > 0) return;
     const id = window.setTimeout(dismiss, AUTO_DISMISS_MS);
     return () => window.clearTimeout(id);
-  }, [item, shown, hovering, dismiss]);
+  }, [item, shown, hovering, actions.length, dismiss]);
+
+  /** Answer the gate from the card. The backend ignores a stale request id, so
+   *  an answer that raced the wait's close is harmless — the card goes all the
+   *  same. */
+  const answer = useCallback(
+    async (action: NotifyAction) => {
+      const payload = itemRef.current;
+      const gate = payload?.gate;
+      if (!payload || !gate || answering !== null) return;
+      setAnswering(action.id);
+      try {
+        if (payload.kind === "confirm") {
+          await confirmCommand(gate.request_id, action.id === "allow");
+        } else if (gate.question_id) {
+          await todoAskReply(gate.request_id, [{ id: gate.question_id, value: action.id }]);
+        }
+      } catch {
+        // The wait is already over — nothing left to answer.
+      }
+      dismiss();
+    },
+    [answering, dismiss],
+  );
 
   const kind =
     item?.kind === "error" || item?.kind === "ask" || item?.kind === "confirm"
@@ -182,7 +234,7 @@ function App() {
     <div className="notify-root">
       <div
         className={`notify-card ${shown ? "notify-card-shown" : ""}`}
-        role="button"
+        role={actions.length > 0 ? "group" : "button"}
         tabIndex={-1}
         aria-label={item?.title ?? ""}
         onMouseEnter={() => setHovering(true)}
@@ -197,16 +249,38 @@ function App() {
           }).catch(() => {});
         }}
       >
-        <img
-          className="notify-card-art"
-          src={noticeImage}
-          alt=""
-          draggable={false}
-        />
-        <div className="notify-card-text">
-          <span className={`notify-card-title kind-${kind}`}>{item?.title}</span>
-          <span className="notify-card-body">{item?.body}</span>
+        <div className="notify-card-main">
+          <img
+            className="notify-card-art"
+            src={noticeImage}
+            alt=""
+            draggable={false}
+          />
+          <div className="notify-card-text">
+            <span className={`notify-card-title kind-${kind}`}>{item?.title}</span>
+            <span className="notify-card-body">{item?.body}</span>
+          </div>
         </div>
+        {actions.length > 0 && (
+          <div className="notify-card-actions">
+            {actions.map((action) => (
+              <button
+                key={action.id}
+                type="button"
+                className={`notify-card-btn${action.tone === "danger" ? " notify-card-btn-danger" : ""}`}
+                disabled={answering !== null}
+                onClick={(event) => {
+                  // The click answers the gate; it must not also run the
+                  // card's own click (focus the main window).
+                  event.stopPropagation();
+                  answer(action);
+                }}
+              >
+                {action.label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1486,7 +1486,8 @@ state — the face and its one caption line below it are the whole screen.
 ### Desktop notification card (the `notify` window)
 
 The one surface that lives outside the app window, so its geometry is a
-contract with `src-tauri/src/notify.rs` (`CARD_WIDTH` / `CARD_HEIGHT`) rather
+contract with `src-tauri/src/notify.rs` (`CARD_WIDTH` / `CARD_HEIGHT` /
+`CARD_HEIGHT_ACTIONS`) rather
 than with the layout around it. 348×82 logical px: 56px of content (the
 artwork and the text column measure the same) plus 2×12 padding plus 2×1
 hairline. **Both the artwork and the text set that 56 on purpose** — a one-line
@@ -1504,6 +1505,36 @@ sits there. Everything else follows the shared rules: `--r-toast` for the
 silhouette (the OS window corner), `--glass-backdrop` for the fill, one hairline,
 the kind-coloured title from *Accent and semantic states*, and the card's only
 motion is the opacity fade.
+
+**An answerable card.** A card raised for a blocked gate — an approval or a
+`todos ask` question (`kind` `confirm` / `ask`) — may carry that gate's
+answers as buttons (`.notify-card-actions`, `NotifyGate` on the payload). It is
+the card's one other size: the same 56px band plus an 8px gap and a 24px
+button row = **348×114** (`CARD_HEIGHT_ACTIONS`), chosen by *whether there is an
+answer row at all*, never by text length — the same rule the two-line band
+states. The condition is one: `gate.actions` is non-empty, on both sides (the
+Rust `has_action_row`, the CSS row's presence). When it holds, the row is the
+card's whole top band in `.notify-card-main` and the answers sit under it in
+display order; a card with no gate is byte-for-byte the 82px toast it was.
+
+- **Buttons are secondary buttons at message density**: 24px tall (the
+  `.inline-edit-btn` height), `--c-surface` fill, 12px/500 `--c-body` label, one
+  `--c-border-i` hairline, 4px radius; hover is the secondary recipe's
+  (`--c-surface-2` fill, `--c-muted` outline); a `danger` action (the deny)
+  takes `--c-danger` ink and its hover is the destructive variant —
+  `--c-danger-soft` fill + `--c-danger` outline. Focus is the 1px
+  `--c-accent-text` outline at a 1px offset. **No accent fill on this card**:
+  the accent is spent on a view's one primary action, and a toast is not a
+  view. Labels ellipsise inside the row rather than wrapping it.
+- **The card's click keeps its job** — open the conversation — and the button
+  click stops propagating, so an answer never also raises the main window.
+  While a reply is in flight every button is disabled; the gate is one answer,
+  not a vote.
+- **No 6 s timer.** The wait it announces is still open, so the card stays
+  until the wait closes (`confirm-closed` / `todo-ask-closed`), the answer
+  lands, or the backend's 2-minute hard cap fires — the 30 s toast cap cannot
+  apply to a card whose gate lives for 15 minutes, and a card whose webview
+  died must still not sit on screen forever.
 
 ### Chat transcript
 

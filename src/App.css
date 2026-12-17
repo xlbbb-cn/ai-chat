@@ -4487,8 +4487,10 @@ button.rabbit-hop-bunny:focus-visible {
 .notify-card {
   flex: 1 1 auto;
   display: flex;
-  align-items: center;
-  gap: 12px;
+  /* Column: the artwork + text row, and — only on a card that announces a
+     blocked gate — the inline-answer row under it. Without answers the row is
+     the whole card, so this is the box it has always been. */
+  flex-direction: column;
   padding: 12px 14px;
   background: var(--glass-backdrop);
   border: 1px solid var(--c-border);
@@ -4508,6 +4510,77 @@ button.rabbit-hop-bunny:focus-visible {
 
 .notify-card:hover {
   border-color: var(--c-border-i);
+}
+
+/* The card's top row: artwork and text. It is the 56px content band the card
+   arithmetic is built on (see `.notify-card-title`); an answer row is the only
+   thing that ever sits below it. */
+.notify-card-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* Inline answers for the blocked gate the card announces: one row of 24px
+   buttons at message density (`.inline-edit-btn`'s height), on the secondary
+   button recipe — `--c-surface` fill, `--c-body` label, one `--c-border-i`
+   hairline, 4px radius. The deny carries the danger ink. Nothing here is a
+   primary CTA: a toast is not the place for the accent fill. */
+.notify-card-actions {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.notify-card-btn {
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0 10px;
+  background: var(--c-surface);
+  color: var(--c-body);
+  border: 1px solid var(--c-border-i);
+  border-radius: var(--r-sm);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background-color var(--t-dur) var(--t-ease),
+    border-color var(--t-dur) var(--t-ease),
+    color var(--t-dur) var(--t-ease);
+}
+
+.notify-card-btn:hover:not(:disabled) {
+  background: var(--c-surface-2);
+  border-color: var(--c-muted);
+  color: var(--c-text);
+}
+
+.notify-card-btn:focus-visible {
+  outline: 1px solid var(--c-accent-text);
+  outline-offset: 1px;
+}
+
+.notify-card-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.notify-card-btn-danger {
+  color: var(--c-danger);
+}
+
+.notify-card-btn-danger:hover:not(:disabled) {
+  background: var(--c-danger-soft);
+  border-color: var(--c-danger);
+  color: var(--c-danger);
 }
 
 /* The card artwork sits on the left. The source image is a wide banner whose
@@ -4587,7 +4660,8 @@ button.rabbit-hop-bunny:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .notify-card {
+  .notify-card,
+  .notify-card-btn {
     transition: none;
   }
 }

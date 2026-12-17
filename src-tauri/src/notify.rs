@@ -25,12 +25,19 @@
 //!   (which also focuses the main window and re-assigns the conversation the
 //!   card named), or when the main window gains focus (`Focused(true)` in
 //!   `lib.rs`'s window event handler)
+//! - a card that announces a blocked gate (an approval, a `todos ask`
+//!   question) carries that gate's inline answers (`NotifyGate`) and can be
+//!   answered from the card itself; it is the taller of the card's two fixed
+//!   sizes and runs no 6 s timer — it stays until the gate closes (the card
+//!   answers `confirm_command` / `todo_ask_reply` itself and drops on the
+//!   backend's `confirm-closed` / `todo-ask-closed`), it is answered, or the
+//!   backend's 2-minute hard cap fires
 //! - its `CloseRequested` is intercepted, so a stray close only hides it and the
 //!   card survives app-lifetime; the single destroy path is the main window's
 //!   teardown in `lib.rs`, which removes the card first so the runtime's
 //!   `windows.is_empty()` exit can fire on its own
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, WebviewWindow};
@@ -60,12 +67,64 @@ const CARD_WIDTH: f64 = 348.0;
 /// shorter one leaves a band of the window's own (unpainted) background
 /// showing.
 const CARD_HEIGHT: f64 = 82.0;
+/// The card with the inline-answer row (`.notify-card-actions`): the same
+/// 56px content band + an 8px gap + a 24px button row + 2×12 padding + 2×1
+/// hairline. The height is chosen by whether the card carries a gate with
+/// actions, never by text length — the same rule `CARD_HEIGHT` states.
+const CARD_HEIGHT_ACTIONS: f64 = 114.0;
 /// Gap between the card and the work-area edges (physical px).
 const MARGIN_RIGHT: i32 = 12;
 const MARGIN_BOTTOM: i32 = 12;
+/// Hard-cap guard for a plain toast (see the spawn at the end of
+/// [`show_notify_card`]).
+const TOAST_HARD_CAP_SECS: u64 = 30;
+/// Hard-cap guard for a gate card: the wait it announces runs up to 15 minutes
+/// (`GATE_TIMEOUT_SECS`), so the 30 s toast cap cannot apply — but a gate card
+/// whose webview died must still not sit on screen forever.
+const GATE_HARD_CAP_SECS: u64 = 120;
 /// Generation counter for the hard-cap guard: only the spawn belonging to the
 /// latest show may force-hide the window.
 static NOTIFY_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// One inline answer the card offers for a blocked gate.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct NotifyAction {
+    /// The wire value the click sends back: `allow` / `deny` for an approval,
+    /// the option's own text for a question answer.
+    pub id: String,
+    /// The button's label, already in the app's UI language (the main window
+    /// localises it — the card renders the payload and never looks a string
+    /// up).
+    pub label: String,
+    /// `danger` paints the label in `--c-danger` (a deny).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
+}
+
+/// The blocked wait a card can answer in place: an approval (`confirm`) or a
+/// single-question `todos ask` form. Present only when the ask is answerable in
+/// one click — a question that needs typing, a multi-question form, or a sudo
+/// ask whose password only the in-app dialog can collect come as plain
+/// click-to-open cards.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct NotifyGate {
+    /// The pending wait's request id — the reply commands match it, and the
+    /// card drops itself when the backend announces its close.
+    pub request_id: String,
+    /// The question a `todos ask` answer belongs to (the reply is a list of
+    /// `{id, value}`). Absent on an approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question_id: Option<String>,
+    /// Buttons in display order. The card draws the action row only when this
+    /// is non-empty.
+    pub actions: Vec<NotifyAction>,
+}
+
+/// Whether a card draws the inline-answer row. The window height and
+/// `notify.tsx`'s `.notify-card-actions` both key off this one condition.
+fn has_action_row(gate: Option<&NotifyGate>) -> bool {
+    gate.is_some_and(|g| !g.actions.is_empty())
+}
 
 #[derive(Serialize, Clone)]
 struct NotifyPayload {
@@ -76,6 +135,9 @@ struct NotifyPayload {
     /// hands it back to the webview so the click lands *on that conversation*
     /// instead of on whatever was open when the turn settled.
     session_id: Option<String>,
+    /// The blocked gate this card speaks for, when it is the card of one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gate: Option<NotifyGate>,
 }
 
 /// Create the notification card window, or return the existing one.
@@ -138,12 +200,17 @@ pub fn ensure_notify_window(app: &AppHandle) -> Result<WebviewWindow, String> {
 /// `session_id` is the conversation the card speaks for (`None` for a card a
 /// plugin raised): the click reads it back from the payload, so the card is the
 /// only place the id has to travel.
+///
+/// `gate` is the blocked wait the card can answer in place, if any: it selects
+/// the taller card size and the longer hard cap, and travels to the webview as
+/// part of the payload.
 pub(crate) async fn show_notify_card(
     app: AppHandle,
     title: String,
     body: String,
     kind: String,
     session_id: Option<String>,
+    gate: Option<NotifyGate>,
 ) -> Result<(), String> {
     // The card may not exist yet: the prewarm task creates it a few seconds
     // after startup, and an earlier toast creates it here. A freshly created
@@ -163,7 +230,20 @@ pub(crate) async fn show_notify_card(
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
     }
-    if let Err(err) = position_bottom_right(&app, &window) {
+    // A gate card is the taller of the card's two fixed sizes. Resize before
+    // placing, so the painted surface and the bottom-right corner agree.
+    let card_has_actions = has_action_row(gate.as_ref());
+    let height = if card_has_actions {
+        CARD_HEIGHT_ACTIONS
+    } else {
+        CARD_HEIGHT
+    };
+    if let Err(err) = window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+        CARD_WIDTH, height,
+    ))) {
+        eprintln!("notify: resize failed: {err}");
+    }
+    if let Err(err) = position_bottom_right(&app, &window, height) {
         // A stale position is better than no notification; leave the window
         // wherever it was (first run: the config's default position).
         eprintln!("notify: placement failed: {err}");
@@ -173,7 +253,7 @@ pub(crate) async fn show_notify_card(
         &app,
         NOTIFY_WINDOW,
         crate::events::NOTIFY_SHOW,
-        NotifyPayload { title, body, kind, session_id },
+        NotifyPayload { title, body, kind, session_id, gate },
     );
     // The card webview listens for `notify-show` to render; the window itself
     // is only the canvas. `show()` never activates it (tao uses
@@ -182,12 +262,19 @@ pub(crate) async fn show_notify_card(
     window.show().map_err(|e| e.to_string())?;
 
     // Insurance against a card webview that never answered (load failure, dev
-    // reload): the card is always gone after 30 s, hovered or not. A newer
-    // show bumps the generation, so only the latest card can be force-hidden.
+    // reload): the card is always gone after its cap, hovered or not. A gate
+    // card's wait can outlive a toast's 30 s — it gets the longer cap, and its
+    // own close usually ends it first. A newer show bumps the generation, so
+    // only the latest card can be force-hidden.
     let seq = NOTIFY_SEQ.fetch_add(1, Ordering::SeqCst);
     let handle = app.clone();
+    let cap = if card_has_actions {
+        GATE_HARD_CAP_SECS
+    } else {
+        TOAST_HARD_CAP_SECS
+    };
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        tokio::time::sleep(std::time::Duration::from_secs(cap)).await;
         if NOTIFY_SEQ.load(Ordering::SeqCst) != seq {
             return;
         }
@@ -282,11 +369,15 @@ pub fn apply_notify_backdrop(app: &AppHandle) -> Option<String> {
 
 /// Place the card at the bottom-right of the area it may occupy, so it reads
 /// like the system's own toast position.
-fn position_bottom_right(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
+fn position_bottom_right(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    height: f64,
+) -> Result<(), String> {
     let (right, bottom, extra_bottom) = crate::platform::card_work_area(app)?;
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
     let w = (CARD_WIDTH * scale).round() as i32;
-    let h = (CARD_HEIGHT * scale).round() as i32;
+    let h = (height * scale).round() as i32;
     let x = (right - MARGIN_RIGHT - w).max(0);
     let y = (bottom - extra_bottom - MARGIN_BOTTOM - h).max(0);
     window

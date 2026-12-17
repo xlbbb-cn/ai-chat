@@ -313,8 +313,10 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "refresh_notify_backdrop" => json_ok(crate::ipc::notify::refresh_notify_backdrop(caller.app()?.clone())),
         // `session_id` is optional over the bridge: a card that names a
         // conversation is opened by its click, a nameless one only restores
-        // the window.
-        "show_notify_card" => json_try(crate::ipc::notify::show_notify_card(caller.app()?.clone(), args.req("title")?, args.req("body")?, args.req("kind")?, args.opt("session_id")?).await),
+        // the window. A plugin's card carries no gate actions: the inline
+        // answers belong to the app's own pending gates, and a plugin cannot
+        // reach those.
+        "show_notify_card" => json_try(crate::ipc::notify::show_notify_card(caller.app()?.clone(), args.req("title")?, args.req("body")?, args.req("kind")?, args.opt("session_id")?, None).await),
         // ── open_target ──
         "open_web_target" => json_try(crate::ipc::open_target::open_web_target(caller.app()?.clone(), args.req("url")?)),
         "open_workspace_target" => json_try(crate::ipc::open_target::open_workspace_target(caller.app()?.clone(), caller.state()?, args.req("path")?, args.req("mode")?)),

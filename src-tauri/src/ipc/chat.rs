@@ -124,22 +124,24 @@ pub(crate) fn inject_user_message(
 
 #[tauri::command]
 pub(crate) fn confirm_command(
+    app: AppHandle,
     state: State<'_, AppState>,
     request_id: String,
     confirmed: bool,
     username: Option<String>,
     password: Option<String>,
 ) {
-    crate::confirm_command(state, request_id, confirmed, username, password)
+    crate::confirm_command(app, state, request_id, confirmed, username, password)
 }
 
 #[tauri::command]
 pub(crate) fn todo_ask_reply(
+    app: AppHandle,
     state: State<'_, AppState>,
     request_id: String,
     answers: Option<Vec<todos::TodoAskAnswer>>,
 ) {
-    crate::todo_ask_reply(state, request_id, answers)
+    crate::todo_ask_reply(app, state, request_id, answers)
 }
 
 #[tauri::command]
