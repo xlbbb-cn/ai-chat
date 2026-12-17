@@ -91,6 +91,13 @@ pub const CONFIRM_CLOSED: &str = "confirm-closed";
 pub const RISK_ASSESSMENT: &str = "risk-assessment";
 pub const SYNTAX_ERROR: &str = "syntax-error";
 
+// ─── Status bar (macOS menu bar item) ───────────────────────────────────────
+
+/// The menu bar rabbit's right click asked for a new conversation. Payload:
+/// none (`null`). The webview runs the same path as its New chat button — a
+/// running foreground turn is handed off to its driver, then the view resets.
+pub const TRAY_NEW_CHAT: &str = "tray-new-chat";
+
 // ─── Plugins ─────────────────────────────────────────────────────────────────
 
 /// One plugin instance changed state (`starting` / `ready` / `failed` /

@@ -290,7 +290,7 @@ fn announce_end(app: &AppHandle, turn: &LlmTurn) {
     // (see `turn::commands::stop_chat_completion`): a turn that is only
     // unwinding keeps its registry entry, and this is the step that closes the
     // window's running entry for good.
-    crate::events::emit(app, events::TURN_STATE, turn.turn_state(false));
+    super::emit_turn_state(app, turn, false);
 }
 
 /// Finish a turn whose owning task disappeared (see

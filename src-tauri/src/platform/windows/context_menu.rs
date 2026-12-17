@@ -20,7 +20,6 @@ use tauri::WebviewWindow;
 ///
 /// Call once per webview right after it is created: the settings object exists
 /// from that moment on and the change applies immediately.
-#[cfg(windows)]
 pub(crate) fn disable_default_context_menu(window: &WebviewWindow) {
     // Runtime check, not `#[cfg(not(debug_assertions))]`: `cargo check` always
     // compiles a debug profile, so a cfg'd-out COM call would not be
@@ -42,8 +41,3 @@ pub(crate) fn disable_default_context_menu(window: &WebviewWindow) {
         }
     });
 }
-
-/// No-op off Windows: WKWebView / WebKitGTK are covered by the page-level
-/// guard in `src/utils/contextMenu.ts` (both entries import it).
-#[cfg(not(windows))]
-pub(crate) fn disable_default_context_menu(_window: &WebviewWindow) {}

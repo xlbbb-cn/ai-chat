@@ -12,11 +12,12 @@
 //! drawn by Windows and could not carry either the app's glass look or the
 //! card's artwork.
 //!
-//! Windows paints the backdrop with the same Acrylic recipe as the main
-//! window (`crate::apply_window_backdrop`); macOS gets a real vibrancy view
-//! (a toast card is exactly the transient surface the material is for); Linux
-//! has no compositor API to ask, so the card falls back to the painted wash
-//! (`data-glass-fallback`), like the main frame does.
+//! The card's own backdrop is `crate::platform::apply_card_backdrop`: Windows
+//! paints it with the same Acrylic recipe as the main window and rounds the
+//! window, macOS gets a `Popover` vibrancy view (a toast card is exactly the
+//! transient surface the material is for), and Linux has no compositor API to
+//! ask, so the card falls back to the painted wash (`data-glass-fallback`),
+//! like the main frame does.
 //!
 //! Behaviour contract:
 //! - the window never steals focus on show (`focus: false` + a hidden show)
@@ -62,10 +63,6 @@ const CARD_HEIGHT: f64 = 82.0;
 /// Gap between the card and the work-area edges (physical px).
 const MARGIN_RIGHT: i32 = 12;
 const MARGIN_BOTTOM: i32 = 12;
-/// Extra bottom margin on macOS / Linux, where no work-area query exists —
-/// covers a bottom dock / panel without pretending to measure one.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-const SHELL_MARGIN_BOTTOM: i32 = 48;
 /// Generation counter for the hard-cap guard: only the spawn belonging to the
 /// latest show may force-hide the window.
 static NOTIFY_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -126,10 +123,10 @@ pub fn ensure_notify_window(app: &AppHandle) -> Result<WebviewWindow, String> {
         .always_on_top(true)
         .build()
         .map_err(|e| e.to_string())?;
-    // Release only (see `webview_menu`): a toast whose right-click offered
-    // "Reload", "Save as…" and "Inspect" would be the last browser surface left
-    // in the app.
-    crate::webview_menu::disable_default_context_menu(&window);
+    // Release only (see `platform/windows/context_menu.rs`): a toast whose
+    // right-click offered "Reload", "Save as…" and "Inspect" would be the last
+    // browser surface left in the app.
+    crate::platform::disable_default_context_menu(&window);
     Ok(window)
 }
 
@@ -245,43 +242,6 @@ pub(crate) fn refresh_notify_backdrop(app: AppHandle) -> Option<String> {
     apply_notify_backdrop(&app)
 }
 
-/// Round the card window the way Windows 11 rounds every app window — the
-/// main frame included: `DWMWCP_ROUND` clips the window, and the Acrylic
-/// backdrop it carries, at the system's own corner radius (the `--r-toast`
-/// value in `src/App.css`, which the painted frame also uses). Without it the
-/// frameless card (`shadow: false`, no WS_THICKFRAME) stays square and the
-/// backdrop sheet pokes out past the painted frame's rounded corners. Older
-/// Windows refuses the attribute and changes nothing; the painted `--r-toast`
-/// corner remains.
-#[cfg(target_os = "windows")]
-fn round_window(window: &WebviewWindow) {
-    use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::Graphics::Dwm::{
-        DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-        DWM_WINDOW_CORNER_PREFERENCE,
-    };
-
-    // Tauri's `HWND` may be a different windows-sys revision's type; bridge
-    // through `usize` the same way `work_area_bottom_right` does.
-    let Some(hwnd) = window
-        .hwnd()
-        .ok()
-        .map(|h| h.0 as usize as *mut core::ffi::c_void)
-    else {
-        return;
-    };
-    let hwnd: HWND = hwnd;
-    let preference: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND;
-    unsafe {
-        DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
-            &preference as *const DWM_WINDOW_CORNER_PREFERENCE as *const core::ffi::c_void,
-            std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
-        );
-    }
-}
-
 /// Apply the frosted-glass backdrop to the notification window (idempotent)
 /// and write the matching attribute into its document.
 ///
@@ -290,13 +250,6 @@ fn round_window(window: &WebviewWindow) {
 /// on the spot.
 pub fn apply_notify_backdrop(app: &AppHandle) -> Option<String> {
     let window = app.get_webview_window(NOTIFY_WINDOW)?;
-    // The card asks for the OS's own corner (`DWMWCP_ROUND`, 8px — `--r-toast`),
-    // which the main frame does not have: the frame is frameless and paints its
-    // 4px itself (`--r-window`), while the card's artwork is drawn to the 8px
-    // the compositor gives it. Safe to repeat on every backdrop refresh — each
-    // backend clears before it applies (see the macOS block below).
-    #[cfg(target_os = "windows")]
-    round_window(&window);
     let (level, dark) = {
         let state = app.try_state::<crate::AppState>()?;
         let config = crate::util::lock_recover(&state.config);
@@ -308,40 +261,12 @@ pub fn apply_notify_backdrop(app: &AppHandle) -> Option<String> {
             config.theme.as_deref() == Some("dark"),
         )
     };
-    // Windows carries the main window's recipe over; Linux answers `None`
-    // (fallback wash). macOS picks its own material below — a toast is a
-    // popover, not a window, and it must not stack the frame's
-    // `UnderWindowBackground` sheet underneath its own.
-    #[cfg(not(target_os = "macos"))]
-    let kind = crate::apply_window_backdrop(&window, &level, dark);
-    #[cfg(target_os = "macos")]
-    let kind = {
-        use window_vibrancy::{
-            apply_vibrancy, clear_vibrancy, NSVisualEffectMaterial, NSVisualEffectState,
-        };
-        // `dark` re-tints the Windows Acrylic sheet; the material here follows
-        // the app appearance, which the main frame pins.
-        let _ = dark;
-        // Cleared first, so a refresh never stacks a second sheet, and so "off"
-        // leaves nothing behind (same intent as the Windows branch).
-        let _ = clear_vibrancy(&window);
-        if level == "off" {
-            None
-        } else {
-            apply_vibrancy(
-                &window,
-                NSVisualEffectMaterial::Popover,
-                Some(NSVisualEffectState::FollowsWindowActiveState),
-                // `--r-toast` — the card's painted corner, and the corner the
-                // card window itself is rounded to (the main frame paints its
-                // own: `FRAME_CORNER_RADIUS`), so the material's corner is the
-                // painted corner.
-                Some(crate::WINDOW_CORNER_RADIUS),
-            )
-            .ok()
-            .map(|()| "vibrancy")
-        }
-    };
+    // Each platform answers its own card material (`platform::apply_card_backdrop`):
+    // Windows carries the main window's Acrylic recipe over and rounds the card
+    // window, macOS picks `Popover` (a toast is a popover, not a window — it
+    // must not stack the frame's `UnderWindowBackground` sheet underneath its
+    // own), Linux answers `None` (fallback wash).
+    let kind = crate::platform::apply_card_backdrop(&window, &level, dark);
     let script = match kind {
         Some(k) => format!(
             "document.documentElement.setAttribute('data-vibrancy','{k}');\
@@ -358,7 +283,7 @@ pub fn apply_notify_backdrop(app: &AppHandle) -> Option<String> {
 /// Place the card at the bottom-right of the area it may occupy, so it reads
 /// like the system's own toast position.
 fn position_bottom_right(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
-    let (right, bottom, extra_bottom) = work_area_bottom_right(app)?;
+    let (right, bottom, extra_bottom) = crate::platform::card_work_area(app)?;
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
     let w = (CARD_WIDTH * scale).round() as i32;
     let h = (CARD_HEIGHT * scale).round() as i32;
@@ -369,52 +294,3 @@ fn position_bottom_right(app: &AppHandle, window: &WebviewWindow) -> Result<(), 
         .map_err(|e| e.to_string())
 }
 
-/// Global-physical bottom-right corner of the usable area, plus any extra
-/// margin the platform shell needs at the bottom.
-///
-/// Windows asks the nearest monitor of the main window for its real work area
-/// (taskbar excluded) through `GetMonitorInfoW`; macOS / Linux get the full
-/// monitor bounds and shave a fixed band for the dock / panel.
-#[cfg(target_os = "windows")]
-fn work_area_bottom_right(app: &AppHandle) -> Result<(i32, i32, i32), String> {
-    use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-    };
-
-    // Tauri's `HWND` may be a different windows-sys revision's type; bridge
-    // through `usize` so the cast works for both the isize and the pointer
-    // spelling.
-    let hwnd = app
-        .get_webview_window("main")
-        .and_then(|w| w.hwnd().ok())
-        .map(|h| h.0 as usize as *mut core::ffi::c_void)
-        .ok_or_else(|| "main window handle unavailable".to_string())?;
-    let hwnd: HWND = hwnd;
-    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
-    if monitor.is_null() {
-        return Err("no monitor for the main window".to_string());
-    }
-    let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
-    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-    if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
-        return Err("GetMonitorInfoW failed".to_string());
-    }
-    Ok((info.rcWork.right, info.rcWork.bottom, 0))
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-fn work_area_bottom_right(app: &AppHandle) -> Result<(i32, i32, i32), String> {
-    let monitor = app
-        .get_webview_window("main")
-        .and_then(|w| w.current_monitor().ok().flatten())
-        .or_else(|| app.primary_monitor().ok().flatten())
-        .ok_or_else(|| "no monitor information".to_string())?;
-    let pos = monitor.position();
-    let size = monitor.size();
-    Ok((
-        pos.x + size.width as i32,
-        pos.y + size.height as i32,
-        SHELL_MARGIN_BOTTOM,
-    ))
-}

@@ -74,6 +74,18 @@ use tauri::AppHandle;
 use crate::{events, AppConfig};
 use guard::{BudgetStop, TurnBudget};
 
+/// Publish one turn's state: the `turn-state` event plus the platform hooks
+/// that follow it (the macOS menu bar badge counts the sessions it leaves
+/// running). Every publisher — the start in `llm_complete`, the Stop button in
+/// `commands`, the end in `lifecycle` — goes through here so the badge, the
+/// History panel and the toolbar counter always agree; the payload constructor
+/// stays [`LlmTurn::turn_state`].
+pub(crate) fn emit_turn_state(app: &AppHandle, turn: &LlmTurn, running: bool) {
+    let payload = turn.turn_state(running);
+    crate::events::emit(app, events::TURN_STATE, payload.clone());
+    crate::platform::note_turn_state(app, &payload);
+}
+
 /// The base every chat turn runs on. See the module docs.
 ///
 /// Cheap to share (`Arc<LlmTurn>`): the loop, the tool dispatcher and the

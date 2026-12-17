@@ -671,7 +671,7 @@ async fn run_turn_task(
         }
     }
 
-    crate::events::emit(&app, crate::events::TURN_STATE, turn.turn_state(true));
+    crate::turn::emit_turn_state(&app, &turn, true);
 
     let result = run_chat_turn(
         app.clone(),

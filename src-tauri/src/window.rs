@@ -1,5 +1,8 @@
 // Extracted from `lib.rs`. Kept reachable as `crate::<Name>` through the
 // re-exports in `lib.rs`, so no caller changed.
+//
+// Window-level OS integration (backdrops, the card's work area, the context
+// menu switch, the macOS status bar) lives in `crate::platform`.
 use serde::Deserialize;
 use std::fs;
 use std::path::PathBuf;
@@ -54,7 +57,7 @@ pub(crate) fn persisted_single_instance(identifier: &str) -> bool {
 /// thread from a `WM_COPYDATA` handler, where Tauri dispatches window messages
 /// inline. Windows lets `set_focus` succeed because the second instance hands
 /// over the foreground right (`AllowSetForegroundWindow`) before the plugin
-/// exits it.
+/// exits it. The macOS menu bar status item uses it too (`platform/macos/status_bar.rs`).
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[allow(dead_code)] // release-only: debug builds never register the plugin
 pub(crate) fn focus_main_window(app: &AppHandle) {
@@ -68,171 +71,6 @@ pub(crate) fn focus_main_window(app: &AppHandle) {
 }
 
 // ─── Window backdrop (frosted glass) ─────────────────────────────────────────
-
-/// Paint the window-level backdrop for one frosted-glass level and report what
-/// ended up in effect.
-///
-/// A webview can blur only its own pixels, so the desktop seen *through* the
-/// window can only be blurred by the compositor: Mica on Windows 11, Acrylic
-/// on Windows 10 (where the Mica call fails) and an `NSVisualEffectView` sheet
-/// on macOS. The returned kind is what the frontend writes to
-/// `<html data-vibrancy>`; `None` means no backdrop is in effect and the app
-/// keeps its opaque canvas — which is also the only safe answer on a platform
-/// without a supported backdrop, because a transparent window with nothing
-/// behind it would show the raw, unblurred desktop.
-///
-/// The backdrop itself stays nearly colourless: the density of each level
-/// lives in `--c-window` (`src/App.css`), so every backend lands on the same
-/// contrast and the level can be changed without touching the native side.
-#[cfg(target_os = "windows")]
-pub(crate) fn apply_window_backdrop(
-    window: &tauri::WebviewWindow,
-    level: &str,
-    dark: bool,
-) -> Option<&'static str> {
-    use window_vibrancy::{apply_acrylic, apply_mica, clear_acrylic, clear_mica};
-
-    if level == "off" {
-        // Clear both, so switching the switch off never leaves the previous
-        // backdrop behind on a host that only supports one of them.
-        let _ = clear_mica(window);
-        let _ = clear_acrylic(window);
-        return None;
-    }
-
-    // Acrylic before Mica, deliberately. Mica only samples the wallpaper, so
-    // against a plain background the frame reads as a flat pane — the glass
-    // this app sells is "what is behind the window is blurred", and that is
-    // DWMSBT_TRANSIENTWINDOW (Acrylic), the same backdrop the Windows 11
-    // flyouts use. `apply_mica` still runs first for its side effect: it is
-    // the only call that sets DWMWA_USE_IMMERSIVE_DARK_MODE, which makes the
-    // Acrylic tint follow the *app* theme instead of the system one, and the
-    // Acrylic call then replaces the Mica backdrop it left behind.
-    let mica = apply_mica(window, Some(dark)).is_ok();
-    // The colour only reaches the legacy Windows 10 v1809+ path; the Windows
-    // 11 system backdrop is tinted by the OS, so this stays a light wash.
-    let tint: (u8, u8, u8, u8) = if dark {
-        (18, 18, 18, 120)
-    } else {
-        (250, 250, 250, 120)
-    };
-    if apply_acrylic(window, Some(tint)).is_ok() {
-        return Some("acrylic");
-    }
-    if mica {
-        return Some("mica");
-    }
-    None
-}
-
-/// The desktop toast's corner radius — `--r-toast: 8px` in `src/App.css`.
-///
-/// The card is the one window the app asks DWM to round (`round_window` in
-/// `notify.rs`, `DWMWCP_ROUND`), and 8px is the OS's own radius there, so the
-/// card's painted corner, its backdrop and its window silhouette share one
-/// corner. The main frame is not in this class — see `FRAME_CORNER_RADIUS`.
-#[cfg(target_os = "macos")]
-pub(crate) const WINDOW_CORNER_RADIUS: f64 = 8.0;
-
-/// The main frame's corner radius — `--r-window: 4px` in `src/App.css`.
-///
-/// A frameless window has no OS-drawn corner (Windows leaves it square; DWM
-/// rounds only the toast above), so the frame's silhouette is painted by the
-/// webview: `<html data-window="frame">` clips the whole window with
-/// `clip-path: inset(0 round var(--r-window))`
-/// (`docs/agents/interface-design.md` → *Radii*). macOS is the one platform
-/// where a *native* surface carries a corner too — the vibrancy sheet sits
-/// behind the webview — so the sheet is told the same value; otherwise 4px of
-/// its arc would show outside the painted corner.
-#[cfg(target_os = "macos")]
-pub(crate) const FRAME_CORNER_RADIUS: f64 = 4.0;
-
-/// macOS twin of the Windows backdrop above: AppKit's `NSVisualEffectView`.
-///
-/// The frame is transparent on macOS only because `macos-private-api` is on
-/// (`tauri` feature in `Cargo.toml` + `app.macOSPrivateApi` in
-/// `tauri.conf.json`, which compiles wry's private `drawsBackground` KVC off);
-/// this sheet is what the `--c-window` tint then sits on.
-#[cfg(target_os = "macos")]
-pub(crate) fn apply_window_backdrop(
-    window: &tauri::WebviewWindow,
-    level: &str,
-    dark: bool,
-) -> Option<&'static str> {
-    use window_vibrancy::{
-        apply_vibrancy, clear_vibrancy, NSVisualEffectMaterial, NSVisualEffectState,
-    };
-
-    // The material takes its tone from the *app appearance*, not from this
-    // app's own light/dark switch (a CSS decision), so a forced dark theme over
-    // a light system would sit on a light-tinted blur. Pinning the appearance is
-    // the macOS counterpart of what `apply_mica` does in the Windows branch
-    // (`DWMWA_USE_IMMERSIVE_DARK_MODE`). Theme is app-wide on macOS.
-    //
-    // Pinned only for an explicit `light` / `dark` choice. Under `auto` — the
-    // default, and what a config with no `theme` means — the appearance has to
-    // stay unset: the webview's `prefers-color-scheme` inherits from it, and the
-    // OS-follow listener in `App.tsx` reads that query, so a pinned appearance
-    // would freeze the app at the value it was pinned with.
-    let explicit = matches!(
-        window
-            .app_handle()
-            .try_state::<crate::AppState>()
-            .and_then(|state| crate::util::lock_recover(&state.config).theme.clone())
-            .as_deref(),
-        Some("dark") | Some("light")
-    );
-    let _ = window.set_theme(if explicit {
-        Some(if dark {
-            tauri::Theme::Dark
-        } else {
-            tauri::Theme::Light
-        })
-    } else {
-        None
-    });
-
-    // `apply_vibrancy` inserts one more sheet per call and the level is re-applied
-    // on every live preview and theme change, so clear first: the call is O(1)
-    // and returns `Ok(false)` when nothing was there.
-    let _ = clear_vibrancy(window);
-    if level == "off" {
-        // Same intent as the Windows branch: "off" leaves no previous backdrop
-        // behind.
-        return None;
-    }
-
-    // `UnderWindowBackground` blurs what is *behind the window* — the desktop
-    // and any window under it — which is the promise the frame's glass makes
-    // (`WindowBackground` reads as a lighter window fill and `HudWindow` forces
-    // its own dark tone). The state follows the window, so an inactive app
-    // greys out the way the system's own glass does; the density per level
-    // stays in `--c-window`, exactly as on Windows.
-    apply_vibrancy(
-        window,
-        NSVisualEffectMaterial::UnderWindowBackground,
-        Some(NSVisualEffectState::FollowsWindowActiveState),
-        // A frameless macOS window is not rounded by the OS, so the sheet
-        // carries the radius and the silhouette matches the painted frame
-        // (`--r-window`, clipped on `<html>` in `src/App.css`).
-        Some(FRAME_CORNER_RADIUS),
-    )
-    .ok()
-    .map(|()| "vibrancy")
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
-pub(crate) fn apply_window_backdrop(
-    _window: &tauri::WebviewWindow,
-    _level: &str,
-    _dark: bool,
-) -> Option<&'static str> {
-    // No window backdrop on Linux: the config promises a glass level, not a
-    // platform feature — the blur behind a window belongs to the WM (KWin and
-    // Hyprland ship one, GNOME/Mutter ships none) and a transparent window with
-    // no backdrop would show the desktop unblurred behind the chrome.
-    None
-}
 
 /// Re-apply the window backdrop for a frosted-glass level (`off`, `subtle`,
 /// `standard`, `strong`) and the theme it should match.
@@ -249,7 +87,7 @@ pub(crate) fn set_window_vibrancy(
     // The notification card follows the same glass level / theme tint; the
     // fire-and-forget result only feeds the card's own attribute handling.
     crate::notify::apply_notify_backdrop(window.app_handle());
-    apply_window_backdrop(&window, &level, dark).map(str::to_string)
+    crate::platform::apply_window_backdrop(&window, &level, dark).map(str::to_string)
 }
 
 /// Create the one visible window.
@@ -268,9 +106,9 @@ pub(crate) fn create_main_window(
         .decorations(false)
         .shadow(true)
         // Transparent on all three desktops, so the frame's glass has a native
-        // backdrop to show through (`apply_window_backdrop`). On macOS the call
-        // only exists because the `macos-private-api` feature is on; without it
-        // this line is a compile error there, not a fallback.
+        // backdrop to show through (`crate::platform::apply_window_backdrop`).
+        // On macOS the call only exists because the `macos-private-api` feature
+        // is on; without it this line is a compile error there, not a fallback.
         .transparent(true)
         .build()
 }

@@ -1,0 +1,16 @@
+//! Windows-specific code: window glass (`backdrop.rs`) and the WebView2
+//! context menu switch (`context_menu.rs`).
+
+mod backdrop;
+mod context_menu;
+
+pub(crate) use backdrop::{apply_card_backdrop, apply_window_backdrop, card_work_area};
+pub(crate) use context_menu::disable_default_context_menu;
+
+use tauri::AppHandle;
+
+/// No status bar item on Windows yet; the facade stays callable.
+pub(crate) fn setup_status_bar(_app: &AppHandle) {}
+
+/// No status bar item yet, so nothing tracks the running count.
+pub(crate) fn note_turn_state(_app: &AppHandle, _state: &crate::events::TurnState) {}

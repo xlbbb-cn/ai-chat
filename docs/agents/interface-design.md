@@ -233,7 +233,7 @@ the palette its canvas in the second (see *Chat transcript*). Its fill follows
 
 A webview can only blur its own pixels, so the desktop seen **through** the
 window is blurred by the compositor's **Acrylic** backdrop (`window-vibrancy`,
-applied by `apply_window_backdrop` in `src-tauri/src/lib.rs`): the Windows 11
+applied by `apply_window_backdrop` in `src-tauri/src/platform/`): the Windows 11
 system backdrop `DWMSBT_TRANSIENTWINDOW` on 11, the v1809 accent blur on
 Windows 10. Acrylic, not Mica, on purpose — Mica only samples the wallpaper, so
 against a plain background the frame reads as the flat pane it was before,

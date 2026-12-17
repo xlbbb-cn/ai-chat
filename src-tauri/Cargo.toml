@@ -84,7 +84,8 @@ windows-sys = { version = "0.59", features = ["Win32_Globalization", "Win32_Stor
 # is behind the window, and App.css tints it. `apply_mica` only exists on
 # Windows 11, so `apply_window_backdrop` in lib.rs falls back to Acrylic.
 window-vibrancy = "0.8"
-# Release builds turn WebView2's own right-click menu off (`webview_menu.rs`).
+# Release builds turn WebView2's own right-click menu off
+# (`platform/windows/context_menu.rs`).
 # The version has to track the one wry links against (0.38.x today): its COM
 # interfaces are handed straight across to `PlatformWebview::controller`, so a
 # bump that wry did not take is a type error rather than a silent no-op.
@@ -92,11 +93,15 @@ webview2-com = "0.38"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Real vibrancy behind the frosted-glass surfaces: an `NSVisualEffectView`
-# sheet for the main frame (`apply_window_backdrop` in lib.rs — the counterpart
-# of Windows' DWM Acrylic) and a `Popover` sheet for the notification card
-# (`notify.rs`). The crate compiles on macOS only here — Linux is unsupported
-# and must not pull it in.
+# sheet for the main frame (`platform/macos/backdrop.rs` — the counterpart of
+# Windows' Acrylic) and a `Popover` sheet for the notification card. The crate
+# compiles on macOS only here — Linux is unsupported and must not pull it in.
 window-vibrancy = "0.8"
+# The macOS menu bar status item (`platform/macos/status_bar.rs`): Tauri's tray
+# API behind the `tray-icon` feature. Declared on the macOS target so the
+# Windows / Linux builds do not compile the tray crate at all; Cargo unions the
+# features with the global `tauri` dependency above on macOS.
+tauri = { version = "2", features = ["tray-icon"] }
 
 [target.'cfg(unix)'.dependencies]
 # Whole-process-group kill for cancelled/timed-out CLI agents (`process_group`).

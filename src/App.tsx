@@ -815,6 +815,10 @@ export default function App() {
   // before the resume action exists; the notice reads the action through this
   // ref so a click always runs the current one instead of a stale render's.
   const continueUnfinishedRef = useRef<() => void>(() => {});
+  // The macOS menu bar item's right click asks for a new conversation
+  // (`tray-new-chat`); its listener is mounted once, so it reads the current
+  // `clearChat` through this ref instead of re-subscribing on every render.
+  const newChatRef = useRef<() => void>(() => {});
   // Newest published release; shared by the startup banner and the update dialog.
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updatePanelOpen, setUpdatePanelOpen] = useState(false);
@@ -3217,6 +3221,19 @@ export default function App() {
       // A window that was empty before the merge knows nothing about what is
       // above it; anything else keeps its own answer.
       if (windowCountRef.current === 0) setHasEarlier(page.has_more);
+    });
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, []);
+
+  // The macOS menu bar rabbit's right-click menu (New Chat): the backend
+  // already brought the window forward; run the same path as the New chat
+  // button (a running foreground turn is handed off to its driver, then the
+  // view resets).
+  useEffect(() => {
+    const unlisten = listen("tray-new-chat", () => {
+      void newChatRef.current();
     });
     return () => {
       unlisten.then((fn) => fn());
@@ -5911,6 +5928,8 @@ export default function App() {
     }
     resetConversation();
   }
+  // Latest `clearChat` for the mount-once `tray-new-chat` listener.
+  newChatRef.current = clearChat;
 
   // ── Multi-session: visible-session gating ────────────────────────────────
   // The composer serves whichever conversation is visible. A session whose

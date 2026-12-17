@@ -77,8 +77,20 @@ src-tauri/
   src/lib.rs               # module list, apply_config, menu actions, `run()` wiring
   src/config.rs            # AppConfig / ModelSettings / SecurityConfig / VoiceConfig model
   src/state.rs             # AppState, ConfirmState (per-conversation gate)
-  src/window.rs            # single-instance probe, window backdrop, create_main_window
-                           #   (re-exported from lib.rs as `crate::X`, paths unchanged)
+  src/window.rs            # single-instance probe, focus_main_window, create_main_window,
+                           #   set_window_vibrancy (re-exported from lib.rs as `crate::X`)
+  src/platform/            # platform-specific code, one folder per OS; `mod.rs` is the
+                           #   facade every caller uses (apply_window_backdrop /
+                           #   apply_card_backdrop / card_work_area /
+                           #   disable_default_context_menu / setup_status_bar /
+                           #   note_turn_state), dispatched by `cfg(target_os)`
+    macos/                 #   backdrop.rs (NSVisualEffectView main frame + Popover card),
+                           #     status_bar.rs (menu bar rabbit: blink, running-session
+                           #     badge, left click focuses / right-click menu New Chat + Quit,
+                           #     labels following config.language)
+    windows/               #   backdrop.rs (Acrylic / Mica, DWM card rounding, monitor
+                           #     work area), context_menu.rs (WebView2 context menu off)
+    linux/                 #   no window backdrop; monitor work area + dock margin; no-ops
   src/events.rs            # event-name constants + payload structs (push IPC contract)
   src/ipc/                 # thin #[tauri::command] layer, one module per domain
     app.rs config.rs chat.rs evolution.rs history.rs skills.rs experiences.rs
@@ -186,8 +198,6 @@ src-tauri/
   src/logger.rs            # file + println AppLogger (dated app-<date>.log; the
                           #   plugin-manager window's [plugin-window] trace goes
                           #   through it too, not to a temp file)
-  src/webview_menu.rs      # release-only: the webview's own context menu off
-                           #   (WebView2 settings on Windows, page guard elsewhere)
   src/html_pdf.rs          # exports → PDF: headless Chromium (Edge/Chrome),
                            #   private profile per run, polls the file for %%EOF
   capabilities/default.json

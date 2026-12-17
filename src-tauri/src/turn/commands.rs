@@ -46,7 +46,7 @@ pub(crate) fn stop_chat_completion(
     // composer was already back to Send. The turn's own terminal event repeats
     // this payload; the webview settles an entry once, so the repeat is a no-op.
     if let Some(turn) = &stopping {
-        crate::events::emit(&app, events::TURN_STATE, turn.turn_state(false));
+        crate::turn::emit_turn_state(&app, turn, false);
     }
     // Background tasks must die immediately, not at the next loop iteration:
     // a foreground tool may still be blocking the turn. Only this session's

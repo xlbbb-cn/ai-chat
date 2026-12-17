@@ -21,15 +21,13 @@ pub use config::{
     SELF_EVOLUTION_REQUIRED_TOOLS, TOOL_ID_MIGRATIONS, WORKSPACE_HISTORY_LIMIT,
 };
 pub use state::{AppState, ConfirmPending, ConfirmState, TodoAskPending, ToolConfirmation};
+// Window-level OS integration (backdrops, the notification card's work area,
+// the context-menu switch, the macOS status bar) lives in `crate::platform`,
+// one folder per OS.
+use platform::apply_window_backdrop;
 use window::{
-    app_data_dir_before_tauri, apply_window_backdrop, create_main_window, focus_main_window,
-    persisted_single_instance,
+    app_data_dir_before_tauri, create_main_window, focus_main_window, persisted_single_instance,
 };
-// `WINDOW_CORNER_RADIUS` only exists on macOS (`window.rs`): the toast card is
-// the one surface whose corner the material must match, and only the macOS
-// backdrop branch in `notify.rs` reads it.
-#[cfg(target_os = "macos")]
-pub(crate) use window::WINDOW_CORNER_RADIUS;
 pub(crate) use window::set_window_vibrancy;
 pub mod agents;
 mod background;
@@ -60,6 +58,7 @@ pub mod model_metadata;
 mod notify;
 mod open_target;
 mod pdf_mentions;
+mod platform;
 mod plugins;
 mod process_guard;
 mod prompt;
@@ -77,7 +76,6 @@ mod update;
 // historical `crate::turn_guard` path stays valid for every caller.
 pub(crate) use turn::guard as turn_guard;
 mod util;
-mod webview_menu;
 mod workspace;
 mod workspace_files;
 
@@ -1535,11 +1533,17 @@ pub fn run() {
 
             // Right-click: WebView2's own menu is a browser surface — reload,
             // save the page, Inspect — and has no place in a shipped build.
-            // Release only (see `webview_menu`); `tauri dev` keeps it, because
-            // Inspect is the only way into a running page.
+            // Release only (see `platform/windows/context_menu.rs`); `tauri dev`
+            // keeps it, because Inspect is the only way into a running page.
             if let Some(win) = app.get_webview_window("main") {
-                webview_menu::disable_default_context_menu(&win);
+                crate::platform::disable_default_context_menu(&win);
             }
+
+            // The macOS menu bar status item (the blinking rabbit: left click
+            // focuses the window, right click starts a new conversation, the
+            // badge counts running sessions). Primary instance only; no-op on
+            // the other desktops.
+            platform::setup_status_bar(app.handle());
 
             // Warmup: auto-start all enabled stdio MCP servers
             {
