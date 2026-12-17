@@ -1054,7 +1054,7 @@ pub(crate) async fn build_turn_tools(
     enabled_agents: &[agents::SubAgent],
     // The turn base's private MCP pool: stdio servers are spawned into it, so
     // two concurrent turns never share a server process.
-    mcp_pool: &tokio::sync::Mutex<crate::mcp::McpSession>,
+    mcp_pool: &crate::mcp::McpSession,
     mcp_owner: &str,
 ) -> (
     Vec<Value>,
@@ -1098,10 +1098,7 @@ pub(crate) async fn build_turn_tools(
         // the names are resolved once every server has answered.
         let mut adapted: Vec<(mcp::McpServer, String, serde_json::Value)> = Vec::new();
         for server in enabled_servers.iter() {
-            let listed = {
-                let mut pool = mcp_pool.lock().await;
-                mcp::get_server_tools_in(state, &mut pool, server, mcp_owner).await
-            };
+            let listed = mcp::get_server_tools_in(state, mcp_pool, server, mcp_owner).await;
             match listed {
                 Ok(server_tools) => {
                     for tool in server_tools {
@@ -1994,6 +1991,10 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
     // the slowest sibling, and the row would report a duration the tool never
     // took.
     let mut elapsed_ms: Vec<u64> = vec![0; planned.len()];
+    // What each call produced, measured the moment it finished. The settle
+    // pass reads it for the snapshot row instead of measuring the same text a
+    // second time.
+    let mut outcomes: Vec<Option<tools::outcome::ToolOutcome>> = vec![None; planned.len()];
     let max_parallel = if config.parallel_tools {
         config
             .max_parallel_tools
@@ -2001,10 +2002,16 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
     } else {
         1
     };
-    let modes: Vec<tools::batch::CallMode> = planned
+    // A blocked call never runs, so it must not split a concurrent segment
+    // either: only the calls that will really run take part in the plan, and
+    // `live` maps a plan position back to its `tool_calls` index.
+    let live: Vec<usize> = (0..planned.len())
+        .filter(|&index| planned[index].blocked.is_none())
+        .collect();
+    let modes: Vec<tools::batch::CallMode> = live
         .iter()
-        .map(|call| {
-            if call.concurrent {
+        .map(|&index| {
+            if planned[index].concurrent {
                 tools::batch::CallMode::Concurrent
             } else {
                 tools::batch::CallMode::Barrier
@@ -2014,34 +2021,46 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
     let segments = tools::batch::plan_segments(&modes);
     let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
 
+    // Measure one call that ran and settle its row.
+    //
+    // The outcome is measured before anything appends to the result (the
+    // budget and disabled-tool notices are prose about the turn, not the
+    // tool's output, and must not become the row's error line). The row is
+    // closed here, when the call finishes, rather than in the settle pass:
+    // with several calls in flight a fast sibling used to keep its "running"
+    // row until the slowest call of the whole round returned.
+    let settle_row = |call: &PlannedCall,
+                      result: &crate::tools::ToolResult,
+                      elapsed: u64,
+                      cancelled: bool|
+     -> tools::outcome::ToolOutcome {
+        let outcome = tools::outcome::measure(&call.name, &call.parsed, result, elapsed);
+        // A sub-agent owns its own task row (`agent-task-*`) and a
+        // background-routed call owns the `background-task-state` row: neither
+        // may gain a settled "tool" twin. `has_row` is false for both (and for
+        // a blocked call, which never ran).
+        if call.has_row {
+            let failed = result.counts_as_failure(cancelled);
+            tools::emit_tool_call_done(
+                &app,
+                Some(&session_id),
+                &call.id,
+                &call.name,
+                call.action.as_deref(),
+                !failed,
+                &outcome,
+            );
+        }
+        outcome
+    };
+
     for segment in segments {
         if turn_cancelled.load(Ordering::SeqCst) {
             break;
         }
-        let runnable: Vec<usize> = segment
-            .clone()
-            .filter(|&index| planned[index].blocked.is_none())
-            .collect();
+        let runnable: Vec<usize> = segment.clone().map(|position| live[position]).collect();
         if runnable.is_empty() {
             continue;
-        }
-
-        // Queued → running, for the whole segment before its calls start: a
-        // barrier that sat behind its concurrent siblings stops saying
-        // "queued" exactly when it becomes its turn, and the row's timer
-        // starts from the moment the tool really began.
-        for &index in &runnable {
-            let call = &planned[index];
-            if call.has_row {
-                tools::emit_tool_call_start(
-                    &app,
-                    &session_id,
-                    call.id.as_str(),
-                    &call.name,
-                    call.action.as_deref(),
-                    &call.label,
-                );
-            }
         }
 
         // One call at a time: a barrier, a single-call segment, or a user
@@ -2061,6 +2080,20 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
                     break;
                 }
                 let call = &planned[index];
+                // Queued → running at the moment the call really begins: a
+                // barrier that sat behind its concurrent siblings stops saying
+                // "queued" when it becomes its turn, and the row's timer
+                // starts from here.
+                if call.has_row {
+                    tools::emit_tool_call_start(
+                        &app,
+                        &session_id,
+                        call.id.as_str(),
+                        &call.name,
+                        call.action.as_deref(),
+                        &call.label,
+                    );
+                }
                 let started = std::time::Instant::now();
                 let result = if call.name == "use_skill" {
                     let (text, context) = load_skill_for_call(
@@ -2100,46 +2133,75 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
                     )
                     .await
                 };
-                elapsed_ms[index] = started.elapsed().as_millis() as u64;
+                let elapsed = started.elapsed().as_millis() as u64;
+                elapsed_ms[index] = elapsed;
+                outcomes[index] = Some(settle_row(
+                    call,
+                    &result,
+                    elapsed,
+                    turn_cancelled.load(Ordering::SeqCst),
+                ));
                 results[index] = Some(result);
             }
             continue;
         }
 
-        for chunk in runnable.chunks(max_parallel) {
-            // Same rule between chunks: the calls already in flight finish (they
-            // were started before the click), the rest never start.
-            if turn_cancelled.load(Ordering::SeqCst) {
-                break;
-            }
-            let futures = chunk.iter().map(|&index| {
-                let call = &planned[index];
-                timed(run_tool_call(
+        // Concurrent: a slot that frees starts the next call at once (batching
+        // made everything behind a slow call wait for it), Stop is read at the
+        // moment a call would start, and each row turns "running" → settled
+        // when its own call does, not when the slowest sibling returns.
+        let finished = tools::batch::run_round(&runnable, max_parallel, &turn_cancelled, |index| {
+            let call = &planned[index];
+            // Reborrow the two captures that are not `Copy`: the closure is
+            // `Fn` (one call per tool call), so nothing may be moved out of it.
+            let workspace_dir = &workspace_dir;
+            let active_skill_dirs: &[(String, PathBuf)] = active_skill_dirs;
+            Box::pin(async move {
+                if call.has_row {
+                    tools::emit_tool_call_start(
                         &app,
-                        state,
-                        &config,
                         &session_id,
-                        &workspace_dir,
-                        ToolCall {
-                            id: &call.id,
-                            name: &call.name,
-                            args: &call.args,
-                            parsed: &call.parsed,
-                        },
-                        skill_evolution_root.as_deref(),
-                        &active_skill_dirs,
-                        &mcp_tool_map,
-                        &enabled_agents,
-                        subagents_enabled,
-                        &turn_cancelled,
-                        turn,
-                    ))
-            });
-            let finished = futures_util::future::join_all(futures).await;
-            for (index, (result, elapsed)) in chunk.iter().zip(finished) {
-                results[*index] = Some(result);
-                elapsed_ms[*index] = elapsed;
-            }
+                        call.id.as_str(),
+                        &call.name,
+                        call.action.as_deref(),
+                        &call.label,
+                    );
+                }
+                let (result, elapsed) = timed(run_tool_call(
+                    &app,
+                    state,
+                    &config,
+                    &session_id,
+                    workspace_dir,
+                    ToolCall {
+                        id: &call.id,
+                        name: &call.name,
+                        args: &call.args,
+                        parsed: &call.parsed,
+                    },
+                    skill_evolution_root.as_deref(),
+                    active_skill_dirs,
+                    &mcp_tool_map,
+                    &enabled_agents,
+                    subagents_enabled,
+                    &turn_cancelled,
+                    turn,
+                ))
+                .await;
+                let outcome = settle_row(
+                    call,
+                    &result,
+                    elapsed,
+                    turn_cancelled.load(Ordering::SeqCst),
+                );
+                (result, elapsed, outcome)
+            })
+        })
+        .await;
+        for (index, (result, elapsed, outcome)) in finished {
+            results[index] = Some(result);
+            elapsed_ms[index] = elapsed;
+            outcomes[index] = Some(outcome);
         }
     }
 
@@ -2159,11 +2221,14 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
             break;
         };
 
-        // Measured before anything below appends to `result`: the failure
-        // notice is prose about the turn's budget, not the tool's output, and
-        // must not become the row's error line.
-        let outcome =
-            tools::outcome::measure(&call.name, &call.parsed, &result, elapsed_ms[index]);
+        // Measured when the call finished; a blocked call never ran, so its
+        // notice is measured here. Either way it is taken before anything below
+        // appends to `result`: the failure notice is prose about the turn's
+        // budget, not the tool's output, and must not become the row's error
+        // line.
+        let outcome = outcomes[index].take().unwrap_or_else(|| {
+            tools::outcome::measure(&call.name, &call.parsed, &result, elapsed_ms[index])
+        });
 
         let mut settled_ok = call.blocked.is_none();
         // A sub-agent owns its own task row (`agent-task-*`); a generic
@@ -2219,21 +2284,10 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
                     },
                 );
             }
-            // A sub-agent owns its own task row (`agent-task-*`); a generic
-            // tool row next to it would be a second, empty step. A
-            // background-routed call owns one too — the `background-task-state`
-            // row — so it must not gain a settled "tool" twin.
-            if !backgrounded && call.name != "call_subagent" {
-                tools::emit_tool_call_done(
-                    &app,
-                    Some(&session_id),
-                    &call.id,
-                    &call.name,
-                    call.action.as_deref(),
-                    !failed,
-                    &outcome,
-                );
-            }
+            // The row was settled when the call finished (see `settle_row`),
+            // not here: a fast call of a parallel round no longer keeps its
+            // "running" row until the slowest sibling of the round returns.
+            // Failure accounting above stays in `tool_calls` order.
         }
 
         // Live snapshot row for a webview re-attaching to this turn (see

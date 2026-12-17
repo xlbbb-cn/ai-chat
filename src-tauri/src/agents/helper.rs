@@ -47,7 +47,7 @@ pub(crate) fn build_conversation_summary(records: &[crate::db::HistoryRecord]) -
 /// definitions plus the name → (server, actual tool) map.
 pub(crate) async fn load_enabled_mcp_tools(
     app: &AppHandle,
-    session: &mut mcp::AgentMcpSession,
+    session: &mcp::AgentMcpSession,
     owner: &str,
     description_max_chars: Option<usize>,
 ) -> (
@@ -151,7 +151,7 @@ async fn prepare_agent_run<'a>(
     task_cwd: &Path,
     exchange: Option<&exchange::ExchangeArea>,
     skill_access_root: Option<&Path>,
-    mcp_session: &mut mcp::AgentMcpSession,
+    mcp_session: &mcp::AgentMcpSession,
     mbus: Option<&mbus::MissionBus>,
 ) -> Result<AgentRunSetup<'a>, TaskResult> {
     let model = agent.model.as_deref().unwrap_or(&config.model);
@@ -571,7 +571,7 @@ pub(crate) async fn run_llm_agent_body(
     exchange: Option<&exchange::ExchangeArea>,
     skill_access_root: Option<PathBuf>,
     cancelled: &AtomicBool,
-    mcp_session: &mut mcp::AgentMcpSession,
+    mcp_session: &mcp::AgentMcpSession,
     mbus: Option<&mbus::MissionBus>,
 ) -> TaskResult {
     crate::events::emit(
@@ -1145,16 +1145,16 @@ pub(crate) async fn run_llm_agent_body(
                 // Execute this round's tool calls. Independent reads share a
                 // segment and run together (`max_parallel_tools`, default 4);
                 // everything that mutates state a sibling could observe runs
-                // alone, in `tool_calls` order. The extra barriers here are the
-                // sub-agent's own: `mbus` owns the bus subscriptions, and an MCP
-                // call borrows the task's `AgentMcpSession` mutably.
+                // alone, in `tool_calls` order. The extra barrier here is the
+                // sub-agent's own: `mbus` owns the bus subscriptions. MCP calls
+                // are concurrent here too — the session locks per server, so a
+                // second call no longer needs the first one's borrow.
                 struct PlannedCall {
                     id: String,
                     name: String,
                     args: String,
                     blocked: Option<String>,
                     concurrent: bool,
-                    started: std::time::Instant,
                 }
 
                 let mut planned: Vec<PlannedCall> = Vec::with_capacity(agent_tool_calls.len());
@@ -1199,10 +1199,9 @@ pub(crate) async fn run_llm_agent_body(
                         None
                     };
                     let concurrent = blocked.is_none()
-                        && !is_mcp
                         && !matches!(name.as_str(), "mbus")
                         && matches!(
-                            tools::batch::call_mode(name, &parsed, false),
+                            tools::batch::call_mode(name, &parsed, is_mcp),
                             tools::batch::CallMode::Concurrent
                         );
                     planned.push(PlannedCall {
@@ -1211,11 +1210,15 @@ pub(crate) async fn run_llm_agent_body(
                         args: args.clone(),
                         blocked,
                         concurrent,
-                        started: std::time::Instant::now(),
                     });
                 }
 
                 let mut results: Vec<Option<ToolResult>> = vec![None; planned.len()];
+                // Per-call time, measured around the call itself. It used to be
+                // `started.elapsed()` from a timestamp taken when the round was
+                // *planned*, so a call behind a barrier (or in a later batch)
+                // was charged for the waiting as well.
+                let mut elapsed_ms: Vec<u64> = vec![0; planned.len()];
                 let max_parallel = if config.parallel_tools {
                     config
                         .max_parallel_tools
@@ -1223,10 +1226,16 @@ pub(crate) async fn run_llm_agent_body(
                 } else {
                     1
                 };
-                let modes: Vec<tools::batch::CallMode> = planned
+                // A blocked call never runs, so it must not split a concurrent
+                // segment either: only the calls that will really run are
+                // planned, and `live` maps a plan position back to its index.
+                let live: Vec<usize> = (0..planned.len())
+                    .filter(|&index| planned[index].blocked.is_none())
+                    .collect();
+                let modes: Vec<tools::batch::CallMode> = live
                     .iter()
-                    .map(|call| {
-                        if call.concurrent {
+                    .map(|&index| {
+                        if planned[index].concurrent {
                             tools::batch::CallMode::Concurrent
                         } else {
                             tools::batch::CallMode::Barrier
@@ -1235,113 +1244,105 @@ pub(crate) async fn run_llm_agent_body(
                     .collect();
                 let segments = tools::batch::plan_segments(&modes);
 
+                // Reborrow what this frame owns: the runner calls the closure
+                // once per call, so a future must never move the task's state.
+                let workspace_dir = workspace_dir.as_path();
+                let task_cwd = task_cwd.as_path();
+                let skill_access_root = skill_access_root.as_deref();
+                let mission_id_ref: &str = mission_id.as_str();
+                let mcp_tool_map = &mcp_tool_map;
+
                 for segment in segments {
                     if cancelled.load(Ordering::SeqCst) {
                         break;
                     }
-                    let runnable: Vec<usize> = segment
-                        .clone()
-                        .filter(|&index| planned[index].blocked.is_none())
-                        .collect();
+                    let runnable: Vec<usize> =
+                        segment.clone().map(|position| live[position]).collect();
                     if runnable.is_empty() {
                         continue;
                     }
 
-                    // One at a time: a barrier, a single-call segment, or a user
-                    // who set the concurrency to 1.
-                    if runnable.len() == 1 || max_parallel == 1 {
-                        for &index in &runnable {
+                    // One runner for both shapes: a barrier is a one-element
+                    // segment (`max_parallel` never applies to it), and a
+                    // concurrent one fills a freed slot at once instead of
+                    // waiting for a whole batch to drain. Stop is read at the
+                    // moment the next call would start.
+                    let finished = tools::batch::run_round(
+                        &runnable,
+                        max_parallel,
+                        cancelled,
+                        |index| {
                             let call = &planned[index];
-                            let parsed: Value = serde_json::from_str(&call.args).unwrap_or_default();
-                    let result = if let Some(result) = mission_tools::handle(
-                        app,
-                        &call.name,
-                        Some(&mission_id),
-                        Some(session_id),
-                        &parsed,
-                    ) {
-                        ToolResult::report(result)
-                    } else if call.name == "mbus" {
-                        ToolResult::report(match mbus {
-                                    Some(bus) => {
-                                        let parsed: Value =
-                                            serde_json::from_str(&call.args).unwrap_or_default();
-                                        mbus::handle_tool(app, bus, &task.id, &parsed, false)
-                                    }
-                                    None => {
-                                        "Error: the mission bus is not available for this task."
-                                            .to_string()
-                                    }
-                                })
-                            } else if let Some((mcp_server, actual_tool_name)) =
-                                mcp_tool_map.get(call.name.as_str())
-                            {
-                                let state = app.state::<AppState>();
-                                let arguments: Value =
-                                    serde_json::from_str(&call.args).unwrap_or_else(|_| json!({}));
-                                let owner = format!("agent:{}", agent.name);
-                                ToolResult::report(match mcp::invoke_mcp_tool_in(
-                                    &state,
-                                    mcp_session,
-                                    mcp_server,
-                                    actual_tool_name,
-                                    arguments,
-                                    &owner,
-                                )
-                                .await
-                                {
-                                    Ok(text) => format!(
-                                        "MCP [{}] {} result:\n{}",
-                                        mcp_server.name, actual_tool_name, text
-                                    ),
-                                    Err(err) => format!("MCP tool error: {err}"),
-                                })
-                            } else {
-                                tools::execute_tool(
+                            Box::pin(async move {
+                                let started = std::time::Instant::now();
+                                let parsed: Value =
+                                    serde_json::from_str(&call.args).unwrap_or_default();
+                                let result = if let Some(result) = mission_tools::handle(
                                     app,
                                     &call.name,
-                                    &call.args,
-                                    workspace_dir.clone(),
-                                    config,
-                                    skill_access_root.as_deref(),
-                                    Some(&mission_id),
+                                    Some(mission_id_ref),
                                     Some(session_id),
-                                    None,
-                                    &[], // sub-agents don't track active skill dirs for skill_read
-                                    None, // background tasks are never advertised to sub-agents
-                                    Some(task_cwd.as_path()),
-                                )
-                                .await
-                            };
-                            results[index] = Some(result);
-                        }
-                        continue;
-                    }
-
-                    // Every call of this segment is a plain tool call: no
-                    // shared mutable session, no round counter.
-                    for chunk in runnable.chunks(max_parallel) {
-                        let futures = chunk.iter().map(|&index| {
-                            let call = &planned[index];
-                            tools::execute_tool(
-                                app,
-                                &call.name,
-                                &call.args,
-                                workspace_dir.clone(),
-                                config,
-                                skill_access_root.as_deref(),
-                                Some(&mission_id),
-                                Some(session_id),
-                                None,
-                                &[],
-                                None,
-                                Some(task_cwd.as_path()),
-                            )
-                        });
-                        let finished = futures_util::future::join_all(futures).await;
-                        for (index, result) in chunk.iter().zip(finished) {
-                            results[*index] = Some(result);
-                        }
+                                    &parsed,
+                                ) {
+                                    ToolResult::report(result)
+                                } else if call.name == "mbus" {
+                                    ToolResult::report(match mbus {
+                                        Some(bus) => {
+                                            mbus::handle_tool(app, bus, &task.id, &parsed, false)
+                                        }
+                                        None => {
+                                            "Error: the mission bus is not available for this task."
+                                                .to_string()
+                                        }
+                                    })
+                                } else if let Some((mcp_server, actual_tool_name)) =
+                                    mcp_tool_map.get(call.name.as_str())
+                                {
+                                    let state = app.state::<AppState>();
+                                    let arguments: Value = serde_json::from_str(&call.args)
+                                        .unwrap_or_else(|_| json!({}));
+                                    let owner = format!("agent:{}", agent.name);
+                                    ToolResult::report(match mcp::invoke_mcp_tool_in(
+                                        &state,
+                                        mcp_session,
+                                        mcp_server,
+                                        actual_tool_name,
+                                        arguments,
+                                        &owner,
+                                    )
+                                    .await
+                                    {
+                                        Ok(text) => format!(
+                                            "MCP [{}] {} result:\n{}",
+                                            mcp_server.name, actual_tool_name, text
+                                        ),
+                                        Err(err) => format!("MCP tool error: {err}"),
+                                    })
+                                } else {
+                                    tools::execute_tool(
+                                        app,
+                                        &call.name,
+                                        &call.args,
+                                        workspace_dir.to_path_buf(),
+                                        config,
+                                        skill_access_root,
+                                        Some(mission_id_ref),
+                                        Some(session_id),
+                                        None,
+                                        &[], // sub-agents don't track active skill dirs for skill_read
+                                        None, // background tasks are never advertised to sub-agents
+                                        Some(task_cwd),
+                                    )
+                                    .await
+                                };
+                                (result, started.elapsed().as_millis() as u64)
+                            })
+                        },
+                    )
+                    .await;
+                    for (index, (result, elapsed)) in finished {
+                        results[index] = Some(result);
+                        elapsed_ms[index] = elapsed;
                     }
                 }
 
@@ -1403,7 +1404,7 @@ pub(crate) async fn run_llm_agent_body(
                         "done",
                         &call.name,
                         result_excerpt(&result.text),
-                        Some(call.started.elapsed().as_millis()),
+                        Some(elapsed_ms[index] as u128),
                         Some(!failed),
                     );
                     // A mission's calls never pass the main chat's dispatch
@@ -1421,7 +1422,7 @@ pub(crate) async fn run_llm_agent_body(
                             &result.text,
                             failed,
                             mcp_tool_map.contains_key(call.name.as_str()),
-                            call.started.elapsed().as_millis() as i64,
+                            elapsed_ms[index] as i64,
                         );
                     }
                     log_agent_event(

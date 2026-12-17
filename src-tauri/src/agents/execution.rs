@@ -1109,7 +1109,7 @@ pub(crate) async fn run_sub_agent_inner(
     // the task result leaves this function, so a finished/stopped/failed task
     // never leaves an MCP server behind. `Drop` covers unwind paths.
     let state = app.state::<AppState>();
-    let mut mcp_session = mcp::AgentMcpSession::new();
+    let mcp_session = mcp::AgentMcpSession::new();
     let result = run_llm_agent_body(
         app,
         client,
@@ -1123,10 +1123,10 @@ pub(crate) async fn run_sub_agent_inner(
         exchange,
         skill_access_root,
         cancelled,
-        &mut mcp_session,
+        &mcp_session,
         mbus,
     )
     .await;
-    mcp_session.shutdown(&state);
+    mcp_session.shutdown(&state).await;
     result
 }

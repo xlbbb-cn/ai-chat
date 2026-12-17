@@ -200,18 +200,20 @@ pub(crate) async fn run_tool_call(
             ),
         );
         let start_time = std::time::Instant::now();
-        let mcp_result = {
-            let mut pool = turn.mcp.lock().await;
-            mcp::invoke_mcp_tool_in(
-                state,
-                &mut pool,
-                mcp_server,
-                actual_tool_name,
-                args_json.clone(),
-                session_id,
-            )
-            .await
-        };
+        // No lock is taken around the call: `invoke_mcp_tool_in` reaches the
+        // session only for a stdio server, and only for that server's own
+        // process. Holding one session-wide lock here is what made a whole
+        // concurrent segment of MCP calls — HTTP ones included — run one after
+        // another.
+        let mcp_result = mcp::invoke_mcp_tool_in(
+            state,
+            &turn.mcp,
+            mcp_server,
+            actual_tool_name,
+            args_json.clone(),
+            session_id,
+        )
+        .await;
         let duration_ms = start_time.elapsed().as_millis() as i64;
         return match &mcp_result {
             Ok(result) => {

@@ -110,7 +110,11 @@ pub struct LlmTurn {
     /// with another turn (or with the panel's warmup pool). Spawned lazily on
     /// the first `tools/list` / `tools/call`, killed at turn-end cleanup;
     /// `McpSession::Drop` is the safety net for unwind paths.
-    pub mcp: tokio::sync::Mutex<crate::mcp::McpSession>,
+    ///
+    /// No outer mutex: the session locks per server internally, so two MCP
+    /// calls of one parallel segment reach their own processes (or their own
+    /// HTTP connections) at the same time.
+    pub mcp: crate::mcp::McpSession,
 }
 
 /// Who is still working on this turn.
@@ -206,7 +210,7 @@ impl LlmTurn {
                 token: Some(Arc::new(())),
                 claim: Weak::new(),
             }),
-            mcp: tokio::sync::Mutex::new(crate::mcp::McpSession::new()),
+            mcp: crate::mcp::McpSession::new(),
         }
     }
 
@@ -454,8 +458,7 @@ impl LlmTurn {
     /// Kill this turn's private MCP server processes. Called by turn-end
     /// cleanup; `McpSession::Drop` covers the unwind paths.
     pub async fn shutdown_mcp(&self, state: &crate::AppState) {
-        let mut pool = self.mcp.lock().await;
-        pool.shutdown(state);
+        self.mcp.shutdown(state).await;
     }
 
     pub fn info(&self) -> ActiveTurnInfo {

@@ -14,6 +14,10 @@
 
 use serde_json::Value;
 
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 /// How one tool call is scheduled inside its round.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CallMode {
@@ -40,11 +44,24 @@ pub(crate) fn call_mode(name: &str, args: &Value, is_mcp: bool) -> CallMode {
         return CallMode::Concurrent;
     }
     match name {
-        // One process per call; the runner awaits the child, so two of them
-        // overlap instead of queueing. The shell working directory is the
-        // caller's, and two commands that fight over it are the model's
-        // choice, not a race this module can resolve.
-        "run_shell" => CallMode::Concurrent,
+        // A `direct` script is one process per call; the runner awaits the
+        // child, so two of them overlap instead of queueing. The shell working
+        // directory is the caller's, and two commands that fight over it are
+        // the model's choice, not a race this module can resolve.
+        //
+        // `serve` is different: `start` registers a process the *next* call of
+        // the round depends on (`stop` by the id it returned, a `direct` curl
+        // to the port it listens on), and `stop`/`list` mutate the registry.
+        // Run concurrently, `serve start` + `stop` raced each other and the
+        // stop could land first. All three serve actions are barriers.
+        "run_shell" => {
+            let run_type = args["run_type"].as_str().unwrap_or("direct");
+            if run_type.trim().eq_ignore_ascii_case("serve") {
+                CallMode::Barrier
+            } else {
+                CallMode::Concurrent
+            }
+        }
         "file_actions" => {
             let action = args["action"].as_str().unwrap_or("");
             if READ_ONLY_FILE_ACTIONS.contains(&action) {
@@ -91,6 +108,52 @@ pub(crate) fn plan_segments(modes: &[CallMode]) -> Vec<std::ops::Range<usize>> {
     segments
 }
 
+/// Runs the calls of one segment: at most `max_parallel` at a time, each result
+/// returned with the index of the call that produced it.
+///
+/// Two things this does that `chunks(max_parallel)` + `join_all` did not:
+///
+/// - **A freed slot starts the next call at once.** Batching waited for the
+///   slowest call of a batch before opening the next one, so one 60 s call held
+///   back every call behind it while the other slots sat idle.
+/// - **Stop is read at the moment a call would start**, not between batches:
+///   the source is only pulled when a slot frees, and the flag is read on that
+///   pull. Calls already in flight finish (they started before the click) and
+///   are returned; the rest never start and do not appear in the output — the
+///   caller's `None` slot is what tells "cancelled before it ran" from "ran".
+///
+/// `run_one` returns a boxed future because a call borrows the caller's state
+/// (`&planned[i]`, `&AppState`, the turn, …), and a plain `Fn(usize) -> Fut`
+/// cannot express a future that borrows from the closure's captures.
+pub(crate) async fn run_round<'f, T, F>(
+    runnable: &[usize],
+    max_parallel: usize,
+    cancelled: &AtomicBool,
+    run_one: F,
+) -> Vec<(usize, T)>
+where
+    // `Send` because the whole turn runs on a spawned task: a call's future
+    // carries the turn's state across await points.
+    F: Fn(usize) -> Pin<Box<dyn Future<Output = T> + Send + 'f>>,
+{
+    use futures_util::stream::{self, StreamExt};
+
+    let mut finished = Vec::with_capacity(runnable.len());
+    let mut stream = stream::iter(runnable.iter().copied())
+        .take_while(|_| std::future::ready(!cancelled.load(Ordering::SeqCst)))
+        .map(|index| {
+            // Borrow the closure, never move it: the map closure is called
+            // once per call and has to stay callable.
+            let run_one = &run_one;
+            async move { (index, run_one(index).await) }
+        })
+        .buffer_unordered(max_parallel.max(1));
+    while let Some(item) = stream.next().await {
+        finished.push(item);
+    }
+    finished
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +177,33 @@ mod tests {
         assert_eq!(mode("skill_read", json!({})), CallMode::Concurrent);
         assert_eq!(mode("calculator", json!({})), CallMode::Concurrent);
         assert_eq!(mode("call_subagent", json!({})), CallMode::Concurrent);
+    }
+
+    /// `run_shell` is classified by what it does, not by its name: a `direct`
+    /// script overlaps with its neighbours, `serve` start/stop/list mutate the
+    /// registry the round shares and are barriers.
+    #[test]
+    fn run_shell_serve_actions_are_barriers() {
+        assert_eq!(
+            mode("run_shell", json!({"run_type": "direct"})),
+            CallMode::Concurrent
+        );
+        for action in ["start", "stop", "list"] {
+            assert_eq!(
+                mode(
+                    "run_shell",
+                    json!({"run_type": "serve", "action": action})
+                ),
+                CallMode::Barrier,
+                "serve {action} must not run next to a sibling"
+            );
+        }
+        // `run_type` defaults to `direct`; a stray `action` alone (which the
+        // tool rejects) must not accidentally look concurrent.
+        assert_eq!(
+            mode("run_shell", json!({"run_type": "Serve"})),
+            CallMode::Barrier
+        );
     }
 
     #[test]
@@ -173,5 +263,102 @@ mod tests {
         );
         assert_eq!(plan_segments(&[Barrier]), vec![0..1]);
         assert!(plan_segments(&[]).is_empty());
+    }
+
+    /// A freed slot starts the next call at once: with batches of three, the
+    /// three calls behind a slow one could not even begin until it finished.
+    #[tokio::test]
+    async fn a_round_keeps_the_pool_full() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let cancelled = AtomicBool::new(false);
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let runnable: Vec<usize> = (0..6).collect();
+
+        let finished = run_round(&runnable, 3, &cancelled, |index| {
+            let in_flight = in_flight.clone();
+            let peak = peak.clone();
+            let order = order.clone();
+            Box::pin(async move {
+                let now = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now, Ordering::SeqCst);
+                // Call 0 is the slow one.
+                let delay = if index == 0 { 60 } else { 1 };
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+                in_flight.fetch_sub(1, Ordering::SeqCst);
+                order.lock().unwrap().push(index);
+                index * 10
+            })
+        })
+        .await;
+
+        assert_eq!(finished.len(), 6, "every call ran");
+        assert_eq!(
+            peak.load(Ordering::SeqCst),
+            3,
+            "the pool stays at max_parallel, no more"
+        );
+        let order = order.lock().unwrap().clone();
+        let slow_at = order.iter().position(|&i| i == 0).unwrap();
+        assert!(
+            slow_at >= 3,
+            "the fast calls behind the slow one must not wait for it: {order:?}"
+        );
+        let mut indexes: Vec<usize> = finished.iter().map(|(index, _)| *index).collect();
+        indexes.sort_unstable();
+        assert_eq!(indexes, vec![0, 1, 2, 3, 4, 5]);
+        for (index, value) in finished {
+            assert_eq!(value, index * 10, "a result keeps the index of its call");
+        }
+    }
+
+    /// Stop is read when the next call would start: what is already in flight
+    /// finishes and is returned, nothing new starts.
+    #[tokio::test]
+    async fn a_stopped_round_starts_no_more_calls() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Arc;
+
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let ran = Arc::new(AtomicUsize::new(0));
+        let runnable: Vec<usize> = (0..6).collect();
+        let flag = cancelled.clone();
+        let counter = ran.clone();
+
+        let finished = run_round(&runnable, 2, &cancelled, move |index| {
+            let flag = flag.clone();
+            let counter = counter.clone();
+            Box::pin(async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+                // The first call is the one the user stopped while it ran.
+                flag.store(true, Ordering::SeqCst);
+                index
+            })
+        })
+        .await;
+
+        assert!(
+            finished.len() <= 2,
+            "no call starts after the stop: {finished:?}"
+        );
+        assert!(!finished.is_empty(), "the calls in flight still report");
+        assert_eq!(ran.load(Ordering::SeqCst), finished.len());
+    }
+
+    /// `max_parallel` 1 is the old sequential behaviour: one at a time, in the
+    /// order the model emitted them.
+    #[tokio::test]
+    async fn one_at_a_time_runs_in_order() {
+        let cancelled = AtomicBool::new(false);
+        let runnable: Vec<usize> = (0..4).collect();
+        let finished = run_round(&runnable, 1, &cancelled, |index| {
+            Box::pin(async move { index })
+        })
+        .await;
+        assert_eq!(finished, vec![(0, 0), (1, 1), (2, 2), (3, 3)]);
     }
 }

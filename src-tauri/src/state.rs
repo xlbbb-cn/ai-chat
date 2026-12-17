@@ -141,8 +141,17 @@ pub struct AppState {
     >,
     /// Live stdio MCP child processes, keyed by server id. Held as a Tokio
     /// mutex so async tasks can lock across await points.
+    ///
+    /// Each process has its own lock inside the map, so a request to one
+    /// server does not hold the map (or another server's process) while it
+    /// waits on the pipe.
     pub mcp_children: std::sync::Arc<
-        tokio::sync::Mutex<std::collections::HashMap<String, crate::mcp::StdioProcessHandle>>,
+        tokio::sync::Mutex<
+            std::collections::HashMap<
+                String,
+                std::sync::Arc<tokio::sync::Mutex<crate::mcp::StdioProcessHandle>>,
+            >,
+        >,
     >,
     /// Monotonic revision of the MCP registry (`mcp_servers.json`).
     ///

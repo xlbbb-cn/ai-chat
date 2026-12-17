@@ -959,6 +959,93 @@ pub(crate) fn extract_cached_tokens(usage: &Value) -> Option<u32> {
         .or_else(|| pick(usage.get("cache_read_input_tokens")))
 }
 
+/// Most `tool_calls` one streamed round may carry. A relay that reports a
+/// bogus `index` (a huge number) would otherwise make the accumulator
+/// allocate slots up to it; beyond this the entry is dropped instead.
+pub(crate) const MAX_STREAMED_TOOL_CALLS: usize = 128;
+
+/// Fold one `delta.tool_calls` entry into the round's accumulated calls.
+///
+/// The OpenAI stream identifies a call by `index`; its pieces (id, name,
+/// arguments) arrive in separate deltas keyed by that index. Relays break the
+/// contract in three ways that matter most for *parallel* calls:
+///
+/// - **`index` missing**: every entry then fell into slot 0, so two calls of
+///   one response were merged into one — the second name overwrote the first
+///   and the two `arguments` strings were concatenated into invalid JSON.
+///   Without an index the `id` is the only identity left, so it decides the
+///   slot; with neither, the delta feeds the last call that exists (the
+///   single-call relay whose later deltas carry arguments only).
+/// - **`index` out of range**: `while tool_calls.len() <= idx { push }` grew
+///   the vector to whatever the relay said. Past [`MAX_STREAMED_TOOL_CALLS`]
+///   the entry is dropped.
+/// - **`function.name` streamed in pieces**: the name was *assigned*, so only
+///   the last fragment survived (`file_actions` → `actions`, an unknown
+///   tool). [`merge_tool_name`] keeps both a fragmented and a repeated name
+///   correct.
+pub(crate) fn accumulate_tool_call_delta(
+    tool_calls: &mut Vec<(String, String, String)>,
+    tc: &Value,
+) {
+    let id = tc["id"].as_str().map(str::trim).filter(|id| !id.is_empty());
+    let idx = match tc["index"].as_u64() {
+        Some(index) => {
+            let index = index as usize;
+            if index >= MAX_STREAMED_TOOL_CALLS {
+                return;
+            }
+            index
+        }
+        None => match id {
+            Some(id) => match tool_calls.iter().position(|call| call.0 == id) {
+                Some(slot) => slot,
+                None => {
+                    if tool_calls.len() >= MAX_STREAMED_TOOL_CALLS {
+                        return;
+                    }
+                    tool_calls.push((String::new(), String::new(), String::new()));
+                    tool_calls.len() - 1
+                }
+            },
+            None => tool_calls.len().saturating_sub(1),
+        },
+    };
+    while tool_calls.len() <= idx {
+        tool_calls.push((String::new(), String::new(), String::new()));
+    }
+    if let Some(id) = id {
+        // Keep the first non-empty id: some relays repeat `id: ""` on the
+        // deltas after the first one, which would otherwise erase a valid id
+        // and break the tool round on the next request.
+        if tool_calls[idx].0.trim().is_empty() {
+            tool_calls[idx].0 = id.to_string();
+        }
+    }
+    if let Some(name) = tc["function"]["name"].as_str() {
+        merge_tool_name(&mut tool_calls[idx].1, name);
+    }
+    if let Some(args) = tc["function"]["arguments"].as_str() {
+        tool_calls[idx].2.push_str(args);
+    }
+}
+
+/// Fold a streamed `function.name` piece into the name accumulated so far.
+///
+/// Two relay shapes have to survive: the name repeated in full on every delta
+/// (assigning it is right) and the name split across deltas (`"file_"` then
+/// `"actions"` — appending is right). A piece that is a prefix of what is
+/// already there is the beginning repeated and is ignored.
+pub(crate) fn merge_tool_name(current: &mut String, incoming: &str) {
+    if incoming.is_empty() {
+        return;
+    }
+    if current.is_empty() || incoming.starts_with(current.as_str()) {
+        *current = incoming.to_string();
+    } else if !current.starts_with(incoming) {
+        current.push_str(incoming);
+    }
+}
+
 pub(crate) fn process_stream_chunk(
     app: &AppHandle,
     parsed: &Value,
@@ -1095,24 +1182,7 @@ pub(crate) fn process_stream_chunk(
             meter.close_reasoning();
         }
         for tc in tcs {
-            let idx = tc["index"].as_u64().unwrap_or(0) as usize;
-            while tool_calls.len() <= idx {
-                tool_calls.push((String::new(), String::new(), String::new()));
-            }
-            if let Some(id) = tc["id"].as_str() {
-                // Keep the first non-empty id: some relays repeat `id: ""` on
-                // the deltas after the first one, which would otherwise erase a
-                // valid id and break the tool round on the next request.
-                if !id.trim().is_empty() && tool_calls[idx].0.trim().is_empty() {
-                    tool_calls[idx].0 = id.to_string();
-                }
-            }
-            if let Some(name) = tc["function"]["name"].as_str() {
-                tool_calls[idx].1 = name.to_string();
-            }
-            if let Some(args) = tc["function"]["arguments"].as_str() {
-                tool_calls[idx].2.push_str(args);
-            }
+            accumulate_tool_call_delta(tool_calls, tc);
         }
     }
 
@@ -1613,6 +1683,13 @@ impl RoundAccumulator {
         // A round that ended without an answer token still spent its thinking
         // phase; close it before the timing leaves the accumulator.
         self.meter.close_reasoning();
+        // A sparse `index` (a relay numbering its calls 0 and 2) leaves empty
+        // slots between the real ones. They are not calls: keeping them would
+        // put a nameless `tool_call` into the assistant message and answer it
+        // with an "unknown tool" error the model never asked for.
+        self.tool_calls.retain(|(id, name, args)| {
+            !(id.trim().is_empty() && name.trim().is_empty() && args.trim().is_empty())
+        });
         ensure_tool_call_ids(&mut self.tool_calls);
         StreamResult {
             finish_reason: self.finish_reason,
@@ -2191,6 +2268,110 @@ mod tests {
         let mut buffer: Vec<u8> = Vec::new();
         buffer.extend_from_slice(b"data: {\"content\":\"a\"}\r\n");
         assert_eq!(take_sse_lines(&mut buffer)[0].trim(), "data: {\"content\":\"a\"}");
+    }
+
+    /// A relay that omits `index` but sends ids: two calls of one response used
+    /// to collapse into slot 0 — the second name overwrote the first and both
+    /// `arguments` strings were concatenated into invalid JSON.
+    #[test]
+    fn parallel_tool_calls_without_index_stay_apart() {
+        let mut calls = Vec::new();
+        accumulate_tool_call_delta(
+            &mut calls,
+            &json!({
+                "id": "call_a",
+                "function": {"name": "file_actions", "arguments": "{\"action\":\"read\""}
+            }),
+        );
+        accumulate_tool_call_delta(
+            &mut calls,
+            &json!({
+                "id": "call_b",
+                "function": {"name": "run_shell", "arguments": "{\"code\":\"ls\""}
+            }),
+        );
+        accumulate_tool_call_delta(
+            &mut calls,
+            &json!({"id": "call_a", "function": {"arguments": ",\"path\":\"x\"}"}}),
+        );
+        accumulate_tool_call_delta(
+            &mut calls,
+            &json!({"id": "call_b", "function": {"arguments": "}"}}),
+        );
+
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].0, "call_a");
+        assert_eq!(calls[0].1, "file_actions");
+        assert_eq!(calls[0].2, "{\"action\":\"read\",\"path\":\"x\"}");
+        assert_eq!(calls[1].0, "call_b");
+        assert_eq!(calls[1].1, "run_shell");
+        assert_eq!(calls[1].2, "{\"code\":\"ls\"}");
+    }
+
+    /// A single-call relay whose later deltas carry arguments only (no index,
+    /// no id) keeps feeding the one call it already opened.
+    #[test]
+    fn an_indexless_argument_delta_feeds_the_call_it_belongs_to() {
+        let mut calls = Vec::new();
+        accumulate_tool_call_delta(
+            &mut calls,
+            &json!({"id": "call_only", "function": {"name": "run_shell", "arguments": "{\"code\":"}}),
+        );
+        accumulate_tool_call_delta(
+            &mut calls,
+            &json!({"function": {"arguments": "\"ls\"}"}}),
+        );
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "call_only");
+        assert_eq!(calls[0].1, "run_shell");
+        assert_eq!(calls[0].2, "{\"code\":\"ls\"}");
+    }
+
+    /// `index` is used when present, and a value no round could have is
+    /// dropped instead of growing the vector up to it.
+    #[test]
+    fn a_bogus_tool_call_index_is_bounded() {
+        let mut calls = Vec::new();
+        accumulate_tool_call_delta(
+            &mut calls,
+            &json!({
+                "index": 4_000_000,
+                "id": "call_x",
+                "function": {"name": "run_shell", "arguments": "{}"}
+            }),
+        );
+        assert!(
+            calls.is_empty(),
+            "a huge index must not allocate slots up to it"
+        );
+
+        accumulate_tool_call_delta(
+            &mut calls,
+            &json!({"index": 0, "id": "call_ok", "function": {"name": "calculator"}}),
+        );
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].1, "calculator");
+    }
+
+    /// The name arrives either repeated in full on every delta or split across
+    /// them; both have to end at the same complete name.
+    #[test]
+    fn a_fragmented_tool_name_is_joined_not_overwritten() {
+        let mut fragmented = String::new();
+        merge_tool_name(&mut fragmented, "file_");
+        merge_tool_name(&mut fragmented, "actions");
+        assert_eq!(fragmented, "file_actions");
+
+        let mut repeated = String::new();
+        merge_tool_name(&mut repeated, "run_shell");
+        merge_tool_name(&mut repeated, "run_shell");
+        assert_eq!(repeated, "run_shell");
+
+        // A shorter prefix of what is already there is the beginning again.
+        let mut grown = String::new();
+        merge_tool_name(&mut grown, "file_actions");
+        merge_tool_name(&mut grown, "file_");
+        assert_eq!(grown, "file_actions");
     }
 
     /// The depth a turn runs with is resolved per model first, then from the

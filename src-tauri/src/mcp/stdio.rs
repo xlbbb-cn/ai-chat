@@ -1,5 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
+use std::sync::Arc;
 use tokio::io::AsyncBufReadExt;
 use super::types::*;
 use crate::process_guard;
@@ -25,8 +26,15 @@ pub struct StdioProcessHandle {
 /// task must never share those — each owns its own server processes and kills
 /// them when it ends (success, error, max iterations or Stop). `Drop` is the
 /// safety net for unwinding paths.
+///
+/// Each server's process sits behind its own lock. The map is locked only to
+/// look an entry up or to add/remove one; a request holds just the server's
+/// lock, so two calls to *different* stdio servers in one parallel segment run
+/// at the same time. One lock for the whole session serialised every MCP call
+/// of a round — and, because the caller took it before looking at the
+/// transport, the HTTP/SSE calls too, which never touch a process at all.
 pub struct McpSession {
-    pub(crate) children: HashMap<String, StdioProcessHandle>,
+    children: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<StdioProcessHandle>>>>,
 }
 
 /// Historical name: the pool was first built for sub-agent tasks.
@@ -35,7 +43,7 @@ pub type AgentMcpSession = McpSession;
 impl Default for McpSession {
     fn default() -> Self {
         Self {
-            children: HashMap::new(),
+            children: tokio::sync::Mutex::new(HashMap::new()),
         }
     }
 }
@@ -45,11 +53,93 @@ impl McpSession {
         Self::default()
     }
 
+    /// `tools/list` through this session's own process for `server`.
+    pub async fn get_tools(
+        &self,
+        state: &AppState,
+        server: &McpServer,
+        owner: Option<&str>,
+    ) -> Result<Vec<serde_json::Value>, String> {
+        self.ensure(state, server, owner).await;
+        let resp = self
+            .request(&server.id, "tools/list", serde_json::json!({}))
+            .await?;
+        if let Some(err) = resp.get("error") {
+            return Err(format!("MCP tools/list error: {err}"));
+        }
+        let tools = resp["result"]["tools"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        Ok(super::http::convert_mcp_tools(tools))
+    }
+
+    /// `tools/call` through this session's own process for `server`.
+    pub async fn call_tool(
+        &self,
+        state: &AppState,
+        server: &McpServer,
+        tool_name: &str,
+        arguments: serde_json::Value,
+        owner: Option<&str>,
+    ) -> Result<String, String> {
+        self.ensure(state, server, owner).await;
+        let resp = self
+            .request(
+                &server.id,
+                "tools/call",
+                serde_json::json!({ "name": tool_name, "arguments": arguments }),
+            )
+            .await?;
+        if let Some(err) = resp.get("error") {
+            return Err(format!("MCP tool error: {err}"));
+        }
+        Ok(super::tools::extract_tool_result(&resp["result"]))
+    }
+
+    /// Spawn (or restart) the server's process when it is not running. The map
+    /// is held across the spawn so two calls cannot start two processes for
+    /// one server; that is a one-time cost per server.
+    async fn ensure(&self, state: &AppState, server: &McpServer, owner: Option<&str>) {
+        let mut children = self.children.lock().await;
+        ensure_stdio_process_in(state, &mut children, server, owner).await;
+    }
+
+    /// One JSON-RPC round trip on the server's own process. The map is locked
+    /// only to clone the handle out, so two servers never wait on each other;
+    /// the same server still serialises on its own lock (one pipe, one
+    /// request → response at a time).
+    async fn request(
+        &self,
+        server_id: &str,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let handle = self
+            .children
+            .lock()
+            .await
+            .get(server_id)
+            .cloned()
+            .ok_or_else(|| "Process not running".to_string())?;
+        let mut handle = handle.lock().await;
+        stdio_request(
+            &mut handle,
+            method,
+            params,
+            std::time::Duration::from_secs(STDIO_REQUEST_TIMEOUT_SECS),
+        )
+        .await
+    }
+
     /// Stop every process still running for this owner.
-    pub fn shutdown(&mut self, state: &AppState) {
-        let children = std::mem::take(&mut self.children);
+    pub async fn shutdown(&self, state: &AppState) {
+        let children = {
+            let mut guard = self.children.lock().await;
+            std::mem::take(&mut *guard)
+        };
         for (server_id, handle) in children {
-            kill_stdio_handle(handle);
+            kill_shared(handle);
             append_mcp_log(
                 state,
                 &server_id,
@@ -62,8 +152,8 @@ impl McpSession {
 
 impl Drop for McpSession {
     fn drop(&mut self) {
-        for (_, handle) in self.children.drain() {
-            kill_stdio_handle(handle);
+        for (_, handle) in self.children.get_mut().drain() {
+            kill_shared(handle);
         }
     }
 }
@@ -71,6 +161,12 @@ impl Drop for McpSession {
 /// Kill a process tree, but only when the child is still running: `try_wait`
 /// reaps an already-exited child first, so a recycled pid can never be killed.
 pub(super) fn kill_stdio_handle(mut handle: StdioProcessHandle) {
+    kill_stdio_in_place(&mut handle);
+}
+
+/// The same kill, on a handle that cannot be moved out (a pool entry another
+/// task still holds an `Arc` to).
+pub(super) fn kill_stdio_in_place(handle: &mut StdioProcessHandle) {
     let alive = handle
         .child
         .try_wait()
@@ -79,6 +175,24 @@ pub(super) fn kill_stdio_handle(mut handle: StdioProcessHandle) {
     if alive {
         process_guard::kill_process_tree(handle.tracked.pid());
         let _ = handle.child.start_kill();
+    }
+}
+
+/// Kill a process shared through an `Arc` (a pool entry).
+///
+/// The usual case is the last owner, so the handle comes back whole and drops
+/// (which unregisters its pid). A request still holding the server's guard is
+/// the other case: `try_lock` lets us kill it in place, and if even that fails
+/// the request's own timeout ends it — the pid stays in the app-exit registry
+/// until the last `Arc` drops.
+fn kill_shared(handle: Arc<tokio::sync::Mutex<StdioProcessHandle>>) {
+    match Arc::try_unwrap(handle) {
+        Ok(mutex) => kill_stdio_handle(mutex.into_inner()),
+        Err(handle) => {
+            if let Ok(mut guard) = handle.try_lock() {
+                kill_stdio_in_place(&mut guard);
+            }
+        }
     }
 }
 
@@ -99,7 +213,7 @@ pub async fn start_stdio_process(
         .mcp_children
         .lock()
         .await
-        .insert(server.id.clone(), handle);
+        .insert(server.id.clone(), Arc::new(tokio::sync::Mutex::new(handle)));
     Ok(())
 }
 
@@ -173,7 +287,7 @@ pub async fn stop_stdio_process(state: &AppState, server_id: &str) {
     if let Some(handle) = pool.remove(server_id) {
         // Kill the whole tree, not just the shim (`npx`/`uvx`/`node` spawn
         // grandchildren). Dropping the handle unregisters the pid.
-        kill_stdio_handle(handle);
+        kill_shared(handle);
         append_mcp_log(
             state,
             server_id,
@@ -202,13 +316,17 @@ pub async fn ensure_stdio_process(state: &AppState, server: &McpServer) -> bool 
 /// Returns true if a process was (re)started.
 pub(super) async fn ensure_stdio_process_in(
     state: &AppState,
-    pool: &mut HashMap<String, StdioProcessHandle>,
+    pool: &mut HashMap<String, Arc<tokio::sync::Mutex<StdioProcessHandle>>>,
     server: &McpServer,
     owner: Option<&str>,
 ) -> bool {
     let prefix = owner_prefix(owner);
-    if let Some(handle) = pool.get_mut(&server.id) {
-        if is_process_alive(handle) {
+    if let Some(existing) = pool.get(&server.id).cloned() {
+        let alive = {
+            let mut handle = existing.lock().await;
+            is_process_alive(&mut handle)
+        };
+        if alive {
             return false; // Already running
         }
         // Dead process — remove (unregisters its pid) and restart.
@@ -224,7 +342,7 @@ pub(super) async fn ensure_stdio_process_in(
     // Start fresh
     match spawn_stdio_process(state, server, owner).await {
         Ok(handle) => {
-            pool.insert(server.id.clone(), handle);
+            pool.insert(server.id.clone(), Arc::new(tokio::sync::Mutex::new(handle)));
             true
         }
         Err(e) => {
@@ -246,22 +364,27 @@ pub async fn stdio_request_persistent(
     method: &str,
     params: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    let mut pool = state.mcp_children.lock().await;
-    stdio_request_in(&mut pool, server_id, method, params).await
+    let pool = state.mcp_children.lock().await;
+    stdio_request_in(&pool, server_id, method, params).await
 }
 
 /// Send a JSON-RPC request through the handle in `pool`.
+///
+/// The map is only borrowed to clone the server's handle out; the request
+/// itself waits on that server's own lock, so other servers are free.
 pub(super) async fn stdio_request_in(
-    pool: &mut HashMap<String, StdioProcessHandle>,
+    pool: &HashMap<String, Arc<tokio::sync::Mutex<StdioProcessHandle>>>,
     server_id: &str,
     method: &str,
     params: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     let handle = pool
-        .get_mut(server_id)
+        .get(server_id)
+        .cloned()
         .ok_or_else(|| "Process not running".to_string())?;
+    let mut handle = handle.lock().await;
     stdio_request(
-        handle,
+        &mut handle,
         method,
         params,
         std::time::Duration::from_secs(STDIO_REQUEST_TIMEOUT_SECS),

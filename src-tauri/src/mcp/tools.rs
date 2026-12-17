@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use super::http::*;
 use super::stdio::*;
 use std::path::Path;
@@ -428,7 +429,7 @@ pub(super) async fn wait_cancelled(flag: &std::sync::atomic::AtomicBool) {
 /// sub-agent task): stdio calls go through the owner's own process pool.
 pub async fn invoke_mcp_tool_in(
     state: &AppState,
-    session: &mut McpSession,
+    session: &McpSession,
     server: &McpServer,
     tool_name: &str,
     arguments: serde_json::Value,
@@ -441,16 +442,12 @@ pub async fn invoke_mcp_tool_in(
         format!("[{owner}] tools/call: {tool_name}"),
     );
     let result = match server.transport {
+        // Only stdio needs the session's own process; SSE / HTTP / streamable
+        // HTTP open a connection per call and run in parallel without it.
         McpTransport::Stdio => {
-            invoke_tool_stdio_in(
-                state,
-                &mut session.children,
-                server,
-                tool_name,
-                arguments,
-                Some(owner),
-            )
-            .await
+            session
+                .call_tool(state, server, tool_name, arguments, Some(owner))
+                .await
         }
         McpTransport::Sse => invoke_tool_sse(server, tool_name, arguments).await,
         McpTransport::Http => invoke_tool_http(server, tool_name, arguments).await,
@@ -485,7 +482,7 @@ pub(super) fn log_mcp_call_result(
 
 pub(super) async fn invoke_tool_stdio_in(
     state: &AppState,
-    pool: &mut HashMap<String, StdioProcessHandle>,
+    pool: &mut HashMap<String, Arc<tokio::sync::Mutex<StdioProcessHandle>>>,
     server: &McpServer,
     tool_name: &str,
     arguments: serde_json::Value,

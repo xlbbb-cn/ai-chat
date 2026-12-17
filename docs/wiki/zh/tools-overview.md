@@ -61,11 +61,12 @@
 
 一轮回复里模型可以给出多个工具调用。**工具侧边栏的“并行工具调用”**（`config.parallel_tools`，默认开启）决定它们是否同时执行：
 
-- **同时执行**：`file_actions` 的 `read` / `list` / `search` / `diff`、`run_shell`、`calculator`、`skill_read`、`call_subagent`，以及所有 MCP 工具。它们的执行时间从"逐个相加"变成"取最慢的那个"。
-- **独占执行**（按模型给出的顺序，并把这一轮切成若干段）：`use_skill`（会改变本轮后续调用看到的允许命令与技能目录）、`memory` / `todos` / `timer_*`（会话文件的读改写）、写/改/删/重命名类的 `file_actions`、`background_task`、`mcp_self`、`skill_merge`、`experience`、插件工具（`plugin` 与 `plugin_<id>_<tool>`）、任务板工具，以及任何本应用不认识的工具。
+- **同时执行**：`file_actions` 的 `read` / `list` / `search` / `diff`、`run_shell`（`run_type: "direct"`）、`calculator`、`skill_read`、`call_subagent`，以及所有 MCP 工具。它们的执行时间从"逐个相加"变成"取最慢的那个"——并发段里空出一个位置就立刻开始下一个调用，不再等整批跑完。
+- **独占执行**（按模型给出的顺序，并把这一轮切成若干段）：`use_skill`（会改变本轮后续调用看到的允许命令与技能目录）、`run_shell` 的 `serve` 动作（`start` / `stop` / `list` 改的是同一轮后续调用要依赖的进程表）、`memory` / `todos` / `timer_*`（会话文件的读改写）、写/改/删/重命名类的 `file_actions`、`background_task`、`mcp_self`、`skill_merge`、`experience`、插件工具（`plugin` 与 `plugin_<id>_<tool>`）、任务板工具，以及任何本应用不认识的工具。
 - **单轮并发数**（`config.max_parallel_tools`，默认 4，范围 1–8）：一次最多同时跑几个独立调用。设为 1 等于关闭该开关，回到严格逐个执行。
-- **子智能体**用同一套规则，另外把 `mbus` 和所有 MCP 调用作为独占段（MCP 会独占该任务的 `AgentMcpSession`）。
-- **顺序不变**：工具结果、失败计数和记录里的行始终按模型给出的顺序排列，与完成先后无关。停止按钮仍等当前批次结束后退出。
+- **MCP 按服务器并发**：不同服务器（包括 HTTP / SSE 类型的）同时进行；同一台 stdio 服务器的多个调用仍排队——一条管道一次只跑一个请求。
+- **子智能体**用同一套规则，额外把 `mbus` 作为独占段。
+- **顺序不变**：工具结果、失败计数和记录里的行始终按模型给出的顺序排列，与完成先后无关。按下停止后不再开始新的调用，已经在跑的会跑完。
 - 一处行为变化：同一批里某个工具因连续失败被禁用时，旁边的调用已经发出去了，不会被拦下——禁用只对下一批生效。
 
 ## 自我进化模式强制打开两个工具

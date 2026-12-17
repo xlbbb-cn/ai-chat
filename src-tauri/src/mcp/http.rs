@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 use super::stdio::*;
 use super::types::*;
 use crate::AppState;
@@ -502,7 +503,7 @@ pub async fn get_server_tools(
 /// panel's warmup pool and other turns are never shared.
 pub async fn get_server_tools_in(
     state: &AppState,
-    session: &mut McpSession,
+    session: &McpSession,
     server: &McpServer,
     owner: &str,
 ) -> Result<Vec<serde_json::Value>, String> {
@@ -514,9 +515,9 @@ pub async fn get_server_tools_in(
         format!("{prefix}Requested tools/list"),
     );
     let result = match server.transport {
-        McpTransport::Stdio => {
-            get_tools_stdio_in(state, &mut session.children, server, Some(owner)).await
-        }
+        // Only the stdio transport has a process to look after: the others
+        // open a connection per call and must not wait on this session at all.
+        McpTransport::Stdio => session.get_tools(state, server, Some(owner)).await,
         McpTransport::Sse => get_tools_sse(server).await,
         McpTransport::Http => get_tools_http(server).await,
         McpTransport::StreamHttp => get_tools_stream_http(server).await,
@@ -550,7 +551,7 @@ pub(super) fn log_tools_list_result(
 
 pub(super) async fn get_tools_stdio_in(
     state: &AppState,
-    pool: &mut HashMap<String, StdioProcessHandle>,
+    pool: &mut HashMap<String, Arc<tokio::sync::Mutex<StdioProcessHandle>>>,
     server: &McpServer,
     owner: Option<&str>,
 ) -> Result<Vec<serde_json::Value>, String> {
