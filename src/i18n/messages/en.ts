@@ -963,7 +963,7 @@ const en = {
     autoAccept: "AutoAccept Mode",
     parallelTools: "Parallel tool calls",
     parallelToolsHint:
-      "Independent calls run together; writes, memory and timers stay in order.",
+      "Independent calls run together; writes, memory and timers stay in order. Off also tells the model to send one tool call per round.",
     parallelCount: "Calls at once",
     parallelCountHint:
       "How many independent calls may run at once (1–8). 1 is strictly sequential.",

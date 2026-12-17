@@ -862,7 +862,7 @@ const zhCN: Messages = {
     autoAccept: "自动确认模式",
     parallelTools: "并行工具调用",
     parallelToolsHint:
-      "同一轮的独立调用同时执行；写文件、记忆、待办和定时器仍按顺序。",
+      "同一轮的独立调用同时执行；写文件、记忆、待办和定时器仍按顺序。关闭后请求里会告诉模型每轮只发一个工具调用。",
     parallelCount: "单轮并发数",
     parallelCountHint:
       "最多同时执行几个独立调用（1–8）。设为 1 即严格逐个执行。",

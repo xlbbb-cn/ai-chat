@@ -15,8 +15,9 @@ const LLM_DEFAULT_MAX_COMLETE_TOKENS: u32 = 8_192;
 use crate::{
     db::EmbeddedRole,
     llm_client::{
-        apply_completion_token_limit, apply_request_headers, content_to_text,
-        apply_reasoning_config, extract_upstream_error_message, has_authorization_header,
+        apply_completion_token_limit, apply_parallel_tool_calls, apply_request_headers,
+        content_to_text, apply_reasoning_config, extract_upstream_error_message,
+        has_authorization_header,
         sanitize_tool_pairs, stream_llm_request, upstream_request_headers, StreamOptions,
     },
     mcp, tools, AppConfig, AppState,

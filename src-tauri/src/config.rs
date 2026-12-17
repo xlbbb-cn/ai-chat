@@ -346,6 +346,11 @@ pub struct AppConfig {
     /// (Settings → Run, on by default). Off means every round
     /// executes strictly in `tool_calls` order, exactly as before batching
     /// existed.
+    ///
+    /// This switch is also the only control over the request field: a request
+    /// carrying tools sends `parallel_tool_calls: true` while it is on and
+    /// `max_parallel_tools > 1`, `false` otherwise (see
+    /// `llm_client::apply_parallel_tool_calls`).
     #[serde(default = "crate::update::default_true")]
     pub parallel_tools: bool,
     /// How many calls of one round may run at once (`parallel_tools` only).

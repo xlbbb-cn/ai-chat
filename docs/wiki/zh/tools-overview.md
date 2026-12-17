@@ -64,6 +64,7 @@
 - **同时执行**：`file_actions` 的 `read` / `list` / `search` / `diff`、`run_shell`（`run_type: "direct"`）、`calculator`、`skill_read`、`call_subagent`，以及所有 MCP 工具。它们的执行时间从"逐个相加"变成"取最慢的那个"——并发段里空出一个位置就立刻开始下一个调用，不再等整批跑完。
 - **独占执行**（按模型给出的顺序，并把这一轮切成若干段）：`use_skill`（会改变本轮后续调用看到的允许命令与技能目录）、`run_shell` 的 `serve` 动作（`start` / `stop` / `list` 改的是同一轮后续调用要依赖的进程表）、`memory` / `todos` / `timer_*`（会话文件的读改写）、写/改/删/重命名类的 `file_actions`、`background_task`、`mcp_self`、`skill_merge`、`experience`、插件工具（`plugin` 与 `plugin_<id>_<tool>`）、任务板工具，以及任何本应用不认识的工具。
 - **单轮并发数**（`config.max_parallel_tools`，默认 4，范围 1–8）：一次最多同时跑几个独立调用。设为 1 等于关闭该开关，回到严格逐个执行。
+- **请求里怎么告诉模型**：请求带工具时，开关开着（且并发数 > 1）就发 `parallel_tool_calls: true`，关着就发 `false`——所以关掉后模型每轮只给一个调用。没有单独的设置项，主对话和子智能体都跟这一个开关走。
 - **MCP 按服务器并发**：不同服务器（包括 HTTP / SSE 类型的）同时进行；同一台 stdio 服务器的多个调用仍排队——一条管道一次只跑一个请求。
 - **子智能体**用同一套规则，额外把 `mbus` 作为独占段。
 - **顺序不变**：工具结果、失败计数和记录里的行始终按模型给出的顺序排列，与完成先后无关。按下停止后不再开始新的调用，已经在跑的会跑完。

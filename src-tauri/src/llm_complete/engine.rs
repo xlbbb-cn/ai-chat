@@ -3258,6 +3258,12 @@ pub(crate) async fn run_chat_turn(
                 json!("auto")
             };
         }
+        // The Tools panel's "Parallel tool calls" switch, on the wire: the same
+        // predicate that decides whether the system prompt advertises batching.
+        apply_parallel_tool_calls(
+            &mut req_body,
+            config.parallel_tools && config.max_parallel_tools > 1,
+        );
         if let Some(temp) = config.model_settings.temperature {
             req_body["temperature"] = json!(temp);
         }

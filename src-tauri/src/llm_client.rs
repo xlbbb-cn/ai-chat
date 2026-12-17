@@ -666,6 +666,35 @@ pub(crate) fn apply_completion_token_limit(
     }
 }
 
+/// Let the provider put several tool calls in one response — the wire half of
+/// the Tools panel's "Parallel tool calls" switch.
+///
+/// There is no separate setting: `parallel` is
+/// `config.parallel_tools && config.max_parallel_tools > 1`, the same predicate
+/// the system prompt uses to advertise batching, so the hint and the request
+/// never disagree. `false` is written out rather than omitted, so a provider
+/// that defaults to `true` stops emitting calls the round would only queue.
+/// Nothing is written without a non-empty `tools` array — OpenAI rejects the
+/// field on a tool-less request.
+pub(crate) fn apply_parallel_tool_calls(req_body: &mut Value, parallel: bool) {
+    let has_tools = req_body
+        .get("tools")
+        .and_then(|tools| tools.as_array())
+        .map(|tools| !tools.is_empty())
+        .unwrap_or(false);
+    if has_tools {
+        req_body["parallel_tool_calls"] = json!(parallel);
+    }
+}
+
+/// Did the provider reject the request over `parallel_tool_calls`? Strict
+/// OpenAI-compatible gateways answer 400 "unknown field" instead of ignoring
+/// it. The field only grants permission to batch, so `stream_llm_request`
+/// drops it and sends again rather than failing the turn.
+pub(crate) fn is_parallel_tool_calls_rejection(err: &str) -> bool {
+    err.to_ascii_lowercase().contains("parallel_tool_calls")
+}
+
 /// Reasoning-effort values a user may choose, in canonical spelling.
 ///
 /// The value is adapted per provider by [`adapt_reasoning_effort`] before it
@@ -1972,6 +2001,10 @@ pub async fn stream_llm_request(
         };
     }
     let mut last_err: Option<String> = None;
+    // Set once when a gateway rejected `parallel_tool_calls` as an unknown
+    // field: the field is stripped from `req_body` and the request is sent
+    // again. One retry only — if the provider still fails, the error is real.
+    let mut stripped_parallel_tool_calls = false;
 
     for attempt in 1..=STREAM_MAX_RETRIES {
         let mut acc = RoundAccumulator::new();
@@ -2015,6 +2048,20 @@ pub async fn stream_llm_request(
                 return acc.cancelled();
             };
             let err = extract_upstream_error_message(&err_body);
+            // Some strict gateways reject `parallel_tool_calls` as an unknown
+            // field. It only grants the model permission to batch, so drop it
+            // and send again — no backoff, no error shown to the user.
+            if !stripped_parallel_tool_calls
+                && req_body.get("parallel_tool_calls").is_some()
+                && is_parallel_tool_calls_rejection(&err)
+            {
+                stripped_parallel_tool_calls = true;
+                if let Some(body) = req_body.as_object_mut() {
+                    body.remove("parallel_tool_calls");
+                }
+                last_err = Some(err);
+                continue;
+            }
             let retryable = (is_retryable_http_error_body(&err_body) || is_retryable_status(status))
                 && attempt < STREAM_MAX_RETRIES;
             last_err = Some(err.clone());
@@ -2556,6 +2603,37 @@ mod tests {
         apply_reasoning_config(&mut other, &config, "glm-5.3", "");
         assert_eq!(other["temperature"], 0.2);
         assert!(other.get("max_tokens").is_none());
+    }
+
+    #[test]
+    fn parallel_tool_calls_follows_the_switch_only_when_tools_are_sent() {
+        let mut with_tools = serde_json::json!({ "tools": [{ "type": "function" }] });
+        apply_parallel_tool_calls(&mut with_tools, true);
+        assert_eq!(with_tools["parallel_tool_calls"], true);
+        // Off is written out, not omitted: a provider that defaults to true
+        // must be told to stop emitting calls the round would only queue.
+        apply_parallel_tool_calls(&mut with_tools, false);
+        assert_eq!(with_tools["parallel_tool_calls"], false);
+
+        // No tools array, or an empty one: the field is not written at all.
+        let mut tool_less = serde_json::json!({ "model": "m" });
+        apply_parallel_tool_calls(&mut tool_less, true);
+        assert!(tool_less.get("parallel_tool_calls").is_none());
+
+        let mut empty = serde_json::json!({ "tools": [] });
+        apply_parallel_tool_calls(&mut empty, true);
+        assert!(empty.get("parallel_tool_calls").is_none());
+    }
+
+    #[test]
+    fn a_rejected_parallel_tool_calls_field_is_recognised() {
+        assert!(is_parallel_tool_calls_rejection(
+            "HTTP 400: Invalid JSON payload received. Unknown name \
+             \"parallel_tool_calls\": Cannot find field."
+        ));
+        assert!(!is_parallel_tool_calls_rejection(
+            "HTTP 400: Invalid value for 'temperature': must be <= 2"
+        ));
     }
 }
 

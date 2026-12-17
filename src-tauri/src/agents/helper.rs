@@ -889,6 +889,12 @@ pub(crate) async fn run_llm_agent_body(
             req_body["tools"] = json!(req_tools);
             req_body["tool_choice"] = json!("auto");
         }
+        // The same Tools panel switch the main agent follows: a sub-agent's
+        // rounds run through the same `run_round`.
+        apply_parallel_tool_calls(
+            &mut req_body,
+            config.parallel_tools && config.max_parallel_tools > 1,
+        );
         log_agent_event(
             app,
             "INFO",
