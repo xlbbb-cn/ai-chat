@@ -234,6 +234,14 @@ The assistant can draw, and a drawing arrives as a card in the transcript:
 - Every figure has a save button — `mermaid` diagrams included: static drawings and diagrams save as PNG, dynamic ones as HTML. A diagram is saved as it is drawn on screen (its palette is baked in); the assistant message's own button saves every card in the reply.
 - A drawing never leaks into the code path: it is rendered in the card, not in a code block above the answer.
 
+## Pictures in replies
+
+A picture in a reply is shown at a **420px** cap (the same ceiling a figure card gets) and scales by its own aspect ratio, so nothing is cropped — a 400×1200 capture renders 140×420 with the whole image still visible.
+
+Click one and it **opens whole**: the layer fits the window (`≤ 100vw - 96px` × `100vh - 128px`), and `Esc`, the scrim and the `×` all close it, with focus returning to the picture. A workspace image also gets "Show in folder"; a remote or inline one has only the close control.
+
+An image attachment in a user turn opens that same layer instead of a new window.
+
 ## Message actions
 
 Hover over a message to see its buttons:

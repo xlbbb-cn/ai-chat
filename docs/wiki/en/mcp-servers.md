@@ -142,6 +142,20 @@ Notes:
 - The app routes calls to the right server and executes `tools/call`.
 - Every call writes an MCP diagnostic log entry and an interaction log entry.
 
+### Schema cost and description trimming
+
+An MCP tool's `inputSchema` is sent with **every** request, whether or not that round calls it. More servers and fatter parameter lists mean a higher fixed cost — one 44-tool server measured ~30K tokens of schema per request while being called four times in the same batch of requests.
+
+The panel therefore **measures** it: every enabled server prints `N tools · ≈ X tokens per request` under its transport line. The token figure is the same yardstick the prompt estimate uses (`estimate_text_tokens`), so it lines up with the usage bar.
+
+When that is too expensive, **trim the description, not the capability**. Settings → Advanced → MCP tool description cap (`config.mcp_description_max_chars`, off by default):
+
+- it only shortens each tool's `description`, cut at a sentence or word boundary with an ellipsis, deterministically;
+- names, parameter types, `enum` values and `required` lists stay intact — the model still knows how to call the tool, it just loses the prose;
+- whitespace is folded first, and the placeholder 400 is a practical starting point.
+
+Changing this value makes the request's `tools` array differ once, so that round's prompt prefix cache is lost once (visible as `prefix_break = tools` in the monitor) and stable afterwards. Adding a server or enabling another tool moves the `tools` array the same way.
+
 ### Who owns the server process
 
 | Caller | Process pool |

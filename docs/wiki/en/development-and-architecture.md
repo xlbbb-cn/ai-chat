@@ -211,6 +211,17 @@ ai-chat/
 | `agent_tasks` | Tasks inside a mission |
 | `agent_bus_messages` | Mission-bus publish history (replay for the Mission panel) |
 
+Turn archive (since 3.15 — written once per finished turn, deleted with its session, backfilled at launch if missing):
+
+| Table | Contents |
+| --- | --- |
+| `turn_message` | The turn anchor (one row per assistant message in `history`) |
+| `turn_reasoning` | Thinking trace: character count + the tail a collapsed card peeks at |
+| `turn_toolcall` | One row per tool call |
+| `turn_context` | Injections, attachments, usage, skills loaded during that turn |
+
+`history` itself is unaltered, so an older build sharing the same `chat.db` simply ignores these four tables and falls back to the row when an anchor is missing. `api_requests` also carries a `prefix_break` column naming the first position where the prompt prefix differed (`tools`, `system@0`, `assistant@<index>`, `truncated@<n>`, `model`, `cold`, NULL for a pure append).
+
 ## Development commands
 
 ```bash

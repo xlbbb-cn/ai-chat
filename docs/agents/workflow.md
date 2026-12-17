@@ -52,12 +52,12 @@ install an unsigned package). Runbook, submission fields and policy mapping: `do
 ## Website (GitHub Pages)
 
 `docs/site/` is a dependency-free static landing page, deployed by `.github/workflows/pages.yml`
-(`push` to `main` touching `docs/site/**`, `docs/wiki/**`, `docs/gen.py` or
+-(`push` to `main` touching `docs/site/**`, `docs/wiki/**`, `scripts/gen-architecture.py` or
 `scripts/gen-wiki.mjs`, or `workflow_dispatch`). The deploy no longer builds
 anything: the model catalogue is embedded in the app, not published on Pages.
 Live URL: `https://xlbbb-cn.github.io/ai-chat/` — the repository needs Pages set to
 **Source: GitHub Actions** once (Settings → Pages). Only this one folder is published; the rest of
-`docs/` (`gen.py`, `store/…`, `banner.png`) stays repository-only.
+`docs/` (`store/…`, `banner.png`) stays repository-only.
 
 - **No build step, relative paths only.** The page is served from a project sub-path, so every asset
   reference is `./assets/…`. The only absolute links are in `404.html`, because GitHub serves it for
@@ -74,10 +74,17 @@ Live URL: `https://xlbbb-cn.github.io/ai-chat/` — the repository needs Pages s
   A new string needs both halves: the zh text in `docs/site/index.html` and the `EN` entry.
   Use `data-i18n-html` whenever the string contains markup (inline `<code>`), otherwise the text
   swap drops the element.
-- **The architecture page is generated, never committed into the site.** `python3 docs/gen.py`
+- **The architecture page is generated, never committed into the site.** `python3 scripts/gen-architecture.py`
   writes `docs/site/architecture.html` directly (build output, gitignored), and the Pages workflow
   runs it as a step before `upload-pages-artifact`, so the generator is the single source and no
   stale copy can be deployed.
+- **`OUT` resolves from the repo root, not from the script's folder.** The generator lives in
+  `scripts/` while its output belongs to `docs/site/`, so it computes
+  `ROOT = pathlib.Path(__file__).resolve().parent.parent` and appends `docs/site/architecture.html`.
+  An `OUT` built from `Path(__file__).parent` writes `scripts/site/` instead: the Pages artifact only
+  uploads `docs/site/`, so the deployed page silently stays at whatever stale copy was last committed
+  and the live URL 404s. `scripts/site/` is gitignored as a guard, and moving either the script or the
+  output means changing `ROOT`, never reintroducing `__file__`-relative output.
 
 - **Two pages, one policy text.** `docs/site/privacy-policy.html` (bilingual, no JS, tokens only) is the
   public URL for the Privacy policy required by the Store; its source of truth is
@@ -102,7 +109,7 @@ Live URL: `https://xlbbb-cn.github.io/ai-chat/` — the repository needs Pages s
 Preview locally (any static server; the folder has no build step):
 
 ```powershell
-python docs/gen.py                 # writes docs/site/architecture.html
+python scripts/gen-architecture.py # writes docs/site/architecture.html
 node scripts/gen-wiki.mjs          # writes docs/site/wiki/**.html from docs/wiki/
 node .data/tmp/serve.cjs 8765 .   # then open http://127.0.0.1:8765/docs/site/
 ```

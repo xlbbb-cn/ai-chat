@@ -34,8 +34,11 @@ dist-ssr
 # Store 截图（本地生成，只用于上传）
 docs/store/screenshots/
 
-# 架构图由 docs/gen.py 生成到 docs/site/architecture.html（部署时 CI 现生成）；不要提交这个副本
+# 架构图由 scripts/gen-architecture.py 生成到 docs/site/architecture.html（部署时 CI 现生成）；不要提交这个副本
 docs/site/architecture.html
+
+# 旧路径：脚本挪到 scripts/ 后 OUT 曾按 __file__ 解析，产物误落在这里并被提交（见 scripts/gen-architecture.py 的 ROOT）
+scripts/site/
 
 # Wiki 页面由 scripts/gen-wiki.mjs 从 docs/wiki/ 生成（部署时 CI 现生成）；不要提交产物
 docs/site/wiki/

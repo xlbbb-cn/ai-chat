@@ -19,6 +19,7 @@ const SITE = 'https://xlbbb-cn.github.io/ai-chat';
 const LANGS = ['zh', 'en'];
 
 const nav = JSON.parse(await readFile(path.join(SRC, 'nav.json'), 'utf8'));
+const pkgVersion = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8')).version;
 const order = nav.groups.flatMap((g) => g.pages);
 const page = (slug) => nav.pages[slug];
 const group = (slug) => nav.groups.find((g) => g.pages.includes(slug));
@@ -475,6 +476,18 @@ if (missing.length) {
 if (problems.length) {
   console.error(`断链（${problems.length}）：\n  ${problems.join('\n  ')}`);
 }
+
+// nav.docsVersion is stamped into every page's footer and <meta>, so a stale
+// value publishes a site that claims the wrong version. Compare it with
+// package.json, which sync-version.cjs keeps on the release tag.
+if (pkgVersion && nav.docsVersion !== pkgVersion) {
+  console.error(
+    `文档版本不一致：nav.json 的 docsVersion 是 ${nav.docsVersion}，package.json 是 ${pkgVersion}。` +
+      `\n  把它们对齐（并同步 docs/wiki/{zh,en}/index.md 里写死的版本号）再生成。`,
+  );
+  problems.push('docsVersion');
+}
+
 if (problems.length || missing.length) process.exit(1);
 
 console.log(`gen-wiki: 生成 ${pages} 页（中文 ${zhPages} / 英文 ${pages - zhPages}），文档版本 v${nav.docsVersion}，无断链。`);

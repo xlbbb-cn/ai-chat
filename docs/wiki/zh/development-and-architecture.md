@@ -212,6 +212,17 @@ ai-chat/
 | `agent_tasks` | 任务内的子任务 |
 | `agent_bus_messages` | 任务总线发布历史（任务面板回放用） |
 
+回合归档（3.15 起，每个结束的回合写一遍，删除会话时一并删除，启动时回填缺失项）：
+
+| 表 | 内容 |
+| --- | --- |
+| `turn_message` | 回合锚点（一行对应 `history` 里的一条助手消息） |
+| `turn_reasoning` | 思考内容：字符数 + 折叠卡片预览用的尾部 |
+| `turn_toolcall` | 每个工具调用一行 |
+| `turn_context` | 注入片段、附件、用量、本回合加载过的技能 |
+
+`history` 本身没有被改动，所以共用同一个 `chat.db` 的旧版本会直接忽略这四张表，读不到锚点时回退到原来那一行。`api_requests` 另有 `prefix_break` 列记录提示词前缀第一个不同的位置（`tools`、`system@0`、`assistant@<序号>`、`truncated@<n>`、`model`、`cold`，NULL 表示纯追加）。
+
 ## 开发命令
 
 ```bash

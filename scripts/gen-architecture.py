@@ -12,9 +12,68 @@ Usage:  python3 scripts/gen-architecture.py     (writes docs/site/architecture.h
 import html
 import pathlib
 
-OUT = pathlib.Path(__file__).resolve().parent / "site" / "architecture.html"
+# Resolve from the repository root, not from this file's directory: the script
+# lives in scripts/ while its output belongs to docs/site/, which is the folder
+# the Pages workflow uploads. Writing relative to __file__ put the page in
+# scripts/site/ and left the deployed copy stale (a 404 on the live site).
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+OUT = ROOT / "docs" / "site" / "architecture.html"
 W = 1480
 PAD = 48
+
+
+# ── facts derived from the tree, never typed by hand ────────────────────────
+def repo_facts():
+    """Version and the counts the footer claims, read from the repository.
+
+    The footer used to hardcode "90 命令 · 45 事件 · 8 表 · 78 个 Rust 文件"
+    and a v3.3.2 stamp, so the page kept claiming November's shape long after
+    the code moved. Deriving them means the page cannot go stale on its own.
+    """
+    import json
+    import re
+
+    version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+    src = ROOT / "src-tauri" / "src"
+    rs_files = list(src.rglob("*.rs"))
+
+    # registered commands: the generate_handler! list in lib.rs, not raw
+    # #[tauri::command] attributes (tests and helpers carry those too)
+    lib = (src / "lib.rs").read_text(encoding="utf-8")
+    handler = lib.split("generate_handler![", 1)[1].split("])", 1)[0]
+    commands = len(re.findall(r"^\s*[\w:]+::[\w:]+,\s*$", handler, re.M))
+
+    events_file = src / "events.rs"
+    events = len(re.findall(r"^pub const \w+: &str", events_file.read_text(encoding="utf-8"), re.M)) \
+        if events_file.exists() else 0
+
+    tables = set()
+    for f in (src / "db").rglob("*.rs"):
+        tables.update(re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", f.read_text(encoding="utf-8")))
+
+    return dict(version=version, commands=commands, events=events,
+                tables=len(tables), files=len(rs_files))
+
+
+FACTS = repo_facts()
+# Expose the counts as plain names: inside the page's f-string a bare
+# `{F_VER}` looks up a *variable* named version, not the dict key.
+F_VER = FACTS["version"]
+F_CMD = FACTS["commands"]
+F_EVT = FACTS["events"]
+F_TBL = FACTS["tables"]
+F_FILES = FACTS["files"]
+
+
+def fill_facts(s):
+    """Substitute `{F_…}` placeholders in a chip label.
+
+    The band tables below are plain literals (not f-strings), so a count has to
+    be substituted where the label is drawn rather than where it is written.
+    """
+    return (s.replace("{F_CMD}", str(F_CMD)).replace("{F_EVT}", str(F_EVT))
+             .replace("{F_TBL}", str(F_TBL)).replace("{F_FILES}", str(F_FILES))
+             .replace("{F_VER}", F_VER))
 
 
 # ── text metrics ────────────────────────────────────────────────────────────
@@ -122,7 +181,7 @@ BANDS = [
     dict(num="02", name="前端外壳", path="src/",
          groups=[
              ("外壳与桥接", [
-                 ("App.tsx", "状态与事件中枢 · 3.9k 行", "core"),
+                 ("App.tsx", "状态与事件中枢 · 7.7k 行", "core"),
                  ("api.ts", "invoke 包装 + listen 订阅", "core"),
                  ("types.ts", "前后端共享类型", "n"),
                  ("i18n", "en · zh-CN", "n"),
@@ -153,8 +212,8 @@ BANDS = [
     dict(num="03", name="IPC 桥", path="Tauri 2",
          groups=[
              ("前后端契约", [
-                 ("invoke", "103 个 #[tauri::command]（ipc/ 每域一个薄命令层）", "n"),
-                 ("emit / listen", "50 个事件通道：chat-* · tool-* · agent-*（events.rs 契约）", "n"),
+                 ("invoke", "{F_CMD} 个命令 · ipc/ 按域拆分", "n"),
+                 ("emit / listen", "{F_EVT} 个事件通道 · events.rs 契约", "n"),
                  ("capabilities", "default.json 运行时权限白名单", "n"),
                  ("plugins", "opener · dialog · clipboard-manager", "n"),
              ]),
@@ -164,12 +223,12 @@ BANDS = [
              ("", [
                  ("main.rs", "Tauri 启动入口", "n"),
                  ("lib.rs", "AppState · 菜单 · setup · 单一 generate_handler 列表", "core"),
-                 ("ipc/", "103 个命令的薄转发层（按域拆分）", "core"),
+                 ("ipc/", "{F_CMD} 个命令 · 19 个域文件", "core"),
                  ("events.rs", "事件名常量 + payload 结构体（推送契约）", "core"),
                  ("llm_client.rs", "SSE 传输 / 重试 / 头 / ChatMessage（chat 与子智能体共用）", "core"),
                  ("http.rs", "共享 reqwest 客户端（目录 + 流式）", "n"),
-                 ("llm_complete.rs", "chat_completion 流式主循环 · 5.1k 行", "core"),
-                 ("turn_guard.rs", "轮次 / 工具 / 失败守卫", "n"),
+                 ("llm_complete.rs", "chat_completion 入口（引擎与上下文在子模块）", "core"),
+                 ("turn/", "回合生命周期 · 守卫 · 进度 · 注册表", "n"),
                  ("instance.rs", "单实例锁 · shadow 窗口", "n"),
                  ("process_guard.rs", "子进程登记 · 进程树终止", "n"),
                  ("logger.rs", "app-<日期>.log · 保留天数", "n"),
@@ -180,7 +239,7 @@ BANDS = [
          groups=[
              ("分发与边界", [
                  ("mod.rs", "16 个核心工具 + 按开关注入", "core"),
-                 ("risk.rs", "L0–L6 · 语法闸门 · 加权评分", "core"),
+                 ("security.rs", "L0–L6 · 语法闸门 · 加权评分", "core"),
                  ("paths.rs", "工作区沙箱 · 拒绝 `..` 与符号链接逃逸", "n"),
              ]),
              ("能力", [
@@ -201,7 +260,7 @@ BANDS = [
     dict(num="06", name="子智能体", path="src-tauri/src/agents.rs",
          groups=[
              ("编排", [
-                 ("agents.rs", "SubAgent · Task · Mission · 6.5k 行", "core"),
+                 ("agents/", "SubAgent · Task · Mission · 规划 / 监督 / 总线", "core"),
                  ("选择器", "按工作区与对话挑出可用 agent", "n"),
                  ("plan_tasks", "拆任务 · 依赖 · 每任务 cwd", "n"),
                  ("ask_main_agent", "子智能体回调主模型", "n"),
@@ -222,8 +281,8 @@ BANDS = [
          groups=[
              ("", [
                  ("skills.rs", "SKILL.md · skills.status 唯一真源", "n"),
-                 ("mcp.rs", "stdio / SSE / HTTP · 主池 + 每任务会话", "core"),
-                 ("db.rs", "SQLite 访问层", "core"),
+                 ("mcp/", "stdio 进程池 · SSE / HTTP · 工具桥接", "core"),
+                 ("db/", "SQLite：历史 · 回合归档 · 审计", "core"),
                  ("evolution_maintenance.rs", "静默维护轮 · 20 轮 / 60 调用 / 15 分钟", "n"),
                  ("model_metadata.rs", "内嵌模型目录 · 上下文 · 思考档位", "n"),
                  ("pdf_mentions.rs", "@paper.pdf#2 → Markdown（pdf2md-rs）", "n"),
@@ -235,7 +294,7 @@ BANDS = [
     dict(num="08", name="持久化", path="随工作区 / 随应用",
          groups=[
              ("工作区 · 会话状态（切工作区即切换）", [
-                 ("chat.db", "8 张表：历史 / 会话 / 摘要 / 审计 / 任务", "n"),
+                 ("chat.db", "{F_TBL} 张表：历史 / 会话 / 摘要 / 审计 / 回合归档", "n"),
                  ("memory/", "user · repo · evolution（session 在内存）", "n"),
                  ("todos/", "任务清单", "n"),
                  ("timers.json", "未到点的 delay timer", "n"),
@@ -271,6 +330,7 @@ BANDS = [
 
 
 def chip_w(title, note):
+    title, note = fill_facts(title), fill_facts(note)
     return min(max(max(tw(title, 12.5), tw(note, 11.0)) + 26, 150), 430)
 
 
@@ -327,9 +387,9 @@ def diagram_layers():
             for ri, row in enumerate(rows):
                 x = cx0
                 for (title, note, kind), w in row:
-                    if tw(note, 11.0) + 26 > w + 0.5:
+                    if tw(fill_facts(note), 11.0) + 26 > w + 0.5:
                         warn.append(f"{band['num']}/{title}: note overflows")
-                    if tw(title, 12.5) + 26 > w + 0.5:
+                    if tw(fill_facts(title), 12.5) + 26 > w + 0.5:
                         warn.append(f"{band['num']}/{title}: title overflows")
                     if kind == "ext":
                         s.rect(x, cy, w, CHIP_H, fill="none", dash="4 3")
@@ -339,7 +399,7 @@ def diagram_layers():
                         s.add(f'<rect x="{x + 0.5:.1f}" y="{cy + 8:.1f}" width="2.5" '
                               f'height="{CHIP_H - 16}" fill="var(--c-accent)"/>')
                     s.text(x + 12, cy + 20, title, 12.5, "var(--c-text)", 500)
-                    s.text(x + 12, cy + 35, note, 11, "var(--c-muted)")
+                    s.text(x + 12, cy + 35, fill_facts(note), 11, "var(--c-muted)")
                     x += w + CHIP_GAP
                 cy += CHIP_H + (rgap if ri < len(rows) - 1 else 0)
         y += band_h
@@ -928,7 +988,7 @@ def build_html(d1, d2, d3):
   </header>
 
   <section class="hero" aria-labelledby="archTitle">
-    <p class="eyebrow">architecture map · v3.3.2</p>
+    <p class="eyebrow">architecture map · v{F_VER}</p>
     <h1 id="archTitle">Rabbit Chat Studio</h1>
     <p class="lede">Tauri 2 桌面客户端：React 19 前端 + Rust 后端，把任意 OpenAI 兼容 API 变成带技能、
       工具与子智能体的工作台。下图自上而下是一条调用链——界面只通过 invoke 与事件和 Rust 通信，
@@ -1075,7 +1135,7 @@ def build_html(d1, d2, d3):
   </section>
 
   <footer>
-    <span>依据 v3.3.2 源码实测：90 命令 · 45 事件 · 8 表 · 78 个 Rust 文件</span>
+    <span>依据 v{F_VER} 源码实测：{F_CMD} 命令 · {F_EVT} 事件 · {F_TBL} 表 · {F_FILES} 个 Rust 文件</span>
     <span>配色与版式取自 <a href="./index.html">Rabbit Chat Studio</a> · <a href="https://github.com/xlbbb-cn/ai-chat" target="_blank" rel="noopener noreferrer">GitHub</a> · MIT</span>
   </footer>
 

@@ -94,6 +94,16 @@ The **Fork** button on a persisted message:
 
 When a turn runs sub-agents or other background work, the files they produce are kept as that session's **deliverables**; the mission panel lists them per session, and the title-bar `⋯` menu opens the deliverables folder (`.data/deliver`). Delivery does not delete them, so a long mission can be inspected afterwards.
 
+### Why a long session does not get slower
+
+The transcript is no longer "read everything into the window, then render":
+
+- the window pages rows in from the database, and a turn's model context is rebuilt in the backend from those same stored rows — so after a reload what the window shows and what the prompt says cannot drift apart;
+- each finished turn archives its heavy parts: the thinking trace keeps a character count and a short peek, and tool calls keep a digest plus a few summary rows. The full text arrives when you open that collapsed card;
+- a collapsed card renders nothing behind the fold (a closed `<details>` keeps its children in the DOM, so the thinking Markdown and the tool list are only built while open).
+
+The cost is a few more tables on disk; the gain is that tens of kilobytes of thinking and hundreds of tool calls stop crossing the process boundary on every page. An older build sharing the same `chat.db` ignores those tables and falls back to the original row, so upgrading or downgrading loses no history.
+
 ## History and workspaces
 
 - The history database is **workspace-scoped**: `<workspace>/.data/chat.db`.
