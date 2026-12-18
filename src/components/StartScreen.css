@@ -28,6 +28,19 @@
   overflow: hidden;
 }
 
+/* The veil is the band under the titlebar, so at the faux level it continues
+   the chrome's sheen instead of restarting it (the rule and the reason are in
+   `src/App.css`, next to the `[data-glass="off"]` token block). It runs to the
+   bottom of the window, past the ramp, so the fill carries on in the ramp's
+   foot colour. */
+[data-glass="off"] .boot-veil,
+[data-glass="off"] .start-screen {
+  background-size: 100% var(--top-band-h);
+  background-repeat: no-repeat;
+  background-position: 0 calc(0px - var(--titlebar-h));
+  background-color: var(--glass-sheen-bottom);
+}
+
 .start-screen {
   display: grid;
   place-items: center;

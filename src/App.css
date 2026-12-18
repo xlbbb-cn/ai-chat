@@ -257,11 +257,18 @@
   /* Layout — height of the custom window chrome. Fullscreen portals and the
      sidebar start below it so the drag region stays reachable. */
   --titlebar-h: 32px;
+  /* The chat toolbar's rendered height: its 48px row plus the 1px transparent
+     border under it. */
+  --toolbar-h: 49px;
   /* Height of a sidebar panel's header bar. Equal to the chat toolbar's
-     rendered height — its 48px row plus the 1px transparent border under it —
-     so the left column's hairline lands on the row where the toolbar's band
-     ends and the window chrome reads as one band across it. */
-  --panel-header-h: 49px;
+     rendered height, so the left column's hairline lands on the row where the
+     toolbar's band ends and the window chrome reads as one band across it. */
+  --panel-header-h: var(--toolbar-h);
+  /* The top band: the window chrome plus the bar it sits on (chat toolbar,
+     Markdown editor header, boot veil). The faux sheen is painted once over
+     this height so the two bars are one sheet with no seam at 32px — see the
+     `[data-glass="off"]` band block below. */
+  --top-band-h: calc(var(--titlebar-h) + var(--toolbar-h));
 
   /* Frosted glass — one blur recipe for every surface that samples what is
      behind it, scaled by the level blocks below (`[data-glass="..."]`, written
@@ -873,6 +880,37 @@ html[data-window="frame"][data-vibrancy] body::after {
   --glass-filter: none;
   --glass-scrim-filter: none;
   --glass-backdrop: var(--glass-faux);
+}
+
+/* One sheet across the top band — the faux level only.
+
+   `--glass-faux` is a gradient, and a gradient is painted over the box of the
+   element that declares it: two stacked bars would each run the ramp from its
+   own top, so the titlebar would end on the foot colour and the bar under it
+   would jump back to the lit top — measured at 10/255 on light default and
+   8/255 on light Cream, i.e. a rule where the design asks for one band. The
+   ramp is therefore `--top-band-h` tall (32 + 49) and every band that starts
+   under the chrome takes the slice at its own offset: the titlebar the first
+   `--titlebar-h`, everything under it the rest, which settles on the foot at
+   its bottom edge. Where a band runs past the ramp (the boot veil fills the
+   window) the fill continues in the foot colour — the ramp's last stop, so no
+   second edge appears there either.
+
+   The three translucent levels are not listed: both bars read one flat tint
+   (`--glass-backdrop`), so there is no restart to stitch, and their fill must
+   not be overridden by a sheen colour. */
+[data-glass="off"] .titlebar,
+[data-glass="off"] .toolbar,
+[data-glass="off"] .markdown-editor-header {
+  background-size: 100% var(--top-band-h);
+  background-repeat: no-repeat;
+  background-position: 0 calc(0px - var(--titlebar-h));
+  background-color: var(--glass-sheen-bottom);
+}
+
+/* The chrome is the top of the window, so it paints the ramp from its 0. */
+[data-glass="off"] .titlebar {
+  background-position: 0 0;
 }
 
 [data-glass="subtle"],

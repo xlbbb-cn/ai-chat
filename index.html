@@ -1,5 +1,9 @@
 <!doctype html>
-<html lang="en" data-window="frame">
+<!-- `data-glass="off"` is the default level (`:root` carries it in src/App.css).
+     It is stamped on the tag rather than left to `applyGlassEffect`, so the
+     `[data-glass="off"]` rules that lay the top band under the chrome match
+     the first paint too — the boot veil is up for that whole first frame. -->
+<html lang="en" data-window="frame" data-glass="off">
 
 <head>
   <meta charset="UTF-8" />
