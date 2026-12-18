@@ -90,6 +90,15 @@ pub(crate) fn note_gates(app: &AppHandle, waiting: usize) {
     os::note_gates(app, waiting)
 }
 
+/// The status bar rabbit's smile, for the moments it cannot see itself: a
+/// conversation starting or settling and a gate opening (`note_turn_state` /
+/// `note_gates` call it directly), a notification card going up, the window
+/// regaining focus — the same moments the homepage face smiles on. No-op on the
+/// platforms without a status item.
+pub(crate) fn tray_smile() {
+    os::tray_smile()
+}
+
 /// Rebuild the status bar's right-click menu from the live state. Called by
 /// the funnels the menu's sections read (a turn starting or settling, a gate
 /// opening or closing, a timer being scheduled or cancelled) — a tray menu

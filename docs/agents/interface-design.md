@@ -1395,16 +1395,51 @@ The smiley above the empty state is an action while
 decorative hint/bubble layers sit beside it and are `aria-hidden`, while the
 button's `aria-label` carries the action. When the mode is off the same face is
 rendered as a plain decorative `<div>`: no hint, no hover treatment, no click
-handler and no focus target. The face never travels or tilts — its only idle
-motions are the blink and a **glance**: the two eyes slide as one group
-(`MAX_X` 5.2 / `MAX_Y` 2.8 of the 64-unit viewBox, ~4×2px on the 48px face),
-reach full deflection 84px away, and re-centre when the pointer leaves the
-window. The glance is written onto the group's `transform` attribute rather
-than into state — the pointer fires far too often to re-render — and the group
-is re-resolved on every write, because the `<div>` → `<button>` swap when
+handler and no focus target. The face never travels or tilts — its only
+motions are the blink, a **glance**, a **random look** and a **smile on a
+moment** (`hooks/useRabbitIdle.ts`, table in `utils/rabbitIdle.ts`). The
+**glance**: the two eyes slide as one group (`RABBIT_LOOK_MAX_X` 5.2 / `_Y`
+2.8 of the 64-unit viewBox, ~8×4px on the 96px face), reach full deflection
+168px away, and re-centre when the pointer leaves the window. The **random
+looks**: one is rolled per 4.6s blink cadence and played one or two cadences
+later (4.6s / 9.2s apart) — four equal-weight directions, left / right / up /
+down (the eye pair translated 0.9 of the glance clamp on one axis, eased out
+on `--t-dur`'s curve over 240ms, held 800ms, eased back over 300ms). The
+**smile** is never rolled — it answers one of three moments, and has *no
+mouth*: the two tall eyes cross-fade into upward arcs (`rabbit-hop-eye-smile`,
+quadratic `^`-arcs 2.9 wide and 3.4 high, stroked 2.2 in `--c-bg` like the
+eyes), held 1200ms (`RABBIT_SMILE_HOLD_MS`) with its own 240ms rise / 300ms
+fall:
+
+- **a conversation state change or notification** — `turn-state` (a turn
+  starting or settling), `confirm-required` and `todo-ask` (a gate needs the
+  user); on the menu bar icon the same moments arrive as `tray_smile()` from
+  `note_turn_state` / `note_gates` (only on a real change of the running or
+  waiting count) and from `notify::show_notify_card`;
+- **the window regaining focus** — `window` `focus` on the homepage face, the
+  `WindowEvent::Focused(true)` branch in `lib.rs` (which also clears the
+  notify cards) for the menu bar icon;
+- **the pointer arriving on the menu bar icon** — `TrayIconEvent::Enter`
+  (`tray-icon`'s macOS tracking area), a moment only the icon has.
+
+A trigger interrupts a look in flight (the eye pair returns to the pointer's
+place first) and plays regardless of the pointer — the smile does not move the
+pair; a second trigger while it is already smiling restarts the hold. The face
+stays featureless — same head, no new colour. The pointer outranks a look: a
+pointer move cancels one in flight and hands the eyes back to the glance, and
+a look is not started while the pointer moved within 2.5s or sits inside the
+window.
+
+All of it writes onto the group's `transform` attribute and the eyes' inline
+`opacity` rather than into state — the pointer fires far too often and an
+action runs per frame; both would re-render the tree — and the nodes are
+re-resolved on every write, because the `<div>` → `<button>` swap when
 `self_evolution_mode` settles remounts the SVG and a cached node would keep
 receiving a perfectly clamped glance that nothing draws. `prefers-reduced-
-motion: reduce` stops it along with the blink.
+motion: reduce` stops the glance, the looks and the smile along with the
+blink. The menu bar icon (`platform/macos/status_bar.rs`) plays the same table
+on the same cadence, pre-rendered as extra frames, and smiles on the same
+moments plus the pointer arriving on it.
 
 - **Idle:** hovering or focusing shows a 12px speech bubble — `--c-surface`,
   1px `--c-border-i`, 4px radius and a rotated 8px square tail pointing at the

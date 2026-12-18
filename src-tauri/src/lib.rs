@@ -1604,6 +1604,9 @@ pub fn run() {
                     // user looks at the main window again, it is gone.
                     if let tauri::WindowEvent::Focused(true) = event {
                         notify::clear_notify_cards(window.app_handle());
+                        // Back at the app: the rabbit smiles — on the status
+                        // item too, which outlives the window.
+                        crate::platform::tray_smile();
                     }
                 }
                 // The card window must survive app-lifetime: a close (Alt+F4,

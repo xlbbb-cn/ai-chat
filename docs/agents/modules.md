@@ -16,7 +16,14 @@ src/                       # React 19 + TS frontend
   api/                     # one file per `src-tauri/src/ipc/` domain
   types.ts                 # `export *` barrel over types/
   types/                   # shared TS types, split by the same domains
-  hooks/                   # `useStartupVeil`, `useMentionPopup` (see Change log in AGENTS.md)
+  hooks/                   # `useStartupVeil`, `useMentionPopup`, `useRabbitIdle` (the
+                           # empty-state face's pointer glance, random looks and the
+                           # triggered smile; see Change log in AGENTS.md)
+  utils/rabbitIdle.ts      # the idle face's action table — what `useRabbitIdle` plays and
+                           # the menu bar icon mirrors (`TrayAction`): four equal-weight
+                           # looks (left/right/up/down — the smile is never rolled, it
+                           # answers a moment), the cadence gap, the look clamp, the hold
+                           # times. Pure, tested in `rabbitIdle.test.ts`
   utils/theme.ts           # DOM-only theme / glass / vibrancy helpers used by App
   utils/messageMarkdown.ts # markdown-it instance and the text-only views of a
                            # reply (plain text, system notes, attachments) — the
@@ -106,8 +113,13 @@ src-tauri/
                            #     `normalize_input_spelling`, `forward_slashes`, `same_path`,
                            #     `venv_bin_dir_name`, `exe_name`, `path_list_separator`
     macos/                 #   backdrop.rs (NSVisualEffectView main frame + Popover card),
-                           #     status_bar.rs (menu bar rabbit: blink, running-session
-                           #     badge with a waiting-gate `!<n>` ahead of it, tooltip,
+                           #     status_bar.rs (menu bar rabbit: blink plus the random idle
+                           #     looks on the same cadence as the homepage face, a smile on
+                           #     the same moments it smiles on — `tray_smile()` from
+                           #     turn-state, gates, notify cards and `Focused(true)` — plus
+                           #     the pointer entering the icon,
+                           #     running-session badge with a waiting-gate `!<n>` ahead of
+                           #     it, tooltip,
                            #     left click focuses / right-click menu whose live sections
                            #     list the waiting gates, running sessions and pending
                            #     timers, a Recent alerts submenu of the last notification

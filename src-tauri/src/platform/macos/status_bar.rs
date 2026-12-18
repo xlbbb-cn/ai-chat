@@ -2,12 +2,20 @@
 //! running-session count as its badge.
 //!
 //! - **Icon**: the homepage empty-state face (`DREAM_FACE` in `src/App.tsx` —
-//!   a round head and two tall eyes), rendered here as a template bitmap
-//!   (black, shape in the alpha channel) so macOS tints it for the light/dark
-//!   menu bar. The head fills the 18pt the menu bar reserves, so it sits at
-//!   the same weight as the system's own glyphs. The eyes are transparent
-//!   holes, the counterpart of the homepage's `--c-bg` fill; the blink swaps in
-//!   a squashed-eye frame on the same 4.6s cycle as the CSS animation.
+//!   a round head and two tall eyes, bent into arcs while the face smiles),
+//!   rendered here as a template bitmap (black, shape in the alpha channel) so
+//!   macOS tints it for the light/dark menu bar. The head fills the 18pt the
+//!   menu bar reserves, so it sits at the same weight as the system's own
+//!   glyphs. The eyes are transparent holes, the counterpart of the homepage's
+//!   `--c-bg` fill. Its motions mirror the homepage's: the blink swaps in a
+//!   squashed-eye frame on the same 4.6s cycle as the CSS animation, every one
+//!   or two cycles the eye pair looks left / right / up / down from the
+//!   homepage's own table (`TrayAction` ↔ `RABBIT_IDLE_ACTIONS` in
+//!   `src/utils/rabbitIdle.ts`), and the face **smiles** — the eyes bent into
+//!   two arcs, no mouth — on the moments the homepage smiles on (a conversation
+//!   starting or settling, a gate or a notification card needing the user, the
+//!   window regaining focus) and, its own one, the pointer arriving on the
+//!   icon (a `tray_smile()` trigger, never the clock).
 //! - **Left click**: show the main window and focus it — the status item is
 //!   the app's persistent entry point, so it has to bring the window back from
 //!   minimized or hidden.
@@ -40,7 +48,7 @@
 //! windows do not add a second rabbit).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use tauri::image::Image;
 use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -108,6 +116,107 @@ const EYE_CY_OFFSET: f32 = -1.5;
 const EYE_CLOSED_SCALE: f32 = 0.1;
 const EYE_CLOSED_MIN_HALF_PX: f32 = 0.9;
 
+/// The smile has no mouth: it bends each eye into an upward arc (`^`), the
+/// homepage's `.rabbit-hop-eye-smile` — a quadratic curve from `(cx - 2.9,
+/// cy + 1.6)` over `(cx, cy - 6.8)` to `(cx + 2.9, cy + 1.6)`, where `cx, cy`
+/// is the eye centre in viewBox units, stroked 2.2 wide with round caps. Wider
+/// than the ellipse (4.8) and shallower, so the bend reads at 18pt.
+const SMILE_EYE_HALF_W: f32 = 2.9;
+const SMILE_EYE_BASE_DY: f32 = 1.6;
+const SMILE_EYE_CTRL_DY: f32 = -6.8;
+const SMILE_EYE_STROKE: f32 = 2.2;
+/// Polyline pieces a quadratic arc is sampled into for the distance test.
+const ARC_SEGMENTS: u32 = 10;
+
+/// Hard clamp of an eye-pair translation, in viewBox units — the homepage's
+/// `RABBIT_LOOK_MAX_X` / `_Y` (about 4×2px on its 48px face).
+const LOOK_MAX_X: f32 = 5.2;
+const LOOK_MAX_Y: f32 = 2.8;
+/// A look travels this share of the clamp, so the eyes stay inside the head.
+const LOOK_REACH: f32 = 0.9;
+/// How long an idle action holds its pose — the homepage's
+/// `RABBIT_LOOK_HOLD_MS` / `RABBIT_SMILE_HOLD_MS`.
+const LOOK_HOLD_MS: u64 = 800;
+const SMILE_HOLD_MS: u64 = 1200;
+
+/// One pose of the face: where the eye pair is looking (viewBox units, the
+/// same clamp the pointer glance uses), whether the eyes are shut and whether
+/// the face is smiling. `Pose::default()` is the resting frame.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Pose {
+    look_x: f32,
+    look_y: f32,
+    eyes_closed: bool,
+    smile: bool,
+}
+
+/// The looks the icon plays between blinks — the same table as the homepage's
+/// `RABBIT_IDLE_ACTIONS` in `src/utils/rabbitIdle.ts`, so the two faces move in
+/// one vocabulary. Equal weights: a roll is an index. The smile is not in the
+/// table: it answers a moment ([`tray_smile`]), never the clock.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum TrayAction {
+    LookLeft,
+    LookRight,
+    LookUp,
+    LookDown,
+    Smile,
+}
+
+const TRAY_ACTIONS: [TrayAction; 4] = [
+    TrayAction::LookLeft,
+    TrayAction::LookRight,
+    TrayAction::LookUp,
+    TrayAction::LookDown,
+];
+const TRAY_ACTION_COUNT: usize = TRAY_ACTIONS.len();
+
+/// A roll in `[0, 1)` → the look to play (`pickRabbitIdleAction`); the smile
+/// is never rolled.
+fn pick_action(roll: f32) -> TrayAction {
+    let roll = if roll.is_finite() { roll.clamp(0.0, 1.0) } else { 0.0 };
+    let index = ((roll * TRAY_ACTIONS.len() as f32) as usize).min(TRAY_ACTIONS.len() - 1);
+    TRAY_ACTIONS[index]
+}
+
+/// A roll in `[0, 1)` → how many blink cadences until the next action, so the
+/// gap between actions is 4.6s or 9.2s (`rabbitIdleCycles`).
+fn action_gap_cycles(roll: f32) -> u64 {
+    if roll.is_finite() && roll >= 0.5 {
+        2
+    } else {
+        1
+    }
+}
+
+/// How long an action holds its pose (`rabbitIdleHoldMs`). The homepage tweens
+/// into and out of a pose; the tray swaps whole frames, so the hold is all
+/// there is.
+fn action_hold_ms(action: TrayAction) -> u64 {
+    match action {
+        TrayAction::Smile => SMILE_HOLD_MS,
+        _ => LOOK_HOLD_MS,
+    }
+}
+
+/// The pose an action plays (`rabbitIdleLook`): one axis at a time, at
+/// `LOOK_REACH` of the clamp; the smile does not move the eye pair.
+fn pose_for(action: TrayAction) -> Pose {
+    let (look_x, look_y) = match action {
+        TrayAction::LookLeft => (-LOOK_MAX_X * LOOK_REACH, 0.0),
+        TrayAction::LookRight => (LOOK_MAX_X * LOOK_REACH, 0.0),
+        TrayAction::LookUp => (0.0, -LOOK_MAX_Y * LOOK_REACH),
+        TrayAction::LookDown => (0.0, LOOK_MAX_Y * LOOK_REACH),
+        TrayAction::Smile => (0.0, 0.0),
+    };
+    Pose {
+        look_x,
+        look_y,
+        eyes_closed: false,
+        smile: action == TrayAction::Smile,
+    }
+}
+
 /// Sessions with a running turn, as announced on `turn-state` — the count the
 /// badge shows.
 static RUNNING_SESSIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -115,6 +224,20 @@ static RUNNING_SESSIONS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// form). Fed by [`note_gates`], which `crate::note_gates` calls after every
 /// gate slot change — the backend's slots are the truth, not a frontend count.
 static WAITING_GATES: AtomicUsize = AtomicUsize::new(0);
+/// The wake-up channel between a smile moment ([`tray_smile`]) and the icon
+/// task [`setup_status_bar`] spawns. Installed once; a trigger with nothing
+/// listening yet (no status item, tests) is dropped.
+static SMILE_TRIGGER: OnceLock<tokio::sync::mpsc::UnboundedSender<()>> = OnceLock::new();
+
+/// Ask the menu bar rabbit to smile: a conversation started or settled, a gate
+/// opened, a notification card went up, the window regained focus — the moments
+/// the homepage face smiles on — and the pointer arriving on the icon itself.
+/// Cheap and idempotent: a burst becomes one smile.
+pub(crate) fn tray_smile() {
+    if let Some(tx) = SMILE_TRIGGER.get() {
+        let _ = tx.send(());
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Ellipse {
@@ -252,12 +375,54 @@ fn apply_badge(app: &AppHandle) {
     let _ = tray.set_tooltip(Some(tooltip_text(&labels(app), waiting)));
 }
 
-/// One blink frame of the menu bar rabbit as a template bitmap: black with the
-/// shape in the alpha channel (macOS tints a template image itself, so it
-/// follows the light/dark menu bar), the eyes cut out as transparent holes —
-/// the homepage draws them in `--c-bg`, the same "let the background through"
-/// on a template icon.
-fn render_rabbit(width: u32, height: u32, eyes_closed: bool) -> Vec<u8> {
+/// Distance from `(x, y)` to the segment `(ax, ay)`–`(bx, by)`.
+fn segment_distance(x: f32, y: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let dx = bx - ax;
+    let dy = by - ay;
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 > 0.0 {
+        (((x - ax) * dx + (y - ay) * dy) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let (px, py) = (ax + dx * t, ay + dy * t);
+    (x - px).hypot(y - py)
+}
+
+/// A quadratic Bézier sampled into a polyline in viewBox units — the shape an
+/// SVG `Q` path draws, to the pixel the bitmap can hold.
+fn quadratic_polyline(
+    start: (f32, f32),
+    ctrl: (f32, f32),
+    end: (f32, f32),
+    segments: u32,
+) -> Vec<(f32, f32)> {
+    (0..=segments)
+        .map(|i| {
+            let t = i as f32 / segments as f32;
+            let u = 1.0 - t;
+            (
+                u * u * start.0 + 2.0 * u * t * ctrl.0 + t * t * end.0,
+                u * u * start.1 + 2.0 * u * t * ctrl.1 + t * t * end.1,
+            )
+        })
+        .collect()
+}
+
+/// Whether `(x, y)` lies within `half` of the polyline — a stroke of `2 *
+/// half` width along it, its round caps included by the segment distance.
+fn on_polyline(x: f32, y: f32, line: &[(f32, f32)], half: f32) -> bool {
+    line.windows(2).any(|step| {
+        segment_distance(x, y, step[0].0, step[0].1, step[1].0, step[1].1) <= half
+    })
+}
+
+/// One frame of the menu bar rabbit as a template bitmap: black with the shape
+/// in the alpha channel (macOS tints a template image itself, so it follows
+/// the light/dark menu bar), the eyes — and, while smiling, the mouth — cut
+/// out as transparent holes: the homepage draws them in `--c-bg`, the same
+/// "let the background through" on a template icon.
+fn render_rabbit(width: u32, height: u32, pose: Pose) -> Vec<u8> {
     let scale = HEAD_FILL_PX / (2.0 * HEAD_RY);
     let center_x = width as f32 / 2.0;
     let center_y = height as f32 / 2.0;
@@ -267,25 +432,61 @@ fn render_rabbit(width: u32, height: u32, eyes_closed: bool) -> Vec<u8> {
         rx: HEAD_RX * scale,
         ry: HEAD_RY * scale,
     };
-    let eye_ry = if eyes_closed {
+    // The eye pair moves as one: a look translates both eyes by the same
+    // offset, the counterpart of the homepage's group `transform`.
+    let eye_cx = center_x + pose.look_x * scale;
+    let eye_cy = center_y + (EYE_CY_OFFSET + pose.look_y) * scale;
+    // The eye holes: the two tall ellipses — or, smiling, the two upward arcs
+    // the homepage cross-fades in (`.rabbit-hop-eye-smile`), a stroke along a
+    // quadratic curve each. A closed eye is always the ellipse; the two are
+    // never posed together.
+    let eye_ry = if pose.eyes_closed {
         (EYE_RY * scale * EYE_CLOSED_SCALE).max(EYE_CLOSED_MIN_HALF_PX)
     } else {
         EYE_RY * scale
     };
     let eyes = [
         Ellipse {
-            cx: center_x - EYE_CX_OFFSET * scale,
-            cy: center_y + EYE_CY_OFFSET * scale,
+            cx: eye_cx - EYE_CX_OFFSET * scale,
+            cy: eye_cy,
             rx: EYE_RX * scale,
             ry: eye_ry,
         },
         Ellipse {
-            cx: center_x + EYE_CX_OFFSET * scale,
-            cy: center_y + EYE_CY_OFFSET * scale,
+            cx: eye_cx + EYE_CX_OFFSET * scale,
+            cy: eye_cy,
             rx: EYE_RX * scale,
             ry: eye_ry,
         },
     ];
+    // The smile's arcs are laid out in viewBox units around each eye centre and
+    // converted to pixel space once, outside the sampling loop.
+    let arcs: Vec<Vec<(f32, f32)>> = if pose.smile {
+        [-1.0f32, 1.0]
+            .iter()
+            .map(|side| {
+                let cx = 32.0 + side * EYE_CX_OFFSET + pose.look_x;
+                let cy = 32.0 + EYE_CY_OFFSET + pose.look_y;
+                quadratic_polyline(
+                    (cx - SMILE_EYE_HALF_W, cy + SMILE_EYE_BASE_DY),
+                    (cx, cy + SMILE_EYE_CTRL_DY),
+                    (cx + SMILE_EYE_HALF_W, cy + SMILE_EYE_BASE_DY),
+                    ARC_SEGMENTS,
+                )
+                .into_iter()
+                .map(|(vx, vy)| {
+                    (
+                        center_x + (vx - 32.0) * scale,
+                        center_y + (vy - 32.0) * scale,
+                    )
+                })
+                .collect()
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let arc_half = SMILE_EYE_STROKE * scale / 2.0;
     let samples = (SUPERSAMPLE * SUPERSAMPLE) as f32;
     let mut rgba = vec![0u8; (width * height * 4) as usize];
     for py in 0..height {
@@ -295,7 +496,12 @@ fn render_rabbit(width: u32, height: u32, eyes_closed: bool) -> Vec<u8> {
                 for sx in 0..SUPERSAMPLE {
                     let x = px as f32 + (sx as f32 + 0.5) / SUPERSAMPLE as f32;
                     let y = py as f32 + (sy as f32 + 0.5) / SUPERSAMPLE as f32;
-                    if head.contains(x, y) && !eyes.iter().any(|eye| eye.contains(x, y)) {
+                    let in_eye = if arcs.is_empty() {
+                        eyes.iter().any(|eye| eye.contains(x, y))
+                    } else {
+                        arcs.iter().any(|arc| on_polyline(x, y, arc, arc_half))
+                    };
+                    if head.contains(x, y) && !in_eye {
                         ink += 1;
                     }
                 }
@@ -311,12 +517,76 @@ fn render_rabbit(width: u32, height: u32, eyes_closed: bool) -> Vec<u8> {
     rgba
 }
 
-fn rabbit_icon(eyes_closed: bool) -> Image<'static> {
+fn rabbit_icon(pose: Pose) -> Image<'static> {
     Image::new_owned(
-        render_rabbit(ICON_W_PX, ICON_H_PX, eyes_closed),
+        render_rabbit(ICON_W_PX, ICON_H_PX, pose),
         ICON_W_PX,
         ICON_H_PX,
     )
+}
+
+/// The frames the idle task swaps between, rendered once at setup: the resting
+/// face, the blink frame, one frame per rolled look and the smile — not one of
+/// `actions`, because it is never rolled. Rendering is the expensive half
+/// (analytic ellipses, 4×4 supersampled), so the task only moves `Image`
+/// handles — and an `Image` clone is cheap.
+struct TrayFrames {
+    open: Image<'static>,
+    closed: Image<'static>,
+    smile: Image<'static>,
+    actions: [Image<'static>; TRAY_ACTION_COUNT],
+}
+
+impl TrayFrames {
+    fn render() -> Self {
+        Self {
+            open: rabbit_icon(Pose::default()),
+            closed: rabbit_icon(Pose {
+                eyes_closed: true,
+                ..Pose::default()
+            }),
+            smile: rabbit_icon(pose_for(TrayAction::Smile)),
+            actions: TRAY_ACTIONS.map(|action| rabbit_icon(pose_for(action))),
+        }
+    }
+
+    fn action(&self, action: TrayAction) -> &Image<'static> {
+        let index = TRAY_ACTIONS
+            .iter()
+            .position(|candidate| *candidate == action)
+            .unwrap_or(0);
+        &self.actions[index]
+    }
+}
+
+/// A xorshift64 for the schedule's rolls — the tray needs a handful of
+/// unpredictable numbers a minute, not a statistics library, and this keeps
+/// the dependency list as it is (no RNG crate).
+struct XorShift(u64);
+
+impl XorShift {
+    fn seeded() -> Self {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x9E37_79B9_7F4A_7C15);
+        // Zero is xorshift's fixed point; any other seed diverges.
+        Self(nanos | 1)
+    }
+
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    /// A roll in `[0, 1)` — the top 24 bits, so the float conversion is exact.
+    fn unit(&mut self) -> f32 {
+        (self.next() >> 40) as f32 / (1u32 << 24) as f32
+    }
 }
 
 /// One clickable row of the menu's live sections.
@@ -746,22 +1016,22 @@ pub(crate) fn setup_status_bar(app: &AppHandle) {
     }
     let built = build_menu(app).and_then(|menu| {
         TrayIconBuilder::with_id(TRAY_ID)
-            .icon(rabbit_icon(false))
+            .icon(rabbit_icon(Pose::default()))
             .icon_as_template(true)
             .tooltip("Rabbit Chat Studio")
             .menu(&menu)
             // Only the right click opens the menu; the left click stays a
             // plain event (focus the window).
             .show_menu_on_left_click(false)
-            .on_tray_icon_event(|tray, event| {
-                if let TrayIconEvent::Click {
+            .on_tray_icon_event(|tray, event| match event {
+                TrayIconEvent::Click {
                     button,
                     button_state: MouseButtonState::Up,
                     ..
-                } = event
-                {
-                    handle_click(tray.app_handle(), button);
-                }
+                } => handle_click(tray.app_handle(), button),
+                // The pointer arrived on the icon: the rabbit says hello.
+                TrayIconEvent::Enter { .. } => tray_smile(),
+                _ => {}
             })
             .on_menu_event(|app, event| {
                 handle_menu_event(app, event.id().as_ref());
@@ -782,34 +1052,93 @@ pub(crate) fn setup_status_bar(app: &AppHandle) {
     // was already open belong in the first menu the user can open.
     refresh_status_menu(app);
 
-    // Blink: the same 4.6s cycle as the homepage face. Both frames are rendered
+    // Blink: the same 4.6s cycle as the homepage face. Every frame is rendered
     // once; the task swaps them with the atomic template setter so a swap never
     // drops the template flag (which would flicker and lose the light/dark
     // tint).
+    //
+    // On every one or two blink cadences a look is inserted after the blink —
+    // left / right / up / down from the homepage's table (4.6–9.2s between
+    // looks there as well) — and the pose holds for its time before the
+    // resting frame comes back: the tray swaps whole frames, it does not tween.
+    //
+    // The smile is not on that clock. A `tray_smile()` trigger interrupts the
+    // resting phase before the blink (or a queued look) is due, holds the
+    // smile frame, and the cadence starts over from there.
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        let open = rabbit_icon(false);
-        let closed = rabbit_icon(true);
-        let mut open_phase = true;
+        let frames = TrayFrames::render();
+        let (smile_tx, mut smile_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+        let _ = SMILE_TRIGGER.set(smile_tx);
+        let mut rng = XorShift::seeded();
+        let mut cycles_left = action_gap_cycles(rng.unit());
         loop {
-            let wait = if open_phase {
-                BLINK_OPEN_MS
-            } else {
-                BLINK_CLOSED_MS
+            // The resting phase: the blink clock, or a smile moment.
+            let triggered = tokio::select! {
+                _ = tokio::time::sleep(std::time::Duration::from_millis(BLINK_OPEN_MS)) => false,
+                Some(_) = smile_rx.recv() => true,
             };
-            tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
-            open_phase = !open_phase;
+            if triggered {
+                // One smile answers the whole burst that queued up.
+                while smile_rx.try_recv().is_ok() {}
+                if !smile(&handle, &frames, &mut smile_rx).await {
+                    break;
+                }
+                continue;
+            }
             let Some(tray) = handle.tray_by_id(TRAY_ID) else {
                 break;
             };
-            let frame = if open_phase {
-                open.clone()
-            } else {
-                closed.clone()
-            };
-            let _ = tray.set_icon_with_as_template(Some(frame), true);
+            let _ = tray.set_icon_with_as_template(Some(frames.closed.clone()), true);
+            tokio::time::sleep(std::time::Duration::from_millis(BLINK_CLOSED_MS)).await;
+            let _ = tray.set_icon_with_as_template(Some(frames.open.clone()), true);
+            cycles_left -= 1;
+            if cycles_left == 0 {
+                cycles_left = action_gap_cycles(rng.unit());
+                let action = pick_action(rng.unit());
+                let _ = tray.set_icon_with_as_template(Some(frames.action(action).clone()), true);
+                tokio::time::sleep(std::time::Duration::from_millis(action_hold_ms(action))).await;
+                let _ = tray.set_icon_with_as_template(Some(frames.open.clone()), true);
+            }
         }
     });
+}
+
+/// Show the smile frame and hold it (`SMILE_HOLD_MS`). A trigger arriving while
+/// it is up restarts the hold, so the face answers the latest moment before it
+/// settles. Returns `false` when the status item is gone and the task should
+/// end.
+async fn smile(
+    handle: &AppHandle,
+    frames: &TrayFrames,
+    smile_rx: &mut tokio::sync::mpsc::UnboundedReceiver<()>,
+) -> bool {
+    let Some(tray) = handle.tray_by_id(TRAY_ID) else {
+        return false;
+    };
+    let _ = tray.set_icon_with_as_template(Some(frames.smile.clone()), true);
+    let hold = std::time::Duration::from_millis(SMILE_HOLD_MS);
+    let mut deadline = tokio::time::Instant::now() + hold;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(remaining) => break,
+            Some(_) = smile_rx.recv() => {
+                // Another moment while it was smiling: hold on, but drain the
+                // burst so a repeated event cannot chain visibly.
+                while smile_rx.try_recv().is_ok() {}
+                deadline = tokio::time::Instant::now() + hold;
+            }
+        }
+    }
+    let Some(tray) = handle.tray_by_id(TRAY_ID) else {
+        return false;
+    };
+    let _ = tray.set_icon_with_as_template(Some(frames.open.clone()), true);
+    true
 }
 
 /// Left click brings the window back (the menu bar item outlives the window).
@@ -828,11 +1157,19 @@ fn new_conversation(app: &AppHandle) {
     crate::events::emit(app, crate::events::TRAY_NEW_CHAT, ());
 }
 
-/// Keep the running badge in step with one `turn-state` announcement.
+/// Keep the running badge in step with one `turn-state` announcement — and
+/// smile on it: a conversation started or settled is one of the face's
+/// moments. A repeat announcement that changes nothing (the same session
+/// re-started, or settled twice) is not a moment.
 pub(crate) fn note_turn_state(app: &AppHandle, state: &crate::events::TurnState) {
-    {
+    let changed = {
         let mut running = crate::util::lock_recover(&RUNNING_SESSIONS);
-        track_running(&mut running, &state.session_id, state.running);
+        let before = running.len();
+        let after = track_running(&mut running, &state.session_id, state.running);
+        after != before
+    };
+    if changed {
+        tray_smile();
     }
     apply_badge(app);
     refresh_status_menu(app);
@@ -841,7 +1178,10 @@ pub(crate) fn note_turn_state(app: &AppHandle, state: &crate::events::TurnState)
 /// How many conversations are blocked on the user — an approval or a question
 /// form. Called by `crate::note_gates` whenever a gate slot changes.
 pub(crate) fn note_gates(app: &AppHandle, waiting: usize) {
-    WAITING_GATES.store(waiting, Ordering::SeqCst);
+    let changed = WAITING_GATES.swap(waiting, Ordering::SeqCst) != waiting;
+    if changed {
+        tray_smile();
+    }
     apply_badge(app);
     refresh_status_menu(app);
 }
@@ -856,7 +1196,7 @@ mod tests {
 
     #[test]
     fn the_icon_is_a_template_bitmap_with_transparent_corners() {
-        let rgba = render_rabbit(ICON_W_PX, ICON_H_PX, false);
+        let rgba = render_rabbit(ICON_W_PX, ICON_H_PX, Pose::default());
         assert_eq!(rgba.len(), (ICON_W_PX * ICON_H_PX * 4) as usize);
         // Template: black with the shape in the alpha channel.
         assert!(rgba
@@ -888,8 +1228,15 @@ mod tests {
 
     #[test]
     fn the_blink_cuts_the_eyes_into_the_head() {
-        let open = render_rabbit(ICON_W_PX, ICON_H_PX, false);
-        let closed = render_rabbit(ICON_W_PX, ICON_H_PX, true);
+        let open = render_rabbit(ICON_W_PX, ICON_H_PX, Pose::default());
+        let closed = render_rabbit(
+            ICON_W_PX,
+            ICON_H_PX,
+            Pose {
+                eyes_closed: true,
+                ..Pose::default()
+            },
+        );
         let scale = HEAD_FILL_PX / (2.0 * HEAD_RY);
         let center_x = ICON_W_PX as f32 / 2.0;
         let center_y = ICON_H_PX as f32 / 2.0;
@@ -903,6 +1250,167 @@ mod tests {
         let above = eye_y - 3;
         assert_eq!(alpha_at(&open, ICON_W_PX, eye_x, above), 0);
         assert_eq!(alpha_at(&closed, ICON_W_PX, eye_x, above), 255);
+    }
+
+    /// The pixel the left eye sits at for a pose — the resting pair shifted by
+    /// the pose's look offset.
+    fn eye_pixel(pose: Pose) -> (u32, u32) {
+        let scale = HEAD_FILL_PX / (2.0 * HEAD_RY);
+        let x = ICON_W_PX as f32 / 2.0 + (pose.look_x - EYE_CX_OFFSET) * scale;
+        let y = ICON_H_PX as f32 / 2.0 + (EYE_CY_OFFSET + pose.look_y) * scale;
+        (x.round() as u32, y.round() as u32)
+    }
+
+    #[test]
+    fn the_action_table_matches_the_homepage() {
+        // Equal weights over the four looks, in `RABBIT_IDLE_ACTIONS` order:
+        // a roll in each quarter picks that look.
+        assert_eq!(pick_action(0.0), TrayAction::LookLeft);
+        assert_eq!(pick_action(0.25), TrayAction::LookRight);
+        assert_eq!(pick_action(0.5), TrayAction::LookUp);
+        assert_eq!(pick_action(0.75), TrayAction::LookDown);
+        assert_eq!(pick_action(0.999), TrayAction::LookDown);
+        assert_eq!(pick_action(1.0), TrayAction::LookDown);
+        assert_eq!(pick_action(-1.0), TrayAction::LookLeft);
+        assert_eq!(pick_action(f32::NAN), TrayAction::LookLeft);
+        // The smile is never rolled: it answers a moment, not the clock.
+        assert!(TRAY_ACTIONS.iter().all(|action| *action != TrayAction::Smile));
+        // Gaps: one or two 4.6s cadences, as on the homepage (4.6s / 9.2s).
+        assert_eq!(action_gap_cycles(0.0), 1);
+        assert_eq!(action_gap_cycles(0.49), 1);
+        assert_eq!(action_gap_cycles(0.5), 2);
+        assert_eq!(action_gap_cycles(0.99), 2);
+        assert_eq!(action_gap_cycles(f32::NAN), 1);
+        // Holds: a look briefly, a smile longer.
+        assert_eq!(action_hold_ms(TrayAction::LookUp), LOOK_HOLD_MS);
+        assert_eq!(action_hold_ms(TrayAction::Smile), SMILE_HOLD_MS);
+        assert!(SMILE_HOLD_MS > LOOK_HOLD_MS);
+        // A look points one way at a time, inside the clamp, and never
+        // smiles; the smile only smiles.
+        for action in TRAY_ACTIONS {
+            let pose = pose_for(action);
+            assert!(pose.look_x.abs() <= LOOK_MAX_X && pose.look_y.abs() <= LOOK_MAX_Y);
+            assert!(pose.look_x == 0.0 || pose.look_y == 0.0, "{action:?} is diagonal");
+            assert!(!pose.eyes_closed);
+            assert!(!pose.smile, "{action:?} smiled on the clock");
+        }
+        let smile = pose_for(TrayAction::Smile);
+        assert_eq!((smile.look_x, smile.look_y), (0.0, 0.0));
+        assert!(smile.smile && !smile.eyes_closed);
+        assert!(pose_for(TrayAction::LookLeft).look_x < 0.0);
+        assert!(pose_for(TrayAction::LookRight).look_x > 0.0);
+        assert!(pose_for(TrayAction::LookUp).look_y < 0.0);
+        assert!(pose_for(TrayAction::LookDown).look_y > 0.0);
+    }
+
+    #[test]
+    fn a_smile_trigger_without_a_status_item_is_harmless() {
+        // No task is listening in tests: the trigger is dropped, and a burst
+        // of them is no worse than one.
+        tray_smile();
+        tray_smile();
+        tray_smile();
+    }
+
+    #[test]
+    fn the_look_frames_move_the_eye_pair_inside_the_head() {
+        let rest = Pose::default();
+        let (rest_x, rest_y) = eye_pixel(rest);
+        for action in [
+            TrayAction::LookLeft,
+            TrayAction::LookRight,
+            TrayAction::LookUp,
+            TrayAction::LookDown,
+        ] {
+            let pose = pose_for(action);
+            // The eye pair's worst corner stays inside the head ellipse (the
+            // head is convex, so a box of inside corners cannot poke out).
+            let max_x = pose.look_x.abs() + EYE_CX_OFFSET + EYE_RX;
+            let max_y = pose.look_y.abs() + EYE_CY_OFFSET.abs() + EYE_RY;
+            let (nx, ny) = (max_x / HEAD_RX, max_y / HEAD_RY);
+            assert!(nx * nx + ny * ny < 1.0, "{action:?} pokes out of the head");
+            let frame = render_rabbit(ICON_W_PX, ICON_H_PX, pose);
+            let (x, y) = eye_pixel(pose);
+            assert_ne!((x, y), (rest_x, rest_y), "{action:?} did not move the eyes");
+            // The eye hole is where the pose puts it; the silhouette is the
+            // resting head.
+            assert_eq!(alpha_at(&frame, ICON_W_PX, x, y), 0, "{action:?} lost its eye");
+            assert_eq!(alpha_at(&frame, ICON_W_PX, 0, 0), 0);
+            // Below the eyes the head stays solid ink whatever the look (the
+            // centre itself is under a shifted eye once the pair looks sideways).
+            assert_eq!(
+                alpha_at(&frame, ICON_W_PX, ICON_W_PX / 2, ICON_H_PX / 2 + 8),
+                255
+            );
+        }
+        // A sideways look is the mirror image of the other side, and hands the
+        // resting eye spot back to solid head.
+        let left = render_rabbit(ICON_W_PX, ICON_H_PX, pose_for(TrayAction::LookLeft));
+        let right = render_rabbit(ICON_W_PX, ICON_H_PX, pose_for(TrayAction::LookRight));
+        for y in 0..ICON_H_PX {
+            for x in 0..ICON_W_PX {
+                assert_eq!(
+                    alpha_at(&left, ICON_W_PX, x, y),
+                    alpha_at(&right, ICON_W_PX, ICON_W_PX - 1 - x, y),
+                    "look-left is not look-right mirrored at ({x}, {y})"
+                );
+            }
+        }
+        assert_eq!(alpha_at(&left, ICON_W_PX, rest_x, rest_y), 255);
+        assert_eq!(alpha_at(&right, ICON_W_PX, rest_x, rest_y), 255);
+    }
+
+    #[test]
+    fn the_smile_bends_the_eyes_into_arcs() {
+        let open = render_rabbit(ICON_W_PX, ICON_H_PX, Pose::default());
+        let smile = render_rabbit(ICON_W_PX, ICON_H_PX, pose_for(TrayAction::Smile));
+        let scale = HEAD_FILL_PX / (2.0 * HEAD_RY);
+        let ink = |rgba: &[u8]| rgba.chunks(4).map(|px| px[3] as u32).sum::<u32>();
+        let (eye_x, eye_y) = eye_pixel(Pose::default());
+        // The smile has no mouth: the tall eye hole is solid head in the smile
+        // frame (the arc's lower lip clips the top edge of that pixel) ...
+        assert_eq!(alpha_at(&open, ICON_W_PX, eye_x, eye_y), 0);
+        assert!(alpha_at(&smile, ICON_W_PX, eye_x, eye_y) > 200);
+        // ... and its hole sits just above, where the arc's apex is: the apex
+        // of a quadratic is half way from the base to the control point.
+        let apex = EYE_CY_OFFSET + (SMILE_EYE_BASE_DY + SMILE_EYE_CTRL_DY) / 2.0;
+        let apex_y = (ICON_H_PX as f32 / 2.0 + apex * scale) as u32;
+        assert_eq!(alpha_at(&smile, ICON_W_PX, eye_x, apex_y), 0);
+        // Arcs are smaller than the ellipses they replace, so the frame
+        // carries more ink (measured ~3 000 of the ~153 000); the head itself
+        // is untouched.
+        assert!(
+            ink(&smile) > ink(&open) + 1500,
+            "the smile did not shrink the eye holes into arcs"
+        );
+        assert_eq!(alpha_at(&smile, ICON_W_PX, 0, 0), 0);
+        assert_eq!(
+            alpha_at(&smile, ICON_W_PX, ICON_W_PX / 2, ICON_H_PX / 2 + 8),
+            255
+        );
+        // The face is symmetric, so the smile is too — neither arc leans.
+        for y in 0..ICON_H_PX {
+            for x in 0..ICON_W_PX / 2 {
+                assert_eq!(
+                    alpha_at(&smile, ICON_W_PX, x, y),
+                    alpha_at(&smile, ICON_W_PX, ICON_W_PX - 1 - x, y)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_xorshift_stays_in_range_and_reaches_every_action() {
+        let mut rng = XorShift::seeded();
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..200 {
+            let roll = rng.unit();
+            assert!((0.0..1.0).contains(&roll), "roll {roll} out of range");
+            seen.insert(pick_action(roll));
+        }
+        assert_eq!(seen.len(), TRAY_ACTION_COUNT);
+        // Zero is xorshift's fixed point; `seeded` never makes one.
+        assert_ne!(XorShift::seeded().0, 0);
     }
 
     #[test]

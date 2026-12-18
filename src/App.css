@@ -2340,24 +2340,30 @@ html[data-chat-bg] .messages {
   font-size: 11px;
 }
 
-/* Idle face — a round face with two tall blinking eyes (no mouth or other
-   features) sitting still above the empty state; its idle motions are the
-   blink and the pointer glance (written by App.tsx onto the eye group's
-   `transform` attribute — see `.rabbit-hop-eyes` below). Pure CSS/SVG: no
-   image asset, token colours only (currentColor → the state ink below,
-   eyes → --c-bg), no shadow. The face never travels, tilts or squashes; the
-   glance is a translation of the eye pair inside the head, and
-   prefers-reduced-motion stops it together with the blink.
+/* Idle face — a round face with two tall blinking eyes sitting still above
+   the empty state; its idle motions are the blink, the pointer glance and the
+   random idle actions: a look left / right / up / down, or a smile that bends
+   the eyes into two upward arcs — no mouth, the face stays featureless
+   (`hooks/useRabbitIdle.ts`, written onto the eye group's `transform`
+   attribute and the eyes' inline opacity — see `.rabbit-hop-eyes` /
+   `.rabbit-hop-eye-smile` below). Pure CSS/SVG: no image asset, token colours
+   only (currentColor → the state ink below, eyes → --c-bg), no shadow. The
+   face never travels, tilts or squashes; the glance and the looks are a
+   translation of the eye pair inside the head, and prefers-reduced-motion
+   stops them together with the blink and the smile.
 
    The same face is the entry point of the silent evolution-maintenance turn:
    hovering it shows a small tooltip, clicking starts the pass, and while it
    runs the face naps (closed eyes, breathing) under a 4px speech bubble
    whose random-symbol ticker and floating `z`s are pure decoration. */
 .rabbit-hop {
+  /* One number for the whole face: the runner and the button take their width
+     and height from it, and the nap layers sit on top of it. */
+  --rabbit-face-size: 96px;
   position: relative;
   display: flex;
   justify-content: center;
-  height: 48px;
+  height: var(--rabbit-face-size);
   color: var(--c-muted);
   /* The head is `fill: currentColor`, so its colour IS this state ink — a
      state change is a colour change, and nothing moves. */
@@ -2399,16 +2405,16 @@ html[data-chat-bg] .messages {
 
 .rabbit-hop-runner {
   position: relative;
-  width: 48px;
-  height: 48px;
+  width: var(--rabbit-face-size);
+  height: var(--rabbit-face-size);
 }
 
 .rabbit-hop-bunny {
   position: absolute;
   left: 0;
   bottom: 0;
-  width: 48px;
-  height: 48px;
+  width: var(--rabbit-face-size);
+  height: var(--rabbit-face-size);
   border-radius: var(--r-sm);
   color: inherit;
   transform-origin: 50% 100%;
@@ -2444,14 +2450,28 @@ button.rabbit-hop-bunny:focus-visible {
   fill: var(--c-bg);
 }
 
-/* The eye pair follows the pointer as one — both eyes must look the same way —
-   by translating the group in SVG user units (viewBox 64). The pointer effect
-   writes that transform onto the group's `transform` attribute, already
-   clamped, so the value can only ever be a glance: the eyes stay inside the
-   head. Nothing here sets a transform — a CSS one would be overwritten by the
+/* The smile bends each eye from its tall ellipse into an upward arc (^ ^): the
+   arc pair sits in the same group, so it follows the glance, and is hidden at
+   rest. An idle smile cross-fades the arcs in as the ellipses fade out — inline
+   opacity written per frame by the hook, so nothing here animates and no
+   transition sits on it (one would trail the tween's own target). */
+.rabbit-hop .rabbit-hop-eye-smile {
+  fill: none;
+  stroke: var(--c-bg);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  opacity: 0;
+}
+
+/* The eye pair moves as one — both eyes must look the same way — by
+   translating the group in SVG user units (viewBox 64). The idle driver
+   (`hooks/useRabbitIdle.ts`) writes that transform onto the group's
+   `transform` attribute, already clamped: the pointer glance and the look
+   actions share the clamp, so the eyes stay inside the head either way.
+   Nothing here sets a transform — a CSS one would be overwritten by the
    attribute, and the two eye ellipses below carry the blink. */
 .rabbit-hop .rabbit-hop-eyes {
-  /* Deliberately empty: the geometry lives in the effect's clamp and the
+  /* Deliberately empty: the geometry lives in the hook's clamp and the
      transform arrives as an attribute. */
 }
 
@@ -2513,7 +2533,7 @@ button.rabbit-hop-bunny:focus-visible {
 .rabbit-hop-bubble {
   position: absolute;
   left: 50%;
-  bottom: 54px;
+  bottom: calc(var(--rabbit-face-size) + 6px);
   z-index: 1;
   width: 100px;
   height: 46px;
@@ -2571,7 +2591,7 @@ button.rabbit-hop-bunny:focus-visible {
 .rabbit-hop-zzz {
   position: absolute;
   left: calc(50% + 50px);
-  bottom: 54px;
+  bottom: calc(var(--rabbit-face-size) + 6px);
   z-index: 1;
   width: 24px;
   height: 24px;

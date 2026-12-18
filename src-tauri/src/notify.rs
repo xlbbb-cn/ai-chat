@@ -331,6 +331,8 @@ pub(crate) async fn show_notify_card(
     present_cards(&app)?;
     // The menu bar's recent-alert rows read the same list.
     crate::platform::refresh_status_menu(&app);
+    // A card went up: one of the moments the menu bar rabbit smiles on.
+    crate::platform::tray_smile();
 
     // Insurance against a card webview that never answered (load failure, dev
     // reload): the card leaves the stack after its cap, hovered or not. A gate

@@ -7,6 +7,7 @@ import type { SessionActivityView } from "./api";
 import { applyChatBackground, applyGlassEffect, applyTheme } from "./utils/theme";
 import { isStartupMaintenanceBusy, useStartupVeil } from "./hooks/useStartupVeil";
 import { useMentionPopup } from "./hooks/useMentionPopup";
+import { useRabbitIdle } from "./hooks/useRabbitIdle";
 import { recordsToMessages } from "./historyRows";
 import {
   TRANSCRIPT_EDGE_PX,
@@ -345,10 +346,14 @@ function makeDreamGlyphs(count = 18): string[] {
 }
 
 /**
- * The round face (no mouth, no other features) sits still; only its tall
- * ellipses (token cutouts) blink on their own transform. Shared by the
- * interactive button and the plain decorative div so both states stay
- * pixel-identical.
+ * The round face sits still; its tall ellipses (token cutouts) blink on their
+ * own transform, and the eye pair carries the idle actions
+ * `hooks/useRabbitIdle.ts` writes (a look around, a smile). The smile has no
+ * mouth: it bends the eyes into two upward arcs (`rabbit-hop-eye-smile`, the
+ * same `--c-bg` hole as the ellipses, hidden until an idle smile cross-fades
+ * them in), so the resting face is still the two tall eyes alone.
+ * Shared by the interactive button and the plain decorative div so both states
+ * stay pixel-identical.
  */
 const DREAM_FACE = (
   <svg viewBox="0 0 64 64" role="presentation" focusable="false">
@@ -356,6 +361,8 @@ const DREAM_FACE = (
     <g className="rabbit-hop-eyes">
       <ellipse className="rabbit-hop-eye" cx="25.5" cy="30.5" rx="2.4" ry="4.6" />
       <ellipse className="rabbit-hop-eye" cx="38.5" cy="30.5" rx="2.4" ry="4.6" />
+      <path className="rabbit-hop-eye-smile" d="M 22.6 32.1 Q 25.5 23.7 28.4 32.1" />
+      <path className="rabbit-hop-eye-smile" d="M 35.6 32.1 Q 38.5 23.7 41.4 32.1" />
     </g>
   </svg>
 );
@@ -2748,92 +2755,16 @@ export default function App() {
     };
   }, [messages.length, dreamState, dreamResult]);
 
-  // The empty-state face watches the pointer. The eye pair slides a little way
-  // toward the cursor and then stops at its own limit, so it reads as a glance
-  // and the eyes never leave the head. Written straight onto the group's SVG
-  // `transform` (user units, viewBox 64) instead of into state: the pointer
-  // fires far too often to re-render the tree.
-  //
-  // The group is looked up on every write, never cached across frames. The
-  // face swaps its own wrapper — the decorative `<div>` becomes the action
-  // `<button>` as soon as the config reports `self_evolution_mode` — and React
-  // remounts the SVG with it, so a node captured when this effect attached
-  // keeps receiving a perfectly clamped glance that nothing draws. That is
-  // exactly how the eyes stood still while every value computed was right.
-  useEffect(() => {
-    if (messages.length !== 0 || dreamState === "running") return;
-    // A decorative motion: with reduced motion on, the eyes simply stay put.
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const host = hopFaceRef.current;
-    if (!host) return;
-
-    /** The eye pair as it exists in the DOM *now* — see the note above. */
-    const eyesNow = () => host.querySelector< SVGGElement >(".rabbit-hop-eyes");
-    if (!eyesNow()) return;
-
-    /** Distance from the face at which the glance reaches its limit. */
-    const RANGE = 84;
-    /** Hard clamp, in SVG user units: inside the head ellipse at any angle. */
-    const MAX_X = 5.2;
-    const MAX_Y = 2.8;
-    let frame = 0;
-    let pointerX = 0;
-    let pointerY = 0;
-
-    const place = (x: number, y: number) => {
-      eyesNow()?.setAttribute("transform", `translate(${x.toFixed(2)} ${y.toFixed(2)})`);
-    };
-
-    const flush = () => {
-      frame = 0;
-      const rect = host.getBoundingClientRect();
-      const dx = pointerX - (rect.left + rect.width / 2);
-      const dy = pointerY - (rect.top + rect.height / 2);
-      const distance = Math.hypot(dx, dy);
-      if (distance < 1) {
-        place(0, 0);
-        return;
-      }
-      const reach = Math.min(1, distance / RANGE);
-      place((dx / distance) * reach * MAX_X, (dy / distance) * reach * MAX_Y);
-    };
-
-    const onPointerMove = (event: PointerEvent) => {
-      pointerX = event.clientX;
-      pointerY = event.clientY;
-      if (!frame) frame = window.requestAnimationFrame(flush);
-    };
-
-    const reset = () => {
-      if (frame) {
-        window.cancelAnimationFrame(frame);
-        frame = 0;
-      }
-      place(0, 0);
-    };
-
-    /** Leaving the window (no `relatedTarget`) rather than the face: the eyes
-     *  go back to centre instead of freezing at the last edge they reached. */
-    const onPointerOut = (event: PointerEvent) => {
-      if (!event.relatedTarget) reset();
-    };
-
-    window.addEventListener("pointermove", onPointerMove, { passive: true });
-    window.addEventListener("pointerout", onPointerOut, { passive: true });
-    window.addEventListener("blur", reset);
-    return () => {
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerout", onPointerOut);
-      window.removeEventListener("blur", reset);
-      // `reset` cancels the pending frame and re-centres whatever group is
-      // live now: unmounting or swapping the face must not leave the eyes
-      // parked at the edge they last reached.
-      reset();
-    };
-    // `selfEvolutionMode` is a dependency because it decides *which* branch
-    // owns the SVG: the swap remounts the face, and a stale group would never
-    // receive another write.
-  }, [messages.length, dreamState, selfEvolutionMode]);
+  // The empty-state face: the pointer glance and the random idle actions (a
+  // look around, a smile). Both drive the SVG directly, so the whole driver
+  // lives in `hooks/useRabbitIdle.ts` — `selfEvolutionMode` is its
+  // `remountKey` because it decides *which* branch owns the SVG: the
+  // `<div>` → `<button>` swap remounts the face.
+  useRabbitIdle({
+    hostRef: hopFaceRef,
+    active: messages.length === 0 && dreamState !== "running",
+    remountKey: selfEvolutionMode,
+  });
 
   useEffect(() => {
     const unlisteners: Promise<() => void>[] = [];
