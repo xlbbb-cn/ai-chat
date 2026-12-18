@@ -11,6 +11,57 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.16.1](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.16.1) — 2026-12-18
+
+### 新增
+
+- **rabbit**: the face looks around, smiles on its moments, and the answer grows to 96px ([`e570d83`](https://github.com/xlbbb-cn/ai-chat/commit/e570d836cee0257595d8a931f0079a2b1a96f5f0))
+  - Idle actions: the eye pair glances left / right / up / down (5.2 / 2.8 viewBox units × 0.9, eased in 240ms, held 800ms, eased out 300ms) between the 4.6s blink cadences (every 1–2 cadences). The homepage schedule is in `src/hooks/useRabbitIdle.ts` (with the pointer glance folded in), the pure table in `src/utils/rabbitIdle.ts`; the icon mirrors the same table in `status_bar.rs` (`TrayAction` / `TRAY_ACTIONS` / `pick_action` / `pose_for`), pre-renders the frames at setup and swaps them on the cadence. No RNG crate: a small xorshift64 is used for randomness.
+  - Smile (no mouth): the eyes cross-fade into two upward arcs (`.rabbit-hop-eye-smile`), likewise for the icon. It is never rolled: it answers three moments — a conversation state change / notification (`turn-state`, `confirm-required`, `todo-ask`; tray: `note_turn_state` / `note_gates` changes + `notify::show_notify_card`), the window regaining focus (`window focus` / `WindowEvent::Focused(true)`), and the pointer entering the icon (`TrayIconEvent::Enter`). A trigger preempts a look in flight and re-arms the 1.2s hold; the tray uses a `SMILE_TRIGGER` channel + `platform::tray_smile()` facade (windows/linux no-op).
+  - Size: the homepage face 48px → 96px (`--rabbit-face-size` on `.rabbit-hop`), the nap bubble and z sit at `calc(var(--rabbit-face-size) + 6px)`, and the pointer glance range 84 → 168px (still 1.75× the face). The start mark and the tray bitmap are untouched.
+  - Docs: interface-design / modules / AGENTS.md change log. `.data/ui-repro/mock.ts` now answers `get_evolution_maintenance_state` with `false` (the generic `get_*` `{}` was truthy and put the harness face to sleep) and exposes `__REPRO_EMIT__` to fire backend events in the harness.
+- **timer**: a fired timer raises a snoozable alarm card, and the menu bar keeps the recent alerts ([`5189e9d`](https://github.com/xlbbb-cn/ai-chat/commit/5189e9df409b8d5ca9352129b5abf8e8086bfa9c))
+  - `timer::fire` 把刚移除的条目记进 `RECENT_FIRED`（保留最近 8 条），`timer::snooze` 据此把同一 session / label / message 再排 `SNOOZE_SECONDS`（10 分钟）后——注册表 已经没有这条了，一次闹钟只能 snooze 一次（条目被取走）。
+  - 前端在主窗口不可见时弹闹钟卡（`notifyTimer`，kind `timer`，标题 `⏰ <label>`， 正文是 message，配 info 音）：定时器**已经**排队了它的唤醒 prompt，所以卡片是 通知而不是闸门——无人值守的 agent 不能因为用户不在就停住；它唯一的按钮是 `snooze:<timer id>` → `snooze_timer`。
+  - `notify.rs` 额外保留最近 8 张展示过的卡片（`RECENT` / `remember_recent`， `recent_cards()` 新的在前），栈清空之后它们还在；右键菜单多一个「最近提醒」 子菜单，每行打印卡片 title · body，点一行打开那张卡片的会话（id 是 `tray-recent:<card id>`，会话在点击时查表，所以列表在打开菜单与点击之间 移动过也仍然打开正确的那一个；卡片已过期则只把窗口带回来）。每次弹卡刷新菜单。
+  - i18n 新增 `app.notify.timerTitle` / `app.notify.snooze`；`snooze_timer` 为 write 级 bridged 方法。
+  - 模块基线接受 `platform -> notify`（状态栏的最近提醒行读 `notify::recent_cards`）。
+  - 文档：interface-design 动作行 / dwell 一节、architecture（定时器与菜单两处）、 modules、AGENTS.md 更改记录。
+- **notify**: the card is a stack, and a failed turn retries from its card ([`eeb884d`](https://github.com/xlbbb-cn/ai-chat/commit/eeb884d6149a5ee8f2df6082a17a79f10dfc019d))
+  - `notify.rs` 的 `CARDS` 保存屏上的卡片（新卡在后，`MAX_CARDS` = 3）：第四张 进栈时丢最老的 toast，gate 卡保留；每张卡带 id（`CARD_SEQ`），可单独 `dismiss_notify_card(card_id)`（前端淡出结束后调用，以及每张卡自己的强隐保 险——普通卡 30s、gate 卡 120s）；`present_cards` 每次按 `stack_height`（卡片 高度之和 + 8px `CARD_GAP`）调整窗口并重发整个列表。
+  - `Focused(true)` 和 `focus_main_from_notify` 改调 `clear_notify_cards`：卡片属 于「应用不在眼前」的那一刻。
+  - `actions` 从 `NotifyGate` 移到 payload 顶层（`NotifyAction { id, label, tone }`）。 `NotifyGate` 只剩等待的标识（`request_id`、`question_id`），所以按钮不再只属 于 gate：`error` 卡片带一个 `retry`，`notify_turn_action(session_id, "retry")` 把主窗口拉回来并发出 `notify-turn-action`，App 端跑的就是失败消息自己那个 按钮的 `retryPendingUserMessage`（只在那个会话仍是屏上会话时生效）。
+  - `src/notifyGate.ts` 现在返回 `{ gate, actions }`（`confirmCard` / `askCard`）； `notify.tsx` 每张卡一个 `Card` 组件，各自淡入、各自计时（toast 6s、带动作 15s、gate 卡不计时，指针停在栈上全部暂停）。
+  - 插件桥：`notify_turn_action` 进 hard-deny，`dismiss_notify_card` 为 write 级， `hide_notify_card` 改为清空栈。
+  - 文档：interface-design 通知卡片一节（栈、动作行、dwell）、modules、 AGENTS.md 更改记录。
+- **status-bar**: the right-click menu lists the live state and acts on it ([`e0fca85`](https://github.com/xlbbb-cn/ai-chat/commit/e0fca85f627f83e00b20c8d43c1d7480ee39f4da))
+  - 活状态分区（每次刷新从后端真值读）：待你应答（`授权：<命令>` / `回答：<问题>`， 点一行把窗口带回那个会话）、运行中会话（点一行切到那个会话，标题用 `db::session_label` —— 自定义标题优先，否则首条用户消息；`try_lock` 取不到 就用短 id，托盘菜单绝不为了数据库等待）、定时器子菜单（点一行取消该定时器）。
+  - 固定项：新建对话、打开工作区文件夹、设置…（`tray-open-panel` → `isSidebarPanel` 校验后打开侧栏设置）、退出；文案跟随 `config.language`。
+  - 每行把目标编码进菜单 id（`tray-open:<session id>` / `tray-timer:<timer id>`）， 由纯函数 `menu_action` 解码。
+  - 菜单无法「打开前重建」：`tray-icon` 在同一个 mouse-down 上报事件并弹出菜单， 所以 `platform::refresh_status_menu` 由它读的三条漏斗重建 —— `note_turn_state`、`note_gates`、定时器注册表的 `emit_state` —— 并在安装时 建一次。
+- **notify**: the card answers a blocked gate in place, and the menu bar counts the waits ([`1ac40b9`](https://github.com/xlbbb-cn/ai-chat/commit/1ac40b9d7af4f490c4b2cf0a9e1bb1f928cd9ece))
+  - `NotifyGate`（`notify.rs`）随 `notify-show` 下发：request_id + 按钮列表。卡片按 `kind` 回答 —— confirm 走 `confirm_command(allow/deny)`，ask 走 `todo_ask_reply([{ id: question_id, value: option }])`，与主窗口同一个命令， 后端照旧忽略过期的 request_id。
+  - `src/notifyGate.ts` 决定哪些 ask 够格上按钮：审批一律 allow/deny（sudo 除外， 密码只能在对话框里填）；单问题且选项 ≤3 的提问给选项按钮。多问题表单、自由 输入、sudo 审批保持「点开主窗口」。
+  - 带按钮的卡片是第二种固定尺寸 348×114（`CARD_HEIGHT_ACTIONS`，只看 `gate.actions` 是否非空 —— 与 CSS 的 `.notify-card-actions` 同一条件）；它不跑 6s 自动消失（等待还开着），随 `confirm-closed` / `todo-ask-closed` 收场，后端 的强隐保险从 30s 延到 120s。
+  - 菜单栏兔子：有待应答 gate 时徽章显示 `!<n>`（优先于运行中会话数），tooltip 写明待应答数；计数取自 `AppState.confirm`（`waiting_gate_count`），每次 gate 增删（注册 / 回答 / 超时 / 取消）经 `crate::note_gates` 刷新。
+  - 插件桥的 `show_notify_card` 传 `None`：卡上的按钮只属于 app 自己的待办 gate。
+
+### 修复
+
+- **window**: the minimized restore plays one genie, and the card is clickable edge to edge ([`e7d4a93`](https://github.com/xlbbb-cn/ai-chat/commit/e7d4a938870d8928ece1a1b07bb71f58d9066f7f))
+- **file_actions**: delete and a move source no longer require a prior read ([`1496a96`](https://github.com/xlbbb-cn/ai-chat/commit/1496a96c402f5dcdf17af6f7248138b93d331a3f))
+  - `Full` — write and an existing move destination: read required, then unchanged since that read. Blind overwrites, unchanged.
+  - `ChangedSinceRead` — delete and a move source: an unseen path is fine; a file this session read that changed after the read is still refused.
+  - `Off` — patch, unchanged (hunks prove the content).
+- **notify**: a plain toast no longer blanks the card, and the card wears the rabbit and colour-block glass ([`76250d5`](https://github.com/xlbbb-cn/ai-chat/commit/76250d52c47f0414d8165864e02c71cae3203c34))
+- **ui**: the titlebar and the bar under it are one sheet at the off glass level ([`9087c6c`](https://github.com/xlbbb-cn/ai-chat/commit/9087c6cbe6790f79bfb67c6c36a25c326c4cf985))
+
+### 杂项
+
+- bump version to 3.16.1 ([`d094af4`](https://github.com/xlbbb-cn/ai-chat/commit/d094af4a6f76b85deca79c5e9e404647c9a1acfe))
+
+**完整对比**：[v3.16.0...v3.16.1](https://github.com/xlbbb-cn/ai-chat/compare/v3.16.0...v3.16.1)
+
 ## [v3.16.0](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.16.0) — 2026-12-17
 
 ### 新增
@@ -987,40 +1038,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 - **changelog**: add the v3.13.2 section ([`b606b60`](https://github.com/xlbbb-cn/ai-chat/commit/b606b608b61122696d8311d7a2aca18e16ca1c34))
 
 **完整对比**：[v3.13.2...v3.13.3](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.2...v3.13.3)
-
-## [v3.13.2](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.2) — 2026-12-05
-
-### 性能
-
-- **fonts**: split the MiSans subset into a core and a tail unicode-range slice ([`bf716ed`](https://github.com/xlbbb-cn/ai-chat/commit/bf716ed0607cb37fade728b5c9ff0b3efd3926b8))
-  - 原来只有一个 3.5 MB 的 misans-var-cn.woff2：webview 第一次画中文就要读整份文件，中文界面每次启动都付这个代价。
-  - 现在切成两片，靠 unicode-range 分工：core（733 KB）装的是 app 自己中文文本用到的字——i18n 目录 ∪ docs ∪ 源码注释按字频取到 99% 覆盖——外加标点与符号块；tail（2.84 MB）是其余覆盖（GB2312 ∪ Big5 一级字剩下的部分）。
-  - 是分区不是裁剪：两片 cmap 不相交、并集正好等于原文件可用的 9 225 个字形，轮廓和 wght 轴原样保留，所以只要都加载过，渲染结果和以前逐字一致。
-  - @font-face 规则由脚本从产物反写进 misans-slices.css（App.css 顶部 @import，必须排在任何规则之前），范围不可能和文件漂移；脚本跑完会重新读两个产物，不满足分区就退出。
-  - 顺手丢掉原文件里 @font-face 从未声明过的 191 个 Latin-1 字形：拉丁由 Inter 覆盖，这些字形本来取不到。
-  - scripts/build-fonts.py 重构：master 降级为 .data/tmp 里的中间产物（不进仓库），新增 --reslice-from，重切不需要 260 MB 上游；连跑两次产物字节一致。
-  - 实测：首次画中文 3.56 MB → 733 KB；core 覆盖 app 自身中文语料 99.31%，UI 文案一个字都不落在外片；dist 12.63 → 12.65 MB（+18 KB 的分片与 CSS 开销）。
-- **build**: one katex copy, woff2 fonts only, honest vendor chunks ([`2e3fdbc`](https://github.com/xlbbb-cn/ai-chat/commit/2e3fdbc98e36dad62bf3d2150442cfc1c87017a2))
-  - KaTeX 在依赖树里有三份：应用自己 ^0.17.0、rehype-katex 硬依赖的 ^0.16.0、mermaid 的 ^0.18.0。前两份用 npm overrides 对齐到 0.17（rehype-katex 只调 renderToString，构建产物实测渲染一致），MarkdownPreview 因此从 434 kB 降到 172 kB。
-  - katex.min.css 每个字重都声明 woff2/woff/ttf 三种来源，后两种在当前所有 webview 上都是死重量：构建前剥掉，产物少 817 kB / 40 个文件，@font-face 仍是同一批 woff2（检查过每个 url 都能解析）。
-  - `^katex$` 别名指向 ESM 构建，避免 CJS/ESM 两份同时进图。
-  - manualChunks 把 react 运行时和 @fortawesome 图标分成具名 chunk：原来它们分别躺在 contextMenu-*.js 和 index-*.js 里，对着构建产物根本认不出谁是谁（字节数不变，只改可读性）。
-  - 实测：dist 13.70 MB → 12.63 MB，JS 8.04 MB → 7.78 MB，woff/ttf 归零。
-- **agents**: fold agent selection into the planning call ([`c6574bf`](https://github.com/xlbbb-cn/ai-chat/commit/c6574bf6c7a565f14e54127968afe76ba42b5703))
-  - 规划前那次独立的名单选择（select_agents）并进规划请求：一次回答"要不要委派、谁参与、 任务是什么"，每轮省掉一个 RTT —— 思考型规划模型上是一到五秒。
-  - 任务里出现的智能体一定进参与者名单：答复漏写就补回来并记一条日志，而不是把任务交给 执行器手里没有的 agent。
-  - 名单为空、写了不存在的 id、或置信度低于 0.5 时退回全量名单，沿用原来"宁可放宽也不失败" 的规则；两次都解析不出来时仍退回"最有能力的智能体跑单任务"，同时给出全量名单。
-  - auto_configure 关闭、以及委派提示已判定多任务这两条路径不变，继续走 plan_tasks。
-  - 提示词共用段落（工作区/交付目录、任务字段、名单规则）抽成函数，两个入口不再各写一份。
-  - 同步更新 architecture.md、wiki（中英）、三条 auto_configure 提示文案。
-- **http**: share one reqwest client per transport policy ([`6af7e8b`](https://github.com/xlbbb-cn/ai-chat/commit/6af7e8bd0af1805c6d2fb1af47ed85c44a9b3317))
-  - 每个回合都新建一个 reqwest::Client：连接池是空的，首字之前要多付一次 TCP + TLS 握手， 两个并发回合也无法共用连接。
-  - 三种用途（流式聊天 / 短请求 / 子代理）各自缓存在 OnceLock 里，交出去的只是 Arc 克隆， 调用方一行都没改。
-  - 子代理带 User-Agent、聊天流不带，所以两者刻意不共用池子：网关靠这个区分后台流量和对话。
-  - 构建失败不进缓存：下一个回合重试，而不是让进程带着坏传输一直活下去。
-
-### 文档
-
-- **changelog**: v3.13.1 ([`1b19c53`](https://github.com/xlbbb-cn/ai-chat/commit/1b19c53bb37a0098d29a9d39ab04c92845f9eeed))
-
-**完整对比**：[v3.13.1...v3.13.2](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.1...v3.13.2)
