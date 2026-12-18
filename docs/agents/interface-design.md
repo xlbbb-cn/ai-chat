@@ -559,7 +559,10 @@ window) carries one of four semantic kinds: `done` stays plain `--c-text`,
 `error` takes `--c-danger`, `ask` (a `todos ask` question waiting for an
 answer) takes `--c-accent-text` — the accent as a label — and `confirm` (a
 risk approval waiting for the user) takes `--c-warning`. The card body is
-always `--c-muted`; no other surface may reuse these kind classes.
+`--c-body`, not the muted step: the card's colour blocks lower the local
+background contrast (measured: `--c-muted` fell to 3.2:1 at the card's darkest
+corner, `--c-body` holds ≥ 5:1), and size plus weight still separate title and
+body. No other surface may reuse these kind classes.
 
 ### Surface washes
 
@@ -651,10 +654,10 @@ over the *desktop*, next to the system's own toast cards. The value is not
 chosen freely — it is the corner the OS gives that window: 8px is
 `DWMWCP_ROUND` on Windows (`round_window` in `notify.rs`) and the same radius on
 macOS's popover sheet (`WINDOW_CORNER_RADIUS`), so the card's painted corner,
-its backdrop and its silhouette share one corner. The card artwork reads as a
-round avatar: a circular mask (the artwork's half-width) clips the banner and
-feathers its rim into the card. Never propagate either value to in-app chrome —
-inside the window, 4px stays the rule.
+its backdrop and its silhouette share one corner. There is no round-avatar
+frame inside it any more — the left-hand figure is the app's own rabbit face,
+which is its own shape. Never propagate either value to in-app chrome — inside
+the window, 4px stays the rule.
 
 ### Motion
 
@@ -1562,13 +1565,41 @@ last frame is off. The main window gaining focus clears the whole stack — a
 card belongs to a background moment, and the moment the user looks at the app
 the in-app surfaces take over.
 
-The artwork is a 56px square whose circular mask (radius 28, feathered ≈2.4px)
-*is* the box, so the avatar can never leave a transparent band above or below
-itself; the crop keeps its left-of-centre bias because the banner's subject
-sits there. Everything else follows the shared rules: `--r-toast` for the
-silhouette (the OS window corner), `--glass-backdrop` for the fill, one hairline,
-the kind-coloured title from *Accent and semantic states*, and the card's only
-motion is the opacity fade.
+**The rabbit, not an avatar.** The card's left-hand figure is the app's own
+face — `components/RabbitFace.tsx`, the same `.rabbit-hop` SVG the empty state
+shows — in the 56px box the card arithmetic gives it. Its `viewBox` is cropped
+to the head there (`10 10 44 44`), which puts the head at the old avatar's
+visual weight without a disc or a mask. The face keeps the shared ink
+(`--c-muted`) and its blink (`prefers-reduced-motion` stops it); its eye holes
+take the card's surface (`--c-surface`) instead of `--c-bg`, because what sits
+behind the face on this window is the frosted card, not the page canvas. The
+kind-coloured title still comes from *Accent and semantic states*, and the
+card's only motion is the opacity fade.
+
+**The card's material is colour blocks under glass — the one wash in the
+interface.** It floats over the desktop next to the system's own toast
+materials, so it is the one surface allowed a wash: four oversized radial blobs
+mixed from the palette's own accent / warning / danger hues (`--c-toast-block-*`)
+under a veil of the palette's surface (`--glass-card-veil-*`), all composed into
+one `--glass-card-blocks` token. The tokens hold no literals — every palette
+and theme derives its own set — and the layers are gradients only: no
+`backdrop-filter`, no `filter`, so the card costs the same on every machine. The
+fill under them is `--glass-card-fill` (the faux sheet's lit stop at the `off`
+level, the frame's `--c-window` tint wherever a backdrop is in effect, because
+`--glass-backdrop` is a gradient at one level and a colour at the others and
+cannot be a `background-color`); with it the card wears the frame's one
+hairline, the specular `--glass-edge` top highlight, and `--r-toast` for its
+silhouette. No other surface may copy the wash — dialogs, cards and bands stay
+flat.
+
+**The document paints nothing itself.** `notify.html` stamps
+`<html data-window="card" data-glass="off">`: the card window is transparent
+and the card covers it corner to corner, so `html[data-window="card"] body`
+keeps `background: transparent` (the frame's `body::after` canvas treatment and
+the `--glass-ambient` fallback wash are scoped to `data-window="frame"`). Without
+it the body painted `--c-bg` as an opaque rectangle the size of the window and a
+card wearing the same near-white faux tint vanished into it — the blank white
+window a plain `done` toast showed.
 
 **An action row.** A card may carry buttons (`.notify-card-actions`, `actions`
 on the payload — `{id, label, tone}`, labels localised by the main window so

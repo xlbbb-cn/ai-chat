@@ -1,5 +1,10 @@
 <!doctype html>
-<html lang="en">
+<!-- The card window's document. `data-window="card"` opts out of the main
+     frame's clip/canvas treatment (`src/App.css` → "The window silhouette"):
+     this window paints no page fill at all — the card itself is the window —
+     and `data-glass="off"` is the first-paint level, stamped the way
+     `index.html` stamps it. -->
+<html lang="en" data-window="card" data-glass="off">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />

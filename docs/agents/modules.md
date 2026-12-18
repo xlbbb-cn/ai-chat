@@ -56,7 +56,8 @@ src/                       # React 19 + TS frontend
                            # control per schema kind),
                            # ImageLightbox (the full-window view of one picture
                            # from a message), ToolCallGroup, Portal,
-                           # TitleBar, DotMatrix (the React seat over the
+                           # TitleBar, RabbitFace (the one rabbit face — empty
+                           # state and notify card), DotMatrix (the React seat over the
                            # particle painter — running / thinking /
                            # background status lights)
                            # StartScreen (the boot veil)

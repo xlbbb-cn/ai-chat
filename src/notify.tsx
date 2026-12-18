@@ -8,7 +8,8 @@
  * The backend owns the stack: every change re-emits it on `notify-show`
  * (`NotifyCard[]`) and resizes the window to it. This entry renders it:
  *
- * - each card: artwork (`notice1.png`) + title + body, and — when it carries
+ * - each card: the app's rabbit face (`components/RabbitFace.tsx`, the same
+ *   figure the empty state shows) + title + body, and — when it carries
  *   actions — the button row under them
  * - a click on a card → `focus_main_from_notify` (main window back, every
  *   card gone, and that conversation opened — by session id, wherever it
@@ -38,8 +39,8 @@ import {
   todoAskReply,
 } from "./api";
 import type { AppConfig, NotifyAction, NotifyCard } from "./types";
+import { RabbitFace } from "./components/RabbitFace";
 import "./App.css";
-import noticeImage from "./assets/notice1.png";
 // Release builds only: the card must not offer a browser context menu.
 import "./utils/contextMenu";
 
@@ -133,7 +134,12 @@ function Card({
     card.kind === "error" || card.kind === "ask" || card.kind === "confirm"
       ? card.kind
       : "done";
-  const hasActions = card.actions.length > 0;
+  // The card webview is its own document: a payload that lost a field must
+  // degrade the card, never throw — a render error unmounts the whole root
+  // and leaves the window blank. `notify.rs` always sends `actions` now; this
+  // read stays defensive all the same.
+  const actions = card.actions ?? [];
+  const hasActions = actions.length > 0;
 
   return (
     <div
@@ -153,12 +159,16 @@ function Card({
       }}
     >
       <div className="notify-card-main">
-        <img
-          className="notify-card-art"
-          src={noticeImage}
-          alt=""
-          draggable={false}
-        />
+        <div className="notify-card-art rabbit-hop" aria-hidden="true">
+          <div className="rabbit-hop-runner">
+            <div className="rabbit-hop-bunny">
+              {/* The homepage face, cropped to the head: the 56px box is the
+                  card's content band and the viewBox keeps the head at the
+                  avatar's visual weight inside it. */}
+              <RabbitFace viewBox="10 10 44 44" />
+            </div>
+          </div>
+        </div>
         <div className="notify-card-text">
           <span className={`notify-card-title kind-${kind}`}>{card.title}</span>
           <span className="notify-card-body">{card.body}</span>
@@ -166,7 +176,7 @@ function Card({
       </div>
       {hasActions && (
         <div className="notify-card-actions">
-          {card.actions.map((action) => (
+          {actions.map((action) => (
             <button
               key={action.id}
               type="button"
@@ -296,7 +306,7 @@ function App() {
     }
     for (const card of cards) {
       if (card.gate || timers.has(card.id) || leaving.has(card.id)) continue;
-      const dwell = card.actions.length > 0 ? ACTION_DISMISS_MS : AUTO_DISMISS_MS;
+      const dwell = (card.actions?.length ?? 0) > 0 ? ACTION_DISMISS_MS : AUTO_DISMISS_MS;
       timers.set(
         card.id,
         window.setTimeout(() => {

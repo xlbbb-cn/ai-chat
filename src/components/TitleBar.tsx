@@ -8,6 +8,7 @@ import {
 } from "@tauri-apps/plugin-dialog";
 import {
     FontAwesomeIcon,
+    faBell,
     faBolt,
     faClone,
     faEllipsis,
@@ -32,6 +33,7 @@ import {
     openMarkdownFile,
     openWorkspaceDir,
     setWorkspaceDir,
+    showNotifyCard,
 } from "../api";
 import { useI18n } from "../i18n";
 import { formatCountdown } from "../utils/time";
@@ -387,6 +389,24 @@ export function TitleBar({
     /** GitHub's new-issue page — the bug-report entry. */
     const handleReportIssue = () => run(openIssuePage);
 
+    /** Dev builds only (`import.meta.env.DEV` gates the button): raise a real
+     *  notification card through the command a settled turn uses, so the
+     *  `notify` window can be exercised without waiting for a turn to finish.
+     *  A plain click raises the 82px toast, Shift-click the taller card with
+     *  a button row. Test copy, not UI text — it is never shipped. */
+    const handleDevNotify = (withButton: boolean) => {
+        showNotifyCard(
+            withButton ? "Turn failed" : "Turn complete",
+            withButton
+                ? "A card with a Retry action — the taller 114px layout."
+                : "A plain toast with no actions — the 82px layout.",
+            withButton ? "error" : "done",
+            undefined,
+            undefined,
+            withButton ? [{ id: "retry", label: "Retry" }] : undefined,
+        ).catch(() => { });
+    };
+
     /** macOS traffic lights — 12px dots in the native order (close / minimize /
      *  maximize), each carrying the platform's own glyph. A dot is its own
      *  affordance: no hover fill, no ring, no size change (App.css →
@@ -622,6 +642,17 @@ export function TitleBar({
                     </span>
                 )}
             </div>
+            {import.meta.env.DEV && (
+                <button
+                    type="button"
+                    className="titlebar-btn"
+                    onClick={(event) => handleDevNotify(event.shiftKey)}
+                    title={t("app.devNotifyTitle")}
+                    aria-label={t("app.devNotify")}
+                >
+                    <FontAwesomeIcon icon={faBell} />
+                </button>
+            )}
             <div className="titlebar-menu-wrap" ref={menuRef}>
                 <button
                     ref={triggerRef}

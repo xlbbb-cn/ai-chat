@@ -137,8 +137,11 @@ struct NotifyCard {
     #[serde(skip_serializing_if = "Option::is_none")]
     gate: Option<NotifyGate>,
     /// The card's buttons, in display order; empty = no action row. Whether
-    /// this is empty also picks the card's height.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    /// this is empty also picks the card's height and the card's own height.
+    /// Always serialised, empty list included: the card webview's `NotifyCard`
+    /// types `actions` as a required array and reads `.length` on it — a
+    /// skipped field came back `undefined` there and took the whole card
+    /// window down to a blank (white) webview on every plain toast.
     actions: Vec<NotifyAction>,
 }
 
@@ -607,5 +610,18 @@ mod tests {
         }
         assert_eq!(gates.len(), MAX_CARDS);
         assert_eq!(gates.iter().map(|c| c.id).collect::<Vec<_>>(), vec![2, 3, 4]);
+    }
+
+    #[test]
+    fn a_card_always_serialises_its_actions_list() {
+        // The card webview types `actions` as a required array and reads
+        // `.length` on it: a plain toast must still send `"actions":[]`, or
+        // the render throws and the whole card window goes blank.
+        let plain = serde_json::to_value(card(1, 0, false)).unwrap();
+        assert_eq!(plain["actions"], serde_json::json!([]));
+        assert!(plain.get("gate").is_none());
+
+        let with_action = serde_json::to_value(card(2, 1, false)).unwrap();
+        assert_eq!(with_action["actions"].as_array().unwrap().len(), 1);
     }
 }

@@ -70,6 +70,9 @@ const en = {
     appMenuRestoreBackup: "Restore backup…",
     appMenuMarkdownEdit: "Markdown edit…",
     appMenuReportIssue: "Report an issue…",
+    devNotify: "Test notification",
+    devNotifyTitle:
+      "Dev build only — click for a plain card, Shift+click for one with a button",
 
     workspaceSwitch: "Switch workspace",
     workspaceSwitchAria: "Workspace {workspace} — switch workspace",

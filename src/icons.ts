@@ -20,6 +20,7 @@ export {
     faAnglesLeft,
     faArrowUpRightFromSquare,
     faBan,
+    faBell,
     faBolt,
     faBookOpen,
     faBoxArchive,

@@ -52,6 +52,7 @@ import { Portal } from "./components/Portal";
 import { SidebarPanel } from "./components/SidebarPanel";
 import { TitleBar } from "./components/TitleBar";
 import { ChatNotice } from "./components/ChatNotice";
+import { RabbitFace } from "./components/RabbitFace";
 import { isSidebarPanel, runPluginUi } from "./uiBridge";
 import type {
   ChatNoticeAction,
@@ -344,28 +345,6 @@ function makeDreamGlyphs(count = 18): string[] {
     () => DREAM_GLYPHS[Math.floor(Math.random() * DREAM_GLYPHS.length)],
   );
 }
-
-/**
- * The round face sits still; its tall ellipses (token cutouts) blink on their
- * own transform, and the eye pair carries the idle actions
- * `hooks/useRabbitIdle.ts` writes (a look around, a smile). The smile has no
- * mouth: it bends the eyes into two upward arcs (`rabbit-hop-eye-smile`, the
- * same `--c-bg` hole as the ellipses, hidden until an idle smile cross-fades
- * them in), so the resting face is still the two tall eyes alone.
- * Shared by the interactive button and the plain decorative div so both states
- * stay pixel-identical.
- */
-const DREAM_FACE = (
-  <svg viewBox="0 0 64 64" role="presentation" focusable="false">
-    <ellipse className="rabbit-hop-head" cx="32" cy="32" rx="17" ry="16" />
-    <g className="rabbit-hop-eyes">
-      <ellipse className="rabbit-hop-eye" cx="25.5" cy="30.5" rx="2.4" ry="4.6" />
-      <ellipse className="rabbit-hop-eye" cx="38.5" cy="30.5" rx="2.4" ry="4.6" />
-      <path className="rabbit-hop-eye-smile" d="M 22.6 32.1 Q 25.5 23.7 28.4 32.1" />
-      <path className="rabbit-hop-eye-smile" d="M 35.6 32.1 Q 38.5 23.7 41.4 32.1" />
-    </g>
-  </svg>
-);
 
 /** Status-line label for each maintenance phase (see `EvolutionMaintenancePhase`). */
 const DREAM_PHASE_KEYS = {
@@ -7351,10 +7330,12 @@ export default function App() {
                       aria-busy={dreamState === "running"}
                       onClick={handleDreamClick}
                     >
-                      {DREAM_FACE}
+                      <RabbitFace />
                     </button>
                   ) : (
-                    <div className="rabbit-hop-bunny">{DREAM_FACE}</div>
+                    <div className="rabbit-hop-bunny">
+                      <RabbitFace />
+                    </div>
                   )}
                 </div>
               </div>

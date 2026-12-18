@@ -58,6 +58,8 @@ const zhCN: Messages = {
     appMenuRestoreBackup: "恢复备份…",
     appMenuMarkdownEdit: "Markdown 编辑…",
     appMenuReportIssue: "反馈问题…",
+    devNotify: "测试通知",
+    devNotifyTitle: "开发构建：点击弹出普通通知，按住 Shift 点击弹出带按钮的通知",
 
     workspaceSwitch: "切换工作区",
     workspaceSwitchAria: "当前工作区 {workspace} — 切换工作区",
