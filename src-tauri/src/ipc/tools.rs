@@ -54,3 +54,9 @@ pub(crate) fn get_sleep_lock_state(state: State<'_, SleepLock>) -> SleepLockStat
 pub(crate) fn cancel_timer(app: AppHandle, id: String) -> Result<TimerEntry, String> {
     crate::tools::timer::cancel_timer(app, id)
 }
+
+/// Snooze a timer that just fired — the alarm card's button.
+#[tauri::command]
+pub(crate) fn snooze_timer(app: AppHandle, timer_id: String) -> Result<TimerEntry, String> {
+    crate::tools::timer::snooze(&app, &timer_id)
+}

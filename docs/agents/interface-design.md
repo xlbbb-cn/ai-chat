@@ -204,6 +204,21 @@ against the 4.5 floor. It reads only `--c-surface` and `--c-text`, so every
 palette and both themes follow without a block of their own — and it is a
 paint-time gradient, not a filter: nothing recomputes per frame.
 
+**One band, one ramp.** A gradient is laid over the box of the element that
+declares it, so two stacked bars would each run the ramp from their own top:
+the titlebar would end on the foot colour and the bar under it would jump back
+to the lit top — measured at 10/255 on light default and 8/255 on light Cream, a
+rule where the design has none. The ramp is therefore `--top-band-h`
+(`--titlebar-h` + `--toolbar-h` = 32 + 49) tall and every band that starts
+under the chrome takes the slice at its own offset: `.titlebar` the first
+`--titlebar-h`, then `.toolbar`, `.markdown-editor-header` and the boot veil the
+rest, settling on the foot at the toolbar's bottom edge (a band that runs past
+the ramp — the veil fills the window — continues in the foot colour). The three
+translucent levels read one flat tint in both bars, so they have no restart to
+stitch; the rule is `[data-glass="off"]`-only, and `index.html` stamps that
+level on `<html>` so it holds for the first paint (the boot veil's own frame)
+as well.
+
 **The filter is a token, never the functions.** Every call site writes
 `backdrop-filter: var(--glass-filter)` (bands) or
 `backdrop-filter: var(--glass-scrim-filter)` (scrims) — never
@@ -1522,12 +1537,15 @@ motion is the opacity fade.
 
 **An action row.** A card may carry buttons (`.notify-card-actions`, `actions`
 on the payload — `{id, label, tone}`, labels localised by the main window so
-the card never looks a string up). Two kinds of card use it today: the blocked
-gate (an approval's allow/deny; a single-question `todos ask`'s options, `kind`
-`confirm` / `ask`, whose `NotifyGate` is then only the wait's identity —
-`request_id` and `question_id`) and the failed turn (`kind` `error`, one
-`retry` action handed to `notify_turn_action`, which brings the window back and
-tells the webview to re-run the failed turn's user message). A card with an
+the card never looks a string up). Three kinds of card use it today: the
+blocked gate (an approval's allow/deny; a single-question `todos ask`'s
+options, `kind` `confirm` / `ask`, whose `NotifyGate` is then only the wait's
+identity — `request_id` and `question_id`), the failed turn (`kind` `error`,
+one `retry` action handed to `notify_turn_action`, which brings the window back
+and tells the webview to re-run the failed turn's user message), and the fired
+timer (`kind` `timer`, one `snooze:<timer id>` action that puts the same prompt
+back on the clock ten minutes out — the timer already resumed its conversation,
+the card is the announcement). A card with an
 action row is the card's one other size: the same 56px band plus an 8px gap and
 a 24px button row = **348×114** (`CARD_HEIGHT_ACTIONS`), chosen by *whether
 there is an action row at all*, never by text length — the same rule the
@@ -1555,11 +1573,12 @@ toast it was.
   lands, or the backend's 2-minute hard cap fires — the 30 s toast cap cannot
   apply to a card whose gate lives for 15 minutes, and a card whose webview
   died must still not sit on screen forever.
-- **A failed-turn card dwells 15 s, a plain toast 6 s.** The retry button is
-  worth nothing if the card is gone before the user reaches it, so the `error`
-  card gets `ACTION_DISMISS_MS` (still under the toast's 30 s backend cap);
-  hover pauses every toast on the stack and leaving re-arms a fresh dwell, as
-  the single card did. A plain `done` card keeps its 6 s.
+- **A card with a button dwells 15 s, a plain toast 6 s.** A button is worth
+  nothing if the card is gone before the user reaches it, so a card with an
+  action (`error`'s Retry, the timer alarm's snooze) gets `ACTION_DISMISS_MS`
+  (still under the toast's 30 s backend cap); hover pauses every toast on the
+  stack and leaving re-arms a fresh dwell, as the single card did. A plain
+  `done` card keeps its 6 s, and a gate card runs no timer at all.
 
 ### Chat transcript
 
@@ -2101,7 +2120,7 @@ every other surface — no shadow, one hairline, one accent.
 
 | Part | Rule |
 |---|---|
-| Bar | `--titlebar-h` (32px), `--glass-backdrop` + `blur(var(--glass-blur))`, 1px `--c-border` bottom, `user-select: none` |
+| Bar | `--titlebar-h` (32px), `--glass-backdrop` + `blur(var(--glass-blur))`, **no** bottom rule (`border-bottom: none` — at `off` the band under it continues its sheen instead of restarting it, see *One band, one ramp*), `user-select: none` |
 | Drag region | The bar **and** its filler carry `data-tauri-drag-region` (the attribute does not inherit); buttons never do |
 | Left cluster — window mark · app title · workspace label · sleep badge | One optical line. All three *text* runs read at weight 500 and share the same 12px × 1.4 = 16.8px line box, so their ink centres land within 0.06px of each other and of the bar's centre. A flex row centres *boxes*, so a run whose line-height is `normal` (15px at 12px type) sits ~0.9px off the one beside it — the title carries `line-height: 1.4` for exactly that reason, and the 11px badge keeps the same ink line because its own 1.45 leading only moves it 0.06px. Every window opens with a **window mark** before the app title: its own 10px box, centred by the row the way the workspace's folder glyph is, so the title's shared line box never moves — and the mark's muted ink keeps the title the only part of the cluster with `--c-text` ink. Both roles carry one, so the wordmark starts at the same x (measured 29.5px) in either window |
 | Window mark | A 10px box in `--c-muted`, leading the wordmark at a 5px gap. Primary window: `faHouse` — the one whose settings and history are the real ones. Shadow window: `faClone` — a copy of the app, a second process on a temporary config. A mark, not a control: no fill, ring or hover, and `title` / `aria-label` carry the sentence (`app.workspacePrimaryNote` / `app.workspaceShadowNote`). 10px and not the folder glyph's 11px because both glyphs' ink fills their em box — at 11px `faClone` measured 11–22px, a head over the 8.7px caps and 2px under the baseline, while at 10px both measure 11–21px: top on the cap line, 1px under the baseline, the overhang the folder glyph already has (11.67–20.67px). Both ink centres sit on the bar's centre (box 16.00px), so no nudge is needed. It *leads*, so the bar's 12px inset is where the cluster begins in every window, and it is the only thing that differs between the two roles |
@@ -2130,15 +2149,18 @@ too. True modal dialogs (9999 layer) still cover the titlebar on purpose.
 
 The sidebar panel header (`.panel-header`) paints the panel's own opaque fill and
 the chat toolbar's height, so the whole top of the window reads as one band: the
-titlebar above it is frosted, the panel and its header are the sheet, and the
-only divisions are the hairline under the titlebar and the one under the panel
-header. The toolbar and the composer draw no line of their own — they are
-divided from the reading column by their frosted fill alone, and each keeps a
-1px transparent border so the band still measures `--panel-header-h`. That
-shared height is what lands the panel's hairline on the row where the toolbar's
-band ends, so the top of the window shows one horizontal line rather than two
-lines 7px apart. The header carries the title and the collapse control and
-nothing else.
+titlebar above it is frosted, the panel and its header are the sheet. The
+titlebar draws no rule under itself at any glass level, and at the default `off`
+it does not restart the sheen either: the ramp is painted once across it and the
+band under it (*One band, one ramp*), so the chrome and the toolbar are one
+sheet with no edge between them. The toolbar and the composer draw no line of
+their own — they are divided from the reading column by their frosted fill
+alone, and each keeps a 1px transparent border so the band still measures
+`--toolbar-h`. The panel header is the one division up here, and it carries a
+single hairline at the row where the toolbar's band ends (`--panel-header-h`,
+which is `--toolbar-h`), so the top of the window shows one horizontal line
+rather than two lines 7px apart. The header carries the title and the collapse
+control and nothing else.
 
 The 1px divider between the sidebar and the chat area is drawn by
 `.sidebar::after` and starts `--panel-header-h` below the top of the panel: in

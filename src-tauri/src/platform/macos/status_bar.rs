@@ -21,6 +21,12 @@
 //!   The sections are rebuilt by [`refresh_status_menu`] after every change
 //!   they read — a tray menu cannot be rebuilt at open time, because
 //!   `tray-icon` opens it on the same mouse-down it reports.
+//!
+//!   Under the pending timers the menu also keeps the *recent* submenu: the
+//!   last notification cards the app showed (`crate::notify::recent_cards`),
+//!   so a user who comes back to the machine can see what was announced while
+//!   they were away — the cards themselves are transient and the in-app
+//!   surfaces took over the moment the window gained focus.
 //! - **Badge**: `TrayIcon::set_title` prints the count of running sessions
 //!   beside the icon (hidden at 0). The count is fed by the `turn-state`
 //!   stream — the same source as the History panel and toolbar counters — with
@@ -56,6 +62,10 @@ const SETTINGS_MENU_ID: &str = "tray-settings";
 /// `tray-timer:<timer id>` cancels that pending timer.
 const OPEN_SESSION_PREFIX: &str = "tray-open:";
 const CANCEL_TIMER_PREFIX: &str = "tray-timer:";
+/// A recent-alert row carries the card's id; the session it opens is looked up
+/// at click time from `crate::notify::recent_cards`, so the row cannot go
+/// stale when the list shifts.
+const RECENT_MENU_PREFIX: &str = "tray-recent:";
 /// Longest text one live row prints, in characters. A native menu item has no
 /// clamp of its own, so a pasted 100 KB first message would widen the menu past
 /// the screen; past this the row ellipsises.
@@ -167,6 +177,8 @@ struct Labels {
     answer: &'static str,
     /// The verb a timer row's label starts with ("cancel that timer").
     cancel_timer: &'static str,
+    /// The submenu of the last notification cards.
+    recent_section: &'static str,
     open_workspace: &'static str,
     settings: &'static str,
 }
@@ -187,6 +199,7 @@ fn labels_for(language: Option<&str>) -> Labels {
             approve: "授权：",
             answer: "回答：",
             cancel_timer: "取消",
+            recent_section: "最近提醒",
             open_workspace: "打开工作区文件夹",
             settings: "设置…",
         },
@@ -200,6 +213,7 @@ fn labels_for(language: Option<&str>) -> Labels {
             approve: "Approve: ",
             answer: "Answer: ",
             cancel_timer: "Cancel",
+            recent_section: "Recent alerts",
             open_workspace: "Open Workspace Folder",
             settings: "Settings…",
         },
@@ -460,6 +474,33 @@ fn timer_rows(app: &AppHandle, labels: &Labels) -> Vec<MenuRow> {
         .collect()
 }
 
+/// One recent-alert row: the card's title and body in a single clamped line —
+/// the body is what tells two "completed" cards apart.
+fn recent_row_label(title: &str, body: &str) -> String {
+    let title = title.trim();
+    let body = body.trim();
+    if title.is_empty() {
+        clamp_row(body)
+    } else if body.is_empty() {
+        clamp_row(title)
+    } else {
+        clamp_row(&format!("{title} · {body}"))
+    }
+}
+
+/// The last notification cards the app showed, newest first — the cards
+/// themselves are gone by the time the user comes back, their announcement is
+/// not.
+fn recent_rows() -> Vec<MenuRow> {
+    crate::notify::recent_cards()
+        .into_iter()
+        .map(|card| MenuRow {
+            id: format!("{RECENT_MENU_PREFIX}{}", card.card_id),
+            label: recent_row_label(&card.title, &card.body),
+        })
+        .collect()
+}
+
 /// Right-click menu: the live sections (waiting gates, running sessions,
 /// pending timers) over the fixed rows. Rebuilt by [`refresh_status_menu`]
 /// after every change the sections read, so the menu never offers a row for
@@ -527,6 +568,33 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         )?));
     }
 
+    // The cards that were shown while the window was in the background: the
+    // announcement outlives the card, so a user coming back can see what
+    // happened without walking every conversation.
+    let recent = recent_rows();
+    if !recent.is_empty() {
+        let mut recent_items: Vec<MenuItem<tauri::Wry>> = Vec::new();
+        for row in &recent {
+            recent_items.push(MenuItem::with_id(
+                app,
+                row.id.as_str(),
+                row.label.as_str(),
+                true,
+                None::<&str>,
+            )?);
+        }
+        let refs: Vec<&dyn IsMenuItem<tauri::Wry>> = recent_items
+            .iter()
+            .map(|item| item as &dyn IsMenuItem<tauri::Wry>)
+            .collect();
+        items.push(Box::new(Submenu::with_items(
+            app,
+            labels.recent_section,
+            true,
+            &refs,
+        )?));
+    }
+
     items.push(Box::new(PredefinedMenuItem::separator(app)?));
     items.push(Box::new(MenuItem::with_id(
         app,
@@ -562,6 +630,8 @@ enum MenuAction<'a> {
     OpenSession(&'a str),
     /// Cancel this pending timer.
     CancelTimer(&'a str),
+    /// Open the conversation a recent alert was about (the card's id).
+    OpenRecent(&'a str),
     /// Some other menu's row (the app menu, a window menu): not ours.
     Other,
 }
@@ -577,8 +647,27 @@ fn menu_action(id: &str) -> MenuAction<'_> {
         MenuAction::OpenSession(session_id)
     } else if let Some(timer_id) = id.strip_prefix(CANCEL_TIMER_PREFIX) {
         MenuAction::CancelTimer(timer_id)
+    } else if let Some(card_id) = id.strip_prefix(RECENT_MENU_PREFIX) {
+        MenuAction::OpenRecent(card_id)
     } else {
         MenuAction::Other
+    }
+}
+
+/// Bring the window back, landing on `session_id` when there is one — the same
+/// two steps a click on a notification card takes.
+fn open_session(app: &AppHandle, session_id: Option<&str>) {
+    crate::focus_main_window(app);
+    if let Some(session_id) = session_id.filter(|id| !id.is_empty()) {
+        // The window opens it by id from the stored rows or a running driver.
+        crate::events::emit_to(
+            app,
+            "main",
+            crate::events::NOTIFY_OPEN_SESSION,
+            crate::events::NotifyOpen {
+                session_id: session_id.to_string(),
+            },
+        );
     }
 }
 
@@ -601,19 +690,21 @@ fn handle_menu_event(app: &AppHandle, id: &str) {
             );
         }
         MenuAction::OpenSession(session_id) => {
-            crate::focus_main_window(app);
-            if !session_id.is_empty() {
-                // The window opens it by id from the stored rows or a running
-                // driver — the same path a notification-card click takes.
-                crate::events::emit_to(
-                    app,
-                    "main",
-                    crate::events::NOTIFY_OPEN_SESSION,
-                    crate::events::NotifyOpen {
-                        session_id: session_id.to_string(),
-                    },
-                );
-            }
+            open_session(app, Some(session_id));
+        }
+        MenuAction::OpenRecent(card_id) => {
+            // The card may have aged out of the recent list between the menu
+            // being built and the click: then only the window comes back.
+            let session_id = card_id
+                .parse::<u64>()
+                .ok()
+                .and_then(|card_id| {
+                    crate::notify::recent_cards()
+                        .into_iter()
+                        .find(|card| card.card_id == card_id)
+                })
+                .and_then(|card| card.session_id);
+            open_session(app, session_id.as_deref());
         }
         MenuAction::CancelTimer(timer_id) => {
             // A timer that already fired is no longer in the registry: the
@@ -856,6 +947,10 @@ mod tests {
             menu_action("tray-timer:timer-7"),
             MenuAction::CancelTimer("timer-7")
         );
+        assert_eq!(
+            menu_action("tray-recent:42"),
+            MenuAction::OpenRecent("42")
+        );
         // The app menu's ids and anything unknown are not the tray's rows.
         assert_eq!(menu_action("open-app-data-dir"), MenuAction::Other);
         assert_eq!(menu_action(""), MenuAction::Other);
@@ -877,6 +972,11 @@ mod tests {
         assert_eq!(timer_row_label(&zh, "日报", 30), "取消: 日报 · 30s");
         assert_eq!(remaining_text(3600 + 300), "1h 5m");
         assert_eq!(section_title(&en.running_section, 2), "Running (2)");
+        // A recent-alert row reads title · body, clamped as one line; a card
+        // with no body is its title alone.
+        assert_eq!(recent_row_label("⏰ daily", "collect the log"), "⏰ daily · collect the log");
+        assert_eq!(recent_row_label("Task failed", "  "), "Task failed");
+        assert_eq!(recent_row_label("", "only the body"), "only the body");
     }
 
     #[test]

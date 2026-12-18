@@ -143,6 +143,15 @@ export async function notifyTurnAction(
 }
 
 /**
+ * A fired timer's alarm card: put the same prompt back on the clock ten
+ * minutes out. The timer has already resumed its conversation, so this is a
+ * second nudge, not a delay of the first.
+ */
+export async function snoozeTimer(timerId: string): Promise<void> {
+  await invoke("snooze_timer", { timerId });
+}
+
+/**
  * A click on the card: the backend has already brought the main window back,
  * and this hands over the conversation the card named. The frame opens it
  * exactly like the history list does — from the stored rows, or by

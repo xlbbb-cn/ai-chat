@@ -299,6 +299,8 @@ const en = {
       errorTitle: "Task failed",
       askTitle: "Assistant is asking",
       confirmTitle: "Approval required",
+      timerTitle: "Timer fired",
+      snooze: "Remind me in 10 minutes",
     },
     sessionSwitchBlocked:
       "A reply is currently being generated. Please stop it before switching history sessions.",

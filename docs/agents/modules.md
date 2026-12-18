@@ -110,7 +110,8 @@ src-tauri/
                            #     badge with a waiting-gate `!<n>` ahead of it, tooltip,
                            #     left click focuses / right-click menu whose live sections
                            #     list the waiting gates, running sessions and pending
-                           #     timers over New Chat / Open Workspace Folder / Settings… /
+                           #     timers, a Recent alerts submenu of the last notification
+                           #     cards over New Chat / Open Workspace Folder / Settings… /
                            #     Quit, refreshed by `refresh_status_menu`,
                            #     labels following config.language), menu.rs (native app menu),
                            #     locale.rs, sleep_lock.rs (IOKit), browser.rs, process.rs,
@@ -194,7 +195,8 @@ src-tauri/
       rules.rs             #     blacklist rule table (id / severity / languages / match / contribution)
     search.rs              #   integrated search engine
     scripts.rs             #   run_shell script library (resolve, header metadata, approvals)
-    timer.rs               #   delay timers (fire → resume a session, + tests)
+    timer.rs               #   delay timers (fire → resume a session; a fired one
+                           #   snoozes, + tests)
     todos.rs               #   todo lists (+ tests)
   src/plugins/            # plugin runtime: bridge/ (mod = Bridge state + entry points,
                            #   policy = plugin.json ipc block, args, chat = native chat_* verbs,

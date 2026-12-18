@@ -42,6 +42,7 @@
 //!   `windows.is_empty()` exit can fire on its own
 
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, WebviewWindow};
@@ -143,6 +144,34 @@ struct NotifyCard {
 
 /// The cards on screen, oldest first: the window stacks them top to bottom.
 static CARDS: Mutex<Vec<NotifyCard>> = Mutex::new(Vec::new());
+/// A card that was shown, kept for the menu bar's recent-alert rows: the card
+/// itself is transient (it leaves the stack on its own), but what happened
+/// while the user was away should stay readable from the menu.
+#[derive(Clone)]
+pub(crate) struct RecentCard {
+    pub card_id: u64,
+    pub title: String,
+    pub body: String,
+    pub session_id: Option<String>,
+}
+/// The cards shown so far, oldest first — [`recent_cards`] hands them back
+/// newest first.
+static RECENT: Mutex<VecDeque<RecentCard>> = Mutex::new(VecDeque::new());
+/// How many shown cards the recent list keeps.
+const MAX_RECENT: usize = 8;
+
+/// Remember one shown card, keeping only the newest [`MAX_RECENT`].
+fn remember_recent(recent: &mut VecDeque<RecentCard>, card: RecentCard) {
+    recent.push_back(card);
+    while recent.len() > MAX_RECENT {
+        recent.pop_front();
+    }
+}
+
+/// The cards shown so far, newest first — the menu bar's recent-alert rows.
+pub(crate) fn recent_cards() -> Vec<RecentCard> {
+    crate::util::lock_recover(&RECENT).iter().rev().cloned().collect()
+}
 /// Card ids. Every card carries one, so a dismiss (its own timer, an answered
 /// gate, a closed gate) names exactly the card it means.
 static CARD_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -280,19 +309,28 @@ pub(crate) async fn show_notify_card(
 
     let is_gate_card = gate.is_some();
     let id = CARD_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
-    {
-        let mut cards = crate::util::lock_recover(&CARDS);
-        push_card(&mut cards, NotifyCard {
-            id,
-            title,
-            body,
-            kind,
-            session_id,
-            gate,
-            actions: actions.unwrap_or_default(),
-        });
-    }
+    let card = NotifyCard {
+        id,
+        title,
+        body,
+        kind,
+        session_id,
+        gate,
+        actions: actions.unwrap_or_default(),
+    };
+    remember_recent(
+        &mut crate::util::lock_recover(&RECENT),
+        RecentCard {
+            card_id: card.id,
+            title: card.title.clone(),
+            body: card.body.clone(),
+            session_id: card.session_id.clone(),
+        },
+    );
+    push_card(&mut crate::util::lock_recover(&CARDS), card);
     present_cards(&app)?;
+    // The menu bar's recent-alert rows read the same list.
+    crate::platform::refresh_status_menu(&app);
 
     // Insurance against a card webview that never answered (load failure, dev
     // reload): the card leaves the stack after its cap, hovered or not. A gate
@@ -508,6 +546,27 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn the_recent_list_keeps_the_newest_cards() {
+        let mut recent = VecDeque::new();
+        for card_id in 1..=(MAX_RECENT as u64 + 2) {
+            remember_recent(
+                &mut recent,
+                RecentCard {
+                    card_id,
+                    title: format!("card {card_id}"),
+                    body: String::new(),
+                    session_id: None,
+                },
+            );
+        }
+        assert_eq!(recent.len(), MAX_RECENT);
+        assert_eq!(
+            recent.iter().map(|c| c.card_id).collect::<Vec<_>>(),
+            vec![3, 4, 5, 6, 7, 8, 9, 10]
+        );
     }
 
     #[test]

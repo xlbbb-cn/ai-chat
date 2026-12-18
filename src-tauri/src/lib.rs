@@ -1755,6 +1755,7 @@ pub fn run() {
             // Tool-side panels: timers, serve processes, evolution memory.
             ipc::tools::list_timers,
             ipc::tools::cancel_timer,
+            ipc::tools::snooze_timer,
             ipc::tools::get_sleep_lock_state,
             ipc::tools::list_serve_processes,
             ipc::tools::stop_serve_process,

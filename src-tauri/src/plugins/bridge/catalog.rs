@@ -175,6 +175,7 @@ const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "get_skills_status", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_skills", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "cancel_timer", level: Level::Write, bridged: true, summary: "" },
+    MethodInfo { name: "snooze_timer", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "get_sleep_lock_state", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_archived_skills", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_evolution_memory", level: Level::Read, bridged: true, summary: "" },
@@ -347,6 +348,7 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "list_skills" => json_ok(crate::ipc::skills::list_skills(caller.state()?)),
         // ── tools ──
         "cancel_timer" => json_try(crate::ipc::tools::cancel_timer(caller.app()?.clone(), args.req("id")?)),
+        "snooze_timer" => json_try(crate::ipc::tools::snooze_timer(caller.app()?.clone(), args.req("timer_id")?)),
         "get_sleep_lock_state" => json_ok(crate::ipc::tools::get_sleep_lock_state(caller.app()?.state::<crate::tools::timer::SleepLock>())),
         "list_archived_skills" => json_ok(crate::ipc::tools::list_archived_skills(caller.state()?)),
         "list_evolution_memory" => json_ok(crate::ipc::tools::list_evolution_memory(caller.state()?)),

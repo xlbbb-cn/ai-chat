@@ -458,6 +458,33 @@ function notifyTurnSettled(
 }
 
 /**
+ * A timer that just fired, announced on the card when the app is in the
+ * background — the same two-channel rule as `notifyTurnSettled`: with the
+ * window in front of the user the timer bar in the input already carries the
+ * countdown and the conversation resumes on screen, so nothing pops.
+ *
+ * The timer has *already* queued its resume prompt (the `timer-fired` listener
+ * queues it before calling this): the card is the announcement, not a gate —
+ * an unattended agent has to keep working whether or not the user is at the
+ * desk. Its one button puts the same prompt back on the clock ten minutes out
+ * (`snooze_timer`): the "I am busy, nudge me again later" an alarm needs.
+ */
+function notifyTimer(timer: TimerEntry, enabled: boolean) {
+  if (!enabled) return;
+  if (document.visibilityState !== "hidden" && document.hasFocus()) return;
+  playSound("info");
+  const title = timer.label ? `⏰ ${timer.label}` : t("app.notify.timerTitle");
+  showNotifyCard(
+    title,
+    timer.message.replace(/\s+/g, " ").trim().slice(0, 160),
+    "timer",
+    timer.session_id || undefined,
+    undefined,
+    [{ id: `snooze:${timer.id}`, label: t("app.notify.snooze") }],
+  ).catch(() => {});
+}
+
+/**
  * A turn blocked on the user — the `todos ask` question card or the risk
  * approval dialog. Same two-channel rule as `notifyTurnSettled`: when the
  * main window is not being watched the notification card carries the ask
@@ -4303,6 +4330,10 @@ export default function App() {
           ...prev,
           { text: timerPromptText(timer), session_id: timer.session_id || sessionIdRef.current },
         ]);
+        // The announcement: the timer has resumed its conversation either
+        // way, this is the card that says so while the window is in the
+        // background (and carries the snooze button).
+        notifyTimer(timer, notifyWhenHiddenRef.current);
       }),
     );
     return () => {

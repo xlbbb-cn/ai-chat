@@ -34,6 +34,22 @@ use crate::util::now_ms;
 pub const MIN_DELAY_SECONDS: u64 = 1;
 /// Longest delay the model may request (30 days, seconds).
 pub const MAX_DELAY_SECONDS: u64 = 30 * 24 * 60 * 60;
+/// How far out [`snooze`] puts a fired timer again (10 minutes).
+pub const SNOOZE_SECONDS: u64 = 10 * 60;
+/// How many fired timers are remembered for snoozing.
+const MAX_FIRED_KEPT: usize = 8;
+
+/// Timers that just fired, oldest first — what a snooze resolves against,
+/// since `fire` has already taken the entry out of the registry.
+static RECENT_FIRED: Mutex<Vec<TimerEntry>> = Mutex::new(Vec::new());
+
+/// Remember one fired timer, keeping only the newest [`MAX_FIRED_KEPT`].
+fn remember_fired(fired: &mut Vec<TimerEntry>, entry: TimerEntry) {
+    fired.push(entry);
+    while fired.len() > MAX_FIRED_KEPT {
+        fired.remove(0);
+    }
+}
 
 /// A single pending (or just-fired) timer.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -473,6 +489,9 @@ fn fire(app: &AppHandle, id: &str) {
         return;
     };
     drop(registry);
+    // Remember it for `snooze`: the registry no longer holds it, and the alarm
+    // card names the timer by id when its button is clicked.
+    remember_fired(&mut crate::util::lock_recover(&RECENT_FIRED), entry.clone());
     emit_state(app);
 
     let state = app.state::<crate::AppState>();
@@ -558,6 +577,29 @@ pub fn cancel(app: &AppHandle, id: &str) -> Result<TimerEntry, String> {
         .ok_or_else(|| format!("No pending timer with id '{id}'."))?;
     emit_state(app);
     Ok(removed)
+}
+
+/// Put a timer that just fired back on the clock: a new timer with the same
+/// session, label and message, [`SNOOZE_SECONDS`] out. The alarm card's
+/// snooze action — the conversation already resumed when it fired, so this is
+/// a second nudge, not a delay of the first. The fired entry is dropped from
+/// the remembered list, so one alarm is snoozed once.
+pub fn snooze(app: &AppHandle, timer_id: &str) -> Result<TimerEntry, String> {
+    let entry = {
+        let mut fired = crate::util::lock_recover(&RECENT_FIRED);
+        let at = fired
+            .iter()
+            .position(|entry| entry.id == timer_id)
+            .ok_or_else(|| format!("No recently fired timer with id '{timer_id}'."))?;
+        fired.remove(at)
+    };
+    schedule(
+        app,
+        &entry.session_id,
+        SNOOZE_SECONDS,
+        &entry.label,
+        &entry.message,
+    )
 }
 
 /// Cancel every pending timer of one chat session (its conversation is being

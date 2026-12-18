@@ -262,6 +262,8 @@ const zhCN: Messages = {
       errorTitle: "任务失败",
       askTitle: "助手正在提问",
       confirmTitle: "需要你的授权",
+      timerTitle: "定时器到点",
+      snooze: "10 分钟后再提醒",
     },
     sessionSwitchBlocked: "正在生成回复，请先停止后再切换历史会话。",
     deleteFailed: "删除消息失败：{error}",

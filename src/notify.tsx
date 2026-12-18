@@ -34,6 +34,7 @@ import {
   dismissNotifyCard,
   getConfig,
   notifyTurnAction,
+  snoozeTimer,
   todoAskReply,
 } from "./api";
 import type { AppConfig, NotifyAction, NotifyCard } from "./types";
@@ -332,6 +333,10 @@ function App() {
           // The backend brings the window back (which clears the stack) and
           // hands the conversation to the webview.
           await notifyTurnAction(card.session_id ?? null, "retry");
+        } else if (action.id.startsWith("snooze:")) {
+          // A fired timer's alarm: the same prompt goes back on the clock ten
+          // minutes out (`tools/timer.rs::snooze` remembers the fired entry).
+          await snoozeTimer(action.id.slice("snooze:".length));
         }
       } catch {
         // The wait is already over — nothing left to answer.

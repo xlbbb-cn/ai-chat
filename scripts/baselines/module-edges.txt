@@ -138,6 +138,7 @@ pdf_mentions -> workspace_files
 platform -> db
 platform -> events
 platform -> executable
+platform -> notify
 platform -> process_guard
 platform -> system_locale
 platform -> takeover

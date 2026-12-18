@@ -54,7 +54,7 @@ open_web_target open_workspace_target
 start_plugin stop_plugin reload_plugins clear_plugin_logs
 open_plugin_manager plugin_window_report
 run_injection_probe
-stop_serve_process cancel_timer
+stop_serve_process cancel_timer snooze_timer
 reveal_update_file open_release_page
 save_pasted_file import_workspace_paths
 """.split()
