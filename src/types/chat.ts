@@ -384,7 +384,7 @@ export interface ConfirmRisk {
  */
 export interface NotifyAction {
   /** The wire value the click sends back: `allow` / `deny` for an approval,
-   *  the option's own text for a question answer. */
+   *  the option's own text for a question answer, `retry` for a failed turn. */
   id: string;
   /** The button's label, already in the app's UI language. */
   label: string;
@@ -394,9 +394,9 @@ export interface NotifyAction {
 
 /**
  * The blocked wait the notification card can answer in place — an approval or
- * a single-question `todos ask` form. The card draws one button per action and
- * replies with `confirm_command` / `todo_ask_reply`; absent, the card is the
- * plain click-to-open toast.
+ * a single-question `todos ask` form. The card's `actions` answer it through
+ * `confirm_command` / `todo_ask_reply`; absent, the card is the plain
+ * click-to-open toast.
  */
 export interface NotifyGate {
   /** The pending wait's request id — the reply commands match it, and the
@@ -404,7 +404,25 @@ export interface NotifyGate {
   request_id: string;
   /** The question an `ask` action answers. Absent on an approval. */
   question_id?: string;
-  /** Buttons in display order; empty means no action row. */
+}
+
+/**
+ * One card of the stack the `notify-show` event carries. Mirrors `NotifyCard`
+ * in `src-tauri/src/notify.rs`.
+ */
+export interface NotifyCard {
+  /** This card's id — what `dismiss_notify_card` names. */
+  id: number;
+  title: string;
+  body: string;
+  /** `"done"` | `"error"` | `"ask"` | `"confirm"` — semantic status only. */
+  kind: string;
+  /** The conversation the card speaks for, if any. */
+  session_id?: string | null;
+  /** The blocked wait it can answer in place, when it is the card of one. */
+  gate?: NotifyGate | null;
+  /** The card's buttons, in display order; empty = no action row (and the
+   *  shorter card). */
   actions: NotifyAction[];
 }
 

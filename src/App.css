@@ -4482,10 +4482,21 @@ button.rabbit-hop-bunny:focus-visible {
   position: fixed;
   inset: 0;
   display: flex;
+  /* The stack: oldest on top, the newest card at the bottom edge, one 8px
+     gap between cards — the gap the backend counts when it sizes the window
+     (`CARD_GAP` in `notify.rs`). */
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .notify-card {
-  flex: 1 1 auto;
+  flex: 0 0 auto;
+  /* Fixed by design, and the two values are a contract with the window size
+     (`CARD_HEIGHT` / `CARD_HEIGHT_ACTIONS` in `notify.rs`): 82 for a toast,
+     114 with the action row. The painted surface always covers its share of
+     the window. */
+  height: 82px;
   display: flex;
   /* Column: the artwork + text row, and — only on a card that announces a
      blocked gate — the inline-answer row under it. Without answers the row is
@@ -4506,6 +4517,10 @@ button.rabbit-hop-bunny:focus-visible {
 
 .notify-card-shown {
   opacity: 1;
+}
+
+.notify-card[data-actions] {
+  height: 114px;
 }
 
 .notify-card:hover {

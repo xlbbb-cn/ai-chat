@@ -54,6 +54,7 @@ pub const HARD_DENY: &[&str] = &[
     "get_plugin_events",
     "import_plugin_package",
     "mcp_start_stdio",
+    "notify_turn_action",
     "open_update_file",
     "probe_agent_cli",
     "probe_agent_cloud",
@@ -149,6 +150,7 @@ const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "mcp_stop_stdio", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "test_mcp_server", level: Level::Write, bridged: true, summary: "`quiet` (skip the diagnostic-log write) is optional so an older client that only sends `{ server }` keeps working; the p" },
     MethodInfo { name: "focus_main_from_notify", level: Level::Write, bridged: true, summary: "" },
+    MethodInfo { name: "dismiss_notify_card", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "hide_notify_card", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "refresh_notify_backdrop", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "show_notify_card", level: Level::Write, bridged: true, summary: "" },
@@ -309,6 +311,7 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "test_mcp_server" => json_try(crate::ipc::mcp::test_mcp_server(caller.state()?, args.req("server")?, args.opt("quiet")?).await),
         // ── notify ──
         "focus_main_from_notify" => json_ok(focus_main_from_notify(caller.app()?)),
+        "dismiss_notify_card" => json_ok(crate::ipc::notify::dismiss_notify_card(caller.app()?.clone(), args.req("card_id")?)),
         "hide_notify_card" => json_ok(hide_notify_card(caller.app()?)),
         "refresh_notify_backdrop" => json_ok(crate::ipc::notify::refresh_notify_backdrop(caller.app()?.clone())),
         // `session_id` is optional over the bridge: a card that names a
@@ -316,7 +319,7 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         // the window. A plugin's card carries no gate actions: the inline
         // answers belong to the app's own pending gates, and a plugin cannot
         // reach those.
-        "show_notify_card" => json_try(crate::ipc::notify::show_notify_card(caller.app()?.clone(), args.req("title")?, args.req("body")?, args.req("kind")?, args.opt("session_id")?, None).await),
+        "show_notify_card" => json_try(crate::ipc::notify::show_notify_card(caller.app()?.clone(), args.req("title")?, args.req("body")?, args.req("kind")?, args.opt("session_id")?, None, None).await),
         // ── open_target ──
         "open_web_target" => json_try(crate::ipc::open_target::open_web_target(caller.app()?.clone(), args.req("url")?)),
         "open_workspace_target" => json_try(crate::ipc::open_target::open_workspace_target(caller.app()?.clone(), caller.state()?, args.req("path")?, args.req("mode")?)),
@@ -381,9 +384,7 @@ fn json_ok<T: Serialize>(value: T) -> Result<Value, String> {
 /// The webview passes its own `notify` card window; over the bridge there is no
 /// window to pass, so hide the card by label and focus the main frame.
 fn focus_main_from_notify(app: &tauri::AppHandle) -> Value {
-    if let Some(card) = app.get_webview_window(crate::notify::NOTIFY_WINDOW) {
-        let _ = card.hide();
-    }
+    crate::notify::clear_notify_cards(app);
     crate::focus_main_window(app);
     Value::Null
 }
@@ -391,9 +392,7 @@ fn focus_main_from_notify(app: &tauri::AppHandle) -> Value {
 /// Same as `focus_main_from_notify`, without the focus: the caller only wants
 /// the card gone.
 fn hide_notify_card(app: &tauri::AppHandle) -> Value {
-    if let Some(card) = app.get_webview_window(crate::notify::NOTIFY_WINDOW) {
-        let _ = card.hide();
-    }
+    crate::notify::clear_notify_cards(app);
     Value::Null
 }
 

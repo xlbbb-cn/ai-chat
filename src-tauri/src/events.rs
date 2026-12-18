@@ -537,6 +537,10 @@ pub const NOTIFY_SHOW: &str = "notify-show";
 /// conversation the card was about comes to the front — including one that
 /// already sits in the history.
 pub const NOTIFY_OPEN_SESSION: &str = "notify-open-session";
+/// A notification card's turn action (its Retry button), relayed to the main
+/// window: the failed turn of that conversation should run again. Payload:
+/// [`NotifyTurnAction`].
+pub const NOTIFY_TURN_ACTION: &str = "notify-turn-action";
 /// A plugin's `ui.*` verb (`plugins/bridge/ui.rs`), relayed to the main
 /// window: open a conversation, open a sidebar panel, show a notice. The
 /// bridge answers the call *before* the window has acted, so a verb that
@@ -548,6 +552,14 @@ pub const MCP_SERVERS_CHANGED: &str = "mcp-servers-changed";
 #[derive(Debug, Clone, Serialize)]
 pub struct NotifyOpen {
     pub session_id: String,
+}
+
+/// Payload of [`NOTIFY_TURN_ACTION`]: the conversation the card spoke for and
+/// the verb it asked for (`retry` — re-run the last user message).
+#[derive(Debug, Clone, Serialize)]
+pub struct NotifyTurnAction {
+    pub session_id: Option<String>,
+    pub action: String,
 }
 
 /// Payload of [`PLUGIN_UI`]. `plugin` is for the window's log line only; the

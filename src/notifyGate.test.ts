@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_CARD_ACTIONS, askGate, confirmGate } from "./notifyGate";
+import { MAX_CARD_ACTIONS, askCard, confirmCard } from "./notifyGate";
 import type { ConfirmRequest, TodoAskRequest } from "./types";
 
 const labels = { allow: "Allow", deny: "Deny" };
@@ -24,10 +24,10 @@ function ask(overrides: Partial<TodoAskRequest> = {}): TodoAskRequest {
   };
 }
 
-describe("confirmGate", () => {
+describe("confirmCard", () => {
   it("offers allow and deny, the deny in the danger tone", () => {
-    expect(confirmGate(approval(), labels)).toEqual({
-      request_id: "confirm-1",
+    expect(confirmCard(approval(), labels)).toEqual({
+      gate: { request_id: "confirm-1" },
       actions: [
         { id: "allow", label: "Allow" },
         { id: "deny", label: "Deny", tone: "danger" },
@@ -36,19 +36,18 @@ describe("confirmGate", () => {
   });
 
   it("stays click-to-open for a sudo ask, whose password only the dialog can collect", () => {
-    expect(confirmGate(approval({ requires_auth: "sudo" }), labels)).toBeUndefined();
+    expect(confirmCard(approval({ requires_auth: "sudo" }), labels)).toBeUndefined();
   });
 
   it("still offers the buttons for an elevation ask", () => {
-    expect(confirmGate(approval({ requires_auth: "elevation" }), labels)?.actions).toHaveLength(2);
+    expect(confirmCard(approval({ requires_auth: "elevation" }), labels)?.actions).toHaveLength(2);
   });
 });
 
-describe("askGate", () => {
+describe("askCard", () => {
   it("offers every option of a single-question form, the option text as the value", () => {
-    expect(askGate(ask())).toEqual({
-      request_id: "todo-ask-1",
-      question_id: "q1",
+    expect(askCard(ask())).toEqual({
+      gate: { request_id: "todo-ask-1", question_id: "q1" },
       actions: [
         { id: "A", label: "A" },
         { id: "B", label: "B" },
@@ -60,7 +59,7 @@ describe("askGate", () => {
     const free = ask({
       questions: [{ id: "q1", title: "Notes?", allow_custom: true }],
     });
-    expect(askGate(free)).toBeUndefined();
+    expect(askCard(free)).toBeUndefined();
   });
 
   it("offers nothing for a multi-question form", () => {
@@ -70,7 +69,7 @@ describe("askGate", () => {
         { id: "q2", title: "Other", options: ["C"], allow_custom: false },
       ],
     });
-    expect(askGate(two)).toBeUndefined();
+    expect(askCard(two)).toBeUndefined();
   });
 
   it("offers nothing when the option list is longer than the card's row", () => {
@@ -78,7 +77,7 @@ describe("askGate", () => {
     const long = ask({
       questions: [{ id: "q1", title: "Pick", options: many, allow_custom: false }],
     });
-    expect(askGate(long)).toBeUndefined();
+    expect(askCard(long)).toBeUndefined();
   });
 
   it("offers the whole list when it exactly fills the row", () => {
@@ -86,6 +85,6 @@ describe("askGate", () => {
     const form = ask({
       questions: [{ id: "q1", title: "Pick", options: full, allow_custom: true }],
     });
-    expect(askGate(form)?.actions).toHaveLength(MAX_CARD_ACTIONS);
+    expect(askCard(form)?.actions).toHaveLength(MAX_CARD_ACTIONS);
   });
 });

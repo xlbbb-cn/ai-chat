@@ -10,6 +10,7 @@ import type {
   UpdateInfo,
   UpdateDownloadProgress,
   NotifyGate,
+  NotifyAction,
 } from "../types";
 
 /** Fetch the newest published GitHub release and compare it with this build. */
@@ -98,9 +99,10 @@ export async function onStartupMaintenance(
  * (a card raised by a plugin, which has no conversation) the click only
  * restores the window.
  *
- * `gate` makes the card answerable in place: the blocked approval or question
- * it carries (`notifyGate.ts` decides which asks qualify), one button per
- * action. Omitted, the card is the plain click-to-open toast.
+ * `gate` names the blocked wait the card can answer in place and `actions`
+ * are its buttons (`notifyGate.ts` decides which asks qualify; a failed turn
+ * passes its own Retry). Both omitted, the card is the plain click-to-open
+ * toast. The card joins the stack — up to three, bottom-right, oldest on top.
  */
 export async function showNotifyCard(
   title: string,
@@ -108,6 +110,7 @@ export async function showNotifyCard(
   kind: string,
   sessionId?: string,
   gate?: NotifyGate,
+  actions?: NotifyAction[],
 ): Promise<void> {
   await invoke("show_notify_card", {
     title,
@@ -115,7 +118,28 @@ export async function showNotifyCard(
     kind,
     sessionId: sessionId ?? null,
     gate: gate ?? null,
+    actions: actions && actions.length > 0 ? actions : null,
   });
+}
+
+/**
+ * Take one card off the stack: its own timer ran out, it was answered, or the
+ * gate it spoke for closed. The window shrinks to what is left.
+ */
+export async function dismissNotifyCard(cardId: number): Promise<void> {
+  await invoke("dismiss_notify_card", { cardId });
+}
+
+/**
+ * A card's turn action (the failed turn's Retry): the backend brings the main
+ * window back and hands the conversation to the webview, which runs the same
+ * retry its own failed-message button does.
+ */
+export async function notifyTurnAction(
+  sessionId: string | null,
+  action: string,
+): Promise<void> {
+  await invoke("notify_turn_action", { sessionId, action });
 }
 
 /**

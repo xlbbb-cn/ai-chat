@@ -38,7 +38,8 @@ src/                       # React 19 + TS frontend
   pluginForm.ts            # plugin settings draft + validation: the client-side
                            # copy of `plugins/config.rs`'s rules, DOM-free
   notifyGate.ts            # which blocked gate the notification card may answer
-                           # in place (approval allow/deny, a one-question form's
+                           # in place — its `NotifyGate` plus the buttons
+                           # (approval allow/deny, a one-question form's
                            # options), DOM-free + unit-tested
   components/              # ChatMessage, HistoryPanel, SettingsPanel,
                            # SkillsPanel, ToolsPanel, McpPanel, AgentsPanel,

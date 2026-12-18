@@ -1498,6 +1498,20 @@ line of 13px / 17px: 17 + 3 + 2×18 = 56, so a full card reads as one band and
 a short card is centred inside it. Never give a short body its own smaller
 card — the window would show its unpainted corners.
 
+**The stack, not a single card.** The window holds up to three cards
+(`MAX_CARDS`) stacked bottom-up with an 8px gap (`CARD_GAP`, `.notify-root`'s
+`gap`); it is sized to `stack_height` — the cards' own heights plus the gaps —
+before every emit, and hides when the stack is empty. A fourth card drops the
+oldest **toast**: a gate card stays, because its answer row is the only one the
+user can see while the wait is open. Every card carries an id, so a dismissal
+names exactly the card it means and one card leaving never takes the others
+with it. The stack is the backend's (`CARDS` in `notify.rs`): the card webview
+renders the list `notify-show` hands it, fades a card out on its own timer,
+answer or closed gate, and tells the backend `dismiss_notify_card` once the
+last frame is off. The main window gaining focus clears the whole stack — a
+card belongs to a background moment, and the moment the user looks at the app
+the in-app surfaces take over.
+
 The artwork is a 56px square whose circular mask (radius 28, feathered ≈2.4px)
 *is* the box, so the avatar can never leave a transparent band above or below
 itself; the crop keeps its left-of-centre bias because the banner's subject
@@ -1506,16 +1520,22 @@ silhouette (the OS window corner), `--glass-backdrop` for the fill, one hairline
 the kind-coloured title from *Accent and semantic states*, and the card's only
 motion is the opacity fade.
 
-**An answerable card.** A card raised for a blocked gate — an approval or a
-`todos ask` question (`kind` `confirm` / `ask`) — may carry that gate's
-answers as buttons (`.notify-card-actions`, `NotifyGate` on the payload). It is
-the card's one other size: the same 56px band plus an 8px gap and a 24px
-button row = **348×114** (`CARD_HEIGHT_ACTIONS`), chosen by *whether there is an
-answer row at all*, never by text length — the same rule the two-line band
-states. The condition is one: `gate.actions` is non-empty, on both sides (the
-Rust `has_action_row`, the CSS row's presence). When it holds, the row is the
-card's whole top band in `.notify-card-main` and the answers sit under it in
-display order; a card with no gate is byte-for-byte the 82px toast it was.
+**An action row.** A card may carry buttons (`.notify-card-actions`, `actions`
+on the payload — `{id, label, tone}`, labels localised by the main window so
+the card never looks a string up). Two kinds of card use it today: the blocked
+gate (an approval's allow/deny; a single-question `todos ask`'s options, `kind`
+`confirm` / `ask`, whose `NotifyGate` is then only the wait's identity —
+`request_id` and `question_id`) and the failed turn (`kind` `error`, one
+`retry` action handed to `notify_turn_action`, which brings the window back and
+tells the webview to re-run the failed turn's user message). A card with an
+action row is the card's one other size: the same 56px band plus an 8px gap and
+a 24px button row = **348×114** (`CARD_HEIGHT_ACTIONS`), chosen by *whether
+there is an action row at all*, never by text length — the same rule the
+two-line band states. The condition is one: `actions` is non-empty, on both
+sides (the Rust `card_height`, the CSS `[data-actions]` height). When it holds,
+the row is the card's whole top band in `.notify-card-main` and the buttons sit
+under it in display order; a card with no actions is byte-for-byte the 82px
+toast it was.
 
 - **Buttons are secondary buttons at message density**: 24px tall (the
   `.inline-edit-btn` height), `--c-surface` fill, 12px/500 `--c-body` label, one
@@ -1535,6 +1555,11 @@ display order; a card with no gate is byte-for-byte the 82px toast it was.
   lands, or the backend's 2-minute hard cap fires — the 30 s toast cap cannot
   apply to a card whose gate lives for 15 minutes, and a card whose webview
   died must still not sit on screen forever.
+- **A failed-turn card dwells 15 s, a plain toast 6 s.** The retry button is
+  worth nothing if the card is gone before the user reaches it, so the `error`
+  card gets `ACTION_DISMISS_MS` (still under the toast's 30 s backend cap);
+  hover pauses every toast on the stack and leaving re-arms a fresh dwell, as
+  the single card did. A plain `done` card keeps its 6 s.
 
 ### Chat transcript
 

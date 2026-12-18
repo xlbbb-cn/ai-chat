@@ -20,15 +20,19 @@
 //! like the main frame does.
 //!
 //! Behaviour contract:
-//! - the window never steals focus on show (`focus: false` + a hidden show)
-//! - it is hidden again by its own 6 s timer (hover pauses it), by a click
-//!   (which also focuses the main window and re-assigns the conversation the
-//!   card named), or when the main window gains focus (`Focused(true)` in
-//!   `lib.rs`'s window event handler)
+//! - the window never steals focus on show (`focus: false` + a hidden show);
+//!   it holds a stack of up to [`MAX_CARDS`] cards, bottom-right, oldest on
+//!   top, and is resized to the stack before every emit
+//! - a card is dismissed by its own 6 s timer (`notify.tsx`, hover pauses it),
+//!   by its `id` when its gate closes or it is answered, by a click (which
+//!   also focuses the main window and re-assigns the conversation the card
+//!   named), by its hard cap, or — with every other card — when the main
+//!   window gains focus (`Focused(true)` in `lib.rs`'s window event handler)
 //! - a card that announces a blocked gate (an approval, a `todos ask`
-//!   question) carries that gate's inline answers (`NotifyGate`) and can be
-//!   answered from the card itself; it is the taller of the card's two fixed
-//!   sizes and runs no 6 s timer — it stays until the gate closes (the card
+//!   question) carries that gate plus its inline answers (`NotifyGate`,
+//!   `actions`) and can be answered from the card itself; a card with an
+//!   action row is the taller of the card's two fixed sizes, and a gate card
+//!   runs no 6 s timer — it stays until the gate closes (the card
 //!   answers `confirm_command` / `todo_ask_reply` itself and drops on the
 //!   backend's `confirm-closed` / `todo-ask-closed`), it is answered, or the
 //!   backend's 2-minute hard cap fires
@@ -82,15 +86,12 @@ const TOAST_HARD_CAP_SECS: u64 = 30;
 /// (`GATE_TIMEOUT_SECS`), so the 30 s toast cap cannot apply — but a gate card
 /// whose webview died must still not sit on screen forever.
 const GATE_HARD_CAP_SECS: u64 = 120;
-/// Generation counter for the hard-cap guard: only the spawn belonging to the
-/// latest show may force-hide the window.
-static NOTIFY_SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// One inline answer the card offers for a blocked gate.
+/// One row button of a card's action row.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct NotifyAction {
     /// The wire value the click sends back: `allow` / `deny` for an approval,
-    /// the option's own text for a question answer.
+    /// the option's own text for a question answer, `retry` for a failed turn.
     pub id: String,
     /// The button's label, already in the app's UI language (the main window
     /// localises it — the card renders the payload and never looks a string
@@ -105,7 +106,7 @@ pub struct NotifyAction {
 /// single-question `todos ask` form. Present only when the ask is answerable in
 /// one click — a question that needs typing, a multi-question form, or a sudo
 /// ask whose password only the in-app dialog can collect come as plain
-/// click-to-open cards.
+/// click-to-open cards (no gate, no actions).
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct NotifyGate {
     /// The pending wait's request id — the reply commands match it, and the
@@ -115,19 +116,15 @@ pub struct NotifyGate {
     /// `{id, value}`). Absent on an approval.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question_id: Option<String>,
-    /// Buttons in display order. The card draws the action row only when this
-    /// is non-empty.
-    pub actions: Vec<NotifyAction>,
 }
 
-/// Whether a card draws the inline-answer row. The window height and
-/// `notify.tsx`'s `.notify-card-actions` both key off this one condition.
-fn has_action_row(gate: Option<&NotifyGate>) -> bool {
-    gate.is_some_and(|g| !g.actions.is_empty())
-}
-
+/// One card of the stack — the payload `notify-show` carries, one list entry
+/// per card.
 #[derive(Serialize, Clone)]
-struct NotifyPayload {
+struct NotifyCard {
+    /// This card's id: a dismiss names exactly the card it means, and the ids
+    /// only ever increase.
+    id: u64,
     title: String,
     body: String,
     kind: String,
@@ -138,6 +135,57 @@ struct NotifyPayload {
     /// The blocked gate this card speaks for, when it is the card of one.
     #[serde(skip_serializing_if = "Option::is_none")]
     gate: Option<NotifyGate>,
+    /// The card's buttons, in display order; empty = no action row. Whether
+    /// this is empty also picks the card's height.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    actions: Vec<NotifyAction>,
+}
+
+/// The cards on screen, oldest first: the window stacks them top to bottom.
+static CARDS: Mutex<Vec<NotifyCard>> = Mutex::new(Vec::new());
+/// Card ids. Every card carries one, so a dismiss (its own timer, an answered
+/// gate, a closed gate) names exactly the card it means.
+static CARD_SEQ: AtomicU64 = AtomicU64::new(0);
+/// How many cards the stack holds. A card past the cap drops the oldest toast
+/// (the oldest card without a gate — a gate card stays, because its answer row
+/// is the only one the user can see while the wait is open); when every card
+/// holds one, the oldest goes.
+const MAX_CARDS: usize = 3;
+/// Vertical gap between two stacked cards (logical px) — `.notify-root`'s gap
+/// in `src/App.css`.
+const CARD_GAP: f64 = 8.0;
+
+/// A card's height: the taller of the two fixed sizes when it carries an
+/// action row. `notify.tsx`'s `.notify-card` keys off the same condition
+/// (`.notify-card` vs. its action row), so the painted surface always covers
+/// the window.
+fn card_height(card: &NotifyCard) -> f64 {
+    if card.actions.is_empty() {
+        CARD_HEIGHT
+    } else {
+        CARD_HEIGHT_ACTIONS
+    }
+}
+
+/// The stack's height: its cards plus one gap between neighbours — the size
+/// the window is resized to before every emit.
+fn stack_height(cards: &[NotifyCard]) -> f64 {
+    let sum: f64 = cards.iter().map(card_height).sum();
+    sum + CARD_GAP * (cards.len().saturating_sub(1)) as f64
+}
+
+/// Push one card onto the stack, paying the cap: the oldest toast goes (a gate
+/// card stays — its answer row is the only one the user can see while the wait
+/// is open), or the oldest card outright when every card is a gate.
+fn push_card(cards: &mut Vec<NotifyCard>, card: NotifyCard) {
+    cards.push(card);
+    while cards.len() > MAX_CARDS {
+        let drop_at = cards
+            .iter()
+            .position(|card| card.gate.is_none())
+            .unwrap_or(0);
+        cards.remove(drop_at);
+    }
 }
 
 /// Create the notification card window, or return the existing one.
@@ -163,7 +211,7 @@ pub fn ensure_notify_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     )
     // Mirrors the previous `notify` entry in `tauri.conf.json` exactly:
     // hidden, frameless, no shadow, outside the task bar, never activated.
-    // The show path (`window.show()`) relies on this — the user's current
+    // The show path (`present_cards`) relies on this — the user's current
     // application must keep the foreground.
     .title("Rabbit Chat Studio")
     .inner_size(CARD_WIDTH, CARD_HEIGHT)
@@ -192,18 +240,16 @@ pub fn ensure_notify_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     Ok(window)
 }
 
-/// Show the notification card with `title` / `body`.
+/// Put one card on the stack: `title` / `body` are the card's two lines,
+/// `kind` (`"done"` / `"error"` / `"ask"` / `"confirm"`) is the semantic status
+/// the UI colours the title from, and `session_id` is the conversation the
+/// card speaks for (`None` for a card a plugin raised) — the click reads it
+/// back, so the card is the only place the id has to travel.
 ///
-/// `kind` is `"done"` or `"error"` — the card UI colours the title from it
-/// (semantic status only, per docs/agents/DESIGN.md).
-///
-/// `session_id` is the conversation the card speaks for (`None` for a card a
-/// plugin raised): the click reads it back from the payload, so the card is the
-/// only place the id has to travel.
-///
-/// `gate` is the blocked wait the card can answer in place, if any: it selects
-/// the taller card size and the longer hard cap, and travels to the webview as
-/// part of the payload.
+/// `gate` is the blocked wait the card can answer in place, if any (it selects
+/// the longer hard cap and rides along to the webview); `actions` are the
+/// card's buttons — empty is the plain toast, and the button row selects the
+/// taller card size.
 pub(crate) async fn show_notify_card(
     app: AppHandle,
     title: String,
@@ -211,6 +257,7 @@ pub(crate) async fn show_notify_card(
     kind: String,
     session_id: Option<String>,
     gate: Option<NotifyGate>,
+    actions: Option<Vec<NotifyAction>>,
 ) -> Result<(), String> {
     // The card may not exist yet: the prewarm task creates it a few seconds
     // after startup, and an earlier toast creates it here. A freshly created
@@ -218,10 +265,10 @@ pub(crate) async fn show_notify_card(
     // first use waits for the mount signal (`NOTIFY_READY`, set by the card's
     // mount call of `refresh_notify_backdrop`) instead of showing a blank
     // card and losing the event. A card that never answers still shows after
-    // the deadline and is force-hidden 30 s later, as before.
+    // the deadline and is dropped by its hard cap later.
     let created = app.get_webview_window(NOTIFY_WINDOW).is_none();
     let app_for_build = app.clone();
-    let window = tauri::async_runtime::spawn_blocking(move || ensure_notify_window(&app_for_build))
+    let _window = tauri::async_runtime::spawn_blocking(move || ensure_notify_window(&app_for_build))
         .await
         .map_err(|e| format!("notify window task failed: {e}"))??;
     if created {
@@ -230,66 +277,115 @@ pub(crate) async fn show_notify_card(
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
     }
-    // A gate card is the taller of the card's two fixed sizes. Resize before
-    // placing, so the painted surface and the bottom-right corner agree.
-    let card_has_actions = has_action_row(gate.as_ref());
-    let height = if card_has_actions {
-        CARD_HEIGHT_ACTIONS
+
+    let is_gate_card = gate.is_some();
+    let id = CARD_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    {
+        let mut cards = crate::util::lock_recover(&CARDS);
+        push_card(&mut cards, NotifyCard {
+            id,
+            title,
+            body,
+            kind,
+            session_id,
+            gate,
+            actions: actions.unwrap_or_default(),
+        });
+    }
+    present_cards(&app)?;
+
+    // Insurance against a card webview that never answered (load failure, dev
+    // reload): the card leaves the stack after its cap, hovered or not. A gate
+    // card's wait can outlive a toast's 30 s — it gets the longer cap, and its
+    // own close usually ends it first.
+    let cap = if is_gate_card {
+        GATE_HARD_CAP_SECS
     } else {
-        CARD_HEIGHT
+        TOAST_HARD_CAP_SECS
     };
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(cap)).await;
+        dismiss_card(&handle, id);
+    });
+    Ok(())
+}
+
+/// Emit the current stack to the card webview, size the window to it and show
+/// it — the one place the card window is resized, placed, fed and shown, so
+/// the painted surface and the window can never disagree. An empty stack hides
+/// the window.
+fn present_cards(app: &AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window(NOTIFY_WINDOW)
+        .ok_or_else(|| "notify window missing".to_string())?;
+    let cards = crate::util::lock_recover(&CARDS).clone();
+    if cards.is_empty() {
+        let _ = window.hide();
+        return Ok(());
+    }
+    let height = stack_height(&cards);
     if let Err(err) = window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
         CARD_WIDTH, height,
     ))) {
         eprintln!("notify: resize failed: {err}");
     }
-    if let Err(err) = position_bottom_right(&app, &window, height) {
+    if let Err(err) = position_bottom_right(app, &window, height) {
         // A stale position is better than no notification; leave the window
         // wherever it was (first run: the config's default position).
         eprintln!("notify: placement failed: {err}");
     }
     let _ = window.set_always_on_top(true);
-    crate::events::emit_to(
-        &app,
-        NOTIFY_WINDOW,
-        crate::events::NOTIFY_SHOW,
-        NotifyPayload { title, body, kind, session_id, gate },
-    );
+    crate::events::emit_to(app, NOTIFY_WINDOW, crate::events::NOTIFY_SHOW, cards);
     // The card webview listens for `notify-show` to render; the window itself
     // is only the canvas. `show()` never activates it (tao uses
     // SW_SHOWNOACTIVATE, and the builder carries `focused: false`), so the
     // user's current application keeps the foreground.
     window.show().map_err(|e| e.to_string())?;
-
-    // Insurance against a card webview that never answered (load failure, dev
-    // reload): the card is always gone after its cap, hovered or not. A gate
-    // card's wait can outlive a toast's 30 s — it gets the longer cap, and its
-    // own close usually ends it first. A newer show bumps the generation, so
-    // only the latest card can be force-hidden.
-    let seq = NOTIFY_SEQ.fetch_add(1, Ordering::SeqCst);
-    let handle = app.clone();
-    let cap = if card_has_actions {
-        GATE_HARD_CAP_SECS
-    } else {
-        TOAST_HARD_CAP_SECS
-    };
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(cap)).await;
-        if NOTIFY_SEQ.load(Ordering::SeqCst) != seq {
-            return;
-        }
-        if let Some(window) = handle.get_webview_window(NOTIFY_WINDOW) {
-            if window.is_visible().unwrap_or(false) {
-                let _ = window.hide();
-            }
-        }
-    });
     Ok(())
 }
 
-/// Hide the card. Called by the card UI itself (auto-dismiss timer).
-pub(crate) fn hide_notify_card(window: WebviewWindow) {
-    let _ = window.hide();
+/// Take one card off the stack (its own 6 s timer, an answered gate, a closed
+/// gate, its hard cap): the window shrinks to what is left, or hides.
+pub(crate) fn dismiss_card(app: &AppHandle, card_id: u64) {
+    {
+        let mut cards = crate::util::lock_recover(&CARDS);
+        let before = cards.len();
+        cards.retain(|card| card.id != card_id);
+        // Already gone: its gate closed, or the window was cleared.
+        if cards.len() == before {
+            return;
+        }
+    }
+    if let Err(err) = present_cards(app) {
+        eprintln!("notify: {err}");
+    }
+}
+
+/// Drop every card and hide the window: the main window gained focus (a card
+/// belongs to a background moment, and the moment the user looks at the app it
+/// is gone), a card's turn action asked for it, or a plugin asked the card
+/// away.
+pub(crate) fn clear_notify_cards(app: &AppHandle) {
+    crate::util::lock_recover(&CARDS).clear();
+    if let Some(window) = app.get_webview_window(NOTIFY_WINDOW) {
+        let _ = window.hide();
+    }
+}
+
+/// A card's turn action (the failed turn's Retry): the window comes back —
+/// which clears the cards — and the webview is told which conversation asked
+/// for it. `session_id` is the conversation the card spoke for; `action` is
+/// the verb the webview dispatches (`retry`).
+pub(crate) fn notify_turn_action(app: AppHandle, session_id: Option<String>, action: String) {
+    clear_notify_cards(&app);
+    crate::focus_main_window(&app);
+    crate::events::emit_to(
+        &app,
+        "main",
+        crate::events::NOTIFY_TURN_ACTION,
+        crate::events::NotifyTurnAction { session_id, action },
+    );
 }
 
 /// Clicking the card hides it and brings the main window back, un-minimized
@@ -305,6 +401,9 @@ pub(crate) fn focus_main_from_notify(
     window: WebviewWindow,
     session_id: Option<String>,
 ) {
+    // Every card goes, not only the one clicked: opening the window is the
+    // moment the cards stop speaking for the background.
+    clear_notify_cards(&app);
     let _ = window.hide();
     crate::focus_main_window(&app);
     if let Some(session_id) = session_id {
@@ -385,3 +484,67 @@ fn position_bottom_right(
         .map_err(|e| e.to_string())
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(id: u64, actions: usize, gate: bool) -> NotifyCard {
+        NotifyCard {
+            id,
+            title: format!("card {id}"),
+            body: String::new(),
+            kind: "done".to_string(),
+            session_id: None,
+            gate: gate.then(|| NotifyGate {
+                request_id: format!("req-{id}"),
+                question_id: None,
+            }),
+            actions: (0..actions)
+                .map(|i| NotifyAction {
+                    id: i.to_string(),
+                    label: i.to_string(),
+                    tone: None,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn the_stack_height_sums_the_cards_and_their_gaps() {
+        // A plain toast is the 82px card; a card with an action row is 114.
+        assert_eq!(card_height(&card(1, 0, false)), CARD_HEIGHT);
+        assert_eq!(card_height(&card(2, 1, false)), CARD_HEIGHT_ACTIONS);
+        assert_eq!(stack_height(&[]), 0.0);
+        assert_eq!(stack_height(&[card(1, 0, false)]), 82.0);
+        assert_eq!(
+            stack_height(&[card(1, 0, false), card(2, 0, false)]),
+            82.0 + 8.0 + 82.0
+        );
+        assert_eq!(
+            stack_height(&[card(1, 0, false), card(2, 1, false), card(3, 1, true)]),
+            82.0 + 8.0 + 114.0 + 8.0 + 114.0
+        );
+    }
+
+    #[test]
+    fn the_cap_drops_the_oldest_toast_and_never_a_gate_card() {
+        let mut cards = Vec::new();
+        push_card(&mut cards, card(1, 0, false));
+        push_card(&mut cards, card(2, 0, false));
+        push_card(&mut cards, card(3, 0, true));
+        assert_eq!(cards.iter().map(|c| c.id).collect::<Vec<_>>(), vec![1, 2, 3]);
+
+        // A fourth card costs the oldest toast — the gate card stays.
+        push_card(&mut cards, card(4, 1, false));
+        assert_eq!(cards.iter().map(|c| c.id).collect::<Vec<_>>(), vec![2, 3, 4]);
+
+        // With every card a gate, the oldest goes rather than growing forever.
+        let mut gates = Vec::new();
+        for id in 1..=(MAX_CARDS as u64 + 1) {
+            push_card(&mut gates, card(id, 2, true));
+        }
+        assert_eq!(gates.len(), MAX_CARDS);
+        assert_eq!(gates.iter().map(|c| c.id).collect::<Vec<_>>(), vec![2, 3, 4]);
+    }
+}

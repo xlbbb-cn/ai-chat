@@ -1603,12 +1603,7 @@ pub fn run() {
                     // The card belongs to a background moment: the moment the
                     // user looks at the main window again, it is gone.
                     if let tauri::WindowEvent::Focused(true) = event {
-                        if let Some(notify) = window
-                            .app_handle()
-                            .get_webview_window(notify::NOTIFY_WINDOW)
-                        {
-                            let _ = notify.hide();
-                        }
+                        notify::clear_notify_cards(window.app_handle());
                     }
                 }
                 // The card window must survive app-lifetime: a close (Alt+F4,
@@ -1654,8 +1649,10 @@ pub fn run() {
             ipc::app::read_chat_background,
             // Notification card.
             ipc::notify::show_notify_card,
+            ipc::notify::dismiss_notify_card,
             ipc::notify::hide_notify_card,
             ipc::notify::focus_main_from_notify,
+            ipc::notify::notify_turn_action,
             ipc::notify::refresh_notify_backdrop,
             // Configuration and model catalogue.
             ipc::config::get_config,

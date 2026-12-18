@@ -21,6 +21,7 @@ OUTPUT = ROOT / "src-tauri" / "src" / "plugins" / "bridge" / "catalog.rs"
 # ── the decision ────────────────────────────────────────────────────────────
 DENY = """
 confirm_command todo_ask_reply
+notify_turn_action
 save_config save_soul set_model_context_length
 save_sub_agent delete_sub_agent save_agent_orchestration probe_agent_cli probe_agent_cloud
 delete_experience
@@ -48,6 +49,7 @@ save_history delete_history delete_message delete_messages_after fork_session up
 clear_logs compact_database
 mcp_stop_stdio clear_mcp_logs test_mcp_server
 show_notify_card hide_notify_card focus_main_from_notify refresh_notify_backdrop
+dismiss_notify_card
 open_web_target open_workspace_target
 start_plugin stop_plugin reload_plugins clear_plugin_logs
 open_plugin_manager plugin_window_report
@@ -96,7 +98,7 @@ SPECIAL_ARMS = {
     "show_notify_card": (
         'json_try(crate::ipc::notify::show_notify_card(caller.app()?.clone(), '
         'args.req("title")?, args.req("body")?, args.req("kind")?, '
-        'args.opt("session_id")?, None).await)'
+        'args.opt("session_id")?, None, None).await)'
     ),
 }
 

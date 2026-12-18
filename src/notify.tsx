@@ -1,22 +1,25 @@
 /**
- * The desktop notification card — the `notify` window's whole UI
+ * The desktop notification stack — the `notify` window's whole UI
  * (see `src-tauri/src/notify.rs`).
  *
  * The window is created a few seconds after startup (prewarm task in
  * `lib.rs`'s setup) or on demand by `show_notify_card`, whichever comes
- * first, and shown by the latter when a chat turn settles while the user is
- * not looking at the app. This entry renders one card:
+ * first, and holds a stack of up to three cards, bottom-right, oldest on top.
+ * The backend owns the stack: every change re-emits it on `notify-show`
+ * (`NotifyCard[]`) and resizes the window to it. This entry renders it:
  *
- * - left: the card artwork (`notice1.png`), right: title + body
- * - click → `focus_main_from_notify` (main window back, card gone, and that
- *   conversation opened — by session id, wherever it lives in the history)
- * - 6 s auto-dismiss, paused while the pointer is over the card
- * - a card that announces a blocked gate (`gate`, see `notifyGate.ts`) carries
- *   that gate's answers as buttons: a click answers the wait right here
- *   (`confirm_command` / `todo_ask_reply`, the same commands the in-app gate
- *   uses) and the card goes. It runs no 6 s timer — the wait is still open —
- *   and it drops itself when the backend announces the wait's close
- *   (`confirm-closed` / `todo-ask-closed`), whatever closed it
+ * - each card: artwork (`notice1.png`) + title + body, and — when it carries
+ *   actions — the button row under them
+ * - a click on a card → `focus_main_from_notify` (main window back, every
+ *   card gone, and that conversation opened — by session id, wherever it
+ *   lives in the history)
+ * - a toast dismisses itself after 6 s (a card with a button waits 15 s);
+ *   hover pauses the timers; a gate card runs none at all — its wait is still
+ *   open, and it leaves when the backend announces the wait's close
+ *   (`confirm-closed` / `todo-ask-closed`)
+ * - a button answers right here: an approval through `confirm_command`, a
+ *   question through `todo_ask_reply` (the same commands the in-app gate
+ *   uses), a failed turn's Retry through `notify_turn_action`
  * - the glass look follows the main window's config: theme, palette and
  *   glass level are re-read from the config before every show, and the
  *   backdrop kind (`acrylic` / `mica` / macOS vibrancy / fallback wash)
@@ -26,34 +29,26 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { confirmCommand, getConfig, todoAskReply } from "./api";
-import type { AppConfig, NotifyAction, NotifyGate } from "./types";
+import {
+  confirmCommand,
+  dismissNotifyCard,
+  getConfig,
+  notifyTurnAction,
+  todoAskReply,
+} from "./api";
+import type { AppConfig, NotifyAction, NotifyCard } from "./types";
 import "./App.css";
 import noticeImage from "./assets/notice1.png";
 // Release builds only: the card must not offer a browser context menu.
 import "./utils/contextMenu";
 
-/** Payload of the backend's `notify-show` event. */
-interface NotifyPayload {
-  title: string;
-  body: string;
-  /** `"done"` | `"error"` | `"ask"` | `"confirm"` — semantic status only
-   * (docs/agents/interface-design.md): settled turn, failed turn, question waiting for an answer,
-   * approval waiting for the user. */
-  kind: string;
-  /** The conversation the card is about, echoed back on click so the main
-   *  window can open it — a reply that settled in a conversation already left
-   *  behind must land the user there, not on the one that was open. `null` on
-   *  a card raised without one. */
-  session_id?: string | null;
-  /** The blocked gate this card can answer in place, when it is the card of
-   *  one (`notifyGate.ts`). Absent: a plain click-to-open toast. */
-  gate?: NotifyGate | null;
-}
-
+/** Dwell of a plain toast. */
 const AUTO_DISMISS_MS = 6000;
-/** Must be ≥ the card's fade-out transition so the window hides after the
- * last frame, and shorter than the backend's 30 s force-hide. */
+/** Dwell of a card that carries a button (a failed turn's Retry): the button
+ *  needs time to be noticed and used. Still under the backend's 30 s cap. */
+const ACTION_DISMISS_MS = 15000;
+/** Must be ≥ the card's fade-out transition so the card goes after the last
+ *  frame, and shorter than the backend's hard cap. */
 const FADE_OUT_MS = 200;
 
 /**
@@ -108,40 +103,127 @@ async function applyCardBackdrop() {
   }
 }
 
-function App() {
-  const [item, setItem] = useState<NotifyPayload | null>(null);
+/** One card of the stack. */
+function Card({
+  card,
+  leaving,
+  busy,
+  onAnswer,
+}: {
+  card: NotifyCard;
+  leaving: boolean;
+  /** An answer is in flight somewhere on the stack: every button waits. */
+  busy: boolean;
+  onAnswer: (card: NotifyCard, action: NotifyAction) => void;
+}) {
   /** Controls the fade: mounted → shown on the next frame. */
   const [shown, setShown] = useState(false);
-  const [hovering, setHovering] = useState(false);
-  /** The action whose reply is in flight: every button is disabled until it
-   *  settles, so one gate is never answered twice from the same card. */
-  const [answering, setAnswering] = useState<string | null>(null);
-  /** While the fade-out runs the content must stay on the card. */
-  const itemRef = useRef<NotifyPayload | null>(null);
-  /** Guards the fade-out against a show racing it mid-flight. */
-  const showSeq = useRef(0);
-
-  const hideWindow = useCallback(() => {
-    invoke("hide_notify_card").catch(() => {});
+  useEffect(() => {
+    // Double rAF so the hidden frame paints before the fade starts —
+    // otherwise the transition collapses into the first paint.
+    const id = requestAnimationFrame(() => requestAnimationFrame(() => setShown(true)));
+    return () => cancelAnimationFrame(id);
   }, []);
 
-  /** Fade out, then hide the window once the last frame is off. */
-  const dismiss = useCallback(() => {
-    const seq = showSeq.current;
-    setShown(false);
+  // `"done"` | `"error"` | `"ask"` | `"confirm"` — semantic status only
+  // (docs/agents/interface-design.md); anything unknown reads as a settled
+  // turn.
+  const kind =
+    card.kind === "error" || card.kind === "ask" || card.kind === "confirm"
+      ? card.kind
+      : "done";
+  const hasActions = card.actions.length > 0;
+
+  return (
+    <div
+      className={`notify-card ${shown && !leaving ? "notify-card-shown" : ""}`}
+      data-actions={hasActions ? "true" : undefined}
+      role={hasActions ? "group" : "button"}
+      tabIndex={-1}
+      aria-label={card.title}
+      onClick={() => {
+        // One interaction: the main window comes back, every card goes, and
+        // the conversation this card speaks for is opened by the same click —
+        // `session_id` is null only for a card that names no conversation
+        // (a plugin's), which then just restores the window.
+        invoke("focus_main_from_notify", {
+          sessionId: card.session_id ?? null,
+        }).catch(() => {});
+      }}
+    >
+      <div className="notify-card-main">
+        <img
+          className="notify-card-art"
+          src={noticeImage}
+          alt=""
+          draggable={false}
+        />
+        <div className="notify-card-text">
+          <span className={`notify-card-title kind-${kind}`}>{card.title}</span>
+          <span className="notify-card-body">{card.body}</span>
+        </div>
+      </div>
+      {hasActions && (
+        <div className="notify-card-actions">
+          {card.actions.map((action) => (
+            <button
+              key={action.id}
+              type="button"
+              className={`notify-card-btn${action.tone === "danger" ? " notify-card-btn-danger" : ""}`}
+              disabled={busy}
+              onClick={(event) => {
+                // The click answers the card; it must not also run the card's
+                // own click (focus the main window).
+                event.stopPropagation();
+                onAnswer(card, action);
+              }}
+            >
+              {action.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function App() {
+  /** The stack as the backend last emitted it. */
+  const [cards, setCards] = useState<NotifyCard[]>([]);
+  /** Cards on their way out: the fade runs here, the backend hears about it
+   *  once the last frame is off. Keyed by card id, so a re-emit during the
+   *  fade cannot bring the card back. */
+  const [leaving, setLeaving] = useState<Set<number>>(() => new Set());
+  /** `cardId:actionId` of the answer in flight, or null. */
+  const [answering, setAnswering] = useState<string | null>(null);
+  const [hovering, setHovering] = useState(false);
+  /** Per-card auto-dismiss timers. */
+  const timersRef = useRef(new Map<number, number>());
+  /** The stack for the mount-once listeners (a gate closing names no card). */
+  const cardsRef = useRef<NotifyCard[]>([]);
+
+  /** Fade one card out, then tell the backend it is gone. */
+  const dismissCard = useCallback((cardId: number) => {
+    setLeaving((prev) => {
+      if (prev.has(cardId)) return prev;
+      const next = new Set(prev);
+      next.add(cardId);
+      return next;
+    });
+    const timer = timersRef.current.get(cardId);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      timersRef.current.delete(cardId);
+    }
     window.setTimeout(() => {
-      // A newer show already took over the card.
-      if (seq !== showSeq.current) return;
-      itemRef.current = null;
-      setItem(null);
-      hideWindow();
+      dismissNotifyCard(cardId).catch(() => {});
     }, FADE_OUT_MS);
-  }, [hideWindow]);
+  }, []);
 
   useEffect(() => {
     const unlisteners: Promise<() => void>[] = [];
 
-    // The card's tokens are per-window state: refresh them before the first
+    // The stack's tokens are per-window state: refresh them before the first
     // possible show, and then before every one.
     getConfig()
       .then((config) => {
@@ -153,12 +235,17 @@ function App() {
       });
 
     unlisteners.push(
-      listen<NotifyPayload>("notify-show", (event) => {
-        showSeq.current += 1;
-        itemRef.current = event.payload;
-        setItem(event.payload);
-        setHovering(false);
-        setAnswering(null);
+      listen<NotifyCard[]>("notify-show", (event) => {
+        const list = event.payload ?? [];
+        cardsRef.current = list;
+        setCards(list);
+        // A card the backend no longer lists is gone for good — drop its
+        // leaving mark instead of keeping it forever.
+        setLeaving((prev) => {
+          if (prev.size === 0) return prev;
+          const next = new Set([...prev].filter((id) => list.some((c) => c.id === id)));
+          return next.size === prev.size ? prev : next;
+        });
         // Theme / palette / glass may have changed in the main window since
         // the last show; the backdrop kind may have changed with them.
         getConfig()
@@ -167,9 +254,6 @@ function App() {
             return applyCardBackdrop();
           })
           .catch(() => {});
-        // Double rAF so the hidden frame paints before the fade starts —
-        // otherwise the transition collapses into the first paint.
-        requestAnimationFrame(() => requestAnimationFrame(() => setShown(true)));
       })
     );
 
@@ -177,7 +261,8 @@ function App() {
     // the wait ended — answered in the main window, timed out, the turn
     // stopped — the card has nothing left to say and goes with it.
     const gateClosed = (requestId: string) => {
-      if (itemRef.current?.gate?.request_id === requestId) dismiss();
+      const card = cardsRef.current.find((c) => c.gate?.request_id === requestId);
+      if (card) dismissCard(card.id);
     };
     unlisteners.push(
       listen<{ request_id: string }>("confirm-closed", (e) => gateClosed(e.payload.request_id))
@@ -189,99 +274,89 @@ function App() {
     return () => {
       unlisteners.forEach((p) => p.then((fn) => fn()).catch(() => {}));
     };
-  }, [dismiss]);
+  }, [dismissCard]);
 
-  // Auto-dismiss: paused while the pointer is over the card, reset by every
-  // new show (`shown` flips through false→true and `item` changes identity).
-  // A gate card runs no timer at all: the wait it announces is still open, and
-  // only the wait's own close (or an answer here) ends it.
-  const actions = item?.gate?.actions ?? [];
+  // Auto-dismiss, one timer per card: a gate card runs none (the wait it
+  // announces is still open), a card with a button waits longer than a plain
+  // toast, and hovering the stack pauses every timer — leaving it arms them
+  // again with a fresh dwell.
   useEffect(() => {
-    if (!item || !shown || hovering || actions.length > 0) return;
-    const id = window.setTimeout(dismiss, AUTO_DISMISS_MS);
-    return () => window.clearTimeout(id);
-  }, [item, shown, hovering, actions.length, dismiss]);
+    const timers = timersRef.current;
+    if (hovering) {
+      for (const timer of timers.values()) window.clearTimeout(timer);
+      timers.clear();
+      return;
+    }
+    for (const [id, timer] of timers) {
+      if (!cards.some((card) => card.id === id)) {
+        window.clearTimeout(timer);
+        timers.delete(id);
+      }
+    }
+    for (const card of cards) {
+      if (card.gate || timers.has(card.id) || leaving.has(card.id)) continue;
+      const dwell = card.actions.length > 0 ? ACTION_DISMISS_MS : AUTO_DISMISS_MS;
+      timers.set(
+        card.id,
+        window.setTimeout(() => {
+          timers.delete(card.id);
+          dismissCard(card.id);
+        }, dwell),
+      );
+    }
+  }, [cards, hovering, leaving, dismissCard]);
 
-  /** Answer the gate from the card. The backend ignores a stale request id, so
-   *  an answer that raced the wait's close is harmless — the card goes all the
-   *  same. */
+  // The timers die with the window.
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      for (const timer of timers.values()) window.clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
+  /** Answer one card. The backend ignores a stale request id, so an answer
+   *  that raced the wait's close is harmless — the card goes all the same. */
   const answer = useCallback(
-    async (action: NotifyAction) => {
-      const payload = itemRef.current;
-      const gate = payload?.gate;
-      if (!payload || !gate || answering !== null) return;
-      setAnswering(action.id);
+    async (card: NotifyCard, action: NotifyAction) => {
+      if (answering !== null) return;
+      setAnswering(`${card.id}:${action.id}`);
       try {
-        if (payload.kind === "confirm") {
-          await confirmCommand(gate.request_id, action.id === "allow");
-        } else if (gate.question_id) {
-          await todoAskReply(gate.request_id, [{ id: gate.question_id, value: action.id }]);
+        if (card.kind === "confirm" && card.gate) {
+          await confirmCommand(card.gate.request_id, action.id === "allow");
+        } else if (card.kind === "ask" && card.gate?.question_id) {
+          await todoAskReply(card.gate.request_id, [
+            { id: card.gate.question_id, value: action.id },
+          ]);
+        } else if (action.id === "retry") {
+          // The backend brings the window back (which clears the stack) and
+          // hands the conversation to the webview.
+          await notifyTurnAction(card.session_id ?? null, "retry");
         }
       } catch {
         // The wait is already over — nothing left to answer.
       }
-      dismiss();
+      setAnswering(null);
+      dismissCard(card.id);
     },
-    [answering, dismiss],
+    [answering, dismissCard],
   );
 
-  const kind =
-    item?.kind === "error" || item?.kind === "ask" || item?.kind === "confirm"
-      ? item.kind
-      : "done";
-
   return (
-    <div className="notify-root">
-      <div
-        className={`notify-card ${shown ? "notify-card-shown" : ""}`}
-        role={actions.length > 0 ? "group" : "button"}
-        tabIndex={-1}
-        aria-label={item?.title ?? ""}
-        onMouseEnter={() => setHovering(true)}
-        onMouseLeave={() => setHovering(false)}
-        onClick={() => {
-          // One interaction: the main window comes back, the card goes, and
-          // the conversation this card speaks for is opened by the same click —
-          // `session_id` is null only for a card that names no conversation
-          // (a plugin's), which then just restores the window.
-          invoke("focus_main_from_notify", {
-            sessionId: item?.session_id ?? null,
-          }).catch(() => {});
-        }}
-      >
-        <div className="notify-card-main">
-          <img
-            className="notify-card-art"
-            src={noticeImage}
-            alt=""
-            draggable={false}
-          />
-          <div className="notify-card-text">
-            <span className={`notify-card-title kind-${kind}`}>{item?.title}</span>
-            <span className="notify-card-body">{item?.body}</span>
-          </div>
-        </div>
-        {actions.length > 0 && (
-          <div className="notify-card-actions">
-            {actions.map((action) => (
-              <button
-                key={action.id}
-                type="button"
-                className={`notify-card-btn${action.tone === "danger" ? " notify-card-btn-danger" : ""}`}
-                disabled={answering !== null}
-                onClick={(event) => {
-                  // The click answers the gate; it must not also run the
-                  // card's own click (focus the main window).
-                  event.stopPropagation();
-                  answer(action);
-                }}
-              >
-                {action.label}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+    <div
+      className="notify-root"
+      onMouseEnter={() => setHovering(true)}
+      onMouseLeave={() => setHovering(false)}
+    >
+      {cards.map((card) => (
+        <Card
+          key={card.id}
+          card={card}
+          leaving={leaving.has(card.id)}
+          busy={answering !== null}
+          onAnswer={answer}
+        />
+      ))}
     </div>
   );
 }

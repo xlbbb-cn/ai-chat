@@ -92,11 +92,12 @@ import type {
   TodoAskAnswer,
   TodoListSummary,
   ConfirmRequest,
-  NotifyGate,
+  NotifyAction,
   AgentTranscriptEntry,
   AgentTranscriptTask,
 } from "./types";
-import { askGate, confirmGate } from "./notifyGate";
+import { askCard, confirmCard } from "./notifyGate";
+import type { GateCard } from "./notifyGate";
 import { convertibleUnit, extensionOf } from "./attachments";
 import {
   activeMentionQuery,
@@ -434,6 +435,8 @@ function notifyTurnSettled(
   body: string,
   enabled: boolean,
   sessionId: string,
+  /** The card's buttons — a failed turn's Retry. Empty: the plain toast. */
+  actions?: NotifyAction[],
 ) {
   if (!enabled) return;
   if (!ok && isCancelError(body)) return;
@@ -446,6 +449,8 @@ function notifyTurnSettled(
       text,
       ok ? "done" : "error",
       sessionId,
+      undefined,
+      actions,
     ).catch(() => {});
   } else if (!ok) {
     playSound("info");
@@ -473,13 +478,14 @@ function notifyTurnBlocked(
   kind: string,
   sessionId: string,
   enabled: boolean,
-  /** The ask belongs to a conversation that is *not* on screen: the visible
-   *  window shows nothing for it, so the card is the only alert even when the
-   *  main window is focused. */
-  force = false,
-  gate?: NotifyGate,
+  /** `force`: the ask belongs to a conversation that is *not* on screen — the
+   *  visible window shows nothing for it, so the card is the only alert even
+   *  when the main window is focused. `card`: the gate it answers and the
+   *  buttons it offers (`notifyGate.ts`). */
+  options: { force?: boolean; card?: GateCard } = {},
 ) {
   if (!enabled) return;
+  const { force = false, card } = options;
   if (!force && document.visibilityState !== "hidden" && document.hasFocus()) return;
   playSound("info");
   showNotifyCard(
@@ -487,7 +493,8 @@ function notifyTurnBlocked(
     body.replace(/\s+/g, " ").trim().slice(0, 160),
     kind,
     sessionId,
-    gate,
+    card?.gate,
+    card?.actions,
   ).catch(() => {});
 }
 
@@ -824,6 +831,9 @@ export default function App() {
   // before the resume action exists; the notice reads the action through this
   // ref so a click always runs the current one instead of a stale render's.
   const continueUnfinishedRef = useRef<() => void>(() => {});
+  // The notification card's Retry button arrives as an event whose listener is
+  // mounted once; it reads the current retry through this ref.
+  const retryFailedTurnRef = useRef<() => void>(() => {});
   // The macOS menu bar item's right click asks for a new conversation
   // (`tray-new-chat`); its listener is mounted once, so it reads the current
   // `clearChat` through this ref instead of re-subscribing on every render.
@@ -2095,10 +2105,13 @@ export default function App() {
     notifySettled: (sid: string, ok: boolean, body: string) => {
       notifyTurnSettled(ok, body, notifyWhenHiddenRef.current, sid);
     },
-    notifyBlocked: (sid: string, title: string, body: string, kind: string, gate?: NotifyGate) => {
+    notifyBlocked: (sid: string, title: string, body: string, kind: string, card?: GateCard) => {
       // A background conversation's ask is never on screen: the card is the
       // only channel that reaches the user, so it fires even while focused.
-      notifyTurnBlocked(title, body, kind, sid, notifyWhenHiddenRef.current, true, gate);
+      notifyTurnBlocked(title, body, kind, sid, notifyWhenHiddenRef.current, {
+        force: true,
+        card,
+      });
     },
     onUndelivered: (sid: string, items: { text: string }[]) => {
       setPendingAutoPrompts((prev) => [
@@ -2837,13 +2850,15 @@ export default function App() {
         "confirm",
         askSession,
         notifyWhenHiddenRef.current,
-        askSession !== sessionIdRef.current,
-        // Allow / deny ride on the card itself; a sudo ask stays click-to-open
-        // (the password is typed in the dialog).
-        confirmGate(payload, {
-          allow: t("app.confirm.allow"),
-          deny: t("app.confirm.deny"),
-        }),
+        {
+          force: askSession !== sessionIdRef.current,
+          // Allow / deny ride on the card itself; a sudo ask stays
+          // click-to-open (the password is typed in the dialog).
+          card: confirmCard(payload, {
+            allow: t("app.confirm.allow"),
+            deny: t("app.confirm.deny"),
+          }),
+        },
       );
       // Filed under the conversation it blocks, so another chat's open gate
       // is never overwritten by this one.
@@ -2889,10 +2904,12 @@ export default function App() {
         "ask",
         askSession,
         notifyWhenHiddenRef.current,
-        askSession !== sessionIdRef.current,
-        // A single question whose options fit the card's row is answered from
-        // the card; anything else opens the form.
-        askGate(e.payload),
+        {
+          force: askSession !== sessionIdRef.current,
+          // A single question whose options fit the card's row is answered
+          // from the card; anything else opens the form.
+          card: askCard(e.payload),
+        },
       );
     });
     // The backend closes the form on timeout, Stop, or a reply that arrived
@@ -3265,6 +3282,23 @@ export default function App() {
     const unlisten = listen<{ panel: string }>("tray-open-panel", (e) => {
       if (isSidebarPanel(e.payload.panel)) setSidebar(e.payload.panel);
     });
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, []);
+
+  // The notification card's Retry button: the backend has already brought the
+  // window back; run the same retry the failed message's own button runs — for
+  // the conversation the card named, as long as it is still the one on screen.
+  useEffect(() => {
+    const unlisten = listen<{ session_id?: string | null; action?: string }>(
+      "notify-turn-action",
+      (e) => {
+        const sid = e.payload.session_id ?? null;
+        if (sid && sid !== sessionIdRef.current) return;
+        if (e.payload.action === "retry") retryFailedTurnRef.current();
+      },
+    );
     return () => {
       unlisten.then((fn) => fn());
     };
@@ -4932,7 +4966,11 @@ export default function App() {
         // The user may be elsewhere (minimized, another window): report the
         // failure with a desktop notification card. Cancelled turns are
         // filtered inside — the user already knows they stopped it.
-        notifyTurnSettled(false, err, notifyWhenHiddenRef.current, sessionId);
+        notifyTurnSettled(false, err, notifyWhenHiddenRef.current, sessionId, [
+          // A failed turn can be retried from the card — the same retry the
+          // failed message's own button runs.
+          { id: "retry", label: t("common.retry") },
+        ]);
         // A failed turn still ran for some time and spent tokens; keep the
         // figures on the row instead of dropping them.
         const turnUsage = settleTurnStats();
@@ -5638,7 +5676,11 @@ export default function App() {
         // The user may be elsewhere (minimized, another window): report the
         // failure with a desktop notification card. Cancelled turns are
         // filtered inside — the user already knows they stopped it.
-        notifyTurnSettled(false, err, notifyWhenHiddenRef.current, sessionId);
+        notifyTurnSettled(false, err, notifyWhenHiddenRef.current, sessionId, [
+          // A failed turn can be retried from the card — the same retry the
+          // failed message's own button runs.
+          { id: "retry", label: t("common.retry") },
+        ]);
         // A failed turn still ran for some time and spent tokens; keep the
         // figures on the row instead of dropping them.
         const turnUsage = settleTurnStats();
@@ -5719,6 +5761,12 @@ export default function App() {
     cleanupRef.current = cleanup;
     abandonTurnRef.current = cleanup.abandon;
   }, [messages, streaming, pendingRetryMessageId, activeSkillIds, sessionId, selectedModel, reasoningEfforts, useAgentsEnabled, autoPlanEnabled, t, flushUndeliveredInjections, beginTurnStats, settleTurnStats]);
+
+  // Handed to the notification card's Retry button, which is wired before this
+  // callback exists.
+  useEffect(() => {
+    retryFailedTurnRef.current = () => void retryPendingUserMessage();
+  }, [retryPendingUserMessage]);
 
   const handleDeleteMessage = useCallback(async (messageId: string) => {
     const msg = messagesDataRef.current.find((m) => m.id === messageId);
