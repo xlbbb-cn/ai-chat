@@ -117,7 +117,7 @@ pub fn get_all_tools(
             "type": "function",
             "function": {
                 "name": "file_actions",
-                "description": "File operations inside the workspace: `read` / `write` / `list` / `search` / `mkdir` / `patch` / `diff` / `rename` / `move` / `delete`. Use `./...` paths, or `.` for the root. Keep scratch in `.data/tmp/`; files the user keeps go in `./<project>/...`.",
+                "description": "File operations inside the workspace: `read` / `write` / `list` / `search` / `mkdir` / `patch` / `diff` / `rename` / `move` / `delete`. Use `./...` paths, or `.` for the root. Keep scratch in `.data/tmp/`; files the user keeps go in `./<project>/...`. Overwriting an existing file with `write` (or a `move` onto an existing destination) needs a prior `read` in this session; `patch`, `delete` and a `move` source do not — they are only refused when the file changed after your last read, so binary files (images, archives) can be deleted and moved without being read.",
                 "parameters": {
                     "type": "object",
                     "properties": {

@@ -18,6 +18,14 @@
 //!   its own context matching as a second line of defence; `write` is a blind
 //!   overwrite, so it is the case this guard exists for.
 //!
+//!   The verdict has two halves — "you must have read an existing file" and
+//!   "it must not have changed since your read" — and which of them applies is
+//!   [`StaleGate`]: `write` and an existing `move` destination take both
+//!   (`Full`), `delete` and a `move` source take only the second
+//!   (`ChangedSinceRead`: they destroy or relocate content without depending
+//!   on it, and a binary file such as a PNG can never be read at all — `read`
+//!   needs valid UTF-8 — so the read gate would make it undeletable forever).
+//!
 //! * **The file is its own witness** — a read stamp and a write record both
 //!   carry a fingerprint of the content they refer to. Inside the lock, the
 //!   guard compares the file's *current* fingerprint against the one the
@@ -78,6 +86,27 @@ impl WriterId {
             None => self.session.clone(),
         }
     }
+}
+
+/// How much of the staleness check applies to one path of a mutating call.
+///
+/// Two halves make up the verdict: "you must have read an existing file" and
+/// "it must not have changed since your read". Which halves apply follows from
+/// what the action does with the file:
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StaleGate {
+    /// Lock only, no verdict — `patch`, whose hunks carry their own proof of
+    /// the content.
+    Off,
+    /// Refuse only a path that changed after THIS writer last read it; an
+    /// unseen path is fine — `delete` and a `move` source, which destroy or
+    /// relocate content without depending on it. A binary file (PNG, PDF, an
+    /// archive) can never be read at all, so the read half would make it
+    /// permanently undeletable.
+    ChangedSinceRead,
+    /// Refuse an unseen existing path too — `write` and a `move` destination,
+    /// which overwrite content blind.
+    Full,
 }
 
 /// Fingerprint of a file's content: FxHash-style 64-bit over the bytes, with
@@ -250,14 +279,11 @@ impl FileLockRegistry {
         paths: &[PathBuf],
         f: impl FnOnce() -> String,
     ) -> Result<String, String> {
-        if let Some(activity) = &self.activity {
-            activity.begin_write(Some(&writer.session), action, paths);
-        }
-        let result = self.guarded(writer, paths, true, f).await;
-        if let Some(activity) = &self.activity {
-            activity.end_write(Some(&writer.session), action, paths, result.is_ok());
-        }
-        result
+        let gated: Vec<(PathBuf, StaleGate)> = paths
+            .iter()
+            .map(|p| (p.clone(), StaleGate::Full))
+            .collect();
+        self.with_guard_as(writer, action, &gated, f).await
     }
 
     /// Path lock only, no staleness check — for `patch`, whose hunks carry
@@ -272,12 +298,33 @@ impl FileLockRegistry {
         paths: &[PathBuf],
         f: impl FnOnce() -> String,
     ) -> Result<String, String> {
+        let gated: Vec<(PathBuf, StaleGate)> = paths
+            .iter()
+            .map(|p| (p.clone(), StaleGate::Off))
+            .collect();
+        self.with_guard_as(writer, action, &gated, f).await
+    }
+
+    /// Lock every path and run `f` under one [`StaleGate`] per path — the core
+    /// the two wrappers above delegate to, and what `delete` (an unseen file
+    /// is deletable) and `move` (source vs destination) call directly. A path
+    /// listed twice keeps its strictest gate. Whatever its gate, every path is
+    /// reported to the shared activity feed and recorded as the writer's last
+    /// write when `f` succeeded.
+    pub async fn with_guard_as(
+        &self,
+        writer: &WriterId,
+        action: &str,
+        paths: &[(PathBuf, StaleGate)],
+        f: impl FnOnce() -> String,
+    ) -> Result<String, String> {
+        let plain: Vec<PathBuf> = paths.iter().map(|(p, _)| p.clone()).collect();
         if let Some(activity) = &self.activity {
-            activity.begin_write(Some(&writer.session), action, paths);
+            activity.begin_write(Some(&writer.session), action, &plain);
         }
-        let result = self.guarded(writer, paths, false, f).await;
+        let result = self.guarded(writer, paths, f).await;
         if let Some(activity) = &self.activity {
-            activity.end_write(Some(&writer.session), action, paths, result.is_ok());
+            activity.end_write(Some(&writer.session), action, &plain, result.is_ok());
         }
         result
     }
@@ -296,19 +343,23 @@ impl FileLockRegistry {
             .await
     }
 
-    /// `check_stale` runs [`Self::stale_reason`] before `f`; `patch` passes
-    /// `false` because its context match already refuses a file that changed
-    /// under the hunks (see [`Self::with_path_lock_as`]).
+    /// Every path whose gate is not [`StaleGate::Off`] runs
+    /// [`Self::stale_reason`] before `f`; `Off` is `patch`, whose context
+    /// match already refuses a file that changed under the hunks (see
+    /// [`Self::with_path_lock_as`]).
     async fn guarded(
         &self,
         writer: &WriterId,
-        paths: &[PathBuf],
-        check_stale: bool,
+        paths: &[(PathBuf, StaleGate)],
         f: impl FnOnce() -> String,
     ) -> Result<String, String> {
-        let mut entries: Vec<(PathBuf, PathBuf)> =
-            paths.iter().map(|p| (lock_key(p), p.clone())).collect();
-        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        // Sorted by key, strictest gate first, so `dedup_by` keeps the
+        // strictest gate for a path that appears twice (a move onto itself).
+        let mut entries: Vec<(PathBuf, PathBuf, StaleGate)> = paths
+            .iter()
+            .map(|(p, gate)| (lock_key(p), p.clone(), *gate))
+            .collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0).then(b.2.cmp(&a.2)));
         entries.dedup_by(|a, b| a.0 == b.0);
 
         // Collect the locks in sorted order. Holding the map lock only while
@@ -321,7 +372,7 @@ impl FileLockRegistry {
                 .map_err(|_| "file lock registry is unavailable".to_string())?;
             entries
                 .iter()
-                .map(|(key, _)| map.entry(key.clone()).or_default().clone())
+                .map(|(key, _, _)| map.entry(key.clone()).or_default().clone())
                 .collect()
         };
         let mut guards: Vec<tokio::sync::MutexGuard<'_, ()>> =
@@ -330,11 +381,12 @@ impl FileLockRegistry {
             guards.push(lock.lock().await);
         }
 
-        if check_stale {
-            for (key, path) in &entries {
-                if let Some(reason) = self.stale_reason(writer, key, path) {
-                    return Err(reason);
-                }
+        for (key, path, gate) in &entries {
+            if *gate == StaleGate::Off {
+                continue;
+            }
+            if let Some(reason) = self.stale_reason(writer, key, path, *gate) {
+                return Err(reason);
             }
         }
 
@@ -343,7 +395,7 @@ impl FileLockRegistry {
         // error, the same convention `tool_output_is_error` uses everywhere),
         // so no new "last write" must be published for it.
         if !crate::turn_guard::tool_output_is_error(&result) {
-            for (_, path) in &entries {
+            for (_, path, _) in &entries {
                 self.note_write_by(writer, path);
             }
         }
@@ -367,7 +419,17 @@ impl FileLockRegistry {
     ///
     /// The in-memory record (who wrote last, when) is only consulted to
     /// name the other writer in the message; it is no longer the witness.
-    fn stale_reason(&self, writer: &WriterId, key: &Path, path: &Path) -> Option<String> {
+    ///
+    /// `gate` decides whether question 1 is asked at all: under
+    /// [`StaleGate::ChangedSinceRead`] (delete, a move source) an unseen path
+    /// is fine and only a change after a read is refused.
+    fn stale_reason(
+        &self,
+        writer: &WriterId,
+        key: &Path,
+        path: &Path,
+        gate: StaleGate,
+    ) -> Option<String> {
         if writer.is_anonymous() {
             return None;
         }
@@ -396,6 +458,10 @@ impl FileLockRegistry {
                 "Error: STALE WRITE — '{display}' changed after you last read it. Re-read the file and \
                  apply your change again; do not repeat the same write."
             )),
+            // `ChangedSinceRead` never asks for a prior read: destroying or
+            // relocating a file does not depend on knowing its content, and a
+            // binary file could never satisfy that half anyway.
+            None if gate == StaleGate::ChangedSinceRead => None,
             None => Some(format!(
                 "Error: STALE WRITE — '{display}' exists and you have not read it in this session. Read \
                  the file first, then apply your change on top of its current content."
@@ -535,6 +601,132 @@ mod tests {
             Ok("patched again"),
             "a changed file stays patchable: the hunks decide"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `delete` and a `move` source use `ChangedSinceRead`: an unseen file is
+    /// deletable (a PNG can never be read — `read` needs valid UTF-8, so the
+    /// `Full` gate made it undeletable forever), while a whole-file `write` of
+    /// the very same file is still refused.
+    #[tokio::test]
+    async fn an_unread_file_can_be_deleted() {
+        let dir = scratch("delete-unread");
+        let file = dir.join("notice.png");
+        // A few bytes that are not valid UTF-8, so `read` can never stamp it.
+        std::fs::write(&file, [0x89u8, b'P', b'N', b'G', 0x0d, 0x00, 0xff]).unwrap();
+        let registry = FileLockRegistry::default();
+        let a = WriterId::new(Some("a"), None);
+
+        let via_write = registry
+            .with_write_guard_as(&a, "write", std::slice::from_ref(&file), || "written".into())
+            .await;
+        assert!(via_write.is_err(), "an unread file is still not writable blind");
+
+        let via_delete = registry
+            .with_guard_as(
+                &a,
+                "delete",
+                &[(file.clone(), StaleGate::ChangedSinceRead)],
+                || {
+                    std::fs::remove_file(&file).unwrap();
+                    "deleted".into()
+                },
+            )
+            .await;
+        assert_eq!(via_delete.as_deref(), Ok("deleted"), "an unread binary file is deletable");
+        assert!(!file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The half `delete` keeps: a file this session DID read and that then
+    /// changed under it is still refused, until a fresh read clears it.
+    #[tokio::test]
+    async fn delete_is_refused_when_the_file_changed_after_the_read() {
+        let dir = scratch("delete-stale");
+        let file = dir.join("a.txt");
+        write(&file, "one\n");
+        let registry = FileLockRegistry::default();
+        let a = WriterId::new(Some("a"), None);
+        let b = WriterId::new(Some("b"), None);
+
+        registry.record_read_by(&a, &file);
+        registry.record_read_by(&b, &file);
+        registry
+            .with_write_guard_as(&b, "write", std::slice::from_ref(&file), || {
+                write(&file, "one\ntwo\n");
+                "written".into()
+            })
+            .await
+            .unwrap();
+
+        let refused = registry
+            .with_guard_as(
+                &a,
+                "delete",
+                &[(file.clone(), StaleGate::ChangedSinceRead)],
+                || "deleted".into(),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            refused.contains("changed after you last read it"),
+            "a change after the read still refuses the delete: {refused}"
+        );
+
+        registry.record_read_by(&a, &file);
+        let allowed = registry
+            .with_guard_as(
+                &a,
+                "delete",
+                &[(file.clone(), StaleGate::ChangedSinceRead)],
+                || {
+                    std::fs::remove_file(&file).unwrap();
+                    "deleted".into()
+                },
+            )
+            .await;
+        assert_eq!(allowed.as_deref(), Ok("deleted"), "a fresh read clears the verdict");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `move` is not one gate but two: the source is relocated, not
+    /// overwritten, so an unseen source moves; a destination that already
+    /// exists would be overwritten blind, so it keeps the `Full` gate.
+    #[tokio::test]
+    async fn move_allows_an_unread_source_but_an_existing_destination_still_needs_a_read() {
+        let dir = scratch("move-gates");
+        let src = dir.join("a.png");
+        let dst = dir.join("b.png");
+        std::fs::write(&src, [0x89u8, b'P', b'N', b'G', 0, 0xff]).unwrap();
+        let registry = FileLockRegistry::default();
+        let a = WriterId::new(Some("a"), None);
+        let gates = |s: &PathBuf, d: &PathBuf| {
+            vec![
+                (s.clone(), StaleGate::ChangedSinceRead),
+                (d.clone(), StaleGate::Full),
+            ]
+        };
+
+        let moved = registry
+            .with_guard_as(&a, "move", &gates(&src, &dst), || {
+                std::fs::rename(&src, &dst).unwrap();
+                "moved".into()
+            })
+            .await;
+        assert_eq!(moved.as_deref(), Ok("moved"), "an unread source moves to a free name");
+
+        let c = dir.join("c.png");
+        std::fs::write(&c, [0x01u8, 0x02, 0xff]).unwrap();
+        let b = WriterId::new(Some("b"), None);
+        let refused = registry
+            .with_guard_as(&b, "move", &gates(&c, &dst), || "moved".into())
+            .await
+            .unwrap_err();
+        assert!(
+            refused.contains("have not read it"),
+            "an existing unread destination is still refused: {refused}"
+        );
+        assert!(c.exists() && dst.exists(), "the refused move touched nothing");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

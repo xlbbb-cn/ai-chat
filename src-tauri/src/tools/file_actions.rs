@@ -571,10 +571,20 @@ async fn handle_other_actions(
                             }
                             // Both paths are locked together (sorted order in
                             // the guard, so opposite-direction moves cannot
-                            // deadlock); the move is refused when another
-                            // conversation changed either path since this
-                            // session last read it.
+                            // deadlock). The source is relocated, not
+                            // overwritten, so it only refuses a change after
+                            // this session last read it — an unseen source
+                            // moves (a binary file can never be read at all).
+                            // A destination that already exists would be
+                            // overwritten blind, so it keeps the full gate.
                             let guard_paths = [src.clone(), dst.clone()];
+                            let gates = [
+                                (
+                                    src.clone(),
+                                    super::file_locks::StaleGate::ChangedSinceRead,
+                                ),
+                                (dst.clone(), super::file_locks::StaleGate::Full),
+                            ];
                             let writer = super::file_locks::WriterId::new(session_id, mission_id);
                             super::session_activity::announce_peer_edit(
                                 app,
@@ -582,8 +592,7 @@ async fn handle_other_actions(
                                 "move",
                                 &guard_paths,
                             );
-                            match locks
-                                .with_write_guard_as(&writer, "move", &guard_paths, || {
+                            match locks.with_guard_as(&writer, "move", &gates, || {
                                     let backup = match backup_protected_path(&src, backup_root) {
                                         Ok(backup) => backup,
                                         Err(e) => return format!("Error: {}", e),
@@ -845,6 +854,11 @@ async fn handle_other_actions(
                     ) {
                         return format_file_action_error(e);
                     }
+                    // Deleting destroys content without depending on it, so
+                    // the delete takes only the "changed since your last
+                    // read" half of the gate: an unseen file is deletable (a
+                    // binary one can never be read at all), while a file this
+                    // session read and that changed since is still refused.
                     let writer = super::file_locks::WriterId::new(session_id, mission_id);
                     super::session_activity::announce_peer_edit(
                         app,
@@ -852,8 +866,11 @@ async fn handle_other_actions(
                         "delete",
                         std::slice::from_ref(&p),
                     );
-                    match locks
-                        .with_write_guard_as(&writer, "delete", std::slice::from_ref(&p), || {
+                    match locks.with_guard_as(
+                        &writer,
+                        "delete",
+                        &[(p.clone(), super::file_locks::StaleGate::ChangedSinceRead)],
+                        || {
                             let backup = match backup_protected_path(&p, backup_root) {
                                 Ok(backup) => backup,
                                 Err(e) => return format!("Error: {}", e),
