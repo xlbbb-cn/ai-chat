@@ -60,6 +60,14 @@ pub(crate) fn card_work_area(app: &AppHandle) -> Result<(i32, i32, i32), String>
 /// `src/utils/contextMenu.ts`.
 pub(crate) fn disable_default_context_menu(_window: &WebviewWindow) {}
 
+/// Present the main window: the three setters, no state probe — GTK has no
+/// Dock genie to wait for.
+pub(crate) fn present_window(window: &WebviewWindow) {
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
 /// No status bar item on Linux yet; the facade stays callable.
 pub(crate) fn setup_status_bar(_app: &AppHandle) {}
 

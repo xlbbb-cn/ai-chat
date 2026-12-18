@@ -11,9 +11,12 @@
  * - each card: the app's rabbit face (`components/RabbitFace.tsx`, the same
  *   figure the empty state shows) + title + body, and — when it carries
  *   actions — the button row under them
- * - a click on a card → `focus_main_from_notify` (main window back, every
- *   card gone, and that conversation opened — by session id, wherever it
- *   lives in the history)
+ * - a click anywhere in the window → `focus_main_from_notify` (main window
+ *   back, every card gone). The window IS the toast, so it has no dead
+ *   spots: a card carries the conversation and opens it by session id,
+ *   wherever it lives in the history; the rest of the window — the 8px gap of
+ *   a stack, the rounded corners a card's own hit area leaves out — only
+ *   restores the window.
  * - a toast dismisses itself after 6 s (a card with a button waits 15 s);
  *   hover pauses the timers; a gate card runs none at all — its wait is still
  *   open, and it leaves when the backend announces the wait's close
@@ -26,7 +29,13 @@
  *   backdrop kind (`acrylic` / `mica` / macOS vibrancy / fallback wash)
  *   is pulled from the backend, never assumed.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import ReactDOM from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -357,9 +366,22 @@ function App() {
     [answering, dismissCard],
   );
 
+  /** Bring the main window back from a click that no card took.
+   *
+   *  The card is not the only pixel in this window: a stack leaves an 8px gap
+   *  between cards and every card leaves its rounded corners outside its own
+   *  hit area. Those are window too — they restore the window the same way,
+   *  with no conversation to open. A click on a card (or one of its answer
+   *  buttons, which stops the event) never gets here. */
+  const restoreWindow = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
+    if ((event.target as HTMLElement).closest(".notify-card")) return;
+    invoke("focus_main_from_notify", { sessionId: null }).catch(() => {});
+  }, []);
+
   return (
     <div
       className="notify-root"
+      onClick={restoreWindow}
       onMouseEnter={() => setHovering(true)}
       onMouseLeave={() => setHovering(false)}
     >

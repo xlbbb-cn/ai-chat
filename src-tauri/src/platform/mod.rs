@@ -121,6 +121,17 @@ pub(crate) fn restore_app_in_dock(app: &AppHandle) {
     }
 }
 
+/// Present the window the user asked for: un-minimize it and give it focus.
+///
+/// macOS starts the Dock's genie and only asks for focus once it has landed —
+/// ordering the window front while it is still miniaturized is the flash
+/// (see `platform/macos/mod.rs::present_window`). The other platforms send
+/// the three setters straight through, which is what the single-instance
+/// callback on the Windows main thread needs.
+pub(crate) fn present_window(window: &WebviewWindow) {
+    os::present_window(window)
+}
+
 /// Install the native app menu bar: only macOS has one (it lands in the
 /// system-wide bar). On GTK/Win32 `set_menu` would draw a bar *inside* the
 /// window above the decorations-less titlebar, so those platforms rely on the

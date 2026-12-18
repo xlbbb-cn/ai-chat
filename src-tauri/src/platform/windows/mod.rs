@@ -17,7 +17,16 @@ pub(crate) mod takeover;
 pub(crate) use backdrop::{apply_card_backdrop, apply_window_backdrop, card_work_area};
 pub(crate) use context_menu::disable_default_context_menu;
 
-use tauri::AppHandle;
+use tauri::{AppHandle, WebviewWindow};
+
+/// Present the main window the plain way: only setters, no state probe — the
+/// single-instance plugin calls this on the main thread from a `WM_COPYDATA`
+/// handler, where Tauri dispatches window messages inline.
+pub(crate) fn present_window(window: &WebviewWindow) {
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+}
 
 /// No status bar item on Windows yet; the facade stays callable.
 pub(crate) fn setup_status_bar(_app: &AppHandle) {}

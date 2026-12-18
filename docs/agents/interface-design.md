@@ -1630,10 +1630,16 @@ toast it was.
   `--c-accent-text` outline at a 1px offset. **No accent fill on this card**:
   the accent is spent on a view's one primary action, and a toast is not a
   view. Labels ellipsise inside the row rather than wrapping it.
-- **The card's click keeps its job** — open the conversation — and the button
-  click stops propagating, so an answer never also raises the main window.
-  While a reply is in flight every button is disabled; the gate is one answer,
-  not a vote.
+- **The whole window is the click target.** `restoreWindow` sits on
+  `.notify-root` (the window's own box); a click no card took — the 8px gap of
+  a stack, the rounded corners a card's hit area leaves out — restores the
+  main window with no conversation to open (`focus_main_from_notify` with
+  `sessionId: null`), and the handler skips anything inside `.notify-card`, so
+  the card's own click keeps its job: open *that* conversation. A button click
+  stops propagating, so an answer never also raises the main window.
+  `.notify-root` carries `cursor: pointer` so the pointer says "clickable"
+  everywhere, not only over a card. While a reply is in flight every button is
+  disabled; the gate is one answer, not a vote.
 - **No 6 s timer.** The wait it announces is still open, so the card stays
   until the wait closes (`confirm-closed` / `todo-ask-closed`), the answer
   lands, or the backend's 2-minute hard cap fires — the 30 s toast cap cannot

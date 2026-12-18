@@ -4613,6 +4613,11 @@ button.rabbit-hop-bunny:focus-visible {
   flex-direction: column;
   justify-content: flex-end;
   gap: 8px;
+  /* The whole window is the click target (`restoreWindow` in src/notify.tsx):
+     the gap of a stack and the corners a card's radius leaves out restore the
+     main window as well, so the pointer says "clickable" everywhere, not just
+     over a card. */
+  cursor: pointer;
 }
 
 .notify-card {

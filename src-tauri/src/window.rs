@@ -52,21 +52,24 @@ pub(crate) fn persisted_single_instance(identifier: &str) -> bool {
 
 /// Bring the window of the already-running instance back to the front.
 ///
-/// Only setters are sent, with no state probe (`unminimize` runs
-/// unconditionally): on Windows the plugin invokes this callback on the main
-/// thread from a `WM_COPYDATA` handler, where Tauri dispatches window messages
-/// inline. Windows lets `set_focus` succeed because the second instance hands
-/// over the foreground right (`AllowSetForegroundWindow`) before the plugin
-/// exits it. The macOS menu bar status item uses it too (`platform/macos/status_bar.rs`).
+/// On Windows the plugin invokes this callback on the main thread from a
+/// `WM_COPYDATA` handler, where Tauri dispatches window messages inline.
+/// Windows lets `set_focus` succeed because the second instance hands over
+/// the foreground right (`AllowSetForegroundWindow`) before the plugin exits
+/// it. The macOS menu bar status item and the notification card use it too
+/// (`platform/macos/status_bar.rs`, `notify.rs`).
+///
+/// The presentation itself is per-OS (`platform::present_window`): macOS
+/// restores a minimized window through the Dock's genie and asks for focus
+/// only after it has landed — ordering the window front while it is still
+/// miniaturized is a flash. The other platforms send the three setters.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[allow(dead_code)] // release-only: debug builds never register the plugin
 pub(crate) fn focus_main_window(app: &AppHandle) {
     // On macOS the app may be hidden (no Dock icon): re-show it first.
     crate::platform::restore_app_in_dock(app);
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
+        crate::platform::present_window(&window);
     }
 }
 

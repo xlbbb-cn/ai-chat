@@ -97,8 +97,11 @@ src-tauri/
                            #   `mod.rs` is the facade every caller uses (no caller writes a
                            #   `target_os` check), dispatched by `cfg`. Domains per OS:
                            #   - window: backdrop / card / work area / context menu / app menu /
-                           #     dock restore / status bar (`setup_status_bar`, `note_turn_state`,
-                           #     `note_gates`, `refresh_status_menu`)
+                           #     dock restore / present (`present_window`: on macOS a minimized
+                           #     window is only deminiaturized and focus waits for the genie —
+                           #     ordering it front while it is still miniaturized is a flash) /
+                           #     status bar (`setup_status_bar`, `note_turn_state`, `note_gates`,
+                           #     `refresh_status_menu`)
                            #   - locale (`locale_tag`), sleep lock (`sleep_lock_apply`),
                            #     PDF engine candidates, fatal dialog (Windows MessageBoxW),
                            #     stale-instance takeover (Windows), code-page decoding
