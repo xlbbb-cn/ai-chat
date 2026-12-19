@@ -236,8 +236,13 @@ const zhCN: Messages = {
     interfaceCrashedHint:
       "窗口渲染时，消息之外的地方抛出了错误，界面被整体卸载以保住会话。内容没有丢失（会话已保存），重新加载即可继续。",
     reloadWindow: "重新加载窗口",
+    // The `#` and `+` tokens only exist in a new conversation — the backend
+    // freezes them on the first send — so this variant is the one a fresh
+    // composer shows; `inputPlaceholder` is what a continuing one reads.
     inputPlaceholder:
-      "输入消息…（@ 引用文件，/ 调用技能，# 选子工作区，Enter 发送）",
+      "输入消息…（@ 引用文件，/ 调用技能，Enter 发送）",
+    inputPlaceholderNew:
+      "输入消息…（@ 引用文件，/ 调用技能，# 选子工作区，+ 嵌入子代理，Enter 发送）",
     injections: {
       title: "本轮内追加",
       queued: "等待送达",

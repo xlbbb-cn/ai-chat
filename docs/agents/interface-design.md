@@ -897,7 +897,10 @@ measured reference width (`row width − controls width − 6`); an extra inline
 element there would narrow the live field while the twin still measures the
 old width, and the composer could never return to one line. The resting field
 stays exactly as it was, and the placeholder teaches the same four
-characters.
+characters — in a new conversation only. `#` and `+` are frozen by the first
+send, so a continuing conversation reads the shorter hint
+(`app.inputPlaceholder`, without them) and the fresh composer reads
+`app.inputPlaceholderNew`.
 
 #### Primary button while a turn runs (`send-btn`)
 

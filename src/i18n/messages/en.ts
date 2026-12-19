@@ -271,8 +271,12 @@ const en = {
     interfaceCrashedHint:
       "Something outside a message threw while the window was rendering, so the whole interface was taken down to keep the session intact. Nothing is lost — the conversation is stored; reload to draw it again.",
     reloadWindow: "Reload window",
+    // `#` and `+` exist in a new conversation only (frozen by its first
+    // send); `inputPlaceholderNew` is the fresh-composer variant.
     inputPlaceholder:
-      "Type a message… (@ file, / skill, # sub-workspace, Enter to send)",
+      "Type a message… (@ file, / skill, Enter to send)",
+    inputPlaceholderNew:
+      "Type a message… (@ file, / skill, # sub-workspace, + agent, Enter to send)",
     injections: {
       title: "Added mid-turn",
       queued: "Waiting to be delivered",

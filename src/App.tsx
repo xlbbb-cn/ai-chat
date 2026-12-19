@@ -7907,7 +7907,16 @@ export default function App() {
                 closeAgentMention();
                 closeSubWorkspace();
               }}
-              placeholder={composerBusy ? t("app.injections.placeholder") : t("app.inputPlaceholder")}
+              // The `#`/`+` hint only belongs to a NEW conversation: both
+              // tokens are frozen by the first send, so a continuing one cannot
+              // use them and should not advertise them.
+              placeholder={
+                composerBusy
+                  ? t("app.injections.placeholder")
+                  : messages.length === 0
+                    ? t("app.inputPlaceholderNew")
+                    : t("app.inputPlaceholder")
+              }
               // Stays usable while a reply streams: Enter then adds the text to
               // the running turn instead of starting a new one.
               disabled={backupExporting}
