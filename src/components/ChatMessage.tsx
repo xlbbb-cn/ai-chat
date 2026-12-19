@@ -57,11 +57,14 @@ import {
   faCircleInfo,
   faCodeBranch,
   faFileArrowDown,
+  faFolderOpen,
   faChevronDown,
   faImages,
   faPenToSquare,
+  faRobot,
   faRotateRight,
   faTrash,
+  faWandMagicSparkles,
 } from "../icons";
 import "./ChatMessage.css";
 import {
@@ -82,7 +85,7 @@ import {
   highlightPathRefs,
   highlightFilePaths,
   hydrateLocalImages,
-  highlightSkillMentions,
+  hideComposerDirectives,
 } from "../utils/messageHighlights";
 import {
   useStreamedText,
@@ -266,16 +269,13 @@ interface Props {
   backgroundTasks?: BackgroundTaskState[];
   backgroundWaiting?: number;
   /**
-   * Skill names in the workspace. A `/name` token in a user message is only
-   * highlighted when it names one of these, so a path such as `/usr/bin` or a
-   * `1/2` fraction stays plain text.
-   */
-  skillNames?: string[];
-  /**
-   * The `#` sub-workspace this conversation is pinned to (workspace-relative),
-   * or empty. Stated in the strip above the thinking card of the current
-   * turn's answer — the composer's `#folder` token is no longer highlighted in
-   * the user bubble, where it read like a path the user had typed.
+   * The composer directives this conversation runs with: the `#`
+   * sub-workspace it is pinned to and the `+agent` roles embedded into it.
+   *
+   * The user bubble hides their tokens — `#folder` and `+token` were typed for
+   * the model, not for the reader — and the reply states the same choices in
+   * the strip above its thinking card. Every user row gets the props so its
+   * bubble can hide them; only the newest assistant row prints the strip.
    */
   subWorkspace?: string;
   /**
@@ -283,6 +283,12 @@ interface Props {
    * first send froze. One bullet per role, in the same strip.
    */
   turnRoles?: EmbeddedRole[];
+  /**
+   * `/skill` names this turn invoked, read off the user message that asked for
+   * it. Hidden in that bubble like the other directives and listed in the
+   * reply's strip.
+   */
+  turnSkills?: string[];
   /** Session this message belongs to — the todo panel fetches its active list. */
   sessionId?: string;
   /**
@@ -364,9 +370,9 @@ function ChatMessageRow({
   onCancelBackground,
   backgroundTasks,
   backgroundWaiting,
-  skillNames,
   subWorkspace,
   turnRoles,
+  turnSkills,
   sessionId,
   todoActive,
   todosEnabled = true,
@@ -374,6 +380,14 @@ function ChatMessageRow({
   const { t, locale } = useI18n();
   const isUser = message.role === "user";
   const isAssistant = message.role === "assistant";
+  /**
+   * The `+token` spellings of the roles, as the user bubble must hide them. A
+   * snapshot taken before the token was recorded falls back to the role name —
+   * which is what the composer offered whenever the name was token-safe.
+   */
+  const directiveAgentTokens = (turnRoles ?? [])
+    .map((role) => role.token || role.name)
+    .filter((token) => token.length > 0);
   const [showActions, setShowActions] = useState(true);
 
   // Display text: collapse multimodal parts to their textual portion.
@@ -629,7 +643,7 @@ function ChatMessageRow({
   const mountedBlocksRef = useRef<MountedBubble[]>([]);
   /** The streaming flag the mounted cards were built with (see the rebuild below). */
   const mountedStreamingRef = useRef(false);
-  const appliedSkillNamesRef = useRef("");
+  const appliedDirectivesRef = useRef("");
   const writingPenRef = useRef<HTMLSpanElement | null>(null);
   const writingStartRef = useRef(0);
   // Per-character reveal schedule. `starts[i]` is the absolute time at which
@@ -777,19 +791,29 @@ function ChatMessageRow({
         } catch (error) {
           console.error("Mention highlighting failed", error);
         }
-        // A freshly painted body carries no `/skill` spans yet.
-        appliedSkillNamesRef.current = "";
+        // A freshly painted body carries no hidden directive spans yet.
+        appliedDirectivesRef.current = "";
       }
     }
 
-    // Skill names arrive with the `/skill` popup's first load, which can happen
-    // after a restored history was already painted — re-run the highlight then.
-    // Re-running is safe: `highlightSkillMentions` skips the spans it wrapped.
-    if (isUser && skillNames && skillNames.length > 0) {
-      const key = skillNames.join("\n");
-      if (key !== appliedSkillNamesRef.current) {
-        highlightSkillMentions(el, new Set(skillNames));
-        appliedSkillNamesRef.current = key;
+    // The composer's directives are instructions to the model, not prose: the
+    // bubble hides `#folder`, `+token` and `/name`, and the reply states the
+    // same choices in the strip above its thinking card. The key guards the
+    // walk so it runs once per directive set — a restored history paints its
+    // bubbles before the session's folder and roles have been fetched.
+    if (isUser) {
+      const key = [
+        subWorkspace ?? "",
+        ...directiveAgentTokens,
+        ...(turnSkills ?? []),
+      ].join("\n");
+      if (key !== appliedDirectivesRef.current) {
+        hideComposerDirectives(el, {
+          subWorkspace,
+          agentTokens: directiveAgentTokens,
+          skills: turnSkills,
+        });
+        appliedDirectivesRef.current = key;
       }
     }
 
@@ -1107,6 +1131,11 @@ function ChatMessageRow({
     if (trigger?.isConnected) trigger.focus();
   }, []);
 
+  // The `+agent` roles and `/skill` names this turn carries, as rows: the strip
+  // above the thinking card prints them as lists, not as sentences of commas.
+  const turnRoleRows = turnRoles ?? [];
+  const turnSkillRows = turnSkills ?? [];
+
   return (
     <div
       className={`chat-message-shell ${isUser ? "user" : "assistant"}`}
@@ -1117,31 +1146,69 @@ function ChatMessageRow({
         {/* <div className="message-role">{isUser ? "You" : "Assistant"}</div> */}
 
         {/* What this turn runs with: the `#` sub-workspace the conversation
-            is pinned to and the `+agent` roles embedded into it. Stated here,
-            above the thinking card, instead of as highlighted tokens inside
-            the user bubble. */}
+            is pinned to, the `+agent` roles embedded into it and the `/skill`
+            names the question invoked. Printed as a quiet header above the
+            thinking card — the tokens themselves are hidden in the user
+            bubble — and on the card's own text axis, with the same 14px mark
+            column, so the two stacked blocks read as one column: mark over
+            mark, label over title. */}
         {isAssistant &&
-          ((subWorkspace ?? "") !== "" || (turnRoles ?? []).length > 0) && (
-            <div className="message-turn-context">
-              {subWorkspace && (
-                <div className="message-turn-context-line">
-                  {t("chat.turnSubWorkspace", { folder: subWorkspace })}
-                </div>
-              )}
-              {turnRoles && turnRoles.length > 0 && (
-                <>
-                  <div className="message-turn-context-line">
+          (subWorkspace ||
+            turnRoleRows.length > 0 ||
+            turnSkillRows.length > 0) && (
+          <div className="message-turn-context">
+            {subWorkspace && (
+              <div className="message-turn-context-row">
+                <span className="message-turn-context-mark" aria-hidden="true">
+                  <FontAwesomeIcon icon={faFolderOpen} />
+                </span>
+                <span className="message-turn-context-label">
+                  {t("chat.turnSubWorkspaceLead")}
+                </span>
+                <span className="message-turn-context-value">
+                  {subWorkspace}
+                </span>
+                <span className="message-turn-context-label">
+                  {t("chat.turnSubWorkspaceTail")}
+                </span>
+              </div>
+            )}
+            {turnRoleRows.length > 0 && (
+              <>
+                <div className="message-turn-context-row">
+                  <span className="message-turn-context-mark" aria-hidden="true">
+                    <FontAwesomeIcon icon={faRobot} />
+                  </span>
+                  <span className="message-turn-context-label">
                     {t("chat.turnRoles")}
-                  </div>
-                  <ul className="message-turn-context-roles">
-                    {turnRoles.map((role) => (
-                      <li key={role.id}>{role.name || role.id}</li>
-                    ))}
-                  </ul>
-                </>
-              )}
-            </div>
-          )}
+                  </span>
+                </div>
+                <ul className="message-turn-context-list">
+                  {turnRoleRows.map((role) => (
+                    <li key={role.id}>{role.name || role.id}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {turnSkillRows.length > 0 && (
+              <>
+                <div className="message-turn-context-row">
+                  <span className="message-turn-context-mark" aria-hidden="true">
+                    <FontAwesomeIcon icon={faWandMagicSparkles} />
+                  </span>
+                  <span className="message-turn-context-label">
+                    {t("chat.turnSkills")}
+                  </span>
+                </div>
+                <ul className="message-turn-context-list">
+                  {turnSkillRows.map((skill) => (
+                    <li key={skill}>{skill}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+        )}
 
         {hasThinkingCard && (
           <details

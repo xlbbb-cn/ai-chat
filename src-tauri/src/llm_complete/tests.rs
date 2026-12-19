@@ -263,6 +263,7 @@ fn role(id: &str, name: &str, description: &str, prompt: &str) -> db::EmbeddedRo
         id: id.to_string(),
         name: name.to_string(),
         description: description.to_string(),
+        token: name.to_string(),
         prompt: prompt.to_string(),
     }
 }

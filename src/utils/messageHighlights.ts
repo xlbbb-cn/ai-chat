@@ -1,8 +1,12 @@
 import { t as text } from "../i18n";
 import { readWorkspaceImage, statWorkspacePaths } from "../api";
+import {
+  composerDirectiveSpans,
+  type ComposerDirectives,
+} from "./composerDirectives";
 
 // DOM post-processing of a rendered reply, split out of `components/ChatMessage.tsx`:
-// `@` mentions, file paths, local images, skill and agent mentions. Every function
+// `@` mentions, file paths, local images and the composer directives. Every function
 // takes the rendered root and edits it in place.
 
 /**
@@ -368,55 +372,63 @@ export function hydrateLocalImages(
 }
 
 /**
- * Wrap `/skill-name` mentions in the body with the same accent span `@file`
- * mentions wear — a slash token is a reference to a workspace skill, not prose.
+ * Hide the composer's directive tokens in a user bubble.
  *
- * Mirrors `activeSlashQuery` in `slashMention.ts`: the `/` must open the line or
- * follow whitespace. A token only counts when it names a known skill (see
- * `skillNames`), so paths (`/usr/bin`) and fractions stay untouched, and
- * trailing punctuation is left outside the token.
+ * `#folder`, `+agent` and `/skill` are instructions to the model, not prose:
+ * the bubble drops them and the reply states the same choices in the strip
+ * above its thinking card (see `.message-turn-context`). They are wrapped, not
+ * deleted, so the text a reader copies is still the message that was sent and
+ * a later "show directives" toggle is one CSS rule.
+ *
+ * Mirrors the composer grammars (`subWorkspaceMention`, `agentMention`,
+ * `slashMention`): a token must open a line or follow whitespace, and it only
+ * counts when it is the one this conversation runs with — so `#123` in prose,
+ * `2 + 2` and `/usr/bin` stay exactly as typed.
  */
-export function highlightSkillMentions(root: HTMLElement, known: Set<string>) {
+export function hideComposerDirectives(
+  root: HTMLElement,
+  directives: ComposerDirectives,
+) {
+  if (
+    !directives.subWorkspace &&
+    !(directives.agentTokens?.length) &&
+    !(directives.skills?.length)
+  ) {
+    return;
+  }
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const nodes: Text[] = [];
   while (walker.nextNode()) nodes.push(walker.currentNode as Text);
 
-  const token = /\/([^\s/@#<>]+)/g;
-
   for (const node of nodes) {
     const text = node.data;
-    if (!text.includes("/")) continue;
-    // Already wrapped tokens are skipped, which keeps a re-run idempotent.
+    if (text.length === 0) continue;
+    // Code, formulas, links and already-wrapped tokens are left alone, which
+    // also makes a re-run idempotent.
     if (
       node.parentElement?.closest(
-        "pre, code, a, .katex, button, .file-mention-token",
+        "pre, code, a, .katex, button, .composer-directive",
       )
     )
       continue;
 
+    const spans = composerDirectiveSpans(text, directives);
+    if (spans.length === 0) continue;
+
     const fragment = document.createDocumentFragment();
     let cursor = 0;
-    let found = false;
-    token.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = token.exec(text)) !== null) {
-      if (match.index > 0 && !/\s/.test(text[match.index - 1])) continue;
-      // Punctuation belongs to the sentence, not to the skill name.
-      const raw = match[0].replace(/[.,;:!?)\]}"']+$/, "");
-      if (!known.has(raw.slice(1))) continue;
-      found = true;
-      if (match.index > cursor) {
+    for (const span of spans) {
+      if (span.start > cursor) {
         fragment.appendChild(
-          document.createTextNode(text.slice(cursor, match.index)),
+          document.createTextNode(text.slice(cursor, span.start)),
         );
       }
-      const span = document.createElement("span");
-      span.className = "file-mention-token";
-      span.textContent = raw;
-      fragment.appendChild(span);
-      cursor = match.index + raw.length;
+      const hidden = document.createElement("span");
+      hidden.className = "composer-directive";
+      hidden.textContent = text.slice(span.start, span.end);
+      fragment.appendChild(hidden);
+      cursor = span.end;
     }
-    if (!found) continue;
     if (cursor < text.length) {
       fragment.appendChild(document.createTextNode(text.slice(cursor)));
     }

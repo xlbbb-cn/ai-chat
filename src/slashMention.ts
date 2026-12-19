@@ -50,6 +50,29 @@ export function activeSlashQuery(
   return { start: slash, query };
 }
 
+/**
+ * The `/skill` names a sent message invoked — the tokens the composer inserted
+ * that name a known skill, in order, once each.
+ *
+ * Mirrors `activeSlashQuery`: the `/` must open the line or follow whitespace,
+ * the token ends at whitespace or a sentence mark, and only a name in `known`
+ * counts — so `/usr/bin` and a `1/2` fraction stay prose.
+ */
+export function skillTokensIn(text: string, known: Iterable<string>): string[] {
+  const names = known instanceof Set ? known : new Set(known);
+  if (names.size === 0 || !text.includes("/")) return [];
+  const found: string[] = [];
+  const token = /\/([^\s/@#<>，。；：！？、]+)/gu;
+  let match: RegExpExecArray | null;
+  while ((match = token.exec(text)) !== null) {
+    if (match.index > 0 && !/\s/.test(text[match.index - 1])) continue;
+    const name = match[1].replace(/[.,;:!?)\]}"']+$/u, "");
+    if (!names.has(name) || found.includes(name)) continue;
+    found.push(name);
+  }
+  return found;
+}
+
 /** Popup ordering: name-prefix matches first, then name, then description. */
 export function scoreSkillOption(option: SkillMentionOption, query: string): number | null {
   const needle = query.toLowerCase();

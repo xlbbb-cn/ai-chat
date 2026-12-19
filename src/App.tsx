@@ -121,7 +121,7 @@ import {
   partitionByModelSupport,
   preparePastedFiles,
 } from "./composerFiles";
-import { activeSlashQuery, scoreSkillOption, toSkillOptions } from "./slashMention";
+import { activeSlashQuery, scoreSkillOption, skillTokensIn, toSkillOptions } from "./slashMention";
 import type { SkillMentionOption } from "./slashMention";
 import { activeAgentQuery, hasAgentToken, scoreAgentMention } from "./agentMention";
 import type { AgentMentionOption } from "./agentMention";
@@ -140,6 +140,7 @@ import { reasoningDepthSupport } from "./utils/modelMetadata";
 import { playSound } from "./utils/sounds";
 import { exportHtmlAsPdf } from "./utils/pdfExport";
 import { preloadKatex } from "./utils/markdownMath";
+import { contentToText } from "./utils/messageMarkdown";
 import {
   FontAwesomeIcon,
   faBrain,
@@ -4784,6 +4785,9 @@ export default function App() {
             id: agent.id,
             name: agent.name,
             description: agent.description,
+            // The token the composer offered — the same spelling the backend
+            // snapshots, so the bubble hides it before the fetch answers.
+            token: agent.token,
             prompt: "",
           })),
       );
@@ -6534,6 +6538,26 @@ export default function App() {
     return Array.from(names).sort();
   }, [slashSkills, skillStatus]);
 
+  /**
+   * The `/skill` names each message invoked. A user message carries its own
+   * tokens; the reply that follows carries the same names so its turn-context
+   * strip can list them. Read once per transcript commit — parsing every body
+   * on every render would walk the whole conversation on each streamed token.
+   */
+  const turnSkillsByMessage = useMemo(() => {
+    const skills = new Map<string, string[]>();
+    let pending: string[] = [];
+    for (const m of messages) {
+      if (m.role === "user") {
+        pending = skillTokensIn(contentToText(m.content), knownSkillNames);
+        skills.set(m.id, pending);
+      } else if (m.role === "assistant") {
+        skills.set(m.id, pending);
+      }
+    }
+    return skills;
+  }, [messages, knownSkillNames]);
+
   // ─── Composer `+agent` mentions ───────────────────────────────────────────
 
   /**
@@ -7628,10 +7652,11 @@ export default function App() {
               // One row failing to render must not blank the transcript, so
               // every message gets its own boundary.
               <ChatMessageBoundary key={m.id}>
-                {/* The `#` folder and the `+` roles are stated once, in the
-                    strip above the thinking card of the current turn's
-                    answer — the same "newest assistant row" rule the todo
-                    panel and the background group follow. */}
+                {/* The composer's `#` folder, `+` roles and `/` skills are
+                    hidden in the user bubble and stated once, in the strip
+                    above the thinking card of the current turn's answer — the
+                    same "newest assistant row" rule the todo panel and the
+                    background group follow. */}
                 <ChatMessage
                   message={m}
                   showRetry={retryable}
@@ -7650,15 +7675,19 @@ export default function App() {
                   sessionId={sessionId}
                   todoActive={m.role === "assistant" && m.id === todoMessageId}
                   todosEnabled={todosToolEnabled}
-                  skillNames={knownSkillNames}
                   subWorkspace={
-                    m.role === "assistant" && m.id === todoMessageId
+                    m.role === "user" || m.id === todoMessageId
                       ? subWorkspaceScope || undefined
                       : undefined
                   }
                   turnRoles={
-                    m.role === "assistant" && m.id === todoMessageId
+                    m.role === "user" || m.id === todoMessageId
                       ? sessionRoles
+                      : undefined
+                  }
+                  turnSkills={
+                    m.role === "user" || m.id === todoMessageId
+                      ? turnSkillsByMessage.get(m.id)
                       : undefined
                   }
                 />

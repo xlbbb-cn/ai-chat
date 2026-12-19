@@ -20,6 +20,7 @@ import {
   type IconDefinition,
 } from "../icons";
 import { formatUptime } from "../utils/time";
+import { stripTitleDirectives } from "../utils/composerDirectives";
 import "./HistoryPanel.css";
 
 interface Props {
@@ -335,9 +336,16 @@ export function HistoryPanel({
     // The backend sends the first user message's text only (extracted from
     // multimodal content and clamped), so the list stays lightweight.
     const parsed = parseStoredContent(summary.first_user_content);
-    if (typeof parsed === "string") return parsed.trim() || t("history.titleEmpty");
+    // The composer's `#folder` and `+role` tokens open that message; they say
+    // what the turn runs with, not what the conversation is about, so the
+    // title drops them (a custom title is the user's own words and stays).
+    const folder = meta?.sub_workspace ?? "";
+    if (typeof parsed === "string") {
+      return stripTitleDirectives(parsed, folder) || t("history.titleEmpty");
+    }
     const textPart = parsed.find((p) => p.type === "text");
-    return textPart?.text ?? t("history.titleAttachment");
+    if (!textPart?.text) return t("history.titleAttachment");
+    return stripTitleDirectives(textPart.text, folder) || t("history.titleAttachment");
   }
 
   async function patchMeta(sid: string, fields: { title?: string; favorite?: boolean; archived?: boolean }) {
@@ -351,6 +359,7 @@ export function HistoryPanel({
           title: fields.title ?? existing?.title,
           favorite: fields.favorite ?? existing?.favorite ?? false,
           archived: fields.archived ?? existing?.archived ?? false,
+          sub_workspace: existing?.sub_workspace ?? "",
         });
         return next;
       });

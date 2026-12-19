@@ -42,36 +42,72 @@
 }
 
 /* The context a turn runs with: the `#` sub-workspace the conversation is
-   pinned to and the `+agent` roles embedded into it. A header, not a card —
-   it sits above the thinking card and must never compete with the body. */
+   pinned to and the `+agent` roles embedded into it.
+
+   Not a card. The transcript's quiet-metadata idiom is 12px muted type with no
+   fill, no border and no radius (see `.message-usage-meta`); the boxed things
+   in a turn are the four cards below. This strip is a header of that family
+   and borrows the thinking card's own geometry so the two stack as one
+   column: the same text axis (2.5px leading rule + 8px padding = 10.5px), the
+   same 14px mark column and 8px gap, the same 22px row. Its mark therefore
+   sits over the card's mark and its label over the card's title. */
 .message-turn-context {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  padding-left: 10.5px;
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 17px;
   color: var(--ts-pewter);
 }
 
-.message-turn-context-line {
+.message-turn-context-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+}
+
+/* The mark column is the card header's 14px box, so the two line up. The
+   glyphs are the ones the `#` and `+` pickers use (`faFolderOpen`, `faRobot`),
+   at the same ink: the strip repeats the picker's mark rather than inventing
+   one of its own. */
+.message-turn-context-mark {
+  flex-shrink: 0;
+  width: 14px;
+  font-size: 11px;
+  line-height: 14px;
+  text-align: center;
+  color: var(--ts-silver);
+}
+
+/* Labels are muted, values are the turn's own choice — the folder name and
+   each role name — so only the values take the text ink and the 500 weight. */
+.message-turn-context-label {
+  flex-shrink: 0;
   color: var(--ts-pewter);
 }
 
-.message-turn-context-roles {
+.message-turn-context-value {
+  flex-shrink: 0;
+  font-weight: 500;
+  color: var(--ts-carbon);
+}
+
+/* A real list with the reply's own list metrics (`padding-left: 1.5em` →
+   here the label's text column, 14px mark + 8px gap), disc marker in the
+   placeholder ink: the roles read as a list, not as a paragraph of dashes. */
+.message-turn-context-list {
   margin: 0;
-  padding-left: 14px;
-  list-style: none;
+  padding-left: 22px;
+  list-style: disc;
 }
 
-.message-turn-context-roles li {
-  position: relative;
-  color: var(--ts-graphite);
+.message-turn-context-list li {
+  color: var(--ts-carbon);
 }
 
-.message-turn-context-roles li::before {
-  content: "-";
-  position: absolute;
-  left: -12px;
+.message-turn-context-list li::marker {
   color: var(--ts-silver);
 }
 
@@ -389,6 +425,15 @@
 .message-content .message-plain-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* The composer's directives — `#folder`, `+token`, `/name` — are instructions
+   to the model, not prose: hidden here and stated once in the strip above the
+   reply's thinking card (`.message-turn-context`). Wrapped rather than deleted,
+   so the text a reader copies is still the message that was sent and showing
+   them again is this one rule. */
+.message-content .composer-directive {
+  display: none;
 }
 
 /* An image a reply embedded (see `SAFE_IMAGE_SRC`): it must never widen the

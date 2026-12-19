@@ -2047,6 +2047,7 @@ fn role(id: &str, prompt: &str) -> EmbeddedRole {
         id: id.to_string(),
         name: format!("role-{id}"),
         description: String::new(),
+        token: format!("role-{id}"),
         prompt: prompt.to_string(),
     }
 }

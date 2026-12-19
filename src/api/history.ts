@@ -66,6 +66,8 @@ export interface SessionMeta {
   title?: string;
   favorite: boolean;
   archived: boolean;
+  /** The session's frozen `#` sub-workspace (`""` = the whole workspace). */
+  sub_workspace?: string;
 }
 
 export async function saveHistory(

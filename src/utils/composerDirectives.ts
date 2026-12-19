@@ -1,0 +1,102 @@
+/**
+ * The composer's directive tokens inside a sent message — `#folder`,
+ * `+agent`, `/skill`.
+ *
+ * They are instructions to the model, not prose: the transcript hides them in
+ * the user bubble and the reply states the same choices in the strip above its
+ * thinking card. One grammar, shared with the composer: a token must open a
+ * line or follow whitespace and must end at a boundary, so `#123` in prose,
+ * `2 + 2` and `/usr/bin` are never touched.
+ */
+
+/** What a turn runs with: the `#` folder, the `+` roles and the `/` skills. */
+export interface ComposerDirectives {
+  /** `#folder` — the sub-workspace the conversation is pinned to. */
+  subWorkspace?: string;
+  /** `+token` — the agent tokens embedded into the conversation. */
+  agentTokens?: string[];
+  /** `/name` — the skills the message invoked. */
+  skills?: string[];
+}
+
+/** One span of text that is a composer directive. */
+export interface DirectiveSpan {
+  start: number;
+  end: number;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Characters that end a token: whitespace and sentence punctuation. */
+const BOUNDARY = /[\s.,;:!?)\]}"'，。；：！？、]/u;
+
+/**
+ * Spans of `text` that are composer directives, in order and non-overlapping.
+ *
+ * A token is matched whole: `+design` never eats into `+designer`, because the
+ * character after it must be a boundary.
+ */
+export function composerDirectiveSpans(
+  text: string,
+  directives: ComposerDirectives,
+): DirectiveSpan[] {
+  const tokens: string[] = [];
+  const folder = (directives.subWorkspace ?? "").trim();
+  if (folder) tokens.push(`#${folder}`);
+  for (const token of directives.agentTokens ?? []) {
+    if (token) tokens.push(`+${token}`);
+  }
+  for (const skill of directives.skills ?? []) {
+    if (skill) tokens.push(`/${skill}`);
+  }
+  if (tokens.length === 0 || text.length === 0) return [];
+
+  // Longest first, so a longer token claims its characters before a prefix of
+  // it can.
+  const ordered = [...new Set(tokens)].sort((a, b) => b.length - a.length);
+  const spans: DirectiveSpan[] = [];
+  for (const token of ordered) {
+    let from = 0;
+    for (;;) {
+      const at = text.indexOf(token, from);
+      if (at < 0) break;
+      from = at + token.length;
+      // Must open a line or follow whitespace …
+      if (at > 0 && !/\s/.test(text[at - 1])) continue;
+      // … and end at a boundary, not in the middle of a longer word.
+      const after = text[from] ?? "";
+      if (after && !BOUNDARY.test(after)) continue;
+      if (spans.some((span) => at < span.end && from > span.start)) continue;
+      spans.push({ start: at, end: from });
+    }
+  }
+  return spans.sort((a, b) => a.start - b.start);
+}
+
+/**
+ * A session title with the composer's directives taken out.
+ *
+ * The history list names a conversation by its first user message, and that
+ * message opens with the tokens the composer inserted — `+role` words on the
+ * first line, `#folder` at the head of the text. Neither is what the
+ * conversation is about, so the title drops them: `+role` only at the start
+ * (the composer grammar puts those words on a line of their own), `#folder`
+ * only when the session's own pinned folder is known, so `#123` in prose
+ * survives.
+ */
+export function stripTitleDirectives(text: string, subWorkspace?: string): string {
+  let out = text;
+  const folder = (subWorkspace ?? "").trim();
+  if (folder) {
+    const pattern = new RegExp(
+      `(^|\\s)#${escapeRegExp(folder)}(?=$|[\\s.,;:!?)\\]}"'，。；：！？、])`,
+      "gu",
+    );
+    out = out.replace(pattern, "$1");
+  }
+  // `\s+`, not `[ \t]+`: the role line may end in a newline the prose follows.
+  out = out.replace(/^[ \t]*(?:\+[^\s+@/<>#]+\s+)+/u, "");
+  return out.replace(/\s+/gu, " ").trim();
+}

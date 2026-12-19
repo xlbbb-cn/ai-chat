@@ -1727,6 +1727,26 @@ This is the one place with a deliberate asymmetry:
   separated by ` · `. 12px `--c-muted`, tabular numerals, no fill, no border,
   no badge: it is a figure, not a state. A turn whose endpoint reported no
   usage shows nothing at all rather than inventing a zero.
+- **What a turn runs with is stated once, above the thinking card.** The
+  composer's directives — `#folder` (sub-workspace), `+agent` (embedded roles)
+  and `/skill` (invoked skills) — are instructions to the model, not prose: the
+  user bubble **hides their tokens** (`.composer-directive`, `display: none`;
+  wrapped rather than deleted, so a copy still carries what was sent) and the
+  reply prints the same choices as a quiet header above the thinking card of the
+  current turn's answer (`.message-turn-context`). `#` and `+` are frozen for
+  the conversation by its first send; `/name` is per turn, read off the message
+  that asked for it. Recipe: no fill, no border, no radius — the
+  `.message-usage-meta` idiom, not a card — and the strip starts on the thinking
+  card's own text axis (2.5px leading rule + 8px padding) with its 14px mark
+  column and 8px gap, so the mark sits over the card's mark and the label over
+  the card's title. The marks are the pickers' own glyphs (`faFolderOpen`,
+  `faRobot`, `faWandMagicSparkles`, 11px, `--c-placeholder`); labels take
+  `--c-muted`, values (the folder name, each role and each skill) take `--c-text`
+  at 500, and the lists are real `<ul>`s with the reply list's disc marker in
+  `--c-placeholder`. 22px label rows, 17px list rows, no motion, no accent —
+  nothing here is an action. The same rule names the history list: a derived
+  session title drops `+role` words at its head and the session's own `#folder`,
+  never a `#123` in prose.
 - Streaming states may animate a gradient sweep across a label, but must respect
   `prefers-reduced-motion`.
 

@@ -1628,6 +1628,12 @@ pub struct EmbeddedRole {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// The `+token` the composer inserted for this role. Recorded so the
+    /// transcript can hide the token in the user bubble and still name the role
+    /// in the reply's context strip; empty for a snapshot taken before the
+    /// field existed.
+    #[serde(default)]
+    pub token: String,
     #[serde(default)]
     pub prompt: String,
 }

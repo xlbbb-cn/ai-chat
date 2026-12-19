@@ -59,6 +59,13 @@ export interface EmbeddedRole {
   id: string;
   name: string;
   description: string;
+  /**
+   * The `+token` the composer inserted for this role. The transcript hides that
+   * token in the user bubble and names the role in the reply's context strip,
+   * so the snapshot has to carry the spelling the user typed. Empty for a
+   * conversation snapshotted before the field existed.
+   */
+  token: string;
   prompt: string;
 }
 

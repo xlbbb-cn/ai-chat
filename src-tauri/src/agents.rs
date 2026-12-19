@@ -334,22 +334,22 @@ fn agent_mention_base_token(agent: &SubAgent) -> String {
     }
 }
 
-/// The `+agent` popup roster: enabled `llm` agents that have a real system
-/// prompt (a `cli` / `cloud` agent has none to embed). Tokens are unique within
-/// the roster, with `-2`, `-3` suffixes on a collision.
-pub(crate) fn list_agent_mentions(state: State<'_, AppState>) -> Vec<AgentMention> {
-    let roster = load_configured_agents(&state.agents_config_path);
+/// The token each mentionable agent is offered, by roster index.
+///
+/// The popup and the session snapshot share this one loop, so the token a
+/// composer inserted is the token the session records — an agent added to the
+/// roster later renumbers nothing here.
+fn mention_tokens(agents: &[SubAgent]) -> Vec<(usize, String)> {
     let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut mentions = Vec::new();
-
-    for agent in roster.agents {
+    let mut tokens = Vec::new();
+    for (index, agent) in agents.iter().enumerate() {
         if agent.agent_type != AGENT_TYPE_LLM
             || !agent.enabled
             || agent.system_prompt.trim().is_empty()
         {
             continue;
         }
-        let base = agent_mention_base_token(&agent);
+        let base = agent_mention_base_token(agent);
         let mut token = base.clone();
         let mut counter = 2u32;
         while used.contains(&token.to_lowercase()) {
@@ -357,16 +357,29 @@ pub(crate) fn list_agent_mentions(state: State<'_, AppState>) -> Vec<AgentMentio
             counter += 1;
         }
         used.insert(token.to_lowercase());
-        mentions.push(AgentMention {
-            id: agent.id,
-            name: agent.name,
-            description: agent.description,
-            emoji: agent.emoji,
-            token,
-        });
+        tokens.push((index, token));
     }
+    tokens
+}
 
-    mentions
+/// The `+agent` popup roster: enabled `llm` agents that have a real system
+/// prompt (a `cli` / `cloud` agent has none to embed). Tokens are unique within
+/// the roster, with `-2`, `-3` suffixes on a collision.
+pub(crate) fn list_agent_mentions(state: State<'_, AppState>) -> Vec<AgentMention> {
+    let roster = load_configured_agents(&state.agents_config_path);
+    mention_tokens(&roster.agents)
+        .into_iter()
+        .map(|(index, token)| {
+            let agent = &roster.agents[index];
+            AgentMention {
+                id: agent.id.clone(),
+                name: agent.name.clone(),
+                description: agent.description.clone(),
+                emoji: agent.emoji.clone(),
+                token,
+            }
+        })
+        .collect()
 }
 
 /// Freeze the roles the composer embedded into a session.
@@ -381,6 +394,13 @@ pub fn snapshot_embedded_roles(path: &Path, ids: &[String]) -> Vec<EmbeddedRole>
         return Vec::new();
     }
     let roster = load_configured_agents(path);
+    // The token the composer offered for each role. An agent disabled since the
+    // popup listed it is no longer in the dedup loop, so its base token is the
+    // fallback — the composer's own rule, minus the roster-wide counter.
+    let tokens: std::collections::HashMap<String, String> = mention_tokens(&roster.agents)
+        .into_iter()
+        .map(|(index, token)| (roster.agents[index].id.clone(), token))
+        .collect();
     let mut roles: Vec<EmbeddedRole> = Vec::new();
     for id in ids {
         if roles.iter().any(|role| &role.id == id) {
@@ -397,6 +417,10 @@ pub fn snapshot_embedded_roles(path: &Path, ids: &[String]) -> Vec<EmbeddedRole>
             id: agent.id.clone(),
             name: agent.name.clone(),
             description: agent.description.clone(),
+            token: tokens
+                .get(&agent.id)
+                .cloned()
+                .unwrap_or_else(|| agent_mention_base_token(agent)),
             prompt: prompt.to_string(),
         });
     }
