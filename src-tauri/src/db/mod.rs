@@ -310,6 +310,15 @@ fn init_schema(db: &Connection) -> rusqlite::Result<()> {
         "ALTER TABLE session_meta ADD COLUMN embedded_roles TEXT NOT NULL DEFAULT ''",
         [],
     );
+    // The composer `#` sub-workspace chosen for the session: a
+    // workspace-relative folder that confines this conversation's file tools
+    // (empty = the whole workspace). Frozen by the session's first send, like
+    // `embedded_roles` above. Lazy ALTER so existing databases upgrade in
+    // place.
+    let _ = db.execute(
+        "ALTER TABLE session_meta ADD COLUMN sub_workspace TEXT NOT NULL DEFAULT ''",
+        [],
+    );
     // The model this conversation is pinned to: frozen by its first request and
     // the ground truth for a later mid-session switch (one switch is one cold
     // prefill of the whole transcript for the new model, so a switch that keeps

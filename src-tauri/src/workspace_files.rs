@@ -205,19 +205,46 @@ fn is_skipped_dir(name: &str) -> bool {
     SKIP_DIRS.iter().any(|dir| name.eq_ignore_ascii_case(dir))
 }
 
+/// The directory the `@` list walks: the workspace root, narrowed to the
+/// conversation's `#` sub-workspace when one is named.
+///
+/// The folder is **joined** onto `root`, never canonicalized: [`relative_path_of`]
+/// strips `root` off every entry below, and a canonical `\\?\`-prefixed root on
+/// Windows would fail that strip for every single file — the popup would come
+/// back empty. A name that does not resolve falls back to the whole workspace,
+/// so the popup always lists something.
+fn listing_root(root: &Path, under: Option<&str>) -> PathBuf {
+    under
+        .map(str::trim)
+        .filter(|relative| !relative.is_empty())
+        .and_then(|relative| crate::workspace::normalize_sub_workspace(relative).ok())
+        .map(|relative| root.join(relative))
+        .filter(|dir| dir.is_dir())
+        .unwrap_or_else(|| root.to_path_buf())
+}
+
 /// List the workspace's files for the `@` mention popup.
+///
+/// `under` narrows the listing to one folder — the `#` sub-workspace a
+/// conversation is pinned to, which is all that conversation may attach. The
+/// paths stay **workspace-relative** either way (`project/src/App.tsx`), so a
+/// mention resolves exactly like one picked from the whole workspace: the
+/// reader, the PDF/document converters and the plain-file fallback all take a
+/// workspace-relative path.
 ///
 /// Hidden files and everything `.gitignore` excludes are skipped, as are the
 /// directories in [`SKIP_DIRS`]. Sorted by path so the popup order is stable.
 pub(crate) async fn list_workspace_files(
     state: State<'_, AppState>,
+    under: Option<String>,
 ) -> Result<Vec<WorkspaceFileEntry>, String> {
     let root = workspace_root(&state)?;
     if !root.is_dir() {
         return Err(format!("workspace is not a directory: {}", root.display()));
     }
+    let walk_root = listing_root(&root, under.as_deref());
 
-    let mut builder = WalkBuilder::new(&root);
+    let mut builder = WalkBuilder::new(&walk_root);
     builder
         .hidden(true)
         .follow_links(false)
@@ -253,6 +280,84 @@ pub(crate) async fn list_workspace_files(
 
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(files)
+}
+
+/// One folder the composer's `#` popup can offer as a sub-workspace.
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkspaceDirEntry {
+    /// Workspace-relative path with `/` separators.
+    pub path: String,
+    /// Folder name (basename), the part the popup filters on.
+    pub name: String,
+}
+
+/// Cap on the `#` popup's folder list — the same reasoning as the file list: a
+/// tree larger than this is not navigable in a keyboard popup.
+const MAX_LISTED_DIRS: usize = 4_000;
+
+/// List the workspace's folders for the `#` sub-workspace popup.
+///
+/// The same filters as the file list (`hidden`, `.gitignore`, [`SKIP_DIRS`]),
+/// so `.data`, `target` and `node_modules` are never offered as a sub-workspace.
+pub(crate) async fn list_workspace_dirs(
+    state: State<'_, AppState>,
+) -> Result<Vec<WorkspaceDirEntry>, String> {
+    let root = workspace_root(&state)?;
+    if !root.is_dir() {
+        return Err(format!("workspace is not a directory: {}", root.display()));
+    }
+
+    let mut builder = WalkBuilder::new(&root);
+    builder
+        .hidden(true)
+        .follow_links(false)
+        .filter_entry(|entry| {
+            entry.depth() == 0 || !is_skipped_dir(&entry.file_name().to_string_lossy())
+        });
+
+    let mut dirs = Vec::new();
+    for result in builder.build() {
+        let entry = match result {
+            Ok(entry) => entry,
+            Err(_) => continue,
+        };
+        if entry.depth() == 0 {
+            continue;
+        }
+        if !entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        let Some(path) = relative_path_of(&root, entry.path()) else {
+            continue;
+        };
+        dirs.push(WorkspaceDirEntry {
+            name: file_name_of(entry.path()),
+            path,
+        });
+        if dirs.len() >= MAX_LISTED_DIRS {
+            break;
+        }
+    }
+
+    dirs.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(dirs)
+}
+
+/// Create (when missing) the folder the composer's `#` popup named as a
+/// sub-workspace, and return its normalized workspace-relative path.
+///
+/// The name is the user's own typing, so it goes through
+/// [`crate::workspace::resolve_sub_workspace`]: plain components only, inside
+/// the workspace, and never the app's `.data`. Nested names (`workspace/app`)
+/// create every missing level.
+pub(crate) async fn create_workspace_folder(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<String, String> {
+    let root = workspace_root(&state)?;
+    let normalized = crate::workspace::normalize_sub_workspace(&path)?;
+    crate::workspace::resolve_sub_workspace(&root, &normalized, true)?;
+    Ok(normalized)
 }
 
 /// Read a text file, optionally sliced to a 1-based line range.
@@ -824,6 +929,33 @@ mod tests {
         assert!(decode_paste("").is_err());
         assert!(decode_paste("not base64 !!").is_err());
         assert!(decode_paste(&"A".repeat(MAX_PASTE_BASE64_LEN + 4)).is_err());
+    }
+
+    #[test]
+    fn a_sub_workspace_walk_root_is_spelled_like_the_workspace_root() {
+        let root = std::env::temp_dir().join(format!("sub-walk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let nested = root.join("project").join("src");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(nested.join("App.tsx"), "x").unwrap();
+
+        // The `@` list of a pinned conversation walks the folder itself, and
+        // every entry still carries a workspace-relative path.
+        let walk_root = listing_root(&root, Some("project"));
+        assert_eq!(walk_root, root.join("project"));
+        assert_eq!(
+            relative_path_of(&root, &walk_root.join("src").join("App.tsx")).as_deref(),
+            Some("project/src/App.tsx")
+        );
+        // A name that is not a folder, and no name at all, stay on the workspace.
+        assert_eq!(listing_root(&root, Some("nope")), root);
+        assert_eq!(listing_root(&root, Some("  ")), root);
+        assert_eq!(listing_root(&root, None), root);
+        // `.data` is never offered as a sub-workspace.
+        std::fs::create_dir_all(root.join(".data").join("tmp")).unwrap();
+        assert_eq!(listing_root(&root, Some(".data")), root);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

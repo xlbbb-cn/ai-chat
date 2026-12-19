@@ -151,6 +151,7 @@ static CARDS: Mutex<Vec<NotifyCard>> = Mutex::new(Vec::new());
 /// itself is transient (it leaves the stack on its own), but what happened
 /// while the user was away should stay readable from the menu.
 #[derive(Clone)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) struct RecentCard {
     pub card_id: u64,
     pub title: String,
@@ -172,6 +173,7 @@ fn remember_recent(recent: &mut VecDeque<RecentCard>, card: RecentCard) {
 }
 
 /// The cards shown so far, newest first — the menu bar's recent-alert rows.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn recent_cards() -> Vec<RecentCard> {
     crate::util::lock_recover(&RECENT).iter().rev().cloned().collect()
 }

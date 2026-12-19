@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, laz
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, onPluginUi, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, loadSessionMessagePage, getActiveTodoList, newTurnId } from "./api";
+import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, onPluginUi, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, loadSessionMessagePage, getActiveTodoList, newTurnId, listWorkspaceDirs, createWorkspaceFolder, getSessionSubWorkspace } from "./api";
 import type { SessionActivityView } from "./api";
 import { applyChatBackground, applyGlassEffect, applyTheme } from "./utils/theme";
 import { isStartupMaintenanceBusy, useStartupVeil } from "./hooks/useStartupVeil";
@@ -63,6 +63,7 @@ import { StartScreen } from "./components/StartScreen";
 import { FileMentionPopup } from "./components/FileMentionPopup";
 import { SlashMentionPopup } from "./components/SlashMentionPopup";
 import { AgentMentionPopup } from "./components/AgentMentionPopup";
+import { SubWorkspacePopup } from "./components/SubWorkspacePopup";
 import type {
   AppConfig,
   Message,
@@ -123,6 +124,15 @@ import { activeSlashQuery, scoreSkillOption, toSkillOptions } from "./slashMenti
 import type { SkillMentionOption } from "./slashMention";
 import { activeAgentQuery, hasAgentToken, scoreAgentMention } from "./agentMention";
 import type { AgentMentionOption } from "./agentMention";
+import {
+  activeSubWorkspaceQuery,
+  firstSubWorkspaceToken,
+  hasSubWorkspaceToken,
+  isSubWorkspaceQueryValid,
+  rankSubWorkspaceOptions,
+  stripSubWorkspaceTokens,
+} from "./subWorkspaceMention";
+import type { SubWorkspaceOption } from "./subWorkspaceMention";
 import { isGenerationStopped, normalizeLocale, t, useI18n } from "./i18n";
 import { formatCountdown } from "./utils/time";
 import { reasoningDepthSupport } from "./utils/modelMetadata";
@@ -581,6 +591,8 @@ function wrapIndex(value: number, size: number): number {
 const SKILL_MENTIONS_TTL_MS = 15_000;
 /** How long the `+agent` popup trusts its cached sub-agent roster. */
 const AGENT_MENTIONS_TTL_MS = 15_000;
+/** How long the `#` popup trusts its cached folder listing. */
+const WORKSPACE_DIRS_TTL_MS = 15_000;
 
 interface MarkdownEditPayload {
   path: string;
@@ -647,6 +659,12 @@ export default function App() {
    * the measurement and make the two states oscillate.
    */
   const [composerMultiline, setComposerMultiline] = useState(false);
+  /**
+   * The folder the `@` list currently offers files from: the `#` token in the
+   * draft, else the session's frozen pin. A ref because the popup's loader
+   * reads it when the list is fetched, not as a render dependency.
+   */
+  const subWorkspaceScopeRef = useRef("");
   // The three composer popups (`@file`, `/skill`, `+agent`) share one state
   // machine — see `hooks/useMentionPopup.ts`. `start` is the index of the
   // trigger character; the whole token is replaced when an item is accepted.
@@ -663,7 +681,10 @@ export default function App() {
     [t],
   );
   const fileMention = useMentionPopup<WorkspaceFileEntry>({
-    load: listWorkspaceFiles,
+    // The `@` list only offers files inside the conversation's `#`
+    // sub-workspace (`subWorkspaceScopeRef`, kept in step below); the paths
+    // stay workspace-relative, so a mention reads back unchanged.
+    load: () => listWorkspaceFiles(subWorkspaceScopeRef.current || undefined),
     ttlMs: WORKSPACE_FILES_TTL_MS,
     detect: activeMentionQuery,
     blocked: () => streaming,
@@ -717,6 +738,49 @@ export default function App() {
     setEmbeddedAgents([]);
     setAgentMentionState({ open: false, query: "", start: 0 });
   }, []);
+  /**
+   * The `#` sub-workspace this conversation is pinned to (workspace-relative),
+   * or `""` for the whole workspace. A NEW conversation picks one in the
+   * composer; a restored one reads it back from `session_meta.sub_workspace`,
+   * where the first send froze it — it can never change afterwards.
+   */
+  const [pinnedSubWorkspace, setPinnedSubWorkspace] = useState("");
+  const subWorkspaceListFailed = useCallback(
+    (err: unknown) => setError(t("app.subWorkspace.listFailed", { error: String(err) })),
+    [t],
+  );
+  /**
+   * Composer `#` popup: picks the folder a **new** conversation works in.
+   * Blocked once the transcript has a reply or the session already carries a
+   * frozen folder — the backend freezes it on the first send, so offering the
+   * picker afterwards would promise a change it ignores.
+   */
+  const subWorkspace = useMentionPopup<SubWorkspaceOption>({
+    load: listWorkspaceDirs,
+    ttlMs: WORKSPACE_DIRS_TTL_MS,
+    detect: activeSubWorkspaceQuery,
+    blocked: () =>
+      streaming ||
+      backupExporting ||
+      messages.length > 0 ||
+      pinnedSubWorkspace !== "",
+    onError: subWorkspaceListFailed,
+  });
+  const subWorkspaceState = subWorkspace.state;
+  const setSubWorkspaceState = subWorkspace.setState;
+  const subWorkspaceIndex = subWorkspace.index;
+  const setSubWorkspaceIndex = subWorkspace.setIndex;
+  const subWorkspaceOptions = subWorkspace.options;
+  const subWorkspaceLoading = subWorkspace.loading;
+  /** What the `@` list is scoped to right now: the draft's `#token`, else the pin. */
+  const subWorkspaceScope = firstSubWorkspaceToken(input) || pinnedSubWorkspace;
+  const invalidateWorkspaceFiles = fileMention.invalidate;
+  useEffect(() => {
+    subWorkspaceScopeRef.current = subWorkspaceScope;
+    // The `@` list is scoped to that folder: a cached whole-workspace listing
+    // must not outlive the change.
+    invalidateWorkspaceFiles();
+  }, [subWorkspaceScope, invalidateWorkspaceFiles]);
   const [streaming, setStreaming] = useState(false);
   /**
    * The empty-state smiley's silent maintenance pass. `running` is driven by
@@ -778,6 +842,9 @@ export default function App() {
     setPendingRetryMessageId(null);
     setDreamResult(null);
     resetEmbeddedAgents();
+    // A `#` sub-workspace belongs to the conversation it was chosen for.
+    setPinnedSubWorkspace("");
+    setSubWorkspaceState({ open: false, query: "", start: 0 });
     // Turn-scoped leftovers belong to the conversation being left: the backend
     // drops queued injections when the turn's window closes, and an auto
     // prompt must never fire inside the fresh session. (With `pendingAutoPrompts`
@@ -3017,6 +3084,25 @@ export default function App() {
     };
   }, [sessionId, pinModel]);
 
+  // ── Multi-session: the `#` sub-workspace a restored conversation works in ──
+  // The composer's choice is per-window state, so a conversation reopened after
+  // a restart has no other way to learn the folder its first send froze — and
+  // without it the `@` list would offer the whole workspace again.
+  useEffect(() => {
+    let cancelled = false;
+    void getSessionSubWorkspace(sessionId)
+      .then((folder) => {
+        if (cancelled) return;
+        setPinnedSubWorkspace(folder ?? "");
+      })
+      .catch(() => {
+        // A missing answer only means the conversation keeps the whole workspace.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId]);
+
   /**
    * Answer the pending approval. The backend matches the request id to its one
    * blocked tool call and ignores a stale id, so a late answer cannot approve
@@ -4656,6 +4742,21 @@ export default function App() {
             .map((agent) => agent.id)
         : undefined;
 
+    // The composer `#` sub-workspace travels with that same first send: the
+    // backend freezes it into `session_meta.sub_workspace` by first write, and
+    // every later turn reads the stored folder instead. A token the user
+    // deleted from the draft is no longer a choice.
+    const draftSubWorkspace = firstSubWorkspaceToken(messageText);
+    const subWorkspaceForSend =
+      !autoResume &&
+      !messages.some((m) => m.role === "assistant") &&
+      hasSubWorkspaceToken(messageText, draftSubWorkspace)
+        ? draftSubWorkspace
+        : undefined;
+    // Remember it here too: the draft is cleared below, and the `@` list has to
+    // keep offering files from that folder for the rest of the conversation.
+    if (subWorkspaceForSend) setPinnedSubWorkspace(subWorkspaceForSend);
+
     // A mention the model cannot read arrives as a path only (see
     // `resolveFileMentions`): the token alone would invite a guess, so the
     // hand-off paragraph tells the assistant to parse the file with a tool and
@@ -4989,7 +5090,7 @@ export default function App() {
         setStreaming(false);
         cleanupRef.current = null;
       },
-    }, useAgentsEnabled, autoPlanEnabled, embeddedAgentIds, currentTurnIdRef, false, contextRowId);
+    }, useAgentsEnabled, autoPlanEnabled, embeddedAgentIds, currentTurnIdRef, false, contextRowId, subWorkspaceForSend);
 
     cleanupRef.current = cleanup;
     abandonTurnRef.current = cleanup.abandon;
@@ -5823,6 +5924,18 @@ export default function App() {
           if (item) acceptAgentMention(item);
         },
       },
+      {
+        open: subWorkspaceState.open,
+        count: subWorkspaceItems.length,
+        move: (delta: number) =>
+          setSubWorkspaceIndex((prev) =>
+            wrapIndex(prev + delta, subWorkspaceItems.length),
+          ),
+        accept: () => {
+          const item = subWorkspaceItems[subWorkspaceActiveIndex];
+          if (item) acceptSubWorkspace(item);
+        },
+      },
     ];
     const popup = popups.find((candidate) => candidate.open);
     if (popup) {
@@ -5831,6 +5944,7 @@ export default function App() {
         closeMention();
         closeSlash();
         closeAgentMention();
+        closeSubWorkspace();
         return;
       }
       if (popup.count > 0) {
@@ -6462,6 +6576,84 @@ export default function App() {
     [agentMentionOptions],
   );
 
+  // ─── Composer `#` sub-workspace ───────────────────────────────────────────
+
+  /**
+   * Folders the `#` popup offers, best first — the direct children of the
+   * typed prefix. When the query names a folder that does not exist yet, one
+   * extra row offers to create it (`create: true`).
+   */
+  const subWorkspaceItems = useMemo(() => {
+    if (!subWorkspaceState.open) return [];
+    const query = subWorkspaceState.query;
+    const known = subWorkspaceOptions ?? [];
+    const rows = rankSubWorkspaceOptions(known, query, MENTION_MAX_ITEMS);
+    const path = query.replace(/\/+$/, "");
+    if (
+      isSubWorkspaceQueryValid(query) &&
+      !known.some((option) => option.path === path) &&
+      rows.length < MENTION_MAX_ITEMS
+    ) {
+      rows.push({
+        path,
+        name: path.slice(path.lastIndexOf("/") + 1),
+        create: true,
+      });
+    }
+    return rows;
+  }, [subWorkspaceState.open, subWorkspaceState.query, subWorkspaceOptions]);
+
+  /** Index stays valid while the filtered list shrinks under the cursor. */
+  const subWorkspaceActiveIndex = Math.min(
+    subWorkspaceIndex,
+    Math.max(0, subWorkspaceItems.length - 1),
+  );
+
+  const closeSubWorkspace = subWorkspace.close;
+  const syncSubWorkspaceFromInput = subWorkspace.sync;
+
+  /**
+   * Insert `#<path>` for `item`, creating the folder first when the row was
+   * the "new folder" one. A conversation has one sub-workspace, so an older
+   * `#token` elsewhere in the draft is dropped.
+   */
+  const acceptSubWorkspace = useCallback(
+    (item: SubWorkspaceOption) => {
+      const el = textareaRef.current;
+      const start = subWorkspaceState.start;
+      void (async () => {
+        let path = item.path;
+        if (item.create) {
+          try {
+            path = await createWorkspaceFolder(item.path);
+          } catch (err) {
+            setError(
+              t("app.subWorkspace.createFailed", { path: item.path, error: String(err) }),
+            );
+            closeSubWorkspace();
+            return;
+          }
+        }
+        const token = `#${path}`;
+        // The whole `#query` run is replaced, not just the part before the
+        // caret — the caret can sit inside the token (a click or an arrow key).
+        let end = start + 1;
+        while (end < input.length && !/[\s@#]/.test(input[end])) end += 1;
+        const before = stripSubWorkspaceTokens(input.slice(0, start));
+        const after = stripSubWorkspaceTokens(input.slice(end));
+        const suffix = after === "" || /^\s/.test(after) ? "" : " ";
+        setInput(`${before}${token}${suffix}${after}`);
+        closeSubWorkspace();
+        requestAnimationFrame(() => {
+          const position = before.length + token.length + suffix.length;
+          el?.focus();
+          el?.setSelectionRange(position, position);
+        });
+      })();
+    },
+    [subWorkspaceState.start, closeSubWorkspace, input, t],
+  );
+
   /**
    * Insert a trigger character at the caret and open the picker it stands for.
    *
@@ -6471,7 +6663,7 @@ export default function App() {
    * popup query, the caret reset and the acceptance rules stay in one place.
    */
   const insertComposerTrigger = useCallback(
-    (trigger: "@" | "/" | "+") => {
+    (trigger: "@" | "/" | "+" | "#") => {
       const el = textareaRef.current;
       const caret = el?.selectionStart ?? input.length;
       const next = `${input.slice(0, caret)}${trigger}${input.slice(caret)}`;
@@ -6482,10 +6674,17 @@ export default function App() {
         el?.setSelectionRange(position, position);
         if (trigger === "@") syncMentionFromInput(next, position);
         else if (trigger === "/") syncSlashFromInput(next, position);
-        else syncAgentMentionFromInput(next, position);
+        else if (trigger === "+") syncAgentMentionFromInput(next, position);
+        else syncSubWorkspaceFromInput(next, position);
       });
     },
-    [input, syncAgentMentionFromInput, syncMentionFromInput, syncSlashFromInput],
+    [
+      input,
+      syncAgentMentionFromInput,
+      syncMentionFromInput,
+      syncSlashFromInput,
+      syncSubWorkspaceFromInput,
+    ],
   );
 
   // ─── Files pasted / dropped onto the composer ─────────────────────────────
@@ -7426,6 +7625,7 @@ export default function App() {
                   todosEnabled={todosToolEnabled}
                   skillNames={knownSkillNames}
                   agentTokens={knownAgentTokens}
+                  subWorkspace={subWorkspaceScope || undefined}
                 />
               </ChatMessageBoundary>
             )
@@ -7580,6 +7780,15 @@ export default function App() {
             className={`input-row${composerMultiline ? " composer-multiline" : ""}`}
             ref={inputRowRef}
           >
+            <SubWorkspacePopup
+              open={subWorkspaceState.open}
+              items={subWorkspaceItems}
+              activeIndex={subWorkspaceActiveIndex}
+              loading={subWorkspaceLoading}
+              query={subWorkspaceState.query}
+              onHover={setSubWorkspaceIndex}
+              onSelect={acceptSubWorkspace}
+            />
             <AgentMentionPopup
               open={agentMentionState.open}
               items={agentMentionItems}
@@ -7620,6 +7829,7 @@ export default function App() {
                 syncMentionFromInput(value, caret);
                 syncSlashFromInput(value, caret);
                 syncAgentMentionFromInput(value, caret);
+                syncSubWorkspaceFromInput(value, caret);
               }}
               onKeyDown={handleKeyDown}
               onFocus={requestTranscriptChunk}
@@ -7631,6 +7841,7 @@ export default function App() {
                 closeMention();
                 closeSlash();
                 closeAgentMention();
+                closeSubWorkspace();
               }}
               placeholder={composerBusy ? t("app.injections.placeholder") : t("app.inputPlaceholder")}
               // Stays usable while a reply streams: Enter then adds the text to
@@ -7669,6 +7880,19 @@ export default function App() {
                   >
                     <span className="composer-tool-glyph" aria-hidden="true">+</span>
                     <span className="composer-tool-label">{t("app.composer.toolAgent")}</span>
+                  </button>
+                )}
+                {/* The sub-workspace exists before the first send only: the
+                    backend freezes it then, so a conversation that already
+                    carries one cannot move. */}
+                {!streaming && messages.length === 0 && !pinnedSubWorkspace && (
+                  <button
+                    type="button"
+                    className="composer-tool"
+                    onClick={() => insertComposerTrigger("#")}
+                  >
+                    <span className="composer-tool-glyph" aria-hidden="true">#</span>
+                    <span className="composer-tool-label">{t("app.composer.toolWorkspace")}</span>
                   </button>
                 )}
               </div>

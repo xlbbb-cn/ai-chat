@@ -239,6 +239,17 @@ const en = {
         "No enabled llm sub-agent with a system prompt — enable one in the Sub Agents panel.",
       listFailed: "Could not list sub-agents: {error}",
     },
+    subWorkspace: {
+      title: "Choose a sub-workspace",
+      hint: "↑↓ choose · Enter/Tab insert · Esc close · new sessions only",
+      loading: "Loading workspace folders…",
+      noMatches: "No folder matches “{query}”.",
+      noFolders: "No folder to offer; type a name to create one.",
+      create: "New folder",
+      createTitle: "Create {path} and use it for this conversation",
+      createFailed: "Could not create the folder {path}: {error}",
+      listFailed: "Could not list workspace folders: {error}",
+    },
     attachmentUnsupported:
       "{names}: {model} cannot read this format; only the path is handed over.",
     composer: {
@@ -253,13 +264,15 @@ const en = {
       toolFile: "File",
       toolSkill: "Skill",
       toolAgent: "Agent",
+      toolWorkspace: "Folder",
     },
     messageRenderFailed: "This message could not be rendered: {error}",
     interfaceCrashed: "The interface stopped drawing",
     interfaceCrashedHint:
       "Something outside a message threw while the window was rendering, so the whole interface was taken down to keep the session intact. Nothing is lost — the conversation is stored; reload to draw it again.",
     reloadWindow: "Reload window",
-    inputPlaceholder: "Type a message… (@ file, / skill, Enter to send)",
+    inputPlaceholder:
+      "Type a message… (@ file, / skill, # sub-workspace, Enter to send)",
     injections: {
       title: "Added mid-turn",
       queued: "Waiting to be delivered",

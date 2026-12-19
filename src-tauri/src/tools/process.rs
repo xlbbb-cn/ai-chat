@@ -64,7 +64,10 @@ fn utf16_units_be(bytes: &[u8]) -> Vec<u16> {
         .collect()
 }
 
+// Only the test build decodes with an explicit code-page order; a shipping
+// build decodes through `decode_process_bytes` and never names this alias.
 #[cfg(windows)]
+#[cfg_attr(not(test), allow(unused_imports))]
 pub(super) use crate::platform::decode_with_code_pages as decode_windows_process_bytes_with_code_pages;
 
 fn format_process_output(output: std::process::Output, hint: OutputDecodeHint) -> ToolResult {

@@ -497,6 +497,11 @@ pub(crate) async fn chat_completion(
     // (on), so an old client keeps planning exactly as before.
     auto_plan: Option<bool>,
     embedded_agent_ids: Option<Vec<String>>,
+    // Composer `#` sub-workspace for a session's FIRST turn: the folder this
+    // conversation's file tools are confined to. Frozen into
+    // `session_meta.sub_workspace` by the first send and read back by every
+    // later turn, so a hand-crafted later call cannot widen or move it.
+    sub_workspace: Option<String>,
     // Id the UI minted for this turn. Echoed on every `chat-*` event so a turn
     // that is still winding down after Stop cannot drive the turn that
     // replaced it.
@@ -573,6 +578,7 @@ pub(crate) async fn chat_completion(
         use_agents,
         auto_plan,
         embedded_agent_ids,
+        sub_workspace,
         turn,
     ));
     Ok(StartOutcome::Started { turn_id })
@@ -591,6 +597,7 @@ async fn run_turn_task(
     use_agents: Option<bool>,
     auto_plan: Option<bool>,
     embedded_agent_ids: Option<Vec<String>>,
+    sub_workspace: Option<String>,
     turn: std::sync::Arc<crate::turn::LlmTurn>,
 ) {
     let state = app.state::<AppState>();
@@ -668,6 +675,70 @@ async fn run_turn_task(
                 "WARN",
                 format!("ignored embedded roles on a non-first turn: session_id={session_id}"),
             );
+        }
+    }
+
+    // The composer `#` sub-workspace is frozen by the same rule, but by
+    // *first write* rather than by turn index: a session that already carries
+    // one keeps it for good (the folder is part of the conversation, like the
+    // model pin and the embedded roles), so a retried send, a restored window
+    // or a hand-crafted call cannot move a conversation into another folder.
+    // A bad name is reported and the session simply keeps the whole workspace
+    // — a storage or validation failure must not fail the user's turn.
+    if let Some(requested) = sub_workspace
+        .as_deref()
+        .map(|value| value.trim().replace('\\', "/"))
+        .map(|value| value.trim_matches('/').to_string())
+        .filter(|value| !value.is_empty())
+    {
+        let pinned = state
+            .db
+            .lock()
+            .ok()
+            .and_then(|db| db::get_sub_workspace(&db, &session_id));
+        match pinned {
+            Some(current) => log_event(
+                &state,
+                "WARN",
+                format!(
+                    "ignored a sub-workspace change on a pinned session: session_id={session_id}, pinned={current}, requested={requested}"
+                ),
+            ),
+            None => {
+                let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
+                match crate::workspace::resolve_sub_workspace(&workspace_dir, &requested, true) {
+                    Ok(_) => {
+                        let stored = state
+                            .db
+                            .lock()
+                            .map_err(|_| "database lock poisoned".to_string())
+                            .and_then(|db| db::set_sub_workspace(&db, &session_id, &requested));
+                        match stored {
+                            Ok(()) => log_event(
+                                &state,
+                                "INFO",
+                                format!(
+                                    "session sub-workspace pinned: session_id={session_id}, folder={requested}"
+                                ),
+                            ),
+                            Err(err) => log_event(
+                                &state,
+                                "WARN",
+                                format!(
+                                    "could not store the sub-workspace: session_id={session_id}, error={err}"
+                                ),
+                            ),
+                        }
+                    }
+                    Err(err) => log_event(
+                        &state,
+                        "WARN",
+                        format!(
+                            "ignored an unusable sub-workspace: session_id={session_id}, folder={requested}, error={err}"
+                        ),
+                    ),
+                }
+            }
         }
     }
 

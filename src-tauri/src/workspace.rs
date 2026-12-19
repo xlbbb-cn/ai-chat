@@ -464,6 +464,86 @@ pub fn resolve_startup_workspace(configured: Option<&Path>, default: PathBuf) ->
     }
 }
 
+/// Resolve one session's `#` sub-workspace — the folder inside the workspace
+/// that confines that conversation's file tools.
+///
+/// `relative` is the token the composer inserted (`#project`, `#workspace/app`):
+/// `/`- or `\`-separated and workspace-relative. Only plain components are
+/// accepted, so an absolute path, a `..` climb, a `.` segment and the
+/// application's own `.data` state are refused outright — a sub-workspace is a
+/// place inside the workspace, never a way out of it (nor a way into the
+/// state directory that belongs to the workspace as a whole).
+///
+/// The folder need not exist yet: `create` decides whether it is made (the
+/// composer's "new folder" row creates it, a restored session just resolves
+/// it). `.data` is deliberately never part of a sub-workspace: the workspace
+/// keeps one shared `.data` (skills, memory, todos, the database), and a
+/// conversation pinned to a sub-workspace reads the very same one.
+pub fn normalize_sub_workspace(relative: &str) -> Result<String, String> {
+    // A trailing separator is harmless (`#project/`); a leading one is not — it
+    // would turn an absolute path into a relative one.
+    let trimmed = relative.trim().replace('\\', "/");
+    let trimmed = trimmed.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err("a sub-workspace needs a folder name".to_string());
+    }
+    let rel = Path::new(trimmed);
+    if !rel
+        .components()
+        .all(|component| matches!(component, std::path::Component::Normal(_)))
+    {
+        return Err(format!(
+            "sub-workspace '{relative}' must be a plain relative folder inside the workspace"
+        ));
+    }
+    if rel
+        .components()
+        .next()
+        .map(|component| component.as_os_str() == DATA_DIR)
+        .unwrap_or(false)
+    {
+        return Err(format!(
+            "sub-workspace '{relative}' cannot be the application's {DATA_DIR} directory"
+        ));
+    }
+    // The `/`-joined spelling is the one stored in `session_meta.sub_workspace`
+    // and the one a `@` mention carries.
+    Ok(rel
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/"))
+}
+
+pub fn resolve_sub_workspace(
+    workspace_dir: &Path,
+    relative: &str,
+    create: bool,
+) -> Result<PathBuf, String> {
+    let normalized = normalize_sub_workspace(relative)?;
+    if create {
+        std::fs::create_dir_all(workspace_dir.join(&normalized))
+            .map_err(|e| format!("could not create the folder '{relative}': {e}"))?;
+    }
+    crate::tools::resolve_safe_path(workspace_dir, &normalized)
+        .map_err(|e| format!("sub-workspace '{relative}': {e}"))
+}
+
+/// The sandbox root of one conversation's file tools.
+///
+/// `None` when the session is not pinned to a sub-workspace (the column is
+/// empty, or the stored folder no longer resolves) — the whole workspace is
+/// then the root, which is the behaviour every conversation had before `#`
+/// existed.
+pub fn session_sandbox(
+    workspace_dir: &Path,
+    db: &rusqlite::Connection,
+    session_id: &str,
+) -> Option<PathBuf> {
+    let relative = crate::db::get_sub_workspace(db, session_id)?;
+    resolve_sub_workspace(workspace_dir, &relative, false).ok()
+}
+
 /// Hide the workspace state directory (`platform::mark_hidden`).
 fn mark_hidden(path: &Path) {
     crate::platform::mark_hidden(path);
@@ -662,6 +742,50 @@ mod tests {
         // Empty content is a legitimate write, not a delete.
         assert_eq!(write_atomic(&file, b"").unwrap(), WriteOutcome::Atomic);
         assert_eq!(std::fs::metadata(&file).unwrap().len(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A `#` sub-workspace is a plain folder inside the workspace: nested names
+    /// resolve, the folder is created on demand, and anything that could step
+    /// outside (or into the app's shared `.data`) is refused.
+    #[test]
+    fn resolve_sub_workspace_stays_inside_the_workspace() {
+        let root = scratch("sub-workspace");
+        let workspace = root.join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+
+        // A nested name resolves and is created when asked for.
+        let nested = resolve_sub_workspace(&workspace, "workspace/project", true).unwrap();
+        assert!(nested.is_dir(), "create=true must make the folder");
+        assert!(nested.starts_with(std::fs::canonicalize(&workspace).unwrap()));
+
+        // Without `create` the folder is only resolved.
+        let resolved = resolve_sub_workspace(&workspace, "later/on", false).unwrap();
+        assert!(!resolved.exists());
+
+        // A backslash spelling and surrounding slashes are the same folder.
+        let spelled = resolve_sub_workspace(&workspace, "workspace\\project/", false).unwrap();
+        assert_eq!(spelled, nested);
+
+        // Absolute paths, `..` and `.` segments are not sub-workspaces.
+        for bad in [
+            "",
+            "   ",
+            ".",
+            "..",
+            "../elsewhere",
+            "workspace/../..",
+            "/abs/path",
+            "//server/share",
+            ".data",
+            ".data/skills",
+        ] {
+            assert!(
+                resolve_sub_workspace(&workspace, bad, false).is_err(),
+                "'{bad}' must not resolve as a sub-workspace"
+            );
+        }
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

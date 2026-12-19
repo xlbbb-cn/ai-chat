@@ -755,6 +755,7 @@ pub(crate) fn list_history_sessions(
 ///
 /// The caller is the macOS menu bar menu, which names the running
 /// conversations; it reads at most a few rows per conversation, never a list.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn session_label(conn: &Connection, session_id: &str) -> Option<String> {
     let title = conn
         .query_row(
@@ -789,6 +790,7 @@ pub(crate) fn session_label(conn: &Connection, session_id: &str) -> Option<Strin
 
 /// Whitespace-collapse a label to one line (menu rows and tooltips are single
 /// line: a pasted multi-line message would otherwise break the row).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn flatten_label(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -1582,6 +1584,9 @@ pub(crate) fn fork_session(
     // A fork is a copy of the conversation, so it inherits the roles embedded
     // at its first send and keeps answering in the same voice.
     copy_embedded_roles(&tx, &source_session_id, &new_session_id)?;
+    // Same for the composer `#` sub-workspace: the branch keeps working in the
+    // folder the conversation was pinned to.
+    copy_sub_workspace(&tx, &source_session_id, &new_session_id)?;
     // Same for the pinned model: the fork continues the transcript, so it
     // continues on the model that transcript was built for — otherwise its next
     // turn looks like a mid-session switch and pays a cold re-prefill.
@@ -1604,6 +1609,9 @@ pub struct SessionMeta {
     pub title: Option<String>,
     pub favorite: bool,
     pub archived: bool,
+    /// The session's frozen `#` sub-workspace (workspace-relative, `""` when the
+    /// conversation uses the whole workspace).
+    pub sub_workspace: String,
 }
 
 /// One sub-agent role embedded into a chat session with `+agent`.
@@ -1673,6 +1681,51 @@ pub fn copy_embedded_roles(db: &Connection, from: &str, to: &str) -> Result<(), 
     set_embedded_roles(db, to, &roles)
 }
 
+/// The composer `#` sub-workspace this session is confined to, or `None` when
+/// the session uses the whole workspace (the column's lazy-ALTER default).
+///
+/// The value is a workspace-relative folder with `/` separators. It is written
+/// once, by the session's first send, and never changes afterwards.
+pub fn get_sub_workspace(db: &Connection, session_id: &str) -> Option<String> {
+    let raw: Option<String> = db
+        .query_row(
+            "SELECT sub_workspace FROM session_meta WHERE session_id = ?1",
+            rusqlite::params![session_id],
+            |row| row.get(0),
+        )
+        .ok();
+    raw.filter(|path| !path.trim().is_empty())
+}
+
+/// Freeze a session's sub-workspace, creating its meta row when needed (like
+/// `set_embedded_roles`). Title/favorite/archived/roles are left untouched.
+pub fn set_sub_workspace(db: &Connection, session_id: &str, path: &str) -> Result<(), String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    db.execute(
+        "INSERT OR IGNORE INTO session_meta (session_id) VALUES (?1)",
+        rusqlite::params![session_id],
+    )
+    .map_err(|e| e.to_string())?;
+    db.execute(
+        "UPDATE session_meta SET sub_workspace = ?2 WHERE session_id = ?1",
+        rusqlite::params![session_id, trimmed],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Carry the sub-workspace across when a session is forked: the branch is the
+/// same conversation continuing in the same folder.
+pub fn copy_sub_workspace(db: &Connection, from: &str, to: &str) -> Result<(), String> {
+    match get_sub_workspace(db, from) {
+        Some(path) => set_sub_workspace(db, to, &path),
+        None => Ok(()),
+    }
+}
+
 /// The model a conversation is pinned to, or `None` when it never sent a turn
 /// (or its row predates the column).
 pub fn get_session_model(db: &Connection, session_id: &str) -> Option<String> {
@@ -1721,7 +1774,9 @@ pub(crate) fn list_session_meta(
 ) -> Result<Vec<SessionMeta>, String> {
     let db = lock_db(&state);
     let mut stmt = db
-        .prepare("SELECT session_id, title, favorite, archived FROM session_meta")
+        .prepare(
+            "SELECT session_id, title, favorite, archived, sub_workspace FROM session_meta",
+        )
         .map_err(|e| e.to_string())?;
     let metas = stmt
         .query_map([], |row| {
@@ -1730,6 +1785,7 @@ pub(crate) fn list_session_meta(
                 title: row.get(1)?,
                 favorite: row.get::<_, i64>(2)? != 0,
                 archived: row.get::<_, i64>(3)? != 0,
+                sub_workspace: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
             })
         })
         .map_err(|e| e.to_string())?

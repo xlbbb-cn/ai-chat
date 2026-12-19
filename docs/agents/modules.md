@@ -37,6 +37,9 @@ src/                       # React 19 + TS frontend
   utils/settingsTheme.ts   # palette / glass / voice option tables for SettingsPanel
   utils/settingsModels.ts  # model-list merge, header and limit-input normalisers
                            # for SettingsPanel; pure functions, unit-tested
+  subWorkspaceMention.ts   # composer `#folder` token: detector, ranking, the
+                           #   "new folder" validity rule, token strip/read;
+                           #   pure, tested in `subWorkspaceMention.test.ts`
   pacing.ts                # human typing rhythm for streamed reply tokens
                            # (the voice layer's transcript half)
   bubbles.ts               # `¶` → two or three message bubbles in one reply
@@ -197,7 +200,8 @@ src-tauri/
     memory/                #   memory tool: mod.rs, entry, load, hint, write, consolidate,
                            #     sweep, gate (admission gate), trace (per-turn structured trace),
                            #     handler, panel (session/user/repo + "all" fan-out)
-    file_actions.rs        #   file_actions handler, backups, diff compare
+    file_actions.rs        #   file_actions handler, backups, diff compare, and the
+                           #     session's `#` sub-workspace sandbox
     patch.rs               #   LLM-hardened unified patch parser/applier
     paths.rs               #   workspace sandbox + shell cwd validation
     process.rs             #   command building, run_command, child output decoding
@@ -280,3 +284,6 @@ docs/                      # docs/ itself is not published; only docs/site/ is
   [`turn-policy.md`](turn-policy.md#tools--dangerous-commands).
 - Composer attachments (`@` files, paste / drop, PDF mentions) and the voice
   humanization switch: [`turn-policy.md`](turn-policy.md#composer-attachments-paste--drop).
+- The composer's `#` sub-workspace — what it pins, what it confines, and why the
+  workspace keeps one shared `.data`: the "Composer # sub-workspace" bullet in
+  [`architecture.md`](architecture.md).

@@ -237,6 +237,7 @@ pub(crate) fn command_exists(cmd: &str) -> bool {
 
 /// Whether the user's login shell resolves `cmd` (Unix only; `false` on
 /// Windows). The pre-flight check of a stdio MCP server's command.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn command_exists_via_login_shell(cmd: &str) -> bool {
     #[cfg(unix)]
     {
@@ -306,6 +307,7 @@ pub(crate) fn decode_native(bytes: &[u8], hint: DecodeHint) -> Option<String> {
 /// Windows code-page decode with an explicit code-page order (tests pin GBK
 /// this way); `None` on platforms without code pages.
 #[cfg(windows)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn decode_with_code_pages(bytes: &[u8], code_pages: &[u32]) -> Option<String> {
     os::process::decode_with_code_pages(bytes, code_pages)
 }

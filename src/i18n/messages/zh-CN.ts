@@ -205,6 +205,17 @@ const zhCN: Messages = {
         "没有已启用且带系统提示词的 llm 子 agent，请先在子 agent 面板启用。",
       listFailed: "无法列出子 agent：{error}",
     },
+    subWorkspace: {
+      title: "选择子工作区",
+      hint: "↑↓ 选择 · Enter/Tab 插入 · Esc 关闭 · 仅新会话可用",
+      loading: "正在读取工作区文件夹…",
+      noMatches: "没有匹配“{query}”的文件夹。",
+      noFolders: "工作区里没有可选的文件夹，输入名称即可新建。",
+      create: "新建文件夹",
+      createTitle: "新建文件夹 {path} 并作为本次会话的工作区",
+      createFailed: "无法新建文件夹 {path}：{error}",
+      listFailed: "无法列出工作区文件夹：{error}",
+    },
     attachmentUnsupported:
       "{names}：{model} 读不了这种格式，只把路径交给助手。",
     composer: {
@@ -218,13 +229,15 @@ const zhCN: Messages = {
       toolFile: "引用文件",
       toolSkill: "调用技能",
       toolAgent: "智能体",
+      toolWorkspace: "子工作区",
     },
     messageRenderFailed: "这条消息无法渲染：{error}",
     interfaceCrashed: "界面渲染中断",
     interfaceCrashedHint:
       "窗口渲染时，消息之外的地方抛出了错误，界面被整体卸载以保住会话。内容没有丢失（会话已保存），重新加载即可继续。",
     reloadWindow: "重新加载窗口",
-    inputPlaceholder: "输入消息…（@ 引用文件，/ 调用技能，Enter 发送）",
+    inputPlaceholder:
+      "输入消息…（@ 引用文件，/ 调用技能，# 选子工作区，Enter 发送）",
     injections: {
       title: "本轮内追加",
       queued: "等待送达",

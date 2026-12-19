@@ -25,6 +25,11 @@ pub(crate) async fn chat_completion(
     use_agents: Option<bool>,
     auto_plan: Option<bool>,
     embedded_agent_ids: Option<Vec<String>>,
+    // Composer `#` sub-workspace of a NEW conversation: the folder this
+    // session's file tools are confined to. The backend freezes it on the
+    // session's first send (`session_meta.sub_workspace`); later turns pass
+    // nothing and read the stored folder instead.
+    sub_workspace: Option<String>,
     turn_id: Option<String>,
     // Where this turn's context ends in the stored transcript: the user row the
     // window has just written. `Some` means the backend reads the conversation
@@ -44,6 +49,7 @@ pub(crate) async fn chat_completion(
         use_agents,
         auto_plan,
         embedded_agent_ids,
+        sub_workspace,
         turn_id,
         context_row_id,
         // The webview's own turn: a Send in that conversation starts over.
@@ -71,6 +77,27 @@ pub(crate) async fn get_session_model(
             .lock()
             .ok()
             .and_then(|db| crate::db::get_session_model(&db, &session_id))
+    })
+    .await
+}
+
+/// The composer `#` sub-workspace a conversation is pinned to (workspace
+/// relative), or `null` when it uses the whole workspace.
+///
+/// A reopened conversation has no other way to learn its own folder: the
+/// composer's choice lives in this window's state, which a restart drops. The
+/// value is read-only for the UI — it is frozen by the session's first send.
+#[tauri::command]
+pub(crate) async fn get_session_sub_workspace(
+    session_id: String,
+    app: AppHandle,
+) -> Option<String> {
+    crate::ipc::off_ui::db(&app, move |_, state| {
+        state
+            .db
+            .lock()
+            .ok()
+            .and_then(|db| crate::db::get_sub_workspace(&db, &session_id))
     })
     .await
 }

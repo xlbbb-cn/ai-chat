@@ -56,7 +56,7 @@ open_plugin_manager plugin_window_report
 run_injection_probe
 stop_serve_process cancel_timer snooze_timer
 reveal_update_file open_release_page
-save_pasted_file import_workspace_paths
+save_pasted_file import_workspace_paths create_workspace_folder
 """.split()
 
 # Reads that need a hand-written arm (another plugin's id, or credentials).
@@ -75,7 +75,7 @@ SPECIAL_ARMS = {
     "list_mcp_servers": "json_ok(redact_mcp_servers(crate::ipc::mcp::list_mcp_servers(caller.state()?)))",
     "load_session_messages": (
         "json_ok(paginate_history(crate::ipc::history::load_session_messages("
-        'args.req("session_id")?, caller.state()?), args))'
+        'args.req("session_id")?, caller.app()?.clone()).await, args))'
     ),
     "get_plugin_logs": (
         "json_ok(crate::ipc::plugins::get_plugin_logs("

@@ -31,7 +31,8 @@ fn test_conn() -> Connection {
             favorite INTEGER NOT NULL DEFAULT 0, \
             archived INTEGER NOT NULL DEFAULT 0, \
             embedded_roles TEXT NOT NULL DEFAULT '', \
-            model TEXT NOT NULL DEFAULT ''\
+            model TEXT NOT NULL DEFAULT '', \
+            sub_workspace TEXT NOT NULL DEFAULT ''\
         )",
         [],
     )
@@ -2130,6 +2131,50 @@ fn conversation_model_freezes_and_survives_meta_updates() {
     assert_eq!(get_session_model(&conn, "fork").as_deref(), Some("model-b"));
     copy_session_model(&conn, "plain", "other").unwrap();
     assert_eq!(get_session_model(&conn, "other"), None);
+}
+
+/// The composer `#` sub-workspace is written once and read back untouched by
+/// everything else in the meta row; a fork inherits it.
+#[test]
+fn sub_workspace_round_trips_and_copies_to_a_fork() {
+    let conn = test_conn();
+
+    // A session that never picked one (or predates the column) reads as none.
+    assert_eq!(get_sub_workspace(&conn, "s"), None);
+
+    set_sub_workspace(&conn, "s", "workspace/project").unwrap();
+    assert_eq!(
+        get_sub_workspace(&conn, "s").as_deref(),
+        Some("workspace/project")
+    );
+
+    // Title/favorite/roles updates must not clobber it.
+    conn.execute(
+        "UPDATE session_meta SET title = 'kept', favorite = 1 WHERE session_id = 's'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        get_sub_workspace(&conn, "s").as_deref(),
+        Some("workspace/project")
+    );
+
+    // A blank value never overwrites a pinned folder.
+    set_sub_workspace(&conn, "s", "   ").unwrap();
+    assert_eq!(
+        get_sub_workspace(&conn, "s").as_deref(),
+        Some("workspace/project")
+    );
+
+    // The branch continues in the same folder; forking an unpinned session
+    // leaves the target unpinned instead of inventing one.
+    copy_sub_workspace(&conn, "s", "fork").unwrap();
+    assert_eq!(
+        get_sub_workspace(&conn, "fork").as_deref(),
+        Some("workspace/project")
+    );
+    copy_sub_workspace(&conn, "plain", "other").unwrap();
+    assert_eq!(get_sub_workspace(&conn, "other"), None);
 }
 
 /// The Monitor must transfer a bounded preview per row, not the payload:

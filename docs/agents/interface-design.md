@@ -877,8 +877,8 @@ keep anchoring above the row in both states.
 
 #### Composer trigger strip (`.composer-tool`)
 
-The expanded composer's second line starts with `@` file, `/` skill and
-`+` agent. Each is a quiet text button: 12px `--c-muted` label, the character
+The expanded composer's second line starts with `@` file, `/` skill,
+`+` agent and `#` folder. Each is a quiet text button: 12px `--c-muted` label, the character
 itself as `--c-accent-text` ink at 13px/600, `min-height: 34px`,
 `padding: 4px 8px`, 4px radius, transparent at rest. Hover → `--c-hover` fill and
 a `--c-text` label; focus → a 1px `--c-accent-text` outline at a 1px offset.
@@ -888,14 +888,15 @@ carry the row.
 
 A button writes the character typing would have written and then hands over to
 the same `sync*` function (`insertComposerTrigger` in `App.tsx`), so the popup
-query, the caret reset and the acceptance rules stay in one place. `+` follows
-the popup's own gate and is absent once a turn exists.
+query, the caret reset and the acceptance rules stay in one place. `+` and `#`
+follow their popups' own gate and are absent once a turn exists (`#` also
+disappears once the conversation carries a frozen sub-workspace).
 
 **The strip exists only in the expanded state.** The single-line layout has a
 measured reference width (`row width − controls width − 6`); an extra inline
 element there would narrow the live field while the twin still measures the
 old width, and the composer could never return to one line. The resting field
-stays exactly as it was, and the placeholder teaches the same three
+stays exactly as it was, and the placeholder teaches the same four
 characters.
 
 #### Primary button while a turn runs (`send-btn`)
@@ -1160,30 +1161,34 @@ keyframe, which the same media query switches off.
   (`saturate(var(--glass-saturate))` added where the header tints its backdrop).
   Both tokens follow Settings → Appearance → Frosted glass.
 
-#### Composer mention popups (`@file`, `/skill`, `+agent`)
+#### Composer mention popups (`@file`, `/skill`, `+agent`, `#folder`)
 
-One surface, four triggers, one behaviour. `components/FileMentionPopup.css` owns
+One surface, five triggers, one behaviour. `components/FileMentionPopup.css` owns
 the frame — header, rows, active fill, empty state — and
 `components/FileMentionPopup.tsx` (`@file`, with a per-row outcome badge),
-`components/SlashMentionPopup.tsx` and
-`components/AgentMentionPopup.tsx` render those `.file-mention-*` classes.
+`components/SlashMentionPopup.tsx`,
+`components/AgentMentionPopup.tsx` and `components/SubWorkspacePopup.tsx`
+render those `.file-mention-*` classes.
 `SlashMentionPopup.css` may only add the skill glyph colour
-(`--c-accent-text`) and the left-to-right description row, and
-`AgentMentionPopup.css` the same two deltas plus the emoji badge box; neither
-may restate the frame.
+(`--c-accent-text`) and the left-to-right description row,
+`AgentMentionPopup.css` the same two deltas plus the emoji badge box, and
+`SubWorkspacePopup.css` the folder glyph colour, the right-to-left path and the
+bolder name of the "new folder" row; none may restate the frame.
 
 - Sits `bottom: calc(100% + 6px)` inside `.input-row`, full input width,
   `max-height: 240px` with its own scroll.
 - **Never takes focus.** A row accepts on `mousedown` + `preventDefault`, so the
   caret stays in the textarea and the popup is drivable by keyboard alone.
-- Keyboard contract, identical for all four: `↑` / `↓` move, `Enter` / `Tab`
+- Keyboard contract, identical for all five: `↑` / `↓` move, `Enter` / `Tab`
   accept, `Esc` dismisses. Only the active row wears the `--c-accent-soft` fill.
 - Row: 4px radius, transparent at rest, `--c-hover` on hover; name `--c-text`
   500, meta (path or description) `--c-muted` 11px, truncated, `margin-left: auto`.
 - **At most one popup is open** — the token grammars are mutually exclusive
   (`@` needs a word boundary and stops at whitespace/`@`/`#`; `/` needs a word boundary and
   no whitespace/`@`/`#`; `+` needs to open the line and the line may only hold
-  `+token` words), so no stacking rule is needed.
+  `+token` words; `#` needs a word boundary and neither a space nor another `#`
+  right after it, which is what keeps a Markdown heading, `C#` and the `#12` of
+  an `@file` line range out), so no stacking rule is needed.
 - **`@` has one token and three outcomes, decided on send.** The list is every
   expressible path, not only what the model can read: the send step attaches
   the bytes, converts the container to Markdown, or hands the assistant the path
@@ -1194,8 +1199,11 @@ may restate the frame.
   `/skill-name` token in the body for the model to
   resolve with `use_skill`; the `+` picker leaves a `+agent-token` the backend
   resolves into a session-scoped system-prompt snapshot (only in a conversation
-  with no history yet).
-- **All four close while a reply streams.** The composer is then an injection
+  with no history yet); the `#` picker leaves a `#folder` token that the backend
+  freezes into the session's sub-workspace — the folder this conversation's file
+  tools and `@` list are confined to — and it too is offered only before the
+  first send, because the folder can never change afterwards.
+- **All five close while a reply streams.** The composer is then an injection
   channel, and an injected token promises an attachment, a skill load or a role
   snapshot that injected text cannot carry.
 

@@ -239,6 +239,10 @@ pub(super) fn chat_send(caller: &Caller, args: &Args) -> Result<Value, String> {
             None,
             None,
             None,
+            // A plugin's turn runs in the whole workspace: the `#`
+            // sub-workspace is a composer choice, and a session that already
+            // carries one keeps reading it from `session_meta`.
+            None,
             Some(turn_for_task.clone()),
             // The bridge assembled the transcript itself above (`prepare_send`
             // just read it): hand it over rather than make the backend read the

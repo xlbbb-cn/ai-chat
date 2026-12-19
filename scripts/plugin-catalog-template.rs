@@ -333,6 +333,10 @@ mod tests {
             error: None,
             status: None,
             usage_meta: None,
+            reasoning_chars: None,
+            reasoning_peek: None,
+            tool_calls_digest: None,
+            tool_calls_last: None,
         }
     }
 

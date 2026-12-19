@@ -18,8 +18,29 @@ use tauri::State;
 #[tauri::command]
 pub(crate) async fn list_workspace_files(
     state: State<'_, AppState>,
+    // Narrows the `@` list to one folder: the `#` sub-workspace this
+    // conversation is pinned to. Omitted = the whole workspace.
+    under: Option<String>,
 ) -> Result<Vec<WorkspaceFileEntry>, String> {
-    crate::workspace_files::list_workspace_files(state).await
+    crate::workspace_files::list_workspace_files(state, under).await
+}
+
+/// Folders the composer's `#` popup can offer as a sub-workspace.
+#[tauri::command]
+pub(crate) async fn list_workspace_dirs(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::workspace_files::WorkspaceDirEntry>, String> {
+    crate::workspace_files::list_workspace_dirs(state).await
+}
+
+/// Create the sub-workspace folder the composer's `#` popup named (a no-op when
+/// it already exists) and return its workspace-relative path.
+#[tauri::command]
+pub(crate) async fn create_workspace_folder(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<String, String> {
+    crate::workspace_files::create_workspace_folder(state, path).await
 }
 
 #[tauri::command]

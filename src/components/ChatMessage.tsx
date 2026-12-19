@@ -83,6 +83,7 @@ import {
   hydrateLocalImages,
   highlightSkillMentions,
   highlightAgentMentions,
+  highlightSubWorkspaceMentions,
 } from "../utils/messageHighlights";
 import {
   useStreamedText,
@@ -277,6 +278,12 @@ interface Props {
    * arithmetic such as `2 + 2` and `C++` stays plain text.
    */
   agentTokens?: string[];
+  /**
+   * The `#` sub-workspace this conversation is pinned to (workspace-relative),
+   * or empty. A `#folder` token naming it is highlighted; any other `#` token —
+   * a Markdown heading, the line range of `@src/App.tsx#12` — stays as typed.
+   */
+  subWorkspace?: string;
   /** Session this message belongs to — the todo panel fetches its active list. */
   sessionId?: string;
   /**
@@ -360,6 +367,7 @@ function ChatMessageRow({
   backgroundWaiting,
   skillNames,
   agentTokens,
+  subWorkspace,
   sessionId,
   todoActive,
   todosEnabled = true,
@@ -624,6 +632,7 @@ function ChatMessageRow({
   const mountedStreamingRef = useRef(false);
   const appliedSkillNamesRef = useRef("");
   const appliedAgentTokensRef = useRef("");
+  const appliedSubWorkspaceRef = useRef("");
   const writingPenRef = useRef<HTMLSpanElement | null>(null);
   const writingStartRef = useRef(0);
   // Per-character reveal schedule. `starts[i]` is the absolute time at which
@@ -774,6 +783,7 @@ function ChatMessageRow({
         // A freshly painted body carries no `/skill` or `+agent` spans yet.
         appliedSkillNamesRef.current = "";
         appliedAgentTokensRef.current = "";
+        appliedSubWorkspaceRef.current = "";
       }
     }
 
@@ -797,6 +807,14 @@ function ChatMessageRow({
         highlightAgentMentions(el, new Set(agentTokens));
         appliedAgentTokensRef.current = key;
       }
+    }
+
+    // The pinned `#` sub-workspace is one token per conversation, so the key
+    // is the folder itself; a restored transcript paints it as soon as the
+    // session's pin is known.
+    if (isUser && subWorkspace && subWorkspace !== appliedSubWorkspaceRef.current) {
+      highlightSubWorkspaceMentions(el, new Set([subWorkspace]));
+      appliedSubWorkspaceRef.current = subWorkspace;
     }
 
     // Pen: visible for the whole live turn, pinned to the typewriter's tail.

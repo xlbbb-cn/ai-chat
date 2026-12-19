@@ -45,9 +45,42 @@ export async function forgetWorkspace(workspacePath: string): Promise<void> {
 /**
  * Files the composer's `@` mention popup can offer (hidden files and
  * `.gitignore`d entries are already filtered out by the backend).
+ *
+ * `under` narrows the list to one folder — the `#` sub-workspace this
+ * conversation is pinned to, which is the only place its files may come from.
+ * The returned paths stay workspace-relative either way
+ * (`project/src/App.tsx`), so a mention reads back through the same
+ * `readWorkspaceFileRange` path as one picked from the whole workspace.
  */
-export async function listWorkspaceFiles(): Promise<WorkspaceFileEntry[]> {
-  return invoke("list_workspace_files");
+export async function listWorkspaceFiles(
+  under?: string,
+): Promise<WorkspaceFileEntry[]> {
+  return invoke("list_workspace_files", { under: under ?? null });
+}
+
+/**
+ * Folders the composer's `#` popup can offer as a sub-workspace.
+ *
+ * The backend applies the same filters as the file list, so `.data`, `target`
+ * and `node_modules` are never offered as a conversation folder.
+ */
+export interface WorkspaceDirEntry {
+  /** Workspace-relative path with `/` separators, e.g. `workspace/project`. */
+  path: string;
+  /** Folder name (basename). */
+  name: string;
+}
+
+export async function listWorkspaceDirs(): Promise<WorkspaceDirEntry[]> {
+  return invoke("list_workspace_dirs");
+}
+
+/**
+ * Create (when missing) the folder the `#` popup named, and return its
+ * normalized workspace-relative path — the token that goes into the draft.
+ */
+export async function createWorkspaceFolder(path: string): Promise<string> {
+  return invoke("create_workspace_folder", { path });
 }
 
 /**

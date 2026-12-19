@@ -337,6 +337,21 @@ pub async fn execute_tool(
         Ok(args) => args,
         Err(message) => return ToolResult::error(message),
     };
+    // The session's `#` sub-workspace, read once per `file_actions` call from
+    // the session pin (`session_meta.sub_workspace`). Only the file tool is
+    // confined: `run_shell`, memory, todos, skills and MCP keep working against
+    // the workspace itself.
+    let sandbox_root: Option<PathBuf> = if name == "file_actions" {
+        session_id.and_then(|sid| {
+            app.state::<crate::AppState>()
+                .db
+                .lock()
+                .ok()
+                .and_then(|db| crate::workspace::session_sandbox(&workspace_dir, &db, sid))
+        })
+    } else {
+        None
+    };
     let ctx = ToolContext {
         app,
         workspace_dir: &workspace_dir,
@@ -361,6 +376,7 @@ pub async fn execute_tool(
                 app,
                 &args,
                 &workspace_dir,
+                sandbox_root.as_deref(),
                 protected_skill_root,
                 mission_id,
                 session_id,

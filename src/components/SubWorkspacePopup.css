@@ -1,0 +1,28 @@
+/* Inline `#` sub-workspace picker for the composer
+   (see components/SubWorkspacePopup.tsx).
+
+   The surface — frame, header, rows, active state — is the `@file` popup from
+   FileMentionPopup.css, reused verbatim so every mention looks and behaves
+   identically. Only the three deltas below are declared here. */
+
+/* A folder is a reference rather than an attachment, so its glyph wears the
+   accent (like a link and like `/skill` and `+agent`) instead of a per-kind
+   colour. */
+.sub-workspace-icon {
+  color: var(--c-accent-text);
+}
+
+/* The path is printed right-to-left so a deep folder keeps its tail visible —
+   the same rule the `@file` rows use, restated here because the folder path is
+   also the mention token. */
+.sub-workspace-item .file-mention-path {
+  direction: rtl;
+  text-align: right;
+  unicode-bidi: plaintext;
+}
+
+/* The "create this folder" row is an action, not a folder that already
+   exists: slight emphasis on its name so it reads as the button it is. */
+.sub-workspace-item .file-mention-name {
+  font-weight: 600;
+}

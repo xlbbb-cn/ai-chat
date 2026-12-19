@@ -191,9 +191,18 @@ fn canonicalize_lenient(path: &Path) -> Option<PathBuf> {
 }
 
 /// Containment check that also holds for paths that do not exist yet.
-fn path_is_within_lenient(path: &Path, root: &Path) -> bool {
+pub(super) fn path_is_within_lenient(path: &Path, root: &Path) -> bool {
     match (canonicalize_lenient(path), canonicalize_lenient(root)) {
         (Some(path), Some(root)) => path.starts_with(&root),
+        _ => false,
+    }
+}
+
+/// Whether two paths name the same place, spelled either way and whether or not
+/// they exist yet.
+pub(super) fn same_path_lenient(left: &Path, right: &Path) -> bool {
+    match (canonicalize_lenient(left), canonicalize_lenient(right)) {
+        (Some(left), Some(right)) => left == right,
         _ => false,
     }
 }

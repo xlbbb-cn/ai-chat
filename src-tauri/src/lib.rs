@@ -1671,6 +1671,7 @@ pub fn run() {
             // Chat turn: start/stop, injection, confirmations, todos, background.
             ipc::chat::chat_completion,
             ipc::chat::get_session_model,
+            ipc::chat::get_session_sub_workspace,
             ipc::chat::stop_chat_completion,
             ipc::chat::list_active_turns,
             ipc::chat::list_session_activity,
@@ -1767,6 +1768,8 @@ pub fn run() {
             ipc::tools::list_archived_skills,
             // Workspace files, PDF mentions and workspace switching.
             ipc::workspace::list_workspace_files,
+            ipc::workspace::list_workspace_dirs,
+            ipc::workspace::create_workspace_folder,
             ipc::workspace::read_workspace_file_range,
             ipc::workspace::read_workspace_file_bytes,
             ipc::workspace::read_workspace_image,

@@ -51,6 +51,16 @@ export interface StreamCallbacks {
   onAgentAggregateDone?: (taskCount: number) => void;
 }
 
+/** The `#` sub-workspace a conversation is pinned to, or `null` when it uses
+ * the whole workspace. A reopened conversation has no other way to learn its
+ * own folder — the composer's choice is per-window state.
+ */
+export async function getSessionSubWorkspace(
+  sessionId: string,
+): Promise<string | null> {
+  return invoke("get_session_sub_workspace", { sessionId });
+}
+
 export async function chatCompletion(
   messages: {
     role: Message["role"];
@@ -97,6 +107,14 @@ export async function chatCompletion(
    * IPC on every turn is the cost this removes.
    */
   contextRowId?: number,
+  /**
+   * Composer `#` sub-workspace for a session's FIRST turn: the folder this
+   * conversation's file tools are confined to. The backend freezes it into
+   * `session_meta.sub_workspace` by first write; later turns pass nothing and
+   * the stored folder confines them instead. Last parameter on purpose — the
+   * positional callers above keep their argument order.
+   */
+  subWorkspace?: string,
 ): Promise<TurnHandle> {
   const unlisteners: UnlistenFn[] = [];
 
@@ -256,6 +274,7 @@ export async function chatCompletion(
       useAgents: useAgents ?? false,
       autoPlan: autoPlan ?? true,
       embeddedAgentIds: embeddedAgentIds ?? [],
+      subWorkspace: subWorkspace ?? null,
       turnId,
       contextRowId: contextRowId ?? null,
     });

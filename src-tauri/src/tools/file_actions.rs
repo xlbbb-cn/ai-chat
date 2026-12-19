@@ -13,7 +13,10 @@ use tauri::Manager;
 
 use super::emit_tool_progress;
 use super::patch::apply_unified_patch;
-use super::paths::{ensure_mutation_target_allowed, resolve_input_path, with_root_header};
+use super::paths::{
+    ensure_mutation_target_allowed, path_is_within_lenient, resolve_input_path,
+    same_path_lenient, with_root_header,
+};
 use super::result::ToolResult;
 use super::search::{
     is_probably_binary, run_integrated_search, SearchOptions, SEARCH_MAX_MATCHES,
@@ -159,6 +162,12 @@ pub(super) async fn handle_file_actions(
     app: &AppHandle,
     args: &Value,
     workspace_dir: &Path,
+    // The composer `#` sub-workspace this conversation is pinned to, when it has
+    // one: every path the model names resolves inside that folder instead of
+    // the whole workspace (the workspace's shared `.data` stays reachable).
+    // `None` = the whole workspace, which is what every other caller — an agent
+    // mission, a background task, a maintenance pass — still gets.
+    sandbox_root: Option<&Path>,
     protected_skill_root: Option<&Path>,
     mission_id: Option<&str>,
     session_id: Option<&str>,
@@ -171,6 +180,7 @@ pub(super) async fn handle_file_actions(
             app,
             args,
             workspace_dir,
+            sandbox_root,
             mission_id,
             session_id,
             call_id,
@@ -183,6 +193,7 @@ pub(super) async fn handle_file_actions(
             app,
             args,
             workspace_dir,
+            sandbox_root,
             protected_skill_root,
             mission_id,
             session_id,
@@ -198,6 +209,7 @@ async fn read_action(
     app: &AppHandle,
     args: &Value,
     workspace_dir: &Path,
+    sandbox_root: Option<&Path>,
     mission_id: Option<&str>,
     session_id: Option<&str>,
     call_id: Option<&str>,
@@ -221,7 +233,7 @@ async fn read_action(
             super::outcome::line_range_suffix(start_line, end_line)
         ),
     );
-    match resolve_file_action_path(path_str, &root_dir, true) {
+    match resolve_file_action_path(path_str, &root_dir, sandbox_root, true) {
         Ok(p) => {
             match fs::metadata(&p) {
                 Ok(metadata) if metadata.is_dir() => {
@@ -314,6 +326,7 @@ async fn handle_other_actions(
     app: &AppHandle,
     args: &Value,
     workspace_dir: &Path,
+    sandbox_root: Option<&Path>,
     protected_skill_root: Option<&Path>,
     // Current autonomous mission id, so progress lines reach the task row
     // instead of the main chat's `tool-call` transcript.
@@ -346,14 +359,9 @@ async fn handle_other_actions(
         "write" => {
             let content_str = args["content"].as_str().unwrap_or("");
             let _ = emit_tool_progress(app, mission_id, session_id, call_id, format!("*Writing {}*\n\n", path_str));
-            match resolve_file_action_path(path_str, &root_dir, false) {
+            match resolve_file_action_path(path_str, &root_dir, sandbox_root, false) {
                 Ok(p) => {
-                    if let Err(e) = ensure_mutation_target_allowed(
-                        &p,
-                        &root_dir,
-                        protected_skill_root,
-                        action,
-                    ) {
+                    if let Err(e) = ensure_mutation_allowed(&p, &root_dir, sandbox_root, protected_skill_root, action) {
                         return format_file_action_error(e);
                     }
                     // A whole-file overwrite of an existing file is the one
@@ -423,7 +431,7 @@ async fn handle_other_actions(
         }
         "list" => {
             let _ = emit_tool_progress(app, mission_id, session_id, call_id, format!("*Listing {}*\n\n", path_str));
-            match resolve_file_action_path(path_str, &root_dir, true) {
+            match resolve_file_action_path(path_str, &root_dir, sandbox_root, true) {
                 Ok(p) => {
                     match fs::metadata(&p) {
                         Ok(metadata) => {
@@ -517,7 +525,7 @@ async fn handle_other_actions(
                 ),
             );
 
-            match resolve_file_action_path(path_str, &root_dir, true) {
+            match resolve_file_action_path(path_str, &root_dir, sandbox_root, true) {
                 Ok(p) => {
                     // Fan-out over a large tree plus per-file IO is
                     // long-running blocking work — keep it off the
@@ -549,24 +557,14 @@ async fn handle_other_actions(
             if new_path.is_empty() {
                 return "Error: new_path is required for move/rename.".to_string();
             }
-            match resolve_file_action_path(path_str, &root_dir, true) {
+            match resolve_file_action_path(path_str, &root_dir, sandbox_root, true) {
                 Ok(src) => {
-                    if let Err(e) = ensure_mutation_target_allowed(
-                        &src,
-                        &root_dir,
-                        protected_skill_root,
-                        action,
-                    ) {
+                    if let Err(e) = ensure_mutation_allowed(&src, &root_dir, sandbox_root, protected_skill_root, action) {
                         return format_file_action_error(e);
                     }
-                    match resolve_file_action_path(new_path, &root_dir, false) {
+                    match resolve_file_action_path(new_path, &root_dir, sandbox_root, false) {
                         Ok(dst) => {
-                            if let Err(e) = ensure_mutation_target_allowed(
-                                &dst,
-                                &root_dir,
-                                protected_skill_root,
-                                action,
-                            ) {
+                            if let Err(e) = ensure_mutation_allowed(&dst, &root_dir, sandbox_root, protected_skill_root, action) {
                                 return format_file_action_error(e);
                             }
                             // Both paths are locked together (sorted order in
@@ -667,14 +665,9 @@ async fn handle_other_actions(
                     .unwrap_or_default(),
             };
             let _ = emit_tool_progress(app, mission_id, session_id, call_id, format!("*Patching {}*\n\n", path_str));
-            match resolve_file_action_path(path_str, &root_dir, true) {
+            match resolve_file_action_path(path_str, &root_dir, sandbox_root, true) {
                 Ok(p) => {
-                    if let Err(e) = ensure_mutation_target_allowed(
-                        &p,
-                        &root_dir,
-                        protected_skill_root,
-                        action,
-                    ) {
+                    if let Err(e) = ensure_mutation_allowed(&p, &root_dir, sandbox_root, protected_skill_root, action) {
                         return format_file_action_error(e);
                     }
                     // A patch carries its own proof of a read: every hunk's
@@ -777,12 +770,12 @@ async fn handle_other_actions(
             );
 
             let original_path =
-                match resolve_file_action_path(path_str, &root_dir, true) {
+                match resolve_file_action_path(path_str, &root_dir, sandbox_root, true) {
                     Ok(p) => p,
                     Err(e) => return format_file_action_error(e),
                 };
             let modified_path =
-                match resolve_file_action_path(new_path, &root_dir, true) {
+                match resolve_file_action_path(new_path, &root_dir, sandbox_root, true) {
                     Ok(p) => p,
                     Err(e) => return format_file_action_error(e),
                 };
@@ -821,14 +814,9 @@ async fn handle_other_actions(
                 call_id,
                 format!("*Creating directory {}*\n\n", path_str),
             );
-            match resolve_file_action_path(path_str, &root_dir, false) {
+            match resolve_file_action_path(path_str, &root_dir, sandbox_root, false) {
                 Ok(p) => {
-                    if let Err(e) = ensure_mutation_target_allowed(
-                        &p,
-                        &root_dir,
-                        protected_skill_root,
-                        action,
-                    ) {
+                    if let Err(e) = ensure_mutation_allowed(&p, &root_dir, sandbox_root, protected_skill_root, action) {
                         return format_file_action_error(e);
                     }
                     if p.exists() && p.is_file() {
@@ -844,14 +832,9 @@ async fn handle_other_actions(
         }
         "delete" => {
         let _ = emit_tool_progress(app, mission_id, session_id, call_id, format!("*Deleting {}*\n\n", path_str));
-            match resolve_file_action_path(path_str, &root_dir, true) {
+            match resolve_file_action_path(path_str, &root_dir, sandbox_root, true) {
                 Ok(p) => {
-                    if let Err(e) = ensure_mutation_target_allowed(
-                        &p,
-                        &root_dir,
-                        protected_skill_root,
-                        action,
-                    ) {
+                    if let Err(e) = ensure_mutation_allowed(&p, &root_dir, sandbox_root, protected_skill_root, action) {
                         return format_file_action_error(e);
                     }
                     // Deleting destroys content without depending on it, so
@@ -915,16 +898,23 @@ async fn handle_other_actions(
     }
 }
 
-/// Resolve a `file_actions` path strictly inside the workspace.
+/// Resolve a `file_actions` path strictly inside the workspace — or, for a
+/// conversation pinned to a `#` sub-workspace, strictly inside that folder.
 ///
 /// There is deliberately no "external path" escape hatch: `file_actions` is
 /// the structured, model-facing file API and must never reach outside the
-/// workspace. Anything that resolves outside the root is rejected outright,
-/// before any filesystem access happens. Shell tools (`run_shell`) are the
-/// place where the user stays in control of arbitrary paths.
+/// root. Anything that resolves outside it is rejected outright, before any
+/// filesystem access happens. Shell tools (`run_shell`) are the place where
+/// the user stays in control of arbitrary paths, and they are not confined by
+/// a sub-workspace.
+///
+/// The workspace's shared `.data` stays reachable from a sub-workspace: the
+/// conversation reads the very same skills, memory and temp folder as any
+/// other, and it is the only `.data` that exists.
 fn resolve_file_action_path(
     input: &str,
     workspace_dir: &Path,
+    sandbox_root: Option<&Path>,
     require_exists: bool,
 ) -> Result<PathBuf, String> {
     // The cause is kept: "outside the workspace" and "this path cannot be
@@ -939,14 +929,69 @@ fn resolve_file_action_path(
             e
         )
     })?;
+    // Paths stay workspace-relative for a pinned conversation too — that is the
+    // spelling an `@` mention, a `run_shell` listing and every other tool use —
+    // so a name that resolves to the workspace root itself (`.`, `./`, the
+    // absolute root) means the conversation's own folder instead: `list .`
+    // lists the folder the session works in, not the whole workspace.
+    let path = match sandbox_root {
+        Some(sandbox) if same_path_lenient(&path, workspace_dir) => sandbox.to_path_buf(),
+        _ => path,
+    };
+    if let Some(sandbox) = sandbox_root {
+        // `..`, an absolute spelling or a symlink can still name a place
+        // outside the folder: what was resolved must be inside it, or inside
+        // the workspace's shared `.data`.
+        if !path_is_within_lenient(&path, sandbox)
+            && !path_is_within_lenient(&path, &workspace_dir.join(".data"))
+        {
+            return Err(format!(
+                "Path '{}' is outside this conversation's folder '{}'. This session's file tools work inside '{}' and the workspace's .data, and the folder is fixed for the whole conversation.",
+                input,
+                super::paths::workspace_relative_display(workspace_dir, sandbox),
+                super::paths::workspace_relative_display(workspace_dir, sandbox),
+            ));
+        }
+    }
     if require_exists && !path.exists() {
-        return Err(format!(
-            "Path '{}' was not found under workspace root '{}'",
-            input,
-            workspace_dir.display()
-        ));
+        return Err(match sandbox_root {
+            Some(sandbox) => format!(
+                "Path '{}' was not found under workspace root '{}'. This conversation's folder is '{}', and paths stay workspace-relative: name a file inside it as '{}/...'.",
+                input,
+                workspace_dir.display(),
+                super::paths::workspace_relative_display(workspace_dir, sandbox),
+                super::paths::workspace_relative_display(workspace_dir, sandbox),
+            ),
+            None => format!(
+                "Path '{}' was not found under workspace root '{}'",
+                input,
+                workspace_dir.display()
+            ),
+        });
     }
     Ok(path)
+}
+
+/// Both mutation gates at once: the workspace's own rules
+/// ([`ensure_mutation_target_allowed`]) plus the conversation's sub-workspace
+/// folder, which is the session's root and must not be wiped by a `delete .`.
+fn ensure_mutation_allowed(
+    path: &Path,
+    workspace_dir: &Path,
+    sandbox_root: Option<&Path>,
+    writable_skill_root: Option<&Path>,
+    action: &str,
+) -> Result<(), String> {
+    ensure_mutation_target_allowed(path, workspace_dir, writable_skill_root, action)?;
+    if let Some(sandbox) = sandbox_root {
+        if same_path_lenient(path, sandbox) {
+            return Err(
+                "This conversation's folder itself cannot be modified or deleted; target a file or a folder inside it."
+                    .to_string(),
+            );
+        }
+    }
+    Ok(())
 }
 
 fn format_file_action_error(err: String) -> String {
@@ -1260,6 +1305,96 @@ mod tests {
         fs::write(&file, "x").unwrap();
 
         assert!(backup_protected_path(&file, None).unwrap().is_none());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A conversation pinned to a `#` sub-workspace resolves paths inside that
+    /// folder, the workspace's one `.data` stays reachable, and nothing outside
+    /// the folder can be named.
+    #[test]
+    fn a_sub_workspace_confines_paths_but_keeps_the_workspace_data_shared() {
+        let root = make_temp_dir("sandbox");
+        let workspace = root.join("ws");
+        let sandbox = workspace.join("project");
+        fs::create_dir_all(sandbox.join("src")).unwrap();
+        fs::create_dir_all(workspace.join("other")).unwrap();
+        fs::create_dir_all(workspace.join(".data").join("skills").join("demo")).unwrap();
+        fs::write(sandbox.join("src").join("main.rs"), "fn main() {}").unwrap();
+        fs::write(workspace.join("other").join("notes.txt"), "elsewhere").unwrap();
+        fs::write(
+            workspace.join(".data").join("skills").join("demo").join("skill.md"),
+            "---\nname: demo\ndescription: d\n---\n",
+        )
+        .unwrap();
+
+        // The session pin resolves to a canonical path (`session_sandbox`).
+        let sandbox = fs::canonicalize(&sandbox).unwrap();
+        let canonical_sandbox = sandbox.clone();
+        let canonical_data = fs::canonicalize(workspace.join(".data")).unwrap();
+
+        // Inside the folder — relative and absolute alike.
+        let inside =
+            resolve_file_action_path("project/src/main.rs", &workspace, Some(&sandbox), true)
+                .unwrap();
+        assert!(inside.starts_with(&canonical_sandbox));
+        let absolute = sandbox.join("src").join("main.rs").display().to_string();
+        assert!(
+            resolve_file_action_path(&absolute, &workspace, Some(&sandbox), true)
+                .unwrap()
+                .starts_with(&canonical_sandbox)
+        );
+
+        // `.` means the conversation's own folder, not the workspace root.
+        let dot = resolve_file_action_path(".", &workspace, Some(&sandbox), true).unwrap();
+        assert!(dot.starts_with(&canonical_sandbox));
+
+        // Outside the folder: refused, however it is spelled.
+        let elsewhere = workspace.join("other").join("notes.txt").display().to_string();
+        for bad in [
+            "other/notes.txt".to_string(),
+            "../other/notes.txt".to_string(),
+            ".data/../other/notes.txt".to_string(),
+            elsewhere,
+        ] {
+            let err = resolve_file_action_path(&bad, &workspace, Some(&sandbox), true)
+                .unwrap_err();
+            assert!(
+                err.contains("outside this conversation's folder")
+                    || err.contains("escapes workspace directory"),
+                "'{bad}' must be refused, got: {err}"
+            );
+        }
+
+        // The workspace's own `.data` is still the one shared state directory.
+        let skill = resolve_file_action_path(
+            ".data/skills/demo/skill.md",
+            &workspace,
+            Some(&sandbox),
+            true,
+        )
+        .unwrap();
+        assert!(skill.starts_with(&canonical_data));
+
+        // A path that is merely missing names the folder it should be inside.
+        let missing = resolve_file_action_path(
+            "project/only-in-the-folder.txt",
+            &workspace,
+            Some(&sandbox),
+            true,
+        )
+        .unwrap_err();
+        assert!(missing.contains("conversation's folder is 'project'"), "{missing}");
+
+        // The folder itself is never a mutation target …
+        let err = ensure_mutation_allowed(&sandbox, &workspace, Some(&sandbox), None, "delete")
+            .unwrap_err();
+        assert!(err.contains("folder itself"), "{err}");
+        // … while a file inside it is.
+        assert!(ensure_mutation_allowed(&inside, &workspace, Some(&sandbox), None, "write").is_ok());
+
+        // Without a sandbox nothing changes: the whole workspace is the root.
+        assert!(resolve_file_action_path("other/notes.txt", &workspace, None, true).is_ok());
 
         let _ = fs::remove_dir_all(&root);
     }
