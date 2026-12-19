@@ -11,6 +11,31 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.16.2](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.16.2) — 2026-12-19
+
+### 新增
+
+- **composer**: teach the `#`/`+` hints only in a new conversation ([`b335a16`](https://github.com/xlbbb-cn/ai-chat/commit/b335a16195719e1b6722ee09af8ccc9e1e7ffb2b))
+  - 新增 `app.inputPlaceholderNew`；`app.inputPlaceholder` 去掉 `#` 说明
+  - `App.tsx` 的 placeholder 三段选择：流式中走 `injections.placeholder`， 空 transcript 走 `inputPlaceholderNew`，否则 `inputPlaceholder`
+  - 与两个触发按钮的门控一致（`#`/`+` 仅在 `messages.length === 0` 时存在）
+- **chat**: hide composer directives in the bubble, state `/skill` in the turn strip ([`ccbb92a`](https://github.com/xlbbb-cn/ai-chat/commit/ccbb92a8282e6e767b4388f591d01586d26a102b))
+- **chat**: state the turn's sub-workspace and embedded roles above the reasoning card ([`b77002b`](https://github.com/xlbbb-cn/ai-chat/commit/b77002bfd1abf6c12741a539bb74f809c6eac3a4))
+  - 代码审查员
+  - 架构师
+  - 子工作区行只在本会话有 `#` 固定时出现；角色行只在内嵌了 `+agent` 时出现， 每个角色一条 `-`；两者都没有时整块不渲染。
+  - 渲染位置沿用「最新助手行」规则（`todoMessageId`），与待办面板、后台任务组一致。
+  - `ChatMessage` 移除 `highlightAgentMentions` / `highlightSubWorkspaceMentions` 两处调用与两个 ref、以及 `agentTokens` prop；`utils/messageHighlights.ts` 里这两个 已无调用者的高亮函数一并删除（`/skill` 高亮不动）。
+  - 角色是会话级快照（首条消息冻结进 `session_meta.embedded_roles`），所以新增 `ipc::chat::get_session_embedded_roles` 与 `api/chat.ts::getSessionEmbeddedRoles`、 `types/agents.ts::EmbeddedRole`；`App` 随 `sessionId` 读回，发送时把刚嵌入的 `embeddedAgents` 乐观镜像进 `sessionRoles`，首轮条带即正确。
+  - `plugins/bridge/catalog.rs` 手工补一条 MethodInfo 与一条 dispatch（不跑 `--emit`， 理由见上一行提交）。
+- **composer**: `#` pins a conversation to one sub-workspace folder ([`5181177`](https://github.com/xlbbb-cn/ai-chat/commit/5181177f36599c3dbbe2428df22dbb5de840623e))
+
+### 杂项
+
+- bump version to 3.16.2 ([`3779d20`](https://github.com/xlbbb-cn/ai-chat/commit/3779d202df7935e791aeadba095d393af507beaf))
+
+**完整对比**：[v3.16.1...v3.16.2](https://github.com/xlbbb-cn/ai-chat/compare/v3.16.1...v3.16.2)
+
 ## [v3.16.1](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.16.1) — 2026-12-18
 
 ### 新增
@@ -968,73 +993,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
   - 实测：`cargo check` 无 warning；`cargo test --manifest-path src-tauri/Cargo.toml --lib -- mcp:: resolve guard::` 35 passed（新增 `iserror_results_read_as_tool_failures`、 `long_tool_names_stay_distinct_and_within_the_provider_limit`、 `colliding_server_hashes_get_a_longer_segment`、 `identical_servers_do_not_loop_forever`）；`npx tsc --noEmit`、`npx vite build` 全过（仅既有的 chunk 体积告警）；`.data/scripts/i18n-hint-length.py` 无新增 超长 hint。运行中的进程仍是旧命名，重启后 MCP 工具名才会变成 `f_…`
 
 **完整对比**：[v3.13.3...v3.13.4](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.3...v3.13.4)
-
-## [v3.13.3](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.3) — 2026-12-05
-
-### 新增
-
-- **window**: 4px corner on the main frame, painted by the webview ([`78806a6`](https://github.com/xlbbb-cn/ai-chat/commit/78806a68ceb03ebea45ffbc71941282396701bc9))
-  - 主窗口是无边框窗口，系统不给它圆角：Windows 的 DWM 只圆角通知卡片 （`round_window`，8px），Linux 的圆角属于 WM，都不认识这个自绘的窗口框。所以 角在 webview 里画：`index.html` 给 `<html>` 挂 `data-window="frame"`， `App.css` 用 `clip-path: inset(0 round var(--r-window))`（`--r-window: 4px`） 一刀切掉四角，标题栏、启动屏、玻璃洗色都在 root 里，同一条规则一起收边
-  - 只加 clip 是看不见的，因为 root 上的裁切够不到 canvas：`html` / `body` 的底色 会传播到 canvas，由视口绘制。实测（同色填充，裁切开/关对比）角上像素完全一样。 于是页面底色下沉一层到 `body::after`（`z-index: -2`，仍在洗色 `body::before` 的 `-1` 之下，洗色与底色的层级关系与之前一致），canvas 留空，交给窗口自身的 `transparent(true)` 去透出桌面——角才是真的空
-  - `data-vibrancy` 下 `::after` 不上色：那里桌面本身就是底，涂 `--c-bg` 会把玻璃 又压回不透明
-  - macOS 是唯一还有原生圆角的平台：vibrancy sheet 改取 `FRAME_CORNER_RADIUS` （4px），否则 8px 的弧会从 4px 的角外面露出来；通知卡片仍用 `WINDOW_CORNER_RADIUS`（8px，即 `--r-toast`，那是 DWM 自己的圆角）
-  - 文档：`interface-design.md` 的 *Radii* 一节重写——`--r-window`（主窗口自己的角， 画在 `body::after` 的底色上）与 `--r-toast`（卡片窗口的角，OS 给的）分开讲； `lib.rs` 里过时的 `docs/agents/DESIGN.md` 引用改指 `interface-design.md`
-  - 实测：`npx tsc --noEmit`、`npx vite build`、`cargo check` 全过；900×600 截图上 每角只有 5–7 个像素变化（4px 弧的抗锯齿），中央与上下边条 0 像素变化——底色 从 canvas 搬到 `::after` 没有动到画面任何一处，除四角
-- **start-screen**: welcome field — a double helix turning and drifting in liquid ([`d24e17a`](https://github.com/xlbbb-cn/ai-chat/commit/d24e17a2d7e96eece09cbe755468145ec27c2d78))
-  - 背景从空状态搬到真正的欢迎页（启动遮罩）：`WelcomeField` 挂进 `StartScreen`， `PipelineField.tsx/.css` 与 `welcome-field.html` 画廊一并删除，验证改在 `start-screen.html`（遮罩 910×460，field 与 veil 同框、z-index 0 / face 1）
-  - 双螺旋改为画布逐帧投影：`P(s, φ) = axis(s) + normal(s)·R·cos φ + ẑ·R·sin φ`，丢掉 ẑ 后落点深度为 `R·sin φ`，粒子转到正面变大变亮、转到背面沉进墨里；连接杆长度取 `2R·|cos φ|`，侧看实、交叉处消失——管子之所以成管靠的是深度，不是形状
-  - 不再是直的：轴本身是曲线，两条异号长波各自游走（46px / 1600px 轴长 @0.12 rad/s； 21px / 700px @−0.19 rad/s），整幅再以最慢的钟摆漂移（15×10px @0.09 rad/s）并摆动 倾角 ±2.2°，管径沿长度呼吸 ±6%；截面骑在轴的**局部法线**上，弯折处两股不会切角。 周期互不整除，形状不会重复——像营养液里悬着的一缕丝，而不是转台上的弹簧
-  - 直径收到原来的 1/3：`radius = min(50, max(22, min(w, h) × 0.053))`（910×460 下直径 约 49px，此前 147px）；螺距改由高度决定 `min(470, max(300, h × 0.65))`，于是收细 只改粗细、不改圈数，笔记本与显示器也不会对螺旋松紧各执一词
-  - 基因连接杆加密：`RUNGS_PER_TURN` 8 → 16，轴向约每 21px 一根（原 35px）；管细了以后 一根杆只有几像素长，稀了就像一条点线，杆子才是“碱基对”的那句话
-  - 玻璃质感：`.welcome-field-frost` 用帧自身 `--glass-blur` 的十二分之一做 `backdrop-filter`（`data-glass="off"` 就没有这层玻璃，螺旋照旧），再压一道左上主 高光与一道右下反向微光，玻璃才有朝向；两个光团各按 21s / 29s 漂移
-  - 成本与降级：一个 canvas 一个 rAF，DPR 上限 2.5，页面隐藏即停，`ResizeObserver` 重新量尺不重启，画布脱离文档时循环自行结束；`prefers-reduced-motion` 画一帧静帧 （`STILL_SPIN` 0.62，两股张开，仍一眼是螺旋），光团停在首帧
-  - 文档：`interface-design.md` 的 *Welcome field* 整段重写（画布/深度模型/摆动参数/ 直径与螺距公式/连接杆密度/玻璃/降级/成本），*PATCH v2.0* 里两处旧描述同步； `modules.md` 组件清单与 `StartScreen` 注释改正
-  - 实测：画布 910×460、dpr 1；沿轴分箱量得垂直展宽中位 48–50px（恰为 147 的 1/3）， 轴中心相对直线拟合游走 −25 … +46 … −71px（S 形，非直杆）；1.2s 内像素哈希连续变化 （在动）；reduced-motion 下 1.5s 内哈希不变、`document.getAnimations()` 为 0
-- **empty-state**: welcome field — halo, hyperbola particle waves and starlight behind an empty chat ([`400d8cc`](https://github.com/xlbbb-cn/ai-chat/commit/400d8cceb715b1b99678bcf795c875e725496d08))
-  - 空状态背后新增动态背景 `WelcomeField`：调色板强调色聚成的淡色光晕（19s 呼吸）+ 四条双曲线（x²/a² − y²/b² = 1，a = 76/168/282/420，各两支）上的粒子流 + 22 颗确定性散布的微星
-  - 粒子只画 dash（0.1 实线 / 17 间隔、圆头，曲线本身不成线），靠 `stroke-dashoffset` 沿曲线行进；一条 keyframe 正好走过一个 dash+gap，循环无缝； 速度 27–45s、相位与方向按 :nth-child 分行差异，八股合成一道波
-  - 全部 SVG + CSS，无逐帧 JS：空闲不产生帧工作；`prefers-reduced-motion` 停掉呼吸、 行进与闪烁，留下一幅静态画面（光晕与粒子仍在，只是不动）
-  - 新增三个 token——`--c-welcome-glow` / `-wave` / `-star`，全部由调色板的 `--c-accent` 与 `--c-muted` / `--c-text` 推导：Default 与 Cream 是淡蓝，Macaron 随调色板转淡玫瑰，palette 块无需重复任何值；暗色下提高 alpha，让光晕成为光源
-  - 挂在 `.messages` 自己的盒子（新增 `position: relative`）而不是问候语的 420px 列， 光晕才能铺到窗口边缘；`.empty-state` 提到 `z-index: 1`，首条消息出现即卸载
-  - 新增 dev 画廊 `welcome-field.html`（不参与构建），可在六种主题×调色板组合下对照， 并可用 reduced-motion 模拟看静态帧
-  - 文档：`interface-design.md` 的 *Ambient field* 段改写为 *Welcome field*（原组件已在 a05d057 删除，文档一直悬空）+ token 表三行 + Motion 段的例外说明；`modules.md` 组件清单同步；`StartScreen.css` 与 `.empty-tip` 注释里对旧字段的引用改正
-  - 实测：真实 dev webview 中 field 与 messages 同框（1000×603）、z-index 0 / 1、 8 条波 + 22 颗星、35 个动画；渲染截图里粒子到解析曲线的距离中位数 1.28 单位， 77% 落在 2 单位内（即点半径），说明画出来的就是设计的那族双曲线
-
-### 修复
-
-- **empty-state**: keep the rabbit's glance on the eye group the face actually renders ([`86db228`](https://github.com/xlbbb-cn/ai-chat/commit/86db2284e1f83a4107a2774862da66eec2b0bac6))
-  - 根因：effect 挂载时取到的是装饰 <div> 里的 <g class="rabbit-hop-eyes">， self_evolution_mode 落定后同一位置换成 <button>，React 重建整个 SVG；依赖只有 [messages.length, dreamState]，effect 不重跑，于是 transform 一直写进已脱离文档的 旧节点（dev webview 实测 connected:false / live:false），可见的眼睛永远不动。 d6ae04d 与 f1d0a6f 只改“怎么写 transform”，所以都没修好。
-  - 写入前现查眼睛组（.rabbit-hop-eyes），任何重挂都不再吞掉目光
-  - selfEvolutionMode 进依赖，模式落定时 effect 重挂；清理改 reset()，对活节点回正
-  - docs/agents/interface-design.md：Empty-state nap face 段补上目光规范 （5.2 / 2.8 单位上限、84px 满偏、离开窗口回正、reduced-motion 停用）
-- SVG transform attribute instead of CSS style on eye group ([`f1d0a6f`](https://github.com/xlbbb-cn/ai-chat/commit/f1d0a6ff3cd88d4012504297beb5e22de7d8f8fc))
-- rabbit eyes not following pointer — set transform directly on SVG group instead of CSS custom properties ([`d6ae04d`](https://github.com/xlbbb-cn/ai-chat/commit/d6ae04d261d4ffcc332664b78705caa52136f326))
-
-### 性能
-
-- **start-screen**: thin the welcome field's particle grain and cap its backing store lower ([`d23abfa`](https://github.com/xlbbb-cn/ai-chat/commit/d23abfa2d34ca955405b0cd5670b4da80a19d1de))
-  - DOT_STEP 7 → 10：每条链粒子少三成（~292 → ~205 个/帧）。连接杆按 `round(pitch / RUNGS_PER_TURN / DOT_STEP)` 落在采样点上，round() 正好吸收 这次变化：轴向间距 21px → 20px，梯子密度不变
-  - MAX_DEVICE_PIXELS 4.2M → 2.6M：这张图最细的特征是 ~2px 的粒子，上面还压着 `.welcome-field-frost` 的 2.4px 模糊，超过 200 万设备像素没有可分辨的信息； 1440×900@dpr2 的 backing 从 5120×2880 降到 2039×1274，逐帧 clear/fill 面积减半
-  - 实测（start-screen 画廊，910×460，dpr 1，同一页面内 A/B 对比：先测带背景、 再移除 `.welcome-field` 复测）：每帧绘制 **0.84 ms**（批处理优化前 ~5.7 ms， 本次改动前 ~1–2 ms），帧间隔无掉帧（p99 与无背景时相同，12 ms）
-  - 墨量：亮像素 1619 → 1432（−12%）——粒子少三成，但连接杆与点的有效面积没跟着 减，丝仍是连续的珠链，没有断成点阵
-- **start-screen**: keep the welcome field's paint off the frame budget ([`3fd85e8`](https://github.com/xlbbb-cn/ai-chat/commit/3fd85e8dcddf72423ca1037aefa99944d4296840))
-  - 实测（同一组件、同一 CSS，dev 画廊 910×460，dpr 1）：逐帧 ~5.7ms、p95 帧间隔 33ms（掉帧） → 逐帧 ~1–2ms（p99 4ms）、p95 17.2ms（60fps 不再掉帧）；去掉背景前后总耗时差落在噪声内
-  - 粒子按深度分 8 档，每档合成一条 path 一次 fill：584 次 fill → 8 次；连接杆分 3 档： 约 60 次 stroke → 3 次
-  - 小点由 arc 改 rect（半径乘 √π/2，面积与圆点相等，墨量不变），bend 与其斜率共用一次 sin/cos，法线长度改用 √(1+slope²) 免去 hypot，逐样本不再产生临时对象
-  - backing store 增加面积上限 4.2M 设备像素（比例仍 ≤2.5）：大窗口 + 高 DPI 下不再分配 几百 MB 的画布，clear/fill 也不必为看不见的细节逐帧付费
-  - 主 chunk 体积：JS +2652B raw / +776B gz，CSS −1453B raw / −347B gz（替换掉 PipelineField 与其全屏 SVG），净 +1.2KB raw / +0.43KB gzip
-
-### 重构
-
-- remove ambient particle field from empty state; sunken toolbar group style ([`a05d057`](https://github.com/xlbbb-cn/ai-chat/commit/a05d0577d1bc8cdf7baa25f087135288ecf73c7b))
-- unify sidebar panel container styles into SidebarPanel component; badge toolbar enable count ([`be71ae0`](https://github.com/xlbbb-cn/ai-chat/commit/be71ae0625aca255c5e99a15dc38222f35377ad5))
-
-### 文档
-
-- merge DESIGN.md into interface-design.md, sync wiki to v3.13.2 ([`d26b46d`](https://github.com/xlbbb-cn/ai-chat/commit/d26b46d2413314db4495b0226219b9b14da19ceb))
-  - docs/agents/DESIGN.md merged into interface-design.md (single source of truth of the visual contract); the old file is deleted and every reference in src/, docs/agents/, AGENTS.md and CHANGELOG history is repointed
-  - docs/wiki (zh/en): content synced from v3.8.0 to v3.13.2 — notification card geometry 348x82, tool states four to eight with category hues, result last-line truncation, log clear/compact moved to Settings > Debug, security-check section (injection probe + per-turn accounting), architecture gains webview_menu.rs and the shared reqwest clients
-  - docs/site regenerated (40 pages, no broken links), nav banner v3.13.2
-- **changelog**: add the v3.13.2 section ([`b606b60`](https://github.com/xlbbb-cn/ai-chat/commit/b606b608b61122696d8311d7a2aca18e16ca1c34))
-
-**完整对比**：[v3.13.2...v3.13.3](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.2...v3.13.3)
