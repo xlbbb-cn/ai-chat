@@ -2,8 +2,9 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, laz
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, onPluginUi, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, loadSessionMessagePage, getActiveTodoList, newTurnId, listWorkspaceDirs, createWorkspaceFolder, getSessionSubWorkspace } from "./api";
+import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, onPluginUi, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, loadSessionMessagePage, getActiveTodoList, newTurnId, listWorkspaceDirs, createWorkspaceFolder, getSessionSubWorkspace, getSessionEmbeddedRoles } from "./api";
 import type { SessionActivityView } from "./api";
+import type { EmbeddedRole } from "./types";
 import { applyChatBackground, applyGlassEffect, applyTheme } from "./utils/theme";
 import { isStartupMaintenanceBusy, useStartupVeil } from "./hooks/useStartupVeil";
 import { useMentionPopup } from "./hooks/useMentionPopup";
@@ -745,6 +746,13 @@ export default function App() {
    * where the first send froze it — it can never change afterwards.
    */
   const [pinnedSubWorkspace, setPinnedSubWorkspace] = useState("");
+  /**
+   * The `+agent` roles embedded into this conversation (the snapshot its first
+   * send froze). The transcript states them above the thinking card of the
+   * current turn's answer, so a reopened conversation reads them back instead
+   * of keeping the composer's `+token`s.
+   */
+  const [sessionRoles, setSessionRoles] = useState<EmbeddedRole[]>([]);
   const subWorkspaceListFailed = useCallback(
     (err: unknown) => setError(t("app.subWorkspace.listFailed", { error: String(err) })),
     [t],
@@ -844,6 +852,7 @@ export default function App() {
     resetEmbeddedAgents();
     // A `#` sub-workspace belongs to the conversation it was chosen for.
     setPinnedSubWorkspace("");
+    setSessionRoles([]);
     setSubWorkspaceState({ open: false, query: "", start: 0 });
     // Turn-scoped leftovers belong to the conversation being left: the backend
     // drops queued injections when the turn's window closes, and an auto
@@ -3098,6 +3107,14 @@ export default function App() {
       .catch(() => {
         // A missing answer only means the conversation keeps the whole workspace.
       });
+    void getSessionEmbeddedRoles(sessionId)
+      .then((roles) => {
+        if (cancelled) return;
+        setSessionRoles(roles);
+      })
+      .catch(() => {
+        // A missing answer only means no role was embedded.
+      });
     return () => {
       cancelled = true;
     };
@@ -4756,6 +4773,21 @@ export default function App() {
     // Remember it here too: the draft is cleared below, and the `@` list has to
     // keep offering files from that folder for the rest of the conversation.
     if (subWorkspaceForSend) setPinnedSubWorkspace(subWorkspaceForSend);
+    if (embeddedAgentIds && embeddedAgentIds.length > 0) {
+      // The backend freezes the roles on this send; mirror them here so the
+      // strip above the answer is already right on the first turn — the
+      // per-session fetch ran before the snapshot existed.
+      setSessionRoles(
+        embeddedAgents
+          .filter((agent) => embeddedAgentIds.includes(agent.id))
+          .map((agent) => ({
+            id: agent.id,
+            name: agent.name,
+            description: agent.description,
+            prompt: "",
+          })),
+      );
+    }
 
     // A mention the model cannot read arrives as a path only (see
     // `resolveFileMentions`): the token alone would invite a guess, so the
@@ -6567,15 +6599,6 @@ export default function App() {
     [agentMentionState.start, closeAgentMention, input],
   );
 
-  /**
-   * Agent tokens known in this roster. A sent `+token` is only highlighted when
-   * it names a real agent, so arithmetic such as `2 + 2` stays plain text.
-   */
-  const knownAgentTokens = useMemo(
-    () => (agentMentionOptions ?? []).map((option) => option.token).sort(),
-    [agentMentionOptions],
-  );
-
   // ─── Composer `#` sub-workspace ───────────────────────────────────────────
 
   /**
@@ -7605,6 +7628,10 @@ export default function App() {
               // One row failing to render must not blank the transcript, so
               // every message gets its own boundary.
               <ChatMessageBoundary key={m.id}>
+                {/* The `#` folder and the `+` roles are stated once, in the
+                    strip above the thinking card of the current turn's
+                    answer — the same "newest assistant row" rule the todo
+                    panel and the background group follow. */}
                 <ChatMessage
                   message={m}
                   showRetry={retryable}
@@ -7624,8 +7651,16 @@ export default function App() {
                   todoActive={m.role === "assistant" && m.id === todoMessageId}
                   todosEnabled={todosToolEnabled}
                   skillNames={knownSkillNames}
-                  agentTokens={knownAgentTokens}
-                  subWorkspace={subWorkspaceScope || undefined}
+                  subWorkspace={
+                    m.role === "assistant" && m.id === todoMessageId
+                      ? subWorkspaceScope || undefined
+                      : undefined
+                  }
+                  turnRoles={
+                    m.role === "assistant" && m.id === todoMessageId
+                      ? sessionRoles
+                      : undefined
+                  }
                 />
               </ChatMessageBoundary>
             )

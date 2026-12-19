@@ -1672,6 +1672,7 @@ pub fn run() {
             ipc::chat::chat_completion,
             ipc::chat::get_session_model,
             ipc::chat::get_session_sub_workspace,
+ipc::chat::get_session_embedded_roles,
             ipc::chat::stop_chat_completion,
             ipc::chat::list_active_turns,
             ipc::chat::list_session_activity,

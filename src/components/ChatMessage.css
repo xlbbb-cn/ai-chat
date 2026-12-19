@@ -41,6 +41,40 @@
   width: 100%;
 }
 
+/* The context a turn runs with: the `#` sub-workspace the conversation is
+   pinned to and the `+agent` roles embedded into it. A header, not a card —
+   it sits above the thinking card and must never compete with the body. */
+.message-turn-context {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ts-pewter);
+}
+
+.message-turn-context-line {
+  color: var(--ts-pewter);
+}
+
+.message-turn-context-roles {
+  margin: 0;
+  padding-left: 14px;
+  list-style: none;
+}
+
+.message-turn-context-roles li {
+  position: relative;
+  color: var(--ts-graphite);
+}
+
+.message-turn-context-roles li::before {
+  content: "-";
+  position: absolute;
+  left: -12px;
+  color: var(--ts-silver);
+}
+
 /* The user turn is the only "card" in the transcript — a Light Ash block on
    the white canvas. The assistant turn is deliberately not a container: its
    copy sits directly on the canvas and is separated by whitespace, exactly

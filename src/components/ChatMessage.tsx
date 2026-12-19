@@ -1,6 +1,7 @@
 import type {
   BackgroundTaskState,
   ChatInjection,
+  EmbeddedRole,
   Message,
   ToolCallEntry,
 } from "../types";
@@ -82,8 +83,6 @@ import {
   highlightFilePaths,
   hydrateLocalImages,
   highlightSkillMentions,
-  highlightAgentMentions,
-  highlightSubWorkspaceMentions,
 } from "../utils/messageHighlights";
 import {
   useStreamedText,
@@ -273,17 +272,17 @@ interface Props {
    */
   skillNames?: string[];
   /**
-   * Agent tokens (`+agent`, without the `+`) known in the roster. A `+token`
-   * in a user message is highlighted only when it names one of them, so
-   * arithmetic such as `2 + 2` and `C++` stays plain text.
-   */
-  agentTokens?: string[];
-  /**
    * The `#` sub-workspace this conversation is pinned to (workspace-relative),
-   * or empty. A `#folder` token naming it is highlighted; any other `#` token —
-   * a Markdown heading, the line range of `@src/App.tsx#12` — stays as typed.
+   * or empty. Stated in the strip above the thinking card of the current
+   * turn's answer — the composer's `#folder` token is no longer highlighted in
+   * the user bubble, where it read like a path the user had typed.
    */
   subWorkspace?: string;
+  /**
+   * The `+agent` roles embedded into this conversation — the snapshot its
+   * first send froze. One bullet per role, in the same strip.
+   */
+  turnRoles?: EmbeddedRole[];
   /** Session this message belongs to — the todo panel fetches its active list. */
   sessionId?: string;
   /**
@@ -366,8 +365,8 @@ function ChatMessageRow({
   backgroundTasks,
   backgroundWaiting,
   skillNames,
-  agentTokens,
   subWorkspace,
+  turnRoles,
   sessionId,
   todoActive,
   todosEnabled = true,
@@ -631,8 +630,6 @@ function ChatMessageRow({
   /** The streaming flag the mounted cards were built with (see the rebuild below). */
   const mountedStreamingRef = useRef(false);
   const appliedSkillNamesRef = useRef("");
-  const appliedAgentTokensRef = useRef("");
-  const appliedSubWorkspaceRef = useRef("");
   const writingPenRef = useRef<HTMLSpanElement | null>(null);
   const writingStartRef = useRef(0);
   // Per-character reveal schedule. `starts[i]` is the absolute time at which
@@ -780,10 +777,8 @@ function ChatMessageRow({
         } catch (error) {
           console.error("Mention highlighting failed", error);
         }
-        // A freshly painted body carries no `/skill` or `+agent` spans yet.
+        // A freshly painted body carries no `/skill` spans yet.
         appliedSkillNamesRef.current = "";
-        appliedAgentTokensRef.current = "";
-        appliedSubWorkspaceRef.current = "";
       }
     }
 
@@ -796,25 +791,6 @@ function ChatMessageRow({
         highlightSkillMentions(el, new Set(skillNames));
         appliedSkillNamesRef.current = key;
       }
-    }
-
-    // The `+agent` roster is preloaded at startup, so a restored transcript can
-    // be highlighted as soon as it is painted; the key guard keeps this cheap
-    // on every later commit.
-    if (isUser && agentTokens && agentTokens.length > 0) {
-      const key = agentTokens.join("\n");
-      if (key !== appliedAgentTokensRef.current) {
-        highlightAgentMentions(el, new Set(agentTokens));
-        appliedAgentTokensRef.current = key;
-      }
-    }
-
-    // The pinned `#` sub-workspace is one token per conversation, so the key
-    // is the folder itself; a restored transcript paints it as soon as the
-    // session's pin is known.
-    if (isUser && subWorkspace && subWorkspace !== appliedSubWorkspaceRef.current) {
-      highlightSubWorkspaceMentions(el, new Set([subWorkspace]));
-      appliedSubWorkspaceRef.current = subWorkspace;
     }
 
     // Pen: visible for the whole live turn, pinned to the typewriter's tail.
@@ -1139,6 +1115,33 @@ function ChatMessageRow({
     >
       <div className={`chat-message ${isUser ? "user" : "assistant"}`}>
         {/* <div className="message-role">{isUser ? "You" : "Assistant"}</div> */}
+
+        {/* What this turn runs with: the `#` sub-workspace the conversation
+            is pinned to and the `+agent` roles embedded into it. Stated here,
+            above the thinking card, instead of as highlighted tokens inside
+            the user bubble. */}
+        {isAssistant &&
+          ((subWorkspace ?? "") !== "" || (turnRoles ?? []).length > 0) && (
+            <div className="message-turn-context">
+              {subWorkspace && (
+                <div className="message-turn-context-line">
+                  {t("chat.turnSubWorkspace", { folder: subWorkspace })}
+                </div>
+              )}
+              {turnRoles && turnRoles.length > 0 && (
+                <>
+                  <div className="message-turn-context-line">
+                    {t("chat.turnRoles")}
+                  </div>
+                  <ul className="message-turn-context-roles">
+                    {turnRoles.map((role) => (
+                      <li key={role.id}>{role.name || role.id}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
+          )}
 
         {hasThinkingCard && (
           <details

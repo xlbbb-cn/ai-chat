@@ -102,6 +102,28 @@ pub(crate) async fn get_session_sub_workspace(
     .await
 }
 
+/// The `+agent` roles embedded into a conversation — the snapshot its first
+/// send froze (`session_meta.embedded_roles`), empty for a conversation that
+/// never embedded one.
+///
+/// The transcript draws them above the thinking card of the current turn's
+/// answer. A reopened conversation has no other way to learn them: the
+/// composer's `+token` choice is per-window state, which a restart drops.
+#[tauri::command]
+pub(crate) async fn get_session_embedded_roles(
+    session_id: String,
+    app: AppHandle,
+) -> Vec<crate::db::EmbeddedRole> {
+    crate::ipc::off_ui::db(&app, move |_, state| {
+        state
+            .db
+            .lock()
+            .map(|db| crate::db::get_embedded_roles(&db, &session_id))
+            .unwrap_or_default()
+    })
+    .await
+}
+
 #[tauri::command]
 pub(crate) fn stop_chat_completion(
     app: AppHandle,

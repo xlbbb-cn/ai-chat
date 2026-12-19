@@ -368,6 +368,8 @@ const zhCN: Messages = {
 
   chat: {
     thoughtProcess: "思考过程",
+    turnSubWorkspace: "本轮对话使用 {folder} 子工作区",
+    turnRoles: "助手角色赋值",
     reasoningNow: "推理中",
     tokenUsage: "Token 用量",
     retryTitle: "重试这条未完成的用户消息",

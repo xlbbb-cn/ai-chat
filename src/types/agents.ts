@@ -50,6 +50,18 @@ export interface SubAgent {
  * system prompt can be embedded into a new session. The prompt itself is not
  * part of this payload — the backend snapshots it when the session starts.
  */
+/**
+ * One `+agent` role frozen into a conversation by its first send
+ * (`session_meta.embedded_roles`). A snapshot, not a live reference — renaming
+ * or deleting the agent never changes a conversation that already started.
+ */
+export interface EmbeddedRole {
+  id: string;
+  name: string;
+  description: string;
+  prompt: string;
+}
+
 export interface AgentMention {
   id: string;
   name: string;

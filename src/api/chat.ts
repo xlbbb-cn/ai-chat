@@ -17,6 +17,7 @@ import type {
   AgentTaskEvent,
   ToolCallOutcome,
   RequestHeader,
+  EmbeddedRole,
 } from "../types";
 
 export interface StreamCallbacks {
@@ -59,6 +60,17 @@ export async function getSessionSubWorkspace(
   sessionId: string,
 ): Promise<string | null> {
   return invoke("get_session_sub_workspace", { sessionId });
+}
+
+/**
+ * The `+agent` roles embedded into a conversation (the snapshot its first send
+ * froze), empty when it embedded none. The transcript states them above the
+ * thinking card; a reopened conversation has no other way to learn them.
+ */
+export async function getSessionEmbeddedRoles(
+  sessionId: string,
+): Promise<EmbeddedRole[]> {
+  return invoke("get_session_embedded_roles", { sessionId });
 }
 
 export async function chatCompletion(
