@@ -11,6 +11,44 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.16.3](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.16.3) — 2026-12-20
+
+### 新增
+
+- **import**: read the import catalogue from the packaged site index ([`fd36984`](https://github.com/xlbbb-cn/ai-chat/commit/fd36984cec8501bc6d381f63dd7c391a280e3e1e))
+  - 新增 scripts/gen-import-index.py：把 xlbbb-cn/agency-agents 与 xlbbb-cn/skill 打包成 docs/site/import/<source>/index.json + 原样镜像的文件（筛选 / 命名 / 去重 / 上限规则从 repo_import.rs 挪到脚本侧；--self-check 用合成目录跑断言，CI 部署前先跑）
+  - pages.yml：浅克隆两个来源仓库 + 跑脚本，paths 加脚本，加每周一 cron 重新打包； .gitignore 忽略生成物 docs/site/import/ 与克隆用的 .import-src/
+  - repo_import.rs：不再调 api.github.com / raw.githubusercontent.com，改读站点索引并只下载 勾选的文件；整份索引（含附件列表）缓存在 <app_data>/import-cache/，站点取不到时回落并标 stale；两个命令去掉 prefer_mirror，返回字段 tree_sha→commit、新增 generated_at
+  - ImportPage / types / api / i18n：副行显示「打包于 <日期> · <commit 前 7 位>」
+  - 顺手修 Pages 一直失败的原因：docs/wiki/nav.json 的 docsVersion 停在 3.16.0 而 package.json 是 3.16.2，gen-wiki 直接退出；同步 nav.json 与两份 index.md 到 3.16.2
+  - docs：modules.md、AGENTS.md 变更行、wiki 的 skills / sub-agents 页各加一条「从站点导入」
+- **import**: import agents and skills from the two curated GitHub repositories ([`e130ed8`](https://github.com/xlbbb-cn/ai-chat/commit/e130ed8be3a5f8617f1a04c690e35c1ff5428aa7))
+  - 技能面板与智能体面板各加一个「导入」按钮，进入面板内推入的二级页面（ImportPage：← 返回、来源仓库行、搜索、分组勾选、已存在徽标、导入所选与结果摘要）；只认两个写死的仓库，前端永远不传 URL，面板不会变成任意下载器。
+  - 新增 src-tauri/src/repo_import.rs：一次 git/trees?recursive=1 取目录（api.github.com 不走镜像），正文走 raw.githubusercontent.com 并沿用 update.rs 的 gh-proxy 规则（中文界面先走镜像，本机直连 raw 是 TLS 失败），并发 12 抓 frontmatter 补名称与描述；结果按 tree sha 缓存在 <app_data>/import-cache/<source>.json，限流或离线时回落缓存并标 stale，所以配额耗尽时列表仍可用。
+  - 智能体：<分区>/<slug>.md 原样写进 <app_data>/agents/<分区>/<slug>.md（排除 integrations/strategy/examples/scripts/.github 与根文档，frontmatter 没有 name 的 md 视为文档丢弃），写完后用抽出来的 agents::refresh_agent_index_core 重建 index.yaml，新发现默认关闭。
+  - 技能：**/SKILL.md（排除 _template 与 .github，同名只留最浅一条）按 frontmatter 的 name 清洗后写 .data/skills/<folder>/skill.md，并把该技能目录下 scripts/、references/、assets/ 的文件一起下载（归属最近的 SKILL.md 目录，嵌套技能不互吞，根 SKILL.md 不拉同级目录）；已存在目录直接覆盖，旧文件留 .bak.<n>，内容不变则不写；同名但目录名不同的 zip 风格目录写回原目录，不产生幽灵条目。附带 10MB/文件、32MB、300 个上限（仓库里有 25MB 字体与 77MB 资产的技能），超出的计入跳过数。
+  - agents/files.rs 的 ensure_inside 与 skills.rs 的 find_skill_file / scan_skill_dirs / mark_skill_source 提为 pub(crate)，update.rs 的 api_error_message / is_mirror_locale 复用给导入模块，所有写入路径都过 normalize_relative / ensure_inside / safe_relative / validate_skill_name。
+  - 插件桥：gen-plugin-catalog.py 的 DENY 加入 import_catalog_items（写技能/智能体目录），list_import_catalog 记为 Read；模板落后于已提交的 catalog.rs，故 catalog.rs 手工补两条而不跑 --emit（否则回退已有手工改动）。
+  - 文档：AGENTS.md 变更行与 docs/agents/modules.md 的新模块条目。
+
+### 修复
+
+- **ui**: note the gh-proxy mirror in the update panel footer ([`2cefe76`](https://github.com/xlbbb-cn/ai-chat/commit/2cefe762f93ddbdf65075103f6d083e2040d5b01))
+  - 更新面板页脚在简体中文界面（`preferMirror` 为真）时多显示一句 `update.mirrorNote`：下载安装包优先走 gh-proxy 镜像、不可用时自动改回 GitHub。`docs/wiki/{zh,en}/updates.md` 一直写着「面板页脚会注明」，但界面里没有任何镜像相关文案，用户看不到自己走的是哪条链路。
+  - 新增 i18n key `update.mirrorNote`（zh-CN / en 各一条，保持词典对齐）；英文串只在 `preferMirror` 为假时不渲染，非简体中文界面页脚保持原样。
+  - 只加一行文案，不改判定逻辑：`preferMirror = locale === "zh-CN"`（UpdatePanel.tsx:37）与后端 `mirror_url` 的 `https://github.com/` 前缀限制都没动，样式复用现有的 `update-muted`。
+
+### 文档
+
+- **site**: bump the wiki docsVersion to 3.16.3 ([`0914b85`](https://github.com/xlbbb-cn/ai-chat/commit/0914b85084fe69133b2d8ad7a381597b7fa8b43f))
+  - nav.json 的 docsVersion 与两份 index.md 里写死的版本号同步到 3.16.3， 否则 gen-wiki 以版本不一致退出，Pages 部署会失败
+
+### 杂项
+
+- bump version to 3.16.3 ([`5fec969`](https://github.com/xlbbb-cn/ai-chat/commit/5fec969149d1ea5fc7371a48bf5673aa95c2ace1))
+
+**完整对比**：[v3.16.2...v3.16.3](https://github.com/xlbbb-cn/ai-chat/compare/v3.16.2...v3.16.3)
+
 ## [v3.16.2](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.16.2) — 2026-12-19
 
 ### 新增
@@ -968,28 +1006,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
   - 实测：`npx tsc --noEmit` 0 error、`npx vite build` ✓；localhost:1420 + IPC stub 的 DOM 探针（`.data/tmp/agents-panel-check.mjs`、`agents-missions-check.mjs`、 `agents-missions-zh.mjs`、`agents-missions-layer.mjs`）：切换前后顺序完全一致且 开关翻转、运行中一个对话块按流顺序落在 180px 内且无横向溢出（上限 220）、结束 仍展开、二次运行替换不堆叠；页脚两键同一行（间距 8px，中文 255+113px 不换行不 溢出）、弹窗在 Portal 里盖住侧栏、`×` 关闭、设置调试段已无智能体任务监视器行。 运行中的窗口仍是旧构建，已重建 release 二进制，重启后可见
 
 **完整对比**：[v3.13.4...v3.13.5](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.4...v3.13.5)
-
-## [v3.13.4](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.4) — 2026-12-06
-
-### 修复
-
-- **mcp**: 面板不再把角标闪掉，测试闪电按有效性自动上色 ([`29e2386`](https://github.com/xlbbb-cn/ai-chat/commit/29e23863a28d8e18b46c9b8b30dbd4d06e0c15e8))
-  - 角标闪一下不是动画，是"被卸载又挂回来"。`McpPanel` 用一个 `servers` 初值为 `[]` 的 effect 把 `servers.filter(enabled).length` 回声给 `App`：挂载后第一次 commit 就上报 `0`，工具栏的 `{activeMcpCount > 0 && …}` 直接卸载，等 `list_mcp_servers` 回来再挂上。派生的计数有两个写者，没有数据的那一个先说话。 用 25ms（≈一次真实 invoke 往返）的 stub 逐帧采样：缺席 174ms、约 10 帧；0ms 时两批更新合并提交，所以快后端能侥幸躲过——这也解释了它为什么"时有时无"
-  - 面板现在只在读到的名单上说话：新增 `serversLoaded`，首读落地之前不上报 （`list_mcp_servers` 的 `.then`，以及同样会写名单的 `onMcpServersChanged` 刷新与 `saveEditing` 两条路径）。读失败时保持沉默，于是"打开面板反而把角标 清成 0"这条永久性的旧账一并销掉（原先只有重启才会恢复）。`App` 侧改传 `setActiveMcpCount` 本身而不是内联箭头：依赖数组从此表示"名单变了"，而不是 "父组件渲染了"——流式回复每个 token 都会渲染一次 `App`
-  - `interface-design.md` 里 `.toolbar-btn-count` 一直是"label 流里的 11px/400 `--c-placeholder` 数字、无自有填充、hover/active 跟随 `--c-text`"，而 CSS 从 be71ae0 起是右上角的 accent 胶囊；比它早一小时的旧快照里还是 12px/500 `--c-muted`——这个位置漂移过两次。按文档定稿：数字回到文字流、等宽数字、 `--waiting` 保留 `--c-warning-text`（那一个才是状态）。实测 11px/400、 `#8E8E8E`、`position: static`、距标签 6px、垂直居中偏差 0px
-  - 测试闪电自动变绿：面板对每个 enabled 服务器按"有效配置指纹"跑一次后端自己的 检查，绿=`--c-success`、红=`--c-danger`、未判定保持 `--c-muted`（"还没答案" 不等于"坏了"）；指纹不变不重跑（registry 每次保存都会推刷新），改配置或换 名单先清空判定，旧结论不会贴到新配置上。手动点击仍写进同一张判定表，图标与 横幅不会互相矛盾
-  - `test_mcp_server` 加 `quiet: Option<bool>`：自动检查不写诊断日志，否则每次 打开面板都在日志里堆 `Test started / Test passed`，把服务器真正的 stderr 埋掉。 缺参数默认 `false`，老调用行为不变
-  - 顺带把 "valid" 变真：`test_stdio_config` 现在也走 `command_exists`，与 `spawn_stdio_process` 拒绝启动的条件一致——以前命令写错也报 `Configuration valid`，绿点会撒谎；现在报 `Command not found in PATH: …`
-  - 文档：`interface-design.md` 的 *Icon button* 一节补上"glyph 可以带 state， state 压过 hover 重绘"（这是新出现的视觉模式）；`workflow.md` 的 *Common gotchas* 加一条"面板不得在自己的首读落地前回报派生数字"，带实测数字
-  - 实测：`npx tsc --noEmit` 0 error、`npx vite build` ✓、`cargo check` ✓ （Finished dev profile）；localhost:1420 + IPC stub 逐帧采样：开面板角标缺席 0 帧（修复前同法 174ms）、有效服务器 `mcp-action-btn--ok` `rgb(31,138,59)`、 后端拒绝时 `--fail` `rgb(192,57,43)` 且手动点击仍带原因横幅、禁用的服务器 保持中性 disabled
-- **mcp**: count isError failures, exempt built-in tools, shorten names ([`cafb093`](https://github.com/xlbbb-cn/ai-chat/commit/cafb093592de49fb69f3d83f72cb1f8a69779bb3))
-  - 失败守卫只治理 MCP 工具。`tool_failure_limit` 之前对所有工具生效：一个 `run_shell` 连败三次就把这个会话的工具禁掉，而内置工具的失败通常是调用本身的 问题（路径、参数、shell 语法），换个参数重试才是恢复方式——禁用之后提示还会 叫模型"换个工具或 MCP 服务器"，而此时根本没有别的工具能修它。主智能体 (`llm_complete/engine.rs`) 与子智能体 (`agents/helper.rs`) 现在都先按 `mcp_tool_map` 成员判定，再决定要不要调 `blocked_notice` / `record`；内置 工具那条路不记账，行颜色仍由 `outcome::measure` 单独决定。判据用注册表而不是 名字前缀：前缀会随命名方案漂移（这一轮就改了），而内置的 `mcp_self` 恰好长得 像旧式 MCP 名
-  - MCP 工具级失败过去完全不计。规范里服务器内部失败是一次**成功**的 JSON-RPC 响应，判定在 `result.isError`，文本由各家自定（Playwright 写 `### Error` + `Error: …`）。`mcp::extract_tool_result` 是五条传输（stdio 池、 隔离 stdio、SSE、HTTP、streamable HTTP）唯一的出口，在那里把 `isError` 归一化 成 `MCP tool error:` 前缀，守卫与转录行（`turn_guard::tool_output_is_error` → `outcome::measure`）一起对齐。改之前这种失败不但不计数，还会被当成一次成功 把连续计数清零，行也显示绿色 done——所以 MCP 工具实际上永远禁不掉
-  - 后台路由的 MCP 调用不再用占位符充任成功（结算处跳过记账，占位串既非成功也 非失败）；子智能体的失败判定改用 `counts_as_failure`，与主循环和 `docs/agents/modules.md` 的"取消不算失败"一致
-  - 广告名从 `mcp_<16 hex>_<tool>` 缩短为 `f_<8 hex server hash>_<tool>`：工具名 可用长度 43 → 53 字符。超过 64 字符（供应商上限）时截到 46 并追加 `_<6 hex>` 的**原始名**摘要——两个长名不再塌成同一个函数名，短名保持可读不加尾巴； `sanitize_fn_name` 改成只保留 ASCII，中文工具名原本会让整个 payload 因为函数名 非法被拒
-  - 撞名时 hash 段自动加长。8 位前缀可能被两台服务器共享（~4×10⁻⁹/对）， `mcp::resolve_fn_names` 按**完整** id 哈希排序——不看名单顺序，所以启用/停用 别的服务器不会给任何工具改名——第一名保留 8 位，其余每轮加 2 位到 10/12/14/16。 宽度不同永远拼不出同一字符串，循环必然收敛；同一 id 的同名对最后靠宽度区分成 两个可用名字，而不是互相顶掉。两个入口都改成"先收集、后命名"： `engine.rs::build_turn_tools` 与 `helper.rs::load_enabled_mcp_tools`
-  - 前端 `toolKinds.ts` 用 `/^(?:f_[0-9a-f]{8}|mcp_[0-9a-f]{1,16})_/` 认 MCP 族： 同时兼容旧拼写，交互日志里的历史行仍有 MCP 图标；`mcp_self` 与普通工具都不会 误判（旧写法 `startsWith("mcp_")` 会把 `mcp_self` 也算进去）
-  - 文档与文案：三语 i18n 的标签/hint 改成"MCP 工具连续失败次数上限（内置工具不受 此限）"；`modules.md` 与 `architecture.md` 补上守卫范围与命名规则； wiki 的 `tools-overview` / `configuration-and-backup` 同步；`mcp-servers.md` 的 "工具如何到达模型"一节原本写着"工具名不加服务器前缀"，早在 `mcp_<hash>_` 时代 就过时了，现在如实写明 `f_<8 位哈希>_`、64 字符上限、截断摘要、ASCII 规则与 加长规则
-  - 实测：`cargo check` 无 warning；`cargo test --manifest-path src-tauri/Cargo.toml --lib -- mcp:: resolve guard::` 35 passed（新增 `iserror_results_read_as_tool_failures`、 `long_tool_names_stay_distinct_and_within_the_provider_limit`、 `colliding_server_hashes_get_a_longer_segment`、 `identical_servers_do_not_loop_forever`）；`npx tsc --noEmit`、`npx vite build` 全过（仅既有的 chunk 体积告警）；`.data/scripts/i18n-hint-length.py` 无新增 超长 hint。运行中的进程仍是旧命名，重启后 MCP 工具名才会变成 `f_…`
-
-**完整对比**：[v3.13.3...v3.13.4](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.3...v3.13.4)
