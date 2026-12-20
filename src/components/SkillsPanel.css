@@ -90,8 +90,22 @@
 }
 
 .skills-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 10px 12px;
   border-top: 1px solid var(--c-border);
+  flex-shrink: 0;
+}
+
+/* "New skill" keeps the row (it is the primary action); the import entry hugs
+   its label, the same balance the Sub Agents footer uses. */
+.skills-footer .btn-secondary {
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 4px 12px;
+  font-size: 13px;
+  white-space: nowrap;
 }
 
 /* Skill editor */

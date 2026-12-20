@@ -983,6 +983,34 @@ const en = {
     },
   },
 
+  // The second-level import page shared by the Skills and Sub Agents panels
+  // (`ImportPage.tsx`); the two curated repositories live in `repo_import.rs`.
+  repoImport: {
+    open: "Import",
+    titleSkills: "Import skills",
+    titleAgents: "Import agents",
+    back: "Back to the list",
+    refresh: "Reload the repository list",
+    loading: "Reading the repository…",
+    loadingHint:
+      "The first read fetches every entry's frontmatter; after that it comes from the cache.",
+    retry: "Retry",
+    empty: "Nothing matches this search.",
+    searchPlaceholder: "Search name, description or folder",
+    count: "{count} of {total}",
+    selectAll: "Select all shown",
+    clearSelection: "Clear selection",
+    groupRoot: "Repository root",
+    installed: "installed",
+    stale: "Offline cache ({time})",
+    importSelected: "Import selected ({count})",
+    importing: "Importing…",
+    resultImported: "Imported {count}",
+    resultSkipped: "Skipped {count}",
+    resultSkippedFiles: "Left out {count} files over the size limit",
+    resultFailed: "Failed {count}",
+  },
+
   tools: {
     title: "Tools",
     builtIn: "Built-In Tool Set",

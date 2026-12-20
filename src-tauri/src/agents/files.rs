@@ -543,7 +543,7 @@ fn relative_path(root: &Path, path: &Path) -> Option<String> {
 
 /// Canonicalize the nearest existing ancestor of `target` and make sure it is
 /// inside the canonical agents root (guards against symlinked directories).
-fn ensure_inside(root: &Path, target: &Path) -> Result<(), String> {
+pub(crate) fn ensure_inside(root: &Path, target: &Path) -> Result<(), String> {
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     let canonical_root = fs::canonicalize(root).map_err(|e| e.to_string())?;
 

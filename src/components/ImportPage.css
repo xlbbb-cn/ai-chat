@@ -1,0 +1,242 @@
+/* The import page is pushed over the panel's own list: same `.panel-header`
+   bar (App.css), with the back arrow where the collapse button sits. Tokens
+   only — see docs/agents/interface-design.md. */
+
+.import-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.import-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--c-muted);
+    font-size: 12px;
+    font-family: inherit;
+    line-height: 1;
+    cursor: pointer;
+    transition: background-color var(--t-dur) var(--t-ease),
+        color var(--t-dur) var(--t-ease);
+}
+
+.import-icon-btn:hover:not(:disabled) {
+    background: var(--c-hover);
+    color: var(--c-text);
+}
+
+.import-icon-btn:focus-visible {
+    outline: 1px solid var(--c-accent-text);
+    outline-offset: 0;
+}
+
+.import-icon-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+/* Which repository this page reads — a fact, not a control, so it stays a
+   muted line rather than a link. */
+.import-source-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 12px;
+    border-bottom: 1px solid var(--c-border);
+    flex-shrink: 0;
+}
+
+.import-repo {
+    font-size: 12px;
+    color: var(--c-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.import-repo-meta {
+    font-size: 11px;
+    color: var(--c-placeholder);
+    flex-shrink: 0;
+}
+
+.import-filter {
+    padding: 9px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    border-bottom: 1px solid var(--c-border);
+    flex-shrink: 0;
+}
+
+.import-filter-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.import-count {
+    font-size: 12px;
+    color: var(--c-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.import-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 4px 8px 10px;
+    display: flex;
+    flex-direction: column;
+}
+
+.import-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 28px 16px;
+    font-size: 13px;
+    color: var(--c-muted);
+    text-align: center;
+}
+
+.import-empty-hint {
+    font-size: 12px;
+    color: var(--c-placeholder);
+}
+
+.import-empty-error {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--c-danger);
+    overflow-wrap: anywhere;
+}
+
+.import-group {
+    display: flex;
+    flex-direction: column;
+}
+
+.import-group + .import-group {
+    margin-top: 8px;
+}
+
+.import-group-title {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 8px 10px 2px;
+    font-size: 12px;
+    color: var(--c-muted);
+}
+
+.import-group-count {
+    font-size: 11px;
+    color: var(--c-placeholder);
+    font-variant-numeric: tabular-nums;
+}
+
+/* One checkable row. The panel's own sheet is the surface: no card, no
+   outline — just the inset hairline the sidebar list language uses. */
+.import-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 7px 10px 7px 4px;
+    border-radius: var(--r-sm);
+    cursor: pointer;
+    transition: background-color var(--t-dur) var(--t-ease);
+}
+
+.import-item:hover {
+    background: var(--c-hover);
+}
+
+.import-item input[type="checkbox"] {
+    flex-shrink: 0;
+    width: auto;
+    margin: 2px 0 0;
+    accent-color: var(--c-accent);
+    cursor: pointer;
+}
+
+.import-item-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.import-item-name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--c-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.import-item-desc {
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--c-muted);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+
+.import-badge {
+    flex-shrink: 0;
+    padding: 1px 6px;
+    border: 1px solid var(--c-border);
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--c-muted);
+    white-space: nowrap;
+}
+
+.import-footer {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 9px 12px;
+    border-top: 1px solid var(--c-border);
+    flex-shrink: 0;
+}
+
+.import-result {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    font-size: 12px;
+    color: var(--c-muted);
+}
+
+.import-result-error {
+    color: var(--c-danger);
+}
+
+.import-failure {
+    flex-basis: 100%;
+    font-size: 11px;
+    line-height: 1.45;
+    color: var(--c-danger);
+    overflow-wrap: anywhere;
+}

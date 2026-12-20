@@ -53,6 +53,8 @@ src/                       # React 19 + TS frontend
                            # options), DOM-free + unit-tested
   components/              # ChatMessage, HistoryPanel, SettingsPanel,
                            # SkillsPanel, ToolsPanel, McpPanel, AgentsPanel,
+                           # ImportPage (the second-level import page both
+                           # panels push: search, check, import),
                            # AgentMissionPanel, MonitorPanel, SecurityCheckCard,
                            # MarkdownPreview, ResumeStrip, TodoList,
                            # PluginManagerPanel (with PluginField, one settings
@@ -149,6 +151,7 @@ src-tauri/
   src/events.rs            # event-name constants + payload structs (push IPC contract)
   src/ipc/                 # thin #[tauri::command] layer, one module per domain
     app.rs config.rs chat.rs evolution.rs history.rs skills.rs experiences.rs
+    import.rs            #   the Skills / Sub Agents import page's two commands
     mcp.rs agents.rs tools.rs workspace.rs update.rs figures.rs notify.rs
     security.rs
     off_ui.rs              #   `db()` — awaits a database command on the blocking
@@ -186,6 +189,10 @@ src-tauri/
     files.rs               #   `llm` definitions: markdown parse/serialize, scan, sync
   src/skills.rs            # SKILL.md frontmatter parser, list/save/delete,
                            # workspace skill status (.data/skills.status)
+  src/repo_import.rs       # repository import for the Skills / Sub Agents panels:
+                           #   `xlbbb-cn/agency-agents` → agents/, `xlbbb-cn/skill`
+                           #   → .data/skills/ (+ its scripts/ references/ assets/);
+                           #   one tree API call, raw bodies, <app_data>/import-cache/
   src/workspace.rs         # hidden `<workspace>/.data` layout (paths + hidden attr)
   src/figures.rs           # assistant figures: `<workspace>/figures/*.png`,
                            #   PNG magic + slug validation, figure / mermaid

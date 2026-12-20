@@ -60,6 +60,7 @@ mod platform;
 mod plugins;
 mod process_guard;
 mod prompt;
+mod repo_import;
 mod security;
 mod skills;
 mod system_locale;
@@ -1717,6 +1718,9 @@ ipc::chat::get_session_embedded_roles,
             ipc::skills::filter_existing_skills,
             ipc::skills::get_skills_status,
             ipc::skills::save_skills_status,
+            // Repository import (the Skills / Sub Agents panels' import page).
+            ipc::import::list_import_catalog,
+            ipc::import::import_catalog_items,
             ipc::experiences::list_experiences,
             ipc::experiences::delete_experience,
             // MCP servers.

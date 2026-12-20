@@ -882,6 +882,33 @@ const zhCN: Messages = {
     },
   },
 
+  // 技能面板与子智能体面板共用的导入二级页面（`ImportPage.tsx`）；
+  // 两个来源仓库写在 `repo_import.rs` 里。
+  repoImport: {
+    open: "导入",
+    titleSkills: "导入技能",
+    titleAgents: "导入智能体",
+    back: "返回列表",
+    refresh: "重新读取仓库列表",
+    loading: "正在读取仓库目录…",
+    loadingHint: "首次读取会拉取每个条目的 frontmatter，之后直接走缓存。",
+    retry: "重试",
+    empty: "没有匹配的条目。",
+    searchPlaceholder: "搜索名称、描述或目录",
+    count: "{count} / {total}",
+    selectAll: "全选当前列表",
+    clearSelection: "取消全选",
+    groupRoot: "仓库根目录",
+    installed: "已存在",
+    stale: "离线缓存（{time}）",
+    importSelected: "导入所选（{count}）",
+    importing: "正在导入…",
+    resultImported: "已导入 {count}",
+    resultSkipped: "跳过 {count}",
+    resultSkippedFiles: "超出大小限制跳过 {count} 个文件",
+    resultFailed: "失败 {count}",
+  },
+
   tools: {
     title: "工具",
     builtIn: "内置工具集",

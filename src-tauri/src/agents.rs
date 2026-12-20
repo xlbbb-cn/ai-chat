@@ -431,15 +431,21 @@ pub fn snapshot_embedded_roles(path: &Path, ids: &[String]) -> Vec<EmbeddedRole>
 /// `agents/**/*.md`, **replace** `agents/index.yaml`, and return the merged
 /// roster. This is the only path that performs discovery.
 pub(crate) fn refresh_agent_index(state: State<'_, AppState>) -> Result<Vec<SubAgent>, String> {
-    let path = state.agents_config_path.clone();
-    let root = files::agents_root(&path);
+    refresh_agent_index_core(&state.agents_config_path)
+}
+
+/// The discovery core behind [`refresh_agent_index`], shared with the
+/// repository import (`crate::repo_import`), which writes agent files and then
+/// needs the same manifest rebuild without holding a `State`.
+pub(crate) fn refresh_agent_index_core(path: &Path) -> Result<Vec<SubAgent>, String> {
+    let root = files::agents_root(path);
 
     // Resolve configured entries first: a legacy inline prompt may create a
     // new markdown file that this refresh should discover.
-    let mut config = load_agents_config(&path);
+    let mut config = load_agents_config(path);
     let report = files::resolve_configured(&mut config, &root);
     if report.changed {
-        save_agents_config_file(&path, &config)?;
+        save_agents_config_file(path, &config)?;
     }
 
     let index = files::build_index(&root);

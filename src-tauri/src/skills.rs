@@ -545,7 +545,7 @@ fn write_status_file(path: &Path, status: &SkillsStatus) -> Result<(), String> {
 /// packages commonly use the upper-case `SKILL.md` convention. Both are
 /// accepted (the lower-case name first, so platform instances where the
 /// filesystem is case-sensitive resolve app-authored files deterministically).
-fn find_skill_file(skill_dir: &Path) -> Option<PathBuf> {
+pub(crate) fn find_skill_file(skill_dir: &Path) -> Option<PathBuf> {
     for file_name in ["skill.md", "SKILL.md"] {
         let candidate = skill_dir.join(file_name);
         if candidate.is_file() {
@@ -556,7 +556,7 @@ fn find_skill_file(skill_dir: &Path) -> Option<PathBuf> {
 }
 
 /// Every skill directory on disk as `(folder name, skill file path)`.
-fn scan_skill_dirs(skills_root: &Path) -> Vec<(String, PathBuf)> {
+pub(crate) fn scan_skill_dirs(skills_root: &Path) -> Vec<(String, PathBuf)> {
     if !skills_root.is_dir() {
         return Vec::new();
     }
@@ -773,7 +773,7 @@ pub(crate) fn save_skills_status(
 }
 
 /// Record that the Skills panel wrote this skill (`save_skill`).
-fn mark_skill_source(workspace_dir: &Path, name: &str, source: &str) {
+pub(crate) fn mark_skill_source(workspace_dir: &Path, name: &str, source: &str) {
     let status_path = crate::workspace::skills_status_path(workspace_dir);
     let mut status = load_status_file(&status_path);
     let now = now_rfc3339();

@@ -5,6 +5,7 @@ import { useI18n } from "../i18n";
 import { FontAwesomeIcon, faAnglesLeft, faPen, faXmark } from "../icons";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { Portal } from "./Portal";
+import { ImportPage } from "./ImportPage";
 import "./SkillsPanel.css";
 
 interface Props {
@@ -27,11 +28,16 @@ export function SkillsPanel({ activeSkillIds, onToggle, onClose }: Props) {
   const [originalName, setOriginalName] = useState<string | null>(null);
   const [isPromptEditorOpen, setIsPromptEditorOpen] = useState(false);
   const [promptDraft, setPromptDraft] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
+
+  const reloadSkills = async () => {
+    const updated = await listSkills();
+    setSkills(updated.sort((a, b) => a.name.localeCompare(b.name)));
+  };
 
   useEffect(() => {
-    listSkills()
-      .then((skills) => setSkills(skills.sort((a, b) => a.name.localeCompare(b.name))))
-      .catch(console.error);
+    reloadSkills().catch(console.error);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function handleSave() {
@@ -91,6 +97,14 @@ export function SkillsPanel({ activeSkillIds, onToggle, onClose }: Props) {
 
   return (
     <>
+      {importOpen ? (
+        <ImportPage
+          source="skills"
+          onBack={() => setImportOpen(false)}
+          onImported={reloadSkills}
+        />
+      ) : (
+      <>
       <div className="panel-header">
         <h2>{t("skills.title")}</h2>
         <button className="close-btn" onClick={onClose} aria-label={t("common.collapse")}>
@@ -257,8 +271,17 @@ export function SkillsPanel({ activeSkillIds, onToggle, onClose }: Props) {
             <button className="btn-primary" onClick={() => { setEditing(emptySkill()); setOriginalName(null); }}>
               {t("skills.newSkill")}
             </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setImportOpen(true)}
+            >
+              {t("repoImport.open")}
+            </button>
           </div>
         </>
+      )}
+      </>
       )}
     </>
   );

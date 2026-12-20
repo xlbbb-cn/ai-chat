@@ -33,6 +33,7 @@ import { MarkdownPreview } from "./MarkdownPreview";
 import { Portal } from "./Portal";
 import { Dropdown } from "./Dropdown";
 import { AgentMissionPanel } from "./AgentMissionPanel";
+import { ImportPage } from "./ImportPage";
 import "./AgentsPanel.css";
 
 interface ToolOption {
@@ -341,6 +342,8 @@ export function AgentsPanel({
   const [refreshing, setRefreshing] = useState(false);
   /** Mission monitor dialog — opened from the footer, closed by its own ×. */
   const [missionsOpen, setMissionsOpen] = useState(false);
+  /** Second-level import page (pushed over the roster, see ImportPage). */
+  const [importOpen, setImportOpen] = useState(false);
   /**
    * Explicit expand/collapse choices per task id. Running tasks default to
    * expanded so the live conversation is visible without a click; settled
@@ -1137,6 +1140,16 @@ export function AgentsPanel({
     return category;
   };
 
+  if (importOpen) {
+    return (
+      <ImportPage
+        source="agents"
+        onBack={() => setImportOpen(false)}
+        onImported={refreshAgents}
+      />
+    );
+  }
+
   return (
     <>
       <div className="panel-header">
@@ -1772,6 +1785,13 @@ export function AgentsPanel({
               }}
             >
               {t("agents.newAgent")}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary agents-import-btn"
+              onClick={() => setImportOpen(true)}
+            >
+              {t("repoImport.open")}
             </button>
             {/* The missions monitor is a view on *this chat's* sub-agent runs,
                 so its trigger sits beside the create button — the automation

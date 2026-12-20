@@ -52,6 +52,7 @@ pub const HARD_DENY: &[&str] = &[
     "forget_workspace",
     "get_plugin_bus_records",
     "get_plugin_events",
+    "import_catalog_items",
     "import_plugin_package",
     "mcp_start_stdio",
     "notify_turn_action",
@@ -176,6 +177,7 @@ const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "filter_existing_skills", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "get_skills_status", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_skills", level: Level::Read, bridged: true, summary: "" },
+    MethodInfo { name: "list_import_catalog", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "cancel_timer", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "snooze_timer", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "get_sleep_lock_state", level: Level::Read, bridged: true, summary: "" },
@@ -352,6 +354,8 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "filter_existing_skills" => json_ok(crate::ipc::skills::filter_existing_skills(caller.state()?, args.req("names")?)),
         "get_skills_status" => json_ok(crate::ipc::skills::get_skills_status(caller.state()?)),
         "list_skills" => json_ok(crate::ipc::skills::list_skills(caller.state()?)),
+        // ── import ──
+        "list_import_catalog" => json_try(crate::ipc::import::list_import_catalog(caller.state()?, args.req("source")?, args.opt("prefer_mirror")?).await),
         // ── tools ──
         "cancel_timer" => json_try(crate::ipc::tools::cancel_timer(caller.app()?.clone(), args.req("id")?)),
         "snooze_timer" => json_try(crate::ipc::tools::snooze_timer(caller.app()?.clone(), args.req("timer_id")?)),

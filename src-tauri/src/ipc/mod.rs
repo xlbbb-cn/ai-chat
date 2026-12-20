@@ -12,6 +12,7 @@ pub(crate) mod evolution;
 pub(crate) mod experiences;
 pub(crate) mod figures;
 pub(crate) mod history;
+pub(crate) mod import;
 pub(crate) mod mcp;
 pub(crate) mod notify;
 pub(crate) mod off_ui;

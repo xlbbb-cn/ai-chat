@@ -339,6 +339,16 @@
     white-space: nowrap;
 }
 
+/* The import entry sits between "New agent" and the missions monitor: a
+   secondary action that hugs its label so it never competes with the CTA. */
+.agents-footer .agents-import-btn {
+    flex: 0 0 auto;
+    min-height: 36px;
+    padding: 4px 12px;
+    font-size: 13px;
+    white-space: nowrap;
+}
+
 /* Live conversation: a quiet, nested log under the agent metadata. It never
    receives the row's click handler (the block stops propagation), so reading
    the transcript can never toggle the agent. */
