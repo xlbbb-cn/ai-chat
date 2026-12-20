@@ -26,6 +26,7 @@ An `llm` agent's identity and prompt live in a Markdown file, not in `sub_agents
 - Only `agents/custom/**` can be deleted from the panel; library files are read-only there — disable the agent instead.
 - A panel save rewrites the file only when the parsed definition actually changed, and keeps a `.bak.<n>` copy first.
 - Legacy inline `llm` prompts (old `sub_agents.json` or an old profile) are migrated into Markdown files automatically.
+- **Import from the site**: the **Import** button in the panel's footer opens a second-level page listing what `xlbbb-cn/agency-agents` offers; the checked definitions land under their division as `<category>/<slug>.md` and `index.yaml` is rebuilt (discovered agents start disabled). The index and files are packaged by the Pages workflow under `https://xlbbb-cn.github.io/ai-chat/import/agents/`.
 
 ## Panel and orchestration
 

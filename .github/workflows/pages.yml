@@ -5,6 +5,9 @@
 #
 # 架构图由 scripts/gen-architecture.py 生成，部署前在 CI 里跑一次（scripts/gen-architecture.py 直接写
 # docs/site/architecture.html），保持单一来源（不要在 docs/site/ 里提交副本，见 .gitignore）。
+# 导入页的资源（索引 + 文件）由 scripts/gen-import-index.py 从两个来源仓库
+# （xlbbb-cn/agency-agents、xlbbb-cn/skill）打包到 docs/site/import/，同样在 CI 里现生成，
+# 应用从站点读取，不再打 GitHub API（见 src-tauri/src/repo_import.rs）。
 name: Pages
 
 on:
@@ -13,9 +16,13 @@ on:
     paths:
       - 'docs/site/**'
       - 'scripts/gen-architecture.py'
+      - 'scripts/gen-import-index.py'
       - 'docs/wiki/**'
       - 'scripts/gen-wiki.mjs'
       - '.github/workflows/pages.yml'
+  schedule:
+    # 两个来源仓库独立更新：每周重新打包一次，导入页不会停在旧版本
+    - cron: '17 3 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -54,6 +61,24 @@ jobs:
 
       - name: Generate wiki pages
         run: node scripts/gen-wiki.mjs
+
+      # 导入资源的规则自检：不用克隆仓库就能发现筛选 / 命名 / 上限的回归
+      - name: Check the import rules
+        run: python3 scripts/gen-import-index.py --self-check
+
+      # 两个来源仓库浅克隆后打包成站点资源（docs/site/import/<source>/index.json + 文件）
+      - name: Fetch the import source repositories
+        run: |
+          mkdir -p .import-src
+          git clone --depth 1 https://github.com/xlbbb-cn/agency-agents.git .import-src/agency-agents
+          git clone --depth 1 https://github.com/xlbbb-cn/skill.git .import-src/skill
+
+      - name: Package the import resources
+        run: >-
+          python3 scripts/gen-import-index.py
+          --agents .import-src/agency-agents
+          --skills .import-src/skill
+          --out docs/site/import
 
       - name: Configure Pages
         uses: actions/configure-pages@v6

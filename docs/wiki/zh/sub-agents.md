@@ -26,6 +26,7 @@ Rabbit Chat Studio 支持三种运行时：
 - 只有 `agents/custom/**` 能从面板删除；库内文件在面板里只读——请改为禁用。
 - 面板保存只会在解析后的定义确实变化时重写文件，并先留 `.bak.<n>` 备份。
 - 旧版内联 `llm` 提示（旧 `sub_agents.json` 或旧配置）会自动迁移成 Markdown 文件。
+- **从站点导入**：面板底部的 **导入** 打开二级页面，勾选 `xlbbb-cn/agency-agents` 里的条目；选中的定义写进对应分类的 `<分类>/<slug>.md` 并重建 `index.yaml`（发现的新智能体默认关闭）。索引与文件由 Pages 工作流打包在 `https://xlbbb-cn.github.io/ai-chat/import/agents/`。
 
 ## 面板与编排
 

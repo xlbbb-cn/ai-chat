@@ -19,12 +19,11 @@ interface Props {
  * It replaces the panel's list — same `.panel-header` bar, with a back arrow in
  * place of the collapse button, and "back" is the only way out other than the
  * panel closing. Everything it can reach lives in two curated repositories
- * (`repo_import.rs`); the page itself only names the source.
+ * (`repo_import.rs`), read through the index the Pages workflow packages
+ * (`scripts/gen-import-index.py`); the page itself only names the source.
  */
 export function ImportPage({ source, onBack, onImported }: Props) {
-  const { t, locale } = useI18n();
-  // The mirror rule is the app's (Simplified Chinese prefers gh-proxy.com).
-  const preferMirror = locale === "zh-CN";
+  const { t } = useI18n();
 
   const [catalog, setCatalog] = useState<ImportCatalog | null>(null);
   const [loading, setLoading] = useState(true);
@@ -38,7 +37,7 @@ export function ImportPage({ source, onBack, onImported }: Props) {
     setLoading(true);
     setError(null);
     try {
-      const next = await listImportCatalog(source, preferMirror);
+      const next = await listImportCatalog(source);
       setCatalog(next);
       // A refreshed catalogue may have dropped an item that was checked.
       setSelected((prev) => {
@@ -53,7 +52,7 @@ export function ImportPage({ source, onBack, onImported }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [source, preferMirror]);
+  }, [source]);
 
   useEffect(() => {
     load().catch(console.error);
@@ -112,14 +111,14 @@ export function ImportPage({ source, onBack, onImported }: Props) {
     setError(null);
     setReport(null);
     try {
-      const result = await importCatalogItems(source, ids, preferMirror);
+      const result = await importCatalogItems(source, ids);
       setReport(result);
       setSelected(new Set());
       if (result.imported.length > 0) {
         await onImported();
       }
       // Re-read the catalogue so the "installed" badges match the disk.
-      const next = await listImportCatalog(source, preferMirror).catch(() => null);
+      const next = await listImportCatalog(source).catch(() => null);
       if (next) setCatalog(next);
     } catch (e) {
       setError(String(e));
@@ -166,7 +165,10 @@ export function ImportPage({ source, onBack, onImported }: Props) {
           <span className="import-repo-meta">
             {catalog.stale
               ? t("repoImport.stale", { time: catalog.fetched_at.slice(0, 10) })
-              : catalog.branch}
+              : t("repoImport.packaged", {
+                  time: catalog.generated_at.slice(0, 10),
+                  commit: catalog.commit.slice(0, 7) || "—",
+                })}
           </span>
         )}
       </div>

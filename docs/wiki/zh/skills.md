@@ -183,6 +183,7 @@ experiences/<slug>/
 ## 导入、导出与迁移
 
 - **手动导入**：把技能目录复制进 `<workspace>/.data/skills/`，重开技能面板。
+- **从站点导入**：技能面板的 **导入** 打开二级页面，勾选 `xlbbb-cn/skill` 里的条目（连同它的 `scripts/` `references/` `assets/`）；索引与文件由 Pages 工作流预先打包在 `https://xlbbb-cn.github.io/ai-chat/import/skills/`，同名直接覆盖、旧文件留 `.bak.<n>`，断网时回落到上一次的缓存索引。
 - **完整备份**：标题栏 `⋯` → **导出备份…** 包含 `workspace/skills/` 与 `workspace/skills.status`；恢复时写回当前工作区。
 - **搬到别的工作区**：复制 `.data/skills` 与 `skills.status`，或重新启用这些技能。
 - **版本管理**：把技能源放在 Git 仓库里再复制进 `.data/skills`；`.data` 本身应加进 `.gitignore`。

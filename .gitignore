@@ -43,5 +43,10 @@ scripts/site/
 # Wiki 页面由 scripts/gen-wiki.mjs 从 docs/wiki/ 生成（部署时 CI 现生成）；不要提交产物
 docs/site/wiki/
 
+# 导入资源由 scripts/gen-import-index.py 从两个来源仓库打包（部署时 CI 现生成）；不要提交产物
+docs/site/import/
+# 本地/CI 克隆来源仓库的临时目录
+.import-src/
+
 # 同理：仓库里的 docs/banner.png 会被复制成站点资产
 .vscode/

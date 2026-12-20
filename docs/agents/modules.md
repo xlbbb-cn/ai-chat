@@ -189,10 +189,11 @@ src-tauri/
     files.rs               #   `llm` definitions: markdown parse/serialize, scan, sync
   src/skills.rs            # SKILL.md frontmatter parser, list/save/delete,
                            # workspace skill status (.data/skills.status)
-  src/repo_import.rs       # repository import for the Skills / Sub Agents panels:
-                           #   `xlbbb-cn/agency-agents` → agents/, `xlbbb-cn/skill`
-                           #   → .data/skills/ (+ its scripts/ references/ assets/);
-                           #   one tree API call, raw bodies, <app_data>/import-cache/
+  src/repo_import.rs       # import for the Skills / Sub Agents panels, read from the
+                           #   Pages site index (`scripts/gen-import-index.py` writes
+                           #   docs/site/import/): `xlbbb-cn/agency-agents` → agents/,
+                           #   `xlbbb-cn/skill` → .data/skills/ (+ its scripts/ references/
+                           #   assets/); <app_data>/import-cache/ for offline listings
   src/workspace.rs         # hidden `<workspace>/.data` layout (paths + hidden attr)
   src/figures.rs           # assistant figures: `<workspace>/figures/*.png`,
                            #   PNG magic + slug validation, figure / mermaid
@@ -270,6 +271,8 @@ src-tauri/
 
 scripts/sync-version.cjs   # 3-way version sync (pkg / cargo / tauri.conf)
 scripts/gen-wiki.mjs       # docs/wiki/*.md → docs/site/wiki/**.html (+ link/anchor check)
+scripts/gen-import-index.py # packages xlbbb-cn/agency-agents + xlbbb-cn/skill into
+                           #   docs/site/import/<source>/index.json + files (--self-check)
 
 docs/                      # docs/ itself is not published; only docs/site/ is
   site/                    # GitHub Pages landing page — plain HTML/CSS/JS, no build step
@@ -278,6 +281,7 @@ docs/                      # docs/ itself is not published; only docs/site/ is
     assets/site.js         #   theme, language, OS detection, copy buttons
     assets/wiki.css        #   doc pages: layout + prose; colours come from landing.css tokens
     wiki/                  #   generated doc pages (gitignored): zh at root, en under /en/
+    import/                #   generated import resources (gitignored): <source>/index.json + files
     404.html               #   Pages 404 (self-contained, absolute /ai-chat/ links)
   wiki/                    # docs source of truth: nav.json + en/<slug>.md + zh/<slug>.md
   gen.py                   # generates site/architecture.html (layers / one turn / sub-agents)

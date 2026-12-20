@@ -184,6 +184,7 @@ Relation to skills: a package may **contain** a skill, but the two are not the s
 ## Import, export and migration
 
 - **Manual import**: copy a skill folder into `<workspace>/.data/skills/`; reopen the Skills panel.
+- **Import from the site**: the Skills panel's **Import** opens a second-level page listing what `xlbbb-cn/skill` offers, each entry together with its `scripts/` `references/` `assets/`. The Pages workflow packages the index and files under `https://xlbbb-cn.github.io/ai-chat/import/skills/`; an existing skill is overwritten in place with its old file kept as `.bak.<n>`, and an unreachable site falls back to the last cached index.
 - **Full backup**: title-bar `⋯` → **Export backup…** includes `workspace/skills/` and `workspace/skills.status`; restore writes them into the current workspace.
 - **Move to another workspace**: copy `.data/skills` and `skills.status`, or enable the skills again.
 - **Version control**: keep skill sources in a Git repository and copy them into `.data/skills`; `.data` itself should be gitignored.

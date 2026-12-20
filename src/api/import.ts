@@ -2,17 +2,14 @@ import { invoke } from "@tauri-apps/api/core";
 import type { ImportCatalog, ImportReport, ImportSource } from "../types";
 
 /**
- * List what one repository offers.
+ * List what one source offers.
  *
- * `preferMirror` routes the file bodies through the `gh-proxy.com` mirror
- * first (the Simplified-Chinese interface does); `null` lets the backend use
- * the configured language.
+ * The list is one static index the Pages workflow publishes under
+ * `https://xlbbb-cn.github.io/ai-chat/import/<source>/index.json`
+ * (`scripts/gen-import-index.py`), so there is no GitHub API call to wait for.
  */
-export async function listImportCatalog(
-  source: ImportSource,
-  preferMirror?: boolean,
-): Promise<ImportCatalog> {
-  return invoke("list_import_catalog", { source, preferMirror: preferMirror ?? null });
+export async function listImportCatalog(source: ImportSource): Promise<ImportCatalog> {
+  return invoke("list_import_catalog", { source });
 }
 
 /**
@@ -22,11 +19,6 @@ export async function listImportCatalog(
 export async function importCatalogItems(
   source: ImportSource,
   items: string[],
-  preferMirror?: boolean,
 ): Promise<ImportReport> {
-  return invoke("import_catalog_items", {
-    source,
-    items,
-    preferMirror: preferMirror ?? null,
-  });
+  return invoke("import_catalog_items", { source, items });
 }

@@ -3,7 +3,9 @@
  *
  * Two curated repositories feed the Skills panel and the Sub Agents panel:
  * `agents` → `xlbbb-cn/agency-agents`, `skills` → `xlbbb-cn/skill`. The source
- * is one of those two literals — the app never fetches an arbitrary URL.
+ * is one of those two literals — the app never fetches an arbitrary URL. Both
+ * are read through the index the Pages workflow packages
+ * (`scripts/gen-import-index.py` → `docs/site/import/<source>/index.json`).
  */
 export type ImportSource = "agents" | "skills";
 
@@ -26,10 +28,13 @@ export interface ImportItem {
 export interface ImportCatalog {
   source: ImportSource;
   repo: string;
-  branch: string;
-  tree_sha: string;
+  /** The source repository's head commit the site index was built from. */
+  commit: string;
+  /** When the Pages workflow generated the index. */
+  generated_at: string;
+  /** When this machine last read the index from the site. */
   fetched_at: string;
-  /** Served from the on-disk cache because GitHub could not be reached. */
+  /** Served from the on-disk cache because the site could not be reached. */
   stale: boolean;
   items: ImportItem[];
 }

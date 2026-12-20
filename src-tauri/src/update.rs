@@ -269,10 +269,7 @@ fn collect_assets(release: &serde_json::Value) -> Vec<UpdateAsset> {
     scored.into_iter().map(|(_, asset)| asset).collect()
 }
 
-pub(crate) fn api_error_message(
-    status: reqwest::StatusCode,
-    headers: &reqwest::header::HeaderMap,
-) -> String {
+fn api_error_message(status: reqwest::StatusCode, headers: &reqwest::header::HeaderMap) -> String {
     if status.as_u16() == 403 || status.as_u16() == 429 {
         let reset = headers
             .get("x-ratelimit-reset")
@@ -419,7 +416,7 @@ fn sanitize_file_name(name: &str) -> Result<String, String> {
 /// Simplified Chinese only: `gh-proxy.com` is a mainland-China mirror, while the
 /// Traditional-Chinese interface (Taiwan / Hong Kong / Macau) reaches GitHub
 /// directly and would only be slowed down by the detour.
-pub(crate) fn is_mirror_locale(language: &str) -> bool {
+fn is_mirror_locale(language: &str) -> bool {
     language.trim().eq_ignore_ascii_case("zh-CN")
 }
 

@@ -11,9 +11,8 @@ use tauri::State;
 pub(crate) async fn list_import_catalog(
     state: State<'_, AppState>,
     source: String,
-    prefer_mirror: Option<bool>,
 ) -> Result<ImportCatalog, String> {
-    crate::repo_import::list_import_catalog(state, source, prefer_mirror).await
+    crate::repo_import::list_import_catalog(state, source).await
 }
 
 #[tauri::command]
@@ -21,7 +20,6 @@ pub(crate) async fn import_catalog_items(
     state: State<'_, AppState>,
     source: String,
     items: Vec<String>,
-    prefer_mirror: Option<bool>,
 ) -> Result<ImportReport, String> {
-    crate::repo_import::import_catalog_items(state, source, items, prefer_mirror).await
+    crate::repo_import::import_catalog_items(state, source, items).await
 }

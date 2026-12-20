@@ -355,7 +355,7 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "get_skills_status" => json_ok(crate::ipc::skills::get_skills_status(caller.state()?)),
         "list_skills" => json_ok(crate::ipc::skills::list_skills(caller.state()?)),
         // ── import ──
-        "list_import_catalog" => json_try(crate::ipc::import::list_import_catalog(caller.state()?, args.req("source")?, args.opt("prefer_mirror")?).await),
+        "list_import_catalog" => json_try(crate::ipc::import::list_import_catalog(caller.state()?, args.req("source")?).await),
         // ── tools ──
         "cancel_timer" => json_try(crate::ipc::tools::cancel_timer(caller.app()?.clone(), args.req("id")?)),
         "snooze_timer" => json_try(crate::ipc::tools::snooze_timer(caller.app()?.clone(), args.req("timer_id")?)),

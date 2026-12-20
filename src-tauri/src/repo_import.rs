@@ -1,7 +1,8 @@
-//! Importing sub-agents and skills from two curated GitHub repositories.
+//! Importing sub-agents and skills from two curated repositories, read from the
+//! packaged site resources.
 //!
 //! The Skills panel and the Sub Agents panel each push a second-level page
-//! (`src/components/ImportPage.tsx`) that lists what one repository offers and
+//! (`src/components/ImportPage.tsx`) that lists what one source offers and
 //! imports the checked entries into this workspace.
 //!
 //! | Source | Repository | What lands where |
@@ -13,20 +14,29 @@
 //! strings, never a URL from the frontend, so the panel cannot be turned into a
 //! general downloader.
 //!
-//! ## Cost and the cache
+//! ## Where the bytes come from
 //!
-//! `api.github.com` allows 60 unauthenticated requests per hour per IP, so a
-//! listing spends exactly **one** API call (the recursive tree) and reads every
-//! file body from `raw.githubusercontent.com`, which is outside that quota. The
-//! result is cached per tree sha in `<app_data>/import-cache/<source>.json`:
-//! an unchanged repository costs one API call and zero body reads, and a
-//! rate-limited or offline listing still answers from the cache (`stale: true`)
-//! — including the file list the import needs to resolve a skill's sibling
-//! files.
+//! Neither `api.github.com` nor `raw.githubusercontent.com` is called — both
+//! are rate limited or unreachable on plenty of networks. The Pages workflow
+//! clones both repositories, runs `scripts/gen-import-index.py`, and publishes
+//! under `https://xlbbb-cn.github.io/ai-chat/import/`:
 //!
-//! The Simplified-Chinese interface routes bodies through `gh-proxy.com` first
-//! and the direct URL second (same rule as the update download in `update.rs`);
-//! the API call itself is never mirrored.
+//! * `<source>/index.json` — every entry's id, name, description, group, size
+//!   and (for skills) the sibling files it travels with;
+//! * `<source>/<repository-relative path>` — the files themselves.
+//!
+//! A listing is therefore one static request, an import downloads only the
+//! checked files, and the filtering / naming / size-cap rules live in the
+//! packaging script, where the whole repository is visible. The app re-applies
+//! the path checks and the size caps as a guard against a bad index.
+//!
+//! ## The cache
+//!
+//! The whole index (sibling file lists included) is cached in
+//! `<app_data>/import-cache/<source>.json`. When the site cannot be reached the
+//! listing answers from that cache with `stale: true`, and an import still
+//! works; with no cache at all the error says the site has not published the
+//! import resources yet.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -38,7 +48,6 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::http::{build_http_client, APP_USER_AGENT};
-use crate::update::{api_error_message, is_mirror_locale};
 use crate::AppState;
 
 /// The Sub Agents source (`xlbbb-cn/agency-agents`).
@@ -48,39 +57,26 @@ pub const SOURCE_SKILLS: &str = "skills";
 
 const AGENTS_REPO: &str = "xlbbb-cn/agency-agents";
 const SKILLS_REPO: &str = "xlbbb-cn/skill";
-const BRANCH: &str = "main";
 
-const RAW_PREFIX: &str = "https://raw.githubusercontent.com/";
-const GH_PROXY_PREFIX: &str = "https://gh-proxy.com/";
-
-/// Top-level folders of the agents repository that hold no agent definition —
-/// the same set `divisions.json` documents as `NON_DIVISION_DIRS`.
-const AGENT_NON_DIVISION_DIRS: [&str; 5] = [
-    "integrations",
-    "strategy",
-    "examples",
-    "scripts",
-    ".github",
-];
+/// Where the packaged import resources live: the GitHub Pages site built from
+/// this repository by `.github/workflows/pages.yml`, whose
+/// `scripts/gen-import-index.py` step writes `docs/site/import/`.
+const SITE_BASE: &str = "https://xlbbb-cn.github.io/ai-chat";
 
 /// The only sibling folders of a skill that are imported with it.
 const SKILL_ASSET_DIRS: [&str; 3] = ["scripts", "references", "assets"];
-/// Folders that never hold a skill of their own (the repository's template and
-/// its CI configuration).
-const SKILL_SKIPPED_DIRS: [&str; 2] = ["_template", ".github"];
 /// Path segments that are never copied as a skill asset.
 const SKILL_SKIPPED_SEGMENTS: [&str; 2] = ["node_modules", "__pycache__"];
 
-/// Import limits for one skill's sibling files. A handful of skills in the
-/// repository carry multi-megabyte fonts or videos; those are counted as
-/// skipped instead of turning one import into a 70 MB download.
+/// Import limits for one skill's sibling files — the same numbers the packaging
+/// script applies, kept here so a hand-edited index cannot turn one import into
+/// a 70 MB download.
 const MAX_SKILL_FILE_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_SKILL_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_SKILL_FILES: usize = 300;
 
-/// Concurrent body requests. `raw.githubusercontent.com` is CDN-served and the
-/// shared client multiplexes over one HTTP/2 connection, so a listing of the
-/// 493 skill documents stays in the low seconds.
+/// Concurrent file requests. The site serves over HTTP/2 through one shared
+/// client, so a skill with a few dozen assets stays quick.
 const FETCH_CONCURRENCY: usize = 12;
 const REQUEST_TIMEOUT_SECS: u64 = 60;
 
@@ -107,12 +103,18 @@ pub struct ImportItem {
     pub installed: bool,
 }
 
-/// One blob of the repository tree the import may need.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct ImportTreeFile {
-    pub path: String,
-    #[serde(default)]
-    pub size: u64,
+impl ImportItem {
+    fn from_index(item: &IndexItem) -> Self {
+        Self {
+            id: item.id.clone(),
+            name: item.name.clone(),
+            description: item.description.clone(),
+            group: item.group.clone(),
+            path: item.path.clone(),
+            size: item.size,
+            installed: false,
+        }
+    }
 }
 
 /// What the second-level page lists.
@@ -120,11 +122,14 @@ pub struct ImportTreeFile {
 pub struct ImportCatalog {
     pub source: String,
     pub repo: String,
-    pub branch: String,
-    pub tree_sha: String,
+    /// The source repository's head commit the site index was built from.
+    pub commit: String,
+    /// When the Pages workflow generated the index.
+    pub generated_at: String,
+    /// When this machine last read the index from the site.
     pub fetched_at: String,
-    /// Served from the cache because the API could not be reached (rate limit,
-    /// offline). The page says so instead of pretending it is fresh.
+    /// Served from the cache because the site could not be reached. The page
+    /// says so instead of pretending it is fresh.
     pub stale: bool,
     pub items: Vec<ImportItem>,
 }
@@ -161,33 +166,76 @@ pub struct ImportReport {
     pub failed: Vec<FailedItem>,
 }
 
+// ─── The site index (written by scripts/gen-import-index.py) ────────────────
+
+/// One sibling file of a skill, as the index names it: repository-relative, so
+/// the site path is `<SITE_BASE>/import/<source>/<path>` like the definition.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct IndexFile {
+    path: String,
+    #[serde(default)]
+    size: u64,
+}
+
+/// One entry of the index — the wire [`ImportItem`] plus the file list an
+/// import needs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct IndexItem {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    group: String,
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    size: u64,
+    #[serde(default)]
+    files: Vec<IndexFile>,
+}
+
+/// `<SITE_BASE>/import/<source>/index.json`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SiteIndex {
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    repo: String,
+    #[serde(default)]
+    commit: String,
+    #[serde(default)]
+    generated_at: String,
+    #[serde(default)]
+    items: Vec<IndexItem>,
+}
+
 // ─── Cache file ──────────────────────────────────────────────────────────────
 
-/// `<app_data>/import-cache/<source>.json` — the last listing plus the pruned
-/// tree it was built from, so an import can resolve a skill's sibling files
-/// without another API call.
+/// `<app_data>/import-cache/<source>.json`: the last index read from the site,
+/// so a listing and an import still work when the site cannot be reached.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct CachedCatalog {
-    source: String,
-    repo: String,
-    tree_sha: String,
+struct CachedIndex {
+    index: SiteIndex,
     fetched_at: String,
-    #[serde(default)]
-    items: Vec<ImportItem>,
-    #[serde(default)]
-    files: Vec<ImportTreeFile>,
 }
 
 fn cache_path(app_data: &Path, source: &str) -> PathBuf {
     app_data.join("import-cache").join(format!("{source}.json"))
 }
 
-fn read_cache(path: &Path) -> Option<CachedCatalog> {
+fn read_cache(path: &Path) -> Option<CachedIndex> {
     let raw = fs::read_to_string(path).ok()?;
-    serde_json::from_str(&raw).ok()
+    let cache: CachedIndex = serde_json::from_str(&raw).ok()?;
+    Some(CachedIndex {
+        index: normalize_index(cache.index),
+        fetched_at: cache.fetched_at,
+    })
 }
 
-fn write_cache(path: &Path, cache: &CachedCatalog) {
+fn write_cache(path: &Path, cache: &CachedIndex) {
     let Ok(json) = serde_json::to_string_pretty(cache) else {
         return;
     };
@@ -244,136 +292,11 @@ fn first_segment(path: &str) -> &str {
     path.split('/').next().unwrap_or("")
 }
 
-fn depth(path: &str) -> usize {
-    path.matches('/').count()
-}
-
 fn is_skipped_segment(segment: &str) -> bool {
     segment.starts_with('.')
         || SKILL_SKIPPED_SEGMENTS
             .iter()
             .any(|skip| skip.eq_ignore_ascii_case(segment))
-}
-
-// ─── Tree → candidates ───────────────────────────────────────────────────────
-
-/// `engineering/code-reviewer.md` is an agent; `README.md` and everything under
-/// the repository's tooling folders is not.
-fn is_agent_file(path: &str) -> bool {
-    if !path.to_ascii_lowercase().ends_with(".md") {
-        return false;
-    }
-    let mut segments = path.split('/');
-    let Some(division) = segments.next() else {
-        return false;
-    };
-    // A root-level file is a document (README, CONTRIBUTING, …), never an agent.
-    if segments.next().is_none() {
-        return false;
-    }
-    if division.starts_with('.') {
-        return false;
-    }
-    !AGENT_NON_DIVISION_DIRS
-        .iter()
-        .any(|skip| skip.eq_ignore_ascii_case(division))
-}
-
-/// `…/SKILL.md` (either case) outside the repository's template and CI folders.
-fn is_skill_file(path: &str) -> bool {
-    if !file_name_of(path).eq_ignore_ascii_case("SKILL.md") {
-        return false;
-    }
-    !path
-        .split('/')
-        .any(|segment| SKILL_SKIPPED_DIRS.iter().any(|skip| skip.eq_ignore_ascii_case(segment)))
-}
-
-/// The skill directory a sibling file belongs to: the nearest ancestor folder
-/// that holds a `SKILL.md`, and only inside one of [`SKILL_ASSET_DIRS`].
-///
-/// Walking to the nearest owner is what keeps a nested skill's files with the
-/// nested skill, and requiring `scripts/` `references/` `assets/` is what keeps
-/// a gallery folder or a sibling document out of the import.
-fn skill_asset_owner<'a>(path: &'a str, skill_dirs: &HashSet<String>) -> Option<&'a str> {
-    let mut current = parent_of(path);
-    loop {
-        if skill_dirs.contains(current) {
-            let relative = if current.is_empty() {
-                path
-            } else {
-                &path[current.len() + 1..]
-            };
-            let mut segments = relative.split('/');
-            let first = segments.next().unwrap_or("");
-            // A file sitting directly in the skill folder is not an asset.
-            if segments.next().is_none() {
-                return None;
-            }
-            if !SKILL_ASSET_DIRS
-                .iter()
-                .any(|dir| dir.eq_ignore_ascii_case(first))
-            {
-                return None;
-            }
-            if relative.split('/').any(is_skipped_segment) {
-                return None;
-            }
-            return Some(current);
-        }
-        if current.is_empty() {
-            return None;
-        }
-        current = parent_of(current);
-    }
-}
-
-/// The subset of the tree the import ever reads: the definition files, and for
-/// skills the sibling files those definitions refer to.
-fn prune_files(source: &str, files: &[ImportTreeFile]) -> Vec<ImportTreeFile> {
-    if source == SOURCE_AGENTS {
-        return files
-            .iter()
-            .filter(|file| is_agent_file(&file.path))
-            .cloned()
-            .collect();
-    }
-    let skill_dirs: HashSet<String> = files
-        .iter()
-        .filter(|file| is_skill_file(&file.path))
-        .map(|file| parent_of(&file.path).to_string())
-        .collect();
-    files
-        .iter()
-        .filter(|file| {
-            is_skill_file(&file.path) || skill_asset_owner(&file.path, &skill_dirs).is_some()
-        })
-        .cloned()
-        .collect()
-}
-
-/// A candidate before its frontmatter is read: only what the path tells us.
-#[derive(Debug, Clone)]
-struct Candidate {
-    path: String,
-    dir: String,
-    name: String,
-    group: String,
-    size: u64,
-}
-
-impl Candidate {
-    fn into_item(self) -> ImportItem {
-        ImportItem {
-            id: self.path.clone(),
-            name: self.name,
-            description: String::new(),
-            group: self.group,
-            path: self.path,
-            size: self.size,
-            installed: false,
-        }
-    }
 }
 
 fn stem(path: &str) -> String {
@@ -384,8 +307,8 @@ fn stem(path: &str) -> String {
     }
 }
 
-/// The folder name a skill would be installed under, when its frontmatter has
-/// no `name`. Generic containers at the tail (`skills`, `skill`,
+/// The folder name a skill falls back to when neither the index nor its
+/// frontmatter names it. Generic containers at the tail (`skills`, `skill`,
 /// `agent-harness`) are stepped over so `…/qgis/skills/SKILL.md` is `qgis`.
 fn derived_skill_name(path: &str) -> String {
     let mut segments: Vec<&str> = parent_of(path)
@@ -404,34 +327,6 @@ fn derived_skill_name(path: &str) -> String {
         .last()
         .map(|name| name.to_string())
         .unwrap_or_else(|| "skill".to_string())
-}
-
-fn candidates_for(source: &str, files: &[ImportTreeFile]) -> Vec<Candidate> {
-    if source == SOURCE_AGENTS {
-        files
-            .iter()
-            .filter(|file| is_agent_file(&file.path))
-            .map(|file| Candidate {
-                path: file.path.clone(),
-                dir: parent_of(&file.path).to_string(),
-                name: stem(&file.path),
-                group: first_segment(&file.path).to_string(),
-                size: file.size,
-            })
-            .collect()
-    } else {
-        files
-            .iter()
-            .filter(|file| is_skill_file(&file.path))
-            .map(|file| Candidate {
-                path: file.path.clone(),
-                dir: parent_of(&file.path).to_string(),
-                name: derived_skill_name(&file.path),
-                group: first_segment(&file.path).to_string(),
-                size: file.size,
-            })
-            .collect()
-    }
 }
 
 // ─── Frontmatter ─────────────────────────────────────────────────────────────
@@ -578,182 +473,63 @@ pub(crate) fn sanitize_skill_name(raw: &str) -> String {
     String::new()
 }
 
-// ─── GitHub access ───────────────────────────────────────────────────────────
+// ─── The site ────────────────────────────────────────────────────────────────
 
-/// One recursive tree listing: the commit sha it belongs to plus every blob.
-async fn fetch_tree(repo: &str) -> Result<(String, Vec<ImportTreeFile>), String> {
-    let url = format!("https://api.github.com/repos/{repo}/git/trees/{BRANCH}?recursive=1");
-    let response = build_http_client()?
-        .get(&url)
-        .header("Accept", "application/vnd.github+json")
-        // GitHub rejects a request with no User-Agent, and the shared one names
-        // the release that asked (same as `update.rs`).
+fn site_index_url(source: &str) -> String {
+    format!("{SITE_BASE}/import/{source}/index.json")
+}
+
+fn site_file_url(source: &str, path: &str) -> String {
+    format!("{SITE_BASE}/import/{source}/{path}")
+}
+
+async fn fetch_bytes(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
+    let response = client
+        .get(url)
         .header(reqwest::header::USER_AGENT, APP_USER_AGENT)
         .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
         .send()
         .await
-        .map_err(|e| format!("Could not reach the GitHub API: {e}"))?;
-
-    if !response.status().is_success() {
-        return Err(api_error_message(response.status(), response.headers()));
+        .map_err(|e| format!("Could not reach {url}: {e}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Err(format!(
+                "{url} returned 404 — the Pages workflow has not published the import resources yet"
+            ));
+        }
+        return Err(format!("{url} returned HTTP {status}"));
     }
-
-    let value: serde_json::Value = response
-        .json()
+    response
+        .bytes()
         .await
-        .map_err(|e| format!("Could not parse the repository tree: {e}"))?;
-    let sha = value["sha"].as_str().unwrap_or_default().to_string();
-    let files = value["tree"]
-        .as_array()
-        .map(|entries| {
-            entries
-                .iter()
-                .filter(|entry| entry["type"] == "blob")
-                .filter_map(|entry| {
-                    let path = entry["path"].as_str()?.replace('\\', "/");
-                    if path.is_empty() {
-                        return None;
-                    }
-                    Some(ImportTreeFile {
-                        path,
-                        size: entry["size"].as_u64().unwrap_or(0),
-                    })
-                })
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    Ok((sha, files))
+        .map(|bytes| bytes.to_vec())
+        .map_err(|e| format!("Could not read {url}: {e}"))
 }
 
-/// Download one repository file body. The direct raw URL first, then the
-/// `gh-proxy.com` mirror (or the other way round for a Chinese interface) —
-/// whichever answers first wins, and a failure of one is not a failure of both.
-async fn fetch_raw(
-    client: &reqwest::Client,
-    repo: &str,
-    path: &str,
-    prefer_mirror: bool,
-) -> Result<Vec<u8>, String> {
-    let direct = format!("{RAW_PREFIX}{repo}/{BRANCH}/{path}");
-    let mirror = format!("{GH_PROXY_PREFIX}{direct}");
-    let attempts: Vec<String> = if prefer_mirror {
-        vec![mirror, direct]
-    } else {
-        vec![direct, mirror]
-    };
-    let mut last = String::new();
-    for url in attempts {
-        match client
-            .get(&url)
-            .header(reqwest::header::USER_AGENT, APP_USER_AGENT)
-            .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
-            .send()
-            .await
-        {
-            Ok(response) if response.status().is_success() => {
-                return response
-                    .bytes()
-                    .await
-                    .map(|bytes| bytes.to_vec())
-                    .map_err(|e| format!("Could not read {path}: {e}"));
-            }
-            Ok(response) => last = format!("HTTP {}", response.status()),
-            Err(err) => last = err.to_string(),
+/// An index written by an older script may miss the derived fields; fill them
+/// in instead of showing blank rows.
+fn normalize_index(mut index: SiteIndex) -> SiteIndex {
+    for item in &mut index.items {
+        if item.id.trim().is_empty() {
+            item.id = item.path.clone();
+        }
+        if item.path.trim().is_empty() {
+            item.path = item.id.clone();
+        }
+        if item.group.trim().is_empty() {
+            item.group = first_segment(&item.path).to_string();
         }
     }
-    Err(format!("Could not download {path} from GitHub ({last})"))
+    index
 }
 
-fn describe(spec: SourceSpec, candidate: Candidate, text: &str) -> Option<ImportItem> {
-    if spec.key == SOURCE_AGENTS {
-        match crate::agents::files::parse_agent_md(text) {
-            Ok(definition) => {
-                let name = definition.name.trim();
-                // A markdown file inside a division that declares no `name` is a
-                // document (a division README), not an agent.
-                if name.is_empty() {
-                    return None;
-                }
-                let mut item = candidate.into_item();
-                item.name = name.to_string();
-                item.description = definition.description.trim().to_string();
-                Some(item)
-            }
-            // A file this app cannot parse is still listed (under its file
-            // name) so the import can report the real reason.
-            Err(_) => Some(candidate.into_item()),
-        }
-    } else {
-        let skill = skill_from_text(text, &candidate.name);
-        let name = sanitize_skill_name(&skill.name);
-        if name.is_empty() {
-            return None;
-        }
-        let mut item = candidate.into_item();
-        item.name = name;
-        item.description = skill.description.trim().to_string();
-        Some(item)
-    }
-}
-
-/// Read the frontmatter of every candidate, a bounded number at a time.
-async fn enrich_candidates(
-    spec: SourceSpec,
-    candidates: Vec<Candidate>,
-    prefer_mirror: bool,
-) -> Vec<ImportItem> {
-    let Ok(client) = build_http_client() else {
-        return candidates
-            .into_iter()
-            .filter_map(|candidate| describe(spec, candidate, ""))
-            .collect();
-    };
-    let futures = candidates.into_iter().map(|candidate| {
-        let client = client.clone();
-        async move {
-            let text = fetch_raw(&client, spec.repo, &candidate.path, prefer_mirror)
-                .await
-                .ok()
-                .and_then(|bytes| String::from_utf8(bytes).ok());
-            match text {
-                Some(text) => describe(spec, candidate, &text),
-                None => Some(candidate.into_item()),
-            }
-        }
-    });
-    let mut stream = futures_util::stream::iter(futures).buffer_unordered(FETCH_CONCURRENCY);
-    let mut items = Vec::new();
-    while let Some(item) = stream.next().await {
-        if let Some(item) = item {
-            items.push(item);
-        }
-    }
-    items
-}
-
-// ─── Catalogue ordering ──────────────────────────────────────────────────────
-
-/// One identity per skill (the repository ships a few duplicates — a plugin
-/// copy next to the original), the shallowest path winning; then grouped by
-/// division/folder and sorted by name for the picker.
-fn finalize_items(source: &str, mut items: Vec<ImportItem>) -> Vec<ImportItem> {
-    if source == SOURCE_SKILLS {
-        items.sort_by(|left, right| {
-            depth(&left.path)
-                .cmp(&depth(&right.path))
-                .then_with(|| left.path.cmp(&right.path))
-        });
-        let mut seen = HashSet::new();
-        items.retain(|item| seen.insert(item.name.to_lowercase()));
-    }
-    items.sort_by(|left, right| {
-        left.group
-            .to_lowercase()
-            .cmp(&right.group.to_lowercase())
-            .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
-            .then_with(|| left.path.cmp(&right.path))
-    });
-    items
+async fn fetch_index(client: &reqwest::Client, source: &str) -> Result<SiteIndex, String> {
+    let url = site_index_url(source);
+    let bytes = fetch_bytes(client, &url).await?;
+    let index: SiteIndex = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("Could not parse the import index at {url}: {e}"))?;
+    Ok(normalize_index(index))
 }
 
 fn installed_skill_names(skills_root: &Path) -> HashSet<String> {
@@ -882,19 +658,22 @@ fn existing_skill_folder(root: &Path, name: &str) -> Option<String> {
 
 async fn import_agent(
     client: &reqwest::Client,
-    repo: &str,
-    candidate: &Candidate,
+    source: &str,
+    item: &IndexItem,
     root: &Path,
-    prefer_mirror: bool,
 ) -> Result<ImportedItem, String> {
-    let relative = crate::agents::files::normalize_relative(&candidate.path)?;
-    let bytes = fetch_raw(client, repo, &candidate.path, prefer_mirror).await?;
+    let relative = crate::agents::files::normalize_relative(&item.path)?;
+    let bytes = fetch_bytes(client, &site_file_url(source, &item.path)).await?;
     let text = String::from_utf8(bytes.clone())
-        .map_err(|_| format!("{} is not UTF-8 text", candidate.path))?;
+        .map_err(|_| format!("{} is not UTF-8 text", item.path))?;
     let definition = crate::agents::files::parse_agent_md(&text)
-        .map_err(|err| format!("{}: {err}", candidate.path))?;
+        .map_err(|err| format!("{}: {err}", item.path))?;
     let name = if definition.name.trim().is_empty() {
-        candidate.name.clone()
+        if item.name.trim().is_empty() {
+            stem(&item.path)
+        } else {
+            item.name.trim().to_string()
+        }
     } else {
         definition.name.trim().to_string()
     };
@@ -904,7 +683,7 @@ async fn import_agent(
     write_replacing(&target, &bytes)?;
 
     Ok(ImportedItem {
-        id: candidate.path.clone(),
+        id: item.path.clone(),
         name,
         path: relative,
         files: 1,
@@ -919,20 +698,35 @@ async fn import_agent(
 /// and the files that could not be downloaded.
 async fn fetch_siblings(
     client: &reqwest::Client,
-    repo: &str,
-    siblings: &[&ImportTreeFile],
+    source: &str,
+    siblings: &[IndexFile],
     skill_dir: &str,
     target: &Path,
-    prefer_mirror: bool,
 ) -> (usize, usize) {
+    // The repository root is never treated as a skill folder: the packaging
+    // script gives a top-level SKILL.md no siblings for the same reason.
+    if skill_dir.is_empty() {
+        return (0, siblings.len());
+    }
+
     let mut selected: Vec<(String, String)> = Vec::new();
     let mut skipped = 0usize;
     let mut budget = MAX_SKILL_TOTAL_BYTES;
     for file in siblings {
-        let relative = if skill_dir.is_empty() {
-            file.path.clone()
-        } else {
-            file.path[skill_dir.len() + 1..].to_string()
+        let relative = match file
+            .path
+            .strip_prefix(skill_dir)
+            .and_then(|rest| rest.strip_prefix('/'))
+        {
+            Some(rest) => rest.to_string(),
+            None => {
+                skipped += 1;
+                continue;
+            }
+        };
+        let Some(safe) = safe_relative(&relative) else {
+            skipped += 1;
+            continue;
         };
         if selected.len() >= MAX_SKILL_FILES
             || file.size > MAX_SKILL_FILE_BYTES
@@ -942,13 +736,14 @@ async fn fetch_siblings(
             continue;
         }
         budget = budget.saturating_sub(file.size);
-        selected.push((file.path.clone(), relative));
+        selected.push((file.path.clone(), safe));
     }
 
     let downloads = selected.into_iter().map(|(path, relative)| {
         let client = client.clone();
+        let url = site_file_url(source, &path);
         async move {
-            let result = fetch_raw(&client, repo, &path, prefer_mirror).await;
+            let result = fetch_bytes(&client, &url).await;
             (relative, result)
         }
     });
@@ -956,15 +751,9 @@ async fn fetch_siblings(
     let mut written = 0usize;
     while let Some((relative, result)) = stream.next().await {
         match result {
-            Ok(bytes) => match safe_relative(&relative) {
-                Some(safe) => {
-                    if write_replacing(&target.join(&safe), &bytes).is_ok() {
-                        written += 1;
-                    } else {
-                        skipped += 1;
-                    }
-                }
-                None => skipped += 1,
+            Ok(bytes) => match write_replacing(&target.join(&relative), &bytes) {
+                Ok(()) => written += 1,
+                Err(_) => skipped += 1,
             },
             Err(_) => skipped += 1,
         }
@@ -972,23 +761,25 @@ async fn fetch_siblings(
     (written, skipped)
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn import_skill(
     client: &reqwest::Client,
-    repo: &str,
-    candidate: &Candidate,
-    files: &[ImportTreeFile],
-    skill_dirs: &HashSet<String>,
+    source: &str,
+    item: &IndexItem,
     skills_root: &Path,
     workspace_dir: &Path,
-    prefer_mirror: bool,
 ) -> Result<ImportedItem, String> {
-    let bytes = fetch_raw(client, repo, &candidate.path, prefer_mirror).await?;
-    let text = String::from_utf8(bytes).map_err(|_| format!("{} is not UTF-8 text", candidate.path))?;
-    let mut skill = skill_from_text(&text, &candidate.name);
+    let bytes = fetch_bytes(client, &site_file_url(source, &item.path)).await?;
+    let text = String::from_utf8(bytes)
+        .map_err(|_| format!("{} is not UTF-8 text", item.path))?;
+    let fallback = if item.name.trim().is_empty() {
+        derived_skill_name(&item.path)
+    } else {
+        item.name.trim().to_string()
+    };
+    let mut skill = skill_from_text(&text, &fallback);
     let name = sanitize_skill_name(&skill.name);
     if name.is_empty() {
-        return Err(format!("{}: no usable skill name", candidate.path));
+        return Err(format!("{}: no usable skill name", item.path));
     }
     crate::skills::validate_skill_name(&name)?;
     skill.name = name.clone();
@@ -1000,32 +791,13 @@ async fn import_skill(
     let markdown = crate::skills::skill_to_md(&skill)?;
     write_replacing(&dir.join("skill.md"), markdown.as_bytes())?;
 
-    // The repository root is never treated as a skill folder: a `SKILL.md` at
-    // the top level would otherwise pull the repository's own `scripts/` in.
-    let siblings: Vec<&ImportTreeFile> = if candidate.dir.is_empty() {
-        Vec::new()
-    } else {
-        files
-            .iter()
-            .filter(|file| {
-                file.path != candidate.path
-                    && skill_asset_owner(&file.path, skill_dirs) == Some(candidate.dir.as_str())
-            })
-            .collect()
-    };
-    let (written, skipped_files) = fetch_siblings(
-        client,
-        repo,
-        &siblings,
-        &candidate.dir,
-        &dir,
-        prefer_mirror,
-    )
-    .await;
+    let skill_dir = parent_of(&item.path);
+    let (written, skipped_files) =
+        fetch_siblings(client, source, &item.files, skill_dir, &dir).await;
 
     crate::skills::mark_skill_source(workspace_dir, &name, crate::skills::SKILL_SOURCE_USER);
     Ok(ImportedItem {
-        id: candidate.path.clone(),
+        id: item.path.clone(),
         name,
         path: folder,
         files: 1 + written,
@@ -1035,80 +807,65 @@ async fn import_skill(
 
 // ─── Commands ────────────────────────────────────────────────────────────────
 
-fn prefers_mirror(state: &State<'_, AppState>, override_value: Option<bool>) -> bool {
-    override_value.unwrap_or_else(|| {
-        crate::util::lock_recover(&state.config)
-            .language
-            .as_deref()
-            .is_some_and(is_mirror_locale)
-    })
+fn repo_label(from_index: &str, fallback: &str) -> String {
+    let trimmed = from_index.trim();
+    if trimmed.is_empty() {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
+    }
 }
 
-/// List what one repository offers, with the `installed` flag of this machine.
+/// List what one source offers, with the `installed` flag of this machine.
 pub(crate) async fn list_import_catalog(
     state: State<'_, AppState>,
     source: String,
-    prefer_mirror: Option<bool>,
 ) -> Result<ImportCatalog, String> {
     let spec = spec_for(&source)?;
     let app_data = app_data_dir(&state);
     let agents_config_path = state.agents_config_path.clone();
     let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
-    let prefer_mirror = prefers_mirror(&state, prefer_mirror);
     let path = cache_path(&app_data, spec.key);
     let cached = read_cache(&path);
+    let client = build_http_client()?;
 
-    match fetch_tree(spec.repo).await {
-        Ok((sha, files)) => {
-            let pruned = prune_files(spec.key, &files);
-            let fresh = cached
-                .as_ref()
-                .filter(|cache| cache.tree_sha == sha && !cache.items.is_empty())
-                .cloned();
-            let (mut items, fetched_at) = match fresh {
-                // Same revision: the cached rows already carry the frontmatter
-                // names and descriptions, so nothing is downloaded again.
-                Some(cache) => (cache.items, cache.fetched_at),
-                None => {
-                    let candidates = candidates_for(spec.key, &pruned);
-                    let items = enrich_candidates(spec, candidates, prefer_mirror).await;
-                    (
-                        finalize_items(spec.key, items),
-                        chrono::Utc::now().to_rfc3339(),
-                    )
-                }
-            };
-            mark_installed(&mut items, spec.key, &workspace_dir, &agents_config_path);
+    match fetch_index(&client, spec.key).await {
+        Ok(index) => {
+            let fetched_at = chrono::Utc::now().to_rfc3339();
             write_cache(
                 &path,
-                &CachedCatalog {
-                    source: spec.key.to_string(),
-                    repo: spec.repo.to_string(),
-                    tree_sha: sha.clone(),
+                &CachedIndex {
+                    index: index.clone(),
                     fetched_at: fetched_at.clone(),
-                    items: items.clone(),
-                    files: pruned,
                 },
             );
+            let mut items: Vec<ImportItem> =
+                index.items.iter().map(ImportItem::from_index).collect();
+            mark_installed(&mut items, spec.key, &workspace_dir, &agents_config_path);
             Ok(ImportCatalog {
                 source: spec.key.to_string(),
-                repo: spec.repo.to_string(),
-                branch: BRANCH.to_string(),
-                tree_sha: sha,
+                repo: repo_label(&index.repo, spec.repo),
+                commit: index.commit,
+                generated_at: index.generated_at,
                 fetched_at,
                 stale: false,
                 items,
             })
         }
-        Err(err) => match cached.filter(|cache| !cache.items.is_empty()) {
+        Err(err) => match cached.filter(|cache| !cache.index.items.is_empty()) {
             Some(cache) => {
-                let mut items = cache.items;
+                let mut items: Vec<ImportItem> = cache
+                    .index
+                    .items
+                    .iter()
+                    .map(ImportItem::from_index)
+                    .collect();
                 mark_installed(&mut items, spec.key, &workspace_dir, &agents_config_path);
                 Ok(ImportCatalog {
                     source: spec.key.to_string(),
-                    repo: spec.repo.to_string(),
-                    branch: BRANCH.to_string(),
-                    tree_sha: cache.tree_sha,
+                    repo: repo_label(&cache.index.repo, spec.repo),
+                    commit: cache.index.commit,
+                    generated_at: cache.index.generated_at,
                     fetched_at: cache.fetched_at,
                     stale: true,
                     items,
@@ -1125,7 +882,6 @@ pub(crate) async fn import_catalog_items(
     state: State<'_, AppState>,
     source: String,
     items: Vec<String>,
-    prefer_mirror: Option<bool>,
 ) -> Result<ImportReport, String> {
     let spec = spec_for(&source)?;
     let mut report = ImportReport::default();
@@ -1136,22 +892,21 @@ pub(crate) async fn import_catalog_items(
     let app_data = app_data_dir(&state);
     let agents_config_path = state.agents_config_path.clone();
     let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
-    let prefer_mirror = prefers_mirror(&state, prefer_mirror);
     let client = build_http_client()?;
 
-    // The import needs the tree to resolve a skill's sibling files; when the
-    // API refuses, the listing that produced the page already cached it.
-    let files = match fetch_tree(spec.repo).await {
-        Ok((_sha, files)) => prune_files(spec.key, &files),
+    // The index lists each skill's sibling files; when the site refuses, the
+    // listing that produced the page already cached it.
+    let index = match fetch_index(&client, spec.key).await {
+        Ok(index) => index,
         Err(err) => match read_cache(&cache_path(&app_data, spec.key)) {
-            Some(cache) if !cache.files.is_empty() => cache.files,
+            Some(cache) if !cache.index.items.is_empty() => cache.index,
             _ => return Err(err),
         },
     };
-    let candidates = candidates_for(spec.key, &files);
-    let by_path: HashMap<&str, &Candidate> = candidates
+    let by_id: HashMap<&str, &IndexItem> = index
+        .items
         .iter()
-        .map(|candidate| (candidate.path.as_str(), candidate))
+        .map(|item| (item.id.as_str(), item))
         .collect();
 
     let mut requested: Vec<String> = Vec::new();
@@ -1165,15 +920,15 @@ pub(crate) async fn import_catalog_items(
     if spec.key == SOURCE_AGENTS {
         let root = crate::agents::files::agents_root(&agents_config_path);
         for id in &requested {
-            let Some(candidate) = by_path.get(id.as_str()) else {
+            let Some(item) = by_id.get(id.as_str()) else {
                 report.skipped.push(SkippedItem {
                     id: id.clone(),
                     name: String::new(),
-                    reason: "not in the repository".to_string(),
+                    reason: "not in the index".to_string(),
                 });
                 continue;
             };
-            match import_agent(&client, spec.repo, candidate, &root, prefer_mirror).await {
+            match import_agent(&client, spec.key, item, &root).await {
                 Ok(entry) => report.imported.push(entry),
                 Err(error) => report.failed.push(FailedItem {
                     id: id.clone(),
@@ -1193,33 +948,17 @@ pub(crate) async fn import_catalog_items(
         }
     } else {
         let skills_root = crate::workspace::skills_root(&workspace_dir);
-        let skill_dirs: HashSet<String> = files
-            .iter()
-            .filter(|file| is_skill_file(&file.path))
-            .map(|file| parent_of(&file.path).to_string())
-            .collect();
         let mut written_names: HashSet<String> = HashSet::new();
         for id in &requested {
-            let Some(candidate) = by_path.get(id.as_str()) else {
+            let Some(item) = by_id.get(id.as_str()) else {
                 report.skipped.push(SkippedItem {
                     id: id.clone(),
                     name: String::new(),
-                    reason: "not in the repository".to_string(),
+                    reason: "not in the index".to_string(),
                 });
                 continue;
             };
-            match import_skill(
-                &client,
-                spec.repo,
-                candidate,
-                &files,
-                &skill_dirs,
-                &skills_root,
-                &workspace_dir,
-                prefer_mirror,
-            )
-            .await
-            {
+            match import_skill(&client, spec.key, item, &skills_root, &workspace_dir).await {
                 Ok(entry) => {
                     if written_names.insert(entry.name.to_lowercase()) {
                         report.imported.push(entry);
@@ -1246,94 +985,67 @@ pub(crate) async fn import_catalog_items(
 mod tests {
     use super::*;
 
-    fn file(path: &str, size: u64) -> ImportTreeFile {
-        ImportTreeFile {
+    fn index_item(path: &str, name: &str) -> IndexItem {
+        IndexItem {
+            id: path.to_string(),
+            name: name.to_string(),
+            description: String::new(),
+            group: String::new(),
             path: path.to_string(),
-            size,
+            size: 0,
+            files: Vec::new(),
         }
     }
 
-    fn skill_dirs_of(files: &[ImportTreeFile]) -> HashSet<String> {
-        files
-            .iter()
-            .filter(|file| is_skill_file(&file.path))
-            .map(|file| parent_of(&file.path).to_string())
-            .collect()
-    }
-
     #[test]
-    fn agent_filter_keeps_divisions_and_drops_documents_and_tooling() {
-        assert!(is_agent_file("engineering/code-reviewer.md"));
-        assert!(is_agent_file("game-development/unity/unity-editor.md"));
-        assert!(!is_agent_file("README.md"));
-        assert!(!is_agent_file("CONTRIBUTING.md"));
-        assert!(!is_agent_file("integrations/claude-code/engineering/code-reviewer.md"));
-        assert!(!is_agent_file("strategy/playbook.md"));
-        assert!(!is_agent_file("examples/demo.md"));
-        assert!(!is_agent_file("scripts/convert.md"));
-        assert!(!is_agent_file(".github/ISSUE_TEMPLATE.md"));
-        assert!(!is_agent_file("engineering/code-reviewer.json"));
-    }
-
-    #[test]
-    fn skill_filter_takes_every_skill_md_but_the_template_and_ci() {
-        assert!(is_skill_file("SKILL.md"));
-        assert!(is_skill_file("skills/caveman/SKILL.md"));
-        assert!(is_skill_file("skills/caveman/skills/caveman/SKILL.md"));
-        assert!(is_skill_file("my-skills/07-微信自动化/wechat-auto-sender/SKILL.md"));
-        assert!(is_skill_file("skills/cli-anything/QGIS/agent-harness/cli_anything/qgis/skills/SKILL.md"));
-        assert!(is_skill_file("skills/foo/skill.md"));
-        assert!(!is_skill_file("skills/_template/SKILL.md"));
-        assert!(!is_skill_file(".github/skills/SKILL.md"));
-        assert!(!is_skill_file("skills/foo/README.md"));
-    }
-
-    #[test]
-    fn skill_assets_belong_to_the_nearest_skill_and_only_the_three_folders() {
-        let files = vec![
-            file("skills/outer/SKILL.md", 100),
-            file("skills/outer/scripts/run.py", 10),
-            file("skills/outer/assets/cover.png", 10),
-            file("skills/outer/README.md", 10),
-            file("skills/outer/gallery/a.png", 10),
-            file("skills/outer/skills/inner/SKILL.md", 100),
-            file("skills/outer/skills/inner/references/notes.md", 10),
-        ];
-        let dirs = skill_dirs_of(&files);
+    fn index_parsing_reads_the_json_the_script_writes() {
+        let json = r#"{
+          "source": "skills",
+          "repo": "xlbbb-cn/skill",
+          "commit": "abc123",
+          "generated_at": "2026-12-20T00:00:00Z",
+          "items": [
+            {
+              "id": "skills/caveman/SKILL.md",
+              "name": "caveman",
+              "description": "Speak plainly.",
+              "group": "skills",
+              "path": "skills/caveman/SKILL.md",
+              "size": 120,
+              "files": [
+                { "path": "skills/caveman/scripts/run.py", "size": 10 }
+              ]
+            }
+          ]
+        }"#;
+        let index = normalize_index(serde_json::from_str::<SiteIndex>(json).expect("index"));
+        assert_eq!(index.commit, "abc123");
+        assert_eq!(index.items.len(), 1);
         assert_eq!(
-            skill_asset_owner("skills/outer/scripts/run.py", &dirs),
-            Some("skills/outer")
+            index.items[0].files[0].path,
+            "skills/caveman/scripts/run.py"
         );
-        assert_eq!(
-            skill_asset_owner("skills/outer/assets/cover.png", &dirs),
-            Some("skills/outer")
-        );
-        // Only scripts/ references/ assets/ travel with a skill.
-        assert_eq!(skill_asset_owner("skills/outer/README.md", &dirs), None);
-        assert_eq!(skill_asset_owner("skills/outer/gallery/a.png", &dirs), None);
-        // A nested skill owns its own files.
-        assert_eq!(
-            skill_asset_owner("skills/outer/skills/inner/references/notes.md", &dirs),
-            Some("skills/outer/skills/inner")
-        );
-        // The skill document itself is not one of its own assets.
-        assert_eq!(skill_asset_owner("skills/outer/SKILL.md", &dirs), None);
+
+        let wire = ImportItem::from_index(&index.items[0]);
+        assert_eq!(wire.id, "skills/caveman/SKILL.md");
+        assert_eq!(wire.name, "caveman");
+        assert_eq!(wire.description, "Speak plainly.");
+        assert_eq!(wire.group, "skills");
+        assert_eq!(wire.size, 120);
+        assert!(!wire.installed);
     }
 
     #[test]
-    fn prune_keeps_definition_files_and_their_assets_only() {
-        let files = vec![
-            file("skills/foo/SKILL.md", 100),
-            file("skills/foo/scripts/run.py", 10),
-            file("skills/foo/images/a.png", 10),
-            file("README.md", 10),
-            file("data/skills.json", 10),
-        ];
-        let pruned: Vec<String> = prune_files(SOURCE_SKILLS, &files)
-            .into_iter()
-            .map(|file| file.path)
-            .collect();
-        assert_eq!(pruned, vec!["skills/foo/SKILL.md", "skills/foo/scripts/run.py"]);
+    fn normalize_index_fills_in_what_an_older_index_may_lack() {
+        let index = normalize_index(SiteIndex {
+            source: "agents".to_string(),
+            repo: String::new(),
+            commit: String::new(),
+            generated_at: String::new(),
+            items: vec![index_item("engineering/code-reviewer.md", "Reviewer")],
+        });
+        assert_eq!(index.items[0].id, "engineering/code-reviewer.md");
+        assert_eq!(index.items[0].group, "engineering");
     }
 
     #[test]
@@ -1341,7 +1053,9 @@ mod tests {
         assert_eq!(derived_skill_name("skills/caveman/SKILL.md"), "caveman");
         assert_eq!(derived_skill_name("skills/foo/foo/SKILL.md"), "foo");
         assert_eq!(
-            derived_skill_name("skills/cli-anything/QGIS/agent-harness/cli_anything/qgis/skills/SKILL.md"),
+            derived_skill_name(
+                "skills/cli-anything/QGIS/agent-harness/cli_anything/qgis/skills/SKILL.md"
+            ),
             "qgis"
         );
         assert_eq!(
@@ -1349,79 +1063,6 @@ mod tests {
             "handdraw-style-prompter"
         );
         assert_eq!(derived_skill_name("SKILL.md"), "skill");
-    }
-
-    #[test]
-    fn duplicate_skill_names_keep_the_shallowest_path() {
-        let items = vec![
-            ImportItem {
-                id: "skills/caveman/skills/caveman/SKILL.md".to_string(),
-                name: "caveman".to_string(),
-                description: String::new(),
-                group: "skills".to_string(),
-                path: "skills/caveman/skills/caveman/SKILL.md".to_string(),
-                size: 0,
-                installed: false,
-            },
-            ImportItem {
-                id: "skills/caveman/SKILL.md".to_string(),
-                name: "caveman".to_string(),
-                description: String::new(),
-                group: "skills".to_string(),
-                path: "skills/caveman/SKILL.md".to_string(),
-                size: 0,
-                installed: false,
-            },
-        ];
-        let finalised = finalize_items(SOURCE_SKILLS, items);
-        assert_eq!(finalised.len(), 1);
-        assert_eq!(finalised[0].path, "skills/caveman/SKILL.md");
-    }
-
-    #[test]
-    fn catalogues_are_grouped_and_sorted_for_the_picker() {
-        let items = vec![
-            ImportItem {
-                id: "testing/a.md".to_string(),
-                name: "zeta".to_string(),
-                description: String::new(),
-                group: "testing".to_string(),
-                path: "testing/a.md".to_string(),
-                size: 0,
-                installed: false,
-            },
-            ImportItem {
-                id: "engineering/b.md".to_string(),
-                name: "beta".to_string(),
-                description: String::new(),
-                group: "engineering".to_string(),
-                path: "engineering/b.md".to_string(),
-                size: 0,
-                installed: false,
-            },
-            ImportItem {
-                id: "engineering/a.md".to_string(),
-                name: "alpha".to_string(),
-                description: String::new(),
-                group: "engineering".to_string(),
-                path: "engineering/a.md".to_string(),
-                size: 0,
-                installed: false,
-            },
-        ];
-        let finalised = finalize_items(SOURCE_AGENTS, items);
-        let order: Vec<(&str, &str)> = finalised
-            .iter()
-            .map(|item| (item.group.as_str(), item.name.as_str()))
-            .collect();
-        assert_eq!(
-            order,
-            vec![
-                ("engineering", "alpha"),
-                ("engineering", "beta"),
-                ("testing", "zeta")
-            ]
-        );
     }
 
     #[test]
@@ -1472,41 +1113,15 @@ mod tests {
             safe_relative("assets/fonts/a.ttf"),
             Some("assets/fonts/a.ttf".to_string())
         );
-        assert_eq!(safe_relative("references/a/b.md"), Some("references/a/b.md".to_string()));
+        assert_eq!(
+            safe_relative("references/a/b.md"),
+            Some("references/a/b.md".to_string())
+        );
         assert_eq!(safe_relative("README.md"), None);
         assert_eq!(safe_relative("scripts/../../evil.py"), None);
         assert_eq!(safe_relative("scripts/.hidden"), None);
         assert_eq!(safe_relative("scripts/node_modules/a.js"), None);
         assert_eq!(safe_relative("gallery/a.png"), None);
-    }
-
-    #[test]
-    fn describe_drops_division_documents_and_keeps_unparseable_agents() {
-        let candidate = Candidate {
-            path: "engineering/README.md".to_string(),
-            dir: "engineering".to_string(),
-            name: "README".to_string(),
-            group: "engineering".to_string(),
-            size: 10,
-        };
-        // No `name` in the frontmatter → a document, not an agent.
-        assert!(describe(
-            spec_for(SOURCE_AGENTS).unwrap(),
-            candidate,
-            "---\ndescription: docs\n---\n\n# Engineering\n"
-        )
-        .is_none());
-
-        let broken = Candidate {
-            path: "engineering/code-reviewer.md".to_string(),
-            dir: "engineering".to_string(),
-            name: "code-reviewer".to_string(),
-            group: "engineering".to_string(),
-            size: 10,
-        };
-        let item = describe(spec_for(SOURCE_AGENTS).unwrap(), broken, "no frontmatter here")
-            .expect("listed under its file name");
-        assert_eq!(item.name, "code-reviewer");
     }
 
     #[test]
@@ -1516,27 +1131,34 @@ mod tests {
             uuid::Uuid::new_v4()
         ));
         let path = cache_path(&root, SOURCE_SKILLS);
-        let cache = CachedCatalog {
-            source: SOURCE_SKILLS.to_string(),
-            repo: SKILLS_REPO.to_string(),
-            tree_sha: "abc123".to_string(),
-            fetched_at: "2026-01-01T00:00:00Z".to_string(),
-            items: vec![ImportItem {
-                id: "skills/caveman/SKILL.md".to_string(),
-                name: "caveman".to_string(),
-                description: "speak plainly".to_string(),
-                group: "skills".to_string(),
-                path: "skills/caveman/SKILL.md".to_string(),
-                size: 12,
-                installed: false,
-            }],
-            files: vec![file("skills/caveman/SKILL.md", 12)],
+        let mut item = index_item("skills/caveman/SKILL.md", "caveman");
+        item.description = "speak plainly".to_string();
+        item.group = "skills".to_string();
+        item.size = 12;
+        item.files.push(IndexFile {
+            path: "skills/caveman/scripts/run.py".to_string(),
+            size: 10,
+        });
+        let cache = CachedIndex {
+            index: SiteIndex {
+                source: SOURCE_SKILLS.to_string(),
+                repo: SKILLS_REPO.to_string(),
+                commit: "abc123".to_string(),
+                generated_at: "2026-01-01T00:00:00Z".to_string(),
+                items: vec![item],
+            },
+            fetched_at: "2026-01-02T00:00:00Z".to_string(),
         };
         write_cache(&path, &cache);
         let loaded = read_cache(&path).expect("cache file");
-        assert_eq!(loaded.tree_sha, "abc123");
-        assert_eq!(loaded.items, cache.items);
-        assert_eq!(loaded.files, cache.files);
+        assert_eq!(loaded.index.commit, "abc123");
+        assert_eq!(loaded.fetched_at, "2026-01-02T00:00:00Z");
+        assert_eq!(loaded.index.items.len(), 1);
+        assert_eq!(loaded.index.items[0].name, "caveman");
+        assert_eq!(
+            loaded.index.items[0].files[0].path,
+            "skills/caveman/scripts/run.py"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 }
