@@ -271,6 +271,9 @@ export function UpdatePanel({ initialInfo, onClose, onInfo }: Props) {
                                 {t("update.openReleasePage")}
                             </button>
                             <span className="update-muted">{t("update.draftsSkipped")}</span>
+                            {preferMirror && (
+                                <span className="update-muted">{t("update.mirrorNote")}</span>
+                            )}
                         </div>
                     )}
                 </div>

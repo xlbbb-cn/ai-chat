@@ -1340,6 +1340,8 @@ const en = {
     noNotes: "This release has no notes.",
     openReleasePage: "Open release page",
     draftsSkipped: "Draft releases are not published and are skipped.",
+    mirrorNote:
+      "The Simplified-Chinese UI downloads through the gh-proxy mirror and falls back to GitHub when it is unreachable.",
   },
 
   monitor: {

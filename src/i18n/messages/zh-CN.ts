@@ -1216,6 +1216,7 @@ const zhCN: Messages = {
     noNotes: "该版本没有发布说明。",
     openReleasePage: "打开发布页面",
     draftsSkipped: "草稿版本不会发布，因此会被跳过。",
+    mirrorNote: "简体中文界面下载安装包时优先走 gh-proxy 镜像，镜像不可用时自动改回 GitHub。",
   },
 
   monitor: {
