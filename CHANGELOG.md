@@ -11,6 +11,23 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.16.5](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.16.5) — 2026-12-21
+
+### 修复
+
+- **config**: get_config hands the UI the plaintext api_key, not the ciphertext ([`86f29c4`](https://github.com/xlbbb-cn/ai-chat/commit/86f29c40e80b04e30dc2155c8c5913dbb0ea660b))
+  - `secret.rs`：新增 `ipc_value(&AppConfig) -> serde_json::Value`——先把 `api_key` 取出再序列化（因此不加密、不碰主密钥），最后把内存里的明文填回。`sealed_string` 是双向 serde 边界，Tauri 序列化 IPC 返回值走的也是它，所以任何返回 `AppConfig` 的命令都会把 `security:aesgcm:…` 发给前端；以后带配置的 IPC 回复一律走这个出口，磁盘写入仍直接走 serde。
+  - `ipc/config.rs`：`get_config` 改为返回 `serde_json::Value`。设置面板因此重新拿到明文，`fetch_models` / `run_injection_probe` 不再把密文当 Bearer 发出去（此前网关 401 `Invalid token`，聊天回合走 Rust 侧内存明文所以不受影响）。
+  - `plugins/bridge/catalog.rs`：`get_config` 桥接改调 `crate::get_config`，仍经 `redact_config` 清空密钥。
+  - 磁盘路径不变：`config.json`、影子窗口快照、备份导出与恢复仍由 serde 边界加解密，旧配置无需迁移。
+  - 验证：`cargo test --manifest-path src-tauri/Cargo.toml --lib` 1069 passed（新增 `secret::tests::the_ipc_value_carries_the_plaintext_key`）；`npx tsc --noEmit && npx vite build` 通过。
+
+### 杂项
+
+- bump version to 3.16.5 ([`78d8e59`](https://github.com/xlbbb-cn/ai-chat/commit/78d8e59524276641c665268657acdb7a69fa4874))
+
+**完整对比**：[v3.16.4...v3.16.5](https://github.com/xlbbb-cn/ai-chat/compare/v3.16.4...v3.16.5)
+
 ## [v3.16.4](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.16.4) — 2026-12-21
 
 ### 新增
@@ -1006,17 +1023,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
   - 顺手把根目录已经出现的那张测试图排除在外，文件本身没删。
 
 **完整对比**：[v3.13.6...v3.13.7](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.6...v3.13.7)
-
-## [v3.13.6](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.6) — 2026-12-06
-
-### 新增
-
-- **update**: download release bundles through gh-proxy for the Chinese UI ([`6dd0fd4`](https://github.com/xlbbb-cn/ai-chat/commit/6dd0fd46eae2edb1fb8ec02b82be0031208b4df9))
-  - update.rs 新增 GH_PROXY_PREFIX / mirror_url() / download_candidates()：只给 https://github.com/ 开头的资产 URL 加前缀，GitHub API 与发布页不动；镜像优先、 直连兜底，镜像失败只写一条 warn 日志再回落到原 URL，实际使用的 URL 进交互日志。
-  - download_update 新增 prefer_mirror: Option<bool>：面板传界面语言判定结果， None（其他调用方）回落到 config.language，因此不会漏镜像。
-  - 只有简体中文走镜像：繁体中文（台/港/澳）直连，套镜像只会更慢。
-  - 界面不出现任何镜像信息：面板照旧只有进度与结果，路由对用户静默。
-  - 单测覆盖语言判定、URL 前缀、候选顺序（镜像 → 直连）。
-  - 文档：architecture.md 的 Update check 条目、wiki 的「下载行为」各记一句。
-
-**完整对比**：[v3.13.5...v3.13.6](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.5...v3.13.6)
