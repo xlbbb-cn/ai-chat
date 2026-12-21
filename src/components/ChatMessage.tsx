@@ -359,6 +359,82 @@ function InjectedNote({ injection }: { injection: ChatInjection }) {
   );
 }
 
+/** How many names a group prints before the rest fold into `+N`. */
+const TURN_CONTEXT_MAX_VALUES = 3;
+
+/**
+ * What one turn runs with, as a single quiet line above its thinking card, in
+ * the pickers' own glyphs and nothing else:
+ *
+ *     📁 project   🤖 代码审查员 · 架构师   ✨ code-plan
+ *
+ * The composer's `#folder` / `+agent` / `/skill` directives are hidden in the
+ * user bubble, so the reply states the same choices once, in the pickers' own
+ * glyphs and with no noun in front of the values: the glyph carries the group,
+ * while the word behind it lives in the group's tooltip and in the visually
+ * hidden label (`.message-turn-context-label`), so the line stays a run of the
+ * turn's own choices. It used to stack a labelled row plus a bulleted `<ul>`
+ * per group — up to six lines of list before every answer, repeated on every
+ * reply even though `#` and `+` are frozen for the whole conversation. Past
+ * `TURN_CONTEXT_MAX_VALUES` names a group folds into `+N` and the group's
+ * tooltip carries the whole list.
+ */
+function TurnContextStrip({
+  subWorkspace,
+  roles,
+  skills,
+}: {
+  subWorkspace?: string;
+  roles: string[];
+  skills: string[];
+}) {
+  const { t } = useI18n();
+  const groups = [
+    {
+      key: "workspace",
+      icon: faFolderOpen,
+      label: t("chat.turnSubWorkspace"),
+      values: subWorkspace ? [subWorkspace] : [],
+    },
+    { key: "roles", icon: faRobot, label: t("chat.turnRoles"), values: roles },
+    {
+      key: "skills",
+      icon: faWandMagicSparkles,
+      label: t("chat.turnSkills"),
+      values: skills,
+    },
+  ].filter((group) => group.values.length > 0);
+  if (groups.length === 0) return null;
+
+  return (
+    <div className="message-turn-context">
+      {groups.map((group) => {
+        const shown = group.values.slice(0, TURN_CONTEXT_MAX_VALUES);
+        const rest = group.values.length - shown.length;
+        const full = group.values.join(" · ");
+        return (
+          <span
+            key={group.key}
+            className="message-turn-context-group"
+            title={`${group.label} ${full}`}
+          >
+            <span className="message-turn-context-mark" aria-hidden="true">
+              <FontAwesomeIcon icon={group.icon} />
+            </span>
+            <span className="message-turn-context-label">{group.label}</span>
+            <span className="message-turn-context-values">
+              {shown.join(" · ")}
+            </span>
+            {rest > 0 && (
+              <span className="message-turn-context-more">+{rest}</span>
+            )}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
 function ChatMessageRow({
   message,
   showRetry = false,
@@ -1131,8 +1207,8 @@ function ChatMessageRow({
     if (trigger?.isConnected) trigger.focus();
   }, []);
 
-  // The `+agent` roles and `/skill` names this turn carries, as rows: the strip
-  // above the thinking card prints them as lists, not as sentences of commas.
+  // The `+agent` roles and `/skill` names this turn carries: the line above the
+  // thinking card prints them grouped inline, never as sentences of commas.
   const turnRoleRows = turnRoles ?? [];
   const turnSkillRows = turnSkills ?? [];
 
@@ -1147,67 +1223,15 @@ function ChatMessageRow({
 
         {/* What this turn runs with: the `#` sub-workspace the conversation
             is pinned to, the `+agent` roles embedded into it and the `/skill`
-            names the question invoked. Printed as a quiet header above the
-            thinking card — the tokens themselves are hidden in the user
-            bubble — and on the card's own text axis, with the same 14px mark
-            column, so the two stacked blocks read as one column: mark over
-            mark, label over title. */}
-        {isAssistant &&
-          (subWorkspace ||
-            turnRoleRows.length > 0 ||
-            turnSkillRows.length > 0) && (
-          <div className="message-turn-context">
-            {subWorkspace && (
-              <div className="message-turn-context-row">
-                <span className="message-turn-context-mark" aria-hidden="true">
-                  <FontAwesomeIcon icon={faFolderOpen} />
-                </span>
-                <span className="message-turn-context-label">
-                  {t("chat.turnSubWorkspaceLead")}
-                </span>
-                <span className="message-turn-context-value">
-                  {subWorkspace}
-                </span>
-                <span className="message-turn-context-label">
-                  {t("chat.turnSubWorkspaceTail")}
-                </span>
-              </div>
-            )}
-            {turnRoleRows.length > 0 && (
-              <>
-                <div className="message-turn-context-row">
-                  <span className="message-turn-context-mark" aria-hidden="true">
-                    <FontAwesomeIcon icon={faRobot} />
-                  </span>
-                  <span className="message-turn-context-label">
-                    {t("chat.turnRoles")}
-                  </span>
-                </div>
-                <ul className="message-turn-context-list">
-                  {turnRoleRows.map((role) => (
-                    <li key={role.id}>{role.name || role.id}</li>
-                  ))}
-                </ul>
-              </>
-            )}
-            {turnSkillRows.length > 0 && (
-              <>
-                <div className="message-turn-context-row">
-                  <span className="message-turn-context-mark" aria-hidden="true">
-                    <FontAwesomeIcon icon={faWandMagicSparkles} />
-                  </span>
-                  <span className="message-turn-context-label">
-                    {t("chat.turnSkills")}
-                  </span>
-                </div>
-                <ul className="message-turn-context-list">
-                  {turnSkillRows.map((skill) => (
-                    <li key={skill}>{skill}</li>
-                  ))}
-                </ul>
-              </>
-            )}
-          </div>
+            names the question invoked. One quiet line above the thinking card
+            — the tokens themselves are hidden in the user bubble — on the
+            card's own text axis, so its marks stack under the card's mark. */}
+        {isAssistant && (
+          <TurnContextStrip
+            subWorkspace={subWorkspace}
+            roles={turnRoleRows.map((role) => role.name || role.id)}
+            skills={turnSkillRows}
+          />
         )}
 
         {hasThinkingCard && (

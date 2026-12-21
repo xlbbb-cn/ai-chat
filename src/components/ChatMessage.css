@@ -41,37 +41,47 @@
   width: 100%;
 }
 
-/* The context a turn runs with: the `#` sub-workspace the conversation is
-   pinned to and the `+agent` roles embedded into it.
+/* What a turn runs with — the `#` sub-workspace the conversation is pinned to,
+   the `+agent` roles embedded into it and the `/skill` names the question
+   invoked — as ONE quiet line, grouped inline:
+
+     📁 project   🤖 代码审查员 · 架构师   ✨ code-plan
 
    Not a card. The transcript's quiet-metadata idiom is 12px muted type with no
    fill, no border and no radius (see `.message-usage-meta`); the boxed things
-   in a turn are the four cards below. This strip is a header of that family
-   and borrows the thinking card's own geometry so the two stack as one
-   column: the same text axis (2.5px leading rule + 8px padding = 10.5px), the
-   same 14px mark column and 8px gap, the same 22px row. Its mark therefore
-   sits over the card's mark and its label over the card's title. */
+   in a turn are the four cards below. This line is a header of that family and
+   borrows the thinking card's own geometry so the two stack as one column: the
+   same text axis (2.5px leading rule + 8px padding = 10.5px), the same 14px
+   mark column and 8px gap, the same 22px row — its marks sit over the card's
+   mark. It used to stack a labelled row plus a bulleted list per group: up to
+   six lines of list before every answer, on every reply, which read as prose
+   the answer had to be read past. Groups wrap only when the line is too
+   narrow for them. */
 .message-turn-context {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 16px;
+  row-gap: 2px;
   padding-left: 10.5px;
+  min-height: 22px;
   font-size: 12px;
   line-height: 17px;
   color: var(--ts-pewter);
 }
 
-.message-turn-context-row {
-  display: flex;
+.message-turn-context-group {
+  position: relative;
+  display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 22px;
+  min-width: 0;
 }
 
 /* The mark column is the card header's 14px box, so the two line up. The
-   glyphs are the ones the `#` and `+` pickers use (`faFolderOpen`, `faRobot`),
-   at the same ink: the strip repeats the picker's mark rather than inventing
-   one of its own. */
+   glyphs are the ones the `#`, `+` and `/` pickers use (`faFolderOpen`,
+   `faRobot`, `faWandMagicSparkles`), at the same ink: the line repeats the
+   picker's mark rather than inventing one of its own. */
 .message-turn-context-mark {
   flex-shrink: 0;
   width: 14px;
@@ -81,34 +91,36 @@
   color: var(--ts-silver);
 }
 
-/* Labels are muted, values are the turn's own choice — the folder name and
-   each role name — so only the values take the text ink and the 500 weight. */
+/* The noun behind the glyph — 子工作区 / 角色 / 技能 — is not on screen: the
+   line shows the picker's mark and then the value, so a group is a glyph and
+   the turn's own choices at the text ink and the 500 weight, nothing else. The
+   word stays in the DOM (visually hidden, 1px and clipped) as the screen
+   reader's name for the group, and as the prefix of the group's tooltip. */
 .message-turn-context-label {
-  flex-shrink: 0;
-  color: var(--ts-pewter);
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-.message-turn-context-value {
-  flex-shrink: 0;
+/* A folder name can be long and a turn can embed several roles, so the values
+   keep one line and cut with an ellipsis; the values' tooltip carries the
+   whole list. */
+.message-turn-context-values {
+  min-width: 0;
+  max-width: 24em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 500;
   color: var(--ts-carbon);
 }
 
-/* A real list with the reply's own list metrics (`padding-left: 1.5em` →
-   here the label's text column, 14px mark + 8px gap), disc marker in the
-   placeholder ink: the roles read as a list, not as a paragraph of dashes. */
-.message-turn-context-list {
-  margin: 0;
-  padding-left: 22px;
-  list-style: disc;
-}
-
-.message-turn-context-list li {
-  color: var(--ts-carbon);
-}
-
-.message-turn-context-list li::marker {
-  color: var(--ts-silver);
+.message-turn-context-more {
+  flex-shrink: 0;
+  color: var(--ts-pewter);
 }
 
 /* The user turn is the only "card" in the transcript — a Light Ash block on

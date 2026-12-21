@@ -423,10 +423,9 @@ const en = {
 
   chat: {
     thoughtProcess: "Thought Process",
-    turnSubWorkspaceLead: "This conversation uses",
-    turnSubWorkspaceTail: "as its sub-workspace",
-    turnRoles: "Assistant roles:",
-    turnSkills: "Skills invoked:",
+    turnSubWorkspace: "Sub-workspace",
+    turnRoles: "Roles",
+    turnSkills: "Skills",
     reasoningNow: "Reasoning",
     tokenUsage: "Token usage",
     retryTitle: "Retry this unfinished user message",

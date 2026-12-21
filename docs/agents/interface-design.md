@@ -1811,21 +1811,30 @@ This is the one place with a deliberate asymmetry:
   and `/skill` (invoked skills) — are instructions to the model, not prose: the
   user bubble **hides their tokens** (`.composer-directive`, `display: none`;
   wrapped rather than deleted, so a copy still carries what was sent) and the
-  reply prints the same choices as a quiet header above the thinking card of the
-  current turn's answer (`.message-turn-context`). `#` and `+` are frozen for
-  the conversation by its first send; `/name` is per turn, read off the message
-  that asked for it. Recipe: no fill, no border, no radius — the
-  `.message-usage-meta` idiom, not a card — and the strip starts on the thinking
-  card's own text axis (2.5px leading rule + 8px padding) with its 14px mark
-  column and 8px gap, so the mark sits over the card's mark and the label over
-  the card's title. The marks are the pickers' own glyphs (`faFolderOpen`,
-  `faRobot`, `faWandMagicSparkles`, 11px, `--c-placeholder`); labels take
-  `--c-muted`, values (the folder name, each role and each skill) take `--c-text`
-  at 500, and the lists are real `<ul>`s with the reply list's disc marker in
-  `--c-placeholder`. 22px label rows, 17px list rows, no motion, no accent —
-  nothing here is an action. The same rule names the history list: a derived
-  session title drops `+role` words at its head and the session's own `#folder`,
-  never a `#123` in prose.
+  reply prints the same choices as **one quiet line** above the thinking card of
+  the current turn's answer (`.message-turn-context`). `#` and `+` are frozen
+  for the conversation by its first send; `/name` is per turn, read off the
+  message that asked for it. The line is three inline groups, `glyph + values`
+  with **no noun on screen**, values joined by ` · ` (the `.message-usage-meta`
+  separator): `📁 project   🤖 代码审查员 · 架构师   ✨ code-plan` — groups
+  16px apart, wrapping only when the column is too narrow. Past three names a
+  group folds the rest into `+N`, and the group's tooltip carries the whole
+  list; a long folder name cuts with an ellipsis (24em cap) rather than pushing
+  the line. The noun (子工作区 / 角色 / 技能) is never printed: it is the group
+  tooltip's prefix and a visually hidden label — 1px, `clip-path: inset(50%)` —
+  so a screen reader still hears it. Never a stacked
+  row-plus-bulleted-list per group: that cost up to six lines before every
+  answer and read as prose to be read past.
+  Recipe: no fill, no border, no radius — the `.message-usage-meta` idiom, not a
+  card — and the line starts on the thinking card's own text axis (2.5px
+  leading rule + 8px padding) with its 14px mark column and 8px gap, so the mark
+  sits over the card's mark. The marks are the pickers' own glyphs
+  (`faFolderOpen`, `faRobot`, `faWandMagicSparkles`, 11px, `--c-placeholder`);
+  the values (the folder name, each role and each skill) take `--c-text` at
+  500, and `+N` takes `--c-muted`. 22px line, no motion, no accent — nothing
+  here is an action.
+  The same rule names the history list: a derived session title drops `+role`
+  words at its head and the session's own `#folder`, never a `#123` in prose.
 - Streaming states may animate a gradient sweep across a label, but must respect
   `prefers-reduced-motion`.
 
