@@ -57,6 +57,7 @@
 | `managed` | 仅对 `service` 有效：由宿主启动进程，并把端点写进它的环境变量；始终没有拨入就判定启动失败 |
 | `subscriptions` | 订阅的总线主题，支持 `+`（一级通配）与结尾 `#`；留空 = `<id>/#` |
 | `tools` | 声明给模型的工具；每个都会变成 `plugin_<id>_<tool>`（单项可带 `topic`，留空 = 插件 id） |
+| `menus` | 主窗口工具栏的菜单：每项打开插件给的地址，或窗口已有的其他打开动作（见「工具栏菜单」） |
 | `config_page` | 自带设置页面时的 HTML 文件名（否则用 schema 表单） |
 
 清单损坏不会拖垮整个加载：这个插件变成管理器「无法加载的清单」里的一条，其它插件照常工作。
@@ -260,6 +261,39 @@ send({ type: "event", topic: "ipc/call",
 - 回复就是文本。`split`（默认 `"\n\n"`）把它切成 `#N` 计数的单元，`unit` 是输入区显示的量词（不认识的词按原样显示）。
 - **内置永远优先**：声明 `docx` 不会替换内置读取器——`@report.docx` 在每台机器上必须是同一个意思。
 - 这份列表通过 `convertible_extensions` 到达输入区：启动时刷新，从插件管理器返回时再刷新，所以新装的解析器**不用重启**就出现在 `@` 弹窗里。
+
+## 工具栏菜单
+
+插件可以在主窗口工具栏放自己的菜单：一个按钮，点击后打开插件提供的地址，或者执行窗口已有的其他打开动作。菜单写在 `plugin.json` 里（不需要实例在运行），在插件系统开启且插件 `enabled` 时显示，窗口重新获得焦点时刷新。
+
+```json
+{
+  "menus": [
+    {
+      "label": "Dashboard",
+      "title": "打开插件面板",
+      "icon": "globe",
+      "items": [
+        { "label": "打开面板", "action": { "type": "url", "url": "http://localhost:8080" } }
+      ]
+    },
+    {
+      "label": "报告",
+      "items": [
+        { "label": "最新报告", "action": { "type": "file", "path": "reports/latest.html", "mode": "reveal" } },
+        { "label": "工具面板", "action": { "type": "panel", "panel": "tools" } },
+        { "label": "设置", "action": { "type": "plugin" } }
+      ]
+    }
+  ]
+}
+```
+
+- 只有一个 `items` 的菜单就是普通工具栏按钮，点击直接执行；多个 `items` 打开下拉列表。
+- `action.type` 是一个闭合集合：`url`（外部地址，仅 `http(s)`，后端再次校验）、`panel`（主窗口侧栏：`settings` / `skills` / `history` / `tools` / `mcp` / `agents`）、`file`（工作区文件，`mode` 为 `open`（默认）或 `reveal`，后端沙箱校验）、`plugin`（在插件管理器打开本插件设置）。
+- `label` 必填（空标签丢弃该项），`title` 是悬停提示，`icon` 取固定集合 `link` / `globe` / `book` / `settings` / `file` / `history` / `tools` / `robot` / `plug`（其他值用插件图标）。上限：每个插件 8 个菜单、每个菜单 16 项、标签 40 字符。
+- 工具栏只放得下能放的：窗口变窄时放不下的菜单自动收进末尾的 `⋯` 下拉（按菜单分组）；过长标签以省略号截断，完整文字在悬停提示里；内置「历史 / 设置」永不被挤出。跨所有插件的菜单总数上限 32。
+- 动作不合法时点击会被拒绝并提示，不会崩溃。
 
 ## 模型看到什么
 

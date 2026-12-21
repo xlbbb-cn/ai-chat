@@ -45,6 +45,9 @@ const zhCN: Messages = {
     toolbarTools: "工具",
     toolbarHistory: "历史",
     toolbarSettings: "设置",
+    pluginMenus: "插件菜单",
+    pluginMenusMore: "更多插件菜单（{count}）",
+    pluginMenuFailed: "插件菜单执行失败：{error}",
 
     windowMinimize: "最小化",
     windowMaximize: "最大化",

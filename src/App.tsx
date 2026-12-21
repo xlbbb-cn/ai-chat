@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, laz
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, onPluginUi, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, loadSessionMessagePage, getActiveTodoList, newTurnId, listWorkspaceDirs, createWorkspaceFolder, getSessionSubWorkspace, getSessionEmbeddedRoles } from "./api";
+import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, onPluginUi, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, loadSessionMessagePage, getActiveTodoList, newTurnId, listWorkspaceDirs, createWorkspaceFolder, getSessionSubWorkspace, getSessionEmbeddedRoles, listPlugins, onPluginState, openPluginManager, openWebTarget, openWorkspaceTarget } from "./api";
 import type { SessionActivityView } from "./api";
 import type { EmbeddedRole } from "./types";
 import { applyChatBackground, applyGlassEffect, applyTheme } from "./utils/theme";
@@ -52,9 +52,15 @@ import { ModelSelect } from "./components/ModelSelect";
 import { Portal } from "./components/Portal";
 import { SidebarPanel } from "./components/SidebarPanel";
 import { TitleBar } from "./components/TitleBar";
+import { PluginMenuGroup } from "./components/PluginMenuGroup";
 import { ChatNotice } from "./components/ChatNotice";
 import { RabbitFace } from "./components/RabbitFace";
 import { isSidebarPanel, runPluginUi } from "./uiBridge";
+import {
+  runPluginMenuAction,
+  visiblePluginMenus,
+  type PluginMenuHost,
+} from "./pluginMenus";
 import type {
   ChatNoticeAction,
   ChatNoticeState,
@@ -99,6 +105,8 @@ import type {
   NotifyAction,
   AgentTranscriptEntry,
   AgentTranscriptTask,
+  PluginMenuAction,
+  PluginView,
 } from "./types";
 import { askCard, confirmCard } from "./notifyGate";
 import type { GateCard } from "./notifyGate";
@@ -1034,6 +1042,14 @@ export default function App() {
   const [activeMcpCount, setActiveMcpCount] = useState(0);
   const [activeAgentCount, setActiveAgentCount] = useState(0);
   const [useAgentsEnabled, setUseAgentsEnabled] = useState(false);
+  /**
+   * Plugin toolbar menus: the roster (for each plugin's `menus`) and the
+   * master switch (`plugins_enabled`). Refreshed on mount, on focus and when
+   * the plugin-state event fires, so installing a plugin in the manager window
+   * or toggling the switch in the Tools panel lands without a restart.
+   */
+  const [pluginViews, setPluginViews] = useState<PluginView[]>([]);
+  const [pluginsEnabled, setPluginsEnabled] = useState(false);
   /**
    * Automatic planning pass, read from the same orchestration config. Kept as
    * its own flag so a turn can run with sub-agents available but planning off.
@@ -4700,6 +4716,70 @@ export default function App() {
     };
   }, [setError]);
 
+  /**
+   * Adopt the plugin roster's toolbar menus (`PluginView.menus`), gated on the
+   * plugin system's master switch. Same refresh cadence as the convertible
+   * extensions: mount, focus (throttled) and the `plugin-state` event, so a
+   * plugin installed or toggled in the manager window lands without a restart.
+   */
+  useEffect(() => {
+    let cancelled = false;
+    const load = async (): Promise<void> => {
+      try {
+        const [cfg, views] = await Promise.all([getConfig(), listPlugins()]);
+        if (cancelled) return;
+        setPluginsEnabled(cfg.plugins_enabled ?? false);
+        setPluginViews(views);
+      } catch (err) {
+        console.error("Failed to load plugin menus", err);
+      }
+    };
+    void load();
+    let lastRefresh = Date.now();
+    const onFocus = (): void => {
+      if (Date.now() - lastRefresh < 3000) return;
+      lastRefresh = Date.now();
+      void load();
+    };
+    window.addEventListener("focus", onFocus);
+    const unlisten = onPluginState(() => {
+      void load();
+    });
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", onFocus);
+      unlisten.then((fn) => fn()).catch(() => {});
+    };
+  }, []);
+
+  const pluginMenus = useMemo(
+    () => visiblePluginMenus(pluginViews, pluginsEnabled),
+    [pluginViews, pluginsEnabled],
+  );
+
+  /** Run one plugin menu action through the same open paths a click uses. */
+  const runPluginMenu = useCallback(
+    (pluginId: string, action: PluginMenuAction) => {
+      const fail = (err: unknown): void =>
+        setError(t("app.pluginMenuFailed", { error: String(err) }));
+      const host: PluginMenuHost = {
+        openUrl: (url) => {
+          void openWebTarget(url).catch(fail);
+        },
+        openPanel: (panel) => setSidebar(panel),
+        openFile: (path, mode) => {
+          void openWorkspaceTarget(path, mode).catch(fail);
+        },
+        openPlugin: (id) => {
+          void openPluginManager(id).catch(fail);
+        },
+      };
+      const what = runPluginMenuAction(pluginId, action, host);
+      console.info("[plugin-menu]", pluginId, what);
+    },
+    [setError, t],
+  );
+
   const sendMessage = useCallback(async (overrideText?: string) => {
     if (backupExporting) return;
 
@@ -7438,6 +7518,18 @@ export default function App() {
                 )}
               </button>
             </div>
+            {/* Plugin toolbar menus: each enabled plugin's `menus` declaration,
+                fitted to the row's free width — whatever does not fit collapses
+                into the group's trailing "more" dropdown. The group is not
+                positioned, so the sliding fill's `offsetLeft` still resolves
+                against `.toolbar-actions`. */}
+            {pluginMenus.length > 0 && (
+              <PluginMenuGroup
+                menus={pluginMenus}
+                label={t("app.pluginMenus")}
+                onRun={runPluginMenu}
+              />
+            )}
             <button
               className={`toolbar-btn ${sidebar === "history" ? "active" : ""}`}
               onClick={() => toggleSidebar("history")}

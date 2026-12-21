@@ -1,0 +1,116 @@
+import {
+  FontAwesomeIcon,
+  faBookOpen,
+  faClockRotateLeft,
+  faFileLines,
+  faGear,
+  faGlobe,
+  faLink,
+  faPlug,
+  faPuzzlePiece,
+  faRobot,
+  faScrewdriverWrench,
+  type IconDefinition,
+} from "../icons";
+import type { PluginMenu, PluginMenuAction } from "../types";
+import { useMenuDropdown } from "./useMenuDropdown";
+
+/**
+ * The fixed icon set a manifest may name. Anything else — including an empty
+ * string — uses the plugin glyph, so a plugin can never pull an arbitrary
+ * Font Awesome icon into the bundle.
+ */
+const MENU_ICONS: Record<string, IconDefinition> = {
+  link: faLink,
+  globe: faGlobe,
+  book: faBookOpen,
+  settings: faGear,
+  file: faFileLines,
+  history: faClockRotateLeft,
+  tools: faScrewdriverWrench,
+  robot: faRobot,
+  plug: faPlug,
+};
+
+function iconFor(name: string | undefined): IconDefinition {
+  const key = (name ?? "").trim().toLowerCase();
+  return MENU_ICONS[key] ?? faPuzzlePiece;
+}
+
+interface Props {
+  pluginId: string;
+  pluginName: string;
+  menu: PluginMenu;
+  onRun: (pluginId: string, action: PluginMenuAction) => void;
+}
+
+/**
+ * One toolbar menu a plugin contributed.
+ *
+ * A menu with a single entry is a plain toolbar button (click runs it); a menu
+ * with several opens a dropdown that reuses the titlebar menu's frame and rows
+ * (`App.css` → `.titlebar-menu`). The menu is presentation only: the caller
+ * decides what a click does via `onRun`, so the same dispatch path is testable
+ * without a DOM (`pluginMenus.ts`).
+ */
+export function PluginMenuButton({ pluginId, pluginName, menu, onRun }: Props) {
+  const { open, setOpen, wrapRef, triggerRef, close } = useMenuDropdown();
+
+  const items = menu.items ?? [];
+  const title = menu.title?.trim() || menu.label;
+
+  if (items.length === 0) return null;
+
+  const run = (action: PluginMenuAction) => {
+    close();
+    onRun(pluginId, action);
+  };
+
+  if (items.length === 1) {
+    const item = items[0];
+    return (
+      <button
+        type="button"
+        className="toolbar-btn"
+        title={item.title?.trim() || title}
+        onClick={() => run(item.action)}
+      >
+        <FontAwesomeIcon icon={iconFor(menu.icon)} />
+        <span className="plugin-menu-label">{menu.label}</span>
+      </button>
+    );
+  }
+
+  return (
+    <div className="titlebar-menu-wrap" ref={wrapRef}>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`toolbar-btn ${open ? "is-open" : ""}`}
+        title={title}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <FontAwesomeIcon icon={iconFor(menu.icon)} />
+        <span className="plugin-menu-label">{menu.label}</span>
+      </button>
+      {open && (
+        <div className="titlebar-menu" role="menu" aria-label={pluginName}>
+          {items.map((item, index) => (
+            <button
+              key={`${pluginId}-${menu.label}-${index}`}
+              type="button"
+              role="menuitem"
+              className="titlebar-menu-item"
+              title={item.title?.trim() || item.label}
+              onClick={() => run(item.action)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

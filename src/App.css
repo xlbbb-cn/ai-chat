@@ -1934,6 +1934,8 @@ body {
 }
 
 .app-title {
+  flex: 0 0 auto;
+  white-space: nowrap;
   font-size: 14px;
   font-weight: 500;
   color: var(--c-text);
@@ -1944,6 +1946,9 @@ body {
   position: relative;
   display: flex;
   align-items: center;
+  flex: 1 1 0;
+  justify-content: flex-end;
+  min-width: 0;
   gap: 2px;
 }
 
@@ -1960,6 +1965,82 @@ body {
   gap: 2px;
   border-radius: 6px;
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+/* Everything in the actions row except the plugin menu group keeps its natural
+   width: the capability cluster, History and Settings are fixed chrome and are
+   never pushed off the edge by plugin menus. */
+.toolbar-actions > .toolbar-btn,
+.toolbar-actions > .toolbar-group:not(.plugin-menu-group) {
+  flex-shrink: 0;
+}
+
+/* Plugin toolbar menus. The group absorbs the row's missing width: when the
+   window narrows, extra menus collapse into its trailing "more" button instead
+   of overflowing the toolbar. `.plugin-menu-items` clips any transient
+   overflow; the dropdown is rendered outside it, so it is never clipped. */
+.plugin-menu-group {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.plugin-menu-items {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* A plugin menu label keeps one line and gives way with an ellipsis; the full
+   text stays in the button's `title`. */
+.plugin-menu-label {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Off-screen mirror that only measures each button's natural width (see
+   PluginMenuGroup). Zero-sized and clipped so it never adds scrollable
+   overflow; `visibility: hidden` also keeps it out of the tab order. */
+.plugin-menu-measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  gap: 2px;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.plugin-menu-measure-item {
+  flex-shrink: 0;
+}
+
+/* The "more" dropdown: a muted heading per multi-item menu, then its rows. It
+   scrolls inside the viewport when a workspace carries many plugins. */
+.plugin-menu-overflow {
+  max-height: calc(100vh * 2 / 3);
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.plugin-menu-overflow::-webkit-scrollbar {
+  display: none;
+}
+
+.plugin-menu-heading {
+  padding: 6px 10px 2px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--c-placeholder);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* One pitch for the whole row. Every entry is inset 8px, so the visible gap
@@ -2020,6 +2101,7 @@ body {
   transition: color var(--t-dur) var(--t-ease),
     background-color var(--t-dur) var(--t-ease);
   letter-spacing: normal;
+  white-space: nowrap;
 }
 
 .toolbar-btn:hover {
@@ -2031,6 +2113,14 @@ body {
    the layer underneath remains visible. Hover still deepens it. */
 .toolbar-btn.active {
   background: transparent;
+  color: var(--c-text);
+}
+
+/* A plugin toolbar menu's trigger while its dropdown is open. It is not a
+   sidebar panel, so it never takes `.active` (the sliding fill measures that
+   class) — the hover wash marks the open state instead. */
+.toolbar-btn.is-open {
+  background: var(--c-hover);
   color: var(--c-text);
 }
 

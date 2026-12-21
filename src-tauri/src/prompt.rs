@@ -1120,6 +1120,54 @@ called a second time for the same file and range. Fix the parser, bump `version`
 `plugin.json`, and the next mention converts again instead of serving the Markdown the broken
 build produced.
 
+## Toolbar menus (`menus`)
+
+A plugin can put menus on the main window's toolbar: a button that opens an address it
+provides, or another open action the window already has. They are declared in `plugin.json`
+(no instance has to be running), show while the plugin system is enabled and the plugin is
+`enabled`, and refresh when the window regains focus.
+
+```json
+{
+  "menus": [
+    {
+      "label": "Dashboard",
+      "title": "Open the plugin dashboard",
+      "icon": "globe",
+      "items": [
+        { "label": "Open dashboard", "action": { "type": "url", "url": "http://localhost:8080" } }
+      ]
+    },
+    {
+      "label": "Reports",
+      "items": [
+        { "label": "Latest report", "action": { "type": "file", "path": "reports/latest.html", "mode": "reveal" } },
+        { "label": "Tools panel", "action": { "type": "panel", "panel": "tools" } },
+        { "label": "Settings", "action": { "type": "plugin" } }
+      ]
+    }
+  ]
+}
+```
+
+A menu with one item is a plain toolbar button; several items open a dropdown. Each item's
+`action` is one of:
+
+| `action.type` | Arguments | Opens |
+| --- | --- | --- |
+| `url` | `url` | An external address in the browser (`http(s)` only, re-validated by the backend) |
+| `panel` | `panel` | A main-window sidebar panel: `settings`, `skills`, `history`, `tools`, `mcp`, `agents` |
+| `file` | `path`, `mode` (`open` default / `reveal`) | A workspace file, sandboxed; `reveal` selects it in the file manager |
+| `plugin` | — | This plugin's settings page in the plugin manager |
+
+`label` is required (an empty one drops the menu or item), `title` is the tooltip, and `icon` is
+one of `link`, `globe`, `book`, `settings`, `file`, `history`, `tools`, `robot`, `plug`
+(anything else uses the plugin glyph). Limits: 8 menus, 16 items per menu, labels 40 characters,
+and 32 menus across all plugins. The toolbar keeps only what fits the row: extra menus collapse
+into a trailing `⋯` dropdown (grouped by menu), long labels are ellipsized with the full text in
+the tooltip, and History / Settings are never pushed out. A malformed action is refused when
+clicked, never a crash.
+
 ## Workflow
 
 1. Create the folder and files with `file_actions` (`./.data/plugins/<id>/…`).

@@ -83,6 +83,76 @@ fn manifest_needs_an_entry_or_a_command() {
     assert!(unknown_runtime.validate().is_err());
 }
 
+#[test]
+fn toolbar_menus_parse_and_are_sanitised() {
+    let manifest: PluginManifest = serde_json::from_str(
+        r#"{
+            "name":"Dash","entry":"server.js",
+            "menus":[
+                {"label":"  Dashboard  ","title":"Open the dashboard","icon":"globe",
+                 "items":[{"label":" Open ","action":{"type":"url","url":"https://example.com"}}]},
+                {"label":"","items":[{"label":"x","action":{"type":"plugin"}}]},
+                {"label":"Empty","items":[{"label":"  ","action":{"type":"plugin"}}]},
+                {"label":"Files","items":[
+                    {"label":"Report","action":{"type":"file","path":"reports/index.html","mode":"reveal"}},
+                    {"label":"Panel","action":{"type":"panel","panel":"tools"}},
+                    {"label":"Settings","action":{"type":"plugin"}}
+                ]}
+            ]
+        }"#,
+    )
+    .unwrap();
+    let menus = manifest.toolbar_menus();
+    // The empty-label menu and the empty-label item are dropped, not fatal.
+    assert_eq!(menus.len(), 2);
+    assert_eq!(menus[0].label, "Dashboard");
+    assert_eq!(menus[0].icon, "globe");
+    assert_eq!(menus[0].items.len(), 1);
+    assert_eq!(menus[0].items[0].label, "Open");
+    match &menus[0].items[0].action {
+        PluginMenuAction::Url { url } => assert_eq!(url, "https://example.com"),
+        other => panic!("expected url action, got {other:?}"),
+    }
+    assert_eq!(menus[1].items.len(), 3);
+    match &menus[1].items[0].action {
+        PluginMenuAction::File { path, mode } => {
+            assert_eq!(path, "reports/index.html");
+            assert_eq!(mode, "reveal");
+        }
+        other => panic!("expected file action, got {other:?}"),
+    }
+    // A manifest without menus stays empty: old manifests load unchanged.
+    let legacy: PluginManifest =
+        serde_json::from_str(r#"{"name":"Echo","entry":"server.js"}"#).unwrap();
+    assert!(legacy.toolbar_menus().is_empty());
+}
+
+#[test]
+fn toolbar_menu_counts_and_lengths_are_capped() {
+    let mut manifest = PluginManifest::default();
+    manifest.menus = (0..(MAX_PLUGIN_MENUS + 3))
+        .map(|i| PluginMenu {
+            label: format!("Menu {i}"),
+            title: String::new(),
+            icon: String::new(),
+            items: (0..(MAX_PLUGIN_MENU_ITEMS + 2))
+                .map(|_| PluginMenuItem {
+                    label: "x".repeat(MAX_PLUGIN_MENU_LABEL_CHARS + 5),
+                    title: String::new(),
+                    action: PluginMenuAction::Plugin,
+                })
+                .collect(),
+        })
+        .collect();
+    let menus = manifest.toolbar_menus();
+    assert_eq!(menus.len(), MAX_PLUGIN_MENUS);
+    assert_eq!(menus[0].items.len(), MAX_PLUGIN_MENU_ITEMS);
+    assert_eq!(
+        menus[0].items[0].label.chars().count(),
+        MAX_PLUGIN_MENU_LABEL_CHARS
+    );
+}
+
 /// The panel saves a *section*, so what lands on disk must keep everything the
 /// form never showed (tools, description, id) — and a plugin that keeps the
 /// bridge closed must not grow an `ipc` block it never asked for.
@@ -691,6 +761,32 @@ fn the_creation_manual_documents_the_ipc_bridge() {
     assert!(policy.enabled, "an example that is off teaches nothing");
     assert!(!policy.turns, "the example must not ask for turns");
     assert!(policy.allow.iter().any(|name| name == "ipc.status"));
+}
+
+/// The manual's `menus` example has to load: a doc example that does not parse
+/// is how a plugin author ends up with a manifest the app rejects.
+#[test]
+fn the_creation_manual_menus_example_parses() {
+    let manual = crate::prompt::plugin_manual();
+    assert!(manual.contains("## Toolbar menus"), "the menus section left");
+    let block = manual
+        .split("```json")
+        .skip(1)
+        .filter_map(|rest| rest.split("```").next())
+        .find(|block| block.contains("\"menus\""))
+        .expect("the manual carries a menus example");
+    let manifest: PluginManifest =
+        serde_json::from_str(block).unwrap_or_else(|err| panic!("manual menus example: {err}"));
+    let menus = manifest.toolbar_menus();
+    assert_eq!(menus.len(), 2, "both example menus survive sanitising");
+    assert!(menus.iter().any(|menu| menu
+        .items
+        .iter()
+        .any(|item| matches!(item.action, PluginMenuAction::Url { .. }))));
+    assert!(menus.iter().any(|menu| menu
+        .items
+        .iter()
+        .any(|item| matches!(item.action, PluginMenuAction::File { .. }))));
 }
 
 // ─── Host environment mount ──────────────────────────────────────────────────

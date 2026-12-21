@@ -63,6 +63,14 @@ pub const MAX_LOG_ENTRIES: usize = 200;
 pub const MAX_INSTANCE_EVENTS: usize = 64;
 /// Cap on a single result handed back to the model.
 pub const MAX_TOOL_RESULT_CHARS: usize = 24_000;
+/// Cap on the toolbar menus one plugin may contribute.
+pub const MAX_PLUGIN_MENUS: usize = 8;
+/// Cap on the entries inside one toolbar menu.
+pub const MAX_PLUGIN_MENU_ITEMS: usize = 16;
+/// Longest toolbar menu label kept (characters).
+pub const MAX_PLUGIN_MENU_LABEL_CHARS: usize = 40;
+/// Longest toolbar menu tooltip kept (characters).
+pub const MAX_PLUGIN_MENU_TITLE_CHARS: usize = 120;
 
 pub const LOG_INFO: &str = "info";
 pub const LOG_WARN: &str = "warn";
@@ -159,6 +167,7 @@ impl Default for PluginManifest {
             config_schema: String::new(),
             config_page: String::new(),
             converters: Vec::new(),
+            menus: Vec::new(),
             ipc: bridge::IpcPolicy::default(),
         }
     }
@@ -206,6 +215,60 @@ pub struct PluginTool {
     /// Bus topic the request goes to. Empty → the plugin id.
     #[serde(default)]
     pub topic: String,
+}
+
+/// What a toolbar menu entry opens when clicked.
+///
+/// The set is closed on purpose: a plugin can ask the window to do something
+/// it already does for a user gesture, never anything new. Every target is
+/// validated again on execution by the command that owns it (`open_web_target`
+/// for `url`, `open_workspace_target` for `file`, the sidebar's panel set for
+/// `panel`), so a malformed manifest fails closed instead of opening a hole.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PluginMenuAction {
+    /// Open an external address in the user's browser (`http(s)` only).
+    Url { url: String },
+    /// Open one of the main window's sidebar panels.
+    Panel { panel: String },
+    /// Open (or reveal) a workspace file, sandboxed by the backend.
+    File {
+        path: String,
+        /// `open` (default) or `reveal`.
+        #[serde(default)]
+        mode: String,
+    },
+    /// Open this plugin's settings page in the plugin manager.
+    Plugin,
+}
+
+/// One clickable entry inside a toolbar menu.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginMenuItem {
+    /// Text the menu row shows. Required; an empty one drops the item.
+    pub label: String,
+    /// Tooltip / accessible name; falls back to the label when empty.
+    #[serde(default)]
+    pub title: String,
+    pub action: PluginMenuAction,
+}
+
+/// One toolbar menu a plugin contributes to the main window.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginMenu {
+    /// Text on the toolbar button. Required; an empty one drops the menu.
+    pub label: String,
+    /// Tooltip / accessible name for the button; falls back to the label.
+    #[serde(default)]
+    pub title: String,
+    /// A small icon name from a fixed set (`link`, `book`, `globe`, `settings`,
+    /// `file`, `history`, `tools`, `robot`, `plug`); anything else uses the
+    /// plugin glyph.
+    #[serde(default)]
+    pub icon: String,
+    /// The entries. One entry runs directly on click; several open a dropdown.
+    #[serde(default)]
+    pub items: Vec<PluginMenuItem>,
 }
 
 /// How a plugin provides its instances.
@@ -288,6 +351,11 @@ pub struct PluginManifest {
     /// format of your own. Empty for a plugin that only exposes tools.
     #[serde(default)]
     pub converters: Vec<PluginConverter>,
+    /// Menus this plugin contributes to the main window's toolbar. Each one
+    /// opens a URL the plugin provides or another open action the window
+    /// already has (a sidebar panel, a workspace file, the plugin's settings).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub menus: Vec<PluginMenu>,
     /// What the plugin may do through the IPC bridge (`plugins/bridge.rs`).
     /// Absent → closed: the app's command surface opens only when the manifest
     /// asks for it, and even then only for the names `allow` lists.
@@ -363,6 +431,45 @@ impl PluginManifest {
         self.subscriptions.clone()
     }
 
+    /// Toolbar menus as the main window should render them.
+    ///
+    /// Sanitised here rather than rejected at load time: a menu is decoration
+    /// beside the plugin's tools, so a bad label or an over-long list must not
+    /// fail the whole manifest. Empty labels/items are dropped, labels and
+    /// titles are trimmed to a length the toolbar can hold, and both counts are
+    /// capped. Action validity is left to the command that runs it.
+    pub fn toolbar_menus(&self) -> Vec<PluginMenu> {
+        let mut menus = Vec::new();
+        for menu in self.menus.iter().take(MAX_PLUGIN_MENUS) {
+            let label = clamp_menu_text(&menu.label, MAX_PLUGIN_MENU_LABEL_CHARS);
+            if label.is_empty() {
+                continue;
+            }
+            let mut items = Vec::new();
+            for item in menu.items.iter().take(MAX_PLUGIN_MENU_ITEMS) {
+                let item_label = clamp_menu_text(&item.label, MAX_PLUGIN_MENU_LABEL_CHARS);
+                if item_label.is_empty() {
+                    continue;
+                }
+                items.push(PluginMenuItem {
+                    label: item_label,
+                    title: clamp_menu_text(&item.title, MAX_PLUGIN_MENU_TITLE_CHARS),
+                    action: item.action.clone(),
+                });
+            }
+            if items.is_empty() {
+                continue;
+            }
+            menus.push(PluginMenu {
+                label,
+                title: clamp_menu_text(&menu.title, MAX_PLUGIN_MENU_TITLE_CHARS),
+                icon: menu.icon.trim().to_string(),
+                items,
+            });
+        }
+        menus
+    }
+
     /// Sanity checks run at load time; the first failure is reported to the UI.
     fn validate(&self) -> Result<(), String> {
         if self.entry.trim().is_empty() && self.command.trim().is_empty() {
@@ -401,6 +508,11 @@ fn runtime_from_entry(entry: &str) -> PluginRuntime {
         "ps1" | "sh" | "bash" => PluginRuntime::Shell,
         _ => PluginRuntime::Auto,
     }
+}
+
+/// Trim and clamp one toolbar menu string to `max` characters.
+fn clamp_menu_text(text: &str, max: usize) -> String {
+    text.trim().chars().take(max).collect()
 }
 
 /// A manifest plus where it lives.
@@ -466,6 +578,7 @@ pub struct PluginView {
     pub instances: u32,
     pub tools: Vec<String>,
     pub subscriptions: Vec<String>,
+    pub menus: Vec<PluginMenu>,
     pub source: String,
     pub dir: String,
 }
@@ -489,6 +602,7 @@ impl PluginView {
             instances: plugin.manifest.instance_count(),
             tools: plugin.manifest.tools.iter().map(|tool| tool.name.clone()).collect(),
             subscriptions: plugin.manifest.effective_subscriptions(),
+            menus: plugin.manifest.toolbar_menus(),
             source: plugin.manifest.source.clone(),
             dir: plugin.dir.to_string_lossy().to_string(),
         }

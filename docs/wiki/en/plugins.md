@@ -57,6 +57,7 @@ Plugins are **workspace content**: switching the workspace switches the whole se
 | `managed` | `service` only: the app starts the process itself and hands it the endpoint in its environment; a plugin that never dials fails the start |
 | `subscriptions` | Bus topics this plugin listens to; `+` matches one level, a terminal `#` the rest. Empty = `<id>/#` |
 | `tools` | Tools declared to the model; each becomes `plugin_<id>_<tool>` (an entry may carry its own `topic`; empty = the plugin id) |
+| `menus` | Toolbar menus on the main window: each item opens a URL the plugin provides or another open action the window has (see "Toolbar menus") |
 | `config_page` | HTML file for a bespoke settings page (instead of the schema form) |
 
 A broken manifest never takes the whole load down: that plugin becomes an entry under "Manifests that could not be loaded" and the others keep working.
@@ -260,6 +261,39 @@ An `@file` mention is turned into Markdown *before* the turn is built, cached un
 - The reply is the text. `split` (default `"\n\n"`) cuts it into the units `#N` counts, and `unit` is the word the composer shows (a word it does not know is shown as written).
 - A **built-in always wins**: declaring `docx` does not replace the built-in reader, because `@report.docx` must mean the same thing on every machine.
 - The list reaches the composer through `convertible_extensions` — it refreshes at startup and when you come back from the plugin manager, so a new parser shows up in the `@` popup without a restart.
+
+## Toolbar menus
+
+A plugin can put menus on the main window's toolbar: a button that opens an address it provides, or another open action the window already has. Menus live in `plugin.json` (no instance has to be running), show while the plugin system is enabled and the plugin is `enabled`, and refresh when the window regains focus.
+
+```json
+{
+  "menus": [
+    {
+      "label": "Dashboard",
+      "title": "Open the plugin dashboard",
+      "icon": "globe",
+      "items": [
+        { "label": "Open dashboard", "action": { "type": "url", "url": "http://localhost:8080" } }
+      ]
+    },
+    {
+      "label": "Reports",
+      "items": [
+        { "label": "Latest report", "action": { "type": "file", "path": "reports/latest.html", "mode": "reveal" } },
+        { "label": "Tools panel", "action": { "type": "panel", "panel": "tools" } },
+        { "label": "Settings", "action": { "type": "plugin" } }
+      ]
+    }
+  ]
+}
+```
+
+- A menu with one item is a plain toolbar button (click runs it); several items open a dropdown.
+- `action.type` is a closed set: `url` (external address, `http(s)` only, re-validated by the backend), `panel` (main-window sidebar: `settings` / `skills` / `history` / `tools` / `mcp` / `agents`), `file` (workspace file, `mode` `open` (default) or `reveal`, sandboxed by the backend), `plugin` (open this plugin's settings in the plugin manager).
+- `label` is required (an empty one drops the menu/item), `title` is the tooltip, `icon` is one of `link` / `globe` / `book` / `settings` / `file` / `history` / `tools` / `robot` / `plug` (anything else uses the plugin glyph). Limits: 8 menus per plugin, 16 items per menu, labels 40 characters.
+- The toolbar keeps only what fits the row: extra menus collapse into the trailing `⋯` dropdown (grouped by menu); long labels are ellipsized with the full text in the tooltip, and History / Settings are never pushed out. Total menus across all plugins are capped at 32.
+- A malformed action is refused when clicked, never a crash.
 
 ## What the model sees
 

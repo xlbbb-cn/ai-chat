@@ -2,6 +2,36 @@
 export type PluginTransport = "spawn" | "service" | "both";
 
 /**
+ * What a toolbar menu entry opens (mirrors `PluginMenuAction`).
+ *
+ * The set is closed: a plugin can ask the window to do something it already
+ * does for a user gesture. Every target is validated again by the command that
+ * runs it (`open_web_target`, `open_workspace_target`, the sidebar's panel set).
+ */
+export type PluginMenuAction =
+  | { type: "url"; url: string }
+  | { type: "panel"; panel: string }
+  | { type: "file"; path: string; mode?: string }
+  | { type: "plugin" };
+
+/** One clickable entry inside a toolbar menu. */
+export interface PluginMenuItem {
+  label: string;
+  title?: string;
+  action: PluginMenuAction;
+}
+
+/** One toolbar menu a plugin contributes to the main window (mirrors `PluginMenu`). */
+export interface PluginMenu {
+  label: string;
+  title?: string;
+  /** A small icon name from a fixed set; unknown names use the plugin glyph. */
+  icon?: string;
+  /** One entry runs directly on click; several open a dropdown. */
+  items: PluginMenuItem[];
+}
+
+/**
  * One installed plugin, as `plugin.json` and the loader describe it.
  * `id` is always the folder name under `.data/plugins/`.
  */
@@ -20,6 +50,8 @@ export interface PluginView {
   instances: number;
   tools: string[];
   subscriptions: string[];
+  /** Menus this plugin contributes to the main window's toolbar. */
+  menus: PluginMenu[];
   /** The bridge policy as stored in the manifest; absent in older manifests. */
   ipc?: PluginIpcPolicy;
   /** `""` / `"user"`, or `"self-evolution"` for a plugin the model wrote. */
