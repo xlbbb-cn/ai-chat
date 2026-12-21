@@ -12,7 +12,16 @@ import { DotMatrix } from "./components/DotMatrix";
 import type { DotIcon, DotPattern } from "./components/DotMatrix";
 
 const PATTERNS: DotPattern[] = ["thinking", "breathe", "scan", "orbit", "ripple", "blink"];
-const ICONS: DotIcon[] = ["check", "cross", "ellipsis", "sparkle", "plus", "arrowUp", "pause"];
+const ICONS: DotIcon[] = [
+  "check",
+  "cross",
+  "ellipsis",
+  "sparkle",
+  "plus",
+  "arrowUp",
+  "pause",
+  "wrench",
+];
 const SIZES = [16, 20, 24, 32, 48, 64];
 
 /** A drawing, not a built-in: nine rows, `#` lit, `.` dark. */

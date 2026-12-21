@@ -370,12 +370,17 @@ function ToolCallGroupRow({ toolCalls, onCancelBackground, onOpen }: Props) {
       >
         <summary className="tool-call-group-summary">
           <span className="tool-call-group-head">
-            {/* The card's kind mark, before the title: a scan band that sweeps
-                while the group runs and holds still once it is a record. */}
+            {/* The card's kind mark, before the title: the wrench. It breathes
+                while the group runs (0.4→1.0, the whole wrench always readable
+                — `scan` only lights the band's slice, `blink` drops the shape
+                to nothing for part of its cycle) and is `static`, fully lit,
+                once the group is a record. 16px rather than 14: a picture needs
+                the extra dot pitch to stay a wrench instead of a lit field. */}
             <DotMatrix
               className="tool-call-group-mark"
-              size={14}
-              pattern="scan"
+              mask="wrench"
+              size={16}
+              pattern={isRunning ? "breathe" : "static"}
               glow={0.7}
               speed={0.9}
               paused={!isRunning}

@@ -63,9 +63,11 @@
     height: 22px;
 }
 
-/* The card's kind mark, before the title: the scan band. Ink is the card's own
-   rule colour, so the mark reads as this card kind; the sweep only runs while
-   the group is live. 14px sits inside the title line without moving it. */
+/* The card's kind mark, before the title: the wrench. Ink is the card's own
+   rule colour, so the mark reads as this card kind; it breathes (0.4→1.0) while
+   the group is live and stays fully lit once it is a record (`static`). 16px
+   still sits inside the 22px head without moving it — the extra dot pitch is
+   what keeps the jaw legible. */
 .tool-call-group-mark {
     flex-shrink: 0;
     --c-dot-lit: var(--c-card-tool-rule);

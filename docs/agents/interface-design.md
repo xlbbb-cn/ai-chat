@@ -1107,7 +1107,7 @@ breathes in `breathe` until its drawing lands.
 | Dot | Lit `0.27 cell` radius, dark `0.19 cell` — the dark dot is smaller, or a dense picture turns into a solid field |
 | Lit ink | `--c-dot-lit`, the accent by default. A caller that means done / failed re-points it at `--c-success` / `--c-danger`; it never writes a colour |
 | Dark ink | `--c-dot-dim` — the ambient field's cool grey, thinned. An unlit lattice has to read as the same object as a lit one |
-| Picture | `mask`: nine rows of nine characters (`#` lit, `.` dark) or a `DOT_ICONS` name — `check`, `cross`, `ellipsis`, `sparkle`, `plus`, `arrowUp`, `pause` |
+| Picture | `mask`: nine rows of nine characters (`#` lit, `.` dark) or a `DOT_ICONS` name — `check`, `cross`, `ellipsis`, `sparkle`, `plus`, `arrowUp`, `pause`, `wrench` |
 | Patterns | `thinking` (random flicker, `density` lit, 2/3 by default), `static`, `breathe`, `scan`, `orbit`, `ripple`, `blink` |
 | Bleed | `glow` 0–2: each lit dot casts a halo under the lattice and neighbouring halos overlap in the gaps |
 
@@ -1171,12 +1171,29 @@ turn ends.
 | Card | Size | Pattern | Lit ink | Moves while |
 |---|---|---|---|---|
 | `ChatMessage` reasoning card, `.message-reasoning-head` | 14px, inside the fixed 22px title row | `thinking` | `--c-card-think-rule` | `message.streaming` |
-| `ToolCallGroup` title, `.tool-call-group-head` | 14px, inside the 19px title line | `scan` | `--c-card-tool-rule` | the group has a running row |
+| `ToolCallGroup` title, `.tool-call-group-head` | 16px, inside the fixed 22px title row | `breathe` over the `wrench` picture, `static` once settled | `--c-card-tool-rule` | the group has a running row |
 
 Both were measured A/B with the mark hidden: card, title row and summary row
-keep their exact height either way, so the mark costs no layout. At 14px the
-bleed fills the square — it reads as a lit field in the card's hue, not as 81
-separable dots, which is why a kind mark names a pattern and never a picture.
+keep their exact height either way, so the mark costs no layout.
+
+**A kind mark names a pattern, and only the tool card also names a picture.**
+At 14px the bleed fills the square — it reads as a lit field in the card's hue,
+not as 81 separable dots — so the reasoning card stays a pattern-only field.
+The tool card carries the `wrench` drawing (the tool glyph's own shape, as in
+the kind strip's `faScrewdriverWrench`) at 16px, the smallest edge at which the
+jaw, the collar and the shaft still land on separate dots; below that a picture
+merges back into a field and the mark has to go back to a pattern.
+
+The pattern still carries the status, and it has to keep the picture readable
+while it does. `scan` was the first choice and was dropped: a *paused* `scan`
+is one diagonal slice of the band, which on a picture shows half a wrench
+(measured: the whole shaft dark), and even while it runs `scan` only ever
+lights that slice. `blink` was rejected too — it drops the shape to zero for
+~0.4s of every 1.6s cycle. So a running group `breathe`s (0.4→1.0, the same
+pulse the background-task row already uses for "live"): the whole wrench stays
+readable at every phase and pulses gently, and a settled group switches to
+`static` — the whole wrench lit, one frame, no loop. The completion of a turn
+therefore reads as the breathing wrench settling into a still one.
 
 That list is the whole scope. A lattice is not a loading spinner: `done`,
 `failed`, `queued`, `waiting`, `blocked` and `skipped` keep their documented

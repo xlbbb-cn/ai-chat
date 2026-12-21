@@ -57,7 +57,8 @@ export type DotIcon =
   | "sparkle"
   | "plus"
   | "arrowUp"
-  | "pause";
+  | "pause"
+  | "wrench";
 
 export const DOT_ICONS: Record<DotIcon, string[]> = {
   check: [
@@ -135,6 +136,20 @@ export const DOT_ICONS: Record<DotIcon, string[]> = {
     "..#...#..",
     "..#...#..",
     ".........",
+    ".........",
+  ],
+  // An open-jaw spanner: two prongs over a collar, then the shaft. Upright
+  // rather than at the tool glyph's diagonal — the kind mark sits at 16px,
+  // where a diagonal handle reads as a slash and only the jaw names the tool.
+  wrench: [
+    "..#...#..",
+    "..#...#..",
+    "..#####..",
+    "...###...",
+    "....#....",
+    "....#....",
+    "....#....",
+    "....#....",
     ".........",
   ],
 };
