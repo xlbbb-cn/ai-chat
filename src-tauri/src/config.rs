@@ -193,6 +193,11 @@ impl Default for SecurityConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub api_base_url: String,
+    /// Written to `config.json` as `security:aesgcm:<base64>` and opened back
+    /// to the plaintext key in memory — see `secret`. An older plaintext value
+    /// is read as-is and sealed by the next write (`setup` forces one at
+    /// startup when it sees one).
+    #[serde(with = "crate::secret::sealed_string")]
     pub api_key: String,
     pub model: String,
     #[serde(default)]

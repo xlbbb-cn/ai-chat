@@ -31,6 +31,7 @@ config -> image_compress
 config -> llm_complete
 config -> logger
 config -> model_metadata
+config -> secret
 config -> turn
 config -> update
 db -> events

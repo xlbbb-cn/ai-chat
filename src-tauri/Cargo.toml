@@ -54,6 +54,13 @@ memchr = "2"
 chrono = "0.4"
 # Base64 payloads for `@file` mentions of image/binary files (composer popup).
 base64 = "0.22"
+# At-rest protection of `AppConfig::api_key` (`secret.rs`): the key is stored
+# in `config.json` as `security:aesgcm:<base64>`, sealed with AES-256-GCM
+# under a master key in app-data. `getrandom` was already in the tree through
+# `uuid`; declaring it directly just makes the nonce / master-key generator
+# an explicit dependency instead of a transitive accident.
+aes-gcm = "0.10"
+getrandom = "0.2"
 # Request-side image compression (`image_compress`): every inline base64 image
 # is decoded, downscaled and re-encoded just before the LLM body leaves the
 # process. JPEG is the re-encode target for opaque images and PNG stays for
@@ -79,7 +86,7 @@ lopdf = "0.47"
 [target.'cfg(windows)'.dependencies]
 # `Win32_UI_WindowsAndMessaging` is the startup-failure message box (`fatal.rs`)
 # and the single-instance window lookup an upgrade inherits (`takeover.rs`).
-windows-sys = { version = "0.59", features = ["Win32_Globalization", "Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_Security_Isolation", "Win32_Security_Authorization", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Power", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.59", features = ["Win32_Globalization", "Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_Security_Isolation", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Power", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging"] }
 # Window-level Mica / Acrylic behind the frosted-glass levels: DWM blurs what
 # is behind the window, and App.css tints it. `apply_mica` only exists on
 # Windows 11, so `apply_window_backdrop` in lib.rs falls back to Acrylic.

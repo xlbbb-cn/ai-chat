@@ -61,6 +61,7 @@ mod plugins;
 mod process_guard;
 mod prompt;
 mod repo_import;
+mod secret;
 mod security;
 mod skills;
 mod system_locale;
@@ -1098,6 +1099,11 @@ pub fn run() {
                 .app_data_dir()
                 .expect("failed to get app data dir");
             fs::create_dir_all(&data_dir).ok();
+            // The master key that seals `api_key` (and the `secret.key` file
+            // holding it) live next to `config.json`, so `secret` has to know
+            // the directory Tauri really resolved before the first read of the
+            // config — that read deserializes a sealed key.
+            secret::set_data_dir(&data_dir);
 
             // Only macOS gets a native menu bar (`platform::install_app_menu`):
             // there it lands in the system-wide bar. On GTK/Win32 `set_menu`
@@ -1141,14 +1147,21 @@ pub fn run() {
 
             let mcp_servers_path = data_dir.join("mcp_servers.json");
             let agents_config_path = data_dir.join("sub_agents.json");
-            let config = if config_path.exists() {
-                fs::read_to_string(&config_path)
-                    .ok()
-                    .and_then(|s| serde_json::from_str(&s).ok())
-                    .unwrap_or_default()
+            let raw_config = if config_path.exists() {
+                fs::read_to_string(&config_path).ok()
             } else {
-                AppConfig::default()
+                None
             };
+            // An `api_key` still sitting in the file as plaintext (written by a
+            // build before the key was sealed) is upgraded by the startup write
+            // below instead of waiting for the user to save Settings once.
+            let key_needs_sealing = raw_config
+                .as_deref()
+                .is_some_and(secret::needs_upgrade);
+            let config: AppConfig = raw_config
+                .as_deref()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
             // A config edited outside the app may be missing the tools that
             // self-evolution mode requires — re-add them before the first turn.
             let mut config = config;
@@ -1206,7 +1219,7 @@ pub fn run() {
             // decision, not a default — a pick in Settings or an imported
             // backup is never overwritten — so the UI cannot silently switch
             // language later when the system language changes.
-            let mut config_dirty = removed_palette || legacy_glass_default;
+            let mut config_dirty = removed_palette || legacy_glass_default || key_needs_sealing;
             let mut adopted_language: Option<String> = None;
             if !config
                 .language
