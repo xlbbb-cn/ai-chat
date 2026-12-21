@@ -242,7 +242,7 @@ const zhCN: Messages = {
     inputPlaceholder:
       "输入消息…（@ 引用文件，/ 调用技能，Enter 发送）",
     inputPlaceholderNew:
-      "输入消息…（@ 引用文件，/ 调用技能，+ 嵌入子代理，# 选子工作区（在开头或彼此之后），Enter 发送）",
+      "输入消息…（@ 引用文件，/ 调用技能，+ 嵌入子代理，# 选子工作区,Enter 发送）",
     injections: {
       title: "本轮内追加",
       queued: "等待送达",
