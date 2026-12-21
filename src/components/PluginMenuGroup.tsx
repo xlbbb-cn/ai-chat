@@ -9,6 +9,7 @@ import {
 } from "../pluginMenus";
 import type { PluginMenuAction } from "../types";
 import { PluginMenuButton } from "./PluginMenuButton";
+import { Portal } from "./Portal";
 import { useMenuDropdown } from "./useMenuDropdown";
 
 const GAP_FALLBACK = 2;
@@ -190,11 +191,12 @@ interface OverflowProps {
 /**
  * The trailing `⋯` button: every collapsed menu, grouped. A menu with one entry
  * is a single row labelled with the menu's name; a menu with several shows its
- * name as a muted heading over its rows.
+ * name as a muted heading over its rows. Like the menus in the strip it mounts
+ * into `document.body` and is placed `fixed` — one dropdown path for both.
  */
 function OverflowMenu({ entries, label, onRun }: OverflowProps) {
   const { t } = useI18n();
-  const { open, setOpen, wrapRef, triggerRef, close } = useMenuDropdown();
+  const { open, setOpen, wrapRef, triggerRef, menuRef, anchor, close } = useMenuDropdown();
   const title = t("app.pluginMenusMore", { count: entries.length });
 
   const run = (pluginId: string, action: PluginMenuAction) => {
@@ -216,47 +218,60 @@ function OverflowMenu({ entries, label, onRun }: OverflowProps) {
       >
         <FontAwesomeIcon icon={faEllipsis} />
       </button>
-      {open && (
-        <div className="titlebar-menu plugin-menu-overflow" role="menu" aria-label={label}>
-          {entries.map(({ entry, index }) => {
-            const items = entry.menu.items ?? [];
-            const menuTitle = entry.menu.title?.trim() || entry.menu.label;
-            if (items.length === 1) {
-              const item = items[0];
-              return (
-                <button
-                  key={`${entry.pluginId}-${index}`}
-                  type="button"
-                  role="menuitem"
-                  className="titlebar-menu-item"
-                  title={item.title?.trim() || menuTitle}
-                  onClick={() => run(entry.pluginId, item.action)}
-                >
-                  {entry.menu.label}
-                </button>
-              );
-            }
-            return (
-              <div key={`${entry.pluginId}-${index}`} role="presentation">
-                <div className="plugin-menu-heading" title={menuTitle}>
-                  {entry.menu.label}
-                </div>
-                {items.map((item, itemIndex) => (
+      {open && anchor && (
+        <Portal>
+          <div
+            ref={menuRef}
+            className="titlebar-menu titlebar-menu--floating plugin-menu-overflow"
+            role="menu"
+            aria-label={label}
+            style={{
+              right: anchor.right,
+              top: anchor.top,
+              bottom: anchor.bottom,
+              maxHeight: anchor.maxHeight,
+            }}
+          >
+            {entries.map(({ entry, index }) => {
+              const items = entry.menu.items ?? [];
+              const menuTitle = entry.menu.title?.trim() || entry.menu.label;
+              if (items.length === 1) {
+                const item = items[0];
+                return (
                   <button
-                    key={`${entry.pluginId}-${index}-${itemIndex}`}
+                    key={`${entry.pluginId}-${index}`}
                     type="button"
                     role="menuitem"
                     className="titlebar-menu-item"
-                    title={item.title?.trim() || item.label}
+                    title={item.title?.trim() || menuTitle}
                     onClick={() => run(entry.pluginId, item.action)}
                   >
-                    {item.label}
+                    {entry.menu.label}
                   </button>
-                ))}
-              </div>
-            );
-          })}
-        </div>
+                );
+              }
+              return (
+                <div key={`${entry.pluginId}-${index}`} role="presentation">
+                  <div className="plugin-menu-heading" title={menuTitle}>
+                    {entry.menu.label}
+                  </div>
+                  {items.map((item, itemIndex) => (
+                    <button
+                      key={`${entry.pluginId}-${index}-${itemIndex}`}
+                      type="button"
+                      role="menuitem"
+                      className="titlebar-menu-item"
+                      title={item.title?.trim() || item.label}
+                      onClick={() => run(entry.pluginId, item.action)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        </Portal>
       )}
     </div>
   );

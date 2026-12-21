@@ -124,6 +124,81 @@ export function fitToolbarMenus(
   };
 }
 
+/** Gap between a toolbar button and its panel, and the panel's viewport margin. */
+export const MENU_GAP = 6;
+export const MENU_EDGE = 12;
+/**
+ * Mirrors `.titlebar-menu { min-width }`: the horizontal clamp keeps the
+ * panel's left edge on screen, which needs the panel's narrowest width.
+ */
+export const MENU_MIN_WIDTH = 216;
+/** A panel never shrinks below this, even when the window is cramped. */
+export const MENU_MIN_HEIGHT = 120;
+/** Past two thirds of the window a panel scrolls instead of growing. */
+export const MENU_MAX_HEIGHT_RATIO = 2 / 3;
+
+/** The trigger's viewport box — only the edges the placement needs. */
+export interface MenuTriggerRect {
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+export interface MenuViewport {
+  width: number;
+  height: number;
+}
+
+/** Fixed-position coordinates for a toolbar panel, in viewport pixels. */
+export interface ToolbarMenuPlacement {
+  /** Distance from the viewport's right edge: the panel lines up with its button. */
+  right: number;
+  /** Set when the panel opens below the trigger. */
+  top?: number;
+  /** Set when the panel flips above the trigger. */
+  bottom?: number;
+  /** Height cap, so a long panel scrolls rather than running off the window. */
+  maxHeight: number;
+}
+
+/**
+ * Where a plugin dropdown panel goes.
+ *
+ * The panels hang off `.plugin-menu-items`, which is `overflow: hidden` (it
+ * clips the strip's transient overflow while the toolbar re-plans), so they
+ * cannot be absolutely positioned inside it — they render into `document.body`
+ * through `Portal` and are placed `fixed` against the viewport. Pure, so the
+ * numbers are testable without a DOM.
+ *
+ * Right-aligned with the trigger but pulled back from the left edge of a
+ * narrow window; it flips above only when the trigger is nearer the bottom
+ * than the room it needs, and `neededHeightPx` of 0 (not measured yet) never
+ * flips.
+ */
+export function placeToolbarMenu(
+  trigger: MenuTriggerRect,
+  viewport: MenuViewport,
+  neededHeightPx: number,
+  gapPx: number = MENU_GAP,
+  edgePx: number = MENU_EDGE,
+): ToolbarMenuPlacement {
+  const gap = Math.max(0, gapPx);
+  const edge = Math.max(0, edgePx);
+  const right = Math.max(
+    edge,
+    Math.min(viewport.width - trigger.right, viewport.width - edge - MENU_MIN_WIDTH),
+  );
+  const roomBelow = viewport.height - trigger.bottom - gap - edge;
+  const roomAbove = trigger.top - gap - edge;
+  const flip = neededHeightPx > 0 && roomBelow < neededHeightPx && roomAbove > roomBelow;
+  const room = Math.max(flip ? roomAbove : roomBelow, MENU_MIN_HEIGHT);
+  const ceiling = Math.max(MENU_MIN_HEIGHT, Math.floor(viewport.height * MENU_MAX_HEIGHT_RATIO));
+  const maxHeight = Math.min(room, ceiling);
+  return flip
+    ? { right, bottom: viewport.height - trigger.top + gap, maxHeight }
+    : { right, top: trigger.bottom + gap, maxHeight };
+}
+
 /**
  * Run one menu action. Returns what was done, for the caller's log; an unknown
  * or malformed action is reported as `ignored` rather than thrown, mirroring

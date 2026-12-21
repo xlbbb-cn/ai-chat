@@ -1595,6 +1595,26 @@ body {
   box-shadow: var(--shadow-menu);
 }
 
+/* A toolbar plugin panel. It hangs off `.plugin-menu-items`, which is
+   `overflow: hidden` (it clips the strip's transient overflow while the
+   toolbar re-plans widths), and an absolutely positioned panel inside that
+   strip is cut down to the row's height. So the panel mounts into
+   `document.body` through the shared `Portal` and is placed `fixed` against
+   the viewport: `right` / `top` / `bottom` / `max-height` come from
+   `placeToolbarMenu` (`pluginMenus.ts`). A short window scrolls the panel. */
+.titlebar-menu--floating {
+  position: fixed;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+
+.titlebar-menu--floating::-webkit-scrollbar {
+  display: none;
+}
+
 .titlebar-menu-item {
   display: flex;
   align-items: center;
@@ -1977,8 +1997,9 @@ body {
 
 /* Plugin toolbar menus. The group absorbs the row's missing width: when the
    window narrows, extra menus collapse into its trailing "more" button instead
-   of overflowing the toolbar. `.plugin-menu-items` clips any transient
-   overflow; the dropdown is rendered outside it, so it is never clipped. */
+   of overflowing the toolbar. `.plugin-menu-items` clips the strip's own
+   transient overflow — it is why a menu's panel is not absolutely positioned
+   inside it but portaled and placed `fixed` (`.titlebar-menu--floating`). */
 .plugin-menu-group {
   flex: 0 1 auto;
   min-width: 0;
@@ -2021,18 +2042,10 @@ body {
   flex-shrink: 0;
 }
 
-/* The "more" dropdown: a muted heading per multi-item menu, then its rows. It
-   scrolls inside the viewport when a workspace carries many plugins. */
-.plugin-menu-overflow {
-  max-height: calc(100vh * 2 / 3);
-  overflow-y: auto;
-  scrollbar-width: none;
-}
-
-.plugin-menu-overflow::-webkit-scrollbar {
-  display: none;
-}
-
+/* The "more" dropdown: a muted heading per multi-item menu, then its rows. Its
+   height cap (two thirds of the window) and scrolling come from
+   `.titlebar-menu--floating` and `placeToolbarMenu`, same as every other
+   plugin panel. */
 .plugin-menu-heading {
   padding: 6px 10px 2px;
   font-size: 11px;

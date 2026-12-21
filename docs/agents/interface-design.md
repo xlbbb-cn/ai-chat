@@ -1211,6 +1211,16 @@ keyframe, which the same media query switches off.
 - Frosted bars: `background: var(--glass-backdrop)` + `backdrop-filter: blur(var(--glass-blur))`
   (`saturate(var(--glass-saturate))` added where the header tints its backdrop).
   Both tokens follow Settings → Appearance → Frosted glass.
+- A popup never lives inside an ancestor that clips (`overflow: hidden`) or
+  isolates a stacking context: it mounts through `Portal` into `document.body`
+  and is placed `fixed` against the viewport. The plugin toolbar menus are the
+  case that set the rule — `.plugin-menu-items` is `overflow: hidden` so the
+  strip can clip its own transient overflow while the row re-plans widths, and
+  a panel absolutely positioned inside it was cut down to the row's height. The
+  panels carry `.titlebar-menu--floating` and take their box from
+  `placeToolbarMenu` (`pluginMenus.ts`): right-aligned with the button, 6px gap,
+  12px viewport margin, two-thirds-of-the-window height cap, flipped up when the
+  room below is short.
 
 #### Composer mention popups (`@file`, `/skill`, `+agent`, `#folder`)
 

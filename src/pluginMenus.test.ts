@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   fitToolbarMenus,
   MAX_TOOLBAR_MENUS,
+  MENU_MIN_HEIGHT,
+  placeToolbarMenu,
   runPluginMenuAction,
   visiblePluginMenus,
   type PluginMenuHost,
@@ -145,6 +147,64 @@ describe("fitToolbarMenus", () => {
       more +
       gap;
     expect(used).toBeLessThanOrEqual(budget);
+  });
+});
+
+describe("placeToolbarMenu", () => {
+  it("opens below the trigger, right-aligned with it", () => {
+    expect(
+      placeToolbarMenu(
+        { right: 900, top: 16, bottom: 40 },
+        { width: 1200, height: 800 },
+        200,
+      ),
+    ).toEqual({ right: 300, top: 46, maxHeight: 533 });
+  });
+
+  it("pulls the panel back from the left edge of a narrow window", () => {
+    // 300 − 12 − 216 = 72: the panel's left edge lands 12px inside the window.
+    expect(
+      placeToolbarMenu({ right: 120, top: 16, bottom: 40 }, { width: 300, height: 800 }, 100),
+    ).toEqual({ right: 72, top: 46, maxHeight: 533 });
+  });
+
+  it("flips above when the room below is short and there is more above", () => {
+    // Below: 300 − 224 − 6 − 12 = 58; above: 200 − 6 − 12 = 182.
+    expect(
+      placeToolbarMenu(
+        { right: 800, top: 200, bottom: 224 },
+        { width: 1200, height: 300 },
+        200,
+      ),
+    ).toEqual({ right: 400, bottom: 106, maxHeight: 182 });
+  });
+
+  it("never flips before the panel's height is known", () => {
+    const placement = placeToolbarMenu(
+      { right: 800, top: 200, bottom: 224 },
+      { width: 1200, height: 300 },
+      0,
+    );
+    expect(placement.top).toBe(230);
+    expect(placement.bottom).toBeUndefined();
+  });
+
+  it("caps a long panel at two thirds of the window", () => {
+    const placement = placeToolbarMenu(
+      { right: 900, top: 16, bottom: 40 },
+      { width: 1200, height: 900 },
+      700,
+    );
+    expect(placement.maxHeight).toBe(600);
+  });
+
+  it("keeps a usable height in a cramped window", () => {
+    const placement = placeToolbarMenu(
+      { right: 600, top: 100, bottom: 124 },
+      { width: 800, height: 160 },
+      0,
+    );
+    expect(placement.maxHeight).toBe(MENU_MIN_HEIGHT);
   });
 });
 

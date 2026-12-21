@@ -293,6 +293,7 @@ A plugin can put menus on the main window's toolbar: a button that opens an addr
 - `action.type` is a closed set: `url` (external address, `http(s)` only, re-validated by the backend), `panel` (main-window sidebar: `settings` / `skills` / `history` / `tools` / `mcp` / `agents`), `file` (workspace file, `mode` `open` (default) or `reveal`, sandboxed by the backend), `plugin` (open this plugin's settings in the plugin manager).
 - `label` is required (an empty one drops the menu/item), `title` is the tooltip, `icon` is one of `link` / `globe` / `book` / `settings` / `file` / `history` / `tools` / `robot` / `plug` (anything else uses the plugin glyph). Limits: 8 menus per plugin, 16 items per menu, labels 40 characters.
 - The toolbar keeps only what fits the row: extra menus collapse into the trailing `⋯` dropdown (grouped by menu); long labels are ellipsized with the full text in the tooltip, and History / Settings are never pushed out. Total menus across all plugins are capped at 32.
+- A dropdown floats on the window layer (`Portal` + fixed positioning): right-aligned with its button, pulled back inside a narrow window, flipped up and scrolled inside the panel when the window is short — so the toolbar's clipping strip never cuts it off.
 - A malformed action is refused when clicked, never a crash.
 
 ## What the model sees

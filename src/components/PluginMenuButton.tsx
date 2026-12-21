@@ -13,6 +13,7 @@ import {
   type IconDefinition,
 } from "../icons";
 import type { PluginMenu, PluginMenuAction } from "../types";
+import { Portal } from "./Portal";
 import { useMenuDropdown } from "./useMenuDropdown";
 
 /**
@@ -52,9 +53,14 @@ interface Props {
  * (`App.css` → `.titlebar-menu`). The menu is presentation only: the caller
  * decides what a click does via `onRun`, so the same dispatch path is testable
  * without a DOM (`pluginMenus.ts`).
+ *
+ * The dropdown mounts into `document.body` and is placed `fixed`: the strip it
+ * hangs off (`.plugin-menu-items`) is `overflow: hidden`, which would clip an
+ * absolutely positioned panel to the row's height. `useMenuDropdown` supplies
+ * the coordinates.
  */
 export function PluginMenuButton({ pluginId, pluginName, menu, onRun }: Props) {
-  const { open, setOpen, wrapRef, triggerRef, close } = useMenuDropdown();
+  const { open, setOpen, wrapRef, triggerRef, menuRef, anchor, close } = useMenuDropdown();
 
   const items = menu.items ?? [];
   const title = menu.title?.trim() || menu.label;
@@ -95,21 +101,34 @@ export function PluginMenuButton({ pluginId, pluginName, menu, onRun }: Props) {
         <FontAwesomeIcon icon={iconFor(menu.icon)} />
         <span className="plugin-menu-label">{menu.label}</span>
       </button>
-      {open && (
-        <div className="titlebar-menu" role="menu" aria-label={pluginName}>
-          {items.map((item, index) => (
-            <button
-              key={`${pluginId}-${menu.label}-${index}`}
-              type="button"
-              role="menuitem"
-              className="titlebar-menu-item"
-              title={item.title?.trim() || item.label}
-              onClick={() => run(item.action)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
+      {open && anchor && (
+        <Portal>
+          <div
+            ref={menuRef}
+            className="titlebar-menu titlebar-menu--floating"
+            role="menu"
+            aria-label={pluginName}
+            style={{
+              right: anchor.right,
+              top: anchor.top,
+              bottom: anchor.bottom,
+              maxHeight: anchor.maxHeight,
+            }}
+          >
+            {items.map((item, index) => (
+              <button
+                key={`${pluginId}-${menu.label}-${index}`}
+                type="button"
+                role="menuitem"
+                className="titlebar-menu-item"
+                title={item.title?.trim() || item.label}
+                onClick={() => run(item.action)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </Portal>
       )}
     </div>
   );
