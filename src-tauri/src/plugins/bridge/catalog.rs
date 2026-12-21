@@ -278,7 +278,7 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         // ── config ──
         "fetch_model_metadata" => json_try(crate::ipc::config::fetch_model_metadata(caller.app()?.clone(), args.opt("force")?).await),
         "fetch_models" => json_try(crate::ipc::config::fetch_models(caller.state()?, args.opt("api_base_url")?, args.opt("api_key")?, args.opt("custom_headers")?).await),
-        "get_config" => json_ok(redact_config(crate::ipc::config::get_config(caller.state()?))),
+        "get_config" => json_ok(redact_config(crate::get_config(caller.state()?))),
         "read_soul" => json_ok(crate::ipc::config::read_soul(caller.state()?)),
         // ── evolution ──
         "get_evolution_maintenance_state" => json_ok(crate::ipc::evolution::get_evolution_maintenance_state(caller.state()?)),

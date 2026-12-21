@@ -20,7 +20,13 @@
 //! `#[serde(with = "crate::secret::sealed_string")]`, so `seal` runs on every
 //! serialization (config save, shadow snapshot, backup export) and `open` on
 //! every deserialization. In memory the field is always the plaintext key, so
-//! no IPC command, request builder or UI component had to change.
+//! no request builder or UI component had to change.
+//!
+//! The one exception is an IPC *reply*: Tauri serializes a command's return
+//! value with the same `Serialize`, so handing the UI an `AppConfig` directly
+//! ships the ciphertext (`security:aesgcm:…`), which the Settings panel then
+//! sends back as the bearer token and the provider rejects. Every IPC reply
+//! that carries the config must go through [`ipc_value`] instead.
 //!
 //! Failure policy — nothing is ever destroyed. A value that cannot be opened
 //! (another Windows user, a config restored on a different machine, a deleted
@@ -159,6 +165,24 @@ pub mod sealed_string {
         let raw = String::deserialize(deserializer)?;
         Ok(super::open_or_keep(&raw))
     }
+}
+
+/// The JSON an IPC reply sends to the UI: the same object `serde_json` would
+/// build from `AppConfig`, except `api_key` is the in-memory **plaintext** key
+/// rather than a fresh ciphertext.
+///
+/// The key is taken out before serializing, so this never seals anything and
+/// never needs the master key. Disk writes keep serializing `AppConfig`
+/// directly, so `config.json`, shadow snapshots and backup exports stay
+/// sealed.
+pub fn ipc_value(config: &crate::AppConfig) -> serde_json::Value {
+    let mut plain = config.clone();
+    let key = std::mem::take(&mut plain.api_key);
+    let mut value = serde_json::to_value(&plain).unwrap_or(serde_json::Value::Null);
+    if let Some(object) = value.as_object_mut() {
+        object.insert("api_key".to_string(), serde_json::Value::String(key));
+    }
+    value
 }
 
 // ─── crypto ──────────────────────────────────────────────────────────────────
@@ -464,5 +488,23 @@ mod tests {
 
         let legacy: Holder = serde_json::from_str(r#"{"api_key":"sk-legacy"}"#).unwrap();
         assert_eq!(legacy.api_key, "sk-legacy");
+    }
+
+    #[test]
+    fn the_ipc_value_carries_the_plaintext_key() {
+        // The shape of `get_config`: the UI must receive the key it shows in
+        // Settings and sends to `fetch_models`, never the sealed form.
+        let mut config = crate::AppConfig::default();
+        config.api_key = "sk-ipc-plain".to_string();
+
+        let value = ipc_value(&config);
+        assert_eq!(value["api_key"], "sk-ipc-plain");
+        let text = value.to_string();
+        assert!(!text.contains(PREFIX), "the ciphertext must not reach the UI: {text}");
+        assert_eq!(value["api_base_url"], config.api_base_url.as_str(), "other fields survive");
+
+        // And the frontend sending that value back lands on the same key.
+        let back: crate::AppConfig = serde_json::from_value(value).unwrap();
+        assert_eq!(back.api_key, "sk-ipc-plain");
     }
 }

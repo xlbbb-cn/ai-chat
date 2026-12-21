@@ -11,8 +11,12 @@ use tauri::AppHandle;
 use tauri::State;
 
 #[tauri::command]
-pub(crate) fn get_config(state: State<'_, AppState>) -> AppConfig {
-    crate::get_config(state)
+pub(crate) fn get_config(state: State<'_, AppState>) -> serde_json::Value {
+    // Not `AppConfig`: serializing one seals `api_key`, and the UI would get
+    // the ciphertext (`security:aesgcm:…`) instead of the key it has to show
+    // and send to `fetch_models`. `ipc_value` puts the plaintext back — see
+    // `secret`.
+    crate::secret::ipc_value(&crate::get_config(state))
 }
 
 #[tauri::command]
