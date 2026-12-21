@@ -88,6 +88,7 @@ ipc -> pdf_mentions
 ipc -> platform
 ipc -> plugins
 ipc -> repo_import
+ipc -> secret
 ipc -> security
 ipc -> skills
 ipc -> tools
