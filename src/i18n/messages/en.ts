@@ -276,7 +276,7 @@ const en = {
     inputPlaceholder:
       "Type a message… (@ file, / skill, Enter to send)",
     inputPlaceholderNew:
-      "Type a message… (@ file, / skill, # sub-workspace, + agent, Enter to send)",
+      "Type a message… (@ file, / skill, + agent, # sub-workspace (at the start, or after each other), Enter to send)",
     injections: {
       title: "Added mid-turn",
       queued: "Waiting to be delivered",

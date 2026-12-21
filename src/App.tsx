@@ -123,7 +123,12 @@ import {
 } from "./composerFiles";
 import { activeSlashQuery, scoreSkillOption, skillTokensIn, toSkillOptions } from "./slashMention";
 import type { SkillMentionOption } from "./slashMention";
-import { activeAgentQuery, hasAgentToken, scoreAgentMention } from "./agentMention";
+import {
+  activeAgentQuery,
+  agentTokenInsertion,
+  hasAgentToken,
+  scoreAgentMention,
+} from "./agentMention";
 import type { AgentMentionOption } from "./agentMention";
 import {
   activeSubWorkspaceQuery,
@@ -132,6 +137,7 @@ import {
   isSubWorkspaceQueryValid,
   rankSubWorkspaceOptions,
   stripSubWorkspaceTokens,
+  subWorkspaceTokenInsertion,
 } from "./subWorkspaceMention";
 import type { SubWorkspaceOption } from "./subWorkspaceMention";
 import { isGenerationStopped, normalizeLocale, t, useI18n } from "./i18n";
@@ -6708,13 +6714,29 @@ export default function App() {
    * not a second input path: each writes exactly the character typing would
    * have written and then hands over to the same `sync*` function, so the
    * popup query, the caret reset and the acceptance rules stay in one place.
+   *
+   * `#` and `+` are the exception: their grammar accepts only the draft's
+   * first character or the spot after the line's `#folder` / `+agent` head,
+   * so a caret in prose would write a character that opens nothing.
+   * `subWorkspaceTokenInsertion` / `agentTokenInsertion` name the nearest
+   * allowed spot instead, and the caret lands right after the character so
+   * the query is still typed in place.
    */
   const insertComposerTrigger = useCallback(
     (trigger: "@" | "/" | "+" | "#") => {
       const el = textareaRef.current;
       const caret = el?.selectionStart ?? input.length;
-      const next = `${input.slice(0, caret)}${trigger}${input.slice(caret)}`;
-      const position = caret + trigger.length;
+      const spot =
+        trigger === "#"
+          ? subWorkspaceTokenInsertion(input, caret)
+          : trigger === "+"
+            ? agentTokenInsertion(input, caret)
+            : null;
+      const at = spot ? spot.index : caret;
+      const written = spot ? spot.fragment : trigger;
+      const next = `${input.slice(0, at)}${written}${input.slice(at)}`;
+      // The caret sits between the trigger and the space the fragment may carry.
+      const position = at + trigger.length;
       setInput(next);
       requestAnimationFrame(() => {
         el?.focus();

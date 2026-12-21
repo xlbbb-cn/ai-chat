@@ -1,10 +1,12 @@
 /**
  * `#folder` mentions in the composer — the conversation's **sub-workspace**.
  *
- * Grammar (one mention, `#` must start a word):
+ * Grammar (one mention, and it opens the draft or follows the line's `+agent`
+ * head):
  *
  * ```text
- * #<workspace-relative folder>      #project      #workspace/project
+ * #<workspace-relative folder>                 #project   #workspace/project
+ * +<agent token> #<workspace-relative folder>  +design #project
  * ```
  *
  * A `#folder` pin is different from the other three composer popups: it is not
@@ -19,12 +21,15 @@
  * changed afterwards. The popup is therefore only reachable while the
  * transcript is empty.
  *
- * Why the detector demands a word boundary and a non-`#` follower:
+ * Why the anchor is this narrow (see `isSubWorkspaceTokenAnchor`):
  *
  * - `@src/App.tsx#12` is a line range — its `#` follows a non-space character;
  * - `# 标题` and `## 小节` are Markdown headings — the query would hold a space,
- *   or the character right after `#` is another `#`.
+ *   or the character right after `#` is another `#`;
+ * - `see #123` is prose: a `#` in the middle of a sentence is not a choice, so
+ *   it neither opens the popup nor pins a folder on send.
  */
+import { isTokenAnchor, tokenInsertion } from "./composerHead";
 
 /** One row of the `#` popup: a folder, or the synthetic "create it" row. */
 export interface SubWorkspaceOption {
@@ -42,6 +47,49 @@ export interface SubWorkspaceOption {
 /** Characters that end a `#` token — the same set the other popups refuse. */
 const STOP = /[\s@#]/;
 
+/** Punctuation that trails a token (`#project，请…`) and is not part of it. */
+const TRAILING_PUNCTUATION = /[.,;:!?、，。；：！？)\]}]+$/u;
+
+/**
+ * A token run. Sentence punctuation ends it, so `#project，请改` is the folder
+ * `project` followed by prose rather than a folder named `project，请改`; a `.`
+ * stays inside the run (`#v1.2`) and is only stripped when it trails.
+ */
+const TOKEN = /^#([^\s@#,;:!?、，。；：！？)\]}]+)/;
+
+/**
+ * Whether a `#` at `index` stands where a sub-workspace token may begin.
+ *
+ * Two places only: the draft's first character, or the spot right after the
+ * `+agent` head of the line the `#` sits on (`+design #pro`). Everywhere else
+ * a `#` is ordinary text — `see #123` stays an issue number.
+ */
+export function isSubWorkspaceTokenAnchor(text: string, index: number): boolean {
+  // The `+agent` head is the only thing a `#` may follow, never another
+  // `#folder` — a second `#` in the head stays an ordinary character.
+  return isTokenAnchor(text, index, "+");
+}
+
+/** The `#<name>` token starting at `index`, without its trailing punctuation. */
+function subWorkspaceTokenAt(text: string, index: number): string | null {
+  const match = TOKEN.exec(text.slice(index));
+  return match ? match[1].replace(TRAILING_PUNCTUATION, "") : null;
+}
+
+/** Every `#folder` token sitting at an anchor position, in draft order. */
+function anchoredSubWorkspaceTokens(text: string): string[] {
+  const tokens: string[] = [];
+  let index = text.indexOf("#");
+  while (index >= 0) {
+    if (isSubWorkspaceTokenAnchor(text, index)) {
+      const token = subWorkspaceTokenAt(text, index);
+      if (token) tokens.push(token);
+    }
+    index = text.indexOf("#", index + 1);
+  }
+  return tokens;
+}
+
 /**
  * The `#folder` token the caret currently sits in, if any.
  *
@@ -55,15 +103,34 @@ export function activeSubWorkspaceQuery(
   const before = text.slice(0, caret);
   const hash = before.lastIndexOf("#");
   if (hash < 0) return null;
-  // The `#` must open a word: anything before it makes it part of a token —
-  // `@src/App.tsx#12` is a line range, `C#` is a language.
-  const previous = hash === 0 ? "" : before[hash - 1];
-  if (previous && !/\s/.test(previous)) return null;
+  // A `#` only opens the popup where a sub-workspace token may sit: as the
+  // draft's first character, or right after the line's `+agent` head. Anywhere
+  // else it is prose — `@src/App.tsx#12` is a line range, `C#` is a language,
+  // `please #workspace/ap` is a sentence.
+  if (!isSubWorkspaceTokenAnchor(before, hash)) return null;
   // `##` is a Markdown heading, never a folder.
   if (before[hash + 1] === "#") return null;
   const query = before.slice(hash + 1);
   if (STOP.test(query)) return null;
   return { start: hash, query };
+}
+
+/**
+ * Where the composer's `#` button has to write a fresh token.
+ *
+ * `null` when the caret itself can hold one — the button then types the `#`
+ * exactly where the caret is, the way typing would. Otherwise the caret is in
+ * prose, where the grammar ignores a `#`, so the button moves to the nearest
+ * allowed spot: right after the draft's `+agent` head when it has one (so
+ * `+design #` keeps that head intact), else the draft's first character. A
+ * fragment ends with its space whenever text already follows, so the existing
+ * words are not swallowed by the query.
+ */
+export function subWorkspaceTokenInsertion(
+  text: string,
+  caret: number,
+): { index: number; fragment: string } | null {
+  return tokenInsertion(text, caret, "#", "+");
 }
 
 /** The folder prefix a query narrows to (`workspace/` in `#workspace/ap`). */
@@ -124,35 +191,29 @@ export function isSubWorkspaceQueryValid(query: string): boolean {
 }
 
 /**
- * Whether the draft still contains `#<path>` as a whole word.
+ * Whether the draft still carries `#<path>` at an anchor position.
  *
  * The popup records the selection, but the user may delete the token before
  * sending; only a token that survived into the body pins a folder — the same
- * rule `+agent` uses. Trailing punctuation is left outside the token because
- * `#project，请…` is a mention followed by prose.
+ * rule `+agent` uses. The anchor is the detector's own, so a `#` typed in prose
+ * (`see #123`) never reaches the backend either.
  */
 export function hasSubWorkspaceToken(text: string, path: string): boolean {
   if (!path) return false;
-  const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pattern = new RegExp(
-    `(^|\\s)#${escaped}(?=$|[\\s,.;:!?，。；：！？、)}\\]]|$)`,
-    "u",
-  );
-  return pattern.test(text);
+  return anchoredSubWorkspaceTokens(text).includes(path);
 }
 
-/** The first `#folder` token in `text`, or `""` when there is none. */
+/** The first anchored `#folder` token in `text`, or `""` when there is none. */
 export function firstSubWorkspaceToken(text: string): string {
-  const match = /(?:^|\s)#([^\s@#]+)/.exec(text);
-  return match ? match[1].replace(/[.,;:!?，。；：！？)\]}]+$/u, "") : "";
+  return anchoredSubWorkspaceTokens(text)[0] ?? "";
 }
 
 /**
  * Drop every `#folder` token from a draft fragment.
  *
  * A conversation has exactly one sub-workspace, so accepting a new one removes
- * the old token wherever it sits. The `#` of an `@path#12` range is not a word
- * boundary and is left alone.
+ * the old token wherever it sits. The `#` of an `@path#12` range follows a
+ * non-space character and is left alone.
  */
 export function stripSubWorkspaceTokens(text: string): string {
   if (!text.includes("#")) return text;

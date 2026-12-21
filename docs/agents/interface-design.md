@@ -1188,10 +1188,12 @@ bolder name of the "new folder" row; none may restate the frame.
   500, meta (path or description) `--c-muted` 11px, truncated, `margin-left: auto`.
 - **At most one popup is open** — the token grammars are mutually exclusive
   (`@` needs a word boundary and stops at whitespace/`@`/`#`; `/` needs a word boundary and
-  no whitespace/`@`/`#`; `+` needs to open the line and the line may only hold
-  `+token` words; `#` needs a word boundary and neither a space nor another `#`
-  right after it, which is what keeps a Markdown heading, `C#` and the `#12` of
-  an `@file` line range out), so no stacking rule is needed.
+  no whitespace/`@`/`#`; `+` and `#` open only at the draft's first character or
+  right after the line's `#folder` / `+agent` head — `#` only after `+agent`
+  words, so a second `#` is an ordinary character — and neither takes a space
+  right after the trigger (`#` takes no second `#` either), which is what keeps
+  a Markdown heading, `C#`, the `#12` of an `@file` line range, `2 + 2` and a
+  token inside prose out), so no stacking rule is needed.
 - **`@` has one token and three outcomes, decided on send.** The list is every
   expressible path, not only what the model can read: the send step attaches
   the bytes, converts the container to Markdown, or hands the assistant the path
