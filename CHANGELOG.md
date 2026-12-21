@@ -11,6 +11,43 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.16.4](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.16.4) — 2026-12-21
+
+### 新增
+
+- **theme**: Tech 四色成为默认配色，马卡龙换成无印骨，notify 跟随主题 ([`48d693b`](https://github.com/xlbbb-cn/ai-chat/commit/48d693b8c7cba0e119f544769acb1f71f9d7b540))
+  - 默认调色板（`:root` 与 `[data-theme="dark"]`）整块换成「科技 Tech」：浅色 snow `#FAFBFC` 画布、白面、cloud `#E8ECF1` 次级面、Deep Slate `#0F172A` 墨、Steel Gray `#334155` 正文、`--c-muted #52627A`、占位 slate `#94A3B8`；深色 navy `#0B1220` 画布、 `#131C2B` 面板、`#1B2638` 次级面、`#E8ECF1` 文字。原来那套 Slate/Sky 删掉，Tech 不单独 做调色板 id —— `default` 就是它。
+  - 强调色背景一律浅色前景：`--c-on-accent` / `--c-knob` 改 `#FFFFFF`，填充因此从 `#3B82F6` 降一档到 `#2563EB`（白字 3.7:1 → 5.1:1），hover `#1D4ED8`；浅色 ink `--c-accent-text` `#173E9B`（9.2:1），深色 ink `#4F9BEF`（5.9:1）。乳白深色同理：填充 `#5B7EF0` → `#4C6BE4`， 白字 3.69:1 → 4.64:1，`--c-accent-text` `#7E9BF3` 不动。
+  - 浅色语义三色统一到 `:root` + cream + macaron 三块：`--c-danger #B3311F`、 `--c-success #16702D`、`--c-success-text #14682B`、`--c-warning-text #7A5000`； `--c-kind-plan` 微调 `#0C6944` → `#0A6650`（离新 success ΔE 0.043 → 0.066）。
+  - `[data-palette="macaron"]` 与其深色块整块重写为「无印骨 / Muji Bone」：骨白 `#F8F6F1` 画布、`#FDFCF9` 面板、麻布 `#E6E1D4` 次级面与代码、石灰 `#9B9285` 占位、墨 `#1A1A1A` 文字 兼唯一 accent（深色块 accent 反转为麻布、label 为墨）；id 仍为 `macaron`，只改 i18n 显示名。
+  - notify 跟主题：`theme.ts` 抽出 `normalizePalette` / `normalizeGlass`，补回三处白名单漏掉的 `standard` 档（此前 standard 档卡片被画成 off、换主题还会把原生 Acrylic 清掉）； `notify.tsx` / `plugin-manager.tsx` 改用它俩，卡片把解析后的 dark 传给 `refresh_notify_backdrop`（Rust 侧 `Option<bool>`，`set_window_vibrancy` 透传，plugin bridge 传 `None` 回退 config）。toast 色块改 accent 主导（浅 72/72/30/24%，深 34/34/16/14%）， 无印骨在自己的块里 override 成墨+麻布（22/14/10/16%）。
+  - 图卡 / 流程图 / mermaid / HTML 图的 token 回退字面量跟随新默认值，mermaid 的 gantt 任务条 与 pie 文字改读 `--c-on-accent`（pastel fill 上白字读不出）。
+  - 一并带上上一会话未提交的对话区底纹改动：`--chat-bg-wash: var(--glass-faux)`（无照片时对话区 复用启动欢迎页那块板子）、`.messages` 的 `background-image` 换成它、`chat-bg-thumb` 预览同一层 底纹，以及 `interface-design.md` 的「Chat background」一章。
+- **i18n**: 修改输入框提示 ([`97adb70`](https://github.com/xlbbb-cn/ai-chat/commit/97adb70859b8a605f1f4ed236062fed714ba0f9a))
+- **settings**: store the model api_key as ciphertext in config.json ([`c1cd9cc`](https://github.com/xlbbb-cn/ai-chat/commit/c1cd9ccb446f4c31653db1b9fcc8c3064a9fc29b))
+  - `secret.rs`（新）：`api_key` 以后写成 `security:aesgcm:<base64(nonce[12]‖密文‖tag[16])>`， AES-256-GCM、AAD 绑定 `com.leonard.aichat.api_key.v1`、每次加密换新 nonce；32 字节主密钥落在 `<app_data>/secret.key`，Windows 上是 DPAPI blob（`CryptProtectData`/`CryptUnprotectData`， 用户作用域、不弹窗），macOS/Linux 是 0600 裸字节；首次用 `create_new` 生成，两个进程同时抢 只会写入一次。
+  - `config.rs`：`AppConfig::api_key` 加 `#[serde(with = "crate::secret::sealed_string")]`——保存配置、 影子窗口快照、备份导出以及它们对应的读取路径全部在 serde 边界自动加解密，内存里仍是明文密钥， 前端、IPC 与请求侧零改动。
+  - `lib.rs`：`setup` 在首次配置读取前把 Tauri 实际解析出的 app-data 目录交给 `secret`；读到旧版 明文 `api_key`（`secret::needs_upgrade`）就并入 `config_dirty`，启动时当场升级成密文，不必等 用户手动保存一次设置。
+  - 失败策略：解不开的密文（换 Windows 用户、换机器恢复备份、删了 `secret.key`）原样保留，`seal` 对 `security:` 前缀幂等、空串不加密，任何路径都不会把密钥写成空串；用户在设置里重填一次即可。
+  - 依赖：`aes-gcm 0.10`、`getrandom 0.2`（锁文件里已有 0.2.17），`windows-sys` 增加 `Win32_Security_Cryptography`；`module-edges` 基线补 `config -> secret` 一条边。
+  - 文档：AGENTS.md 变更记录一行，`docs/agents/architecture.md` 新增「`api_key` at rest」一段。
+- **ui**: anchor the `#` and `+` composer tokens to the draft head ([`2ee181b`](https://github.com/xlbbb-cn/ai-chat/commit/2ee181b861585addc730e0df6fb6e597f65e8f36))
+  - 输入框的 `#`（选子工作区）与 `+`（嵌入子代理）共用同一套「头」锚点，新增 `src/composerHead.ts`：`isTokenAnchor(text, index, kinds)` 只在草稿第 0 个字符或触发字符所在行的行头词序列之后返回真，`tokenInsertion(text, caret, trigger, kinds)` 给出工具按钮该落的位置（光标可放则 null，否则草稿首行头之后、否则第 0 位，后随非空白时片段带一个空格）。`#` 的 kinds 为 `+`（只能跟在 `+agent` 词之后，所以第二个 `#` 是普通字符），`+` 的 kinds 为 `#+`（可跟在 `#folder` 或 `+agent` 词之后），两者都不认第二行行首。
+  - `agentMention.ts`：`activeAgentQuery` 改为取 `before` 中最后一个 `+` 并校验锚点，新增 `isAgentTokenAnchor` / `agentTokenInsertion`，`hasAgentToken` 收紧到同一锚点（正文里的 `+token` 不再算嵌入角色，整词边界与句读集合不变）；`subWorkspaceMention.ts` 改用共享模块，行为不变。
+  - `App.tsx`：`#` 与 `+` 工具按钮走落点逻辑，光标在正文里时把字符落到最近的允许位置并把光标放在其后，`@` `/` 不变。
+  - 文档与占位符同步：`docs/agents/architecture.md`、`docs/agents/interface-design.md`、`AGENTS.md` 变更表、en/zh-CN 占位符。
+  - 验证：tsc --noEmit clean；vitest 213 passed（新增 `src/agentMention.test.ts` 16）；build-frontend.ps1 built。
+
+### 杂项
+
+- bump version to 3.16.4 ([`66b5267`](https://github.com/xlbbb-cn/ai-chat/commit/66b52673ff756922005247d15d38004f3a81af4b))
+- **ci**: accept the repo_import module edges in the baseline ([`ce8d0c6`](https://github.com/xlbbb-cn/ai-chat/commit/ce8d0c689e23d38940b160f7914f93b1769614f4))
+  - 导入模块 `repo_import` 是这一批新依赖的正当理由：它要读技能/智能体落盘 规则（skills、agents）、路径与原子写（workspace）、语言与锁（util）、 共享 HTTP 客户端（http）；`ipc` 与 `agents` 对它的引用是命令转发和索引重建
+  - 同时纳入两条先前已在 main 上、但基线里没有的 workspace -> db / tools 边
+  - 没有移除任何边
+
+**完整对比**：[v3.16.3...v3.16.4](https://github.com/xlbbb-cn/ai-chat/compare/v3.16.3...v3.16.4)
+
 ## [v3.16.3](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.16.3) — 2026-12-20
 
 ### 新增
@@ -983,26 +1020,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
   - 文档：architecture.md 的 Update check 条目、wiki 的「下载行为」各记一句。
 
 **完整对比**：[v3.13.5...v3.13.6](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.5...v3.13.6)
-
-## [v3.13.5](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.5) — 2026-12-06
-
-### 新增
-
-- **images**: compress images at the streaming choke point ([`c73e2f9`](https://github.com/xlbbb-cn/ai-chat/commit/c73e2f956d99074c0e5d3d618f31ee2885e3db87))
-  - `image_compress` runs right after `normalize_content_parts` in `stream_llm_request`, which covers the main agent, sub-agents, the evolution pass and the completion calls alike.
-  - Downscale to a longest edge of 1600 px (Lanczos3), JPEG q88 for opaque images, lossless PNG when the image has real transparency so a cut-out never turns black. The camera's EXIF orientation is baked into the pixels first, since the re-encode drops the tag.
-  - A re-encode must save at least 3% or the original is kept, undecodable and remote payloads are left alone, and repeated payloads are memoised — compression can never grow a request.
-  - The work runs in `spawn_blocking`, off the async runtime.
-  - Settings → Advanced: `image_compression_enabled` (on by default), `image_compression_quality` (40–95, clamped read-side too) and `image_compression_max_dimension` (320–4096); documented in `config.example.md`, both wiki pages and the agent docs.
-  - `image 0.25` (jpeg + png only) enters the tree for this; `figures.rs` and the interface-design note say why the crate is not a figure encoder.
-- **agents**: live sub-agent conversations in the panel, stable roster order ([`ae1fe66`](https://github.com/xlbbb-cn/ai-chat/commit/ae1fe665284b2d4915687537757791c1309bd235))
-  - 开关不再重排列表。排序键去掉 `enabled`（原 `Number(right.enabled) - Number(left.enabled) || name`，按一下整行就跳到「已启用」那一段），现在只按 `name`；`handleToggleAgent` 用 `agents.map` 就地替换后端返回的那一条，不重新 拉名单。开关只改自己和状态徽标，行留在光标底下
-  - 运行中的子智能体在条目下就能读对话。`App` 收 `agent-task-start/-token/-reasoning/-tool/-done/-error` 六个事件进 `agentTranscripts`（`types.ts` 新增 `AgentTranscriptTask` / `AgentTranscriptEntry`）： 同种片段并进同一条目（一个回答是一段，不是一个 token 一个节点）、走已有的 400ms tick 批量刷新，首块立即刷一次所以行不会先空着；工具调用单独一行；上限 12 个任务 / 每任务 60 条 / 2 万字符
-  - 面板只画最近一次任务，并按 `session_id` 过滤（新增派生 `panelAgentTranscripts`）：切到别的会话不会把上一个聊天的任务说明和回答挂在 那儿。同一 agent 再跑一次是新对话替换旧的，不堆叠
-  - 折叠取「运行中锁定展开」：`conversationToggles[task_id] ?? running` 会让回答在 任务结束那一瞬被折叠掉——正好是最该读的时候。现在一次运行只要被展开就锁住， 跑完仍展开可读；面板没看着跑完的任务默认收起。块内 `stopPropagation`，读对话 不会误触整行的 enable/disable
-  - 任务监视器入口从 设置 → 调试 搬到「子智能体」侧栏底部、**新建智能体**右侧： `AgentsPanel` 新增 `sessionId` prop（`App` 传入），页脚变成一行两个按钮 （主按钮 `flex:1`，监视器 `btn-secondary` + `faListCheck` 贴着自己的文字宽度）， `AgentMissionPanel` 用 `Portal` 挂在 `body` 下，沿用 `.mission-monitor-overlay/-modal` 那套壳；`SettingsPanel` 里那一行、 `showAgentMonitor` 状态与 overlay 一并删除，调试段只剩交互监视器、自进化记忆、 全局经验包
-  - i18n：`agents` 段新增 `missions` / `missionsAria` / `missionsHint`（中英繁）， `settings.debug.agentMissions` 与 `settings.agentMissionsMonitorAria` 删除； `zh-TW` 补上这一轮漏掉的 `agents.conversation*` 六个键（补之前 `tsc` 是红的， 因为英文和简中先加、繁体没跟上）
-  - 文档：wiki 的 `monitoring-and-logs` / `sub-agents`（中英）入口说明改成新位置； `docs/agents/architecture.md` 里「记忆面板在 agent missions 那一行下面」改成 「在交互监视器那一行下面」
-  - 实测：`npx tsc --noEmit` 0 error、`npx vite build` ✓；localhost:1420 + IPC stub 的 DOM 探针（`.data/tmp/agents-panel-check.mjs`、`agents-missions-check.mjs`、 `agents-missions-zh.mjs`、`agents-missions-layer.mjs`）：切换前后顺序完全一致且 开关翻转、运行中一个对话块按流顺序落在 180px 内且无横向溢出（上限 220）、结束 仍展开、二次运行替换不堆叠；页脚两键同一行（间距 8px，中文 255+113px 不换行不 溢出）、弹窗在 Portal 里盖住侧栏、`×` 关闭、设置调试段已无智能体任务监视器行。 运行中的窗口仍是旧构建，已重建 release 二进制，重启后可见
-
-**完整对比**：[v3.13.4...v3.13.5](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.4...v3.13.5)
