@@ -25,6 +25,7 @@
       document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
       // A cache written before the Sakura palette was removed still names it;
       // an unknown value must never select a token block that no longer exists.
+      // Keep this list in step with `PALETTE_IDS` in `src/utils/theme.ts`.
       document.documentElement.setAttribute(
         "data-palette",
         cached.palette === "cream" || cached.palette === "macaron"

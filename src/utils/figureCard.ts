@@ -187,12 +187,12 @@ function readPalette(element: Element): CarvePalette {
     // The viewport's own fill: a saved PNG and a 3D canvas both continue the
     // sheet the drawing sits on instead of introducing a third surface.
     background: read("--c-surface", "#ffffff"),
-    accent: read("--c-accent", "#3e6ae1"),
+    accent: read("--c-accent", "#38bdf8"),
     success: read("--c-success", "#1f8a3b"),
     warning: read("--c-warning", "#b07500"),
     danger: read("--c-danger", "#c0392b"),
-    text: read("--c-text", "#171a20"),
-    muted: read("--c-muted", "#5c5e62"),
+    text: read("--c-text", "#0f172a"),
+    muted: read("--c-muted", "#475569"),
     // Label sprites are drawn in the interface's typeface.
     font: computed.fontFamily || "system-ui, sans-serif",
   };

@@ -49,23 +49,23 @@
 
 /** Tokens a dynamic figure may use. A name outside this list is not projected. */
 const TOKEN_NAMES: Array<[string, string]> = [
-  ["--c-bg", "#FFFFFF"],
+  ["--c-bg", "#E2E8F0"],
   ["--c-surface", "#FFFFFF"],
-  ["--c-surface-2", "#F4F4F4"],
-  ["--c-text", "#171A20"],
-  ["--c-body", "#393C41"],
-  ["--c-muted", "#5C5E62"],
-  ["--c-border", "#EEEEEE"],
-  ["--c-border-s", "#F4F4F4"],
-  ["--c-border-i", "#D0D1D2"],
-  ["--c-accent", "#3E6AE1"],
-  ["--c-accent-text", "#3E6AE1"],
-  ["--c-accent-soft", "rgba(62, 106, 225, 0.10)"],
-  ["--c-on-accent", "#FFFFFF"],
+  ["--c-surface-2", "#F1F5F9"],
+  ["--c-text", "#0F172A"],
+  ["--c-body", "#334155"],
+  ["--c-muted", "#475569"],
+  ["--c-border", "#CBD5E1"],
+  ["--c-border-s", "#D6DEE9"],
+  ["--c-border-i", "#94A3B8"],
+  ["--c-accent", "#38BDF8"],
+  ["--c-accent-text", "#0369A1"],
+  ["--c-accent-soft", "rgba(56, 189, 248, 0.14)"],
+  ["--c-on-accent", "#0F172A"],
   ["--c-success", "#1F8A3B"],
   ["--c-warning", "#B07500"],
   ["--c-danger", "#C0392B"],
-  ["--c-code", "#F4F4F4"],
+  ["--c-code", "#F1F5F9"],
 ];
 
 /** Largest fragment accepted (bytes of source). Beyond it, the source is shown. */

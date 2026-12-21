@@ -49,6 +49,7 @@ import {
 } from "./api";
 import type { AppConfig, NotifyAction, NotifyCard } from "./types";
 import { RabbitFace } from "./components/RabbitFace";
+import { normalizeGlass, normalizePalette } from "./utils/theme";
 import "./App.css";
 // Release builds only: the card must not offer a browser context menu.
 import "./utils/contextMenu";
@@ -77,17 +78,10 @@ function applyCardTheme(config: AppConfig) {
   root.setAttribute("data-theme", theme);
   // The same normalization as `applyTheme()` in App.tsx: an old config may
   // still name the removed Sakura palette, which has no token block here.
-  root.setAttribute(
-    "data-palette",
-    config.palette === "cream" || config.palette === "macaron" ? config.palette : "default"
-  );
-  const glass = config.glass_effect;
+  root.setAttribute("data-palette", normalizePalette(config.palette));
   // Unset reads as `off`, the same default `applyGlassEffect()` paints in the
   // main window: the card is opaque and filter-free unless glass was chosen.
-  root.setAttribute(
-    "data-glass",
-    glass === "off" || glass === "subtle" || glass === "strong" ? glass : "off"
-  );
+  root.setAttribute("data-glass", normalizeGlass(config.glass_effect));
 }
 
 /**
@@ -100,7 +94,13 @@ function applyCardTheme(config: AppConfig) {
 async function applyCardBackdrop() {
   const root = document.documentElement;
   try {
-    const kind = await invoke<string | null>("refresh_notify_backdrop");
+    // The backdrop tint is a native flag, not a token: the card sends the
+    // theme it resolved (`auto` included) instead of letting the backend
+    // re-read `config.theme` and guess — on a dark OS with `auto` that guess
+    // was "light" and the Acrylic sheet under a dark card stayed pale.
+    const kind = await invoke<string | null>("refresh_notify_backdrop", {
+      dark: root.getAttribute("data-theme") === "dark",
+    });
     if (kind) {
       root.setAttribute("data-vibrancy", kind);
       root.removeAttribute("data-glass-fallback");

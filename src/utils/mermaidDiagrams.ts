@@ -178,6 +178,8 @@ interface DiagramTheme {
   text: string;
   muted: string;
   accent: string;
+  /** The label colour that sits ON an accent fill (`--c-on-accent`). */
+  onAccent: string;
   border: string;
   font: string;
 }
@@ -189,6 +191,7 @@ const PRINT_THEME: DiagramTheme = {
   text: "#171a20",
   muted: "#5c5e62",
   accent: "#3e6ae1",
+  onAccent: "#ffffff",
   border: "#d9dce1",
   font: UI_FONT_FALLBACK,
 };
@@ -199,11 +202,12 @@ function readTheme(host: Element): DiagramTheme {
   const font = computed.fontFamily.trim();
   return {
     surface: readToken(host, "--c-surface", "#ffffff"),
-    panel: readToken(host, "--c-surface-2", "#f4f4f4"),
-    text: readToken(host, "--c-text", "#171a20"),
-    muted: readToken(host, "--c-muted", "#5c5e62"),
-    accent: readToken(host, "--c-accent", "#3e6ae1"),
-    border: readToken(host, "--c-border-i", "#d0d1d2"),
+    panel: readToken(host, "--c-surface-2", "#f1f5f9"),
+    text: readToken(host, "--c-text", "#0f172a"),
+    muted: readToken(host, "--c-muted", "#475569"),
+    accent: readToken(host, "--c-accent", "#38bdf8"),
+    onAccent: readToken(host, "--c-on-accent", "#0f172a"),
+    border: readToken(host, "--c-border-i", "#94a3b8"),
     font: font || PRINT_THEME.font,
   };
 }
@@ -253,7 +257,7 @@ function themeVariables(theme: DiagramTheme): Record<string, string> {
     altSectionBkgColor: theme.surface,
     sectionBkgColor2: theme.panel,
     taskBkgColor: theme.accent,
-    taskTextColor: theme.surface,
+    taskTextColor: theme.onAccent,
     taskTextOutsideColor: theme.text,
     activeTaskBkgColor: theme.accent,
     activeTaskBorderColor: theme.accent,
@@ -267,7 +271,7 @@ function themeVariables(theme: DiagramTheme): Record<string, string> {
     pie3: theme.border,
     pie4: theme.panel,
     pieTitleTextColor: theme.text,
-    pieSectionTextColor: theme.surface,
+    pieSectionTextColor: theme.onAccent,
     pieLegendTextColor: theme.text,
     pieStrokeColor: theme.surface,
     pieOuterStrokeColor: theme.border,

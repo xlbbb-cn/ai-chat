@@ -239,9 +239,11 @@ export interface AppConfig {
   theme?: ThemeMode;
   /**
    * Colour scheme layered on top of the light / dark mode: `default`
-   * (Pure White + Electric Blue), `cream` (乳白, the adjacent warm-white
-   * group washed with oklab gradients) or `macaron` (马卡龙, a pink / white
-   * pastel scheme with a rose-pink accent).
+   * (snow #FAFBFC canvas + Deep Slate ink + sky-blue #3B82F6 accent), `cream`
+   * (乳白, the adjacent warm-white group washed with oklab gradients) or
+   * `macaron` (无印骨 / Muji Bone: 骨白 off-white, 麻布 linen and 石灰 stone
+   * under one sumi-ink accent — the id predates the rename and stays for
+   * stored configs).
    */
   palette?: Palette;
   /**

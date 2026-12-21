@@ -22,9 +22,10 @@ motion curve. Everything below is written against this codebase — the tokens i
 1. **Never hardcode a colour, radius, shadow, duration or easing.** Use the tokens
    declared in `src/App.css`. A literal hex outside `:root` / `[data-theme="dark"]`
    / the palette blocks is a bug.
-2. **One accent colour.** Electric Blue (`--c-accent`) marks the primary action of
-   a view. Never use it decoratively and never add a second chromatic accent.
-   A palette may re-hue it, but it stays the only accent of that view.
+2. **One accent colour.** The accent (`--c-accent` — sky-blue `#3B82F6` in the
+   default palette, sumi ink in Muji Bone) marks the primary action of a view. Never use it
+   decoratively and never add a second chromatic accent. A palette may re-hue
+   it, but it stays the only accent of that view.
    There are exactly two sanctioned exceptions, both **functional** and both
    confined to a mark: the semantic state hues (`--c-danger` / `--c-success` /
    `--c-warning`) and the tool-kind hues (`--c-kind-*`, see *Tool-kind hues*).
@@ -74,9 +75,9 @@ finished as `cream` + `light`, and the same goes for `macaron`.
 
 | Palette | Light | Dark | Character |
 |---|---|---|---|
-| `default` | Cool slate canvas `#F8FAFC`, white surfaces, Electric Blue accent | Carbon Dark canvas, lifted Electric Blue | The monochrome-plus-one baseline. |
-| `cream` (乳白) | The adjacent warm-white group — 蚌肉白 `#F9F1DB` canvas, 乳白 `#F9F4DC` panels, 奶油白 `#FFF8E7` alternate surface, 粉白 `#FBF2E3` secondary — washed with oklab gradients instead of flat fills | Deep umber canvas, the same tones as warm greys | Paper. The accent stays Electric Blue: this palette is about the neutrals. |
-| `macaron` (马卡龙) | 奶油粉 `#FFF2F6` canvas, near-white `#FFFBFB` panels, 玫瑰粉 `#FFE6EE` alternate surface, 薄荷绿 `#E7F5EC` code, 薰衣草紫 `#EFE7FA` reasoning — flat pastels | Deep plum `#2A1B24` canvas, the same pastels as low-alpha washes | Candy. 玫瑰粉 `#D6346B` is this palette's one accent; its darker twin `#A32553` carries text, icons, hairlines and focus rings (lifted to `#FF9CC2` on dark). |
+| `default` | Snow `#FAFBFC` canvas, white surfaces, cloud `#E8ECF1` alternate surface, Deep Slate `#0F172A` ink over Steel Gray `#334155` body, slate `#94A3B8` placeholders, sky-blue accent `#2563EB` (the `#3B82F6` seed one step down so it carries a white label) | navy night `#0B1220` canvas, `#131C2B` panels, `#1B2638` alternate surface, `#E8ECF1` ink, `#94A3B8` muted, the same `#2563EB` fill with `#4F9BEF` as the ink | The monochrome-plus-one baseline (the Tech scheme). The fill takes a light label (`--c-on-accent: #FFFFFF`, 5.1:1 on `#2563EB`), and the ink is a separate, legible form: `--c-accent-text` is the deep blue `#173E9B` in light (9.2:1 on the canvas) and `#4F9BEF` on dark. |
+| `cream` (乳白) | The adjacent warm-white group — 蚌肉白 `#F9F1DB` canvas, 乳白 `#F9F4DC` panels, 奶油白 `#FFF8E7` alternate surface, 粉白 `#FBF2E3` secondary — washed with oklab gradients instead of flat fills | Deep umber canvas `#1E1A14`, `#262119` panels, the same tones as warm greys; the accent drops one step to `#4C6BE4` so its white label clears 4.5:1 | Paper. The accent stays Electric Blue (`#3E6AE1` light): this palette is about the neutrals. |
+| `macaron` (无印骨 / Muji Bone) | 骨白 off-white `#F8F6F1` canvas, `#FDFCF9` panels, 麻布 linen `#E6E1D4` alternate surface and code, 石灰 stone `#9B9285` placeholders, 墨 sumi `#1A1A1A` ink — flat paper | 墨 sumi `#1A1A1A` canvas, `#232220` panels, `#2C2A26` alternate surface, 骨白 `#F8F6F1` ink; the accent flips to 麻布 linen `#E6E1D4` with a sumi label | Paper. 墨 sumi `#1A1A1A` is this palette's one accent — a black CTA on bone, the achromatic counterpart to Sky. The id is still `macaron`, so stored configs keep selecting it. |
 
 ### Rules for a palette block
 
@@ -92,18 +93,46 @@ finished as `cream` + `light`, and the same goes for `macaron`.
   keep `--c-accent` and take `--c-on-accent` as their label colour.
 - The Cream palette is the sanctioned place for gradients on a surface: its
   `--c-bg-image` / `--c-code-image` / `--c-reason-image` are oklab washes of its
-  own adjacent group. Everywhere else, surfaces stay flat.
-- The Macaron palette is the sanctioned place for a non-blue accent: 玫瑰粉
-  `#D6346B` is still the view's *one* accent (never a second chromatic accent),
-  with `--c-accent-text` as its legible twin for text, icons and hairlines.
-  Default and Cream keep Electric Blue.
+  own adjacent group. The second sanctioned one is the transcript's
+  `--chat-bg-wash`, which is the frame's own `--glass-faux` sheen rather than a
+  new gradient (see "Chat background"): the boot veil and the reading column are
+  one material. Everywhere else, surfaces stay flat.
+- The Macaron palette (无印骨 / Muji Bone) is the sanctioned place for a
+  non-blue accent: 墨 sumi `#1A1A1A` is still the view's *one* accent (never a
+  second chromatic accent), and on dark the fill flips to 麻布 linen `#E6E1D4`
+  so it does not vanish into the sumi ground. Default carries sky-blue; Cream
+  keeps Electric Blue.
+- **An accent fill takes a light foreground.** `--c-on-accent` is white on the
+  default and Cream fills; where the fill itself is light — 墨 sumi's dark half
+  flips the accent to 麻布 linen — the label is the dark ink (墨), because white
+  on linen is unreadable. `--c-knob` takes the same value, because the toggle's
+  knob sits on that fill.
+- The default accent fill is `#2563EB`, one step below the `#3B82F6` seed: white
+  on the seed is 3.7:1, white on the step-down is 5.1:1. The seed hue stays in
+  `--c-accent-soft` and in the swatch. Cream's dark half makes the same move:
+  its lifted Electric Blue `#5B7EF0` carried a white label at only 3.69:1, so
+  the fill is `#4C6BE4` (4.64:1) and the ink twin `#7E9BF3` is untouched.
 
 ---
 
-## Chat background photo
+## Chat background
 
-A user-picked photo is an optional layer **behind the messages only** — the
-toolbar, composer and sidebars keep their normal fills. The backend copies the
+What sits behind the messages is decided by one optional piece of user state,
+the photo. **With no photo** the transcript paints `--chat-bg-wash`, which is
+`--glass-faux`: the same two-stop sheet the boot veil shows at launch
+(`src/components/StartScreen.css`), from `--glass-sheen-top` (the palette
+surface) to `--glass-sheen-bottom` (the surface mixed with 5% ink on light, 2%
+on dark). The reading column and the launch veil are therefore one material,
+and no palette block is involved — both stops resolve per theme and palette on
+their own, at the values they were measured for (`--c-muted` ≥ 4.70
+everywhere; the worst case is light Cream's foot, at 4.83:1). It is a *sheen*, not a
+fill: `background-color` stays `--glass-transcript`, and the block that turns
+the transcript into glass under a window backdrop sets `--chat-bg-wash: none`,
+so the desktop still shows behind the column.
+
+**With a photo** the picture is an optional layer **behind the messages only** —
+the toolbar, composer and sidebars keep their normal fills, and the photo stack
+replaces the wash. The backend copies the
 chosen file into `<app data>/backgrounds/chat-background-<id>.<ext>` and stores
 only that app-data-relative path in `config.chat_background`, so a backup and
 MSIX's redirected app data carry the photo together with the config. The
@@ -117,6 +146,7 @@ photo, so it rides along in backups and needs no file picker.
 |---|---|---|---|
 | `--chat-bg-photo` | `none` | `none` | Replaced by `url("blob:…")` when a photo is configured |
 | `--chat-bg-scrim` | `color-mix(in srgb, var(--c-bg) 86%, transparent)` | `color-mix(in srgb, var(--c-bg) 92%, transparent)` | Fixed veil between the photo and the text, derived from the active palette's canvas |
+| `--chat-bg-wash` | `var(--glass-faux)` | `var(--glass-faux)` | The no-photo fill of the transcript: the frame's own sheen. `none` under `data-vibrancy` / `data-glass-fallback` |
 
 `html[data-chat-bg] .messages` paints three image layers — scrim, photo, then
 the existing `--glass-transcript-image` wash. `background-color` stays
@@ -139,12 +169,12 @@ All tokens live in `src/App.css`. Nothing else may define colour/radius/motion.
 
 | Token | Light | Dark | Role |
 |---|---|---|---|
-| `--c-bg` | `#F8FAFC` | `#171A20` | Page canvas — the cool neutral plane everything else sits on |
-| `--c-surface` | `#FFFFFF` | `#1E2127` | Panels, popups, cards, inputs — one step lighter than the canvas, so a card reads as a card with no shadow |
-| `--c-surface-2` | `#F1F5F9` | `#23262D` | Alternate surface: user turn, code, reasoning |
-| `--c-hover` | `rgba(23,26,32,.04)` | `rgba(255,255,255,.06)` | Hover fill |
-| `--c-active` | `rgba(23,26,32,.07)` | `rgba(255,255,255,.10)` | Pressed fill |
-| `--c-toolbar` | `rgba(255,255,255,.62)` | `rgba(23,26,32,.62)` | Frosted bars: toolbar and input area |
+| `--c-bg` | `#FAFBFC` | `#0B1220` | Page canvas — snow on light, the navy night on dark; everything else sits on it |
+| `--c-surface` | `#FFFFFF` | `#131C2B` | Panels, popups, cards, inputs — one step lighter than the canvas, so a card reads as a card with no shadow |
+| `--c-surface-2` | `#E8ECF1` | `#1B2638` | Alternate surface: user turn, code, reasoning |
+| `--c-hover` | `rgba(15,23,42,.04)` | `rgba(232,236,241,.06)` | Hover fill |
+| `--c-active` | `rgba(15,23,42,.07)` | `rgba(232,236,241,.10)` | Pressed fill |
+| `--c-toolbar` | `rgba(255,255,255,.62)` | `rgba(11,18,32,.62)` | Frosted bars: toolbar and input area |
 
 #### Frosted glass (`--glass-*`)
 
@@ -176,7 +206,7 @@ default, so an existing profile keeps its glass; only a fresh one starts at
 | `--glass-sheen-top` / `--glass-sheen-bottom` | `var(--c-surface)` / 5% ink (dark: 2% ink / `var(--c-surface)`) | — | The faux sheet's two stops |
 | `--glass-faux` | opaque 2-stop gradient | — | The faux-glass fill (below) |
 | `--glass-transcript` | `var(--c-bg)` | `var(--c-bg)` | Fill of the reading column. The canvas at every glass level — a translucent sheet over the canvas it already is cannot be seen, it can only flatten Cream's wash — and `color-mix(in srgb, var(--c-bg) 94%, transparent)` under `data-vibrancy`, where the desktop is behind it |
-| `--glass-transcript-image` | `var(--c-bg-image)` | `var(--c-bg-image)` | The palette wash under the transcript; `none` while the sheet is translucent |
+| `--glass-transcript-image` | `var(--c-bg-image)` | `var(--c-bg-image)` | The palette wash at the bottom of the photo stack (`html[data-chat-bg] .messages`); `none` while the sheet is translucent. With no photo the transcript paints `--chat-bg-wash` instead |
 | `--glass-canvas` | `transparent` | `transparent` | Canvas of a panel mounted in the sidebar: the opaque shell is the fill, a panel never brings its own |
 | `--glass-edge` | `inset 0 1px 0 rgba(255,255,255,.55)` | same | The specular 1px inner highlight, window top edge only (dark: `.07`) — kept at `off`, an opaque band has an edge too |
 | `--c-window` | — | `color-mix(in srgb, var(--c-surface) 40%, transparent)` | Window-frame tint, only defined under `html[data-vibrancy]` (see *Window vibrancy*) |
@@ -199,7 +229,7 @@ Light runs `--c-surface` → `color-mix(in srgb, var(--c-surface) 95%, var(--c-t
 (top lit, foot settling toward the ink); dark runs the other way, a 2% ink rim
 over the bare surface, because a lit top is what glass shows on a dark ground
 too. Those percentages are the ceiling, measured: the densest foot keeps
-`--c-muted` at 4.81:1 (light Cream) and the densest rim at 4.71:1 (Carbon Dark)
+`--c-muted` at 4.81:1 (light Cream) and the densest rim at 5.75:1 (dark Muji Bone)
 against the 4.5 floor. It reads only `--c-surface` and `--c-text`, so every
 palette and both themes follow without a block of their own — and it is a
 paint-time gradient, not a filter: nothing recomputes per frame.
@@ -458,32 +488,33 @@ Rules that follow:
 
 | Token | Light | Dark | Role |
 |---|---|---|---|
-| `--c-text` | `#171A20` | `#F4F4F4` | Headings, nav, item names |
-| `--c-body` | `#393C41` | `#D0D1D2` | Body copy, secondary buttons |
-| `--c-muted` | `#5C5E62` | `#8E8E93` | Meta, descriptions, icons at rest |
-| `--c-placeholder` | `#8E8E8E` | `#6B6E73` | Placeholders, disabled text |
+| `--c-text` | `#0F172A` | `#E8ECF1` | Headings, nav, item names |
+| `--c-body` | `#334155` | `#C7D2E0` | Body copy, secondary buttons |
+| `--c-muted` | `#52627A` | `#94A3B8` | Meta, descriptions, icons at rest (≥ 4.5:1 on every surface, `--c-surface-2` included) |
+| `--c-placeholder` | `#94A3B8` | `#64748B` | Placeholders, disabled text |
 
 ### Hairlines
 
 | Token | Light | Dark | Role |
 |---|---|---|---|
-| `--c-border` | `#E2E8F0` | `rgba(255,255,255,.08)` | Structural separators (header/footer rules, section rules) |
-| `--c-border-i` | `#CBD5E1` | `rgba(255,255,255,.16)` | Input, card and row outlines |
-| `--c-border-s` | `#F1F5F9` | `rgba(255,255,255,.05)` | Faintest hairline: code blocks, table cell internals |
+| `--c-border` | `#E8ECF1` | `rgba(148,163,184,.18)` | Structural separators (header/footer rules, section rules) |
+| `--c-border-i` | `#CBD5E1` | `rgba(148,163,184,.32)` | Input, card and row outlines |
+| `--c-border-s` | `#F1F4F8` | `rgba(148,163,184,.10)` | Faintest hairline: code blocks, table cell internals |
 
 ### Accent and semantic states
 
 | Token | Light | Dark | Role |
 |---|---|---|---|
-| `--c-accent` | `#3E6AE1` | `#5B7EF0` | **Primary CTA only** — the fill of the primary action |
-| `--c-accent-hover` | `#3457C4` | `#6F8DF3` | Primary CTA hover |
-| `--c-accent-soft` | `rgba(62,106,225,.10)` | `rgba(91,126,240,.16)` | Focus ring, selected/active tint |
-| `--c-accent-text` | = `--c-accent` | = `--c-accent` | The accent as **text / icon / hairline / focus ring**. A palette with a pastel accent re-hues this darker twin so it stays legible. |
-| `--c-on-accent` | `#FFFFFF` | `#FFFFFF` | The label colour that sits **on** an accent fill (dark on a pastel accent) |
-| `--c-danger` / `--c-danger-soft` | `#C0392B` / `rgba(192,57,43,.10)` | `#E5655C` / `rgba(229,101,92,.14)` | Errors, destructive actions |
-| `--c-success` / `--c-success-soft` | `#1F8A3B` / `rgba(31,138,59,.10)` | `#3BB55C` / `rgba(59,181,92,.14)` | Success, running/done state |
-| `--c-success-text` | `#17702E` | = `--c-success` | The success hue as **text**: the darker twin an 11px state label needs on `--c-success-soft` (the fill colour alone lands at 3.9:1 on the light wash) |
+| `--c-accent` | `#2563EB` | `#2563EB` | **Primary CTA only** — the fill of the primary action |
+| `--c-accent-hover` | `#1D4ED8` | `#3B82F6` | Primary CTA hover |
+| `--c-accent-soft` | `rgba(59,130,246,.12)` | `rgba(96,165,250,.16)` | Focus ring, selected/active tint |
+| `--c-accent-text` | `#173E9B` | `#4F9BEF` | The accent as **text / icon / hairline / focus ring**. The fill blue cannot carry a label, or a 1px line, on a light surface, so this palette splits it: the deep blue is 9.2:1 on the canvas and stays 0.064 OKLab away from `--c-kind-read`; on dark the ink lifts to `#4F9BEF` (5.9:1 on the card surface, 0.071 away from `--c-kind-agent`). |
+| `--c-on-accent` | `#FFFFFF` | `#FFFFFF` | The label colour that sits **on** an accent fill — white on `#2563EB` is 5.1:1 |
+| `--c-danger` / `--c-danger-soft` | `#B3311F` / `rgba(179,49,31,.10)` | `#E5655C` / `rgba(229,101,92,.14)` | Errors, destructive actions |
+| `--c-success` / `--c-success-soft` | `#16702D` / `rgba(22,112,45,.10)` | `#3BB55C` / `rgba(59,181,92,.14)` | Success, running/done state |
+| `--c-success-text` | `#14682B` | = `--c-success` | The success hue as **text**: the darker twin an 11px state label needs on `--c-success-soft` (5.3:1 on the wash over the darkest light canvas; the fill alone is 4.8:1) |
 | `--c-warning` / `--c-warning-soft` | `#B07500` / `rgba(176,117,0,.10)` | `#E0A33C` / `rgba(224,163,60,.14)` | Warnings, elevated risk |
+| `--c-warning-text` | `#7A5000` | = `--c-warning` | The warning hue as **text**: `#B07500` is 3.5:1 on its own wash, this twin is 6.3:1 |
 
 Semantic colours are functional (status, risk level, attachment kind) and are the
 first of the two sanctioned exceptions to "one accent". Never use them
@@ -513,7 +544,7 @@ never fills a row, tints a surface, or paints a label or a line.
 | `--c-kind-search` | `#0B7F7F` | `#25C2C2` | Looking something up: `file_actions search` |
 | `--c-kind-exec` | `#6D540A` | `#E4C062` | Processes: `run_shell`, `serve`, `background_task` |
 | `--c-kind-knowledge` | `#6A34AB` | `#B699EB` | The assistant's own stores: `memory`, `experience`, `use_skill`, `skill_read` |
-| `--c-kind-plan` | `#0C6944` | `#78DCA9` | Its own bookkeeping: `todos`, `timer_*`, `calculator` |
+| `--c-kind-plan` | `#0A6650` | `#78DCA9` | Its own bookkeeping: `todos`, `timer_*`, `calculator` |
 | `--c-kind-agent` | `#2F62D8` | `#86A8F7` | Work handed to someone else: `call_subagent`, the task tools, the planner |
 
 `external` — MCP / plugin, work done outside the workspace — keeps a glyph and a
@@ -521,8 +552,8 @@ label of its own but no hue: it is a sub-family of `exec` (both leave the app's
 own state) and shares that ink. An unknown tool falls back to `--c-muted`.
 
 `agent` is a token of its own rather than the obvious reuse of `--c-accent-text`,
-because a palette may re-hue the accent: macaron's is 玫瑰粉 `#D6346B`, which
-lands on `--c-kind-write` at ΔE 0.021 — the sub-agent row would have read as a
+because a palette may re-hue the accent: macaron's rose accent `#D6346B` once
+landed on `--c-kind-write` at ΔE 0.021 — the sub-agent row would have read as a
 file write. A category colour must not move with the palette.
 
 **Nine kinds, seven hues.** The hue groups the family, the glyph names the tool,
@@ -582,7 +613,7 @@ shorthand resets the image.
 
 `--c-code` and `--c-reason` both resolve to the alternate surface (`#F1F5F9` /
 `rgba(255,255,255,.06)` / `.04`); `--c-reason-b` is the matching border
-(`#E2E8F0` on the default light palette).
+(`#E8ECF1` on the default light palette).
 
 ### Elevation — deliberately absent
 
@@ -674,7 +705,7 @@ focus/active ring of primary buttons.
 
 ### Legacy aliases that must stay
 
-`--c-text-secondary` (→ Pewter), `--c-bg-secondary` (→ alternate surface). They are
+`--c-text-secondary` (→ the muted ink), `--c-bg-secondary` (→ alternate surface). They are
 referenced by `ModelSelect.css`; removing them silently
 breaks those rules.
 
@@ -725,7 +756,7 @@ breaks those rules.
 
 ## Components
 
-### Primary CTA — the only place Electric Blue is allowed
+### Primary CTA — the only place the accent is allowed
 
 `.send-btn`, `.btn-primary`, `.settings-btn-primary`
 
@@ -820,7 +851,7 @@ Transparent with **no frame at rest**: the `--c-accent-text` label at 12px/500,
 whole affordance. Because the accent is doing the work here, a text action never
 shares its row with a second accent. Hover → `--c-accent-soft` fill and nothing
 else: the label keeps `--c-accent-text`, which is that hue's legible form
-(玫瑰粉 7.1:1 on white, against 4.6:1 for its `--c-accent` fill twin). Focus →
+(the deep blue `#173E9B` is 9.6:1 on white, against 3.7:1 for its `#3B82F6` fill twin). Focus →
 1px `--c-accent-text` outline at a 1px offset. A glyph inside it takes
 `currentColor`, never `--c-muted`. One line tall (~21px) — that is what makes it
 usable inside a 13px settings row.
@@ -1592,10 +1623,15 @@ card's only motion is the opacity fade.
 **The card's material is colour blocks under glass — the one wash in the
 interface.** It floats over the desktop next to the system's own toast
 materials, so it is the one surface allowed a wash: four oversized radial blobs
-mixed from the palette's own accent / warning / danger hues (`--c-toast-block-*`)
-under a veil of the palette's surface (`--glass-card-veil-*`), all composed into
-one `--glass-card-blocks` token. The tokens hold no literals — every palette
-and theme derives its own set — and the layers are gradients only: no
+led by the palette's own accent (`--c-toast-block-*`: accent 72%, accent+danger
+72%, warning 30%, danger 24% on light; 34/34/16/14 on dark) under a veil of the
+palette's surface (`--glass-card-veil-*`), all composed into one
+`--glass-card-blocks` token. **Accent-led on purpose**: the semantic hues are
+fixed across palettes, so weighting them the other way round (warning 66%,
+danger 54%) painted the same warm rainbow on every scheme and the card never
+looked like the theme behind it. A palette with no colour to give — 无印骨's
+sumi ink — overrides the four blocks in its own block (muted 22/14%, accent
+10/16%). The layers are gradients only: no
 `backdrop-filter`, no `filter`, so the card costs the same on every machine. The
 fill under them is `--glass-card-fill` (the faux sheet's lit stop at the `off`
 level, the frame's `--c-window` tint wherever a backdrop is in effect, because
@@ -1613,6 +1649,16 @@ the `--glass-ambient` fallback wash are scoped to `data-window="frame"`). Withou
 it the body painted `--c-bg` as an opaque rectangle the size of the window and a
 card wearing the same near-white faux tint vanished into it — the blank white
 window a plain `done` toast showed.
+
+**The card follows the main window's theme, not the config's raw value.**
+`applyCardTheme()` paints `data-theme` / `data-palette` / `data-glass` from the
+config before every show through the same two helpers the main window uses
+(`normalizePalette` / `normalizeGlass` in `src/utils/theme.ts`) — a palette id
+this build does not ship, or an unset glass level, can never select a token
+block that does not exist. The native backdrop tint is a flag rather than a
+token, so the card sends the theme it *resolved* (`auto` included) to
+`refresh_notify_backdrop`; the backend's own `config.theme == "dark"` guess is
+only the fallback for callers with no webview to ask (the plugin bridge).
 
 **An action row.** A card may carry buttons (`.notify-card-actions`, `actions`
 on the payload — `{id, label, tone}`, labels localised by the main window so
@@ -1669,17 +1715,18 @@ toast it was.
 
 This is the one place with a deliberate asymmetry:
 
-- **The transcript is the palette canvas, and glass under the desktop.**
+- **The transcript is the frame's sheen, and glass under the desktop.**
   `.messages` paints `background-color: var(--glass-transcript)` then
-  `background-image: var(--glass-transcript-image)`. Both resolve to the canvas
-  (`--c-bg` + `--c-bg-image`, the pair `.chat-area` paints) at every glass
-  level, so a palette with a canvas wash (Cream) runs behind the transcript and
-  behind both frosted bars instead of stopping at the column's edge; under
-  `data-vibrancy` the fill becomes a 94% sheet of the canvas and lets the
+  `background-image: var(--chat-bg-wash)` — the frame's own `--glass-faux`
+  sheen, so the reading column is the same material the boot veil shows at
+  launch, at every glass level and in every palette (Cream's canvas wash still
+  runs on `.chat-area`, behind the frosted bars). Under `data-vibrancy` the
+  wash is `none` and the fill becomes a 94% sheet of the canvas, which lets the
   desktop tint the column. The longhands are required: the `background`
   shorthand resets the image. The transcript draws it *itself* rather than
   inheriting it from `.chat-area`, which is what keeps the column solid where
-  that one drops its canvas.
+  that one drops its canvas. A configured photo replaces the wash with its own
+  stack (see "Chat background").
 - **Assistant turn is transparent.** Its text sits directly on the canvas and is
   separated by whitespace — not boxed. This is the closest analogue to the
   product-copy-on-white discipline of the source language.
@@ -1951,7 +1998,7 @@ the source on the left, the rendered preview (`react-markdown` + KaTeX + GFM)
 on the right.
 
 - **Header actions are secondary.** `toolbar-btn`, right-aligned before
-  Cancel; Electric Blue stays on "Save" (`send-btn`) alone. "Export PDF" leads
+  Cancel; the accent stays on "Save" (`send-btn`) alone. "Export PDF" leads
   the group and carries an icon — it is a different kind of action from the two
   text buttons beside it.
 - **A PDF leaves the app as a file, and it is always light.** The preview is
@@ -2094,7 +2141,8 @@ used to be was the last hardcoded surface in the system.
   sits on `--c-surface` (not the tinted `--c-surface-2`) because `--c-danger`
   on the tint lands at 4.35:1 in cream dark; and the maintenance status keeps
   its `--c-success` tone on a dot, with the message itself in `--c-body`
-  (`--c-success` as text is 3.9:1 on the light toolbars).
+  (`--c-success` as text is 5.2:1 on the light toolbars — fine, but the dot still
+  carries the tone so the message can stay `--c-body`).
 
 ---
 
@@ -2619,7 +2667,7 @@ still broke it: a lavender reasoning card (`#F3F1FB`) and a cool-blue tool card
 --c-card-bg-task: var(--c-surface);   /* was --c-success-soft       */
 ```
 
-Both modes changed. `cream` and `macaron` keep their own pastel fills: there they
+Both modes changed. `cream` and `macaron` keep their own card fills: there they
 are the palette's identity, not the default look.
 
 **Writing the 2.5px rule.** Write `2.5px`. It paints as 2px at 100% scaling —
@@ -2628,11 +2676,11 @@ Chrome floors a fractional `border-width` to whole device pixels — so do not
 and the compensating left padding on the card rows is sized for the written
 value, not the painted one.
 
-**The canvas.** The `default` light canvas is `#F8FAFC` with `#FFFFFF` surfaces
-on it and `#E2E8F0` hairlines: separation comes from a hairline plus a one-step
-lightness change, never from a tinted block. Palette hues are untouched
-(`cream` keeps `#F9F1DB`, `macaron` keeps `#FFF2F6`), and the radii are
-unchanged at 4px.
+**The canvas.** The `default` light canvas is `#FAFBFC` (snow) with `#FFFFFF`
+surfaces on it and `#E8ECF1` hairlines: separation comes from a hairline plus a
+one-step lightness change, never from a tinted block. Palette hues are untouched
+(`cream` keeps `#F9F1DB`, `macaron` / Muji Bone keeps `#F8F6F1`), and the radii
+are unchanged at 4px.
 
 ## PATCH v2.2 — the thinking card is a two-row peek, not a scrolling window
 
@@ -2876,8 +2924,10 @@ into a wall of equal-weight words. Four is where the dropdown starts.
 
 - Don't add a box-shadow for depth. Layering is z-index, opacity, frosted glass.
 - Don't introduce a gradient on a UI surface (progress bars and streaming sweeps
-  are the only sanctioned uses; the Cream palette's own oklab washes are the one
-  deliberate exception, and they live in its `--c-*-image` tokens).
+  are the only sanctioned uses; the Cream palette's own oklab washes, which
+  live in its `--c-*-image` tokens, and the transcript's `--chat-bg-wash`,
+  which reuses the frame's `--glass-faux` sheen, are the two deliberate
+  exceptions).
 - Don't use `scale()` / `translate()` on hover or press.
 - Don't use `text-transform: uppercase` or negative letter-spacing.
 - Don't use radius above 4px — the desktop notification card's `--r-toast` (8px, the OS's corner on that one window) is the exception, and neither it nor `--r-window` (the frame's own 4px) ever moves onto a surface inside the app window — and never a `border-radius: 50%` on a button.
@@ -2922,12 +2972,14 @@ into a wall of equal-weight words. Four is where the dropdown starts.
 
 `data-theme` and `data-palette` on `<html>` are set by `applyTheme()` in
 `src/App.tsx` from `config.theme` (`auto` / `light` / `dark`) and
-`config.palette` (`default` / `cream`). A value this build no longer ships is
+`config.palette` (`default` / `cream` / `macaron`, the last one labelled
+无印骨 / Muji Bone in Settings while keeping its id). A value this build no longer ships is
 normalised to `default` on load (the removed `sakura` scheme), so neither the
 first-paint cache in `index.html` nor the notification card can select a token
 block that does not exist. Everything must work through the token layer — no
 component should branch on the theme or the palette itself except where a
-literal is unavoidable (currently: the toggle knob in dark mode).
+literal is unavoidable (none today: the toggle knob reads `--c-knob`, which
+each block sets to its own accent's label colour).
 
 The Settings picker previews a change immediately but persists it with the
 form's **Save Changes**; `config.palette` rides along with `config.theme` in

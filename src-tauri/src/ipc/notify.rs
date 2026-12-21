@@ -48,6 +48,6 @@ pub(crate) fn notify_turn_action(app: AppHandle, session_id: Option<String>, act
 }
 
 #[tauri::command]
-pub(crate) fn refresh_notify_backdrop(app: AppHandle) -> Option<String> {
-    crate::notify::refresh_notify_backdrop(app)
+pub(crate) fn refresh_notify_backdrop(app: AppHandle, dark: Option<bool>) -> Option<String> {
+    crate::notify::refresh_notify_backdrop(app, dark)
 }

@@ -19,6 +19,7 @@ import { getConfig } from "./api";
 import type { AppConfig } from "./types";
 import { I18nProvider, normalizeLocale } from "./i18n";
 import { PluginManagerPanel } from "./components/PluginManagerPanel";
+import { normalizeGlass, normalizePalette } from "./utils/theme";
 import "./App.css";
 // Release builds only: the panel must not offer a browser context menu.
 import "./utils/contextMenu";
@@ -67,16 +68,9 @@ function applyWindowTheme(config: AppConfig) {
       : "light";
   const root = document.documentElement;
   root.setAttribute("data-theme", theme);
-  root.setAttribute(
-    "data-palette",
-    config.palette === "cream" || config.palette === "macaron" ? config.palette : "default"
-  );
-  const glass = config.glass_effect;
+  root.setAttribute("data-palette", normalizePalette(config.palette));
   // Unset reads as `off`, matching `applyGlassEffect()` in the main window.
-  root.setAttribute(
-    "data-glass",
-    glass === "off" || glass === "subtle" || glass === "strong" ? glass : "off"
-  );
+  root.setAttribute("data-glass", normalizeGlass(config.glass_effect));
 }
 
 function Root() {

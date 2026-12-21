@@ -466,11 +466,11 @@ pub(crate) fn focus_main_from_notify(
 /// the webview load and the attribute would be silently lost. Returns the
 /// backdrop kind in effect (`mica` / `acrylic` / `vibrancy`) or `None` —
 /// `None` means the card paints its own fallback wash.
-pub(crate) fn refresh_notify_backdrop(app: AppHandle) -> Option<String> {
+pub(crate) fn refresh_notify_backdrop(app: AppHandle, dark: Option<bool>) -> Option<String> {
     // The mount call doubles as the readiness signal for an on-demand card
     // (see `show_notify_card`): from here the webview can receive events.
     NOTIFY_READY.store(true, Ordering::SeqCst);
-    apply_notify_backdrop(&app)
+    apply_notify_backdrop(&app, dark)
 }
 
 /// Apply the frosted-glass backdrop to the notification window (idempotent)
@@ -479,7 +479,7 @@ pub(crate) fn refresh_notify_backdrop(app: AppHandle) -> Option<String> {
 /// Called at card mount, before every show and whenever the main window's
 /// `set_window_vibrancy` command runs, so a Settings change re-tints the card
 /// on the spot.
-pub fn apply_notify_backdrop(app: &AppHandle) -> Option<String> {
+pub fn apply_notify_backdrop(app: &AppHandle, dark: Option<bool>) -> Option<String> {
     let window = app.get_webview_window(NOTIFY_WINDOW)?;
     let (level, dark) = {
         let state = app.try_state::<crate::AppState>()?;
@@ -489,7 +489,10 @@ pub fn apply_notify_backdrop(app: &AppHandle) -> Option<String> {
                 .glass_effect
                 .clone()
                 .unwrap_or_else(|| "off".to_string()),
-            config.theme.as_deref() == Some("dark"),
+            // The card resolves `auto` against the OS and sends the answer;
+            // the config's own value is only the fallback for callers that
+            // have no webview to ask (the plugin bridge).
+            dark.unwrap_or_else(|| config.theme.as_deref() == Some("dark")),
         )
     };
     // Each platform answers its own card material (`platform::apply_card_backdrop`):

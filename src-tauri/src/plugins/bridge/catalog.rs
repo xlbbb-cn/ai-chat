@@ -322,7 +322,12 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "focus_main_from_notify" => json_ok(focus_main_from_notify(caller.app()?)),
         "dismiss_notify_card" => json_ok(crate::ipc::notify::dismiss_notify_card(caller.app()?.clone(), args.req("card_id")?)),
         "hide_notify_card" => json_ok(hide_notify_card(caller.app()?)),
-        "refresh_notify_backdrop" => json_ok(crate::ipc::notify::refresh_notify_backdrop(caller.app()?.clone())),
+        // `dark` is optional over the bridge: a plugin has no webview to
+        // ask, so the backend falls back to the config's own theme value.
+        "refresh_notify_backdrop" => json_ok(crate::ipc::notify::refresh_notify_backdrop(
+            caller.app()?.clone(),
+            args.opt("dark")?,
+        )),
         // `session_id` is optional over the bridge: a card that names a
         // conversation is opened by its click, a nameless one only restores
         // the window. A plugin's card carries no gate actions: the inline

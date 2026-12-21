@@ -89,7 +89,7 @@ pub(crate) fn set_window_vibrancy(
 ) -> Option<String> {
     // The notification card follows the same glass level / theme tint; the
     // fire-and-forget result only feeds the card's own attribute handling.
-    crate::notify::apply_notify_backdrop(window.app_handle());
+    crate::notify::apply_notify_backdrop(window.app_handle(), Some(dark));
     crate::platform::apply_window_backdrop(&window, &level, dark).map(str::to_string)
 }
 

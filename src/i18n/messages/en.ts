@@ -668,7 +668,7 @@ const en = {
       palette: "Color scheme",
       paletteDefault: "Default",
       paletteCream: "Cream",
-      paletteMacaron: "Macaron",
+      paletteMacaron: "Muji Bone",
       paletteHint: "Applies immediately and is stored in your configuration.",
       glass: "Frosted glass",
       glassOff: "Off",

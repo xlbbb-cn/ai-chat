@@ -810,7 +810,10 @@ body:has(> .settings-overlay) .sidebar {
 }
 
 /* A sample of the actual saved photo, so the row shows what is applied —
-   including after a reload, when the file is read back from app data. */
+   including after a reload, when the file is read back from app data. With no
+   photo it previews the fallback instead: the frame's own sheen, the same
+   `--chat-bg-wash` the transcript paints, so the swatch and the chat area
+   never disagree. `.has-photo` drops both and shows the image. */
 .chat-bg-thumb {
   display: inline-flex;
   align-items: center;
@@ -821,7 +824,8 @@ body:has(> .settings-overlay) .sidebar {
   overflow: hidden;
   border: 1px solid var(--t-border-i);
   border-radius: 4px;
-  background: var(--t-bg-soft);
+  background-color: var(--t-bg-soft);
+  background-image: var(--chat-bg-wash);
   color: var(--t-muted);
   font-size: 15px;
 }

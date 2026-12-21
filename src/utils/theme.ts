@@ -7,6 +7,13 @@
 import { setWindowVibrancy } from "../api";
 import type { GlassEffect, Palette, ThemeMode } from "../types";
 
+/** Every palette id that has a token block in `src/App.css`. */
+export const PALETTE_IDS: Palette[] = ["default", "cream", "macaron"];
+
+export function isPalette(value: unknown): value is Palette {
+  return PALETTE_IDS.includes(value as Palette);
+}
+
 /**
  * Map a persisted palette onto the schemes this build ships.
  *
@@ -15,7 +22,7 @@ import type { GlassEffect, Palette, ThemeMode } from "../types";
  * so `<html data-palette>` never selects a token block that does not exist.
  */
 export function normalizePalette(palette: Palette | undefined): Palette {
-  return palette === "cream" || palette === "macaron" ? palette : "default";
+  return isPalette(palette) ? palette : "default";
 }
 
 /**
@@ -50,6 +57,23 @@ export function applyTheme(theme: ThemeMode | undefined, palette: Palette | unde
   }
 }
 
+/** Every glass level that has a `[data-glass="…"]` block in `src/App.css`. */
+export function isGlassLevel(value: unknown): value is GlassEffect {
+  return value === "off" || value === "subtle" || value === "standard" || value === "strong";
+}
+
+/**
+ * Unset / unknown glass reads as `off` — the opaque, filter-free level.
+ *
+ * The one place that maps a config value onto `data-glass`: the card window
+ * and the plugin manager paint from the same config and must not each keep a
+ * copy of the list (`standard` was missing from both, so the default level
+ * silently painted the card at `off`).
+ */
+export function normalizeGlass(glass: GlassEffect | undefined): GlassEffect {
+  return isGlassLevel(glass) ? glass : "off";
+}
+
 /**
  * The glass level currently painted on `<html>`.
  *
@@ -59,7 +83,7 @@ export function applyTheme(theme: ThemeMode | undefined, palette: Palette | unde
  */
 export function currentGlassEffect(): GlassEffect {
   const level = document.documentElement.getAttribute("data-glass");
-  return level === "off" || level === "subtle" || level === "strong" ? level : "off";
+  return isGlassLevel(level) ? level : "off";
 }
 
 /**
