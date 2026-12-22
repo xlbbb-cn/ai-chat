@@ -2218,7 +2218,7 @@ Nothing in between.
 |---|---|
 | Chat transcript (`.messages`) | `padding: 18px 16px 20px`, `gap: 16px` |
 | Chat input area | `padding: 10px 12px 12px`, `gap: 8px`; control row `gap: 6px` |
-| Sidebar | `width: 400px`; 1px right hairline drawn by `.sidebar::after`, starting `--panel-header-h` down so it never crosses the header band |
+| Sidebar | `width: 400px`; 1px right hairline drawn by `.sidebar::after`, starting `--panel-header-h` down so it never crosses the header band; right corners rounded at `--r-sm` (4px, the in-app rule) and the left edge square against the window edge |
 | Panel header | `.panel-header` (shared, `App.css`): `min-height: var(--panel-header-h)` = 49px so its hairline lands on the row where the chat toolbar's band ends, `padding: 6px 12px`, the panel's own opaque `--c-panel` + `--c-bg-image`, 1px hairline, title + one `faAnglesLeft` collapse chevron and nothing else |
 | Panel row | `padding: 9px 10px`, `gap: 4px`, transparent on the panel's sheet, `--r-sm`; hover/focus-within `--c-hover` |
 | Panel footer | `padding: 10px 12px`, 1px hairline |

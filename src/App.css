@@ -1847,13 +1847,13 @@ body {
   background-image: var(--c-bg-image);
   background-size: 100vw 100%;
   background-repeat: no-repeat;
-  /* Rounded outer edge (experiment). The dock reads as a sheet lying over the
-     chat instead of a slab cut out of the window; the left edge stays square
-     because it *is* the window's edge, and the window frame already rounds
-     that side. `--r-side` is the only knob — 8px is the DWM window radius,
-     12px the current flavour. `overflow: hidden` clips the wash and every row
-     to the new silhouette for free. */
-  --r-side: 12px;
+  /* Rounded outer edge: the dock reads as a sheet lying over the chat instead
+     of a slab cut out of the window; the left edge stays square because it
+     *is* the window's edge, and the window frame already rounds that side.
+     The corner is the standard in-app 4px (`--r-sm`) — inside the window 4px
+     stays the rule (interface-design.md, "Radii"). `overflow: hidden` clips
+     the wash and every row to the silhouette for free. */
+  --r-side: var(--r-sm);
   border-radius: 0 var(--r-side) var(--r-side) 0;
   /* GPU hints: the entrance spring animates `transform`, so the panel stays on
      its own compositor layer instead of repainting the chat beside it on every
