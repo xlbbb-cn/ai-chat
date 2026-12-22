@@ -11,6 +11,83 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.16.6](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.16.6) — 2026-12-22
+
+### 新增
+
+- **ui**: notify card wears the palette glass at the frame's glass level ([`db09b2b`](https://github.com/xlbbb-cn/ai-chat/commit/db09b2bc591f5a3cf8f2c34de2aa4b06fc968505))
+  - src/App.css：卡片材质重做为 app 明暗配色的毛玻璃。四团色块收敛为单一 `--glass-card-glow`（accent 16% 右上 + 9% 左脚；深色 11% / 7%），叠在 `--glass-faux` 的霜面上；`html[data-vibrancy]` 的卡面从 `transparent` 改为 `color-mix(in srgb, var(--c-window) 62%, var(--c-surface))`，即 53 / 63 / 74% surface，随玻璃档位（24 / 40 / 58%）逐级变厚；`off` 与 `data-glass-fallback` 共用不透明的模拟霜面（`--glass-sheen-top` + `--glass-faux` + glow），因为这两处 卡片窗口后面没有任何已模糊的底层，半透明只会把清晰的桌面漏到 12px 正文底下。 删除 `--c-toast-block-{warm,rose,violet,cool}` 与 `--glass-card-veil-*` 共 24 行， 色晕全部由 `--c-accent` 推导，Cream / 无印骨不再需要各自的覆盖块。 为什么：卡片此前有原生 backdrop 时是系统写死的 tint（三个调色板长得一样、调档位 毫无变化），off 时是四团彩虹色块，两种都不是 app 自己的玻璃。
+  - src/App.css：卡面地板取 62% 而不是直接抄 `--c-window` 的 alpha —— 实测照抄时 Cream 明色正文只有 3.3:1，而卡片装的是 12px 文字，按 transcript 94% 地板同样的 理由抬一档；阶梯仍单调跟随档位。
+  - docs/agents/interface-design.md：卡片材质段改写为「一种材质、两种存在形态」， 写入实测数字（正文最低 4.66:1、标题 5.55:1；卡片内跨桌面 ΔRGB 18–19 对 2）。
+  - AGENTS.md：变更记录新增一行，并标明它取代同日「vibrancy 下不画底色」那条。
+- **ui**: toolbar feedback round — visible divider, plugin-group wash, ⋯ inside the group ([`fe05d43`](https://github.com/xlbbb-cn/ai-chat/commit/fe05d436271a57828b9a6e0b14152e2113f6c028))
+  - `⋯` 并进「扩展工具」组：`Toolbar.tsx` 把插件菜单与 `ToolbarMoreMenu` 一起包进 `.toolbar-group.toolbar-group--plugins`（`visibleMenus.length > 0 || hasFolded` 才渲染），`visibleMenus` 预先算好。
+  - 组底纹从内置工具组挪到扩展工具组：`App.css` `.toolbar-group` 只留 flex + gap 2px，`.toolbar-group--plugins` 带 `--c-hover` 底 + `--r-sm`，组内 `.toolbar-btn:hover` → `--c-active`（含 `⋯`）。
+  - `历史` 前的竖分隔线改用 `--c-border-i`：`--c-border` 在玻璃条上不可见。
+  - `docs/agents/interface-design.md` Nav/toolbar 段同步（含 `⋯` 在插件组末尾）；探针选择器改到新组（`.data/scripts/toolbar-panel-probe/*`，未入库）。
+- **plugins**: 插件管理器改为主窗口模态框 —— 不再使用独立 webview ([`7711b22`](https://github.com/xlbbb-cn/ai-chat/commit/7711b228d9c05fa2dc15008027acc36376c4bb78))
+  - 前端：新增 `components/PluginManagerModal.tsx` —— Memory Monitor 对话框几何（与 `PluginPageModal.css` 同款 `.plugin-manager-overlay` / `.plugin-manager-modal`：`inset: var(--titlebar-h) 0 0 0`、z-index 1000、遮罩 + `--glass-scrim-filter`、`min(1180px,100%) × min(860px,100%)`、`--c-bg`、`1px --c-border-i`、`--r-sm`、无阴影），直接渲染 `PluginManagerPanel`（不是 iframe）；✕ / 遮罩点击 / Esc 关闭，面板内有 `.pm-sheet-backdrop` 或 `.plugin-page-overlay` 时 Esc 让给内层。`PluginManagerPanel` 改 `{ pluginId?, onClose }` props 预选（删 `plugin-manager-select` 监听）、header 末尾加关闭按钮；`PluginManagerPanel.css` 删 `.pm-boot` / `.pm-fatal`，`.pm-root` 改 `height: 100%`、背景 `--c-bg`，`.pm-header` 压成模态 header band（9px 12px、`--c-panel`、h1 15px），`.pm-sheet-backdrop` / `.pm-busy` / `.pm-result` z-index 40/50 → 1010/1020（Portal 到 body 后仍盖过管理器遮罩）。
+  - `App.tsx`：新增 `pluginManager { pluginId } | null` 状态 + `lazy()` + `<Portal>` 挂载；`closePluginManager` 刷新 convertible extensions 并 bump `pluginRosterVersion` 让工具栏插件菜单重读名册（替代原独立窗口关闭后的焦点刷新）；`runPluginMenu` 的 `openPlugin` 改 `setPluginManager`，`ToolsPanel` 换 `onOpenPluginManager` 回调。
+  - 后端与构建：删 `plugin-manager.html`、`src/plugin-manager.tsx`、`vite.config.ts` 第三入口、`capabilities/plugin-manager.json`、`open_plugin_manager` / `plugin_window_report` 命令（`ipc/plugins_config.rs` 的 `MANAGER_WINDOW` / `manager_window` / `probe_after_load` / `trace` 一并删除）、`PLUGIN_MANAGER_SELECT` 事件与 `openPluginManager()`；`scripts/gen-plugin-catalog.py` 去掉两条命令并重新生成 `catalog.rs`（160 commands）；`scripts/baselines/module-edges.txt` 收紧 `ipc -> platform`（`ipc/plugins_config.rs` 不再建窗）；若干 Rust 注释的 “manager window” 措辞改为插件管理器 / 主窗口模态。
+  - 文档：`docs/agents/architecture.md`（Manager window → Manager modal 整段重写、小节标题）、`modules.md`、`workflow.md`、`docs/wiki/{zh,en}/plugins.md` 与 `AGENTS.md` 变更表。
+- **ui**: rework the toolbar — folding tool groups and a folded-only "more" card ([`45449ef`](https://github.com/xlbbb-cn/ai-chat/commit/45449efea51c2a4c5331dbc75d5e752b65c3cd49))
+  - 工具栏按设计稿重排成三簇：新建对话（`.toolbar-lead`）│ 工具区（内置四工具组 + 插件菜单 + `⋯`）│ 历史、设置，簇间 1px 细竖线（`.toolbar-sep`）；整条 JSX、滑动选中底与量宽逻辑搬进 `components/Toolbar.tsx`，`App.tsx` 只留 `<Toolbar …/>`（图标 import 一并清掉）。组底改 `--c-hover` + `--r-sm`（组内 hover → `--c-active`），滑动选中底改 `--c-accent-soft` 并补 4px 圆点；多条目插件菜单带 `⌄`（`.toolbar-btn-caret`）。
+  - 自适应：新增 DOM-free 的 `toolbarLayout.ts`（`planToolbarLayout`，取代 `fitToolbarMenus`）：全量放得下就全量；否则只要纯图标行宽还不到可用宽度的 80%（`COMPACT_AT_RATIO`）就保留文字、按 foldRank 折叠（插件菜单 → 工具 → MCP → 技能 → 智能体），到 80% 才进图标档；历史/设置只缩图标、永不折。`Toolbar` 用隐藏镜像 `.toolbar-measure`（放在 `.toolbar-actions` 之外，`.is-compact` 的 CSS 只作用于行内）量 full/icon 两档宽度 + `ResizeObserver` 盯 `.toolbar-actions`；并修掉「active 按钮被折叠后滑动底留在原位」（`activeShown` 控制 `.visible`）。
+  - `⋯` 折叠卡片（`components/ToolbarMoreMenu.tsx`）：插件菜单行内最多 3 个（`MAX_ROW_PLUGIN_MENUS` / `splitRowPluginMenus`，其余从开始就折）；`⋯` 只在有折叠时出现，卡片只列被折叠的项（内置工具 / 动态工具两组），不重复行内按钮，也不含历史/设置。删 `PluginMenuGroup.tsx`；i18n 增 `app.toolbarMore` / `toolbarMoreBuiltin` / `toolbarMoreDynamic`，删 `app.pluginMenus` / `pluginMenusMore`。
+  - 文档与探针同步：`interface-design.md` Nav/toolbar 与 Overlays 段、wiki zh/en `interface-and-chat` 与 `plugins`、`architecture.md`、`modules.md`、`prompt.rs`、`create-plugin.md`、`AGENTS.md` 变更表；`toolbar-panel-probe` 三页改挂真实 `Toolbar`（`menu-clip.html` 的 `?v=2` 升 `?v=3`，Vite 对带版本 query 的模块是 immutable 缓存）。
+- **plugins**: host a plugin's own config_page in a modal over the pluginpage scheme ([`86af199`](https://github.com/xlbbb-cn/ai-chat/commit/86af1999c3518cab5e594d8f6e38a9b131ce5701))
+  - 后端：新增 `plugins/page.rs` —— `page_relative` 把清单里的 `config_page` 解析成插件目录内的相对 `.html`/`.htm`（拒绝 `..`、盘符、非 html、符号链接越界）；`PluginHost::page_token` / `page_dir` / `clear_page_tokens`（`page_scopes` 表）为每个插件发一个不透明能力令牌，工作区切换时清空；`serve` 是 `register_uri_scheme_protocol("pluginpage", …)` 的处理器，路径 `<token>/<path>`，percent 解码 + 路径沙箱 + 2 MiB 上限 + `config.yaml` 永不下发，每响应带 `Content-Security-Policy`（钉死 scheme 自身源、`connect-src` 同源无网络）、`nosniff`、`no-store`；`page_values` 复用 `config::effective`，把 `secret` 字段换成 `SECRET_MASK` 并列进 `secrets`。为什么走自定义协议而不是 `srcdoc`：页面要能加载同目录的 CSS/JS/图标。
+  - `PluginMenuAction::Page`（`{"type":"page"}`，清单没有 `config_page` 时净化阶段丢弃）；新 IPC 命令 `get_plugin_page` 返回 `PluginPageView{url, page, values, secrets, name}`；`scripts/gen-plugin-catalog.py` 把 `get_plugin_page` 列为 `HARD_DENY`，顺带修正 `get_config` 桥接臂的漂移（仍走 `crate::get_config` + `redact_config`），重新生成 `catalog.rs`。
+  - 前端：`components/PluginPageModal.tsx/.css`（Memory Monitor 同款 overlay/modal 几何，`<iframe sandbox="allow-scripts">`，Esc / 遮罩 / ✕ 关闭，第二次 `load` 视为页面自行导航并关闭）、`utils/pluginPage.ts`（`plugin-page` 标签的 `ready` / `values` / `save` / `saved` / `theme` / `close`，父侧校验 `event.source` 是自己这帧）、`pluginMenus.ts` host 加 `openPage`、`App.tsx` 挂载模态、`PluginManagerPanel` 设置区把「待实现」提示换成「打开设置页面」按钮、`api/plugins.ts` / `types/plugins.ts` / i18n 四个新 key（删 `pagePending`）。
+  - 手册与文档：`prompt.rs` 的 `## Own settings page (config_page)` 一节 + 菜单动作表加 `page`，并新增 `### Styling the page` —— frame 是独立文档，但 `color-scheme` 会继承进 frame、frame 底下的表面颜色也是应用的，所以禁止硬编码颜色，收到 `values` / `theme` 时把 `tokens` 挂到 `:root`、`colorScheme = theme`，全程 `var(--c-*)`；wiki zh/en、`architecture.md`、`modules.md`、`scripts/baselines/module-edges.txt` 同步；按 `manuals.rs` 的指纹重新生成 `.data/manuals/create-plugin.md`。
+- **ui**: fold the turn-context strip into one quiet line of glyphs ([`526fa54`](https://github.com/xlbbb-cn/ai-chat/commit/526fa5433ad1fd42dc2df3ee010ab2e743d83de7))
+  - 现象：助手消息上方把「子工作区 / 助手角色赋值 / 本轮调用技能」竖着堆成三块，每块一行标签再跟一个 `<ul>`，2 角色 + 1 技能就占 5 行、约 125px，把回答正文整块压下去；`#` 与 `+` 是会话级、首条发送即冻结，却每条助手消息都重印；列表的 disc 标记与回复正文的列表同构，读起来像三段正文。用户反馈「显示方式有些突兀」。
+  - `src/components/ChatMessage.tsx`：新增 `TurnContextStrip`，改成一行三组 inline（`glyph + values`，组内多值用 ` · `，与 `.message-usage-meta` 同一个分隔符），组间 16px、放不下才 wrap；超过 3 个名字折叠为 `+N`（`TURN_CONTEXT_MAX_VALUES`）且 group 的 `title` 给全名单；长文件夹名 24em 截断省略；名词不上屏 —— 只作 tooltip 前缀与视觉隐藏 label。
+  - `src/components/ChatMessage.css`：`.message-turn-context` 改为 `flex-wrap` 单行，删 `.message-turn-context-row` / `-list` / `-value`，新增 `-group` / `-values` / `-more`；`-label` 改 1×1 + `clip-path: inset(50%)`。仍无填充、无边框、无圆角，仍在思考卡文本轴（10.5px）与 14px mark 列。
+  - `src/i18n/messages/zh-CN.ts` `src/i18n/messages/en.ts`：四个 key 收成三个，`turnSubWorkspaceLead` / `turnSubWorkspaceTail` → `turnSubWorkspace`，`turnRoles` / `turnSkills` 由句子（「助手角色赋值：」）改成名词（子工作区 / 角色 / 技能）。
+  - `docs/agents/interface-design.md`：条带条目按新造型重写；`AGENTS.md` 变更表加一行。
+- **ui**: draw the tool card's kind mark as a wrench ([`a7b95ba`](https://github.com/xlbbb-cn/ai-chat/commit/a7b95ba8e5f862973b42b44b7c368e294ac2e826))
+  - `dotMatrixPainter.ts`：`DOT_ICONS` 新增 `wrench`（立式开口扳手：两道爪 + 颈 + 柄，九行 字符画），`DotIcon` 联合类型同步；dev gallery `dot-matrix.tsx` 的 `ICONS` 补上，方便 在 `dot-matrix.html` 里看尺寸与配色。
+  - `ToolCallGroup.tsx`：标题前的 `DotMatrix` 传 `mask="wrench"`、`size` 14 → 16px，`pattern` 改为 `isRunning ? "breathe" : "static"`（`paused={!isRunning}` 保留）。`scan` 的静止帧只是 一条斜向亮带（实测柄的 4 行全黑）、运行中也只亮那条带，套在图形上看不出扳手；`blink` 每个 1.6s 周期约有 0.4s 全灭（同一时刻采样为全 0）；`breathe`（0.4→1.0）最暗相位整把扳手仍可读， 且与后台任务行的「进行中」是同一种脉冲语汇；结束后的 `static` 把整把扳手点亮，一帧不起循环。
+  - `docs/agents/interface-design.md`：原来写死「kind mark 只命名 pattern、不命名 picture」， 改为推理卡仍是 14px 纯 pattern 场，工具卡在 16px 上带 `wrench` 图形（低于 16px 会被辉光 糊回一片亮场），静止态必须 `static`。
+  - 验证：`npx tsc --noEmit`、`npx vite build`、`npx vitest run`（227 passed）；ui-repro 逐像素 采样 9×9 画布确认 16px 静止帧爪/颈/柄齐全、运行帧 `breathe` 3.2s 内 16 次采样中心亮度 25–106、同一时刻 `blink` 全 0、dark + macaron 切主题后重墨仍成形；真实 `.tool-call-group-head` 行高仍 22px、mark 16×16 居中。
+- **plugins**: toolbar menus injected by plugins, fitted to the toolbar width ([`d1c01da`](https://github.com/xlbbb-cn/ai-chat/commit/d1c01daefdc7a2ea8d6caf5e2152501dd894a303))
+  - 插件可在 manifest 里声明 `menus: Vec<PluginMenu>`（`label` / `title` / `icon` / `items[]`）， 每个菜单项是一个闭合的 tagged enum `PluginMenuAction`：`url`（外部地址）、`panel`（侧栏 面板）、`file`（`open` / `reveal` 工作区文件）、`plugin`（本插件设置）。 `PluginManifest::toolbar_menus()` 在加载期净化（空标签丢弃、标签 40 字符、每插件 8 菜单 / 每菜单 16 项），`PluginView.menus` 随 `list_plugins` 下发。
+  - 前端 `pluginMenus.ts`：`visiblePluginMenus` 决定显示（跨插件总数上限 `MAX_TOOLBAR_MENUS = 32`），`runPluginMenuAction` 分发，动作全部走已有校验命令 （`open_web_target` / `open_workspace_target` / 侧栏 / `openPluginManager`）； `PluginMenuButton` 复用 `.toolbar-btn` / `.titlebar-menu`（单项直跑、多项下拉）。
+  - `PluginMenuGroup` 负责按可用宽度收纳：隐藏镜像量每个按钮与 `⋯` 的自然宽度， `ResizeObserver` 观察 `.toolbar-actions` 与固定兄弟，预算 = actions 宽度 − 固定兄弟 − gap； `fitToolbarMenus`（DOM-free）决定直出前缀与末尾 `⋯` 下拉，放不下时不再挤爆工具栏。 `useMenuDropdown` 抽出下拉的关闭与焦点逻辑，插件菜单与管理器共用。
+  - CSS：`.toolbar-actions` 改 `flex: 1 1 0; min-width: 0; justify-content: flex-end`，内置按钮 与能力组 `flex-shrink: 0`，`.app-title` 不换行，插件组 `flex: 0 1 auto; min-width: 0`， `.plugin-menu-items` 裁剪、`.plugin-menu-label` 140px 省略、`.plugin-menu-measure` 隐藏镜像、 `⋯` 下拉限高滚动并带分组标题；i18n 新增 `pluginMenus` / `pluginMenusMore` / `pluginMenuFailed`。
+  - 文档同步：插件书写手册（`prompt::plugin_manual` + `.data/manuals/create-plugin.md`）、 wiki zh/en、`docs/agents/architecture.md`。
+  - 验证：`cargo test --lib plugins::` 99 passed；`npx vitest run` 227 passed（新增 `src/pluginMenus.test.ts` 14 例）；`npx tsc --noEmit`、`npx vite build` 通过；headless Chromium 实测 6 插件 12 菜单：1600px 直出 8 + ⋯4、1200px 4 + ⋯8、900px 1 + ⋯11、 700px 0 + ⋯12，内置「历史 / 设置」始终贴右。
+
+### 修复
+
+- **ui**: sidebar outer corner back to the 4px in-app radius ([`c6133a3`](https://github.com/xlbbb-cn/ai-chat/commit/c6133a37150c95452b52bf43ff0093d51df93011))
+  - `.sidebar` 的 `--r-side` 从 12px（实验值，3fbea59 引入）改回 `var(--r-sm)` 4px：`interface-design.md` Radii 一节规定窗口内表面一律 4px，12px 越界。
+  - 注释同步；`interface-design.md` Zone 表 Sidebar 行补记「右角 4px、左缘贴窗口边直角」。
+  - `.sidebar::after` 描边 `border-radius: inherit`，自动跟随新轮廓。
+
+### 性能
+
+- **plugins**: message bus — split locks, slot backpressure, batched audit, write timeout ([`1cafe0c`](https://github.com/xlbbb-cn/ai-chat/commit/1cafe0c98e1d5a482bf3135a90d59581fad83fa1))
+  - `bus.rs`：pending 表与审计环拆成两把锁（UI 读整环时所有 `begin`/`complete` 都排在后面），`records(limit)` 只克隆尾部；`MAX_PENDING_REQUESTS` 256 → 1024，槽位改成 `Semaphore` permit（`PendingEntry` 持 `OwnedSemaphorePermit`，`complete`/`expire`/guard drop 统一归还），新增 `begin_awaiting` 让 `call` 在满载时等 `min(timeout, 5s)` 再报饱和（`BusSaturated { pending, waited_ms }`）；`complete` 由两次加锁并为一次，oneshot send 放到锁外。
+  - `instance.rs`：`send_line` 加 2s 写超时（等锁也算在内），超时用 `try_lock` 毒化该实例的出站流并置 `failed` —— 插件不读 stdin 时不再把发送者永久挂住，`call` 已有的 failover 由此生效。
+  - `mod.rs`：`Sink` 新增 `BusBatch` —— 每条总线记录不再各自 emit（Tauri 每条都要序列化 + 每个 webview 一次 JS eval，且跑在实例读任务上），改为约 100ms 一个 `plugin-bus-batch` 数组事件，`plugin-bus` 仅作无 runtime 回退；`publish` 并发扇出、事件帧只构建一次、订阅表按插件缓存；`ensure_started` 加健康快路径（ready 够用时不碰 endpoint 锁 / start_lock），`live_instances` 改用 `retain`。
+  - `events.rs` / `bridge/policy.rs`：新增 `PLUGIN_BUS_BATCH`，`subscribers` 与 `plugin-bus`、`plugin-ipc` 一同排除。
+  - 前端：`PluginManagerPanel.tsx` 监听批次，按 `seq` 去重后 prepend 进本地状态（截到 `BUS_LIMIT`），不再每条记录回读一次 `get_plugin_bus_records`；`api/plugins.ts` 的 `onPluginBus` 同步改成批量。
+  - 清理：删掉两处已无调用者的 `load_session_messages_page_full`（`db/history.rs`、`ipc/history.rs`；桥接目录早已改走 slim 的 `load_session_messages_page`），lib 构建警告清零。
+  - 文档：`AGENTS.md` 变更表加一行，`docs/agents/architecture.md` 的 bus 条目与事件清单同步。
+
+### 杂项
+
+- bump version to 3.16.6 ([`de97cc1`](https://github.com/xlbbb-cn/ai-chat/commit/de97cc1067317017999587cf2d4cea8f8f138e88))
+- **ci**: accept the ipc -> secret module edge in the baseline ([`c0d89fc`](https://github.com/xlbbb-cn/ai-chat/commit/c0d89fcd206f62c6830286462ef91e51cd8d0e80))
+
+### 其它
+
+- **plugin-ui**: 插件工具栏菜单的下拉不再被裁剪容器切掉：多项菜单的面板改走 `Portal` + `position: fixed` ([`6e42963`](https://github.com/xlbbb-cn/ai-chat/commit/6e429637bf74319bbe19b89a7e0081324816c799))
+
+**完整对比**：[v3.16.5...v3.16.6](https://github.com/xlbbb-cn/ai-chat/compare/v3.16.5...v3.16.6)
+
 ## [v3.16.5](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.16.5) — 2026-12-21
 
 ### 修复
@@ -985,41 +1062,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 - bump version to 3.14.0 ([`56478fa`](https://github.com/xlbbb-cn/ai-chat/commit/56478fa3cee8bf2ed401374d7c278b5b4148bd2f))
 
 **完整对比**：[v3.13.7...v3.14.0](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.7...v3.14.0)
-
-## [v3.13.7](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.13.7) — 2026-12-07
-
-### 新增
-
-- **figures**: save a Mermaid diagram as PNG ([`582fb0a`](https://github.com/xlbbb-cn/ai-chat/commit/582fb0a3599dce9dd9a747e34d0d1fd0fcd2fa43))
-  - figureCard 抽出 createCardFrame：frame / viewport / 标题栏 / 状态行 / 动作区 的骨架成为共享原语，mermaidDiagrams 不再自己搭一遍（两边一旦各搭一份， 「卡片是什么」就会慢慢分叉）；addButton / saveStatus 一并导出，另加 savePngAs 收掉 svg / carve / flow 三处逐字重复的保存代码。
-  - 按 viewBox 栅格化 2×、底色取 --c-surface：Mermaid 已把当前调色板烤进 SVG， 所以存下来的是屏幕上那张图，不是导出的打印色板。宽图在 scroll 模式下的 inline 宽度只作用于显示层，PNG 仍是完整图，不会被视口裁掉。
-  - 首帧渲染落定前按钮禁用，渲染失败保持禁用；png 在点击时才查 svg —— 主题切换 会把那个节点换掉，不能拿构建时的引用去栅格化；另设 saving 闸，重绘落在保存 途中也不会重复写文件。
-  - 文件名沿用同一个白名单（与 figures.rs::sanitize_slug 对齐）：围栏标题是纯 ASCII slug 就用它，否则 diagram-<n>；白名单从 figureSlug 抽成 slugOr 共用。
-  - 「保存全部图片」现在也覆盖图表：handles 换成 savers + registerFigureSave， 图表注册自己的保存动作，消息级按钮的显示条件补上 diagrams —— 否则一条只有 图表的回复会既没有按钮，也点不到任何东西。
-  - 文档：interface-design 的 Mermaid 一节由「Same frame, no save action」改成 同一套动作，并写明「保存跟屏幕、导出跟页面」这条分工；workflow 记下骨架只准 走 createCardFrame，modules 与 wiki 中英各补一句。
-  - 校验：`npx tsc --noEmit && npx vite build` 通过；真机保存一次得到 figures/diagram-1.png（1191×1662，奶油底，内容完整未裁切）。
-
-### 性能
-
-- **transcript**: repaint only the tail block of a streaming reply ([`0b3ec9a`](https://github.com/xlbbb-cn/ai-chat/commit/0b3ec9a7a6381ca27f1ee2c9d8390a5376642970))
-  - 新增 src/utils/markdownBlocks.ts：按 markdown-it 自己的顶层 token 分组逐块渲染， 而不是按空行切（列表、表格、围栏、引用里都有会被手写切分器切断的换行）。 blocks.join("") 与整段一次性渲染逐字节相同，这是增量写入成立的前提。
-  - 新增 src/utils/replyBlocks.ts：DOM 侧的增量写入（bulk / tail 两条路径）。气泡仍是 .reply-bubble、块元素仍是它的直接子节点，不加包装层，样式表零改动；只有从最后一个 变化的块起才重新解析并替换，其余节点原地保留。变化不在尾部（重试、编辑、重载）或 结构变化（块被合并/减少）时回落到整段重写。
-  - ChatMessage：渲染 memo 输出按块分组的 html，layout effect 经 replyBlocks 写入；settle 仍整段重画（动态图在回合结束后画法不同），用户消息仍一次性写入。
-  - figureCard / mermaidDiagrams：把"本轮渲染产生的每个 spec"都算作 live，而不是只看 "还留着占位符的那些"。增量写入之后，先前挂好的图已经没有占位符了，按旧口径 prune 会把仍在屏幕上的 canvas / SVG 释放掉。
-- **transcript**: per-session background work and cheaper streaming rows ([`248d9a2`](https://github.com/xlbbb-cn/ai-chat/commit/248d9a21d71a36d4c425f24e41a0cc5d7e46d9a8))
-  - backgroundTurns：transcript 通知合并到约 33ms 一次（EMIT_INTERVAL_MS）； arm / inject / settle 仍同步 emit，dispose 取消挂起定时器 —— 落库与终态一帧不丢。
-  - App：去掉 driver.onTranscript → bumpDrivers；bumpDrivers 只留在所有权变化处 （接管 / 结算 / 重挂），后台会话的 token 速率不再到达 App。
-  - App：adoption effect 拆成两半 —— [sessionId] 负责前台重置与草稿回填， [sessionId, driversVersion] 只负责订阅并镜像 transcript，重订阅不再碰输入框。
-  - serve.rs：ServeProcessInfo 增加 session_id（ServeProcess 本来就有），snapshot 带出； 补单测断言两个会话的进程互不覆盖。
-  - BackgroundTaskGroup：按 sessionId 过滤 serve 与 task，live 判定改用过滤后的集合； ChatMessage 把会话 id 传下去。
-  - App：listBackgroundTasks 加取消标志，切会话不再被旧请求覆盖；turn 边界安全网把 driver 拥有的 turn 也算活着；driver 订阅 background-task-state，切回时消息里的 任务行随 transcript 一起恢复。
-  - ToolCallGroup：prop 从整条 message 收窄为 tool_calls（流式时 message 每帧换新对象， prop 带上它会让 memo 永远失效），并 memo 化。
-  - BackgroundTaskGroup / TodoList：memo 化 —— 流式 flush 不再带动它们的子树，也不再 每次 flush 打断 BackgroundTaskGroup 的 serve 轮询与渲染。
-
-### 杂项
-
-- **gitignore**: ignore the workspace figures folder ([`b4e6b86`](https://github.com/xlbbb-cn/ai-chat/commit/b4e6b867d091ce34a14d63afceeb42dbea31eb46))
-  - 存图的落点是 <workspace>/figures/（figures.rs::figures_root），仓库本身当开发 工作区时这些图会直接写进根目录；与 .data/、docs/site/wiki/ 同类，是本地生成的 产物，不该进仓库。
-  - 顺手把根目录已经出现的那张测试图排除在外，文件本身没删。
-
-**完整对比**：[v3.13.6...v3.13.7](https://github.com/xlbbb-cn/ai-chat/compare/v3.13.6...v3.13.7)
