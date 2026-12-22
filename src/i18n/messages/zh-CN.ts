@@ -1479,14 +1479,15 @@ const zhCN: Messages = {
       folderBody: "文件夹名就是插件 ID，插件所需的一切都在里面。",
       manifest: "2 · 清单",
       manifestBody:
-        "plugin.json 声明运行时、入口和工具（plugin_<id>_<tool>）。",
+        "plugin.json 声明运行时、入口、工具（plugin_<id>_<tool>）和工具栏菜单（menus）。",
       protocol: "3 · 协议",
       protocolBody: "stdin/stdout 上的行式 JSON，用相同 id 回复。",
       service: "4 · 或者以服务方式接入",
       serviceBody:
         "`service` 配 `managed: true` 时由宿主启动进程，并把 PLUGIN_LINK_ADDRESS 与 PLUGIN_LINK_TOKEN 交给它拨入；不加就自己启动，用「复制端点信息」拿地址。",
       settings: "5 · 设置页面",
-      settingsBody: "config.schema.yaml 变成这个表单，保存后推给运行中的实例。",
+      settingsBody:
+        "首选自带页面 config_page（HTML + postMessage 桥，布局与按钮都自己定）；只有几个平铺字段时才写 config.schema.yaml，管理器把它变成表单，保存后推给运行中的实例。",
       agent: "自我进化模式下可以让助手把整个文件夹建好。",
     },
   },

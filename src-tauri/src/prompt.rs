@@ -1009,7 +1009,145 @@ Rules:
 - Only append what the user's request calls for: every row lands in their history and in the
   prompt of the next turn.
 
-## Settings (config.schema.yaml)
+## Settings
+
+A plugin's settings UI comes from one of two declarations, and the page wins when both are
+present. **Start with your own page** for anything a generic form cannot say — grouping, a
+preview, a field whose shape depends on another, a button that runs a check — and keep the
+declarative form for a handful of plain fields.
+
+| Declaration | UI | When |
+| --- | --- | --- |
+| `config_page` | Your own HTML in a main-window modal: layout, flow and buttons are yours | **First choice** — more than a few fields, sections, a preview, a live check, a login |
+| `config.schema.yaml` | The manager draws a form from `sections[] → fields[]` and pushes every save to the instances | A few plain fields on one page, no layout to design |
+
+Both read and write the same `config.yaml` in the plugin folder, so a plugin may ship one, the
+other, or both — with both, the manager opens the page while the schema still owns defaults and
+validation.
+
+### Own page (`config_page`)
+
+A plugin can ship its own settings page instead of the generated form: set `config_page` in
+`plugin.json` to an HTML file inside the plugin folder. The page is shown in a modal — opened
+from a toolbar item with `{"type":"page"}`, or from the plugin manager's settings section — and
+edits the same `config.yaml` the schema form does. Relative assets (a stylesheet, a script, an
+icon) resolve beside it, because the app serves the plugin folder over its own scheme.
+
+```json
+{ "config_page": "page.html", "page_connect": ["http://127.0.0.1:8766", "ws://127.0.0.1:8766"] }
+```
+
+The page runs in an `<iframe sandbox="allow-scripts">`: its origin is opaque, so it has no parent
+DOM, no app storage and no Tauri IPC, and every response pins the Content-Security-Policy to the
+plugin folder — sibling files load, and the network is closed except for the loopback services the
+manifest lists in `page_connect` (below). `config.yaml` is never served either; secrets reach the
+page only masked, through the bridge below.
+
+**Reaching your own service.** A settings page usually wants to talk to the service the plugin
+already runs (status, a login, a live preview). `page_connect` is that permission: up to four
+`scheme://host:port` entries, loopback hosts only (`127.0.0.1`, `localhost`, `[::1]`), an
+explicit port, no path or credentials — they are added to the frame's `connect-src` and nothing
+else opens. `http` / `https` / `ws` / `wss` are all allowed (loopback needs no certificate).
+An entry that breaks those rules is dropped and shows up as a diagnostic, so a page that still
+cannot connect is usually a typo there.
+
+Two things bite even with the entry in place: the frame's origin is opaque, so a `fetch` arrives
+with `Origin: null` and a JSON body triggers a preflight — your server must answer `OPTIONS` and
+send `Access-Control-Allow-Origin: *`; a `WebSocket` is not subject to CORS at all (only the CSP
+and whatever your server checks), so `ws://` is the shortest path. The addresses arrive in the
+`values` message as `connect`, so the page never hardcodes a port.
+
+The bridge is `postMessage`, both directions tagged `"plugin-page"`:
+
+| Direction | Message | Meaning |
+| --- | --- | --- |
+| page → app | `{"tag":"plugin-page","type":"ready"}` | The page is up; the app answers with `values` |
+| app → page | `{"tag":"plugin-page","type":"values","values":{…},"secrets":["token"],"connect":["http://127.0.0.1:8766"],"theme":"dark","tokens":{…}}` | Effective settings, masked secret keys, the loopback services the page may reach, the theme and its CSS custom properties |
+| page → app | `{"tag":"plugin-page","type":"save","values":{…}}` | Validate and persist (same rules as the form) |
+| app → page | `{"tag":"plugin-page","type":"saved","ok":true}` or `{"tag":"plugin-page","type":"saved","ok":false,"errors":[{"key":"…","message":"…"}]}` | The save result |
+| page → app | `{"tag":"plugin-page","type":"call","id":"1","tool":"status","args":{…}}` | Run one of this plugin's own tools — a name its `tools` declares; the app answers `result` |
+| app → page | `{"tag":"plugin-page","type":"result","id":"1","ok":true,"value":…}` or `{"tag":"plugin-page","type":"result","id":"1","ok":false,"error":"…"}` | The tool reply, matched by `id`; calls run one at a time, in the order the page sent them |
+| app → page | `{"tag":"plugin-page","type":"theme","theme":"light","tokens":{…}}` | The theme or palette changed while the modal is open |
+| page → app | `{"tag":"plugin-page","type":"close"}` | Close the modal |
+
+`values` carries the effective settings: a `secret` field arrives as the mask and is named in
+`secrets`; sending the mask back means "keep the stored secret", an empty string clears it.
+
+#### Styling the page
+
+The frame is a separate document: none of the app's stylesheets reach it (and its own rules never
+reach the app), so the page brings its own reset, typography and layout (`html, body { margin: 0 }`,
+`box-sizing: border-box`, …). Two things do reach it from the app, and both break a page that
+hardcodes colours:
+
+- `color-scheme` is inherited by the frame, so native controls, scrollbars and the UA default
+  background follow the app's light or dark theme.
+- the surface behind the frame is the app's. Wherever the page paints nothing — including a
+  `background: var(--c-bg)` whose variable the page never defined, which is simply invalid — the
+  app's colour shows through.
+
+So never write a hex colour and never assume a white page: take the palette from `tokens`, the
+app's own CSS custom properties read live, on every `values` and `theme` message, pin them on
+`:root`, and style with `var(...)` everywhere. Put `theme` (`light` / `dark`) on `color-scheme`
+so form controls and scrollbars match.
+
+| Token | Use |
+| --- | --- |
+| `--c-bg` | page background — paint it on `html, body` |
+| `--c-surface`, `--c-surface-2` | cards, inputs, rows |
+| `--c-text`, `--c-body`, `--c-muted` | headings, body copy, captions |
+| `--c-border`, `--c-border-s`, `--c-border-i` | hairlines, subtle edges, strong edges |
+| `--c-accent`, `--c-accent-text`, `--c-accent-soft`, `--c-on-accent` | primary button, links, focus ring, soft fill, text on the accent |
+| `--c-success`, `--c-warning`, `--c-danger` | state colours |
+| `--c-code` | code and monospaced blocks |
+| `--fig-font` | the app's font stack |
+
+The whole bootstrap; copy it and build on the tokens:
+
+```html
+<style>
+  html, body { margin: 0; height: 100%; }
+  body {
+    box-sizing: border-box; padding: 16px;
+    background: var(--c-bg); color: var(--c-text);
+    font-family: var(--fig-font); font-size: 13px; line-height: 1.5;
+  }
+  button {
+    font: inherit; color: var(--c-on-accent); background: var(--c-accent);
+    border: 0; border-radius: 4px; padding: 6px 12px; cursor: pointer;
+  }
+  :focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
+</style>
+<script>
+const TAG = "plugin-page";
+let seq = 0;
+function call(tool, args) {
+  parent.postMessage({ tag: TAG, type: "call", id: String(++seq), tool, args }, "*");
+}
+function adopt(message) {
+  const root = document.documentElement;
+  for (const [name, value] of Object.entries(message.tokens || {})) root.style.setProperty(name, value);
+  if (message.theme) root.style.colorScheme = message.theme;
+}
+window.addEventListener("message", (event) => {
+  const message = event.data;
+  if (!message || message.tag !== TAG) return;
+  if (message.type === "values") { adopt(message); /* fill the form from message.values */ }
+  if (message.type === "theme") adopt(message);
+  if (message.type === "saved") { /* message.ok, or message.errors */ }
+  if (message.type === "result") { /* message.id, message.ok, message.value | message.error */ }
+});
+parent.postMessage({ tag: TAG, type: "ready" }, "*");
+</script>
+```
+
+Rules: the document must be an `.html`/`.htm` file inside the plugin folder (a path that leaves
+the folder is refused); it must originate the messages you send — the app only listens to its own
+frame; `call` reaches only the tools this manifest declares, never another plugin's; a page that
+navigates away closes the modal. Declaring `config_page` beside a schema is
+allowed and the page wins in the manager, while the schema still owns defaults and validation.
+
+### Generated form (`config.schema.yaml`)
 
 The manager turns this file into a form; values are written to `config.yaml` beside it and
 pushed to the instances — `welcome.config` first, then `{"type":"config","config":{…}}` on
@@ -1066,7 +1204,7 @@ sections:
 | `advanced` | Fold the field into the "Advanced" group |
 | `reveal_when` | `{key: <sibling field>, equals: <value>}` — shown only while that sibling holds the value |
 
-### When it does not parse
+#### When it does not parse
 
 The manager shows the parser's message instead of the form and the plugin keeps running. The
 message names the exact path — read it as `sections[<i>].fields[<j>]`:
@@ -1123,12 +1261,13 @@ build produced.
 ## Toolbar menus (`menus`)
 
 A plugin can put menus on the main window's toolbar: a button that opens an address it
-provides, or another open action the window already has. They are declared in `plugin.json`
-(no instance has to be running), show while the plugin system is enabled and the plugin is
-`enabled`, and refresh when the window regains focus.
+provides, or another open action the window already has. They are declared in `plugin.json` —
+no instance has to be running — and show while the plugin system is enabled and the plugin is
+`enabled`; the row refreshes when the window regains focus.
 
 ```json
 {
+  "config_page": "page.html",
   "menus": [
     {
       "label": "Dashboard",
@@ -1143,134 +1282,41 @@ provides, or another open action the window already has. They are declared in `p
       "items": [
         { "label": "Latest report", "action": { "type": "file", "path": "reports/latest.html", "mode": "reveal" } },
         { "label": "Tools panel", "action": { "type": "panel", "panel": "tools" } },
-        { "label": "Settings", "action": { "type": "plugin" } }
+        { "label": "Settings", "action": { "type": "page" } }
       ]
     }
   ]
 }
 ```
 
+The `config_page` line is what makes the `page` item survive; without it that item is dropped.
+
 A menu with one item is a plain toolbar button; several items open a dropdown (the button
-carries a `⌄` caret). Each item's
-`action` is one of:
+carries a `⌄` caret). Each item's `action` is one of:
 
 | `action.type` | Arguments | Opens |
 | --- | --- | --- |
+| `page` | — | This plugin's own page (`config_page`) in a modal — **the settings entry to give a plugin that declares one**; dropped when the manifest declares none |
+| `plugin` | — | This plugin's settings in the plugin manager — the fallback when the plugin has no page, and where the manifest, the IPC policy and the instances are edited |
 | `url` | `url` | An external address in the browser (`http(s)` only, re-validated by the backend) |
 | `panel` | `panel` | A main-window sidebar panel: `settings`, `skills`, `history`, `tools`, `mcp`, `agents` |
 | `file` | `path`, `mode` (`open` default / `reveal`) | A workspace file, sandboxed; `reveal` selects it in the file manager |
-| `plugin` | — | This plugin's settings page in the plugin manager |
-| `page` | — | This plugin's own page (`config_page`) in a modal; dropped when the manifest declares no `config_page` |
 
-`label` is required (an empty one drops the menu or item), `title` is the tooltip, and `icon` is
-one of `link`, `globe`, `book`, `settings`, `file`, `history`, `tools`, `robot`, `plug`
-(anything else uses the plugin glyph). Limits: 8 menus, 16 items per menu, labels 40 characters,
-and 32 menus across all plugins. The toolbar keeps only what fits the row: entries fold in order
-— plugin menus, then Tools, MCP, Skills, Agents — into the `⋯` card while the labels stay; the
-labels only go (icons only) once the bare icon row already fills 80% of the available width. At
-most three menus sit in the row; the rest fold from the start. The card lists exactly what was
-folded (folded built-in tools / folded menus) and appears only while something is folded; long
-labels are ellipsized with the full text in the tooltip, and History / Settings never fold. A
-malformed action is refused when clicked, never a crash.
+`label` is required (an empty one drops the menu or item), `title` is the tooltip, and `icon`
+is one of `link`, `globe`, `book`, `settings`, `file`, `history`, `tools`, `robot`, `plug`
+(anything else uses the plugin glyph). Limits: 8 menus, 16 items per menu, labels 40
+characters, and 32 menus across all plugins.
 
-## Own settings page (`config_page`)
+How the row fits:
 
-A plugin can ship its own settings page instead of the generated form: set `config_page` in
-`plugin.json` to an HTML file inside the plugin folder. The page is shown in a modal — opened
-from a toolbar item with `{"type":"page"}`, or from the plugin manager's settings section — and
-edits the same `config.yaml` the schema form does. Relative assets (a stylesheet, a script, an
-icon) resolve beside it, because the app serves the plugin folder over its own scheme.
-
-```json
-{ "config_page": "page.html" }
-```
-
-The page runs in an `<iframe sandbox="allow-scripts">`: its origin is opaque, so it has no parent
-DOM, no app storage and no Tauri IPC, and every response pins the Content-Security-Policy to the
-plugin folder — sibling files load, the network does not. `config.yaml` is never served either;
-secrets reach the page only masked, through the bridge below.
-
-The bridge is `postMessage`, both directions tagged `"plugin-page"`:
-
-| Direction | Message | Meaning |
-| --- | --- | --- |
-| page → app | `{"tag":"plugin-page","type":"ready"}` | The page is up; the app answers with `values` |
-| app → page | `{"tag":"plugin-page","type":"values","values":{…},"secrets":["token"],"theme":"dark","tokens":{…}}` | Effective settings, masked secret keys, the theme and its CSS custom properties |
-| page → app | `{"tag":"plugin-page","type":"save","values":{…}}` | Validate and persist (same rules as the form) |
-| app → page | `{"tag":"plugin-page","type":"saved","ok":true}` or `{"tag":"plugin-page","type":"saved","ok":false,"errors":[{"key":"…","message":"…"}]}` | The save result |
-| app → page | `{"tag":"plugin-page","type":"theme","theme":"light","tokens":{…}}` | The theme or palette changed while the modal is open |
-| page → app | `{"tag":"plugin-page","type":"close"}` | Close the modal |
-
-`values` carries the effective settings: a `secret` field arrives as the mask and is named in
-`secrets`; sending the mask back means "keep the stored secret", an empty string clears it.
-
-### Styling the page
-
-The frame is a separate document: none of the app's stylesheets reach it (and its own rules never
-reach the app), so the page brings its own reset, typography and layout (`html, body { margin: 0 }`,
-`box-sizing: border-box`, …). Two things do reach it from the app, and both break a page that
-hardcodes colours:
-
-- `color-scheme` is inherited by the frame, so native controls, scrollbars and the UA default
-  background follow the app's light or dark theme.
-- the surface behind the frame is the app's. Wherever the page paints nothing — including a
-  `background: var(--c-bg)` whose variable the page never defined, which is simply invalid — the
-  app's colour shows through.
-
-So never write a hex colour and never assume a white page: take the palette from `tokens`, the
-app's own CSS custom properties read live, on every `values` and `theme` message, pin them on
-`:root`, and style with `var(...)` everywhere. Put `theme` (`light` / `dark`) on `color-scheme`
-so form controls and scrollbars match.
-
-| Token | Use |
-| --- | --- |
-| `--c-bg` | page background — paint it on `html, body` |
-| `--c-surface`, `--c-surface-2` | cards, inputs, rows |
-| `--c-text`, `--c-body`, `--c-muted` | headings, body copy, captions |
-| `--c-border`, `--c-border-s`, `--c-border-i` | hairlines, subtle edges, strong edges |
-| `--c-accent`, `--c-accent-text`, `--c-accent-soft`, `--c-on-accent` | primary button, links, focus ring, soft fill, text on the accent |
-| `--c-success`, `--c-warning`, `--c-danger` | state colours |
-| `--c-code` | code and monospaced blocks |
-| `--fig-font` | the app's font stack |
-
-The whole bootstrap; copy it and build on the tokens:
-
-```html
-<style>
-  html, body { margin: 0; height: 100%; }
-  body {
-    box-sizing: border-box; padding: 16px;
-    background: var(--c-bg); color: var(--c-text);
-    font-family: var(--fig-font); font-size: 13px; line-height: 1.5;
-  }
-  button {
-    font: inherit; color: var(--c-on-accent); background: var(--c-accent);
-    border: 0; border-radius: 4px; padding: 6px 12px; cursor: pointer;
-  }
-  :focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
-</style>
-<script>
-const TAG = "plugin-page";
-function adopt(message) {
-  const root = document.documentElement;
-  for (const [name, value] of Object.entries(message.tokens || {})) root.style.setProperty(name, value);
-  if (message.theme) root.style.colorScheme = message.theme;
-}
-window.addEventListener("message", (event) => {
-  const message = event.data;
-  if (!message || message.tag !== TAG) return;
-  if (message.type === "values") { adopt(message); /* fill the form from message.values */ }
-  if (message.type === "theme") adopt(message);
-  if (message.type === "saved") { /* message.ok, or message.errors */ }
-});
-parent.postMessage({ tag: TAG, type: "ready" }, "*");
-</script>
-```
-
-Rules: the document must be an `.html`/`.htm` file inside the plugin folder (a path that leaves
-the folder is refused); it must originate the messages you send — the app only listens to its own
-frame; a page that navigates away closes the modal. Declaring `config_page` beside a schema is
-allowed and the page wins in the manager, while the schema still owns defaults and validation.
+- At most three menus sit in the row; the rest fold from the start.
+- What does not fit folds, in order — plugin menus, then Tools, MCP, Skills, Agents — into the
+  `⋯` card while the labels stay; the labels only go (icons only) once the bare icon row
+  already fills 80% of the available width.
+- The card lists exactly what was folded (folded built-in tools / folded menus) and appears
+  only while something is folded; long labels are ellipsized with the full text in the
+  tooltip, and History / Settings never fold.
+- A malformed action is refused when clicked, never a crash.
 
 ## Workflow
 

@@ -45,6 +45,22 @@ export async function getPluginPage(
 }
 
 /**
+ * Call one of a plugin's own tools from its settings page.
+ *
+ * The page is a sandboxed frame with no Tauri IPC, so it asks the modal and the
+ * modal forwards one call here. `pluginId` comes from the modal's props, never
+ * from the page's message, so a frame can only reach its own plugin — and only
+ * the tools that manifest declares. Resolves with the tool payload.
+ */
+export async function callPluginPageTool(
+  pluginId: string,
+  tool: string,
+  args?: Record<string, unknown>,
+): Promise<unknown> {
+  return invoke("call_plugin_page_tool", { pluginId, tool, args });
+}
+
+/**
  * Validate and persist one plugin's settings, hot-pushing them to the running
  * instances. Validation failures reject with `[{ key, message }]` rather than
  * a string, so callers must handle both shapes.

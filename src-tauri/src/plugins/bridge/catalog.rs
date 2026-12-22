@@ -35,10 +35,12 @@ use super::{Args, Caller, Level, MethodInfo};
 /// model's prompt from the side. `get_plugin_events` is here because
 /// `drain: true` empties the *model's* event queue, and the two
 /// `convert_*_mention` commands need a `Channel<T>` with no other end over the
-/// bus.
+/// bus. `call_plugin_page_tool` names its plugin in an argument, so bridging it
+/// would let one plugin reach another plugin's tools.
 pub const HARD_DENY: &[&str] = &[
     "app_export_backup",
     "app_import_backup",
+    "call_plugin_page_tool",
     "confirm_command",
     "convert_document_mention",
     "convert_pdf_mention",

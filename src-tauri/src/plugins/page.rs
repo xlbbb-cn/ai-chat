@@ -24,7 +24,9 @@
 //!   folder. The URL therefore starts with an opaque token minted per plugin
 //!   ([`PluginHost::page_token`]) and resolved back to that one folder.
 //! - **A CSP on every response.** `default-src` is pinned to the scheme's own
-//!   origin — sibling files load, the network does not — and the frame is
+//!   origin — sibling files load, the network does not, except for the loopback
+//!   services a manifest names in `page_connect` ([page_connects]), which is
+//!   how a settings page reaches the service it belongs to. The frame is
 //!   created with `sandbox="allow-scripts"`, which keeps its origin opaque:
 //!   no parent DOM, no app storage, no Tauri IPC (`window.__TAURI_INTERNALS__`
 //!   is never injected into an opaque-origin frame, the same property
@@ -56,6 +58,17 @@ pub const MAX_PAGE_ASSET_BYTES: u64 = 2 * 1024 * 1024;
 /// a stale token costs nothing but a reload.
 pub const MAX_PAGE_SCOPES: usize = 64;
 
+/// Cap on `page_connect` entries kept for one plugin.
+pub const MAX_PAGE_CONNECTS: usize = 4;
+
+/// Schemes a `page_connect` entry may use. Plain `http` / `ws` are allowed
+/// on purpose: the address is loopback, so a certificate proves nothing a port
+/// does not, and a plugin's own service is usually a local server.
+pub const PAGE_CONNECT_SCHEMES: [&str; 4] = ["http", "https", "ws", "wss"];
+
+/// Hosts a `page_connect` entry may point at — the loopback set, nothing else.
+pub const PAGE_CONNECT_HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
+
 /// What one capability token unlocks: the plugin folder a page may read.
 #[derive(Debug, Clone)]
 pub struct PageScope {
@@ -77,6 +90,8 @@ pub struct PluginPageView {
     pub values: Value,
     /// Keys whose value is masked; echoing the mask back keeps the stored one.
     pub secrets: Vec<String>,
+    /// Loopback services this page may reach (`page_connect`), normalised.
+    pub connect: Vec<String>,
 }
 
 /// Origin the `pluginpage` scheme answers on, per platform.
@@ -105,10 +120,19 @@ pub fn page_url(token: &str, relative: &str) -> String {
 ///
 /// The origin is spelled out rather than `'self'`: the frame's origin is opaque
 /// (the sandbox drops `allow-same-origin`), and `'self'` matches nothing there.
-/// Everything outside the plugin's own folder is shut — `connect-src` included,
-/// so a page cannot post what it reads anywhere.
-pub fn page_csp() -> String {
+/// Everything outside the plugin's own folder is shut, with one deliberate
+/// exception: `connect-src` also names the loopback services the manifest lists
+/// in `page_connect`, so a settings page can reach the service it belongs to.
+/// An empty list leaves the policy exactly as tight as it was, and the list is
+/// normalised again here, so a manifest cannot inject policy text.
+pub fn page_csp(page_connect: &[String]) -> String {
     let origin = page_origin();
+    let (connects, _) = page_connects(page_connect);
+    let mut connect = origin.clone();
+    for service in &connects {
+        connect.push(' ');
+        connect.push_str(service);
+    }
     [
         format!("default-src {origin}"),
         format!("script-src {origin} 'unsafe-inline'"),
@@ -116,13 +140,100 @@ pub fn page_csp() -> String {
         format!("img-src {origin} data: blob:"),
         format!("media-src {origin} data: blob:"),
         format!("font-src {origin} data:"),
-        format!("connect-src {origin}"),
+        format!("connect-src {connect}"),
         format!("base-uri {origin}"),
         "form-action 'none'".to_string(),
         "frame-src 'none'".to_string(),
         "object-src 'none'".to_string(),
     ]
     .join("; ")
+}
+
+/// Normalise `page_connect`: the loopback services one page may reach.
+///
+/// Returns `(accepted, rejected)`. An entry survives only when it is
+/// `scheme://host:port` with a scheme in [`PAGE_CONNECT_SCHEMES`], a host in
+/// [`PAGE_CONNECT_HOSTS`] and an explicit port — the point is a page talking to
+/// the service it belongs to, not a page reaching the machine. Everything else
+/// is dropped with a reason for the diagnostics, never silently: a typo in the
+/// manifest is the usual way a page "cannot connect".
+///
+/// Accepted entries come back normalised, deduplicated and capped at
+/// [`MAX_PAGE_CONNECTS`]. The same function guards the CSP itself, so nothing
+/// here trusts the manifest twice.
+pub fn page_connects(raw: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut accepted: Vec<String> = Vec::new();
+    let mut rejected: Vec<String> = Vec::new();
+    for entry in raw {
+        // A trailing slash is the same address; a path is not.
+        let text = entry.trim().trim_end_matches('/');
+        if text.is_empty() {
+            continue;
+        }
+        let Some((scheme, rest)) = text.split_once("://") else {
+            rejected.push(format!(
+                "page_connect `{entry}` needs a scheme (`http://`, `ws://`)"
+            ));
+            continue;
+        };
+        let scheme = scheme.to_ascii_lowercase();
+        if !PAGE_CONNECT_SCHEMES.contains(&scheme.as_str()) {
+            rejected.push(format!(
+                "page_connect `{entry}` uses `{scheme}://`; only http/https/ws/wss are allowed"
+            ));
+            continue;
+        }
+        // A path, query, fragment or credentials would widen what the entry
+        // means: it names a service origin, nothing more.
+        if rest.contains(['/', '?', '#', '@', '\\'])
+            || rest
+                .chars()
+                .any(|ch| ch.is_whitespace() || ch == ';' || ch == '\'')
+        {
+            rejected.push(format!(
+                "page_connect `{entry}` must be `scheme://host:port` with no path, query or credentials"
+            ));
+            continue;
+        }
+        let Some((host, port)) = split_host_port(rest) else {
+            rejected.push(format!(
+                "page_connect `{entry}` needs an explicit port (`http://127.0.0.1:8766`)"
+            ));
+            continue;
+        };
+        let host = host.to_ascii_lowercase();
+        if !PAGE_CONNECT_HOSTS.contains(&host.as_str()) {
+            rejected.push(format!(
+                "page_connect `{entry}` must point at loopback (127.0.0.1, localhost or [::1])"
+            ));
+            continue;
+        }
+        let normalised = format!("{scheme}://{host}:{port}");
+        if !accepted.contains(&normalised) {
+            accepted.push(normalised);
+        }
+    }
+    if accepted.len() > MAX_PAGE_CONNECTS {
+        rejected.push(format!(
+            "page_connect keeps only the first {MAX_PAGE_CONNECTS} entries"
+        ));
+        accepted.truncate(MAX_PAGE_CONNECTS);
+    }
+    (accepted, rejected)
+}
+
+/// Split `host:port`, keeping a bracketed IPv6 host together; `None` when the
+/// port is missing or not a number.
+fn split_host_port(rest: &str) -> Option<(&str, u16)> {
+    let split = rest.rfind(':')?;
+    let (host, port) = (&rest[..split], &rest[split + 1..]);
+    if host.is_empty() || port.is_empty() || !port.chars().all(|ch| ch.is_ascii_digit()) {
+        return None;
+    }
+    match port.parse::<u16>() {
+        Ok(0) | Err(_) => None,
+        Ok(port) => Some((host, port)),
+    }
 }
 
 /// Split a relative path into its parts, or `None` when it could leave a root.
@@ -232,6 +343,7 @@ pub fn page_view(host: &PluginHost, plugin: &Plugin) -> Result<PluginPageView, S
     let page = page_relative(plugin)?;
     let token = host.page_token(&plugin.manifest.id, &plugin.dir);
     let (values, secrets) = page_values(plugin);
+    let (connect, _) = page_connects(&plugin.manifest.page_connect);
     Ok(PluginPageView {
         plugin_id: plugin.manifest.id.clone(),
         name: if plugin.manifest.name.trim().is_empty() {
@@ -243,6 +355,7 @@ pub fn page_view(host: &PluginHost, plugin: &Plugin) -> Result<PluginPageView, S
         page,
         values,
         secrets,
+        connect,
     })
 }
 
@@ -281,6 +394,14 @@ impl PluginHost {
         map.get(token).map(|scope| scope.dir.clone())
     }
 
+    /// The whole scope a token unlocks — the plugin id as well as the folder —
+    /// for the scheme handler, which needs that plugin's current
+    /// `page_connect` to build the CSP.
+    pub fn page_scope(&self, token: &str) -> Option<PageScope> {
+        let map = crate::util::lock_recover(&self.page_scopes);
+        map.get(token).cloned()
+    }
+
     /// Forget every page token (workspace switch, plugin removed).
     pub fn clear_page_tokens(&self) {
         crate::util::lock_recover(&self.page_scopes).clear();
@@ -302,9 +423,16 @@ pub fn serve<R: Runtime>(
     let mut segments = path.trim_start_matches('/').splitn(2, '/');
     let token = segments.next().unwrap_or("");
     let rest = segments.next().unwrap_or("");
-    let Some(dir) = state.plugins.page_dir(token) else {
+    let Some(scope) = state.plugins.page_scope(token) else {
         return text(StatusCode::NOT_FOUND, "not found");
     };
+    // The policy follows the *current* manifest: a `page_connect` edit applies
+    // on the next reload without re-opening the modal, and a plugin that is gone
+    // falls back to the closed policy. The scan is a handful of small reads —
+    // the same one an IPC settings call already pays for.
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
+    let page_connect = current_connects(&workspace, &scope.plugin_id);
+    let dir = scope.dir;
     let Some(relative) = percent_decode(rest).and_then(|text| safe_relative(&text)) else {
         return text(StatusCode::NOT_FOUND, "not found");
     };
@@ -336,10 +464,19 @@ pub fn serve<R: Runtime>(
         .header(header::CONTENT_TYPE, mime_for(&file))
         .header("x-content-type-options", "nosniff")
         .header(header::CACHE_CONTROL, "no-store")
-        .header(header::CONTENT_SECURITY_POLICY, page_csp())
+        .header(header::CONTENT_SECURITY_POLICY, page_csp(&page_connect))
         .body(Cow::Owned(bytes))
         .unwrap_or_else(|_| text(StatusCode::INTERNAL_SERVER_ERROR, "response failed"));
     response
+}
+
+/// The `page_connect` of one plugin, as its manifest stands right now.
+fn current_connects(workspace: &Path, plugin_id: &str) -> Vec<String> {
+    let registry = super::load_plugins(workspace);
+    registry
+        .get(plugin_id)
+        .map(|plugin| plugin.manifest.page_connect.clone())
+        .unwrap_or_default()
 }
 
 /// Whether a relative path is the plugin's values file.

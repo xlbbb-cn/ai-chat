@@ -58,7 +58,8 @@ Plugins are **workspace content**: switching the workspace switches the whole se
 | `subscriptions` | Bus topics this plugin listens to; `+` matches one level, a terminal `#` the rest. Empty = `<id>/#` |
 | `tools` | Tools declared to the model; each becomes `plugin_<id>_<tool>` (an entry may carry its own `topic`; empty = the plugin id) |
 | `menus` | Toolbar menus on the main window: each item opens a URL the plugin provides or another open action the window has (see "Toolbar menus") |
-| `config_page` | HTML file for a bespoke settings page (instead of the schema form) |
+| `config_page` | HTML file for a bespoke settings page — the first choice when a generic form cannot say enough |
+| `page_connect` | Loopback services that page may reach (up to 4, e.g. `http://127.0.0.1:8766`) |
 
 A broken manifest never takes the whole load down: that plugin becomes an entry under "Manifests that could not be loaded" and the others keep working.
 
@@ -122,29 +123,47 @@ The app answers `{"type":"welcome","instance":"clock#link0","config":{…}}`, th
 
 ## Settings
 
-Two ways, pick one:
+Two ways, the page first — with both declared the manager opens the page while the form still owns defaults and validation:
 
 | Mode | How | UI |
 | --- | --- | --- |
-| Declarative form | Add `config.schema.yaml` (`sections[] → fields[]`) | The manager renders the field types below, with `default`, `required`, `min` / `max` / `step` / `max_length` / `max_items`, `options`, `advanced`, `reveal_when` and `presentation` |
-| Custom page | Set `config_page` to an HTML file in the plugin folder | A main-window modal embeds that page (opened from a `page` toolbar item or the manager's settings section) |
+| Custom page (first choice) | Set `config_page` to an HTML file in the plugin folder | A main-window modal embeds that page (opened from a `page` toolbar item or the manager's settings section); layout, flow and buttons are yours |
+| Declarative form | Add `config.schema.yaml` (`sections[] → fields[]`) — only for a few plain fields | The manager renders the field types below, with `default`, `required`, `min` / `max` / `step` / `max_length` / `max_items`, `options`, `advanced`, `reveal_when` and `presentation` |
 
 ### A plugin's own page (`config_page`)
 
-`config_page` names an `.html` / `.htm` file inside the plugin folder (a relative path; one that leaves the folder is refused). The page opens in an `<iframe sandbox="allow-scripts">`: an opaque origin with no parent DOM, no app storage and no Tauri IPC, and every response pins the Content-Security-Policy to the plugin folder itself — sibling stylesheets, scripts and images load, the network does not. `config.yaml` is never served over that scheme; secrets reach the page only masked, through the bridge below.
+`config_page` names an `.html` / `.htm` file inside the plugin folder (a relative path; one that leaves the folder is refused). The page opens in an `<iframe sandbox="allow-scripts">`: an opaque origin with no parent DOM, no app storage and no Tauri IPC, and every response pins the Content-Security-Policy to the plugin folder itself — sibling stylesheets, scripts and images load, and the network stays shut except for the loopback
+services the manifest lists in `page_connect` (below). `config.yaml` is never served over that scheme; secrets reach the page only masked, through the bridge below.
+
+**Reaching your own service.** A settings page usually wants to talk to the service the plugin
+already runs (status, a login, a preview). `page_connect` is that permission: up to four
+`scheme://host:port` entries, loopback hosts only (`127.0.0.1`, `localhost`, `[::1]`), an
+explicit port, no path or credentials — they are added to the frame's `connect-src` and nothing
+else opens; `http` / `https` / `ws` / `wss` are all allowed. An entry that breaks those rules
+is dropped and listed as a diagnostic, so "I allowed it and it still fails" is usually a typo
+there.
+
+Two things bite even with the entry in place: the frame's origin is opaque, so a `fetch` arrives
+with `Origin: null` and a JSON body triggers a preflight — the server must answer `OPTIONS` and
+send `Access-Control-Allow-Origin: *`; a `WebSocket` is not subject to CORS at all (only the CSP
+and your own server's checks), so `ws://` is the shortest path. The addresses arrive in the
+`values` message as `connect`, so the page never hardcodes a port.
 
 The page talks to the host over `postMessage`, tagged `"plugin-page"` in both directions:
 
 | Direction | Message | Meaning |
 | --- | --- | --- |
 | page → app | `{"tag":"plugin-page","type":"ready"}` | The page is up; the app answers with `values` |
-| app → page | `{"tag":"plugin-page","type":"values","values":{…},"secrets":["token"],"theme":"dark","tokens":{…}}` | Effective settings, masked secret keys, the theme and its CSS custom properties |
+| app → page | `{"tag":"plugin-page","type":"values","values":{…},"secrets":["token"],"connect":["http://127.0.0.1:8766"],"theme":"dark","tokens":{…}}` | Effective settings, masked secret keys, the loopback services it may reach, the theme and its CSS custom properties |
 | page → app | `{"tag":"plugin-page","type":"save","values":{…}}` | Validate and persist (the same rules as the form) |
 | app → page | `{"tag":"plugin-page","type":"saved","ok":true}` or `{…,"ok":false,"errors":[{"key":"…","message":"…"}]}` | The save result |
+| page → app | `{"tag":"plugin-page","type":"call","id":"1","tool":"status","args":{…}}` | Run one of this plugin's own tools (a name its `tools` declares); the app answers `result` |
+| app → page | `{"tag":"plugin-page","type":"result","id":"1","ok":true,"value":…}` or `{…,"ok":false,"error":"…"}` | The tool reply, matched by `id`; calls run one at a time, in the order the page sent them |
 | app → page | `{"tag":"plugin-page","type":"theme","theme":"light","tokens":{…}}` | The theme or palette changed while the modal is open |
 | page → app | `{"tag":"plugin-page","type":"close"}` | Close the modal |
 
-A `secret` field arrives as the mask and is named in `secrets`; echoing the mask back keeps the stored secret, an empty string clears it. A page that navigates away closes the modal.
+A `secret` field arrives as the mask and is named in `secrets`; echoing the mask back keeps the stored secret, an empty string clears it. A page that navigates away closes the modal. `call` reaches only the tools that manifest declares,
+never another plugin's.
 
 **Styling**: the frame is a separate document — the app's stylesheets do not reach it (and the page's rules do not reach the app), so the page carries its own reset, font and layout. What does reach it is `color-scheme`, and the surface behind the frame is the app's, so never hardcode a hex colour and never assume a white page: apply the `tokens` map from the `values` / `theme` message (the app's own CSS custom properties, read live) to `:root` with `setProperty`, style with `var(--c-bg)`, `var(--c-text)`, `var(--c-muted)`, `var(--c-surface)`, `var(--c-border)`, `var(--c-accent)`, `var(--c-on-accent)`, `var(--fig-font)` …, and set `document.documentElement.style.colorScheme = message.theme` so native controls and scrollbars follow.
 
@@ -287,6 +306,7 @@ A plugin can put menus on the main window's toolbar: a button that opens an addr
 
 ```json
 {
+  "config_page": "page.html",
   "menus": [
     {
       "label": "Dashboard",
@@ -301,7 +321,7 @@ A plugin can put menus on the main window's toolbar: a button that opens an addr
       "items": [
         { "label": "Latest report", "action": { "type": "file", "path": "reports/latest.html", "mode": "reveal" } },
         { "label": "Tools panel", "action": { "type": "panel", "panel": "tools" } },
-        { "label": "Settings", "action": { "type": "plugin" } }
+        { "label": "Settings", "action": { "type": "page" } }
       ]
     }
   ]
@@ -309,7 +329,7 @@ A plugin can put menus on the main window's toolbar: a button that opens an addr
 ```
 
 - A menu with one item is a plain toolbar button (click runs it); several items open a dropdown (the button carries a `⌄` caret).
-- `action.type` is a closed set: `url` (external address, `http(s)` only, re-validated by the backend), `panel` (main-window sidebar: `settings` / `skills` / `history` / `tools` / `mcp` / `agents`), `file` (workspace file, `mode` `open` (default) or `reveal`, sandboxed by the backend), `plugin` (open this plugin's settings in the plugin manager), `page` (open this plugin's own `config_page` in a main-window modal; dropped when the manifest declares no `config_page`).
+- `action.type` is a closed set: `page` (open this plugin's own `config_page` in a main-window modal — **the settings entry to give a plugin that declares one**; dropped when the manifest declares no `config_page`), `plugin` (open this plugin's settings in the plugin manager — the fallback when there is no page, and where the manifest, the IPC policy and the instances are edited), `url` (external address, `http(s)` only, re-validated by the backend), `panel` (main-window sidebar: `settings` / `skills` / `history` / `tools` / `mcp` / `agents`), `file` (workspace file, `mode` `open` (default) or `reveal`, sandboxed by the backend).
 - `label` is required (an empty one drops the menu/item), `title` is the tooltip, `icon` is one of `link` / `globe` / `book` / `settings` / `file` / `history` / `tools` / `robot` / `plug` (anything else uses the plugin glyph). Limits: 8 menus per plugin, 16 items per menu, labels 40 characters.
 - At most three menus sit in the row; the rest fold from the start, and the row otherwise keeps only what fits: entries fold in order into the `⋯` folded card, which lists only what was folded (folded built-in tools / folded plugin menus — not a repeat of the row, and History / Settings never appear there) while the labels stay until the bare icon row already fills 80% of the available width, so the whole set stays one click away; long labels are ellipsized with the full text in the tooltip, and History / Settings are never pushed out. Total menus across all plugins are capped at 32.
 - A dropdown floats on the window layer (`Portal` + fixed positioning): right-aligned with its button, pulled back inside a narrow window, flipped up and scrolled inside the panel when the window is short — so the toolbar's own width re-planning never cuts it off.

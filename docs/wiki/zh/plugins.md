@@ -59,6 +59,7 @@
 | `tools` | 声明给模型的工具；每个都会变成 `plugin_<id>_<tool>`（单项可带 `topic`，留空 = 插件 id） |
 | `menus` | 主窗口工具栏的菜单：每项打开插件给的地址，或窗口已有的其他打开动作（见「工具栏菜单」） |
 | `config_page` | 自带设置页面时的 HTML 文件名（否则用 schema 表单） |
+| `page_connect` | 自带页面允许连的 loopback 服务（最多 4 条，如 `http://127.0.0.1:8766`） |
 
 清单损坏不会拖垮整个加载：这个插件变成管理器「无法加载的清单」里的一条，其它插件照常工作。
 
@@ -122,29 +123,35 @@ node -> {"type":"reply","id":"r1","ok":false,"error":"失败原因"}
 
 ## 设置
 
-两种方式二选一：
+两种方式，页面优先——两者同时声明时管理器打开页面，表单仍负责默认值与校验：
 
 | 方式 | 做法 | 界面 |
 | --- | --- | --- |
-| 声明式表单 | 放一个 `config.schema.yaml`（`sections[] → fields[]`） | 管理器按下表的字段类型渲染，支持 `default`、`required`、`min` / `max` / `step` / `max_length` / `max_items`、`options`、`advanced`、`reveal_when`、`presentation` |
-| 自带页面 | 清单里写 `config_page` 指向插件目录里的 HTML | 主窗口模态框内嵌该页面（工具栏 `page` 动作或管理器设置区打开） |
+| 自带页面（首选） | 清单里写 `config_page` 指向插件目录里的 HTML | 主窗口模态框内嵌该页面（工具栏 `page` 动作或管理器设置区打开）；布局、流程和按钮由页面自己定 |
+| 声明式表单 | 放一个 `config.schema.yaml`（`sections[] → fields[]`），只有几个平铺字段时才用 | 管理器按下表的字段类型渲染，支持 `default`、`required`、`min` / `max` / `step` / `max_length` / `max_items`、`options`、`advanced`、`reveal_when`、`presentation` |
 
 ### 自带页面（`config_page`）
 
-`config_page` 指向插件目录内的 `.html` / `.htm` 文件（相对路径，越出插件目录的路径会被拒绝）。页面在 `<iframe sandbox="allow-scripts">` 里打开：不透明源，没有父文档、没有应用存储、没有 Tauri IPC；每个响应都把 CSP 钉在插件目录自身——同目录的样式表 / 脚本 / 图片能加载，网络不能。`config.yaml` 从不通过该通道提供，密钥只以掩码形式经下面的消息桥抵达页面。
+`config_page` 指向插件目录内的 `.html` / `.htm` 文件（相对路径，越出插件目录的路径会被拒绝）。页面在 `<iframe sandbox="allow-scripts">` 里打开：不透明源，没有父文档、没有应用存储、没有 Tauri IPC；每个响应都把 CSP 钉在插件目录自身——同目录的样式表 / 脚本 / 图片能加载，网络只放行清单里 `page_connect` 声明的 loopback 服务（见下）。`config.yaml` 从不通过该通道提供，密钥只以掩码形式经下面的消息桥抵达页面。
+
+**连自己的服务**：设置页通常要和插件已在跑的服务说话（状态、登录、预览）。`page_connect` 就是这条许可：最多四条 `scheme://host:port`，只接受 loopback 主机（`127.0.0.1`、`localhost`、`[::1]`）、必须显式写端口、不能带路径或凭据——它们被加进 frame 的 `connect-src`，其余一律不开；`http` / `https` / `ws` / `wss` 都允许。不合格的条目会被丢掉并出现在诊断里，所以"改了还是不通"通常是那里写错了。
+
+放行之后仍有两个坑：frame 的源是不透明的，`fetch` 带的是 `Origin: null`，JSON 请求体还会触发预检——服务端必须回 `OPTIONS` 并带上 `Access-Control-Allow-Origin: *`；`WebSocket` 完全不受 CORS 约束（只看 CSP 与你自己服务端的校验），所以 `ws://` 是最短路径。地址会随 `values` 消息以 `connect` 字段下发，页面不要写死端口。
 
 页面用带 `"plugin-page"` 标签的 `postMessage` 与宿主通信：
 
 | 方向 | 消息 | 含义 |
 | --- | --- | --- |
 | 页面 → 应用 | `{"tag":"plugin-page","type":"ready"}` | 页面就绪，应用回一条 `values` |
-| 应用 → 页面 | `{"tag":"plugin-page","type":"values","values":{…},"secrets":["token"],"theme":"dark","tokens":{…}}` | 生效中的设置、被掩码的密钥键、主题及其 CSS 自定义属性 |
+| 应用 → 页面 | `{"tag":"plugin-page","type":"values","values":{…},"secrets":["token"],"connect":["http://127.0.0.1:8766"],"theme":"dark","tokens":{…}}` | 生效中的设置、被掩码的密钥键、可连的 loopback 服务、主题及其 CSS 自定义属性 |
 | 页面 → 应用 | `{"tag":"plugin-page","type":"save","values":{…}}` | 校验并保存（与表单同一套规则） |
 | 应用 → 页面 | `{"tag":"plugin-page","type":"saved","ok":true}` 或 `{…,"ok":false,"errors":[{"key":"…","message":"…"}]}` | 保存结果 |
+| 页面 → 应用 | `{"tag":"plugin-page","type":"call","id":"1","tool":"status","args":{…}}` | 调用本插件自己的工具（清单 `tools` 里声明过的名字），应用回一条 `result` |
+| 应用 → 页面 | `{"tag":"plugin-page","type":"result","id":"1","ok":true,"value":…}` 或 `{…,"ok":false,"error":"…"}` | 工具返回，按 `id` 对上；调用串行执行，按页面发送的顺序 |
 | 应用 → 页面 | `{"tag":"plugin-page","type":"theme","theme":"light","tokens":{…}}` | 模态框打开期间主题 / 配色切换 |
 | 页面 → 应用 | `{"tag":"plugin-page","type":"close"}` | 关闭模态框 |
 
-`secret` 字段到达页面时是掩码并列在 `secrets` 里；原样回传掩码表示"保持不变"，空串表示清空。页面若自行导航离开，模态框会关闭。
+`secret` 字段到达页面时是掩码并列在 `secrets` 里；原样回传掩码表示"保持不变"，空串表示清空。页面若自行导航离开，模态框会关闭。`call` 只能调本清单声明的工具，碰不到别的插件。
 
 **样式**：frame 是独立文档，应用的样式表不会进入页面（页面的规则也不会影响应用），reset、字体、布局要自带；但 `color-scheme` 会继承进 frame，frame 底下的表面颜色也是应用的——所以不要写死十六进制颜色，也不要假设白底。把 `values` / `theme` 消息里的 `tokens`（应用自己的 CSS 自定义属性，实时读取）逐个 `setProperty` 挂到 `:root`，用 `var(--c-bg)`、`var(--c-text)`、`var(--c-muted)`、`var(--c-surface)`、`var(--c-border)`、`var(--c-accent)`、`var(--c-on-accent)`、`var(--fig-font)` 等；并把 `message.theme` 设到 `document.documentElement.style.colorScheme`，原生控件和滚动条才会跟着换。
 
@@ -287,6 +294,7 @@ send({ type: "event", topic: "ipc/call",
 
 ```json
 {
+  "config_page": "page.html",
   "menus": [
     {
       "label": "Dashboard",
@@ -301,7 +309,7 @@ send({ type: "event", topic: "ipc/call",
       "items": [
         { "label": "最新报告", "action": { "type": "file", "path": "reports/latest.html", "mode": "reveal" } },
         { "label": "工具面板", "action": { "type": "panel", "panel": "tools" } },
-        { "label": "设置", "action": { "type": "plugin" } }
+        { "label": "设置", "action": { "type": "page" } }
       ]
     }
   ]
@@ -309,7 +317,7 @@ send({ type: "event", topic: "ipc/call",
 ```
 
 - 只有一个 `items` 的菜单就是普通工具栏按钮，点击直接执行；多个 `items` 打开下拉列表（按钮上带 `⌄` 箭头）。
-- `action.type` 是一个闭合集合：`url`（外部地址，仅 `http(s)`，后端再次校验）、`panel`（主窗口侧栏：`settings` / `skills` / `history` / `tools` / `mcp` / `agents`）、`file`（工作区文件，`mode` 为 `open`（默认）或 `reveal`，后端沙箱校验）、`plugin`（在插件管理器打开本插件设置）、`page`（在主窗口模态框打开本插件自带的 `config_page`；清单没有声明 `config_page` 时该项被丢弃）。
+- `action.type` 是一个闭合集合：`page`（在主窗口模态框打开本插件自带的 `config_page`——**声明了 `config_page` 时，设置入口就给这个**；清单没声明时该项被丢弃）、`plugin`（在插件管理器打开本插件设置——没有自带页面时的回退，也是改清单 / IPC / 实例的地方）、`url`（外部地址，仅 `http(s)`，后端再次校验）、`panel`（主窗口侧栏：`settings` / `skills` / `history` / `tools` / `mcp` / `agents`）、`file`（工作区文件，`mode` 为 `open`（默认）或 `reveal`，后端沙箱校验）。
 - `label` 必填（空标签丢弃该项），`title` 是悬停提示，`icon` 取固定集合 `link` / `globe` / `book` / `settings` / `file` / `history` / `tools` / `robot` / `plug`（其他值用插件图标）。上限：每个插件 8 个菜单、每个菜单 16 项、标签 40 字符。
 - 工具栏里最多直接显示 3 个菜单，其余从开始就折叠；宽度不够时把放不下的菜单和内置工具按顺序收进 `⋯` 折叠卡片（只列被折叠的项：折叠的内置工具 / 插件菜单，不重复行内内容），文字保留到纯图标行已占可用宽度 80% 才改显示图标，整个工具集因此始终一键可达；过长标签以省略号截断，完整文字在悬停提示里；内置「历史 / 设置」永不被挤出，也不会出现在折叠卡片里。跨所有插件的菜单总数上限 32。
 - 下拉浮在工具栏之上、挂在窗口层（`Portal` + 固定定位）：与按钮右对齐、窄窗口里向内夹取、窗口太矮时向上翻并在面板内滚动，不会被工具栏自身按宽度重排裁掉。

@@ -31,6 +31,8 @@ export interface PluginPageView {
   values: Record<string, unknown>;
   /** Keys whose value is masked; echoing the mask keeps the stored one. */
   secrets: string[];
+  /** Loopback services this page may reach (`page_connect`), normalised. */
+  connect: string[];
 }
 
 /** One clickable entry inside a toolbar menu. */

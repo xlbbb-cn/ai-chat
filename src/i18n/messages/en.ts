@@ -1622,7 +1622,7 @@ const en = {
         "The folder name is the plugin id; everything lives inside it.",
       manifest: "2 · Manifest",
       manifestBody:
-        "plugin.json declares runtime, entry and tools (plugin_<id>_<tool>).",
+        "plugin.json declares runtime, entry, tools (plugin_<id>_<tool>) and toolbar menus (menus).",
       protocol: "3 · Protocol",
       protocolBody:
         "Line-delimited JSON on stdin and stdout; reply with the same id.",
@@ -1631,7 +1631,7 @@ const en = {
         "`service` with `managed: true` is started by the app, which hands it PLUGIN_LINK_ADDRESS and PLUGIN_LINK_TOKEN to dial; without it, start the process yourself and copy the endpoint info.",
       settings: "5 · Settings page",
       settingsBody:
-        "config.schema.yaml becomes this form; values are saved and pushed live.",
+        "Start with your own page (config_page: HTML plus the postMessage bridge, layout and buttons of your own); only for a few plain fields does config.schema.yaml become this form, with saves pushed live.",
       agent:
         "In self-evolution mode the agent builds the whole folder for you.",
     },

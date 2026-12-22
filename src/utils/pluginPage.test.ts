@@ -14,7 +14,7 @@ import {
 } from "./pluginPage";
 
 describe("parsePluginPageRequest", () => {
-  it("reads the three requests the page may send", () => {
+  it("reads the four requests the page may send", () => {
     expect(parsePluginPageRequest({ tag: PLUGIN_PAGE_TAG, type: "ready" })).toEqual({
       type: "ready",
     });
@@ -28,6 +28,25 @@ describe("parsePluginPageRequest", () => {
         values: { timezone: "UTC" },
       }),
     ).toEqual({ type: "save", values: { timezone: "UTC" } });
+    expect(
+      parsePluginPageRequest({
+        tag: PLUGIN_PAGE_TAG,
+        type: "call",
+        id: "7",
+        tool: "status",
+        args: { deep: true },
+      }),
+    ).toEqual({ type: "call", id: "7", tool: "status", args: { deep: true } });
+  });
+
+  it("reads a call, tolerating a missing id but never a missing tool", () => {
+    expect(
+      parsePluginPageRequest({ tag: PLUGIN_PAGE_TAG, type: "call", tool: "status" }),
+    ).toEqual({ type: "call", id: "", tool: "status", args: undefined });
+    expect(parsePluginPageRequest({ tag: PLUGIN_PAGE_TAG, type: "call", id: "1" })).toBeNull();
+    expect(
+      parsePluginPageRequest({ tag: PLUGIN_PAGE_TAG, type: "call", id: "1", tool: "x", args: [1] }),
+    ).toBeNull();
   });
 
   it("ignores anything without our tag", () => {

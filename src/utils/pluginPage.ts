@@ -12,6 +12,10 @@
  * - frame → parent `save {values}` — the parent validates and persists through
  *   `save_plugin_config` (the command every other settings surface uses) and
  *   answers `saved {ok}` or `saved {ok: false, errors}`.
+ * - frame → parent `call {id, tool, args}` — run one of the plugin's own tools
+ *   (`call_plugin_page_tool`); the parent answers `result {id, ok, value}` or
+ *   `result {id, ok: false, error}`, one call at a time. This is how a page
+ *   acts — probe a connection, start a login — without needing a network.
  * - frame → parent `close` — the parent closes the modal.
  * - parent → frame `values {values, secrets, theme, tokens}` — sent on `ready`
  *   and again when the app's theme or palette changes, so a page can follow it
@@ -34,6 +38,7 @@ export interface PluginPageError {
 export type PluginPageRequest =
   | { type: "ready" }
   | { type: "save"; values: Record<string, unknown> }
+  | { type: "call"; id: string; tool: string; args?: Record<string, unknown> }
   | { type: "close" };
 
 /** What the host answers with (or pushes on a theme change). */
@@ -42,9 +47,13 @@ export type PluginPageReply =
       type: "values";
       values: Record<string, unknown>;
       secrets: string[];
+      /** Loopback services the page may reach (`page_connect`). */
+      connect: string[];
       theme: "light" | "dark";
       tokens: Record<string, string>;
     }
+  | { type: "result"; id: string; ok: true; value: unknown }
+  | { type: "result"; id: string; ok: false; error: string }
   | { type: "theme"; theme: "light" | "dark"; tokens: Record<string, string> }
   | { type: "saved"; ok: true }
   | { type: "saved"; ok: false; errors: PluginPageError[] };
@@ -66,7 +75,14 @@ export function pluginPageMessage(
  */
 export function parsePluginPageRequest(data: unknown): PluginPageRequest | null {
   if (!data || typeof data !== "object") return null;
-  const message = data as { tag?: unknown; type?: unknown; values?: unknown };
+  const message = data as {
+    tag?: unknown;
+    type?: unknown;
+    values?: unknown;
+    id?: unknown;
+    tool?: unknown;
+    args?: unknown;
+  };
   if (message.tag !== PLUGIN_PAGE_TAG) return null;
   switch (message.type) {
     case "ready":
@@ -77,6 +93,28 @@ export function parsePluginPageRequest(data: unknown): PluginPageRequest | null 
       const values = message.values;
       if (!values || typeof values !== "object" || Array.isArray(values)) return null;
       return { type: "save", values: values as Record<string, unknown> };
+    }
+    case "call": {
+      if (typeof message.tool !== "string" || !message.tool) return null;
+      const args = message.args;
+      if (
+        args !== undefined &&
+        (typeof args !== "object" || args === null || Array.isArray(args))
+      ) {
+        return null;
+      }
+      // An id the page forgot is tolerated (the reply carries an empty one); a
+      // tool it forgot is not, since there would be nothing to run.
+      const id =
+        typeof message.id === "string" || typeof message.id === "number"
+          ? String(message.id)
+          : "";
+      return {
+        type: "call",
+        id,
+        tool: message.tool,
+        args: args as Record<string, unknown> | undefined,
+      };
     }
     default:
       return null;

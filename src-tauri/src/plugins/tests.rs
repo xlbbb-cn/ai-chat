@@ -289,7 +289,7 @@ fn page_url_and_policy_share_one_origin() {
         page::page_url("tok", "ui/page.html"),
         format!("{origin}/tok/ui/page.html")
     );
-    let csp = page::page_csp();
+    let csp = page::page_csp(&[]);
     assert!(
         csp.starts_with(&format!("default-src {origin}")),
         "csp: {csp}"
@@ -298,6 +298,81 @@ fn page_url_and_policy_share_one_origin() {
     // The sandbox drops `allow-same-origin`, so the frame's origin is opaque
     // and `'self'` would match nothing there.
     assert!(!csp.contains("'self'"), "csp: {csp}");
+}
+
+/// With no `page_connect`, the policy is byte for byte what it always was:
+/// the allowlist widens `connect-src` and nothing else, so a plugin that asks
+/// for no service keeps the frame shut.
+#[test]
+fn page_policy_is_unchanged_without_page_connect() {
+    let origin = page::page_origin();
+    let expected = [
+        format!("default-src {origin}"),
+        format!("script-src {origin} 'unsafe-inline'"),
+        format!("style-src {origin} 'unsafe-inline'"),
+        format!("img-src {origin} data: blob:"),
+        format!("media-src {origin} data: blob:"),
+        format!("font-src {origin} data:"),
+        format!("connect-src {origin}"),
+        format!("base-uri {origin}"),
+        "form-action 'none'".to_string(),
+        "frame-src 'none'".to_string(),
+        "object-src 'none'".to_string(),
+    ]
+    .join("; ");
+    assert_eq!(page::page_csp(&[]), expected);
+    // An entry that does not survive normalisation must not widen it either.
+    assert_eq!(
+        page::page_csp(&["https://example.com:443".to_string()]),
+        expected
+    );
+}
+
+/// `page_connect` is a security boundary: loopback host, explicit port, no
+/// path — and what it keeps is normalised, deduplicated and capped.
+#[test]
+fn page_connect_keeps_loopback_services_only() {
+    let (accepted, rejected) = page::page_connects(&[
+        "http://127.0.0.1:8766".to_string(),
+        // A trailing slash is the same address, not a second one.
+        "http://127.0.0.1:8766/".to_string(),
+        "WS://LocalHost:8767".to_string(),
+        "ws://[::1]:8767".to_string(),
+        "https://example.com:443".to_string(),
+        "http://127.0.0.1".to_string(),
+        "http://localhost:8766/api".to_string(),
+        "file:///etc/passwd".to_string(),
+        "ftp://127.0.0.1:21".to_string(),
+        "http://user@127.0.0.1:80".to_string(),
+        "http://127.0.0.1:0".to_string(),
+    ]);
+    assert_eq!(
+        accepted,
+        vec![
+            "http://127.0.0.1:8766".to_string(),
+            "ws://localhost:8767".to_string(),
+            "ws://[::1]:8767".to_string(),
+        ]
+    );
+    assert_eq!(rejected.len(), 7, "every refusal carries a reason: {rejected:?}");
+    let expected = format!(
+        "connect-src {} http://127.0.0.1:8766 ws://localhost:8767 ws://[::1]:8767",
+        page::page_origin()
+    );
+    assert!(page::page_csp(&accepted).contains(&expected));
+    // Nothing in an entry can smuggle policy text of its own.
+    let (injected, _) = page::page_connects(&["http://127.0.0.1:8766; script-src *".to_string()]);
+    assert!(injected.is_empty(), "injected: {injected:?}");
+    // Past the cap the rest is reported, not silently dropped.
+    let (many, capped) = page::page_connects(&[
+        "http://127.0.0.1:1".to_string(),
+        "http://127.0.0.1:2".to_string(),
+        "http://127.0.0.1:3".to_string(),
+        "http://127.0.0.1:4".to_string(),
+        "http://127.0.0.1:5".to_string(),
+    ]);
+    assert_eq!(many.len(), page::MAX_PAGE_CONNECTS);
+    assert_eq!(capped.len(), 1);
 }
 
 /// The panel saves a *section*, so what lands on disk must keep everything the
@@ -1057,6 +1132,35 @@ fn the_creation_manual_menus_example_parses() {
         .items
         .iter()
         .any(|item| matches!(item.action, PluginMenuAction::File { .. }))));
+    // The example's settings item is `page`, so the manifest has to declare
+    // `config_page` for the sanitiser to keep it.
+    assert!(menus.iter().any(|menu| menu
+        .items
+        .iter()
+        .any(|item| matches!(item.action, PluginMenuAction::Page))));
+}
+
+/// The settings UI starts from `config_page`: the manual leads with the page
+/// section, and the schema example stays inside the form section (the settings
+/// example test reads the first `yaml` fence in the manual).
+#[test]
+fn the_creation_manual_leads_with_the_settings_page() {
+    let manual = crate::prompt::plugin_manual();
+    let page = manual
+        .find("### Own page (`config_page`)")
+        .expect("the manual carries the page section");
+    let form = manual
+        .find("### Generated form (`config.schema.yaml`)")
+        .expect("the manual carries the form section");
+    assert!(
+        page < form,
+        "config_page is the first choice, so its section comes first"
+    );
+    let example = manual.find("```yaml").expect("the schema example");
+    assert!(
+        form < example,
+        "the yaml example belongs to the form section, not the page section"
+    );
 }
 
 // ─── Host environment mount ──────────────────────────────────────────────────

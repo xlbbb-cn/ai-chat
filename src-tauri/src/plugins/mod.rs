@@ -170,6 +170,7 @@ impl Default for PluginManifest {
             managed: false,
             config_schema: String::new(),
             config_page: String::new(),
+            page_connect: Vec::new(),
             converters: Vec::new(),
             menus: Vec::new(),
             ipc: bridge::IpcPolicy::default(),
@@ -242,9 +243,12 @@ pub enum PluginMenuAction {
         #[serde(default)]
         mode: String,
     },
-    /// Open this plugin's settings page in the plugin manager.
+    /// Open this plugin's settings in the plugin manager — the fallback when the
+    /// plugin ships no `config_page`, and where the manifest and the instances
+    /// are edited.
     Plugin,
-    /// Open this plugin's own page (`config_page`) in a modal.
+    /// Open this plugin's own page (`config_page`) in a modal — the settings
+    /// entry to give a plugin that declares one.
     Page,
 }
 
@@ -352,6 +356,12 @@ pub struct PluginManifest {
     /// more than a form. The schema still owns values and validation.
     #[serde(default)]
     pub config_page: String,
+    /// Loopback services that page may reach: `http://127.0.0.1:8766`,
+    /// `ws://127.0.0.1:8766`. The page's CSP names exactly this list, so a
+    /// settings page can talk to the service it belongs to without the frame
+    /// gaining a way off the machine (`page::page_connects` normalises it).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub page_connect: Vec<String>,
     /// Document formats this plugin converts for `@file` mentions
     /// (`doc_mentions.rs`): whatever it can read — `.epub`, `.rtf`, a scanner
     /// format of your own. Empty for a plugin that only exposes tools.
@@ -815,6 +825,30 @@ pub fn load_plugins(workspace: &Path) -> PluginRegistry {
             });
             continue;
         }
+        // `page_connect` is a security boundary, so it is normalised once
+        // here: whatever the file says, the manifest keeps only loopback
+        // entries with an explicit port, and each dropped entry becomes a
+        // diagnostic instead of vanishing silently (`page::page_connects`).
+        let (connects, rejected) = page::page_connects(&manifest.page_connect);
+        for reason in rejected {
+            registry.issues.push(PluginIssue {
+                dir: dir.to_string_lossy().to_string(),
+                error: reason,
+            });
+        }
+        manifest.page_connect = connects;
+        // `page_connect` is a security boundary, so it is normalised once
+        // here: whatever the file says, the manifest keeps only loopback
+        // entries with an explicit port, and each dropped entry becomes a
+        // diagnostic instead of vanishing silently (`page::page_connects`).
+        let (connects, rejected) = page::page_connects(&manifest.page_connect);
+        for reason in rejected {
+            registry.issues.push(PluginIssue {
+                dir: dir.to_string_lossy().to_string(),
+                error: reason,
+            });
+        }
+        manifest.page_connect = connects;
         if registry.plugins.len() >= MAX_PLUGINS {
             registry.issues.push(PluginIssue {
                 dir: dir.to_string_lossy().to_string(),

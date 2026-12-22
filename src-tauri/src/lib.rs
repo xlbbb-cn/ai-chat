@@ -1650,6 +1650,8 @@ pub fn run() {
         ipc::plugins_config::list_ipc_capabilities,
         ipc::plugins_config::get_plugin_config,
         ipc::plugins_config::get_plugin_page,
+        ipc::plugins_config::call_plugin_page_tool,
+        ipc::plugins_config::call_plugin_page_tool,
         ipc::plugins_config::save_plugin_config,
         ipc::plugins_config::reset_plugin_config,
             // App shell: folders, backups, PDF export, window/instance actions.

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getPluginPage, savePluginConfig } from "../api";
+import { callPluginPageTool, getPluginPage, savePluginConfig } from "../api";
 import type { PluginPageView } from "../types";
 import { useI18n } from "../i18n";
 import { FontAwesomeIcon, faXmark } from "../icons";
@@ -40,6 +40,10 @@ export function PluginPageModal({ pluginId, onClose }: Props) {
   // they read the page through a ref instead of a stale closure.
   const pageRef = useRef<PluginPageView | null>(null);
   const loadsRef = useRef(0);
+  // `call` messages run one at a time, in the order the page asked: a settings
+  // page has no reason to flood its own plugin, and serialising keeps replies
+  // matched by id rather than by luck.
+  const pendingRef = useRef<Promise<void>>(Promise.resolve());
   pageRef.current = page;
 
   useEffect(() => {
@@ -75,6 +79,7 @@ export function PluginPageModal({ pluginId, onClose }: Props) {
         type: "values",
         values: view.values,
         secrets: view.secrets,
+        connect: view.connect,
         theme: currentTheme(),
         tokens: readFigureTokens(document.documentElement),
       }),
@@ -97,6 +102,26 @@ export function PluginPageModal({ pluginId, onClose }: Props) {
       if (!request) return;
       if (request.type === "ready") {
         postValues();
+        return;
+      }
+      if (request.type === "call") {
+        const { id, tool, args } = request;
+        pendingRef.current = pendingRef.current
+          .then(() => callPluginPageTool(pluginId, tool, args))
+          .then(
+            (value) => {
+              if (!cancelled) {
+                reply(pluginPageMessage({ type: "result", id, ok: true, value }));
+              }
+            },
+            (err: unknown) => {
+              if (!cancelled) {
+                reply(
+                  pluginPageMessage({ type: "result", id, ok: false, error: String(err) }),
+                );
+              }
+            },
+          );
         return;
       }
       if (request.type === "close") {

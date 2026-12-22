@@ -87,8 +87,9 @@ impl Manual {
             ),
             Manual::CreatePlugin => (
                 "Plugin creation",
-                "plugin folder + `plugin.json`, the stdio protocol, service attach and \
-                 `config.schema.yaml` — read before writing a plugin",
+                "plugin folder + `plugin.json`, the stdio protocol, service attach, toolbar \
+                 menus and the settings page (`config_page` first, `config.schema.yaml` for \
+                 a few plain fields) — read before writing a plugin",
             ),
             Manual::PythonPortability => (
                 "Language and portability",
