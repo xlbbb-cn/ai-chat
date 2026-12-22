@@ -322,8 +322,8 @@ export function mentionUnitKey(
  * Ask the backend which extensions it can convert right now and adopt the
  * answer — built-ins plus whatever an enabled parser plugin declared.
  *
- * Called at startup and when the user returns from the plugin manager window
- * (which runs in its own webview and may have installed or disabled a parser).
+ * Called at startup, on window focus and when the plugin manager modal closes
+ * (it may have installed or disabled a parser).
  * Failures are swallowed on purpose: the seeded built-ins stay valid, and a
  * missing plugin format costs one mention, not the composer.
  */

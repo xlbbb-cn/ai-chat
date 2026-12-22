@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { getConfig, openPluginManager, saveConfig } from "../api";
+import { getConfig, saveConfig } from "../api";
 import type { AppConfig, AutoAcceptKind, ConfirmKind } from "../types";
 import { useI18n, type MessageKey } from "../i18n";
 import {
@@ -16,6 +16,8 @@ import "./ToolsPanel.css";
 interface Props {
     onClose: () => void;
     onToolsChange: (tools: string[]) => void;
+    /** Open the main-window plugin manager modal (the button under the switch). */
+    onOpenPluginManager: () => void;
 }
 
 /** Tool ids with the message keys for their label / description. */
@@ -135,7 +137,7 @@ function sanitizeAutoAcceptKinds(values: readonly string[] | undefined): AutoAcc
     );
 }
 
-export function ToolsPanel({ onClose, onToolsChange }: Props) {
+export function ToolsPanel({ onClose, onToolsChange, onOpenPluginManager }: Props) {
     const { t } = useI18n();
     const [config, setConfig] = useState<AppConfig | null>(null);
     const [autoAcceptExpanded, setAutoAcceptExpanded] = useState(false);
@@ -407,8 +409,8 @@ export function ToolsPanel({ onClose, onToolsChange }: Props) {
             {/* The plugin system is a tool layer too: the switch decides whether
                 the model gets the plugin tool at all, so it belongs with the
                 tools it enables. The manager button sits at the end of the same
-                row — installing and configuring a plugin happens in its own
-                window. */}
+                row — installing and configuring a plugin happens in the manager
+                modal it opens. */}
             <div className="tools-footer-section tools-plugins-section">
                 <label className="tools-plugins-toggle">
                     <input
@@ -427,7 +429,7 @@ export function ToolsPanel({ onClose, onToolsChange }: Props) {
                     <button
                         type="button"
                         className="tools-plugins-manager"
-                        onClick={() => void openPluginManager().catch(console.error)}
+                        onClick={onOpenPluginManager}
                     >
                         <FontAwesomeIcon icon={faPlug} aria-hidden="true" />
                         {t("plugins.openManager")}

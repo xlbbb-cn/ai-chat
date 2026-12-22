@@ -61,8 +61,9 @@ src/                       # React 19 + TS frontend
                            # panels push: search, check, import),
                            # AgentMissionPanel, MonitorPanel, SecurityCheckCard,
                            # MarkdownPreview, ResumeStrip, TodoList,
-                           # PluginManagerPanel (with PluginField, one settings
-                           # control per schema kind),
+                           # PluginManagerModal + PluginManagerPanel (the
+                           # main-window manager dialog; PluginField, one
+                           # settings control per schema kind),
                            # ImageLightbox (the full-window view of one picture
                            # from a message), ToolCallGroup, Portal,
                            # TitleBar, Toolbar (with ToolbarMoreMenu, the ⋯
@@ -266,9 +267,7 @@ src-tauri/
                            #   clocks, truncation policies, slugify, lock recovery,
                            #   `walk_files(root, max_depth, skip)` (depth-limited,
                            #   sorted file walk; the caller owns the skip policy)
-  src/logger.rs            # file + println AppLogger (dated app-<date>.log; the
-                          #   plugin-manager window's [plugin-window] trace goes
-                          #   through it too, not to a temp file)
+  src/logger.rs            # file + println AppLogger (dated app-<date>.log)
   src/html_pdf.rs          # exports → PDF: headless Chromium (Edge/Chrome),
                            #   private profile per run, polls the file for %%EOF
   capabilities/default.json

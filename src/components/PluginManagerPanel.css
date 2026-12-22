@@ -1,42 +1,61 @@
 /**
- * Plugin manager window (PluginManagerPanel.tsx).
+ * Plugin manager modal (PluginManagerModal.tsx → PluginManagerPanel.tsx).
  *
- * A full document, not a panel inside the chat shell: the window is created on
- * demand from Settings and closed by its own title bar, so this file owns the
- * canvas. Everything is painted from the shared tokens (see App.css), which
- * `plugin-manager.tsx` sets from the config before the first frame.
+ * The panel fills the dialog sheet; the overlay and sheet geometry are
+ * declared here, the same pair as `.plugin-page-overlay` / `.plugin-page-modal`
+ * (PluginPageModal.css) — the Memory Monitor dialog cap below the titlebar.
+ * Everything is painted from the shared tokens (see App.css); the main window
+ * already carries the theme, so nothing here reads the config again.
  */
+
+/* A scrim below the titlebar and a capped sheet — the `.mission-monitor-*`
+   classes carry the same geometry, but their stylesheet ships with the lazily
+   loaded AgentsPanel chunk, so this file declares its own copy. */
+.plugin-manager-overlay {
+    position: fixed;
+    /* The titlebar is fixed above every overlay, so start below it — otherwise
+       the sheet's top border and header are hidden behind the window chrome. */
+    inset: var(--titlebar-h) 0 0 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+    z-index: 1000;
+    /* Modal backdrop (docs/agents/interface-design.md → Overlays and popups). */
+    background: rgba(128, 128, 128, 0.65);
+    -webkit-backdrop-filter: var(--glass-scrim-filter);
+    backdrop-filter: var(--glass-scrim-filter);
+    animation: fade-in 200ms ease;
+}
+
+.plugin-manager-modal {
+    display: flex;
+    flex-direction: column;
+    /* The monitor dialog cap: wide enough for the list + detail split, still a
+       dialog on a large window. */
+    width: min(1180px, 100%);
+    height: min(860px, 100%);
+    /* Flex items default to min-width/min-height: auto, which lets content push
+       the sheet past the viewport and clip its border. */
+    min-width: 0;
+    min-height: 0;
+    max-width: 100%;
+    max-height: 100%;
+    background: var(--c-bg);
+    border: 1px solid var(--c-border-i);
+    border-radius: var(--r-sm);
+    overflow: hidden;
+}
 
 .pm-root {
     display: flex;
     flex-direction: column;
-    height: 100vh;
+    height: 100%;
     min-height: 0;
-    background: var(--glass-canvas, var(--c-bg));
+    background: var(--c-bg);
     color: var(--c-body);
     font-family: inherit;
     font-size: 13px;
-}
-
-/* First paint before the theme is known, and the last resort when startup
-   throws: both must look like the window, never like a blank page. */
-.pm-boot {
-    background: var(--glass-canvas, var(--c-bg));
-}
-
-.pm-fatal {
-    margin: 24px;
-    padding: 16px 18px;
-    max-height: calc(100vh - 48px);
-    overflow: auto;
-    border: 1px solid var(--c-border);
-    border-radius: var(--r-sm);
-    background: var(--c-surface);
-    color: var(--c-body);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 12px;
-    line-height: 1.6;
-    white-space: pre-wrap;
 }
 
 /* ── Title row ─────────────────────────────────────────────── */
@@ -47,12 +66,15 @@
     gap: 8px;
 }
 
-/* ── "How to create a plugin" sheet ──────────────────────────────────────── */
+/* ── "How to create a plugin" sheet ────────────────────────────────────────
+   The sheets portal to `document.body`, outside the manager overlay, so their
+   z-index has to clear it (1000): a sheet below it would open behind the
+   dialog it belongs to. */
 
 .pm-sheet-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 40;
+    z-index: 1010;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -65,7 +87,7 @@
 /* ── Package import / export wait modal ──────────────────────────────────── */
 
 .pm-busy {
-    z-index: 50;
+    z-index: 1020;
 }
 
 .pm-busy-card {
@@ -115,7 +137,7 @@
    scrim as the wait modal; unlike it, this one closes on ×, Esc or scrim. */
 
 .pm-result {
-    z-index: 50;
+    z-index: 1020;
 }
 
 .pm-result-card {
@@ -300,31 +322,38 @@
 
 /* ── Header ──────────────────────────────────────────────────────────────── */
 
+/* The dialog header band (`.plugin-page-header` / `.monitor-header`): flat
+   panel fill, one hairline, title at 15px — the sheet already frames it. */
 .pm-header {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
-    gap: 16px;
-    padding: 18px 22px 14px;
+    gap: 12px;
+    flex-shrink: 0;
+    padding: 9px 12px;
+    /* No backdrop-filter: the bar sits on the opaque sheet fill. */
+    background: var(--c-panel);
     border-bottom: 1px solid var(--c-border);
 }
 
 .pm-heading h1 {
-    font-size: 19px;
+    margin: 0;
+    font-size: 15px;
     font-weight: 500;
     color: var(--c-text);
     letter-spacing: normal;
 }
 
 .pm-heading p {
-    margin-top: 4px;
-    font-size: 13px;
+    margin-top: 2px;
+    font-size: 12px;
     color: var(--c-muted);
-    line-height: 1.5;
+    line-height: 1.4;
 }
 
 .pm-header-actions {
     display: flex;
+    align-items: center;
     gap: 8px;
     flex-shrink: 0;
 }

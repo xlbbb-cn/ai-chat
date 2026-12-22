@@ -52,7 +52,6 @@ show_notify_card hide_notify_card focus_main_from_notify refresh_notify_backdrop
 dismiss_notify_card
 open_web_target open_workspace_target
 start_plugin stop_plugin reload_plugins clear_plugin_logs
-open_plugin_manager plugin_window_report
 run_injection_probe
 stop_serve_process cancel_timer snooze_timer
 reveal_update_file open_release_page

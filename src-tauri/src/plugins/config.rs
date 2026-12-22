@@ -1,4 +1,4 @@
-//! Per-plugin configuration for the plugin manager window.
+//! Per-plugin configuration for the plugin manager.
 //!
 //! A plugin ships a declarative schema (`config.schema.yaml`) next to its
 //! manifest; the manager renders it as a generic form, so a Rust, Node or
@@ -199,7 +199,7 @@ pub struct FormSection {
     pub fields: Vec<FormField>,
 }
 
-/// Everything the manager window needs to draw one plugin's settings.
+/// Everything the plugin manager needs to draw one plugin's settings.
 #[derive(Debug, Clone, Serialize)]
 pub struct ConfigForm {
     pub title: String,

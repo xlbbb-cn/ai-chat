@@ -86,7 +86,6 @@ ipc -> model_metadata
 ipc -> notify
 ipc -> open_target
 ipc -> pdf_mentions
-ipc -> platform
 ipc -> plugins
 ipc -> repo_import
 ipc -> secret

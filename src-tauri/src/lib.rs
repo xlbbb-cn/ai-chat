@@ -1646,8 +1646,6 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            ipc::plugins_config::open_plugin_manager,
-        ipc::plugins_config::plugin_window_report,
         ipc::plugins_config::get_plugin_manager_state,
         ipc::plugins_config::list_ipc_capabilities,
         ipc::plugins_config::get_plugin_config,

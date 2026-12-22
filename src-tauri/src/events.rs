@@ -44,8 +44,8 @@ pub fn emit<S: Serialize + Clone>(app: &AppHandle, name: &str, payload: S) {
     }
 }
 
-/// [`emit`] for one second window (`notify`, `plugin-manager`): that webview
-/// alone receives it, but the IPC bridge still sees it.
+/// [`emit`] for one second window (`notify`): that webview alone receives it,
+/// but the IPC bridge still sees it.
 pub fn emit_to<S: Serialize + Clone>(app: &AppHandle, target: &str, name: &str, payload: S) {
     match serde_json::to_value(&payload) {
         Ok(value) => {
@@ -133,10 +133,6 @@ pub const PLUGIN_LOG: &str = "plugin-log";
 /// One call through the plugin IPC bridge (`ipc/call` → `ipc/reply`), allowed
 /// or refused. Payload is `plugins::bridge::IpcRecord`.
 pub const PLUGIN_IPC: &str = "plugin-ipc";
-/// Preselect one plugin in the manager panel when it is opened from a plugin's
-/// row. A window-targeted event, not a broadcast.
-pub const PLUGIN_MANAGER_SELECT: &str = "plugin-manager-select";
-
 /// One streamed content delta of the user's own chat turn.
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatToken {

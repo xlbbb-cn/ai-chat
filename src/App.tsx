@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, laz
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, onPluginUi, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, loadSessionMessagePage, getActiveTodoList, newTurnId, listWorkspaceDirs, createWorkspaceFolder, getSessionSubWorkspace, getSessionEmbeddedRoles, listPlugins, onPluginState, openPluginManager, openWebTarget, openWorkspaceTarget } from "./api";
+import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, onPluginUi, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, loadSessionMessagePage, getActiveTodoList, newTurnId, listWorkspaceDirs, createWorkspaceFolder, getSessionSubWorkspace, getSessionEmbeddedRoles, listPlugins, onPluginState, openWebTarget, openWorkspaceTarget } from "./api";
 import type { SessionActivityView } from "./api";
 import type { EmbeddedRole } from "./types";
 import { applyChatBackground, applyGlassEffect, applyTheme } from "./utils/theme";
@@ -297,6 +297,9 @@ const HistoryPanel = lazy(() =>
 );
 const UpdatePanel = lazy(() =>
   import("./components/UpdatePanel").then((m) => ({ default: m.UpdatePanel })),
+);
+const PluginManagerModal = lazy(() =>
+  import("./components/PluginManagerModal").then((m) => ({ default: m.PluginManagerModal })),
 );
 const MarkdownPreview = lazy(() =>
   import("./components/MarkdownPreview").then((m) => ({ default: m.MarkdownPreview })),
@@ -1036,14 +1039,23 @@ export default function App() {
   const [useAgentsEnabled, setUseAgentsEnabled] = useState(false);
   /**
    * Plugin toolbar menus: the roster (for each plugin's `menus`) and the
-   * master switch (`plugins_enabled`). Refreshed on mount, on focus and when
-   * the plugin-state event fires, so installing a plugin in the manager window
-   * or toggling the switch in the Tools panel lands without a restart.
+   * master switch (`plugins_enabled`). Refreshed on mount, on focus, when the
+   * plugin-state event fires and when the plugin manager closes, so installing
+   * a plugin in the manager or toggling the switch in the Tools panel lands
+   * without a restart.
    */
   const [pluginViews, setPluginViews] = useState<PluginView[]>([]);
   const [pluginsEnabled, setPluginsEnabled] = useState(false);
   /** Plugin whose own settings page (`config_page`) the modal is showing. */
   const [pluginPageId, setPluginPageId] = useState<string | null>(null);
+  /**
+   * The plugin manager modal: `null` when closed, `{ pluginId }` when open —
+   * a plugin toolbar menu's `plugin` action names the plugin to preselect, the
+   * Tools panel's button passes `null`.
+   */
+  const [pluginManager, setPluginManager] = useState<{ pluginId: string | null } | null>(null);
+  /** Bumped when the manager closes, so the toolbar plugin menus re-read the roster. */
+  const [pluginRosterVersion, setPluginRosterVersion] = useState(0);
   /**
    * Automatic planning pass, read from the same orchestration config. Kept as
    * its own flag so a turn can run with sub-agents available but planning off.
@@ -1339,10 +1351,10 @@ export default function App() {
    * Adopt the backend's convertible-mention registry: the built-in converters
    * plus whatever an enabled parser plugin declared (`convertible_extensions`).
    *
-   * Re-read when the user comes back from the plugin manager, because plugins
-   * live in their own webview: installing a `.epub` parser there is invisible
-   * here until focus returns, and a format the backend can read must show up in
-   * the `@` popup without restarting the app.
+   * Re-read at startup, when the window regains focus and when the plugin
+   * manager modal closes (`closePluginManager`): installing a `.epub` parser
+   * there is invisible here until one of those happens, and a format the
+   * backend can read must show up in the `@` popup without restarting the app.
    */
   useEffect(() => {
     void refreshConvertibleExtensions();
@@ -4675,8 +4687,9 @@ export default function App() {
   /**
    * Adopt the plugin roster's toolbar menus (`PluginView.menus`), gated on the
    * plugin system's master switch. Same refresh cadence as the convertible
-   * extensions: mount, focus (throttled) and the `plugin-state` event, so a
-   * plugin installed or toggled in the manager window lands without a restart.
+   * extensions: mount, focus (throttled), the `plugin-state` event and the
+   * `pluginRosterVersion` bump when the manager modal closes, so a plugin
+   * installed or toggled there lands without a restart.
    */
   useEffect(() => {
     let cancelled = false;
@@ -4706,12 +4719,25 @@ export default function App() {
       window.removeEventListener("focus", onFocus);
       unlisten.then((fn) => fn()).catch(() => {});
     };
-  }, []);
+  }, [pluginRosterVersion]);
 
   const pluginMenus = useMemo(
     () => visiblePluginMenus(pluginViews, pluginsEnabled),
     [pluginViews, pluginsEnabled],
   );
+
+  /**
+   * Close the plugin manager modal and re-read what a session in it can have
+   * changed: the convertible extensions (the `@` popup) and the plugin toolbar
+   * menus, whose roster bump re-runs their load effect. Before the modal, the
+   * manager was its own webview and the window focus that followed its close
+   * did this.
+   */
+  const closePluginManager = useCallback(() => {
+    setPluginManager(null);
+    void refreshConvertibleExtensions();
+    setPluginRosterVersion((version) => version + 1);
+  }, []);
 
   /** Run one plugin menu action through the same open paths a click uses. */
   const runPluginMenu = useCallback(
@@ -4726,9 +4752,7 @@ export default function App() {
         openFile: (path, mode) => {
           void openWorkspaceTarget(path, mode).catch(fail);
         },
-        openPlugin: (id) => {
-          void openPluginManager(id).catch(fail);
-        },
+        openPlugin: (id) => setPluginManager({ pluginId: id }),
         openPage: (id) => setPluginPageId(id),
       };
       const what = runPluginMenuAction(pluginId, action, host);
@@ -7234,6 +7258,19 @@ export default function App() {
           />
         </Portal>
       )}
+      {/* The plugin manager — a main-window modal (the Memory Monitor dialog
+          geometry), not a separate webview. Opened by the Tools panel's button
+          and a plugin toolbar menu's `plugin` action. */}
+      {pluginManager && (
+        <Portal>
+          <Suspense fallback={null}>
+            <PluginManagerModal
+              pluginId={pluginManager.pluginId}
+              onClose={closePluginManager}
+            />
+          </Suspense>
+        </Portal>
+      )}
       {/* Settings — fullscreen page layered above the chat */}
       {sidebar === "settings" && (
         <Portal>
@@ -7347,6 +7384,7 @@ export default function App() {
               <SidebarPanel scrollable>
               <ToolsPanel
                 onClose={closeSidebar}
+                onOpenPluginManager={() => setPluginManager({ pluginId: null })}
                 onToolsChange={(tools) => {
                   setActiveToolCount(tools.length);
                   setTodosToolEnabled(isTodoToolSelected(tools));

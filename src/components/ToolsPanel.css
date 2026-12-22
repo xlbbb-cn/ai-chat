@@ -298,7 +298,8 @@
 /* ---- Plugin system ----
    The switch decides whether the model gets the plugin tool at all, so it sits
    with the tools it enables; the manager button shares its row at the trailing
-   end, because installing and configuring a plugin happens in its own window. */
+   end, because installing and configuring a plugin happens in the manager
+   modal it opens. */
 
 .tools-plugins-section {
     flex-direction: row;

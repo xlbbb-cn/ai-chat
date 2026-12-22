@@ -10,8 +10,7 @@
  *
  * A no-op in `tauri dev`: the menu is then the only way to Inspect, and the
  * file logger is debug-only too. Import it for its side effect (`import
- * "./utils/contextMenu";`) from every window entry — `main.tsx`, `notify.tsx`,
- * `plugin-manager.tsx`.
+ * "./utils/contextMenu";`) from every window entry — `main.tsx`, `notify.tsx`.
  */
 if (import.meta.env.PROD) {
   window.addEventListener("contextmenu", (event) => event.preventDefault(), {

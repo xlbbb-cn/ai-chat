@@ -36,7 +36,7 @@ pub const TOKEN_FILE: &str = ".link-token";
 /// How long a connection may take to send its hello line.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// What a plugin needs to dial the bus; also shown in the manager window.
+/// What a plugin needs to dial the bus; also shown in the plugin manager.
 #[derive(Debug, Clone, Serialize)]
 pub struct LinkEndpoint {
     pub protocol: String,

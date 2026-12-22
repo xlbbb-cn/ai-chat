@@ -205,7 +205,7 @@ impl Bridge {
         self.seq.fetch_add(1, Ordering::SeqCst)
     }
 
-    /// Put one audit record in the ring and show it in the manager window.
+    /// Put one audit record in the ring and show it in the plugin manager.
     ///
     /// The emit goes through `events::emit`, whose fan-out skips `plugin-ipc`:
     /// the bridge's own traffic must never be handed back to plugins, or one

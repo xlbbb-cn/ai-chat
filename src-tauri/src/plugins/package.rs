@@ -1038,9 +1038,9 @@ mod tests {
         assert!(load_plugins(&workspace).get("demo").is_some());
     }
 
-    /// The manager window reads `runtime` after a zip import; the field is
+    /// The plugin manager reads `runtime` after a zip import; the field is
     /// `None` until the IPC layer prepares the environment, and it is always
-    /// present on the wire so the window can tell "not checked" from "ready".
+    /// present on the wire so the panel can tell "not checked" from "ready".
     #[test]
     fn import_report_serializes_the_runtime_slot() {
         let workspace = workspace("runtime-slot");

@@ -20,7 +20,7 @@
 //!   writes the capability catalogue the model loads on its next turn. No
 //!   manifest field opens them.
 //! * **Audit.** Every call lands in the bridge ring as an [`IpcRecord`] and is
-//!   emitted as `plugin-ipc`, so the manager window can show what a plugin did.
+//!   emitted as `plugin-ipc`, so the plugin manager can show what a plugin did.
 //!   The bridge is not a sandbox — a plugin process already runs with the
 //!   user's privileges — it is the least-privilege, audited path.
 //!

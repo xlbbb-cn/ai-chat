@@ -1,10 +1,10 @@
 //! Manager-side host methods: the bus attach endpoint, per-plugin settings,
-//! and the state the plugin window renders.
+//! and the state the plugin manager renders.
 //!
-//! This is the backend half of the plugin panel. The window itself is a
-//! separate webview (`plugin-manager`, capability `plugin-manager.json`) opened
-//! from the tools panel; it only ever talks to the commands in
-//! `ipc/plugins.rs`, which forward to the methods below.
+//! This is the backend half of the plugin panel. The panel is a modal in the
+//! main window (`src/components/PluginManagerModal.tsx`); it only ever talks to
+//! the commands in `ipc/plugins.rs` and `ipc/plugins_config.rs`, which forward
+//! to the methods below.
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -182,7 +182,7 @@ impl PluginHost {
         }
     }
 
-    /// Settings page for the manager window.
+    /// Settings page for the plugin manager.
     pub fn config_view(&self, plugin: &Plugin) -> PluginConfigView {
         let page = page_of(plugin);
         let stored = config::load_values(&plugin.dir);

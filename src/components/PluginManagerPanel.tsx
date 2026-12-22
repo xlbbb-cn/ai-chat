@@ -2,9 +2,10 @@
  * The plugin manager: the plugin list, live instance state, bus traffic, logs
  * and one settings page per plugin.
  *
- * Runs in its own webview (`plugin-manager.html`). Everything it shows comes
- * from the four commands in `src-tauri/src/ipc/plugins_config.rs`; nothing here
- * talks to the bus directly — the window is a viewer over `PluginHost`.
+ * Rendered inside `PluginManagerModal`, a modal in the main window. Everything
+ * it shows comes from the commands in `src-tauri/src/ipc/plugins_config.rs`;
+ * nothing here talks to the bus directly — the panel is a viewer over
+ * `PluginHost`.
  *
  * Settings pages come in two shapes, both served as `PluginConfigView.mode`:
  * `schema` renders the generic form built from `config.schema.yaml`, `page`
@@ -166,10 +167,16 @@ function ipcPolicyFrom(draft: IpcDraft): PluginIpcPolicy {
     };
 }
 
-export function PluginManagerPanel() {
+interface Props {
+    /** Plugin to select on open — a plugin toolbar menu names its own. */
+    pluginId?: string | null;
+    onClose: () => void;
+}
+
+export function PluginManagerPanel({ pluginId = null, onClose }: Props) {
     const { t } = useI18n();
     const [state, setState] = useState<PluginManagerState | null>(null);
-    const [selected, setSelected] = useState<string | null>(null);
+    const [selected, setSelected] = useState<string | null>(pluginId);
     const [config, setConfig] = useState<PluginConfigView | null>(null);
     const [draft, setDraft] = useState<Record<string, unknown>>({});
     /** What the backend served: the baseline "unsaved changes" is measured from. */
@@ -178,7 +185,7 @@ export function PluginManagerPanel() {
     const [defaults, setDefaults] = useState<Record<string, unknown>>({});
     /** `null` until the user edits: an untouched section owes the backend nothing. */
     const [ipcDraft, setIpcDraft] = useState<IpcDraft | null>(null);
-    /** The bridge's method table: static, fetched once per window. */
+    /** The bridge's method table: static, fetched once per mount. */
     const [capabilities, setCapabilities] = useState<IpcCapabilityGroup[]>([]);
     /** What the plugin the last import installed can reach, shown under the notice. */
     const [importedIpc, setImportedIpc] = useState<PluginIpcPolicy | null>(null);
@@ -268,8 +275,14 @@ export function PluginManagerPanel() {
         void refresh();
     }, [refresh]);
 
+    // A plugin toolbar menu names the plugin it wants selected on open; an id
+    // the roster does not know is replaced by the first one in `refresh()`.
+    useEffect(() => {
+        if (pluginId) setSelected(pluginId);
+    }, [pluginId]);
+
     // Live updates: instance state flips and bus traffic. Cheap to listen to,
-    // and the window is only open while the user is looking at it.
+    // and the modal is only mounted while the user is looking at it.
     useEffect(() => {
         let disposed = false;
         const stops: Promise<UnlistenFn>[] = [
@@ -291,13 +304,6 @@ export function PluginManagerPanel() {
                     if (fresh.length === 0) return current;
                     return [...fresh, ...current].slice(0, BUS_LIMIT);
                 });
-            }),
-            // `open_plugin_manager` may name a plugin (Settings → a plugin's
-            // own entry point); an unknown id is ignored by the list refresh.
-            listen<string>("plugin-manager-select", (event) => {
-                if (!disposed && typeof event.payload === "string") {
-                    setSelected(event.payload);
-                }
             }),
         ];
         return () => {
@@ -637,8 +643,9 @@ export function PluginManagerPanel() {
         <div
             className="pm-root"
             onKeyDown={(event) => {
-                // Ctrl/Cmd+S is muscle memory; this is its own window, so the
-                // shortcut never shadows a browser's own save.
+                // Ctrl/Cmd+S is muscle memory; while the modal is open it is
+                // the surface the user works in, so the shortcut never
+                // shadows a browser's own save.
                 if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
                     event.preventDefault();
                     if (dirtyCount > 0 && busy === null) void handleSave();
@@ -714,6 +721,14 @@ export function PluginManagerPanel() {
                         disabled={busy !== null}
                     >
                         {t("plugins.reload")}
+                    </button>
+                    <button
+                        type="button"
+                        className="close-btn"
+                        onClick={onClose}
+                        aria-label={t("common.close")}
+                    >
+                        <FontAwesomeIcon icon={faXmark} />
                     </button>
                 </div>
             </header>

@@ -114,8 +114,8 @@ pub(crate) async fn convert_document_mention(
 /// unit its `#N` counts (the composer words the progress line from it).
 ///
 /// The frontend keeps its own copy (it gates the mention popup, which cannot
-/// await), refreshed at startup and when the user comes back from the plugin
-/// manager window.
+/// await), refreshed at startup, on window focus and when the plugin manager
+/// modal closes.
 #[tauri::command]
 pub(crate) fn convertible_extensions(
     state: State<'_, AppState>,

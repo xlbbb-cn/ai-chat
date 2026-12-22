@@ -7,7 +7,7 @@ The chain is fixed: the model calls a tool → the tool publishes on the **plugi
 | Where | What |
 | --- | --- |
 | Tools sidebar → **Plugin system** (at the bottom) | `config.plugins_enabled`, off by default. Only then does the model receive the `plugin` tool and every declared `plugin_<id>_<tool>` |
-| Tools sidebar → **Plugin manager** (the panel's last row) | Opens a **separate window** (not a section inside the settings sheet); the row is hidden while the plugin system is off |
+| Tools sidebar → **Plugin manager** (the panel's last row) | Opens the plugin manager as a **modal in the main window** (not a section inside the settings sheet); the row is hidden while the plugin system is off |
 | Inside the manager | Plugin list with a filter box, instance table, settings form, log tail, bus audit strip; the book icon next to the title opens "Creating a plugin", **Export** sits beside Start / Stop and **Import package** in the toolbar (see *Export and import*) |
 
 An externally started service plugin takes its **service endpoint** and **token** from **Copy endpoint info** in the toolbar (the token alone is in `.data/plugins/.link-token`); the manager no longer displays the pair, and a `managed` service gets it in its environment.
@@ -279,7 +279,7 @@ An `@file` mention is turned into Markdown *before* the turn is built, cached un
 - `@notes.rtf#2` calls the declared tool with `{path, extension, unit}`; the plugin opens the file itself, so the bytes never travel through the bus.
 - The reply is the text. `split` (default `"\n\n"`) cuts it into the units `#N` counts, and `unit` is the word the composer shows (a word it does not know is shown as written).
 - A **built-in always wins**: declaring `docx` does not replace the built-in reader, because `@report.docx` must mean the same thing on every machine.
-- The list reaches the composer through `convertible_extensions` — it refreshes at startup and when you come back from the plugin manager, so a new parser shows up in the `@` popup without a restart.
+- The list reaches the composer through `convertible_extensions` — it refreshes at startup, when the window regains focus and when the plugin manager closes, so a new parser shows up in the `@` popup without a restart.
 
 ## Toolbar menus
 

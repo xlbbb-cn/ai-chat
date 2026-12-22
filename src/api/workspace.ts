@@ -241,7 +241,7 @@ export async function convertibleExtensions(): Promise<ConvertibleExtension[]> {
  * The list is the backend registry (`doc_mentions.rs`): the four built-ins plus
  * every `converters` entry an enabled parser plugin declared. The composer keeps
  * a copy (`src/attachments.ts`, because the `@` popup cannot await) and re-reads
- * it at startup and on return from the plugin manager window.
+ * it at startup, on window focus and when the plugin manager modal closes.
  */
 export interface ConvertibleExtension {
   /** Extension, lowercase, no dot. */

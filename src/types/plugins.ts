@@ -207,7 +207,7 @@ export interface PluginLinkEndpoint {
   token: string;
 }
 
-/** Everything the plugin manager window renders in one shot. */
+/** Everything the plugin manager panel renders in one shot. */
 export interface PluginManagerState {
   plugins: PluginEntry[];
   instances: PluginInstanceView[];

@@ -18,7 +18,7 @@ import type {
   PluginBusRecord,
 } from "../types";
 
-/** Everything the plugin manager window needs to draw its first frame. */
+/** Everything the plugin manager panel needs to draw its first frame. */
 export async function getPluginManagerState(): Promise<PluginManagerState> {
   return invoke("get_plugin_manager_state");
 }
@@ -78,7 +78,7 @@ export async function savePluginIpc(
 
 /**
  * The bridge's method table, grouped by category. Static for the app version:
- * the panel fetches it once per window to draw the policy editor.
+ * the panel fetches it once per mount to draw the policy editor.
  */
 export async function listIpcCapabilities(): Promise<IpcCapabilityGroup[]> {
   return invoke("list_ipc_capabilities");
@@ -133,11 +133,6 @@ export async function getPluginBusRecords(
   limit = 24,
 ): Promise<PluginBusRecord[]> {
   return invoke("get_plugin_bus_records", { limit });
-}
-
-/** Open (or focus) the plugin manager window; `pluginId` preselects a plugin. */
-export async function openPluginManager(pluginId?: string): Promise<void> {
-  await invoke("open_plugin_manager", { pluginId: pluginId ?? null });
 }
 
 /** Instance state changed (started, ready, failed, exited). */
