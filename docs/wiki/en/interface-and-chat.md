@@ -24,8 +24,11 @@ Top toolbar:
 | Tools | Built-in tool toggles, auto-accept |
 | History | Search, favorite, archive, rename, delete sessions |
 | Settings | Appearance, API & Model, System Message, Advanced, Security, Run, Debug, About & Updates |
+| More tools (`⋯`) | Appears only while something is folded; the folded card lists exactly what was folded (folded built-in tools / plugin menus) — no repeat of the row, and no History or Settings |
 
 The small number next to a button is the number of enabled items (skills, MCP servers, tools, agents). The side-panel lists share one row language: transparent rows, inset hairlines, a hover fill, relative timestamps, and the orchestration rows folded behind a single disclosure — only **Enable mode** stays visible.
+
+The toolbar shrinks itself to its own available width: entries that no longer fit fold in this order — plugin menus → Tools → MCP → Skills → Agents — into the `⋯` folded card while the labels stay; the labels only go (icons only) once the bare icon row already fills 80% of the available width. Plugin menus are capped at three in the row; the rest fold from the start. History and Settings never fold, and New Chat keeps its label at every width. A plugin menu with several entries carries a `⌄` caret (it opens a dropdown); a single-entry menu is a plain button.
 
 ## Appearance and chat background
 

@@ -51,6 +51,10 @@ src/                       # React 19 + TS frontend
                            # in place — its `NotifyGate` plus the buttons
                            # (approval allow/deny, a one-question form's
                            # options), DOM-free + unit-tested
+  toolbarLayout.ts         # the toolbar row's width planner: labels → icons →
+                           # fold into the "more" panel (plugin menus → Tools →
+                           # MCP → Skills → Agents), DOM-free, tested in
+                           # `toolbarLayout.test.ts`
   components/              # ChatMessage, HistoryPanel, SettingsPanel,
                            # SkillsPanel, ToolsPanel, McpPanel, AgentsPanel,
                            # ImportPage (the second-level import page both
@@ -61,7 +65,8 @@ src/                       # React 19 + TS frontend
                            # control per schema kind),
                            # ImageLightbox (the full-window view of one picture
                            # from a message), ToolCallGroup, Portal,
-                           # TitleBar, RabbitFace (the one rabbit face — empty
+                           # TitleBar, Toolbar (with ToolbarMoreMenu, the ⋯
+                           # "more tools" panel), RabbitFace (the one rabbit face — empty
                            # state and notify card), DotMatrix (the React seat over the
                            # particle painter — running / thinking /
                            # background status lights)

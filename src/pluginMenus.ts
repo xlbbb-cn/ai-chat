@@ -44,6 +44,21 @@ export interface VisiblePluginMenu {
 export const MAX_TOOLBAR_MENUS = 32;
 
 /**
+ * How many plugin menus the toolbar row shows at most. The rest fold into the
+ * `⋯` card — the row stays fixed chrome plus at most three dynamic entries,
+ * however many menus the installed plugins declare.
+ */
+export const MAX_ROW_PLUGIN_MENUS = 3;
+
+/** Split the visible plugin menus into the row's entries and the folded rest. */
+export function splitRowPluginMenus<T>(menus: T[]): { row: T[]; folded: T[] } {
+  return {
+    row: menus.slice(0, MAX_ROW_PLUGIN_MENUS),
+    folded: menus.slice(MAX_ROW_PLUGIN_MENUS),
+  };
+}
+
+/**
  * The menus the toolbar should show: every enabled plugin's menus, in roster
  * order, when the plugin system is on. Returns `[]` when `pluginsEnabled` is
  * false, so the caller can render the group unconditionally.
@@ -72,58 +87,6 @@ export function visiblePluginMenus(
 /** Stable identity for one visible menu: its plugin and its position. */
 export function pluginMenuKey(entry: VisiblePluginMenu, index: number): string {
   return `${entry.pluginId}\u0000${index}`;
-}
-
-/** One menu's natural toolbar width, keyed by `pluginMenuKey`. */
-export interface ToolbarMenuSlot {
-  key: string;
-  width: number;
-}
-
-export interface ToolbarMenuFit {
-  /** Keys rendered as buttons directly in the toolbar. */
-  visible: string[];
-  /** Keys collapsed into the trailing "more" dropdown, in declaration order. */
-  overflow: string[];
-}
-
-/**
- * Decide which plugin menus the toolbar shows directly and which collapse into
- * its trailing "more" button.
- *
- * `budgetPx` is the room for the menu strip; the "more" button's own width is
- * passed separately so it is reserved only when something overflows. The rule
- * is a prefix: everything fits → all visible and no overflow; otherwise the
- * longest prefix that fits beside the "more" button stays visible and the rest
- * goes into the dropdown. A width of 0 (not measured yet) counts as fitting, so
- * a first pass never hides a menu it has not measured.
- */
-export function fitToolbarMenus(
-  slots: ToolbarMenuSlot[],
-  budgetPx: number,
-  moreWidthPx: number,
-  gapPx: number,
-): ToolbarMenuFit {
-  const n = slots.length;
-  if (n === 0) return { visible: [], overflow: [] };
-  const gap = Math.max(0, gapPx);
-  const total = slots.reduce((sum, slot) => sum + slot.width, 0) + gap * (n - 1);
-  if (total <= budgetPx) {
-    return { visible: slots.map((slot) => slot.key), overflow: [] };
-  }
-  const stripBudget = budgetPx - moreWidthPx - gap;
-  const visible: string[] = [];
-  let used = 0;
-  for (const slot of slots) {
-    const next = used + slot.width + (visible.length > 0 ? gap : 0);
-    if (next > stripBudget) break;
-    visible.push(slot.key);
-    used = next;
-  }
-  return {
-    visible,
-    overflow: slots.slice(visible.length).map((slot) => slot.key),
-  };
 }
 
 /** Gap between a toolbar button and its panel, and the panel's viewport margin. */
@@ -164,13 +127,12 @@ export interface ToolbarMenuPlacement {
 }
 
 /**
- * Where a plugin dropdown panel goes.
+ * Where a toolbar dropdown panel goes.
  *
- * The panels hang off `.plugin-menu-items`, which is `overflow: hidden` (it
- * clips the strip's transient overflow while the toolbar re-plans), so they
- * cannot be absolutely positioned inside it — they render into `document.body`
- * through `Portal` and are placed `fixed` against the viewport. Pure, so the
- * numbers are testable without a DOM.
+ * The panels hang off buttons inside `.toolbar-actions`, a row that re-plans
+ * its own widths, so they are not absolutely positioned inside it — they
+ * render into `document.body` through `Portal` and are placed `fixed` against
+ * the viewport. Pure, so the numbers are testable without a DOM.
  *
  * Right-aligned with the trigger but pulled back from the left edge of a
  * narrow window; it flips above only when the trigger is nearer the bottom

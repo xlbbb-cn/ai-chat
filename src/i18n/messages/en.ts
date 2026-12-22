@@ -57,8 +57,9 @@ const en = {
     toolbarTools: "Tools",
     toolbarHistory: "History",
     toolbarSettings: "Settings",
-    pluginMenus: "Plugin menus",
-    pluginMenusMore: "More plugin menus ({count})",
+    toolbarMore: "More tools",
+    toolbarMoreBuiltin: "Built-in tools",
+    toolbarMoreDynamic: "Dynamic tools",
     pluginMenuFailed: "Plugin menu failed: {error}",
 
     windowMinimize: "Minimize",

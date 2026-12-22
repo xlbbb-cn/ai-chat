@@ -52,7 +52,7 @@ import { ModelSelect } from "./components/ModelSelect";
 import { Portal } from "./components/Portal";
 import { SidebarPanel } from "./components/SidebarPanel";
 import { TitleBar } from "./components/TitleBar";
-import { PluginMenuGroup } from "./components/PluginMenuGroup";
+import { Toolbar } from "./components/Toolbar";
 import { PluginPageModal } from "./components/PluginPageModal";
 import { ChatNotice } from "./components/ChatNotice";
 import { RabbitFace } from "./components/RabbitFace";
@@ -159,18 +159,11 @@ import { contentToText } from "./utils/messageMarkdown";
 import {
   FontAwesomeIcon,
   faBrain,
-  faClockRotateLeft,
-  faGear,
   faPaperclip,
   faPenToSquare,
-  faPlug,
   faPrint,
-  faRobot,
-  faRotateRight,
-  faScrewdriverWrench,
   faSpinner,
   faStopwatch,
-  faWandMagicSparkles,
   faXmark,
 } from "./icons";
 import "./App.css";
@@ -647,7 +640,7 @@ const SIDEBAR_SHOWN = { opacity: 1, x: 0, pointerEvents: "auto" as const };
 const SIDEBAR_HIDDEN = { opacity: 0, x: -20, pointerEvents: "none" as const };
 
 export default function App() {
-  const { t, locale, setLocale } = useI18n();
+  const { t, setLocale } = useI18n();
   /** Spring physics must be off when the OS asks for reduced motion. */
   const reducedMotion = useReducedMotion();
   const veil = useStartupVeil();
@@ -893,8 +886,6 @@ export default function App() {
     setSessionId(nextSessionId);
   }, [resetEmbeddedAgents]);
   const [sidebar, setSidebar] = useState<Sidebar>(null);
-  /** Geometry of the toolbar's sliding selection fill (measured from the active button). */
-  const [toolbarIndicator, setToolbarIndicator] = useState<{ left: number; width: number } | null>(null);
   const [activeSkillIds, setActiveSkillIds] = useState<string[]>([]);
   /**
    * Per-workspace skill status (`<workspace>/.data/skills.status`): the
@@ -1202,7 +1193,6 @@ export default function App() {
    *  toggled imperatively — it tracks scroll position, not render state, so a
    *  class flip beats re-rendering the whole tree on every scroll event. */
   const toolbarRef = useRef<HTMLElement>(null);
-  const toolbarActionsRef = useRef<HTMLDivElement>(null);
   const inputAreaRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const inputRowRef = useRef<HTMLDivElement>(null);
@@ -2006,43 +1996,6 @@ export default function App() {
     observer.observe(el);
     return () => observer.disconnect();
   }, [syncScrollEdges]);
-
-  /**
-   * Sliding toolbar selection.
-   *
-   * One fill travels between the panel buttons instead of every `.active`
-   * button painting its own background. Geometry comes from the button, so a
-   * locale change or a count badge widening a button is picked up; closing the
-   * sidebar only fades the fill out, keeping its last position so reopening
-   * the same panel does not make it jump in from the left.
-   */
-  useLayoutEffect(() => {
-    const container = toolbarActionsRef.current;
-    if (!container) return;
-
-    const measure = () => {
-      const active = container.querySelector<HTMLButtonElement>(".toolbar-btn.active");
-      if (active) {
-        setToolbarIndicator({ left: active.offsetLeft, width: active.offsetWidth });
-      }
-    };
-
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(container);
-    container.querySelectorAll<HTMLButtonElement>(".toolbar-btn").forEach((button) => {
-      observer.observe(button);
-    });
-    return () => observer.disconnect();
-  }, [
-    sidebar,
-    locale,
-    activeAgentCount,
-    activeMcpCount,
-    activeSkillIds.length,
-    activeToolCount,
-    useAgentsEnabled,
-  ]);
 
   /**
    * Content width of the picker / thinking-depth / send group. This must be
@@ -7457,120 +7410,21 @@ export default function App() {
       {/* Main chat area */}
       <div className="chat-area" onClick={handleChatAreaClick}>
         {/* Toolbar */}
-        <header className="toolbar" ref={toolbarRef}>
-          <span className="app-title">
-            <button
-              className="toolbar-btn"
-              onClick={clearChat}
-              title={t("app.newChatTitle")}
-            >
-              <FontAwesomeIcon icon={faRotateRight} />
-              {t("app.newChat")}
-            </button>
-          </span>
-
-          <div className="toolbar-actions" ref={toolbarActionsRef}>
-            {toolbarIndicator && (
-              <span
-                className={`toolbar-selection${sidebar ? " visible" : ""}`}
-                aria-hidden="true"
-                style={{
-                  transform: `translateX(${toolbarIndicator.left}px)`,
-                  width: toolbarIndicator.width,
-                }}
-              />
-            )}
-            {/* The four capability panels travel as one group — no separator
-                rule, the toolbar's own gap spaces them from History and
-                Settings — and the counts are set as muted figures inside each
-                button (an accent badge four times over would decorate instead
-                of mark). The sliding fill keeps one offsetParent —
-                `.toolbar-actions` — so `offsetLeft` needs no correction. */}
-            <div className="toolbar-group">
-              <button
-                className={`toolbar-btn ${sidebar === "agents" ? "active" : ""}`}
-                onClick={() => toggleSidebar("agents")}
-                title={useAgentsEnabled ? t("app.toolbarAgentsTitleEnabled") : t("app.toolbarAgentsTitle")}
-              >
-                <FontAwesomeIcon icon={faRobot} />
-                {t("app.toolbarAgents")}
-                {activeAgentCount > 0 && useAgentsEnabled && (
-                  <span className="toolbar-btn-count">{activeAgentCount}</span>
-                )}
-              </button>
-              <button
-                className={`toolbar-btn ${sidebar === "skills" ? "active" : ""}`}
-                onClick={() => toggleSidebar("skills")}
-                title={t("app.toolbarSkills")}
-              >
-                <FontAwesomeIcon icon={faWandMagicSparkles} />
-                {t("app.toolbarSkills")}
-                {activeSkillIds.length > 0 && (
-                  <span className="toolbar-btn-count">{activeSkillIds.length}</span>
-                )}
-              </button>
-              <button
-                className={`toolbar-btn ${sidebar === "mcp" ? "active" : ""}`}
-                onClick={() => toggleSidebar("mcp")}
-                title={t("app.toolbarMcpTitle")}
-              >
-                <FontAwesomeIcon icon={faPlug} />
-                {t("app.toolbarMcp")}
-                {activeMcpCount > 0 && (
-                  <span className="toolbar-btn-count">{activeMcpCount}</span>
-                )}
-              </button>
-              <button
-                className={`toolbar-btn ${sidebar === "tools" ? "active" : ""}`}
-                onClick={() => toggleSidebar("tools")}
-                title={t("app.toolbarTools")}
-              >
-                <FontAwesomeIcon icon={faScrewdriverWrench} />
-                {t("app.toolbarTools")}
-                {activeToolCount > 0 && (
-                  <span className="toolbar-btn-count">{activeToolCount}</span>
-                )}
-              </button>
-            </div>
-            {/* Plugin toolbar menus: each enabled plugin's `menus` declaration,
-                fitted to the row's free width — whatever does not fit collapses
-                into the group's trailing "more" dropdown. The group is not
-                positioned, so the sliding fill's `offsetLeft` still resolves
-                against `.toolbar-actions`. */}
-            {pluginMenus.length > 0 && (
-              <PluginMenuGroup
-                menus={pluginMenus}
-                label={t("app.pluginMenus")}
-                onRun={runPluginMenu}
-              />
-            )}
-            <button
-              className={`toolbar-btn ${sidebar === "history" ? "active" : ""}`}
-              onClick={() => toggleSidebar("history")}
-              title={t("app.toolbarHistory")}
-            >
-              <FontAwesomeIcon icon={faClockRotateLeft} />
-              {t("app.toolbarHistory")}
-              {runningSessionCount > 0 && (
-                <span className="toolbar-btn-count">{runningSessionCount}</span>
-              )}
-              {waitingElsewhere > 0 && (
-                <span className="toolbar-btn-count toolbar-btn-count--waiting">
-                  {waitingElsewhere}
-                </span>
-              )}
-            </button>
-            <button
-              className={`toolbar-btn ${sidebar === "settings" ? "active" : ""}`}
-              onClick={() => toggleSidebar("settings")}
-              title={t("app.toolbarSettings")}
-            >
-              <FontAwesomeIcon icon={faGear} />
-              {t("app.toolbarSettings")}
-            </button>
-
-          </div>
-        </header>
+        <Toolbar
+          headerRef={toolbarRef}
+          sidebar={sidebar}
+          onTogglePanel={toggleSidebar}
+          onNewChat={clearChat}
+          activeAgentCount={activeAgentCount}
+          activeSkillCount={activeSkillIds.length}
+          activeMcpCount={activeMcpCount}
+          activeToolCount={activeToolCount}
+          useAgentsEnabled={useAgentsEnabled}
+          runningSessionCount={runningSessionCount}
+          waitingElsewhere={waitingElsewhere}
+          pluginMenus={pluginMenus}
+          onRunPluginMenu={runPluginMenu}
+        />
 
         {backupExporting && (
           <div className="backup-export-progress" role="progressbar" aria-busy="true" aria-live="polite">

@@ -308,11 +308,11 @@ A plugin can put menus on the main window's toolbar: a button that opens an addr
 }
 ```
 
-- A menu with one item is a plain toolbar button (click runs it); several items open a dropdown.
+- A menu with one item is a plain toolbar button (click runs it); several items open a dropdown (the button carries a `⌄` caret).
 - `action.type` is a closed set: `url` (external address, `http(s)` only, re-validated by the backend), `panel` (main-window sidebar: `settings` / `skills` / `history` / `tools` / `mcp` / `agents`), `file` (workspace file, `mode` `open` (default) or `reveal`, sandboxed by the backend), `plugin` (open this plugin's settings in the plugin manager), `page` (open this plugin's own `config_page` in a main-window modal; dropped when the manifest declares no `config_page`).
 - `label` is required (an empty one drops the menu/item), `title` is the tooltip, `icon` is one of `link` / `globe` / `book` / `settings` / `file` / `history` / `tools` / `robot` / `plug` (anything else uses the plugin glyph). Limits: 8 menus per plugin, 16 items per menu, labels 40 characters.
-- The toolbar keeps only what fits the row: extra menus collapse into the trailing `⋯` dropdown (grouped by menu); long labels are ellipsized with the full text in the tooltip, and History / Settings are never pushed out. Total menus across all plugins are capped at 32.
-- A dropdown floats on the window layer (`Portal` + fixed positioning): right-aligned with its button, pulled back inside a narrow window, flipped up and scrolled inside the panel when the window is short — so the toolbar's clipping strip never cuts it off.
+- At most three menus sit in the row; the rest fold from the start, and the row otherwise keeps only what fits: entries fold in order into the `⋯` folded card, which lists only what was folded (folded built-in tools / folded plugin menus — not a repeat of the row, and History / Settings never appear there) while the labels stay until the bare icon row already fills 80% of the available width, so the whole set stays one click away; long labels are ellipsized with the full text in the tooltip, and History / Settings are never pushed out. Total menus across all plugins are capped at 32.
+- A dropdown floats on the window layer (`Portal` + fixed positioning): right-aligned with its button, pulled back inside a narrow window, flipped up and scrolled inside the panel when the window is short — so the toolbar's own width re-planning never cuts it off.
 - A malformed action is refused when clicked, never a crash.
 
 ## What the model sees

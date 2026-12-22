@@ -1,6 +1,7 @@
 import {
   FontAwesomeIcon,
   faBookOpen,
+  faChevronDown,
   faClockRotateLeft,
   faFileLines,
   faGear,
@@ -33,7 +34,8 @@ const MENU_ICONS: Record<string, IconDefinition> = {
   plug: faPlug,
 };
 
-function iconFor(name: string | undefined): IconDefinition {
+/** Resolve a manifest's icon name against the fixed set above. */
+export function pluginMenuIcon(name: string | undefined): IconDefinition {
   const key = (name ?? "").trim().toLowerCase();
   return MENU_ICONS[key] ?? faPuzzlePiece;
 }
@@ -43,6 +45,12 @@ interface Props {
   pluginName: string;
   menu: PluginMenu;
   onRun: (pluginId: string, action: PluginMenuAction) => void;
+  /**
+   * Render the icon-only form (no label). The toolbar's hidden measuring
+   * mirror uses it to read the compact width before `.is-compact` is applied;
+   * the live row hides the label with CSS instead.
+   */
+  iconOnly?: boolean;
 }
 
 /**
@@ -59,7 +67,7 @@ interface Props {
  * absolutely positioned panel to the row's height. `useMenuDropdown` supplies
  * the coordinates.
  */
-export function PluginMenuButton({ pluginId, pluginName, menu, onRun }: Props) {
+export function PluginMenuButton({ pluginId, pluginName, menu, onRun, iconOnly }: Props) {
   const { open, setOpen, wrapRef, triggerRef, menuRef, anchor, close } = useMenuDropdown();
 
   const items = menu.items ?? [];
@@ -81,8 +89,8 @@ export function PluginMenuButton({ pluginId, pluginName, menu, onRun }: Props) {
         title={item.title?.trim() || title}
         onClick={() => run(item.action)}
       >
-        <FontAwesomeIcon icon={iconFor(menu.icon)} />
-        <span className="plugin-menu-label">{menu.label}</span>
+        <FontAwesomeIcon icon={pluginMenuIcon(menu.icon)} />
+        {!iconOnly && <span className="plugin-menu-label">{menu.label}</span>}
       </button>
     );
   }
@@ -98,8 +106,9 @@ export function PluginMenuButton({ pluginId, pluginName, menu, onRun }: Props) {
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
-        <FontAwesomeIcon icon={iconFor(menu.icon)} />
-        <span className="plugin-menu-label">{menu.label}</span>
+        <FontAwesomeIcon icon={pluginMenuIcon(menu.icon)} />
+        {!iconOnly && <span className="plugin-menu-label">{menu.label}</span>}
+        <FontAwesomeIcon icon={faChevronDown} className="toolbar-btn-caret" aria-hidden="true" />
       </button>
       {open && anchor && (
         <Portal>

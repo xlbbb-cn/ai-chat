@@ -1150,7 +1150,8 @@ provides, or another open action the window already has. They are declared in `p
 }
 ```
 
-A menu with one item is a plain toolbar button; several items open a dropdown. Each item's
+A menu with one item is a plain toolbar button; several items open a dropdown (the button
+carries a `⌄` caret). Each item's
 `action` is one of:
 
 | `action.type` | Arguments | Opens |
@@ -1164,10 +1165,13 @@ A menu with one item is a plain toolbar button; several items open a dropdown. E
 `label` is required (an empty one drops the menu or item), `title` is the tooltip, and `icon` is
 one of `link`, `globe`, `book`, `settings`, `file`, `history`, `tools`, `robot`, `plug`
 (anything else uses the plugin glyph). Limits: 8 menus, 16 items per menu, labels 40 characters,
-and 32 menus across all plugins. The toolbar keeps only what fits the row: extra menus collapse
-into a trailing `⋯` dropdown (grouped by menu), long labels are ellipsized with the full text in
-the tooltip, and History / Settings are never pushed out. A malformed action is refused when
-clicked, never a crash.
+and 32 menus across all plugins. The toolbar keeps only what fits the row: entries fold in order
+— plugin menus, then Tools, MCP, Skills, Agents — into the `⋯` card while the labels stay; the
+labels only go (icons only) once the bare icon row already fills 80% of the available width. At
+most three menus sit in the row; the rest fold from the start. The card lists exactly what was
+folded (folded built-in tools / folded menus) and appears only while something is folded; long
+labels are ellipsized with the full text in the tooltip, and History / Settings never fold. A
+malformed action is refused when clicked, never a crash.
 
 ## Own settings page (`config_page`)
 

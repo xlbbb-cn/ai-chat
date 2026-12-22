@@ -802,22 +802,46 @@ primary CTA; both may not appear in the same row.
 ### Nav / toolbar button
 
 Transparent, 14px/500, `--c-text`, 4px radius, `min-height: 32px`, `padding: 4px 12px`.
-Hover and `.active` both use `--c-hover` — active state is a fill, never a colour
-change or an underline.
+Hover uses `--c-hover`. The open sidebar panel is a *fill*, never a colour change
+or an underline: the sliding `.toolbar-selection` wash is `--c-accent-soft` — the
+same active-row fill every list in the app uses — and the active button carries a
+4px `--c-accent` dot under its label, so the state still reads once the label is
+gone.
 
-The capability panels (Sub Agents, Skills, MCP, Tools) travel as one
-`.toolbar-group`: `gap: 2px`. Every button inside `.toolbar-actions` — the four
-in the cluster, History and Settings alike — is inset `4px 8px`, so the visible
-gap between two labels is one 18px pitch wherever the pair sits (8 + 2 + 8); a
-wider inset on the two lone buttons made the row read as three different
-rhythms. The buttons still end on the toolbar's own 12px padding, in line with
-the window controls above. The group draws
-**no** separator rule — the toolbar's own gap spaces it from History and
-Settings exactly like every other button, and a hairline there was the only
-vertical line in the row, read as a border drawn through the page rather than
-as a grouping. The group is deliberately **not** positioned — every button's
-`offsetLeft` has to keep resolving against `.toolbar-actions`, which is the
-coordinate space the sliding `.toolbar-selection` fill is measured in.
+The row is three clusters separated by hairlines (`.toolbar-sep`: a 5px box with a
+1px `--c-border` line down its middle, so its measured width is the box and the
+gap math stays a plain sum): fixed navigation on the left (`.toolbar-lead`: New
+Chat), the tools in `.toolbar-actions`, History / Settings at the right. The
+capability panels (Sub Agents, Skills, MCP, Tools) travel as one `.toolbar-group`
+on a `--c-hover` wash — a hovered button inside it deepens to `--c-active` so the
+wash still reads. Every button inside `.toolbar-actions` — the four in the
+cluster, plugin menus, History and Settings alike — is inset `4px 8px`, so the
+visible gap between two labels is one 18px pitch wherever the pair sits
+(8 + 2 + 8); the buttons still end on the toolbar's own 12px padding, in line
+with the window controls above. The group is deliberately **not** positioned —
+every button's `offsetLeft` has to keep resolving against `.toolbar-actions`,
+which is the coordinate space the sliding `.toolbar-selection` fill is measured
+in.
+
+The row re-plans itself from its own width (`ResizeObserver` on `.toolbar-actions`,
+never the window size; `toolbarLayout.ts` is the DOM-free decision): whole entries
+fold in order — plugin menus, then Tools, MCP, Skills, Agents — while the labels
+stay. The labels (`.is-compact` hides `.toolbar-btn-label`, the counts and
+`.plugin-menu-label`) only go once the bare icon row already fills
+`COMPACT_AT_RATIO` (80%) of the available width; below that the row folds entries
+into the "more" card instead of dropping the words.
+Plugin menus are capped at three in the row regardless of width
+(`splitRowPluginMenus`, `pluginMenus.ts`); the rest are folded from the start.
+History and Settings never fold, and New Chat keeps its label at every tier. A
+folded entry is never hidden without a way back: while anything is folded the
+`⋯` button (`ToolbarMoreMenu`) appears, and its card lists exactly what was
+folded — the folded built-in tools and the folded plugin menus, grouped — not a
+complete index: entries still in the row are not repeated, and History / Settings
+never appear there. A multi-item plugin menu carries a `⌄` caret
+(`.toolbar-btn-caret`, 9px `--c-placeholder`); nothing else does, because only a
+menu opens a dropdown. Widths come from an off-screen mirror (`.toolbar-measure`)
+rendering each foldable entry in both forms; it sits outside `.toolbar-actions` so
+the compact rule cannot shrink a measurement.
 
 A panel count (`.toolbar-btn-count`) is a figure, not a state: it sits in the
 button's own label flow as an 11px/400 `--c-placeholder` number with tabular
@@ -1214,13 +1238,13 @@ keyframe, which the same media query switches off.
 - A popup never lives inside an ancestor that clips (`overflow: hidden`) or
   isolates a stacking context: it mounts through `Portal` into `document.body`
   and is placed `fixed` against the viewport. The plugin toolbar menus are the
-  case that set the rule — `.plugin-menu-items` is `overflow: hidden` so the
-  strip can clip its own transient overflow while the row re-plans widths, and
-  a panel absolutely positioned inside it was cut down to the row's height. The
-  panels carry `.titlebar-menu--floating` and take their box from
-  `placeToolbarMenu` (`pluginMenus.ts`): right-aligned with the button, 6px gap,
-  12px viewport margin, two-thirds-of-the-window height cap, flipped up when the
-  room below is short.
+  case that set the rule — the toolbar row re-plans its own widths, so a panel
+  absolutely positioned inside it would be at the mercy of whatever clips next
+  (the row, a scrolled section). The panels carry `.titlebar-menu--floating` and
+  take their box from `placeToolbarMenu` (`pluginMenus.ts`): right-aligned with
+  the button, 6px gap, 12px viewport margin, two-thirds-of-the-window height cap,
+  flipped up when the room below is short; the `⋯` more panel passes its own
+  420px min-width so the clamp keeps its left edge on screen too.
 
 #### Composer mention popups (`@file`, `/skill`, `+agent`, `#folder`)
 

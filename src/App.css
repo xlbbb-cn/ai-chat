@@ -1953,13 +1953,15 @@ body {
   box-shadow: var(--shadow-scroll-top);
 }
 
-.app-title {
+/* The fixed head of the row: New Chat, then the hairline that separates the
+   fixed navigation from the tools. The rest of the row lives in
+   `.toolbar-actions`. */
+.toolbar-lead {
   flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
   white-space: nowrap;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--c-text);
-  letter-spacing: normal;
 }
 
 .toolbar-actions {
@@ -1972,45 +1974,28 @@ body {
   gap: 2px;
 }
 
-/* The capability panels (agents, skills, MCP, tools) as one cluster. The group
+/* The capability panels (Agents, Skills, MCP, Tools) as one cluster. The group
    is deliberately NOT positioned: `offsetLeft` of every button still resolves
    against `.toolbar-actions`, which is what the sliding fill is measured in.
-   A sunken inset gives the cluster a recessed depth without a separator rule:
-   the toolbar's own 2px gap spaces the cluster from History
-   like every other button, and the hairline was the only vertical line in the
-   row — it read as a border drawn through the page rather than as a grouping. */
+   It carries a `--c-hover` wash instead of a rule — nested inside it a
+   hovered button deepens to `--c-active` so the wash is readable. */
 .toolbar-group {
   display: flex;
   align-items: center;
   gap: 2px;
-  border-radius: 6px;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.06);
+  border-radius: var(--r-sm);
+  background: var(--c-hover);
 }
 
-/* Everything in the actions row except the plugin menu group keeps its natural
-   width: the capability cluster, History and Settings are fixed chrome and are
-   never pushed off the edge by plugin menus. */
-.toolbar-actions > .toolbar-btn,
-.toolbar-actions > .toolbar-group:not(.plugin-menu-group) {
+.toolbar-group .toolbar-btn:hover {
+  background: var(--c-active);
+}
+
+/* Nothing in the actions row shrinks: the planner (`toolbarLayout.ts`) picks
+   which entries show, so a squeezed flexbox must never be what hides a label
+   or pushes History off the edge. */
+.toolbar-actions > * {
   flex-shrink: 0;
-}
-
-/* Plugin toolbar menus. The group absorbs the row's missing width: when the
-   window narrows, extra menus collapse into its trailing "more" button instead
-   of overflowing the toolbar. `.plugin-menu-items` clips the strip's own
-   transient overflow — it is why a menu's panel is not absolutely positioned
-   inside it but portaled and placed `fixed` (`.titlebar-menu--floating`). */
-.plugin-menu-group {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-
-.plugin-menu-items {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-  overflow: hidden;
 }
 
 /* A plugin menu label keeps one line and gives way with an ellipsis; the full
@@ -2022,10 +2007,38 @@ body {
   white-space: nowrap;
 }
 
-/* Off-screen mirror that only measures each button's natural width (see
-   PluginMenuGroup). Zero-sized and clipped so it never adds scrollable
-   overflow; `visibility: hidden` also keeps it out of the tab order. */
-.plugin-menu-measure {
+/* The caret marks a menu that opens a dropdown (multi-item plugin menus). It
+   survives the icon-only tier — there it is the only signal that the glyph is
+   a menu button. History / Settings and the capability buttons never carry
+   one: they open a side panel, not a menu. */
+.toolbar-btn-caret {
+  font-size: 9px;
+  color: var(--c-placeholder);
+  transition: color var(--t-dur) var(--t-ease);
+}
+
+.toolbar-btn:hover .toolbar-btn-caret,
+.toolbar-btn.is-open .toolbar-btn-caret {
+  color: var(--c-text);
+}
+
+/* The hairline between the row's clusters. A 5px box with a 1px line down its
+   middle: the measured width is the box's own, so the planner's gap math
+   stays a plain sum (a margin would sit outside `getBoundingClientRect`). */
+.toolbar-sep {
+  flex: 0 0 auto;
+  width: 5px;
+  height: 18px;
+  background: linear-gradient(var(--c-border), var(--c-border)) center / 1px 100% no-repeat;
+}
+
+/* Off-screen mirror: every foldable entry in both forms (label, icon only)
+   plus the fixed chrome, only so `Toolbar.measure` can read their natural
+   widths. Zero-sized and clipped so it never adds scrollable overflow;
+   `visibility: hidden` also keeps it out of the tab order. It sits outside
+   `.toolbar-actions` on purpose — the compact rule below hides labels only
+   inside the real row, never inside a measurement. */
+.toolbar-measure {
   position: absolute;
   top: 0;
   left: 0;
@@ -2038,14 +2051,12 @@ body {
   pointer-events: none;
 }
 
-.plugin-menu-measure-item {
+.toolbar-measure-item {
   flex-shrink: 0;
 }
 
-/* The "more" dropdown: a muted heading per multi-item menu, then its rows. Its
-   height cap (two thirds of the window) and scrolling come from
-   `.titlebar-menu--floating` and `placeToolbarMenu`, same as every other
-   plugin panel. */
+/* A muted heading inside a dropdown: the "more" panel's column titles and the
+   name of a multi-item plugin menu, over its rows. */
 .plugin-menu-heading {
   padding: 6px 10px 2px;
   font-size: 11px;
@@ -2061,12 +2072,16 @@ body {
    the capability cluster or across it; the counts add width to the label, not
    to the space around it. The row keeps its right edge: the buttons end at the
    toolbar's own 12px padding, in line with the window controls above. */
-.toolbar-actions .toolbar-btn {
+.toolbar-actions .toolbar-btn,
+.toolbar-measure .toolbar-btn {
   padding: 4px 8px;
 }
 
 /* One travelling fill for the toolbar's active panel. It sits behind the
-   buttons (opacity only, no elevation) and fades out when no panel is open. */
+   buttons (opacity only, no elevation) and fades out when no panel is open.
+   It is the app's one active-row fill (`--c-accent-soft`) — the same wash a
+   list's active row uses — and is one step clearly above the group's
+   `--c-hover`. */
 .toolbar-selection {
   position: absolute;
   top: 0;
@@ -2074,7 +2089,7 @@ body {
   left: 0;
   z-index: 0;
   border-radius: 4px;
-  background: var(--c-hover);
+  background: var(--c-accent-soft);
   pointer-events: none;
   opacity: 0;
   transition: transform var(--t-dur) var(--t-ease),
@@ -2129,6 +2144,20 @@ body {
   color: var(--c-text);
 }
 
+/* The fill travels with the button; a 4px accent dot beneath the label stays
+   put as its anchor — and still reads once the label is gone (icon tier). */
+.toolbar-btn.active::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 1px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: var(--c-accent);
+}
+
 /* A plugin toolbar menu's trigger while its dropdown is open. It is not a
    sidebar panel, so it never takes `.active` (the sliding fill measures that
    class) — the hover wash marks the open state instead. */
@@ -2169,6 +2198,58 @@ body {
 .toolbar-btn:hover .toolbar-btn-count--waiting,
 .toolbar-btn.active .toolbar-btn-count--waiting {
   color: var(--c-warning-text);
+}
+
+/* Compact tier: the planner (`toolbarLayout.ts`) dropped every label; the
+   icons stay with their `title` tooltips. Only the real row is affected —
+   the measuring mirror lives outside `.toolbar-actions` and keeps its
+   labels. */
+.toolbar.is-compact .toolbar-actions .toolbar-btn-label,
+.toolbar.is-compact .toolbar-actions .toolbar-btn-count,
+.toolbar.is-compact .toolbar-actions .plugin-menu-label {
+  display: none;
+}
+
+/* The folded card: only what the row had to fold away — folded built-in
+   tools and folded plugin menus, grouped — not the whole tool set. It is the
+   one menu that exists only while something is folded; it reuses the titlebar
+   menu frame (`--floating`) and rows, and opens with the menu entrance
+   animation. */
+.toolbar-more-panel {
+  animation: titlebar-menu-in var(--t-dur) var(--t-ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toolbar-more-panel {
+    animation: none;
+  }
+}
+
+.toolbar-more-group {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.toolbar-more-group + .toolbar-more-group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--c-border);
+}
+
+.toolbar-more-row {
+  gap: 8px;
+}
+
+.toolbar-more-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toolbar-more-row .toolbar-btn-count {
+  margin-left: auto;
 }
 
 .backup-export-progress {

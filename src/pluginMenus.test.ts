@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  fitToolbarMenus,
+  MAX_ROW_PLUGIN_MENUS,
   MAX_TOOLBAR_MENUS,
   MENU_MIN_HEIGHT,
   placeToolbarMenu,
   runPluginMenuAction,
+  splitRowPluginMenus,
   visiblePluginMenus,
   type PluginMenuHost,
 } from "./pluginMenus";
@@ -98,59 +99,6 @@ describe("visiblePluginMenus", () => {
   });
 });
 
-describe("fitToolbarMenus", () => {
-  const slots = (...widths: number[]) =>
-    widths.map((width, i) => ({ key: `k${i}`, width }));
-
-  it("shows everything and no overflow when the row fits", () => {
-    expect(fitToolbarMenus(slots(100, 100, 100), 320, 32, 2)).toEqual({
-      visible: ["k0", "k1", "k2"],
-      overflow: [],
-    });
-  });
-
-  it("keeps the longest prefix that fits beside the more button", () => {
-    // 3 × 100 + 2 gaps = 302 > 280; strip room is 280 − 32 − 2 = 246 → two fit.
-    expect(fitToolbarMenus(slots(100, 100, 100), 280, 32, 2)).toEqual({
-      visible: ["k0", "k1"],
-      overflow: ["k2"],
-    });
-  });
-
-  it("collapses everything when not even one menu fits", () => {
-    expect(fitToolbarMenus(slots(100, 100), 80, 32, 2)).toEqual({
-      visible: [],
-      overflow: ["k0", "k1"],
-    });
-  });
-
-  it("returns no overflow for an empty row", () => {
-    expect(fitToolbarMenus([], 100, 32, 2)).toEqual({ visible: [], overflow: [] });
-  });
-
-  it("counts an unmeasured width as fitting", () => {
-    expect(fitToolbarMenus(slots(0, 0), 10, 32, 2)).toEqual({
-      visible: ["k0", "k1"],
-      overflow: [],
-    });
-  });
-
-  it("keeps visible plus the more button within budget when it overflows", () => {
-    const widths = [64, 88, 120, 40, 72, 96];
-    const budget = 250;
-    const more = 32;
-    const gap = 2;
-    const fit = fitToolbarMenus(slots(...widths), budget, more, gap);
-    expect(fit.overflow.length).toBeGreaterThan(0);
-    const used =
-      fit.visible.reduce((sum, key) => sum + widths[Number(key.slice(1))], 0) +
-      gap * Math.max(0, fit.visible.length - 1) +
-      more +
-      gap;
-    expect(used).toBeLessThanOrEqual(budget);
-  });
-});
-
 describe("placeToolbarMenu", () => {
   it("opens below the trigger, right-aligned with it", () => {
     expect(
@@ -206,6 +154,20 @@ describe("placeToolbarMenu", () => {
       0,
     );
     expect(placement.maxHeight).toBe(MENU_MIN_HEIGHT);
+  });
+});
+
+describe("splitRowPluginMenus", () => {
+  it("keeps at most three menus in the row and folds the rest", () => {
+    const split = splitRowPluginMenus(["a", "b", "c", "d", "e"]);
+    expect(MAX_ROW_PLUGIN_MENUS).toBe(3);
+    expect(split.row).toEqual(["a", "b", "c"]);
+    expect(split.folded).toEqual(["d", "e"]);
+  });
+
+  it("folds nothing when three or fewer menus exist", () => {
+    expect(splitRowPluginMenus(["a", "b"])).toEqual({ row: ["a", "b"], folded: [] });
+    expect(splitRowPluginMenus([])).toEqual({ row: [], folded: [] });
   });
 });
 
