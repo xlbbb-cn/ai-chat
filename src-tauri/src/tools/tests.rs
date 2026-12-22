@@ -1073,6 +1073,30 @@ fn test_tool_result_verdict_is_not_read_from_the_text() {
     assert!(cancelled.counts_as_failure(false));
 }
 
+/// A parallel round shares one output budget (see `llm_complete::engine`): the
+/// per-result cap alone let four calls append four times the text, and each of
+/// those characters is prefill the provider pays again on the next request.
+#[test]
+fn a_round_share_clips_one_result_to_its_own_budget() {
+    let mut long = crate::tools::ToolResult::output("x".repeat(20_000));
+    long.clip_to(4_000);
+    assert!(long.truncated, "the cut is recorded, not searched for in the text");
+    assert!(
+        long.text.chars().count() < 4_400,
+        "the share bounds the result: {} chars",
+        long.text.chars().count()
+    );
+    assert!(long.text.contains("truncated"), "{}", long.text);
+    assert!(long.text.ends_with('x'), "the tail of the output survives");
+
+    // Under its share a result is untouched — a short answer never gains a
+    // truncation notice it did not earn.
+    let mut small = crate::tools::ToolResult::output("ok");
+    small.clip_to(4_000);
+    assert!(!small.truncated);
+    assert_eq!(small.text, "ok");
+}
+
 /// The gate parses the script instead of counting words, so a truncated
 /// construct is refused with the token that was expected — the patent's
 /// example 6 — while a word that merely looks like a keyword is not.

@@ -839,7 +839,7 @@ fn accept_summary_guards_the_replacement() {
     assert!(accept_summary("stop", &complete).is_ok());
     // A numbered heading survives translation, so the gate does not punish a
     // Chinese answer.
-    let translated = complete.replace("Primary Request and Intent", "主要请求与意图");
+    let translated = complete.replace("Completed Work", "已完成的工作");
     assert!(accept_summary("stop", &translated).is_ok());
     // The section that lost its tail is exactly the one a `length` cut eats.
     assert_eq!(
@@ -879,7 +879,55 @@ fn prompt_contains_every_section_title() {
             "section title missing from the summary prompt: {title}"
         );
     }
-    assert_eq!(summary_section_count(CONTEXT_SUMMARY_SYSTEM_PROMPT), 9);
+    assert_eq!(summary_section_count(CONTEXT_SUMMARY_SYSTEM_PROMPT), 7);
+}
+
+/// A pass used to keep a fixed number of messages, which is blind to size:
+/// twelve tool-heavy rounds stayed verbatim and the next rounds compressed
+/// again. The verbatim window is now sized against the compressible text.
+#[test]
+fn a_compression_pass_keeps_about_a_third_of_the_compressible_text() {
+    let message = |index: usize, chars: usize| {
+        json!({
+            "role": if index % 2 == 0 { "user" } else { "assistant" },
+            "content": "x".repeat(chars),
+        })
+    };
+    // 30 messages × 2,000 tokens = 60,000: a third is 20,000, so ten messages
+    // stay verbatim instead of the fixed twelve.
+    let large: Vec<Value> = (0..30).map(|index| message(index, 8_000)).collect();
+    assert_eq!(deeper_keep_recent(&large, 12), 10);
+    // A small transcript hits the floor, not the divisor: the live round is
+    // never summarized away to satisfy a ratio.
+    let small: Vec<Value> = (0..3).map(|index| message(index, 100)).collect();
+    assert_eq!(deeper_keep_recent(&small, 12), 3);
+    // One huge newest message is kept on its own rather than dropped — and the
+    // count never falls to zero.
+    let mut one_huge: Vec<Value> = (0..6).map(|index| message(index, 200)).collect();
+    one_huge.push(message(6, 200_000));
+    assert_eq!(deeper_keep_recent(&one_huge, 12), 2);
+}
+
+/// A pass is archived in the session memory scope under a coverage key, so a
+/// later pass cannot overwrite an earlier pass's detail (the `session_summaries`
+/// table keeps only the newest row per session).
+#[test]
+fn a_compression_pass_is_archived_in_session_memory() {
+    let outcome = CompressionOutcome {
+        summary: "1. Completed Work: shipped the per-round tool budget".to_string(),
+        covered_messages: 42,
+        boundary_text: "anchor".to_string(),
+        summary_usage: SummaryUsage::default(),
+    };
+    let entry = session_archive_entry(&outcome);
+    assert_eq!(entry["key"], "session-archive-42");
+    assert_eq!(entry["scope"], "session");
+    assert_eq!(entry["content"], outcome.summary);
+    let later = session_archive_entry(&CompressionOutcome {
+        covered_messages: 60,
+        ..outcome
+    });
+    assert_ne!(later["key"], "session-archive-42");
 }
 
 #[test]
@@ -1480,6 +1528,60 @@ fn first_prefix_break_names_the_first_differing_block() {
     assert_eq!(
         kind_of(&grown, &base, true).as_deref(),
         Some("truncated@2")
+    );
+}
+
+/// A round's tool output shares one budget instead of each call spending the
+/// per-result cap, because every appended character is prefill the provider
+/// pays again on the next request.
+#[test]
+fn a_round_shares_one_tool_output_budget() {
+    assert_eq!(
+        super::engine::round_tool_shares(16_000, 4),
+        vec![4_000, 4_000, 4_000, 4_000]
+    );
+    // A crowded round keeps the readable floor rather than a slice nobody can
+    // use: the floor wins over the budget on purpose.
+    assert_eq!(
+        super::engine::round_tool_shares(4_000, 4),
+        vec![2_500, 2_500, 2_500, 2_500]
+    );
+    // One call takes the whole budget (the engine skips single-call rounds).
+    assert_eq!(super::engine::round_tool_shares(16_000, 1), vec![16_000]);
+}
+
+/// A compression both cuts the history and rewrites the block behind the cut,
+/// so the first differing fingerprint is a shift, not the block that changed.
+/// Naming the shift keeps `skills@1` / `system@0` from reporting a layout
+/// problem where the compressor had already paid the whole prefix.
+#[test]
+fn a_shorter_prompt_is_named_a_truncation_before_the_block_that_moved() {
+    let system = json!({ "role": "system", "content": "sys" });
+    let skills = json!({ "role": "user", "content": "INTERNAL CONTEXT - ACTIVE SKILLS (root: x)" });
+    let old_user = json!({ "role": "user", "content": "a long question" });
+    let old_answer = json!({ "role": "assistant", "content": "a long answer" });
+    let summary = json!({
+        "role": "user",
+        "content": format!("{CONTEXT_SUMMARY_MARKER}\nsummary body")
+    });
+    let before = json!({
+        "messages": [system.clone(), skills.clone(), old_user, old_answer],
+    });
+    let after = json!({
+        "messages": [system, skills, summary],
+    });
+    assert_eq!(
+        first_prefix_break(
+            &prompt_shape(&before),
+            "model-a",
+            &prompt_shape(&after),
+            "model-a",
+            after["messages"].as_array().unwrap(),
+        )
+        .as_deref(),
+        // 3 blocks survive: system, skills, summary — the cut starts there.
+        Some("truncated@3"),
+        "a compression must be named as one, not blamed on the block it moved"
     );
 }
 

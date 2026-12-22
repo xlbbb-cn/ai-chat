@@ -1408,6 +1408,79 @@ const PROMPT_SHAPE_SESSIONS: usize = 32;
 /// WARN line (TTL expiry, provider-side eviction, or a break we could not name).
 const PROMPT_CACHE_HIT_WARN_RATIO: f64 = 0.9;
 
+/// Character floor for the per-round tail line: below this the append is a
+/// couple of hundred tokens and printing it would bury the rounds that matter.
+/// A break is always printed, because a break is always worth reading.
+const PROMPT_TAIL_LOG_CHARS: usize = 8_000;
+
+/// Character sizes of the messages a round appends, by role.
+///
+/// `prompt_tokens - cached_tokens` is the round's miss, and appended text is
+/// where most of it comes from: measured over the whole database, 63% of every
+/// uncached token arrived as an append, against 4% for every kind of whole
+/// prefix break combined. Which role owns that text is what decides whether
+/// anything can be done about it — a tool result can be budgeted, a model's own
+/// file write cannot — so it is worth one line per round.
+///
+/// Returns `(blocks, assistant, tool, user, other)`.
+fn tail_breakdown(tail: &[Value]) -> (usize, usize, usize, usize, usize) {
+    let mut assistant = 0usize;
+    let mut tool = 0usize;
+    let mut user = 0usize;
+    let mut other = 0usize;
+    for message in tail {
+        let mut chars = message
+            .get("content")
+            .map(|content| content_to_text(content).chars().count())
+            .unwrap_or(0);
+        // A `write` call carries the file inside `tool_calls`, not in the
+        // content, and it is the largest single append a round can produce.
+        if let Some(calls) = message.get("tool_calls").and_then(Value::as_array) {
+            chars += calls
+                .iter()
+                .map(|call| call.to_string().chars().count())
+                .sum::<usize>();
+        }
+        match message.get("role").and_then(Value::as_str) {
+            Some("assistant") => assistant += chars,
+            Some("tool") => tool += chars,
+            Some("user") => user += chars,
+            _ => other += chars,
+        }
+    }
+    (tail.len(), assistant, tool, user, other)
+}
+
+/// Round-wide character budget for tool output, shared by every call of one
+/// parallel round. The per-result cap stays where it is (`tools::execute`);
+/// what was missing is that four results at that cap append four times the
+/// text. Measured on a real database: rounds whose previous assistant message
+/// was tiny still appended 7.9k tokens on average, and that append text was
+/// half of everything the provider had to prefill again.
+const TOOL_ROUND_BUDGET_CHARS: usize = 16_000;
+/// Floor for one call's share, so a crowded round still shows every result.
+/// The floor wins over the budget: a result nobody can read is worse than an
+/// extra kilobyte of context.
+const TOOL_ROUND_MIN_CHARS: usize = 2_500;
+
+/// Split a round's budget across its calls, evenly and in order.
+///
+/// Pure so the arithmetic is testable without a turn. Each share is at least
+/// [`TOOL_ROUND_MIN_CHARS`], so the total can exceed the budget when a round
+/// has many calls — the floor is the promise, the budget is the target.
+pub(super) fn round_tool_shares(budget: usize, count: usize) -> Vec<usize> {
+    let mut shares = Vec::with_capacity(count);
+    let mut left = budget;
+    let mut pending = count;
+    for _ in 0..count {
+        let share = (left / pending.max(1)).max(TOOL_ROUND_MIN_CHARS);
+        pending = pending.saturating_sub(1);
+        left = left.saturating_sub(share);
+        shares.push(share);
+    }
+    shares
+}
+
 /// The blocking half of [`log_request_round`].
 ///
 /// Metrics only: the full prompt is stored (capped) in
@@ -1442,7 +1515,7 @@ fn write_request_round(
     // of the same session — `None` is the pure-append (cache-hit) case. Only
     // block-level fingerprints are kept between rounds, so a 1 MB prompt costs
     // one pass of hashing and leaves nothing of itself in memory.
-    let prefix_break = {
+    let (prefix_break, tail) = {
         let shape = crate::llm_complete::prompt_shape(request_snapshot);
         let messages = request_snapshot
             .get("messages")
@@ -1459,16 +1532,38 @@ fn write_request_round(
             (active_model.to_string(), shape.clone()),
         );
         match previous {
-            Some((previous_model, previous_shape)) => crate::llm_complete::first_prefix_break(
-                &previous_shape,
-                &previous_model,
-                &shape,
-                active_model,
-                messages,
-            ),
-            None => Some("cold".to_string()),
+            Some((previous_model, previous_shape)) => {
+                let brk = crate::llm_complete::first_prefix_break(
+                    &previous_shape,
+                    &previous_model,
+                    &shape,
+                    active_model,
+                    messages,
+                );
+                // The blocks the previous request had are the ones this one
+                // shares with it, so their count is where the append starts.
+                // A `truncated@n` break starts lower; counting the shifted
+                // region as new is right, because the provider re-prefilled it.
+                let seen = previous_shape.blocks.len().min(messages.len());
+                (brk, tail_breakdown(&messages[seen..]))
+            }
+            None => (Some("cold".to_string()), tail_breakdown(messages)),
         }
     };
+    // One line per round that either broke the prefix or appended enough text
+    // to matter (see `tail_breakdown`).
+    if prefix_break.is_some() || tail.1 + tail.2 + tail.3 + tail.4 >= PROMPT_TAIL_LOG_CHARS {
+        if let Ok(logger) = state.logger.lock() {
+            logger.log(
+                "INFO",
+                &format!(
+                    "prompt tail: session_id={session_id}, appended_blocks={}, \
+                     chars(assistant={}, tool={}, user={}, other={}), prefix_break={:?}",
+                    tail.0, tail.1, tail.2, tail.3, tail.4, prefix_break
+                ),
+            );
+        }
+    }
     match &result {
         Ok(sr) => {
             // Log successful request
@@ -1773,6 +1868,23 @@ fn apply_compression_outcome(
     outcome: &CompressionOutcome,
 ) {
     persist_session_summary(state, session_id, outcome);
+    // Archive the pass in the session memory scope as well. `session_summaries`
+    // keeps ONE row per session — a later pass overwrites the earlier detail —
+    // while this map keeps every pass, and `memory` `list`/`search` (scope
+    // `session`) reads it. The summary message names the key prefix, so a
+    // detail a deep pass dropped can be looked up instead of guessed.
+    {
+        let entry = crate::llm_complete::session_archive_entry(outcome);
+        let key = entry
+            .get("key")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        crate::util::lock_recover(&state.session_memories)
+            .entry(session_id.to_string())
+            .or_default()
+            .insert(key, entry);
+    }
     // The summarizer streams with every UI event off, so its tokens never
     // reached the usage gauge. Report the provider's real figures here, or the
     // most expensive part of a compression stays invisible.
@@ -2271,6 +2383,24 @@ async fn run_tool_round(round: ToolRound<'_>, sr: &StreamResult, all_messages: &
             results[index] = Some(result);
             elapsed_ms[index] = elapsed;
             outcomes[index] = Some(outcome);
+        }
+    }
+
+    // ── One output budget per round ─────────────────────────────────────
+    // Every result of the round is known here, before any of them becomes a
+    // `tool` message, so the shares are decided in one place. A single-call
+    // round is left alone: its per-result cap is already the right size.
+    let in_round = results.iter().filter(|slot| slot.is_some()).count();
+    if in_round > 1 {
+        let shares = round_tool_shares(TOOL_ROUND_BUDGET_CHARS, in_round);
+        let mut next = 0usize;
+        for slot in results.iter_mut() {
+            if let Some(result) = slot.as_mut() {
+                if let Some(share) = shares.get(next) {
+                    result.clip_to(*share);
+                }
+                next += 1;
+            }
         }
     }
 

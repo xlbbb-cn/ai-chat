@@ -220,15 +220,26 @@ const TOOL_OUTPUT_HEAD_CHARS: usize = 6_000;
 const TOOL_OUTPUT_TAIL_CHARS: usize = 2_000;
 
 pub(crate) fn truncate_tool_output(output: String) -> String {
+    truncate_tool_output_to(output, TOOL_OUTPUT_HEAD_CHARS + TOOL_OUTPUT_TAIL_CHARS)
+}
+
+/// The same cut at a caller-chosen budget, keeping 3:1 head over tail.
+///
+/// One result has a fixed cap; a *round* of parallel calls shares a budget the
+/// engine hands down (`llm_complete::engine`), because four results at the
+/// per-result cap are four times the context and every one of those characters
+/// is appended text the provider has to prefill again.
+pub(crate) fn truncate_tool_output_to(output: String, budget: usize) -> String {
     let total = output.chars().count();
-    let budget = TOOL_OUTPUT_HEAD_CHARS + TOOL_OUTPUT_TAIL_CHARS;
     if total <= budget {
         return output;
     }
-    let head: String = output.chars().take(TOOL_OUTPUT_HEAD_CHARS).collect();
+    let head_chars = budget.saturating_sub(budget / 4);
+    let tail_chars = budget - head_chars;
+    let head: String = output.chars().take(head_chars).collect();
     let tail: String = output
         .chars()
-        .skip(total - TOOL_OUTPUT_TAIL_CHARS)
+        .skip(total.saturating_sub(tail_chars))
         .collect();
     format!(
         "{head}\n\n...[truncated {} of {total} chars — output too large; narrow the command or read a smaller range]...\n\n{tail}",

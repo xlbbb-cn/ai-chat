@@ -47,16 +47,27 @@ pub(crate) fn is_pinned_context_message(msg: &Value) -> bool {
 /// (stable parse target), followed by the continuation framing, then the
 /// summary itself.
 pub(crate) fn render_summary_message_body(body: &str) -> String {
-    format!("{CONTEXT_SUMMARY_MARKER}\n{CONTEXT_SUMMARY_CONTINUATION_PREFIX}\n\n{body}")
+    format!(
+        "{CONTEXT_SUMMARY_MARKER}\n{CONTEXT_SUMMARY_CONTINUATION_PREFIX}\n\
+         {CONTEXT_SUMMARY_ARCHIVE_NOTE}\n\n{body}"
+    )
 }
 
 pub(crate) fn extract_summary_body(content: &str) -> Option<String> {
     let rest = content.strip_prefix(CONTEXT_SUMMARY_MARKER)?;
-    // Skip the continuation framing when present; legacy rows go straight
-    // from the marker line to the body.
+    // Skip the framing when present. Three generations exist: legacy rows go
+    // straight from the marker to the body, rows written before the recall
+    // pointer carry only the continuation line, and current rows carry both.
+    // Peeling them one at a time keeps any leftover framing text out of the
+    // body — otherwise it would be re-summarized as if it were content.
     let rest = rest.trim_start_matches('\n');
     let rest = rest
         .strip_prefix(CONTEXT_SUMMARY_CONTINUATION_PREFIX)
+        .map(|tail| tail.trim_start_matches('\n'))
+        .unwrap_or(rest);
+    let rest = rest
+        .strip_prefix(CONTEXT_SUMMARY_ARCHIVE_NOTE)
+        .map(|tail| tail.trim_start_matches('\n'))
         .unwrap_or(rest);
     let body = rest.trim();
     if body.is_empty() {
@@ -295,6 +306,72 @@ pub(crate) struct ContextSplit {
     pub(crate) covered_frontend: usize,
     /// Flattened prefix of the last covered frontend message.
     pub(crate) boundary_text: String,
+}
+
+/// Tokens occupied by the static head of the prompt — everything before the
+/// first compressible message: pinned INTERNAL CONTEXT blocks, an existing
+/// summary, the todo block and the per-turn tail scaffolding. Those bytes can
+/// never be summarized away, so they must not inflate the keep-window either.
+fn static_context_tokens(all: &[Value]) -> usize {
+    let mut tokens = 0usize;
+    for message in all {
+        let content = message
+            .get("content")
+            .map(content_to_text)
+            .unwrap_or_default();
+        let static_head = extract_summary_body(&content).is_some()
+            || content.starts_with(CONTEXT_TODO_MARKER)
+            || is_tail_context_block(message)
+            || is_pinned_context_message(message);
+        if !static_head {
+            break;
+        }
+        tokens += estimate_text_tokens(&content);
+    }
+    tokens
+}
+
+/// How many trailing messages a pass keeps verbatim.
+///
+/// A fixed count is blind to size: twelve tool-heavy rounds can be most of a
+/// 200K-class window, so a pass landed just under the trigger and the next
+/// round compressed again — a second summary call on top of a second full
+/// re-prefill, each one lossy. This keeps roughly
+/// `1/CONTEXT_KEEP_SHRINK_DIVISOR` of the *compressible* text, never less than
+/// `CONTEXT_KEEP_MIN_TOKENS` (the live round stays verbatim) and never more
+/// than `preferred` messages, so ONE pass reaches a depth the following rounds
+/// do not immediately re-pay for.
+pub(crate) fn deeper_keep_recent(all: &[Value], preferred: usize) -> usize {
+    let total: usize = all
+        .iter()
+        .map(|message| {
+            estimate_text_tokens(&content_to_text(
+                message.get("content").unwrap_or(&Value::Null),
+            ))
+        })
+        .sum();
+    let budget = total
+        .saturating_sub(static_context_tokens(all))
+        / CONTEXT_KEEP_SHRINK_DIVISOR;
+    let budget = budget.max(CONTEXT_KEEP_MIN_TOKENS);
+    let mut keep = 0usize;
+    let mut used = 0usize;
+    for message in all.iter().rev() {
+        if keep >= preferred {
+            break;
+        }
+        let tokens = estimate_text_tokens(&content_to_text(
+            message.get("content").unwrap_or(&Value::Null),
+        ));
+        // `keep > 0` keeps the newest message even when it alone exceeds the
+        // budget: the live instruction is never dropped to hit a number.
+        if keep > 0 && used + tokens > budget {
+            break;
+        }
+        used += tokens;
+        keep += 1;
+    }
+    keep.max(2).min(all.len().max(1))
 }
 
 /// Classify the message list for compression. Unlike the pre-LLM summarizer,
@@ -588,41 +665,41 @@ pub(crate) fn summarize_older_mechanically(older: &[Value]) -> Vec<String> {
 }
 
 /// Structured-summary system prompt, adapted from Claude Code's compact
-/// prompt (`services/compact/prompt.ts`): the numbered sections keep user
-/// intent, exact file paths and the error→fix history alive across
-/// compression. Section 6 (all user messages) is the critical one — user
-/// feedback must never dissolve into a paraphrase.
-pub(crate) const CONTEXT_SUMMARY_SYSTEM_PROMPT: &str = "You compress a conversation transcript into a durable working summary for an AI coding assistant. Respond with TEXT ONLY. Do NOT call any tools. Produce plain text with exactly these numbered sections:\n\n\
-1. Primary Request and Intent: the user's explicit requests and the goal driving them\n\
-2. Key Technical Concepts: technologies, constraints, decisions and their reasons\n\
-3. Files and Code Sections: every file touched or read, with exact paths and what was done or found\n\
-4. Errors and Fixes: each error hit and how it was resolved, so it is not repeated\n\
-5. Problem Solving: approaches tried, what worked, what did not\n\
-6. All User Messages: list every user message the transcript still contains (older entries may have been truncated to fit the window), condensed but not dropped\n\
-7. Pending Tasks: what is not finished yet\n\
-8. Current Work: precisely what was being done when this summary was requested\n\
-9. Next Step: the immediate next action, quoting the instruction that drives it\n\n\
+/// prompt (`services/compact/prompt.ts`) and rebuilt around what a later turn
+/// CANNOT re-derive. The order is deliberate: the work ledger comes first
+/// because it is exactly what the transcript was carrying (exact paths,
+/// commands, verified results), then the decisions that would otherwise be
+/// re-litigated, then the identifiers; the narrative sections come last and
+/// are allowed to be thin. Section 5 (user messages) stays non-negotiable —
+/// user feedback must never dissolve into a paraphrase.
+pub(crate) const CONTEXT_SUMMARY_SYSTEM_PROMPT: &str = "You compress a conversation transcript into a durable working record for an AI coding assistant. Respond with TEXT ONLY. Do NOT call any tools. Produce plain text with exactly these numbered sections:\n\n\
+1. Completed Work: everything actually DONE and verified — each file created or changed with its exact path, the command that proved it, and the result. One line per item. A later turn relies on this instead of the transcript, so keep exact paths, identifiers, versions and counts.\n\
+2. Decisions and Reasons: what was decided, why, and which alternative was rejected — so it is not re-litigated.\n\
+3. Files and Identifiers: every path, symbol, table, key, model name, port and command that was used, with what it is for.\n\
+4. Errors and Fixes: each error hit and how it was resolved, so it is not repeated.\n\
+5. User Messages: every user instruction the transcript still contains (older entries may have been truncated to fit the window), condensed but not dropped — user feedback must never dissolve into a paraphrase.\n\
+6. Pending and Next Step: what is unfinished, and the immediate next action quoting the instruction that drives it.\n\
+7. Live State: precisely what was in flight when this summary was requested — the open question, the half-applied change, the tool output that has not been acted on yet.\n\n\
+The compressed portion is archived in this session's memory (scope `session`, keys starting `session-archive-`), so anything expensive to rediscover belongs in sections 1 and 3 verbatim rather than being left to a later lookup.\n\n\
 Transcript markers: a `[user]` line beginning with a bracketed marker was injected by the \
 runtime, not typed by the user. `[User update received while you were working` wraps a REAL \
-user addition written mid-turn — include the text inside it in section 6. \
+user addition written mid-turn — include the text inside it in section 5. \
 `[BACKGROUND TASK RESULT`, `[INTERNAL CONTEXT -` and `[Timer fired` are automatic notices — \
-reflect their content in sections 7-9 where relevant, but do not count them as user messages.\n\n\
+reflect their content in sections 6-7 where relevant, but do not count them as user messages.\n\n\
 Keep file paths, commands, identifiers and code references EXACT. Be dense and factual; no preamble, no closing remarks.";
 
-/// The nine numbered sections the summary prompt asks for, verbatim. A
+/// The seven numbered sections the summary prompt asks for, verbatim. A
 /// generated summary must carry most of them before it may replace the
 /// transcript (`accept_summary`), and a unit test asserts every title still
 /// appears in `CONTEXT_SUMMARY_SYSTEM_PROMPT` so the two cannot drift.
-pub(crate) const SUMMARY_SECTION_TITLES: [&str; 9] = [
-    "Primary Request and Intent",
-    "Key Technical Concepts",
-    "Files and Code Sections",
+pub(crate) const SUMMARY_SECTION_TITLES: [&str; 7] = [
+    "Completed Work",
+    "Decisions and Reasons",
+    "Files and Identifiers",
     "Errors and Fixes",
-    "Problem Solving",
-    "All User Messages",
-    "Pending Tasks",
-    "Current Work",
-    "Next Step",
+    "User Messages",
+    "Pending and Next Step",
+    "Live State",
 ];
 
 /// How many sections a generated summary actually carries. The prompt asks for
@@ -740,6 +817,25 @@ pub(crate) struct CompressionOutcome {
     pub(crate) boundary_text: String,
     /// Real usage of the summary request (zero on the mechanical fallback).
     pub(crate) summary_usage: SummaryUsage,
+}
+
+/// One compression pass as a session-memory entry.
+///
+/// `session_summaries` keeps ONE row per session, so a second pass overwrites
+/// the first one's detail; the session memory map keeps every pass, and both
+/// `memory` `list` and `search` (scope `session`) read it. That is what makes
+/// a deep pass safe to do: the ledger the transcript was carrying — exact
+/// paths, earlier instructions, the reason for a decision — stays reachable
+/// after the summary that quotes it is compressed again. Keyed by the coverage
+/// the pass reached, so repeated passes over the same messages replace instead
+/// of duplicate.
+pub(crate) fn session_archive_entry(outcome: &CompressionOutcome) -> Value {
+    json!({
+        "key": format!("session-archive-{}", outcome.covered_messages),
+        "content": outcome.summary,
+        "tags": ["compression", "session-archive"],
+        "scope": "session",
+    })
 }
 
 impl ContextCompressor<'_> {
@@ -894,6 +990,10 @@ impl ContextCompressor<'_> {
         coverage: &CoverageState,
         trigger: CompressionTrigger,
     ) -> Option<CompressionOutcome> {
+        // Deeper than the fixed ceiling: `deeper_keep_recent` sizes the
+        // verbatim window against the compressible text, so one pass lands at a
+        // depth the following rounds do not immediately trip the trigger for.
+        let keep_recent = deeper_keep_recent(all_messages, keep_recent);
         if all_messages.len() <= keep_recent + 2 {
             return None;
         }
@@ -1233,15 +1333,22 @@ pub(crate) fn first_prefix_break(
     if previous.tools != current.tools {
         return Some("tools".to_string());
     }
+    // A shorter list means the history was compressed or trimmed, and that
+    // check has to come BEFORE the block comparison: after a cut every block
+    // behind it moves by one, so the first differing fingerprint is an
+    // artifact of the shift rather than the block that changed. Measured on a
+    // real database, blocks labelled `skills@1` / `system@0` this way were
+    // compressions that re-prefilled the whole prompt — the label blamed the
+    // layout for a cost the compressor had already paid.
+    if current.blocks.len() < previous.blocks.len() {
+        return Some(format!("truncated@{}", current.blocks.len()));
+    }
     let common = previous.blocks.len().min(current.blocks.len());
     for index in 0..common {
         if previous.blocks[index] != current.blocks[index] {
             let kind = messages.get(index).map(block_kind).unwrap_or("message");
             return Some(format!("{kind}@{index}"));
         }
-    }
-    if current.blocks.len() < previous.blocks.len() {
-        return Some(format!("truncated@{}", current.blocks.len()));
     }
     None
 }

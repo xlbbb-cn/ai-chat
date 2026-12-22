@@ -224,7 +224,23 @@ pub(crate) use self::tool_call::*;
 
 
 const CONTEXT_COMPRESSION_THRESHOLD: f32 = 0.8;
+/// Ceiling of the verbatim keep-window, in messages. The count actually used
+/// is size-aware (`context::deeper_keep_recent`): a fixed count ignores how
+/// big the messages are, and twelve tool-heavy rounds can be most of the
+/// window — which is why a pass used to land just under the trigger and the
+/// next round fired again, paying a second summary call AND a second full
+/// re-prefill after the summary re-rendered the prompt.
 const CONTEXT_KEEP_RECENT_MESSAGES: usize = 12;
+/// Floor of the size-aware keep-window: the live round (the user's current
+/// instruction plus the tool round it produced) survives verbatim, so a deep
+/// pass never summarizes away the work in flight.
+const CONTEXT_KEEP_MIN_TOKENS: usize = 6_000;
+/// A pass keeps about 1/N of the compressible text verbatim and summarizes the
+/// rest, so ONE pass lands deep enough that the following rounds do not trip
+/// the trigger again. The divisor applies to the history, not to the whole
+/// prompt: the static head (system, tools, pinned blocks) cannot be compressed
+/// and must not inflate the keep-window.
+const CONTEXT_KEEP_SHRINK_DIVISOR: usize = 3;
 /// Keep-window for the reactive compression — a provider that hard-rejected
 /// the request as over-window needs a much smaller tail than the predictive
 /// path, because the retry must fit whatever the cap actually is.
@@ -235,6 +251,15 @@ const CONTEXT_SUMMARY_MARKER: &str = "INTERNAL CONTEXT - SESSION SUMMARY";
 /// The marker stays the FIRST line so `extract_summary_body` keeps parsing
 /// both new and legacy rows.
 const CONTEXT_SUMMARY_CONTINUATION_PREFIX: &str = "[This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.]";
+/// Recall pointer rendered under the framing line of every summary message.
+/// The compressed portion is archived in the session memory scope (one entry
+/// per pass, keys `session-archive-<covered>`), and that archive is what makes
+/// a deep pass safe: a detail the summary dropped — an exact path, an earlier
+/// instruction, the reason for a decision — is one `memory search` away
+/// instead of being guessed or re-derived. It lives INSIDE the framing so
+/// `extract_summary_body` strips it and never re-feeds it to the next
+/// summarizer as summary content.
+const CONTEXT_SUMMARY_ARCHIVE_NOTE: &str = "[The compressed portion is also archived in this session's memory: action `list` or `search` with scope `session`, keys starting `session-archive-`. When the summary is missing a detail you need, look it up there instead of guessing or re-deriving it.]";
 /// Marks the backend continuation nudge pushed after a mid-turn compression.
 /// A user-role message (strict gateways reject mid-conversation `system`
 /// turns), but never part of the UI history — `is_frontend_user_message`
@@ -310,10 +335,12 @@ const CONTEXT_SUMMARY_MIN_INPUT_CHARS: usize = 4_000;
 /// Headroom subtracted from half the window when deriving the transcript
 /// budget: the summary prompt, the previous summary and the answer.
 const CONTEXT_SUMMARY_RESERVED_TOKENS: usize = 8_192;
-/// How many of the nine numbered sections a generated summary must carry
+/// How many of the seven numbered sections a generated summary must carry
 /// before it may replace the transcript. Anything less falls back to the
-/// mechanical ledger rather than losing whole topics silently.
-const CONTEXT_SUMMARY_MIN_SECTIONS: usize = 6;
+/// mechanical ledger rather than losing whole topics silently. Five of seven
+/// is the bar: the ledger (completed work, files, decisions) is what a later
+/// turn cannot re-derive, while a thin narrative section costs little.
+const CONTEXT_SUMMARY_MIN_SECTIONS: usize = 5;
 /// Compression passes per turn. Past this the bulk that remains is static
 /// (system prompt + tool definitions) and another summary call buys nothing;
 /// the reactive recovery path keeps its own single-use flag and is exempt.

@@ -13,7 +13,7 @@
 // The handler is the only place that knows whether the call failed. This type
 // is how it says so, and the consumers read the field instead of the text.
 
-use super::execute::truncate_tool_output;
+use super::execute::{truncate_tool_output, truncate_tool_output_to};
 
 /// One finished tool call.
 #[derive(Debug, Clone)]
@@ -89,6 +89,19 @@ impl ToolResult {
         self.text = truncate_tool_output(std::mem::take(&mut self.text));
         self.truncated = self.truncated || self.text.chars().count() != before;
         self
+    }
+
+    /// Clip to a caller-chosen character budget — a round-wide share rather
+    /// than the per-result cap (see `llm_complete::engine`). A round of
+    /// parallel calls otherwise spends the full per-result budget once per
+    /// call, and every one of those characters becomes append text the
+    /// provider prefills again on the next request.
+    pub(crate) fn clip_to(&mut self, chars: usize) {
+        if self.text.chars().count() <= chars {
+            return;
+        }
+        self.text = truncate_tool_output_to(std::mem::take(&mut self.text), chars);
+        self.truncated = true;
     }
 
     /// Append to the text the model will read (a notice, a hint).
