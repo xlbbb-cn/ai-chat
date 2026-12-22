@@ -324,11 +324,19 @@
   --glass-sheen-bottom: color-mix(in srgb, var(--c-surface) 95%, var(--c-text));
   --glass-faux: linear-gradient(180deg, var(--glass-sheen-top) 0%, var(--glass-sheen-bottom) 100%);
   --glass-backdrop: var(--glass-faux);
-  /* The desktop card's base fill. `--glass-backdrop` is a gradient at the
-     `off` level and a colour wherever a backdrop is in effect, so it cannot
-     be handed to `background-color`; the card reads this colour instead —
-     the faux sheet's lit stop when no backdrop is in effect, and the frame's
-     `--c-window` tint where one is (that block re-points it). */
+  /* The desktop card's fill — the one place where the card's transparency is
+     decided. `--glass-backdrop` is a gradient at the `off` level and a colour
+     wherever a backdrop is in effect, so it cannot be handed to
+     `background-color`; the card reads this colour instead.
+
+     Two forms, one token: where a compositor already blurred the desktop
+     (`data-vibrancy`) the card takes the frame's own `--c-window` tint, so its
+     transparency follows the glass level exactly as the titlebar's does — 24%
+     subtle, 40% standard, 58% strong (see the `html[data-vibrancy]` rule after
+     the glass levels). Everything else — `off`, and `data-glass-fallback`,
+     whose platforms have no compositor blur — is the faux sheet's lit stop,
+     opaque: a card window is transparent, so an alpha there would only leak a
+     sharp, unblurred desktop under 12px text. */
   --glass-card-fill: var(--glass-sheen-top);
   /* The reading column. It keeps its own fill instead of `--glass-backdrop`
      because it is the one surface that must also *be* the page: it holds a wall
@@ -347,40 +355,36 @@
      which is why it may sit beside the no-op `--shadow-*` tokens. */
   --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.55);
 
-  /* The desktop card's big colour blocks — the one wash in the interface
+  /* The desktop card's wash — the one wash in the interface
      (docs/agents/interface-design.md → "Desktop notification card"). The card
-     floats over the desktop next to the system's own toast materials, and its
-     look is colour blocks read through frosted glass: four oversized radial
-     blobs, led by the palette's own accent, under a veil of the palette's
-     surface that plays the part `--glass-faux` plays on the frame. Gradient
-     only: no filter, no `backdrop-filter`, so the card costs the same on every
-     machine.
+     floats over the desktop next to the system's own toast materials, and what
+     it has to look like is the palette's own frosted glass: the milky sheen the
+     frame paints at `off` (`--glass-faux`) with one very weak, accent-led glow
+     behind it. Two blobs only — a cool one off the top-right corner, a warmer
+     one at the foot — sized to be felt on an 82px card and faint enough to
+     leave the 12–13px text sitting on the surface.
 
-     Accent-led on purpose: the semantic hues are fixed across palettes, so
-     weighting them the other way round (warning 66%, danger 54%) painted the
-     same warm rainbow on every scheme and the card never looked like the
-     theme behind it. A palette that has no colour to give (Muji Bone's ink)
-     overrides the four blocks in its own block. */
-  --c-toast-block-warm: color-mix(in srgb, var(--c-warning) 30%, transparent);
-  --c-toast-block-rose: color-mix(in srgb, var(--c-danger) 24%, transparent);
-  --c-toast-block-violet: color-mix(
-    in srgb,
-    color-mix(in srgb, var(--c-accent) 80%, var(--c-danger)) 72%,
-    transparent
-  );
-  --c-toast-block-cool: color-mix(in srgb, var(--c-accent) 72%, transparent);
-  --glass-card-veil-top: color-mix(in srgb, var(--c-surface) 28%, transparent);
-  --glass-card-veil-bottom: color-mix(in srgb, var(--c-surface) 16%, transparent);
-  --glass-card-blocks:
-    linear-gradient(
-      180deg,
-      var(--glass-card-veil-top) 0%,
-      var(--glass-card-veil-bottom) 100%
+     Accent-led, and now only accent: the semantic hues are fixed across
+     palettes, so the old warm / rose / violet / cool quartet painted the same
+     rainbow on every scheme. Deriving both stops from `--c-accent` means a
+     palette with nothing to give (Muji Bone's sumi) needs no override at all —
+     its accent is ink, and the glow goes neutral by itself.
+
+     Gradient only: no filter, no `backdrop-filter`, so the card costs the same
+     on every machine — and nothing here has to be recomputed per glass level,
+     because the level is carried by `--glass-card-fill`. */
+  --glass-card-glow:
+    radial-gradient(
+      120% 140% at 92% -18%,
+      color-mix(in srgb, var(--c-accent) 16%, transparent),
+      transparent 62%
     ),
-    radial-gradient(75% 130% at 6% 20%, var(--c-toast-block-warm), transparent 68%),
-    radial-gradient(70% 130% at 26% 120%, var(--c-toast-block-rose), transparent 70%),
-    radial-gradient(85% 150% at 78% 0%, var(--c-toast-block-violet), transparent 72%),
-    radial-gradient(80% 140% at 104% 110%, var(--c-toast-block-cool), transparent 70%);
+    radial-gradient(
+      110% 130% at 4% 118%,
+      color-mix(in srgb, var(--c-accent) 9%, transparent),
+      transparent 66%
+    );
+  --glass-card-blocks: var(--glass-faux), var(--glass-card-glow);
 
   /* Ambient backdrop — the stand-in for a desktop no compositor will blur (see
      "Glass without a window backdrop" further down). `--glass-ambient` stays
@@ -548,20 +552,23 @@
      silhouette, not shine. */
   --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.07);
 
-  /* The card's colour blocks on dark: the same four blobs, weaker — a light
-     wash eats a dark fill much faster than a light one — under a denser veil
-     of the dark surface, so the card stays a dark sheet with colour in it.
-     Accent-led like the light half. */
-  --c-toast-block-warm: color-mix(in srgb, var(--c-warning) 16%, transparent);
-  --c-toast-block-rose: color-mix(in srgb, var(--c-danger) 14%, transparent);
-  --c-toast-block-violet: color-mix(
-    in srgb,
-    color-mix(in srgb, var(--c-accent) 80%, var(--c-danger)) 34%,
-    transparent
-  );
-  --c-toast-block-cool: color-mix(in srgb, var(--c-accent) 34%, transparent);
-  --glass-card-veil-top: color-mix(in srgb, var(--c-surface) 48%, transparent);
-  --glass-card-veil-bottom: color-mix(in srgb, var(--c-surface) 30%, transparent);
+  /* The card's wash on dark: the same two blobs, turned down — a light glow
+     eats a dark fill much faster than a dark glow eats a light fill — so the
+     card stays a navy sheet with a hint of the accent in it instead of turning
+     into a lit panel. What sits under it is already the dark `--glass-faux`
+     (a 2% ink rim over the surface), so this pair is the whole of the change
+     from the light half. */
+  --glass-card-glow:
+    radial-gradient(
+      120% 140% at 92% -18%,
+      color-mix(in srgb, var(--c-accent) 11%, transparent),
+      transparent 62%
+    ),
+    radial-gradient(
+      110% 130% at 4% 118%,
+      color-mix(in srgb, var(--c-accent) 7%, transparent),
+      transparent 66%
+    );
 
   /* Faux glass, dark half: the sheen runs the other way round — a faint rim of
      the theme's own ink on the top stop over the bare surface (see
@@ -817,14 +824,6 @@
   --c-card-bg-task: var(--c-success-soft);
   --c-card-bg-task-rule: var(--c-success);
 
-  /* The toast's colour blocks stay ink and linen here: sumi is the accent, and
-     a warm / rose / amber wash would be the rainbow this palette does not
-     have. */
-  --c-toast-block-warm: color-mix(in srgb, var(--c-muted) 22%, transparent);
-  --c-toast-block-rose: color-mix(in srgb, var(--c-muted) 14%, transparent);
-  --c-toast-block-violet: color-mix(in srgb, var(--c-accent) 10%, transparent);
-  --c-toast-block-cool: color-mix(in srgb, var(--c-accent) 16%, transparent);
-
   /* Muji stays flat; the oklab washes are Cream's alone. */
   --c-bg-image: none;
   --c-code-image: none;
@@ -886,12 +885,6 @@
   --c-card-plan-rule: var(--c-accent-text);
   --c-card-bg-task: var(--c-success-soft);
   --c-card-bg-task-rule: var(--c-success);
-
-  /* The same restraint on the sumi ground. */
-  --c-toast-block-warm: color-mix(in srgb, var(--c-muted) 18%, transparent);
-  --c-toast-block-rose: color-mix(in srgb, var(--c-muted) 10%, transparent);
-  --c-toast-block-violet: color-mix(in srgb, var(--c-accent) 8%, transparent);
-  --c-toast-block-cool: color-mix(in srgb, var(--c-accent) 12%, transparent);
 
   --c-bg-image: none;
   --c-code-image: none;
@@ -1099,8 +1092,11 @@ html[data-glass-fallback]:not([data-glass="off"]) {
      same flat pane it was, and the glass looks switched off. */
   --c-window: color-mix(in srgb, var(--c-surface) 40%, transparent);
   --glass-backdrop: var(--c-window);
-  /* The card follows the frame onto the tint, as it always has. */
-  --glass-card-fill: var(--c-window);
+  /* The card is deliberately not re-pointed here. The two selectors of this
+     block only share the *frame* tint; the card's transparency is a decision
+     of its own: `data-vibrancy` takes the tint in its own block below, and
+     `data-glass-fallback` keeps the opaque faux sheet, because a platform with
+     no compositor blur has nothing to show through a translucent card. */
   /* Controls follow the tint, so a field reads as part of the band it sits on
      and only its hairline defines it — the same relationship the opaque design
      already had (field fill == page fill). */
@@ -1138,6 +1134,30 @@ html[data-glass-fallback][data-glass="subtle"] {
 html[data-vibrancy][data-glass="strong"],
 html[data-glass-fallback][data-glass="strong"] {
   --c-window: color-mix(in srgb, var(--c-surface) 58%, transparent);
+}
+
+/* The card wears the frame's glass — with a floor. The acrylic / vibrancy sheet
+   behind the card window has already blurred the desktop, so the card only has
+   to colour it, and it colours it with the frame's own tint: `--c-window`, the
+   ladder the two blocks above set, so the card thins and thickens with the
+   glass level instead of being a fixed sheet of its own.
+
+   The mix is what makes it readable. `--c-window` alone is 24 / 40 / 58% of the
+   surface, and a card carrying 12px body text cannot live there: over a dark
+   desktop the composite lands near #8f97a8 and Cream's body ink falls to 3.3:1
+   (measured). Mixing 62% of the tint with 38% opaque surface lifts the card to
+   53 / 63 / 74% — still clearly translucent (the desktop reads through it, and
+   the level still moves it), and the same reasoning the transcript's 94% floor
+   follows: a window backdrop may reach the frame bands, a surface that holds a
+   wall of text keeps a floor of its own. Measured worst cases in
+   docs/agents/interface-design.md ("Desktop notification card").
+
+   The wash is the accent glow alone: the veil and the colour blocks that used
+   to sit here are what buried the blur, and at this density the acrylic is
+   still visible through the card. */
+html[data-vibrancy] {
+  --glass-card-fill: color-mix(in srgb, var(--c-window) 62%, var(--c-surface));
+  --glass-card-blocks: var(--glass-card-glow);
 }
 
 /* The page itself has to be see-through for the backdrop to be visible. */
@@ -4854,9 +4874,13 @@ button.rabbit-hop-bunny:focus-visible {
    a card taller than the window gets clipped, a shorter one lets a band of
    window background show).
 
-   The tint fill is the card's body (the acrylic / vibrancy backdrop blurs
-   what is behind the window; a `backdrop-filter` here would only blur the
-   card's own pixels, of which there are none). The hairline follows the
+   Under a real backdrop the card owns no fill: `data-vibrancy` re-points both
+   material tokens to nothing (transparent fill, `none` image), so the acrylic
+   / vibrancy sheet behind the window is the card's whole body (it has already
+   blurred the desktop; a `backdrop-filter` here would only blur the card's own
+   pixels, of which there are none). The tinted fill and the colour blocks are
+   painted only at the `off` level and under `data-glass-fallback`, where
+   nothing behind the window can be seen. The hairline follows the
    shared rules; the outer radius is `--r-toast` — the app's own window
    corner radius, which the card window also carries natively (DWM rounding
    on Windows 11, the vibrancy view's radius on macOS), so the silhouette is
@@ -4893,13 +4917,19 @@ button.rabbit-hop-bunny:focus-visible {
      the whole card, so this is the box it has always been. */
   flex-direction: column;
   padding: 12px 14px;
-  /* The glass, in the frame's own recipe: the shared tint (`--glass-backdrop`)
-     is the fill, the big colour blocks (`--glass-card-blocks`) are painted
-     over it — a background image always paints above the colour — and the
-     surface carries the same 1px hairline and specular top edge the frame
-     bands do. No `backdrop-filter`: the acrylic / vibrancy sheet behind the
-     window has already blurred the desktop, and blurring the card's own
-     pixels would find nothing to blur. */
+  /* The glass, in the frame's own recipe: the card reads the two material
+     tokens — the fill (`--glass-card-fill`) and the wash painted over it
+     (`--glass-card-blocks`; a background image always paints above the
+     colour). Under `data-vibrancy` the fill is the frame's `--c-window` tint,
+     so the card thins and thickens with the glass level exactly as the
+     titlebar does, and the wash is the accent glow alone; at `off` and under
+     `data-glass-fallback` the fill is the faux sheet's lit stop and the wash is
+     that sheen plus the glow — an opaque simulated frost, because nothing
+     behind a transparent card window is blurred there. Either way the surface
+     carries the same 1px hairline and specular top edge the frame bands do. No
+     `backdrop-filter`: the acrylic / vibrancy sheet behind the window has
+     already blurred the desktop, and blurring the card's own pixels would find
+     nothing to blur. */
   background-color: var(--glass-card-fill);
   background-image: var(--glass-card-blocks);
   border: 1px solid var(--c-border);

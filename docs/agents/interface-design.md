@@ -591,9 +591,13 @@ window) carries one of four semantic kinds: `done` stays plain `--c-text`,
 answer) takes `--c-accent-text` — the accent as a label — and `confirm` (a
 risk approval waiting for the user) takes `--c-warning`. The card body is
 `--c-body`, not the muted step: the card's colour blocks lower the local
-background contrast (measured: `--c-muted` fell to 3.2:1 at the card's darkest
-corner, `--c-body` holds ≥ 5:1), and size plus weight still separate title and
-body. No other surface may reuse these kind classes.
+background contrast on every form of the material — the wash at the `off` level
+and under `data-glass-fallback`, the tinted composite under `data-vibrancy`
+(measured: `--c-muted` fell to 3.2:1 at the card's darkest corner, which is why
+the body never uses it; `--c-body` holds ≥ 4.66:1 and the title ≥ 5.55:1 across
+all three palettes, both themes and all four glass levels, over a deliberately
+dark desktop) — and size plus weight still separate title and body. No other
+surface may reuse these kind classes.
 
 ### Surface washes
 
@@ -1674,26 +1678,51 @@ behind the face on this window is the frosted card, not the page canvas. The
 kind-coloured title still comes from *Accent and semantic states*, and the
 card's only motion is the opacity fade.
 
-**The card's material is colour blocks under glass — the one wash in the
+**The card's material is the palette's frosted glass — the one wash in the
 interface.** It floats over the desktop next to the system's own toast
-materials, so it is the one surface allowed a wash: four oversized radial blobs
-led by the palette's own accent (`--c-toast-block-*`: accent 72%, accent+danger
-72%, warning 30%, danger 24% on light; 34/34/16/14 on dark) under a veil of the
-palette's surface (`--glass-card-veil-*`), all composed into one
-`--glass-card-blocks` token. **Accent-led on purpose**: the semantic hues are
-fixed across palettes, so weighting them the other way round (warning 66%,
-danger 54%) painted the same warm rainbow on every scheme and the card never
-looked like the theme behind it. A palette with no colour to give — 无印骨's
-sumi ink — overrides the four blocks in its own block (muted 22/14%, accent
-10/16%). The layers are gradients only: no
-`backdrop-filter`, no `filter`, so the card costs the same on every machine. The
-fill under them is `--glass-card-fill` (the faux sheet's lit stop at the `off`
-level, the frame's `--c-window` tint wherever a backdrop is in effect, because
-`--glass-backdrop` is a gradient at one level and a colour at the others and
-cannot be a `background-color`); with it the card wears the frame's one
-hairline, the specular `--glass-edge` top highlight, and `--r-toast` for its
-silhouette. No other surface may copy the wash — dialogs, cards and bands stay
-flat.
+materials, so it is the one surface allowed a wash: two oversized radial blobs
+of the palette's own accent over the two-stop sheen the frame paints at `off`,
+composed into one `--glass-card-blocks` token (`--glass-card-glow` on its own:
+accent 16% off the top-right corner and 9% at the foot on light, 11% and 7% on
+dark; plus `--glass-faux` wherever the card is opaque). **Accent-led, and only
+accent**: the semantic hues are fixed across palettes, so the warm / rose /
+violet / cool quartet that used to sit here painted the same rainbow on every
+scheme. Derived from `--c-accent` alone, a palette with nothing to give — 无印骨's
+sumi ink — needs no override at all: its accent is ink and the glow goes neutral
+by itself. The layers are gradients only: no `backdrop-filter`, no `filter`, so
+the card costs the same on every machine.
+
+**The fill has two forms, decided by `--glass-card-fill` alone** (a token of its
+own because `--glass-backdrop` is a gradient at `off` and a colour at the others
+and cannot be a `background-color`). Which form applies is decided by whether
+anything behind the card window can be blurred at all.
+
+*Under `data-vibrancy` the card wears the frame's glass, with a floor.* The
+acrylic / vibrancy sheet behind the window has already blurred the desktop, so
+the card only colours it: `color-mix(in srgb, var(--c-window) 62%,
+var(--c-surface))`. That is the frame's own tint — the subtle 24 / standard 40 /
+strong 58% ladder — mixed with opaque surface, which keeps **the card's
+transparency following the glass level** (53 / 63 / 74% of the surface, one
+visible step per level) while the desktop still reads through it: measured on a
+screenshot, a card's pixels move by Δ18–19 RGB across the desktop behind it,
+against Δ2 for an opaque card. The floor is not decoration. At the frame's raw
+24% Cream's body ink fell to 3.3:1 over a dark desktop, and the card carries
+12px text, so it takes the same kind of floor as the transcript's 94%:
+measured worst case **4.66:1** for `--c-body` (Cream, light, subtle) and
+**5.55:1** for the title, over a deliberately dark desktop.
+
+*At `off` and under `data-glass-fallback` there is no blur to show, so the card
+is opaque and simulates it.* Its fill is the faux sheet's lit stop
+(`--glass-sheen-top`) and the wash carries `--glass-faux` on top of the glow —
+the same simulated frost the frame's bands paint at `off`. An alpha here would
+only leak a sharp, unblurred desktop under 12px text (the card window is
+transparent on every platform). Measured: 9.4:1 for the body and 16.2:1 for the
+title at `off` (Tech, light), and the desktop behind the card is provably
+hidden — the probe's hard black bar at the card's left edge is invisible.
+
+In all three states the card wears the frame's one hairline, the specular
+`--glass-edge` top highlight, and `--r-toast` for its silhouette. No other
+surface may copy the wash — dialogs, cards and bands stay flat.
 
 **The document paints nothing itself.** `notify.html` stamps
 `<html data-window="card" data-glass="off">`: the card window is transparent
