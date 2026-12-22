@@ -52,6 +52,7 @@ pub const HARD_DENY: &[&str] = &[
     "forget_workspace",
     "get_plugin_bus_records",
     "get_plugin_events",
+    "get_plugin_page",
     "import_catalog_items",
     "import_plugin_package",
     "mcp_start_stdio",
@@ -108,9 +109,9 @@ const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "get_pending_confirms", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "get_pending_todo_ask", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "get_pending_todo_asks", level: Level::Read, bridged: true, summary: "" },
-    MethodInfo { name: "get_session_sub_workspace", level: Level::Read, bridged: true, summary: "The composer `#` sub-workspace a conversation is pinned to (workspace relative), or `null` when it uses the whole workspace." },
-    MethodInfo { name: "get_session_embedded_roles", level: Level::Read, bridged: true, summary: "The `+agent` roles embedded into a conversation (the snapshot its first send froze), empty when it embedded none." },
+    MethodInfo { name: "get_session_embedded_roles", level: Level::Read, bridged: true, summary: "The `+agent` roles embedded into a conversation — the snapshot its first send froze (`session_meta.embedded_roles`), emp" },
     MethodInfo { name: "get_session_model", level: Level::Read, bridged: true, summary: "The model a conversation is pinned to — the one its first request froze (`session_meta.model`), or `null` for a conversa" },
+    MethodInfo { name: "get_session_sub_workspace", level: Level::Read, bridged: true, summary: "The composer `#` sub-workspace a conversation is pinned to (workspace relative), or `null` when it uses the whole worksp" },
     MethodInfo { name: "get_turn_snapshot", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "inject_user_message", level: Level::Turn, bridged: true, summary: "" },
     MethodInfo { name: "list_active_turns", level: Level::Read, bridged: true, summary: "" },
@@ -140,21 +141,22 @@ const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "list_history_sessions", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_interactions", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_session_meta", level: Level::Read, bridged: true, summary: "" },
+    MethodInfo { name: "load_row_reasoning", level: Level::Read, bridged: true, summary: "The full thinking text of one stored row." },
+    MethodInfo { name: "load_row_tool_calls", level: Level::Read, bridged: true, summary: "The full tool-call list of one stored row." },
     MethodInfo { name: "load_session_messages", level: Level::Read, bridged: true, summary: "" },
-    MethodInfo { name: "load_session_messages_page", level: Level::Read, bridged: true, summary: "One page of a conversation, oldest row first and turn-aligned. Complete rows: the digest the transcript view trades for is display-only." },
-    MethodInfo { name: "load_row_reasoning", level: Level::Read, bridged: true, summary: "The full thinking text of one stored row (the transcript page only carries its size and head)." },
-    MethodInfo { name: "load_row_tool_calls", level: Level::Read, bridged: true, summary: "The full tool-call list of one stored row (the transcript page only carries a digest of it)." },
+    MethodInfo { name: "load_session_messages_page", level: Level::Read, bridged: true, summary: "One page of a conversation, oldest first — what the chat view mounts." },
     MethodInfo { name: "save_history", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "update_session_meta", level: Level::Write, bridged: true, summary: "" },
+    MethodInfo { name: "list_import_catalog", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "clear_mcp_logs", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "get_mcp_logs", level: Level::Read, bridged: true, summary: "" },
-    MethodInfo { name: "get_mcp_schema_costs", level: Level::Read, bridged: true, summary: "" },
+    MethodInfo { name: "get_mcp_schema_costs", level: Level::Read, bridged: true, summary: "Prompt cost of each enabled server's tool schemas, as of the last turn that built the tool list." },
     MethodInfo { name: "list_mcp_servers", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "mcp_stop_stdio", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "test_mcp_server", level: Level::Write, bridged: true, summary: "`quiet` (skip the diagnostic-log write) is optional so an older client that only sends `{ server }` keeps working; the p" },
+    MethodInfo { name: "dismiss_notify_card", level: Level::Write, bridged: true, summary: "One card leaves the stack — its own timer ran out, it was answered, or its gate closed." },
     MethodInfo { name: "focus_main_from_notify", level: Level::Write, bridged: true, summary: "" },
-    MethodInfo { name: "dismiss_notify_card", level: Level::Write, bridged: true, summary: "" },
-    MethodInfo { name: "hide_notify_card", level: Level::Write, bridged: true, summary: "" },
+    MethodInfo { name: "hide_notify_card", level: Level::Write, bridged: true, summary: "Every card goes and the window hides — a plugin asking the card away." },
     MethodInfo { name: "refresh_notify_backdrop", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "show_notify_card", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "open_web_target", level: Level::Write, bridged: true, summary: "" },
@@ -177,26 +179,25 @@ const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "filter_existing_skills", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "get_skills_status", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_skills", level: Level::Read, bridged: true, summary: "" },
-    MethodInfo { name: "list_import_catalog", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "cancel_timer", level: Level::Write, bridged: true, summary: "" },
-    MethodInfo { name: "snooze_timer", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "get_sleep_lock_state", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_archived_skills", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_evolution_memory", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_serve_processes", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_timers", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "read_evolution_entry", level: Level::Read, bridged: true, summary: "" },
+    MethodInfo { name: "snooze_timer", level: Level::Write, bridged: true, summary: "Snooze a timer that just fired — the alarm card's button." },
     MethodInfo { name: "stop_serve_process", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "check_update", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "get_app_version", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "open_release_page", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "reveal_update_file", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "convertible_extensions", level: Level::Read, bridged: true, summary: "Extensions the composer may offer as a convertible `@file` mention: the built-ins plus whatever an enabled parser plugin" },
+    MethodInfo { name: "create_workspace_folder", level: Level::Write, bridged: true, summary: "Create the sub-workspace folder the composer's `#` popup named (a no-op when it already exists) and return its workspace" },
     MethodInfo { name: "get_workspace_dir", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "import_workspace_paths", level: Level::Write, bridged: true, summary: "" },
+    MethodInfo { name: "list_workspace_dirs", level: Level::Read, bridged: true, summary: "Folders the composer's `#` popup can offer as a sub-workspace." },
     MethodInfo { name: "list_workspace_files", level: Level::Read, bridged: true, summary: "" },
-    MethodInfo { name: "list_workspace_dirs", level: Level::Read, bridged: true, summary: "The workspace's folders, for the composer `#` sub-workspace popup." },
-    MethodInfo { name: "create_workspace_folder", level: Level::Write, bridged: true, summary: "Create one folder inside the workspace (the `#` popup's new-folder row)." },
     MethodInfo { name: "read_workspace_file_bytes", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "read_workspace_file_range", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "read_workspace_image", level: Level::Read, bridged: true, summary: "" },
@@ -257,18 +258,15 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "use_default_chat_background" => json_try(crate::ipc::app::use_default_chat_background(caller.app()?.clone(), caller.state()?)),
         // ── chat ──
         "cancel_background_task" => json_try(crate::ipc::chat::cancel_background_task(args.req("task_id")?, caller.state()?)),
-        // A bridge caller hands over the messages it built (it may be a plugin's
-        // own transcript), so it never asks the backend to read one: the last
-        // argument before the state is the `context_row_id`, and it stays `None`.
-        "chat_completion" => json_try(crate::ipc::chat::chat_completion(caller.app()?.clone(), args.req("messages")?, args.req("skill_ids")?, args.req("session_id")?, args.opt("model_override")?, args.opt("use_agents")?, args.opt("auto_plan")?, args.opt("embedded_agent_ids")?, args.opt("sub_workspace")?, args.opt("turn_id")?, None, caller.state()?).await),
+        "chat_completion" => json_try(crate::ipc::chat::chat_completion(caller.app()?.clone(), args.req("messages")?, args.req("skill_ids")?, args.req("session_id")?, args.opt("model_override")?, args.opt("use_agents")?, args.opt("auto_plan")?, args.opt("embedded_agent_ids")?, args.opt("sub_workspace")?, args.opt("turn_id")?, args.opt("context_row_id")?, caller.state()?).await),
         "get_active_todo_list" => json_try(crate::ipc::chat::get_active_todo_list(caller.app()?.clone(), args.req("session_id")?)),
         "get_pending_confirm" => json_ok(crate::ipc::chat::get_pending_confirm(caller.state()?, args.opt("session_id")?)),
         "get_pending_confirms" => json_ok(crate::ipc::chat::get_pending_confirms(caller.state()?)),
         "get_pending_todo_ask" => json_ok(crate::ipc::chat::get_pending_todo_ask(caller.state()?, args.opt("session_id")?)),
         "get_pending_todo_asks" => json_ok(crate::ipc::chat::get_pending_todo_asks(caller.state()?)),
-        "get_session_sub_workspace" => json_ok(crate::ipc::chat::get_session_sub_workspace(args.req("session_id")?, caller.app()?.clone()).await),
         "get_session_embedded_roles" => json_ok(crate::ipc::chat::get_session_embedded_roles(args.req("session_id")?, caller.app()?.clone()).await),
         "get_session_model" => json_ok(crate::ipc::chat::get_session_model(args.req("session_id")?, caller.app()?.clone()).await),
+        "get_session_sub_workspace" => json_ok(crate::ipc::chat::get_session_sub_workspace(args.req("session_id")?, caller.app()?.clone()).await),
         "get_turn_snapshot" => json_ok(crate::ipc::chat::get_turn_snapshot(args.req("session_id")?, caller.state()?)),
         "inject_user_message" => json_ok(crate::ipc::chat::inject_user_message(args.req("session_id")?, args.req("id")?, args.req("text")?, caller.state()?)),
         "list_active_turns" => json_ok(crate::ipc::chat::list_active_turns(caller.state()?)),
@@ -303,14 +301,14 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "list_history_sessions" => json_try(crate::ipc::history::list_history_sessions(args.opt("keyword")?, caller.app()?.clone()).await),
         "list_interactions" => json_try(crate::ipc::history::list_interactions(args.req("session_id")?, caller.app()?.clone()).await),
         "list_session_meta" => json_try(crate::ipc::history::list_session_meta(caller.app()?.clone()).await),
-        "load_session_messages" => json_ok(paginate_history(crate::ipc::history::load_session_messages(args.req("session_id")?, caller.app()?.clone()).await, args)),
-        // Complete rows, not the transcript's digest: a plugin reads data, it
-        // does not draw a closed card.
-        "load_session_messages_page" => json_try(crate::ipc::history::load_session_messages_page_full(args.req("session_id")?, args.opt("before_id")?, args.opt("limit")?, caller.state()?)),
-        "load_row_tool_calls" => json_try(crate::ipc::history::load_row_tool_calls(args.req("row_id")?, caller.app()?.clone()).await),
         "load_row_reasoning" => json_try(crate::ipc::history::load_row_reasoning(args.req("row_id")?, caller.app()?.clone()).await),
+        "load_row_tool_calls" => json_try(crate::ipc::history::load_row_tool_calls(args.req("row_id")?, caller.app()?.clone()).await),
+        "load_session_messages" => json_ok(paginate_history(crate::ipc::history::load_session_messages(args.req("session_id")?, caller.app()?.clone()).await, args)),
+        "load_session_messages_page" => json_try(crate::ipc::history::load_session_messages_page(args.req("session_id")?, args.opt("before_id")?, args.opt("limit")?, caller.app()?.clone()).await),
         "save_history" => json_try(crate::ipc::history::save_history(args.req("session_id")?, args.req("role")?, args.req("content")?, args.opt("tool_calls")?, args.opt("reasoning_content")?, args.opt("attachments")?, args.opt("injections")?, args.opt("error")?, args.opt("status")?, args.opt("usage_meta")?, args.opt("turn_id")?, caller.app()?.clone()).await),
         "update_session_meta" => json_try(crate::ipc::history::update_session_meta(args.req("session_id")?, args.opt("title")?, args.opt("favorite")?, args.opt("archived")?, caller.app()?.clone()).await),
+        // ── import ──
+        "list_import_catalog" => json_try(crate::ipc::import::list_import_catalog(caller.state()?, args.req("source")?).await),
         // ── mcp ──
         "clear_mcp_logs" => json_ok(crate::ipc::mcp::clear_mcp_logs(caller.state()?, args.req("id")?)),
         "get_mcp_logs" => json_ok(crate::ipc::mcp::get_mcp_logs(caller.state()?, args.req("id")?)),
@@ -319,15 +317,10 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "mcp_stop_stdio" => json_try(crate::ipc::mcp::mcp_stop_stdio(caller.state()?, args.req("server_id")?).await),
         "test_mcp_server" => json_try(crate::ipc::mcp::test_mcp_server(caller.state()?, args.req("server")?, args.opt("quiet")?).await),
         // ── notify ──
-        "focus_main_from_notify" => json_ok(focus_main_from_notify(caller.app()?)),
         "dismiss_notify_card" => json_ok(crate::ipc::notify::dismiss_notify_card(caller.app()?.clone(), args.req("card_id")?)),
+        "focus_main_from_notify" => json_ok(focus_main_from_notify(caller.app()?)),
         "hide_notify_card" => json_ok(hide_notify_card(caller.app()?)),
-        // `dark` is optional over the bridge: a plugin has no webview to
-        // ask, so the backend falls back to the config's own theme value.
-        "refresh_notify_backdrop" => json_ok(crate::ipc::notify::refresh_notify_backdrop(
-            caller.app()?.clone(),
-            args.opt("dark")?,
-        )),
+        "refresh_notify_backdrop" => json_ok(crate::ipc::notify::refresh_notify_backdrop(caller.app()?.clone(), args.opt("dark")?)),
         // `session_id` is optional over the bridge: a card that names a
         // conversation is opened by its click, a nameless one only restores
         // the window. A plugin's card carries no gate actions: the inline
@@ -359,17 +352,15 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "filter_existing_skills" => json_ok(crate::ipc::skills::filter_existing_skills(caller.state()?, args.req("names")?)),
         "get_skills_status" => json_ok(crate::ipc::skills::get_skills_status(caller.state()?)),
         "list_skills" => json_ok(crate::ipc::skills::list_skills(caller.state()?)),
-        // ── import ──
-        "list_import_catalog" => json_try(crate::ipc::import::list_import_catalog(caller.state()?, args.req("source")?).await),
         // ── tools ──
         "cancel_timer" => json_try(crate::ipc::tools::cancel_timer(caller.app()?.clone(), args.req("id")?)),
-        "snooze_timer" => json_try(crate::ipc::tools::snooze_timer(caller.app()?.clone(), args.req("timer_id")?)),
         "get_sleep_lock_state" => json_ok(crate::ipc::tools::get_sleep_lock_state(caller.app()?.state::<crate::tools::timer::SleepLock>())),
         "list_archived_skills" => json_ok(crate::ipc::tools::list_archived_skills(caller.state()?)),
         "list_evolution_memory" => json_ok(crate::ipc::tools::list_evolution_memory(caller.state()?)),
         "list_serve_processes" => json_ok(crate::ipc::tools::list_serve_processes(caller.state()?)),
         "list_timers" => json_ok(crate::ipc::tools::list_timers(caller.app()?.state::<crate::tools::timer::TimerRegistry>())),
         "read_evolution_entry" => json_try(crate::ipc::tools::read_evolution_entry(caller.state()?, args.req("key")?)),
+        "snooze_timer" => json_try(crate::ipc::tools::snooze_timer(caller.app()?.clone(), args.req("timer_id")?)),
         "stop_serve_process" => json_ok(crate::ipc::tools::stop_serve_process(caller.state()?, args.req("serve_id")?)),
         // ── update ──
         "check_update" => json_try(crate::ipc::update::check_update(caller.app()?.clone(), caller.state()?, args.opt("include_prerelease")?).await),
@@ -378,11 +369,11 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "reveal_update_file" => json_try(crate::ipc::update::reveal_update_file(caller.app()?.clone(), args.req("path")?)),
         // ── workspace ──
         "convertible_extensions" => json_try(crate::ipc::workspace::convertible_extensions(caller.state()?)),
+        "create_workspace_folder" => json_try(crate::ipc::workspace::create_workspace_folder(caller.state()?, args.req("path")?).await),
         "get_workspace_dir" => json_ok(crate::ipc::workspace::get_workspace_dir(caller.state()?)),
         "import_workspace_paths" => json_try(crate::ipc::workspace::import_workspace_paths(caller.state()?, args.req("paths")?).await),
-        "list_workspace_files" => json_try(crate::ipc::workspace::list_workspace_files(caller.state()?, args.opt("under")?).await),
         "list_workspace_dirs" => json_try(crate::ipc::workspace::list_workspace_dirs(caller.state()?).await),
-        "create_workspace_folder" => json_try(crate::ipc::workspace::create_workspace_folder(caller.state()?, args.req("path")?).await),
+        "list_workspace_files" => json_try(crate::ipc::workspace::list_workspace_files(caller.state()?, args.opt("under")?).await),
         "read_workspace_file_bytes" => json_try(crate::ipc::workspace::read_workspace_file_bytes(caller.state()?, args.req("path")?).await),
         "read_workspace_file_range" => json_try(crate::ipc::workspace::read_workspace_file_range(caller.state()?, args.req("path")?, args.opt("start_line")?, args.opt("end_line")?).await),
         "read_workspace_image" => json_try(crate::ipc::workspace::read_workspace_image(caller.state()?, args.req("path")?).await),
@@ -403,7 +394,9 @@ fn json_ok<T: Serialize>(value: T) -> Result<Value, String> {
 /// The webview passes its own `notify` card window; over the bridge there is no
 /// window to pass, so hide the card by label and focus the main frame.
 fn focus_main_from_notify(app: &tauri::AppHandle) -> Value {
-    crate::notify::clear_notify_cards(app);
+    if let Some(card) = app.get_webview_window(crate::notify::NOTIFY_WINDOW) {
+        let _ = card.hide();
+    }
     crate::focus_main_window(app);
     Value::Null
 }
@@ -411,7 +404,9 @@ fn focus_main_from_notify(app: &tauri::AppHandle) -> Value {
 /// Same as `focus_main_from_notify`, without the focus: the caller only wants
 /// the card gone.
 fn hide_notify_card(app: &tauri::AppHandle) -> Value {
-    crate::notify::clear_notify_cards(app);
+    if let Some(card) = app.get_webview_window(crate::notify::NOTIFY_WINDOW) {
+        let _ = card.hide();
+    }
     Value::Null
 }
 
@@ -706,6 +701,7 @@ mod tests {
     fn one_row_is_capped_on_a_character_boundary() {
         let long: String = "你".repeat(HISTORY_MAX_CONTENT_BYTES / 3 + 10);
         let mut records = vec![row(1, &long), row(2, "short")];
+        let args = Args::new(serde_json::json!({}));
         let mut capped = 0;
         for r in &mut records {
             if cap_bytes(&mut r.content, HISTORY_MAX_CONTENT_BYTES) {

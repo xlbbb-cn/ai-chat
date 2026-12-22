@@ -53,6 +53,7 @@ import { Portal } from "./components/Portal";
 import { SidebarPanel } from "./components/SidebarPanel";
 import { TitleBar } from "./components/TitleBar";
 import { PluginMenuGroup } from "./components/PluginMenuGroup";
+import { PluginPageModal } from "./components/PluginPageModal";
 import { ChatNotice } from "./components/ChatNotice";
 import { RabbitFace } from "./components/RabbitFace";
 import { isSidebarPanel, runPluginUi } from "./uiBridge";
@@ -1050,6 +1051,8 @@ export default function App() {
    */
   const [pluginViews, setPluginViews] = useState<PluginView[]>([]);
   const [pluginsEnabled, setPluginsEnabled] = useState(false);
+  /** Plugin whose own settings page (`config_page`) the modal is showing. */
+  const [pluginPageId, setPluginPageId] = useState<string | null>(null);
   /**
    * Automatic planning pass, read from the same orchestration config. Kept as
    * its own flag so a turn can run with sub-agents available but planning off.
@@ -4773,6 +4776,7 @@ export default function App() {
         openPlugin: (id) => {
           void openPluginManager(id).catch(fail);
         },
+        openPage: (id) => setPluginPageId(id),
       };
       const what = runPluginMenuAction(pluginId, action, host);
       console.info("[plugin-menu]", pluginId, what);
@@ -7265,6 +7269,16 @@ export default function App() {
               onClose={() => setUpdatePanelOpen(false)}
             />
           </Suspense>
+        </Portal>
+      )}
+      {/* A plugin's own settings page (`config_page`) — the modal a `page`
+          toolbar action and the plugin manager's settings section open. */}
+      {pluginPageId && (
+        <Portal>
+          <PluginPageModal
+            pluginId={pluginPageId}
+            onClose={() => setPluginPageId(null)}
+          />
         </Portal>
       )}
       {/* Settings — fullscreen page layered above the chat */}

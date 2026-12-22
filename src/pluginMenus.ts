@@ -24,6 +24,8 @@ export type PluginMenuHost = {
   openFile: (path: string, mode: "open" | "reveal") => void;
   /** Open the plugin manager preselected to this plugin. */
   openPlugin: (pluginId: string) => void;
+  /** Open this plugin's own settings page (`config_page`) in a modal. */
+  openPage: (pluginId: string) => void;
 };
 
 /** One visible menu, tagged with the plugin that contributed it. */
@@ -233,6 +235,10 @@ export function runPluginMenuAction(
     case "plugin": {
       host.openPlugin(pluginId);
       return `plugin ${pluginId}`;
+    }
+    case "page": {
+      host.openPage(pluginId);
+      return `page ${pluginId}`;
     }
     default:
       return `ignored: unknown action ${String((action as { type?: string }).type)}`;

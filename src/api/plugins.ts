@@ -11,6 +11,7 @@ import type {
   PluginExportReport,
   PluginImportReport,
   PluginConfigView,
+  PluginPageView,
   IpcCapabilityGroup,
   PluginIpcPolicy,
   PluginLogEntry,
@@ -31,6 +32,16 @@ export async function getPluginConfig(
   pluginId: string,
 ): Promise<PluginConfigView> {
   return invoke("get_plugin_config", { pluginId });
+}
+
+/**
+ * One plugin's own settings page: the URL of its `config_page` document and
+ * the settings it starts with (schema `secret` fields masked).
+ */
+export async function getPluginPage(
+  pluginId: string,
+): Promise<PluginPageView> {
+  return invoke("get_plugin_page", { pluginId });
 }
 
 /**

@@ -38,6 +38,7 @@ function recorder() {
     openPanel: (panel) => calls.push(`panel:${panel}`),
     openFile: (path, mode) => calls.push(`file:${mode}:${path}`),
     openPlugin: (id) => calls.push(`plugin:${id}`),
+    openPage: (id) => calls.push(`page:${id}`),
   };
   return { calls, host };
 }
@@ -219,11 +220,13 @@ describe("runPluginMenuAction", () => {
       runPluginMenuAction("p", { type: "file", path: "report.html", mode: "reveal" }, host),
     ).toBe("file(reveal) report.html");
     expect(runPluginMenuAction("p", { type: "plugin" }, host)).toBe("plugin p");
+    expect(runPluginMenuAction("p", { type: "page" }, host)).toBe("page p");
     expect(calls).toEqual([
       "url:https://example.com",
       "panel:tools",
       "file:reveal:report.html",
       "plugin:p",
+      "page:p",
     ]);
   });
 

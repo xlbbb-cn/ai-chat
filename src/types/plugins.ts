@@ -12,7 +12,26 @@ export type PluginMenuAction =
   | { type: "url"; url: string }
   | { type: "panel"; panel: string }
   | { type: "file"; path: string; mode?: string }
-  | { type: "plugin" };
+  | { type: "plugin" }
+  | { type: "page" };
+
+/**
+ * One plugin's own settings page (`config_page`), as `get_plugin_page` returns
+ * it. `url` is served by the `pluginpage` scheme under a per-plugin token, so
+ * the page can read its own folder and nothing else.
+ */
+export interface PluginPageView {
+  plugin_id: string;
+  /** Manifest name, falling back to the id. */
+  name: string;
+  url: string;
+  /** `config_page` as the manifest spells it (plugin-relative). */
+  page: string;
+  /** Effective settings; `secret` fields carry the mask. */
+  values: Record<string, unknown>;
+  /** Keys whose value is masked; echoing the mask keeps the stored one. */
+  secrets: string[];
+}
 
 /** One clickable entry inside a toolbar menu. */
 export interface PluginMenuItem {

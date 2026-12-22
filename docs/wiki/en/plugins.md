@@ -127,7 +127,26 @@ Two ways, pick one:
 | Mode | How | UI |
 | --- | --- | --- |
 | Declarative form | Add `config.schema.yaml` (`sections[] → fields[]`) | The manager renders the field types below, with `default`, `required`, `min` / `max` / `step` / `max_length` / `max_items`, `options`, `advanced`, `reveal_when` and `presentation` |
-| Custom page | Set `config_page` to an HTML file in the plugin folder | The manager embeds that page |
+| Custom page | Set `config_page` to an HTML file in the plugin folder | A main-window modal embeds that page (opened from a `page` toolbar item or the manager's settings section) |
+
+### A plugin's own page (`config_page`)
+
+`config_page` names an `.html` / `.htm` file inside the plugin folder (a relative path; one that leaves the folder is refused). The page opens in an `<iframe sandbox="allow-scripts">`: an opaque origin with no parent DOM, no app storage and no Tauri IPC, and every response pins the Content-Security-Policy to the plugin folder itself — sibling stylesheets, scripts and images load, the network does not. `config.yaml` is never served over that scheme; secrets reach the page only masked, through the bridge below.
+
+The page talks to the host over `postMessage`, tagged `"plugin-page"` in both directions:
+
+| Direction | Message | Meaning |
+| --- | --- | --- |
+| page → app | `{"tag":"plugin-page","type":"ready"}` | The page is up; the app answers with `values` |
+| app → page | `{"tag":"plugin-page","type":"values","values":{…},"secrets":["token"],"theme":"dark","tokens":{…}}` | Effective settings, masked secret keys, the theme and its CSS custom properties |
+| page → app | `{"tag":"plugin-page","type":"save","values":{…}}` | Validate and persist (the same rules as the form) |
+| app → page | `{"tag":"plugin-page","type":"saved","ok":true}` or `{…,"ok":false,"errors":[{"key":"…","message":"…"}]}` | The save result |
+| app → page | `{"tag":"plugin-page","type":"theme","theme":"light","tokens":{…}}` | The theme or palette changed while the modal is open |
+| page → app | `{"tag":"plugin-page","type":"close"}` | Close the modal |
+
+A `secret` field arrives as the mask and is named in `secrets`; echoing the mask back keeps the stored secret, an empty string clears it. A page that navigates away closes the modal.
+
+**Styling**: the frame is a separate document — the app's stylesheets do not reach it (and the page's rules do not reach the app), so the page carries its own reset, font and layout. What does reach it is `color-scheme`, and the surface behind the frame is the app's, so never hardcode a hex colour and never assume a white page: apply the `tokens` map from the `values` / `theme` message (the app's own CSS custom properties, read live) to `:root` with `setProperty`, style with `var(--c-bg)`, `var(--c-text)`, `var(--c-muted)`, `var(--c-surface)`, `var(--c-border)`, `var(--c-accent)`, `var(--c-on-accent)`, `var(--fig-font)` …, and set `document.documentElement.style.colorScheme = message.theme` so native controls and scrollbars follow.
 
 **Every section and every field carries `key`** — it is the name stored in `config.yaml` and the anchor in the form; `title` is the text a user reads. This is a shape that loads:
 
@@ -290,7 +309,7 @@ A plugin can put menus on the main window's toolbar: a button that opens an addr
 ```
 
 - A menu with one item is a plain toolbar button (click runs it); several items open a dropdown.
-- `action.type` is a closed set: `url` (external address, `http(s)` only, re-validated by the backend), `panel` (main-window sidebar: `settings` / `skills` / `history` / `tools` / `mcp` / `agents`), `file` (workspace file, `mode` `open` (default) or `reveal`, sandboxed by the backend), `plugin` (open this plugin's settings in the plugin manager).
+- `action.type` is a closed set: `url` (external address, `http(s)` only, re-validated by the backend), `panel` (main-window sidebar: `settings` / `skills` / `history` / `tools` / `mcp` / `agents`), `file` (workspace file, `mode` `open` (default) or `reveal`, sandboxed by the backend), `plugin` (open this plugin's settings in the plugin manager), `page` (open this plugin's own `config_page` in a main-window modal; dropped when the manifest declares no `config_page`).
 - `label` is required (an empty one drops the menu/item), `title` is the tooltip, `icon` is one of `link` / `globe` / `book` / `settings` / `file` / `history` / `tools` / `robot` / `plug` (anything else uses the plugin glyph). Limits: 8 menus per plugin, 16 items per menu, labels 40 characters.
 - The toolbar keeps only what fits the row: extra menus collapse into the trailing `⋯` dropdown (grouped by menu); long labels are ellipsized with the full text in the tooltip, and History / Settings are never pushed out. Total menus across all plugins are capped at 32.
 - A dropdown floats on the window layer (`Portal` + fixed positioning): right-aligned with its button, pulled back inside a narrow window, flipped up and scrolled inside the panel when the window is short — so the toolbar's clipping strip never cuts it off.

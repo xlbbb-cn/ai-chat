@@ -70,6 +70,26 @@ pub(crate) fn get_plugin_config(
     Ok(state.plugins.config_view(plugin))
 }
 
+/// One plugin's own settings page (`config_page`): its URL under the
+/// `pluginpage` scheme plus the settings payload it starts with.
+///
+/// The URL carries a per-plugin capability token, so the page can read its own
+/// folder and nothing else (`plugins/page.rs`).
+#[tauri::command]
+pub(crate) fn get_plugin_page(
+    state: State<'_, AppState>,
+    plugin_id: String,
+) -> Result<plugins::page::PluginPageView, String> {
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
+    let registry = plugins::load_plugins(&workspace);
+    let plugin = registry
+        .plugins
+        .iter()
+        .find(|plugin| plugin.manifest.id == plugin_id)
+        .ok_or_else(|| format!("unknown plugin: {plugin_id}"))?;
+    plugins::page::page_view(&state.plugins, plugin)
+}
+
 /// Validate, persist and hot-push one plugin's settings.
 ///
 /// Errors are per field so the window can mark inputs instead of showing a

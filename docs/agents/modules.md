@@ -228,7 +228,8 @@ src-tauri/
     todos.rs               #   todo lists (+ tests)
   src/plugins/            # plugin runtime: bridge/ (mod = Bridge state + entry points,
                            #   policy = plugin.json ipc block, args, chat = native chat_* verbs,
-                           #   catalog = native verb list), bus, instance, manager, package, tool
+                           #   catalog = native verb list), bus, instance, manager, package,
+                           #   page (config_page over the `pluginpage` scheme), tool
   src/utils/knowledge_graph/  # `knowledge-graph` crate (workspace member, NOT part of the tool set)
     Cargo.toml             #   own package: async-trait + neo4rs; the app crate does not depend on it
     src/lib.rs             #   `KnowledgeGraph` trait + re-exports

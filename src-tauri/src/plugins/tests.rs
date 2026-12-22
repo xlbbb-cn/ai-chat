@@ -153,6 +153,153 @@ fn toolbar_menu_counts_and_lengths_are_capped() {
     );
 }
 
+/// A `page` item opens the plugin's own `config_page`; a plugin without one
+/// would get a button that does nothing, so the sanitizer drops the item the
+/// same way it drops an empty label.
+#[test]
+fn page_menu_items_require_a_config_page() {
+    let without: PluginManifest = serde_json::from_str(
+        r#"{"name":"Plain","entry":"server.js",
+            "menus":[{"label":"Dash","items":[
+                {"label":"Settings","action":{"type":"page"}},
+                {"label":"Panel","action":{"type":"panel","panel":"tools"}}
+            ]}]}"#,
+    )
+    .unwrap();
+    let menus = without.toolbar_menus();
+    assert_eq!(menus.len(), 1);
+    assert_eq!(menus[0].items.len(), 1);
+    assert!(matches!(menus[0].items[0].action, PluginMenuAction::Panel { .. }));
+
+    let with: PluginManifest = serde_json::from_str(
+        r#"{"name":"Paged","entry":"server.js","config_page":"page.html",
+            "menus":[{"label":"Dash","items":[
+                {"label":"Settings","action":{"type":"page"}}
+            ]}]}"#,
+    )
+    .unwrap();
+    let menus = with.toolbar_menus();
+    assert_eq!(menus[0].items.len(), 1);
+    assert!(matches!(menus[0].items[0].action, PluginMenuAction::Page));
+}
+
+/// A plugin folder with one manifest; the folder's files are the test's own.
+fn page_plugin(dir: &Path, config_page: &str) -> Plugin {
+    Plugin {
+        workspace: dir.to_path_buf(),
+        dir: dir.to_path_buf(),
+        manifest: PluginManifest {
+            id: "paged".to_string(),
+            name: "Paged".to_string(),
+            config_page: config_page.to_string(),
+            ..Default::default()
+        },
+    }
+}
+
+/// `config_page` is resolved inside the plugin folder and nowhere else.
+#[test]
+fn page_relative_stays_inside_the_plugin_folder() {
+    let root = std::env::temp_dir().join(format!("ai-chat-plugin-page-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("ui")).unwrap();
+    std::fs::write(root.join("ui").join("page.html"), "<h1>Settings</h1>").unwrap();
+    std::fs::write(root.join("notes.txt"), "notes").unwrap();
+
+    // A nested page keeps its folder, and a leading slash is normalised away
+    // rather than read as an absolute path.
+    assert_eq!(
+        page::page_relative(&page_plugin(&root, "ui/page.html")).unwrap(),
+        "ui/page.html"
+    );
+    assert_eq!(
+        page::page_relative(&page_plugin(&root, "/ui/page.html")).unwrap(),
+        "ui/page.html"
+    );
+
+    // Everything that could leave the folder, or is not an HTML document, is
+    // refused before a URL is ever built.
+    for bad in [
+        "",
+        "../outside.html",
+        "ui/../../outside.html",
+        "C:\\Windows\\page.html",
+        "notes.txt",
+        "missing.html",
+    ] {
+        assert!(
+            page::page_relative(&page_plugin(&root, bad)).is_err(),
+            "accepted {bad:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The page starts from the same payload the form shows: effective values with
+/// every `secret` field masked and named, so echoing the mask back keeps the
+/// stored secret (`config::validate`).
+#[test]
+fn page_values_mask_declared_secrets() {
+    let root =
+        std::env::temp_dir().join(format!("ai-chat-plugin-page-values-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("config.schema.yaml"),
+        "title: Paged\nsections:\n  - key: main\n    fields:\n      - key: token\n        type: secret\n      - key: mode\n        type: text\n        default: fast\n      - key: level\n        type: text\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("config.yaml"), "token: hunter2\nlevel: loud\n").unwrap();
+
+    let (values, secrets) = page::page_values(&page_plugin(&root, "page.html"));
+    let object = values.as_object().expect("an object");
+    assert_eq!(object["token"], serde_json::json!(config::SECRET_MASK));
+    assert_eq!(object["mode"], serde_json::json!("fast"));
+    assert_eq!(object["level"], serde_json::json!("loud"));
+    assert_eq!(secrets, vec!["token".to_string()]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Every plugin page shares one scheme origin, so the token in the URL is what
+/// keeps one plugin's page inside its own folder.
+#[test]
+fn page_tokens_name_one_plugin_folder() {
+    let host = PluginHost::new(None);
+    let alpha = host.page_token("alpha", Path::new("/tmp/alpha"));
+    assert_eq!(alpha, host.page_token("alpha", Path::new("/tmp/alpha")));
+    let beta = host.page_token("beta", Path::new("/tmp/beta"));
+    assert_ne!(alpha, beta);
+    assert_eq!(host.page_dir(&alpha), Some(PathBuf::from("/tmp/alpha")));
+    assert_eq!(host.page_dir("not-a-token"), None);
+    // A plugin that moved gets a new token; the old one stops resolving.
+    let moved = host.page_token("alpha", Path::new("/tmp/alpha-moved"));
+    assert_ne!(alpha, moved);
+    assert_eq!(host.page_dir(&alpha), None);
+    assert_eq!(host.page_dir(&moved), Some(PathBuf::from("/tmp/alpha-moved")));
+    host.clear_page_tokens();
+    assert_eq!(host.page_dir(&moved), None);
+}
+
+/// The URL prefix and the CSP source come from one function, so they cannot
+/// drift apart — and the policy names the origin, never `'self'`.
+#[test]
+fn page_url_and_policy_share_one_origin() {
+    let origin = page::page_origin();
+    assert_eq!(
+        page::page_url("tok", "ui/page.html"),
+        format!("{origin}/tok/ui/page.html")
+    );
+    let csp = page::page_csp();
+    assert!(
+        csp.starts_with(&format!("default-src {origin}")),
+        "csp: {csp}"
+    );
+    assert!(csp.contains(&format!("connect-src {origin}")), "csp: {csp}");
+    // The sandbox drops `allow-same-origin`, so the frame's origin is opaque
+    // and `'self'` would match nothing there.
+    assert!(!csp.contains("'self'"), "csp: {csp}");
+}
+
 /// The panel saves a *section*, so what lands on disk must keep everything the
 /// form never showed (tools, description, id) — and a plugin that keeps the
 /// bridge closed must not grow an `ipc` block it never asked for.

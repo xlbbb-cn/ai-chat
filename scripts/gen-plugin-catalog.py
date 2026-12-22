@@ -28,7 +28,7 @@ delete_experience
 save_skills_status save_skill delete_skill import_catalog_items
 save_mcp_server delete_mcp_server mcp_start_stdio
 save_plugin_manifest save_plugin_ipc delete_plugin export_plugin_package import_plugin_package
-save_plugin_config reset_plugin_config
+save_plugin_config reset_plugin_config get_plugin_page
 app_export_backup app_import_backup set_window_vibrancy
 convert_pdf_mention convert_document_mention set_workspace_dir forget_workspace
 download_update open_update_file
@@ -68,7 +68,10 @@ PIN_PLUGIN = {"get_plugin_config", "get_plugin_logs"}
 
 # Written by hand: pinned ids and the redacted settings view.
 SPECIAL_ARMS = {
-    "get_config": "json_ok(redact_config(crate::ipc::config::get_config(caller.state()?)))",
+    # The bridge arm reads `crate::get_config` (AppConfig) and blanks the
+    # credentials: `ipc::config::get_config` puts the plaintext api_key back
+    # for the UI, which a plugin must not receive.
+    "get_config": "json_ok(redact_config(crate::get_config(caller.state()?)))",
     "get_plugin_config": (
         "json_try(crate::ipc::plugins_config::get_plugin_config(caller.state()?, caller.plugin.clone()))"
     ),

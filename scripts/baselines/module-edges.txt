@@ -4,6 +4,7 @@
 #   python3 scripts/module-graph.py --update-baseline
 (root) -> events
 (root) -> platform
+(root) -> plugins
 (root) -> tools
 (root) -> util
 agents -> db

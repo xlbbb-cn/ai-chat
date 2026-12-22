@@ -36,6 +36,7 @@ pub mod config;
 pub mod instance;
 pub mod link;
 pub mod manager;
+pub mod page;
 pub mod package;
 pub mod runtime;
 #[cfg(test)]
@@ -240,6 +241,8 @@ pub enum PluginMenuAction {
     },
     /// Open this plugin's settings page in the plugin manager.
     Plugin,
+    /// Open this plugin's own page (`config_page`) in a modal.
+    Page,
 }
 
 /// One clickable entry inside a toolbar menu.
@@ -449,6 +452,13 @@ impl PluginManifest {
             for item in menu.items.iter().take(MAX_PLUGIN_MENU_ITEMS) {
                 let item_label = clamp_menu_text(&item.label, MAX_PLUGIN_MENU_LABEL_CHARS);
                 if item_label.is_empty() {
+                    continue;
+                }
+                // A `page` item without a page to show would be a button that
+                // does nothing; the manifest already says whether one exists.
+                if matches!(item.action, PluginMenuAction::Page)
+                    && self.config_page.trim().is_empty()
+                {
                     continue;
                 }
                 items.push(PluginMenuItem {
@@ -1048,6 +1058,11 @@ pub struct PluginHost {
     /// not its processes; the handles live here so `stop`, a disable, a
     /// workspace switch or app exit can end the processes too.
     managed_children: tokio::sync::Mutex<HashMap<String, Vec<instance::ManagedChild>>>,
+    /// Capability tokens for `config_page` documents: token → the one plugin
+    /// folder it unlocks (`plugins/page.rs`). Every page shares one scheme
+    /// origin, so without a token one plugin's page could read another
+    /// plugin's folder.
+    pub(crate) page_scopes: Mutex<HashMap<String, page::PageScope>>,
     /// Serialises spawns, so two parallel tool calls cannot start the same
     /// plugin twice.
     start_lock: tokio::sync::Mutex<()>,
@@ -1063,6 +1078,7 @@ impl PluginHost {
             link: tokio::sync::Mutex::new(None),
             attach_rx: tokio::sync::Mutex::new(None),
             managed_children: tokio::sync::Mutex::new(HashMap::new()),
+            page_scopes: Mutex::new(HashMap::new()),
             start_lock: tokio::sync::Mutex::new(()),
             revision: AtomicU64::new(1),
             cursor: AtomicU64::new(0),

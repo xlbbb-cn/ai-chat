@@ -8,11 +8,13 @@
  *
  * Settings pages come in two shapes, both served as `PluginConfigView.mode`:
  * `schema` renders the generic form built from `config.schema.yaml`, `page`
- * means the plugin ships its own HTML (hosted later; the values it edits are
- * the same `config.yaml`). `none` means the plugin declares no settings.
+ * means the plugin ships its own HTML, shown in `PluginPageModal` (the values
+ * it edits are the same `config.yaml`). `none` means the plugin declares no
+ * settings.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { PluginPageModal } from "./PluginPageModal";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
@@ -201,6 +203,8 @@ export function PluginManagerPanel() {
     /** The finished export, shown in its own dismissible dialog instead of the
      * one-line notice: the "left out" list alone can run to a dozen paths. */
     const [exportReport, setExportReport] = useState<PluginExportReport | null>(null);
+    /** The selected plugin's own settings page, while its modal is open. */
+    const [pageOpen, setPageOpen] = useState(false);
     /** The bus strip is 156px of a short window; it folds like any side panel. */
     const [busOpen, setBusOpen] = useState(() => {
         try {
@@ -298,6 +302,9 @@ export function PluginManagerPanel() {
     useEffect(() => {
         // A different plugin has a different policy; the edit is per selection.
         setIpcDraft(null);
+        // ...and a different page: the modal belongs to the selection it opened
+        // for, never to the plugin picked next.
+        setPageOpen(false);
         if (!selected) {
             setConfig(null);
             setLogs([]);
@@ -737,6 +744,15 @@ export function PluginManagerPanel() {
 
             {helpOpen && <PluginHelpSheet onClose={() => setHelpOpen(false)} />}
 
+            {pageOpen && selected && (
+                <Portal>
+                    <PluginPageModal
+                        pluginId={selected}
+                        onClose={() => setPageOpen(false)}
+                    />
+                </Portal>
+            )}
+
             {exportReport && (
                 <Portal>
                     <div
@@ -1144,10 +1160,22 @@ export function PluginManagerPanel() {
                                     <div className="pm-notice">{config.schema_error}</div>
                                 )}
                                 {config?.mode === "page" && (
-                                    <p className="pm-hint">
-                                        {t("plugins.pageHint", { page: config.page ?? "" })}{" "}
-                                        {t("plugins.pagePending")}
-                                    </p>
+                                    <>
+                                        <p className="pm-hint">
+                                            {t("plugins.pageHint", {
+                                                page: config.page ?? "",
+                                            })}
+                                        </p>
+                                        <div className="pm-form-actions">
+                                            <button
+                                                type="button"
+                                                className="btn-primary pm-action"
+                                                onClick={() => setPageOpen(true)}
+                                            >
+                                                {t("plugins.pageOpen")}
+                                            </button>
+                                        </div>
+                                    </>
                                 )}
                                 {config?.mode === "none" && (
                                     <p className="pm-hint">{t("plugins.schemaMissing")}</p>

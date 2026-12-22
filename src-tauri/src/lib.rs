@@ -447,6 +447,8 @@ pub(crate) fn apply_config(
         tauri::async_runtime::spawn(async move {
             if let Some(state) = app_handle.try_state::<AppState>() {
                 state.plugins.stop_all().await;
+                // Page tokens name a folder in the workspace that just closed.
+                state.plugins.clear_page_tokens();
             }
         });
 
@@ -1050,6 +1052,14 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        // A plugin's own settings page (`config_page`) and its sibling assets.
+        // One scheme for every plugin; the token in the path scopes a request
+        // to one folder, and every response carries the page's CSP
+        // (`plugins/page.rs`).
+        .register_uri_scheme_protocol(
+            crate::plugins::page::PAGE_SCHEME,
+            crate::plugins::page::serve,
+        )
         .on_menu_event(|app, event| {
             if event.id() == OPEN_APP_DATA_DIR_MENU_ID {
                 open_app_data_dir(app);
@@ -1641,6 +1651,7 @@ pub fn run() {
         ipc::plugins_config::get_plugin_manager_state,
         ipc::plugins_config::list_ipc_capabilities,
         ipc::plugins_config::get_plugin_config,
+        ipc::plugins_config::get_plugin_page,
         ipc::plugins_config::save_plugin_config,
         ipc::plugins_config::reset_plugin_config,
             // App shell: folders, backups, PDF export, window/instance actions.

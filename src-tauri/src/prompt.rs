@@ -1159,6 +1159,7 @@ A menu with one item is a plain toolbar button; several items open a dropdown. E
 | `panel` | `panel` | A main-window sidebar panel: `settings`, `skills`, `history`, `tools`, `mcp`, `agents` |
 | `file` | `path`, `mode` (`open` default / `reveal`) | A workspace file, sandboxed; `reveal` selects it in the file manager |
 | `plugin` | — | This plugin's settings page in the plugin manager |
+| `page` | — | This plugin's own page (`config_page`) in a modal; dropped when the manifest declares no `config_page` |
 
 `label` is required (an empty one drops the menu or item), `title` is the tooltip, and `icon` is
 one of `link`, `globe`, `book`, `settings`, `file`, `history`, `tools`, `robot`, `plug`
@@ -1167,6 +1168,105 @@ and 32 menus across all plugins. The toolbar keeps only what fits the row: extra
 into a trailing `⋯` dropdown (grouped by menu), long labels are ellipsized with the full text in
 the tooltip, and History / Settings are never pushed out. A malformed action is refused when
 clicked, never a crash.
+
+## Own settings page (`config_page`)
+
+A plugin can ship its own settings page instead of the generated form: set `config_page` in
+`plugin.json` to an HTML file inside the plugin folder. The page is shown in a modal — opened
+from a toolbar item with `{"type":"page"}`, or from the plugin manager's settings section — and
+edits the same `config.yaml` the schema form does. Relative assets (a stylesheet, a script, an
+icon) resolve beside it, because the app serves the plugin folder over its own scheme.
+
+```json
+{ "config_page": "page.html" }
+```
+
+The page runs in an `<iframe sandbox="allow-scripts">`: its origin is opaque, so it has no parent
+DOM, no app storage and no Tauri IPC, and every response pins the Content-Security-Policy to the
+plugin folder — sibling files load, the network does not. `config.yaml` is never served either;
+secrets reach the page only masked, through the bridge below.
+
+The bridge is `postMessage`, both directions tagged `"plugin-page"`:
+
+| Direction | Message | Meaning |
+| --- | --- | --- |
+| page → app | `{"tag":"plugin-page","type":"ready"}` | The page is up; the app answers with `values` |
+| app → page | `{"tag":"plugin-page","type":"values","values":{…},"secrets":["token"],"theme":"dark","tokens":{…}}` | Effective settings, masked secret keys, the theme and its CSS custom properties |
+| page → app | `{"tag":"plugin-page","type":"save","values":{…}}` | Validate and persist (same rules as the form) |
+| app → page | `{"tag":"plugin-page","type":"saved","ok":true}` or `{"tag":"plugin-page","type":"saved","ok":false,"errors":[{"key":"…","message":"…"}]}` | The save result |
+| app → page | `{"tag":"plugin-page","type":"theme","theme":"light","tokens":{…}}` | The theme or palette changed while the modal is open |
+| page → app | `{"tag":"plugin-page","type":"close"}` | Close the modal |
+
+`values` carries the effective settings: a `secret` field arrives as the mask and is named in
+`secrets`; sending the mask back means "keep the stored secret", an empty string clears it.
+
+### Styling the page
+
+The frame is a separate document: none of the app's stylesheets reach it (and its own rules never
+reach the app), so the page brings its own reset, typography and layout (`html, body { margin: 0 }`,
+`box-sizing: border-box`, …). Two things do reach it from the app, and both break a page that
+hardcodes colours:
+
+- `color-scheme` is inherited by the frame, so native controls, scrollbars and the UA default
+  background follow the app's light or dark theme.
+- the surface behind the frame is the app's. Wherever the page paints nothing — including a
+  `background: var(--c-bg)` whose variable the page never defined, which is simply invalid — the
+  app's colour shows through.
+
+So never write a hex colour and never assume a white page: take the palette from `tokens`, the
+app's own CSS custom properties read live, on every `values` and `theme` message, pin them on
+`:root`, and style with `var(...)` everywhere. Put `theme` (`light` / `dark`) on `color-scheme`
+so form controls and scrollbars match.
+
+| Token | Use |
+| --- | --- |
+| `--c-bg` | page background — paint it on `html, body` |
+| `--c-surface`, `--c-surface-2` | cards, inputs, rows |
+| `--c-text`, `--c-body`, `--c-muted` | headings, body copy, captions |
+| `--c-border`, `--c-border-s`, `--c-border-i` | hairlines, subtle edges, strong edges |
+| `--c-accent`, `--c-accent-text`, `--c-accent-soft`, `--c-on-accent` | primary button, links, focus ring, soft fill, text on the accent |
+| `--c-success`, `--c-warning`, `--c-danger` | state colours |
+| `--c-code` | code and monospaced blocks |
+| `--fig-font` | the app's font stack |
+
+The whole bootstrap; copy it and build on the tokens:
+
+```html
+<style>
+  html, body { margin: 0; height: 100%; }
+  body {
+    box-sizing: border-box; padding: 16px;
+    background: var(--c-bg); color: var(--c-text);
+    font-family: var(--fig-font); font-size: 13px; line-height: 1.5;
+  }
+  button {
+    font: inherit; color: var(--c-on-accent); background: var(--c-accent);
+    border: 0; border-radius: 4px; padding: 6px 12px; cursor: pointer;
+  }
+  :focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
+</style>
+<script>
+const TAG = "plugin-page";
+function adopt(message) {
+  const root = document.documentElement;
+  for (const [name, value] of Object.entries(message.tokens || {})) root.style.setProperty(name, value);
+  if (message.theme) root.style.colorScheme = message.theme;
+}
+window.addEventListener("message", (event) => {
+  const message = event.data;
+  if (!message || message.tag !== TAG) return;
+  if (message.type === "values") { adopt(message); /* fill the form from message.values */ }
+  if (message.type === "theme") adopt(message);
+  if (message.type === "saved") { /* message.ok, or message.errors */ }
+});
+parent.postMessage({ tag: TAG, type: "ready" }, "*");
+</script>
+```
+
+Rules: the document must be an `.html`/`.htm` file inside the plugin folder (a path that leaves
+the folder is refused); it must originate the messages you send — the app only listens to its own
+frame; a page that navigates away closes the modal. Declaring `config_page` beside a schema is
+allowed and the page wins in the manager, while the schema still owns defaults and validation.
 
 ## Workflow
 

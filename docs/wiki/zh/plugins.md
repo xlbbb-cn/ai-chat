@@ -127,7 +127,26 @@ node -> {"type":"reply","id":"r1","ok":false,"error":"失败原因"}
 | 方式 | 做法 | 界面 |
 | --- | --- | --- |
 | 声明式表单 | 放一个 `config.schema.yaml`（`sections[] → fields[]`） | 管理器按下表的字段类型渲染，支持 `default`、`required`、`min` / `max` / `step` / `max_length` / `max_items`、`options`、`advanced`、`reveal_when`、`presentation` |
-| 自带页面 | 清单里写 `config_page` 指向插件目录里的 HTML | 管理器内嵌该页面 |
+| 自带页面 | 清单里写 `config_page` 指向插件目录里的 HTML | 主窗口模态框内嵌该页面（工具栏 `page` 动作或管理器设置区打开） |
+
+### 自带页面（`config_page`）
+
+`config_page` 指向插件目录内的 `.html` / `.htm` 文件（相对路径，越出插件目录的路径会被拒绝）。页面在 `<iframe sandbox="allow-scripts">` 里打开：不透明源，没有父文档、没有应用存储、没有 Tauri IPC；每个响应都把 CSP 钉在插件目录自身——同目录的样式表 / 脚本 / 图片能加载，网络不能。`config.yaml` 从不通过该通道提供，密钥只以掩码形式经下面的消息桥抵达页面。
+
+页面用带 `"plugin-page"` 标签的 `postMessage` 与宿主通信：
+
+| 方向 | 消息 | 含义 |
+| --- | --- | --- |
+| 页面 → 应用 | `{"tag":"plugin-page","type":"ready"}` | 页面就绪，应用回一条 `values` |
+| 应用 → 页面 | `{"tag":"plugin-page","type":"values","values":{…},"secrets":["token"],"theme":"dark","tokens":{…}}` | 生效中的设置、被掩码的密钥键、主题及其 CSS 自定义属性 |
+| 页面 → 应用 | `{"tag":"plugin-page","type":"save","values":{…}}` | 校验并保存（与表单同一套规则） |
+| 应用 → 页面 | `{"tag":"plugin-page","type":"saved","ok":true}` 或 `{…,"ok":false,"errors":[{"key":"…","message":"…"}]}` | 保存结果 |
+| 应用 → 页面 | `{"tag":"plugin-page","type":"theme","theme":"light","tokens":{…}}` | 模态框打开期间主题 / 配色切换 |
+| 页面 → 应用 | `{"tag":"plugin-page","type":"close"}` | 关闭模态框 |
+
+`secret` 字段到达页面时是掩码并列在 `secrets` 里；原样回传掩码表示"保持不变"，空串表示清空。页面若自行导航离开，模态框会关闭。
+
+**样式**：frame 是独立文档，应用的样式表不会进入页面（页面的规则也不会影响应用），reset、字体、布局要自带；但 `color-scheme` 会继承进 frame，frame 底下的表面颜色也是应用的——所以不要写死十六进制颜色，也不要假设白底。把 `values` / `theme` 消息里的 `tokens`（应用自己的 CSS 自定义属性，实时读取）逐个 `setProperty` 挂到 `:root`，用 `var(--c-bg)`、`var(--c-text)`、`var(--c-muted)`、`var(--c-surface)`、`var(--c-border)`、`var(--c-accent)`、`var(--c-on-accent)`、`var(--fig-font)` 等；并把 `message.theme` 设到 `document.documentElement.style.colorScheme`，原生控件和滚动条才会跟着换。
 
 **每个 section 和每个 field 都要写 `key`**：它是存进 `config.yaml` 的名字，也是表单里的锚点；`title` 才是用户读到的文字。下面这个形状是能加载的：
 
@@ -290,7 +309,7 @@ send({ type: "event", topic: "ipc/call",
 ```
 
 - 只有一个 `items` 的菜单就是普通工具栏按钮，点击直接执行；多个 `items` 打开下拉列表。
-- `action.type` 是一个闭合集合：`url`（外部地址，仅 `http(s)`，后端再次校验）、`panel`（主窗口侧栏：`settings` / `skills` / `history` / `tools` / `mcp` / `agents`）、`file`（工作区文件，`mode` 为 `open`（默认）或 `reveal`，后端沙箱校验）、`plugin`（在插件管理器打开本插件设置）。
+- `action.type` 是一个闭合集合：`url`（外部地址，仅 `http(s)`，后端再次校验）、`panel`（主窗口侧栏：`settings` / `skills` / `history` / `tools` / `mcp` / `agents`）、`file`（工作区文件，`mode` 为 `open`（默认）或 `reveal`，后端沙箱校验）、`plugin`（在插件管理器打开本插件设置）、`page`（在主窗口模态框打开本插件自带的 `config_page`；清单没有声明 `config_page` 时该项被丢弃）。
 - `label` 必填（空标签丢弃该项），`title` 是悬停提示，`icon` 取固定集合 `link` / `globe` / `book` / `settings` / `file` / `history` / `tools` / `robot` / `plug`（其他值用插件图标）。上限：每个插件 8 个菜单、每个菜单 16 项、标签 40 字符。
 - 工具栏只放得下能放的：窗口变窄时放不下的菜单自动收进末尾的 `⋯` 下拉（按菜单分组）；过长标签以省略号截断，完整文字在悬停提示里；内置「历史 / 设置」永不被挤出。跨所有插件的菜单总数上限 32。
 - 下拉浮在工具栏之上、挂在窗口层（`Portal` + 固定定位）：与按钮右对齐、窄窗口里向内夹取、窗口太矮时向上翻并在面板内滚动，因此不会被工具栏的收纳条裁掉。
