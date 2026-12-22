@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::AppHandle;
 
@@ -58,6 +58,9 @@ pub const MAX_INSTANCES_PER_PLUGIN: u32 = 8;
 pub const DEFAULT_CALL_TIMEOUT_MS: u64 = 30_000;
 /// Ceiling for a single call, in ms.
 pub const MAX_CALL_TIMEOUT_MS: u64 = 600_000;
+/// How long a call may wait for a free bus slot before it is refused as
+/// saturated (capped by the call's own timeout).
+pub const MAX_SLOT_WAIT_MS: u64 = 5_000;
 /// Cap on a plugin's own log ring.
 pub const MAX_LOG_ENTRIES: usize = 200;
 /// Cap on the per-plugin queue of instance events the model can poll.
@@ -889,6 +892,9 @@ pub fn delete_plugin(workspace: &Path, id: &str) -> Result<bool, String> {
 
 // ─── Sink: the shared emitter the reader tasks use ───────────────────────────
 
+/// How long one bus record may wait for company before the batch is emitted.
+const BUS_BATCH_DELAY: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// Everything a background reader task needs (cheap to clone, no `AppState`
 /// dependency — which is also what lets the tests drive it without Tauri).
 #[derive(Clone)]
@@ -899,6 +905,7 @@ pub struct Sink {
     pub bridge: Arc<bridge::Bridge>,
     logs: Arc<Mutex<HashMap<String, VecDeque<PluginLogEntry>>>>,
     events: Arc<Mutex<HashMap<String, VecDeque<PluginEvent>>>>,
+    bus_batch: Arc<BusBatch>,
 }
 
 impl Sink {
@@ -910,6 +917,7 @@ impl Sink {
             bridge,
             logs: Arc::new(Mutex::new(HashMap::new())),
             events: Arc::new(Mutex::new(HashMap::new())),
+            bus_batch: Arc::new(BusBatch::new()),
         }
     }
 
@@ -973,8 +981,13 @@ impl Sink {
     }
 
     pub fn emit_bus(&self, record: &BusRecord) {
-        if let Some(app) = &self.app {
-            crate::events::emit(&app, crate::events::PLUGIN_BUS, record);
+        let Some(app) = &self.app else {
+            return;
+        };
+        if !self.bus_batch.push(record.clone(), app) {
+            // No runtime to flush on: emit the one record rather than hold it
+            // in a buffer nothing will drain.
+            crate::events::emit(app, crate::events::PLUGIN_BUS, record);
         }
     }
 
@@ -1038,6 +1051,73 @@ impl Sink {
             ring.clear();
         }
         taken
+    }
+}
+
+/// Coalesces bus records into one `plugin-bus-batch` event.
+///
+/// One event per record cost a JSON serialization and a JS eval on every
+/// webview for every request, reply and event — and it ran on the instance
+/// reader task, so the webview's event pump throttled the bus itself. A reader
+/// now only appends here; one task per sink drains the buffer into a single
+/// array event, so ten messages in the window cost one eval.
+struct BusBatch {
+    buffer: Mutex<Vec<BusRecord>>,
+    wake: tokio::sync::Notify,
+    /// Set once the flush task is running, so the steady state is a load.
+    started: AtomicBool,
+}
+
+impl BusBatch {
+    fn new() -> Self {
+        Self {
+            buffer: Mutex::new(Vec::new()),
+            wake: tokio::sync::Notify::new(),
+            started: AtomicBool::new(false),
+        }
+    }
+
+    /// Buffer one record and make sure a flush is on its way. `false` when no
+    /// runtime could start the flush task, so the caller emits directly.
+    fn push(self: &Arc<Self>, record: BusRecord, app: &AppHandle) -> bool {
+        {
+            let mut buffer = crate::util::lock_recover(&self.buffer);
+            // A flood must not grow the buffer past the ring the UI can show:
+            // the newest records are the ones worth a row.
+            if buffer.len() >= bus::MAX_BUS_RECORDS {
+                let overflow = buffer.len() + 1 - bus::MAX_BUS_RECORDS;
+                buffer.drain(..overflow);
+            }
+            buffer.push(record);
+        }
+        self.wake.notify_one();
+        if !self.started.load(Ordering::Acquire) {
+            let Ok(handle) = tokio::runtime::Handle::try_current() else {
+                return false;
+            };
+            if !self.started.swap(true, Ordering::AcqRel) {
+                let batch = self.clone();
+                let app = app.clone();
+                handle.spawn(async move { batch.flush(app).await });
+            }
+        }
+        true
+    }
+
+    /// Wait for traffic, let the burst gather for one window, then emit it.
+    async fn flush(self: Arc<Self>, app: AppHandle) {
+        loop {
+            self.wake.notified().await;
+            tokio::time::sleep(BUS_BATCH_DELAY).await;
+            let records: Vec<BusRecord> = {
+                let mut buffer = crate::util::lock_recover(&self.buffer);
+                std::mem::take(&mut *buffer)
+            };
+            if records.is_empty() {
+                continue;
+            }
+            crate::events::emit(&app, crate::events::PLUGIN_BUS_BATCH, &records);
+        }
     }
 }
 
@@ -1134,16 +1214,18 @@ impl PluginHost {
         let Some(list) = map.get_mut(plugin_id) else {
             return vec![];
         };
-        let mut live: Vec<Arc<Instance>> = Vec::with_capacity(list.len());
+        // A healthy pool costs one pass and one allocation (the returned
+        // snapshot); the list is rebuilt only when something actually died.
         let mut dead: Vec<Arc<Instance>> = Vec::new();
-        for instance in list.drain(..) {
+        list.retain(|instance| {
             if instance.is_alive() {
-                live.push(instance);
+                true
             } else {
-                dead.push(instance);
+                dead.push(instance.clone());
+                false
             }
-        }
-        *list = live.clone();
+        });
+        let live = list.clone();
         drop(map);
         for instance in dead {
             self.sink.log(
@@ -1185,6 +1267,13 @@ impl PluginHost {
             return self.live_count(&plugin.manifest.id).await;
         }
         let desired = plugin.manifest.instance_count();
+        // The pool that is already up is the common case: one look at the
+        // instance map answers it, without the endpoint lock, the start lock
+        // or a prune of the pool.
+        let ready = self.live_count(&plugin.manifest.id).await.unwrap_or(0);
+        if ready as u32 >= desired {
+            return Ok(ready);
+        }
         // `spawn`/`both` children get the endpoint as well: a `both` plugin may
         // dial in for extra instances without copying anything out of a panel.
         let endpoint = self.endpoint().await;
@@ -1441,19 +1530,23 @@ impl PluginHost {
         let topic = bus::normalize_topic(topic, false).unwrap_or_else(|_| plugin.id().to_string());
         let attempts = candidates.len().min(2);
         let mut errors: Vec<String> = Vec::new();
+        // A full bus is backpressure, not a refusal: wait for a slot for as
+        // long as the call itself may take, capped so a wedged queue still
+        // fails with a reason instead of hanging the turn.
+        let slot_wait = timeout.min(std::time::Duration::from_millis(MAX_SLOT_WAIT_MS));
 
         for _ in 0..attempts {
             let Some(instance) = self.pick(&candidates) else {
                 break;
             };
-            let Some(pending) = self
+            let pending = match self
                 .sink
                 .bus
-                .begin(plugin.id(), &instance.label, &topic, tool)
-            else {
-                return Err(
-                    "the plugin message bus is saturated (too many requests in flight)".to_string(),
-                );
+                .begin_awaiting(plugin.id(), &instance.label, &topic, tool, slot_wait)
+                .await
+            {
+                Ok(pending) => pending,
+                Err(saturated) => return Err(saturated.message()),
             };
             // Covers the one path that reaches neither `complete` nor the
             // explicit expires below: this future being dropped. `pending.id`
@@ -1512,7 +1605,6 @@ impl PluginHost {
         payload: Value,
     ) -> Result<Vec<String>, String> {
         let topic = bus::normalize_topic(topic, false)?;
-        let mut recipients: Vec<String> = Vec::new();
         let all = {
             let map = self.instances.lock().await;
             map.iter()
@@ -1522,6 +1614,17 @@ impl PluginHost {
                 })
                 .collect::<Vec<_>>()
         };
+        // One frame for every recipient and the subscription list resolved
+        // once per plugin, not once per instance.
+        let event = json!({
+            "type": "event",
+            "topic": topic,
+            "payload": payload,
+            "sender": "host",
+            "ts_ms": crate::util::now_ms_u64(),
+        });
+        let mut subscriptions: HashMap<String, Vec<String>> = HashMap::new();
+        let mut targets: Vec<(String, Arc<Instance>)> = Vec::new();
         for (plugin_id, instance) in all {
             let Some(plugin) = registry.get(&plugin_id) else {
                 continue;
@@ -1529,24 +1632,36 @@ impl PluginHost {
             if !instance.is_ready() {
                 continue;
             }
-            let subscribed = plugin
-                .manifest
-                .effective_subscriptions()
+            let filters = subscriptions
+                .entry(plugin_id.clone())
+                .or_insert_with(|| plugin.manifest.effective_subscriptions());
+            let subscribed = filters
                 .iter()
                 .any(|filter| crate::topic::matches(filter, &topic));
             if !subscribed {
                 continue;
             }
-            let event = json!({
-                "type": "event",
-                "topic": topic,
-                "payload": payload,
-                "sender": "host",
-                "ts_ms": crate::util::now_ms_u64(),
-            });
-            match instance.send_line(&event).await {
-                Ok(()) => recipients.push(instance.label.clone()),
-                Err(err) => self.sink.log(&plugin_id, LOG_WARN, err),
+            targets.push((plugin_id, instance));
+        }
+        // Fan out concurrently: one wedged instance costs its own write
+        // timeout instead of every later recipient's.
+        let results = futures_util::future::join_all(
+            targets.iter().map(|(plugin_id, instance)| {
+                let event = &event;
+                async move {
+                    match instance.send_line(event).await {
+                        Ok(()) => Ok(instance.label.clone()),
+                        Err(err) => Err((plugin_id.clone(), err)),
+                    }
+                }
+            }),
+        )
+        .await;
+        let mut recipients: Vec<String> = Vec::new();
+        for result in results {
+            match result {
+                Ok(label) => recipients.push(label),
+                Err((plugin_id, err)) => self.sink.log(&plugin_id, LOG_WARN, err),
             }
         }
         let detail = if recipients.is_empty() {

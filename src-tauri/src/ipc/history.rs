@@ -142,20 +142,6 @@ pub(crate) async fn load_row_tool_calls(
     .await
 }
 
-/// The bridge's page read: complete rows, unlike the transcript's.
-///
-/// Deliberately not a webview command — the app calls
-/// `load_session_messages_page` (the slim one) and only the plugin bridge
-/// dispatches here, under that same method name.
-pub(crate) fn load_session_messages_page_full(
-    session_id: String,
-    before_id: Option<i64>,
-    limit: Option<usize>,
-    state: tauri::State<'_, crate::AppState>,
-) -> Result<crate::db::SessionMessagesPage, String> {
-    crate::db::load_session_messages_page_full(session_id, before_id, limit, state)
-}
-
 #[tauri::command]
 pub(crate) async fn delete_history(
     session_id: String,

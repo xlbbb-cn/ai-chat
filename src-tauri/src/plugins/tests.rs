@@ -490,6 +490,129 @@ fn bus_records_are_bounded() {
     assert_eq!(bus.records(5).len(), 5);
 }
 
+#[test]
+fn a_limited_bus_read_returns_the_newest_tail() {
+    let bus = PluginBus::new();
+    for index in 0..10 {
+        bus.record_rejected("echo", "echo", format!("nope {index}"));
+    }
+    let all = bus.records(0);
+    let tail = bus.records(3);
+    assert_eq!(tail.len(), 3);
+    assert_eq!(tail[0].seq, all[all.len() - 3].seq);
+    assert_eq!(tail[2].seq, all[all.len() - 1].seq);
+    assert!(tail[2].detail.ends_with("nope 9"));
+}
+
+/// The audit ring and the pending table used to share one lock, and a limited
+/// read cloned the whole ring under it: the bus's own audit view held up every
+/// request. A reader hammering `records` must not cost a single request.
+#[test]
+fn a_busy_audit_reader_does_not_block_requests() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let bus = Arc::new(PluginBus::new());
+    let stop = Arc::new(AtomicBool::new(false));
+    let reader = {
+        let bus = bus.clone();
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                assert!(bus.records(24).len() <= 24);
+            }
+        })
+    };
+    for _ in 0..2_000 {
+        let pending = bus.begin("echo", "echo#0", "echo", "echo").expect("slot");
+        assert!(bus
+            .complete(
+                &pending.id,
+                Reply {
+                    ok: true,
+                    result: json!("ok"),
+                    error: None,
+                },
+            )
+            .is_some());
+    }
+    stop.store(true, Ordering::Relaxed);
+    reader.join().expect("the audit reader");
+    assert_eq!(bus.pending_len(), 0);
+}
+
+/// A full table is backpressure, not a cliff: the caller waits for a slot and
+/// is refused only when the backlog outlives its budget.
+#[tokio::test]
+async fn a_saturated_bus_waits_for_a_slot_before_refusing() {
+    use std::sync::Arc;
+
+    let bus = Arc::new(PluginBus::new());
+    let mut held = Vec::new();
+    while let Some(pending) = bus.begin("echo", "echo#0", "echo", "echo") {
+        held.push(pending);
+    }
+    assert_eq!(held.len(), bus::MAX_PENDING_REQUESTS);
+
+    let refused = bus
+        .begin_awaiting("echo", "echo#0", "echo", "echo", Duration::from_millis(40))
+        .await
+        .expect_err("no slot and no patience");
+    assert_eq!(refused.pending, bus::MAX_PENDING_REQUESTS);
+    assert!(refused.message().contains("saturated"), "{}", refused.message());
+
+    let waiter = {
+        let bus = bus.clone();
+        tokio::spawn(async move {
+            bus.begin_awaiting("echo", "echo#0", "echo", "echo", Duration::from_secs(2))
+                .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    // Freeing one slot hands it to the waiter instead of refusing it.
+    let freed = held.pop().expect("a held request");
+    bus.expire(&freed.id);
+    let pending = waiter
+        .await
+        .expect("the waiter task")
+        .expect("the freed slot goes to the waiter");
+    bus.expire(&pending.id);
+    assert_eq!(bus.pending_len(), held.len());
+
+    for pending in &held {
+        bus.expire(&pending.id);
+    }
+    assert_eq!(bus.pending_len(), 0, "every path hands its slot back");
+}
+
+/// A request is a hashmap edit, a ring push and a oneshot send. The bound is
+/// loose on purpose — what it catches is a lock held across per-message work.
+#[test]
+fn the_bus_sustains_a_burst_of_requests() {
+    let bus = PluginBus::new();
+    let started = std::time::Instant::now();
+    for _ in 0..5_000 {
+        let pending = bus.begin("echo", "echo#0", "echo", "echo").expect("slot");
+        assert!(bus
+            .complete(
+                &pending.id,
+                Reply {
+                    ok: true,
+                    result: json!("ok"),
+                    error: None,
+                },
+            )
+            .is_some());
+    }
+    assert_eq!(bus.pending_len(), 0);
+    assert_eq!(bus.records(0).len(), bus::MAX_BUS_RECORDS);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "5 000 bus round trips took {:?}",
+        started.elapsed()
+    );
+}
+
 // ─── Sink queues ─────────────────────────────────────────────────────────────
 
 #[test]

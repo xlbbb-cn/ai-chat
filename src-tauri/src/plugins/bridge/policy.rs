@@ -364,9 +364,13 @@ pub(super) fn pattern_matches(pattern: &str, name: &str) -> bool {
 ///
 /// The bridge's own audit events are never subscribers: handing `plugin-bus` or
 /// `plugin-ipc` back to plugins would show one plugin what the others are doing,
-/// and `record` would echo itself.
+/// and `record` would echo itself. `plugin-bus-batch` is the same audit stream
+/// in batches and is excluded for the same reason.
 pub(super) fn subscribers(policies: &HashMap<String, Arc<IpcPolicy>>, name: &str) -> Vec<String> {
-    if name == crate::events::PLUGIN_BUS || name == crate::events::PLUGIN_IPC {
+    if name == crate::events::PLUGIN_BUS
+        || name == crate::events::PLUGIN_BUS_BATCH
+        || name == crate::events::PLUGIN_IPC
+    {
         return Vec::new();
     }
     policies

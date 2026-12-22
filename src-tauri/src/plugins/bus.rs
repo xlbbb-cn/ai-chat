@@ -19,16 +19,25 @@
 //! ring edits, never across an `await`): every method is called from a reader
 //! task that must not block the executor, and none of them do work that could
 //! park.
+//!
+//! The pending table and the audit ring have **separate** locks. They used to
+//! share one, which made every request wait behind a UI read that cloned the
+//! whole ring — the bus's own audit view throttled the traffic it audits.
 
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use tokio::sync::oneshot;
+use std::time::Duration;
+use tokio::sync::{oneshot, OwnedSemaphorePermit, Semaphore};
 
 /// How many requests may be outstanding across every plugin at once.
-pub const MAX_PENDING_REQUESTS: usize = 256;
+///
+/// A slot is a permit of [`PluginBus::slots`], so the cap is enforced by a
+/// semaphore a caller can *wait* on: a burst of parallel tool calls queues for
+/// a slot (see [`PluginBus::begin_awaiting`]) instead of failing at once.
+pub const MAX_PENDING_REQUESTS: usize = 1024;
 /// Audit ring size (oldest record dropped first).
 pub const MAX_BUS_RECORDS: usize = 200;
 
@@ -100,6 +109,7 @@ impl Reply {
 }
 
 /// A request that is waiting for its reply.
+#[derive(Debug)]
 pub struct PendingRequest {
     pub id: String,
     pub topic: String,
@@ -136,17 +146,41 @@ struct PendingEntry {
     topic: String,
     tool: String,
     started: std::time::Instant,
+    /// The slot this request holds. Dropped with the entry, so `complete`,
+    /// `expire` and a cancelled caller all hand the slot back the same way.
+    _slot: OwnedSemaphorePermit,
 }
 
-struct BusInner {
-    pending: HashMap<String, PendingEntry>,
-    records: VecDeque<BusRecord>,
+/// The bus had no free request slot for the caller's whole wait budget.
+#[derive(Debug, Clone)]
+pub struct BusSaturated {
+    /// Requests in flight when the wait gave up.
+    pub pending: usize,
+    /// How long the caller waited for a slot before giving up.
+    pub waited_ms: u64,
+}
+
+impl BusSaturated {
+    /// The one-line refusal handed back to the model / the tool error.
+    pub fn message(&self) -> String {
+        format!(
+            "the plugin message bus is saturated ({} requests in flight, no slot freed within {} ms)",
+            self.pending, self.waited_ms
+        )
+    }
 }
 
 /// The in-process message bus shared by every plugin instance of the app.
 pub struct PluginBus {
     seq: AtomicU64,
-    inner: Mutex<BusInner>,
+    /// Requests waiting for a reply. Locked for a hashmap edit and nothing
+    /// else: the audit ring below has its own lock, so a UI read can never sit
+    /// in front of a request.
+    pending: Mutex<HashMap<String, PendingEntry>>,
+    /// The audit ring (newest last).
+    records: Mutex<VecDeque<BusRecord>>,
+    /// One permit per allowed in-flight request.
+    slots: std::sync::Arc<Semaphore>,
 }
 
 impl Default for PluginBus {
@@ -159,10 +193,9 @@ impl PluginBus {
     pub fn new() -> Self {
         Self {
             seq: AtomicU64::new(1),
-            inner: Mutex::new(BusInner {
-                pending: HashMap::new(),
-                records: VecDeque::with_capacity(MAX_BUS_RECORDS),
-            }),
+            pending: Mutex::new(HashMap::new()),
+            records: Mutex::new(VecDeque::with_capacity(MAX_BUS_RECORDS)),
+            slots: std::sync::Arc::new(Semaphore::new(MAX_PENDING_REQUESTS)),
         }
     }
 
@@ -175,13 +208,54 @@ impl PluginBus {
     /// Returns `None` when the pending table is full — the caller answers the
     /// model with "bus saturated" instead of queueing unbounded work.
     pub fn begin(&self, plugin: &str, instance: &str, topic: &str, tool: &str) -> Option<PendingRequest> {
+        let slot = self.slots.clone().try_acquire_owned().ok()?;
+        Some(self.register(slot, plugin, instance, topic, tool))
+    }
+
+    /// [`PluginBus::begin`], waiting up to `wait` for a free slot.
+    ///
+    /// A full table used to be a cliff: the caller was refused the moment
+    /// `MAX_PENDING_REQUESTS` were in flight, even though the backlog was only
+    /// a busy plugin. Now the caller waits for a slot and is refused only when
+    /// the backlog outlives its budget.
+    pub async fn begin_awaiting(
+        &self,
+        plugin: &str,
+        instance: &str,
+        topic: &str,
+        tool: &str,
+        wait: Duration,
+    ) -> Result<PendingRequest, BusSaturated> {
+        let started = std::time::Instant::now();
+        let slot = match self.slots.clone().try_acquire_owned() {
+            Ok(slot) => slot,
+            Err(_) => match tokio::time::timeout(wait, self.slots.clone().acquire_owned()).await {
+                Ok(Ok(slot)) => slot,
+                // Nothing closes the semaphore, so a timeout and an error mean
+                // the same thing here: no slot arrived in time.
+                _ => {
+                    return Err(BusSaturated {
+                        pending: self.pending_len(),
+                        waited_ms: started.elapsed().as_millis() as u64,
+                    })
+                }
+            },
+        };
+        Ok(self.register(slot, plugin, instance, topic, tool))
+    }
+
+    /// Register the reply slot of a request that already holds `slot`.
+    fn register(
+        &self,
+        slot: OwnedSemaphorePermit,
+        plugin: &str,
+        instance: &str,
+        topic: &str,
+        tool: &str,
+    ) -> PendingRequest {
         let (tx, rx) = oneshot::channel();
         let id = format!("p{}", self.next_seq());
-        let mut inner = crate::util::lock_recover(&self.inner);
-        if inner.pending.len() >= MAX_PENDING_REQUESTS {
-            return None;
-        }
-        inner.pending.insert(
+        crate::util::lock_recover(&self.pending).insert(
             id.clone(),
             PendingEntry {
                 tx,
@@ -190,9 +264,10 @@ impl PluginBus {
                 topic: topic.to_string(),
                 tool: tool.to_string(),
                 started: std::time::Instant::now(),
+                _slot: slot,
             },
         );
-        let record = BusRecord {
+        self.push_record(BusRecord {
             seq: self.next_seq(),
             ts_ms: crate::util::now_ms_u64(),
             kind: BusKind::Request,
@@ -204,13 +279,12 @@ impl PluginBus {
             duration_ms: None,
             recipients: vec![],
             detail: format!("request {id}"),
-        };
-        self.push_record_locked(&mut inner, record);
-        Some(PendingRequest {
+        });
+        PendingRequest {
             id,
             topic: topic.to_string(),
             rx,
-        })
+        }
     }
 
     /// A scope guard that expires `request` if its reply never arrives.
@@ -224,41 +298,43 @@ impl PluginBus {
     /// Resolve a pending request. Returns the audit record to emit, or `None`
     /// when the id is unknown (a reply that arrived after the caller gave up).
     pub fn complete(&self, id: &str, reply: Reply) -> Option<BusRecord> {
-        let entry = {
-            let mut inner = crate::util::lock_recover(&self.inner);
-            inner.pending.remove(id)
-        }?;
+        let entry = crate::util::lock_recover(&self.pending).remove(id)?;
         let duration_ms = entry.started.elapsed().as_millis() as u64;
+        let PendingEntry {
+            tx,
+            plugin,
+            instance,
+            topic,
+            tool,
+            started: _,
+            _slot,
+        } = entry;
         let ok = reply.ok;
-        let tx = entry.tx;
-        let _ = tx.send(reply);
-        let mut inner = crate::util::lock_recover(&self.inner);
         let record = BusRecord {
             seq: self.next_seq(),
             ts_ms: crate::util::now_ms_u64(),
             kind: BusKind::Reply,
-            plugin: entry.plugin,
-            instance: entry.instance,
-            topic: entry.topic,
-            tool: Some(entry.tool),
+            plugin,
+            instance,
+            topic,
+            tool: Some(tool),
             ok: Some(ok),
             duration_ms: Some(duration_ms),
             recipients: vec![],
             detail: format!("reply {id}"),
         };
-        self.push_record_locked(&mut inner, record.clone());
+        self.push_record(record.clone());
+        // The waiter wakes last: it is the task that can ask for the next slot
+        // straight away, and the record is already in the ring for the audit.
+        let _ = tx.send(reply);
         Some(record)
     }
 
     /// Drop a pending request because the caller timed out. A late reply for
     /// this id is discarded by [`PluginBus::complete`] returning `None`.
     pub fn expire(&self, id: &str) -> Option<BusRecord> {
-        let entry = {
-            let mut inner = crate::util::lock_recover(&self.inner);
-            inner.pending.remove(id)
-        }?;
+        let entry = crate::util::lock_recover(&self.pending).remove(id)?;
         let duration_ms = entry.started.elapsed().as_millis() as u64;
-        let mut inner = crate::util::lock_recover(&self.inner);
         let record = BusRecord {
             seq: self.next_seq(),
             ts_ms: crate::util::now_ms_u64(),
@@ -272,7 +348,7 @@ impl PluginBus {
             recipients: vec![],
             detail: format!("no reply for {id} within {duration_ms} ms"),
         };
-        self.push_record_locked(&mut inner, record.clone());
+        self.push_record(record.clone());
         Some(record)
     }
 
@@ -297,8 +373,7 @@ impl PluginBus {
             recipients: recipients.to_vec(),
             detail,
         };
-        let mut inner = crate::util::lock_recover(&self.inner);
-        self.push_record_locked(&mut inner, record.clone());
+        self.push_record(record.clone());
         record
     }
 
@@ -317,30 +392,32 @@ impl PluginBus {
             recipients: vec![],
             detail,
         };
-        let mut inner = crate::util::lock_recover(&self.inner);
-        self.push_record_locked(&mut inner, record.clone());
+        self.push_record(record.clone());
         record
     }
 
-    fn push_record_locked(&self, inner: &mut BusInner, record: BusRecord) {
-        if inner.records.len() >= MAX_BUS_RECORDS {
-            inner.records.pop_front();
+    fn push_record(&self, record: BusRecord) {
+        let mut ring = crate::util::lock_recover(&self.records);
+        if ring.len() >= MAX_BUS_RECORDS {
+            ring.pop_front();
         }
-        inner.records.push_back(record);
+        ring.push_back(record);
     }
 
     /// Newest-last slice of the audit ring (`limit` = 0 → everything).
+    ///
+    /// Only the requested tail is cloned: the whole ring used to be cloned on
+    /// every UI read, and that clone held the lock the request path needs.
     pub fn records(&self, limit: usize) -> Vec<BusRecord> {
-        let inner = crate::util::lock_recover(&self.inner);
-        let all: Vec<BusRecord> = inner.records.iter().cloned().collect();
-        if limit == 0 || limit >= all.len() {
-            return all;
+        let ring = crate::util::lock_recover(&self.records);
+        if limit == 0 || limit >= ring.len() {
+            return ring.iter().cloned().collect();
         }
-        all[all.len() - limit..].to_vec()
+        ring.iter().skip(ring.len() - limit).cloned().collect()
     }
 
     pub fn pending_len(&self) -> usize {
-        crate::util::lock_recover(&self.inner).pending.len()
+        crate::util::lock_recover(&self.pending).len()
     }
 }
 

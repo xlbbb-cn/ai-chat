@@ -118,7 +118,15 @@ pub struct TrayOpenPanel {
 pub const PLUGIN_STATE: &str = "plugin-state";
 /// One message crossed the plugin bus (request / reply / event / timeout /
 /// rejected). Payload is `plugins::bus::BusRecord`.
+///
+/// Only emitted when the host has no async runtime to batch on; the live path
+/// is [`PLUGIN_BUS_BATCH`], which carries many records per event.
 pub const PLUGIN_BUS: &str = "plugin-bus";
+/// The records that crossed the plugin bus since the last flush, newest last.
+/// Payload: `Vec<plugins::bus::BusRecord>` — one event per window instead of
+/// one per message, because each emit is a serialization plus a JS eval on
+/// every webview and the bus would otherwise be paced by the webview.
+pub const PLUGIN_BUS_BATCH: &str = "plugin-bus-batch";
 /// One line for a plugin's own log ring. Payload:
 /// `{plugin_id, ts_ms, level, message}`.
 pub const PLUGIN_LOG: &str = "plugin-log";

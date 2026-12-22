@@ -276,13 +276,21 @@ export function PluginManagerPanel() {
             listen("plugin-state", () => {
                 if (!disposed) void refresh();
             }),
-            listen("plugin-bus", () => {
-                if (disposed) return;
-                getPluginBusRecords(BUS_LIMIT)
-                    .then((records) => {
-                        if (!disposed) setBus([...records].reverse());
-                    })
-                    .catch(() => {});
+            // The bus ships its records in batches, newest last; the strip is
+            // newest first and appends them straight from the payload, so one
+            // message no longer costs a round trip that re-read the whole ring.
+            listen<PluginBusRecord[]>("plugin-bus-batch", (event) => {
+                if (disposed || !Array.isArray(event.payload)) return;
+                const incoming = [...event.payload].reverse();
+                setBus((current) => {
+                    // A record may already be in the row set: the initial fetch
+                    // and the first batch overlap. `seq` is monotonic, so only
+                    // the newer ones are new.
+                    const newest = current[0]?.seq ?? 0;
+                    const fresh = incoming.filter((record) => record.seq > newest);
+                    if (fresh.length === 0) return current;
+                    return [...fresh, ...current].slice(0, BUS_LIMIT);
+                });
             }),
             // `open_plugin_manager` may name a plugin (Settings → a plugin's
             // own entry point); an unknown id is ignored by the list refresh.

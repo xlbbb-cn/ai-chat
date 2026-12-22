@@ -79,6 +79,12 @@ pub enum InstanceOwner {
 /// How long a freshly spawned instance has to answer `hello` with `ready`.
 pub const READY_TIMEOUT_MS: u64 = 15_000;
 
+/// How long one frame may take to leave the host before the instance is
+/// declared wedged. A plugin that stops reading its stdin fills the pipe and
+/// `write_all` never returns; without a bound every other sender — requests,
+/// events, the bridge — queues behind that write forever.
+pub const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Runtime state of one instance, as reported by the reader task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InstanceState {
@@ -191,18 +197,56 @@ impl Instance {
     }
 
     pub async fn send_line(&self, value: &Value) -> Result<(), String> {
+        self.send_line_within(value, WRITE_TIMEOUT).await
+    }
+
+    /// [`Instance::send_line`] with an explicit write budget.
+    ///
+    /// The budget covers waiting for the writer *and* the write itself: a
+    /// sender stuck behind somebody else's wedged write is exactly the wait
+    /// this is meant to bound.
+    ///
+    /// A write that cannot finish in time leaves a half-written line in the
+    /// pipe, so this instance's channel is poisoned rather than reused: the
+    /// outbound half is dropped (which also closes the child's stdin) and the
+    /// state flips to `failed`, so the host stops routing to it and the slot
+    /// is respawned on demand.
+    pub async fn send_line_within(&self, value: &Value, timeout: Duration) -> Result<(), String> {
         let mut line = serde_json::to_string(value).map_err(|err| err.to_string())?;
         line.push('\n');
-        let mut out = self.out.lock().await;
-        let Some(out) = out.as_mut() else {
-            return Err(format!("{} has no channel (instance gone)", self.label));
+        let write = async {
+            let mut out = self.out.lock().await;
+            let Some(out) = out.as_mut() else {
+                return Err(format!("{} has no channel (instance gone)", self.label));
+            };
+            out.write_all(line.as_bytes())
+                .await
+                .map_err(|err| format!("write to {} failed: {err}", self.label))?;
+            out.flush()
+                .await
+                .map_err(|err| format!("write to {} failed: {err}", self.label))
         };
-        out.write_all(line.as_bytes())
-            .await
-            .map_err(|err| format!("write to {} failed: {err}", self.label))?;
-        out.flush()
-            .await
-            .map_err(|err| format!("write to {} failed: {err}", self.label))
+        match tokio::time::timeout(timeout, write).await {
+            Ok(result) => result,
+            Err(_) => {
+                let reason = format!(
+                    "{} stopped reading its stdin (write timed out after {} ms)",
+                    self.label,
+                    timeout.as_millis()
+                );
+                self.set_state(InstanceState::Failed(reason.clone()));
+                // Poison the stream: dropping the outbound half closes the
+                // child's stdin, so nothing writes behind a half-written line
+                // and the slot heals when the host respawns it. `try_lock` on
+                // purpose — a sender inside a wedged write holds the writer
+                // and will poison it on its own timeout; waiting for the lock
+                // here would be the unbounded wait this timeout exists to end.
+                if let Ok(mut out) = self.out.try_lock() {
+                    *out = None;
+                }
+                Err(reason)
+            }
+        }
     }
 
     /// Wait until the instance reports `ready` (or fails).

@@ -145,9 +145,9 @@ export async function onPluginState(cb: () => void): Promise<UnlistenFn> {
   return listen("plugin-state", () => cb());
 }
 
-/** One line of bus traffic, emitted live. */
+/** Bus traffic since the last flush, newest last (`plugin-bus-batch`). */
 export async function onPluginBus(
-  cb: (record: PluginBusRecord) => void,
+  cb: (records: PluginBusRecord[]) => void,
 ): Promise<UnlistenFn> {
-  return listen<PluginBusRecord>("plugin-bus", (e) => cb(e.payload));
+  return listen<PluginBusRecord[]>("plugin-bus-batch", (e) => cb(e.payload));
 }

@@ -1132,29 +1132,6 @@ pub(crate) fn load_session_messages_page(
     .map_err(|e| e.to_string())
 }
 
-/// The same page for a caller that is not the transcript window.
-///
-/// A plugin asking for a page is reading data, not drawing a closed card, so it
-/// gets the complete rows: the digest the UI trades for is a display
-/// optimisation, never a contract. Same rows, same order, same turn alignment.
-pub(crate) fn load_session_messages_page_full(
-    session_id: String,
-    before_id: Option<i64>,
-    limit: Option<usize>,
-    state: tauri::State<'_, crate::AppState>,
-) -> Result<SessionMessagesPage, String> {
-    let db = lock_db(&state);
-    read_session_messages_page(
-        &db,
-        &session_id,
-        before_id,
-        limit.unwrap_or(SESSION_PAGE_DEFAULT),
-        true,
-    )
-    .map(|(page, _)| page)
-    .map_err(|e| e.to_string())
-}
-
 /// Rows removed from each session-scoped table by [`purge_session_rows`].
 #[derive(Debug, Default, Serialize)]
 pub struct PurgeCounts {
