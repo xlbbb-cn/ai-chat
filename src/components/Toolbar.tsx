@@ -330,6 +330,9 @@ export function Toolbar({
   }, [plan, rowMenus.length, pluginMenus.length]);
   const activeShown = sidebar !== null && !foldedSet.has(sidebar);
   const visibleBuiltin = builtin.filter((tool) => !foldedSet.has(tool.panel));
+  const visibleMenus = pluginMenus
+    .map((entry, index) => ({ entry, index }))
+    .filter(({ index }) => !foldedSet.has(`plugin:${index}`));
   const foldedBuiltin = builtin.filter((tool) => foldedSet.has(tool.panel));
   const foldedMenus = pluginMenus.filter((_, index) => foldedSet.has(`plugin:${index}`));
   const hasFolded = foldedBuiltin.length > 0 || foldedMenus.length > 0;
@@ -372,24 +375,26 @@ export function Toolbar({
             ))}
           </div>
         )}
-        {pluginMenus.map((entry, index) =>
-          foldedSet.has(`plugin:${index}`) ? null : (
-            <PluginMenuButton
-              key={pluginMenuKey(entry, index)}
-              pluginId={entry.pluginId}
-              pluginName={entry.pluginName}
-              menu={entry.menu}
-              onRun={onRunPluginMenu}
-            />
-          ),
-        )}
-        {hasFolded && (
-          <ToolbarMoreMenu
-            foldedBuiltin={foldedBuiltin}
-            foldedMenus={foldedMenus}
-            onTogglePanel={onTogglePanel}
-            onRunPluginMenu={onRunPluginMenu}
-          />
+        {(visibleMenus.length > 0 || hasFolded) && (
+          <div className="toolbar-group toolbar-group--plugins">
+            {visibleMenus.map(({ entry, index }) => (
+              <PluginMenuButton
+                key={pluginMenuKey(entry, index)}
+                pluginId={entry.pluginId}
+                pluginName={entry.pluginName}
+                menu={entry.menu}
+                onRun={onRunPluginMenu}
+              />
+            ))}
+            {hasFolded && (
+              <ToolbarMoreMenu
+                foldedBuiltin={foldedBuiltin}
+                foldedMenus={foldedMenus}
+                onTogglePanel={onTogglePanel}
+                onRunPluginMenu={onRunPluginMenu}
+              />
+            )}
+          </div>
         )}
         <span className="toolbar-sep" aria-hidden="true" />
         <CapabilityButton

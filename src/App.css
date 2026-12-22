@@ -1974,20 +1974,25 @@ body {
   gap: 2px;
 }
 
-/* The capability panels (Agents, Skills, MCP, Tools) as one cluster. The group
-   is deliberately NOT positioned: `offsetLeft` of every button still resolves
-   against `.toolbar-actions`, which is what the sliding fill is measured in.
-   It carries a `--c-hover` wash instead of a rule — nested inside it a
-   hovered button deepens to `--c-active` so the wash is readable. */
+/* A cluster of toolbar buttons. The group is deliberately NOT positioned:
+   `offsetLeft` of every button still resolves against `.toolbar-actions`,
+   which is what the sliding fill is measured in. */
 .toolbar-group {
   display: flex;
   align-items: center;
   gap: 2px;
+}
+
+/* The dynamic group (plugin menus) carries the `--c-hover` wash instead of a
+   rule — nested inside it a hovered button deepens to `--c-active` so the
+   wash is readable. The capability group (Agents, Skills, MCP, Tools) stays
+   bare: only the plugin entries read as one cluster. */
+.toolbar-group--plugins {
   border-radius: var(--r-sm);
   background: var(--c-hover);
 }
 
-.toolbar-group .toolbar-btn:hover {
+.toolbar-group--plugins .toolbar-btn:hover {
   background: var(--c-active);
 }
 
@@ -2024,12 +2029,14 @@ body {
 
 /* The hairline between the row's clusters. A 5px box with a 1px line down its
    middle: the measured width is the box's own, so the planner's gap math
-   stays a plain sum (a margin would sit outside `getBoundingClientRect`). */
+   stays a plain sum (a margin would sit outside `getBoundingClientRect`).
+   The line is `--c-border-i`, not `--c-border`: the structural hairline is
+   invisible against the glass band. */
 .toolbar-sep {
   flex: 0 0 auto;
   width: 5px;
   height: 18px;
-  background: linear-gradient(var(--c-border), var(--c-border)) center / 1px 100% no-repeat;
+  background: linear-gradient(var(--c-border-i), var(--c-border-i)) center / 1px 100% no-repeat;
 }
 
 /* Off-screen mirror: every foldable entry in both forms (label, icon only)

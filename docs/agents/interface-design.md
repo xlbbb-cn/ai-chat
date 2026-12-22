@@ -809,19 +809,21 @@ same active-row fill every list in the app uses — and the active button carrie
 gone.
 
 The row is three clusters separated by hairlines (`.toolbar-sep`: a 5px box with a
-1px `--c-border` line down its middle, so its measured width is the box and the
-gap math stays a plain sum): fixed navigation on the left (`.toolbar-lead`: New
-Chat), the tools in `.toolbar-actions`, History / Settings at the right. The
-capability panels (Sub Agents, Skills, MCP, Tools) travel as one `.toolbar-group`
-on a `--c-hover` wash — a hovered button inside it deepens to `--c-active` so the
-wash still reads. Every button inside `.toolbar-actions` — the four in the
-cluster, plugin menus, History and Settings alike — is inset `4px 8px`, so the
-visible gap between two labels is one 18px pitch wherever the pair sits
-(8 + 2 + 8); the buttons still end on the toolbar's own 12px padding, in line
-with the window controls above. The group is deliberately **not** positioned —
-every button's `offsetLeft` has to keep resolving against `.toolbar-actions`,
-which is the coordinate space the sliding `.toolbar-selection` fill is measured
-in.
+1px `--c-border-i` line down its middle — the structural `--c-border` is invisible
+on the glass band — so its measured width is the box and the gap math stays a
+plain sum): fixed navigation on the left (`.toolbar-lead`: New Chat), the tools in
+`.toolbar-actions`, History / Settings at the right. The capability panels (Sub
+Agents, Skills, MCP, Tools) travel as one bare `.toolbar-group` (gap 2px, no
+fill); the dynamic group — the plugin menus and the `⋯` trigger — is
+`.toolbar-group.toolbar-group--plugins` on the `--c-hover` wash, and a hovered
+button inside it deepens to `--c-active` so the wash still reads. Every button
+inside `.toolbar-actions` — the four in the cluster, plugin menus, History and
+Settings alike — is inset `4px 8px`, so the visible gap between two labels is one
+18px pitch wherever the pair sits (8 + 2 + 8); the buttons still end on the
+toolbar's own 12px padding, in line with the window controls above. The group is
+deliberately **not** positioned — every button's `offsetLeft` has to keep
+resolving against `.toolbar-actions`, which is the coordinate space the sliding
+`.toolbar-selection` fill is measured in.
 
 The row re-plans itself from its own width (`ResizeObserver` on `.toolbar-actions`,
 never the window size; `toolbarLayout.ts` is the DOM-free decision): whole entries
@@ -834,7 +836,8 @@ Plugin menus are capped at three in the row regardless of width
 (`splitRowPluginMenus`, `pluginMenus.ts`); the rest are folded from the start.
 History and Settings never fold, and New Chat keeps its label at every tier. A
 folded entry is never hidden without a way back: while anything is folded the
-`⋯` button (`ToolbarMoreMenu`) appears, and its card lists exactly what was
+`⋯` button (`ToolbarMoreMenu`) appears at the end of the plugin group, and its
+card lists exactly what was
 folded — the folded built-in tools and the folded plugin menus, grouped — not a
 complete index: entries still in the row are not repeated, and History / Settings
 never appear there. A multi-item plugin menu carries a `⌄` caret
