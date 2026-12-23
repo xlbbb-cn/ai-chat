@@ -11,6 +11,18 @@ export const defaultConfig: AppConfig = {
   model_settings: {},
   system_message: "",
   security: { user_injection_check: true, user_injection_threshold: 256 },
+  backup: {
+    target: "local",
+    local_dir: "",
+    webdav: {
+      url: "",
+      username: "",
+      password: "",
+      remote_dir: "rabbit-chat-studio",
+      allow_insecure_http: false,
+    },
+    keep: null,
+  },
   logger_output: "file",
   self_evolution_mode: false,
 };
@@ -88,6 +100,7 @@ export const SETTINGS_SECTIONS: { id: string; labelKey: MessageKey }[] = [
   { id: "security", labelKey: "settings.sections.security" },
   { id: "system", labelKey: "settings.sections.system" },
   { id: "advanced", labelKey: "settings.sections.advanced" },
+  { id: "backup", labelKey: "settings.sections.backup" },
   { id: "run", labelKey: "settings.sections.run" },
   { id: "debug", labelKey: "settings.sections.debug" },
   { id: "about", labelKey: "settings.sections.about" },

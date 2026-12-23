@@ -609,6 +609,42 @@ const en = {
       run: "Run",
       debug: "Debug",
       about: "About & Updates",
+      backup: "Backup",
+    },
+
+    backup: {
+      title: "Backup",
+      subtitle:
+        "Export config, skills, memory and chat history as one zip, to a local folder or WebDAV.",
+      target: "Backup target",
+      targetLocal: "Local folder",
+      targetWebDav: "WebDAV",
+      localDir: "Local folder",
+      localDirHint: "Blank = the backups folder under the app data directory.",
+      webdavUrl: "WebDAV URL",
+      webdavUrlHint: "e.g. https://dav.example.com/remote.php/dav/files/your-name",
+      webdavUser: "Username",
+      webdavPassword: "Password",
+      webdavDir: "Remote folder",
+      webdavInsecure: "Allow plain HTTP",
+      webdavInsecureHint:
+        "Only https is allowed by default: Basic auth over plain http leaks the password.",
+      keep: "Keep",
+      keepHint: "Keep only the newest N backups; blank keeps all of them.",
+      test: "Test connection",
+      testOk: "Connection works.",
+      runNow: "Back up now",
+      runStarted: "Backup started — refresh the list in a moment.",
+      refresh: "Refresh list",
+      files: "Backup files",
+      noFiles: "No backups on the target yet.",
+      restore: "Restore",
+      restoreConfirm:
+        "Overwrite the current config, workspace and chat history with {key}? This cannot be undone.",
+      restoreTitle: "Restore backup",
+      restoreDone: "Restore finished.",
+      savedHint: "“Back up now”, the file list and Restore use the saved settings.",
+      busy: "Working…",
     },
 
     security: {

@@ -884,7 +884,7 @@ pub(crate) async fn run_llm_agent_body(
         }
         // Same thinking depth as the chat toolbar / config, adapted to what
         // the model this agent runs on accepts.
-        apply_reasoning_config(&mut req_body, config, model, &config.api_base_url);
+        crate::providers::apply_reasoning_config(&mut req_body, config, model, &config.api_base_url);
         if !req_tools.is_empty() {
             req_body["tools"] = json!(req_tools);
             req_body["tool_choice"] = json!("auto");

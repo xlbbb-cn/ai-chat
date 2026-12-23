@@ -329,6 +329,17 @@ export interface AppConfig {
    * Missing means on, 256 tokens.
    */
   security?: SecurityConfig;
+  /**
+   * Backup target (Settings → Backup): a local directory or a WebDAV
+   * collection, and how many archives to keep. Backend: `AppConfig::backup`.
+   */
+  backup?: BackupConfig;
+  /**
+   * Per-model provider override for the compatibility layer: model id →
+   * adapter id (`openai` / `deepseek` / `qwen` / `kimi`). Absent = inferred
+   * from the model id and the endpoint host. Backend: `AppConfig::model_providers`.
+   */
+  model_providers?: Record<string, string>;
 }
 
 /** Injection checks (Settings → Security). */
@@ -345,6 +356,31 @@ export interface SecurityConfig {
    * value to 8–100000 and falls back to 256.
    */
   user_injection_threshold?: number;
+}
+
+/** A WebDAV collection that holds the backups (Settings → Backup). */
+export interface WebDavTarget {
+  /** Base collection URL, e.g. `https://dav.example.com/remote.php/dav/files/me`. */
+  url: string;
+  username: string;
+  /** Sealed in `config.json`; the IPC reply carries it in plaintext. */
+  password: string;
+  /** Collection below `url` that holds the archives (blank = `url` itself). */
+  remote_dir: string;
+  /** Allow sending the password over plain `http://` (off by default). */
+  allow_insecure_http: boolean;
+}
+
+/**
+ * Where backup archives go. `target` is `"local"` or `"webdav"`; `keep` is how
+ * many archives the target keeps (`null` / absent = keep all).
+ */
+export interface BackupConfig {
+  target: string;
+  /** Local directory; blank = `<app-data>/backups`. */
+  local_dir: string;
+  webdav: WebDavTarget;
+  keep?: number | null;
 }
 
 export interface ModelSettings {

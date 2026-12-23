@@ -14,8 +14,8 @@ mod config;
 mod state;
 mod window;
 pub use config::{
-    AppConfig, ModelSettings, RequestHeader, SecurityConfig, VoiceConfig,
-    DEFAULT_MAX_PARALLEL_TOOLS, MAX_PARALLEL_TOOLS, RETIRED_TOOL_IDS,
+    AppConfig, BackupConfig, ModelSettings, RequestHeader, SecurityConfig, VoiceConfig,
+    WebDavTarget, DEFAULT_MAX_PARALLEL_TOOLS, MAX_PARALLEL_TOOLS, RETIRED_TOOL_IDS,
     SELF_EVOLUTION_REQUIRED_TOOLS, TOOL_ID_MIGRATIONS, WORKSPACE_HISTORY_LIMIT,
 };
 pub use state::{AppState, ConfirmPending, ConfirmState, TodoAskPending, ToolConfirmation};
@@ -60,10 +60,12 @@ mod platform;
 mod plugins;
 mod process_guard;
 mod prompt;
+mod providers;
 mod repo_import;
 mod secret;
 mod security;
 mod skills;
+mod storage;
 mod system_locale;
 mod takeover;
 mod tools;
@@ -563,7 +565,8 @@ pub(crate) async fn fetch_models(
     if base_url.is_empty() {
         return Err("Enter the API base URL before fetching the model list.".to_string());
     }
-    let url = format!("{base_url}/models");
+    let provider = crate::providers::resolve("", &base_url, None);
+    let url = provider.models_url(&base_url);
 
     let client = llm_complete::build_http_client()?;
     let headers = llm_complete::custom_request_headers(&config);
@@ -605,7 +608,7 @@ pub(crate) async fn fetch_models(
             let id = m.get("id").and_then(|id| id.as_str())?.to_string();
             Some(RemoteModel {
                 id,
-                context_length: extract_context_length(m),
+                context_length: provider.context_length(m),
             })
         })
         .collect();
@@ -623,36 +626,6 @@ pub struct RemoteModel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context_length: Option<u64>,
 }
-
-/// Best-effort extraction of a context window from a `/models` entry.
-///
-/// There is no universal OpenAI-compatible field for this, but several
-/// providers expose it under well-known names:
-/// - OpenRouter: `context_length` or nested `top_provider.context_length`
-/// - Groq: `context_window`
-/// - vLLM / SGLang / LM Studio: `max_model_len`
-fn extract_context_length(model: &serde_json::Value) -> Option<u64> {
-    const KEYS: [&str; 4] = [
-        "context_length",
-        "context_window",
-        "max_model_len",
-        "max_context_length",
-    ];
-    let parse = |v: &serde_json::Value| -> Option<u64> {
-        let n = v.as_u64().or_else(|| v.as_str()?.parse().ok())?;
-        (n > 0).then_some(n)
-    };
-    for key in KEYS {
-        if let Some(v) = model.get(key).and_then(parse) {
-            return Some(v);
-        }
-    }
-    model
-        .get("top_provider")
-        .and_then(|tp| tp.get("context_length"))
-        .and_then(parse)
-}
-
 /// Snapshot of the background tasks of one chat session (UI management).
 pub(crate) fn list_background_tasks(
     session_id: Option<String>,
@@ -1699,6 +1672,10 @@ pub fn run() {
             ipc::app::app_open_markdown,
             ipc::app::app_export_backup,
             ipc::app::app_import_backup,
+            ipc::app::backup_run_now,
+            ipc::app::backup_list,
+            ipc::app::backup_restore_remote,
+            ipc::app::backup_test_connection,
             ipc::app::app_export_pdf,
             ipc::app::save_markdown_file,
             ipc::app::set_window_vibrancy,

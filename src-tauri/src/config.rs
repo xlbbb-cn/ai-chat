@@ -190,6 +190,82 @@ impl Default for SecurityConfig {
     }
 }
 
+/// Where a backup archive goes: the local disk or a WebDAV collection.
+///
+/// `target` is the config spelling of `crate::storage::StorageKind`
+/// (`"local"` / `"webdav"`). It is a plain string on purpose: a hand-edited
+/// `config.json` with an unknown value falls back to the local target instead
+/// of failing to parse the whole config.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct BackupConfig {
+    pub target: String,
+    /// Local target directory; blank = `<app-data>/backups`.
+    pub local_dir: String,
+    /// WebDAV target (used when `target` is `"webdav"`).
+    pub webdav: WebDavTarget,
+    /// Keep only the newest N backups on the target (`None` = keep all).
+    pub keep: Option<u32>,
+}
+
+impl Default for BackupConfig {
+    fn default() -> Self {
+        Self {
+            target: "local".to_string(),
+            local_dir: String::new(),
+            webdav: WebDavTarget::default(),
+            keep: None,
+        }
+    }
+}
+
+impl BackupConfig {
+    /// Does the config select the WebDAV target? Anything that is not
+    /// `"webdav"` is the local target.
+    pub fn is_webdav(&self) -> bool {
+        self.target.trim().eq_ignore_ascii_case("webdav")
+    }
+
+    /// The directory the local target writes into.
+    pub fn local_root(&self, app_data_dir: &std::path::Path) -> std::path::PathBuf {
+        let dir = self.local_dir.trim();
+        if dir.is_empty() {
+            app_data_dir.join("backups")
+        } else {
+            std::path::PathBuf::from(dir)
+        }
+    }
+}
+
+/// A WebDAV collection that holds the backups.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct WebDavTarget {
+    /// Base collection URL, e.g. `https://dav.example.com/remote.php/dav/files/me`.
+    pub url: String,
+    pub username: String,
+    /// Sealed in `config.json` like the API key (`crate::secret`).
+    #[serde(with = "crate::secret::sealed_string")]
+    pub password: String,
+    /// Collection below `url` that holds the backups (blank = `url` itself).
+    pub remote_dir: String,
+    /// Send the password over plain `http://` — off by default: Basic auth over
+    /// http hands the credentials to anyone on the path.
+    pub allow_insecure_http: bool,
+}
+
+impl Default for WebDavTarget {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            username: String::new(),
+            password: String::new(),
+            remote_dir: "rabbit-chat-studio".to_string(),
+            allow_insecure_http: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub api_base_url: String,
@@ -262,6 +338,13 @@ pub struct AppConfig {
     /// `model_settings.reasoning_effort`.
     #[serde(default)]
     pub model_reasoning_effort: HashMap<String, String>,
+    /// Per-model provider override for the compatibility layer
+    /// (`crate::providers::resolve`): a model id mapped to an adapter id
+    /// (`openai`, `deepseek`, `qwen`, `kimi`). Absent = the adapter is inferred
+    /// from the model id and the endpoint host. Only needed for a model id that
+    /// carries no vendor name on an endpoint whose host carries none either.
+    #[serde(default)]
+    pub model_providers: HashMap<String, String>,
     #[serde(default)]
     pub system_message: String,
     /// Human-tone layer ("voice", Settings → System). Appended to the END of
@@ -474,6 +557,11 @@ pub struct AppConfig {
     /// no `security` object and get the defaults: on, 256 tokens.
     #[serde(default)]
     pub security: SecurityConfig,
+    /// Backup target (Settings → Backup): local directory or WebDAV, and how
+    /// many archives to keep. Older configs carry no `backup` object and get
+    /// the defaults: the local target, no pruning.
+    #[serde(default)]
+    pub backup: BackupConfig,
 }
 
 impl Default for AppConfig {
@@ -492,6 +580,7 @@ impl Default for AppConfig {
             model_context_lengths: HashMap::new(),
             model_metadata: HashMap::new(),
             model_reasoning_effort: HashMap::new(),
+            model_providers: HashMap::new(),
             system_message: String::new(),
             voice: VoiceConfig::default(),
             selected_tools: vec![],
@@ -529,6 +618,7 @@ impl Default for AppConfig {
             single_instance: true,
             notify_when_hidden: true,
             security: SecurityConfig::default(),
+            backup: BackupConfig::default(),
         }
     }
 }
@@ -715,13 +805,12 @@ impl AppConfig {
     /// vendor is checked as well, for gateways that expose a DeepSeek model
     /// under a renamed id.
     pub fn ds_format_for(&self, model: &str) -> bool {
-        self.ds_format
-            || crate::llm_complete::is_deepseek_model(model)
-            || self
-                .model_metadata
-                .get(model)
-                .map(|meta| meta.vendor.to_ascii_lowercase().contains("deepseek"))
-                .unwrap_or(false)
+        let provider = crate::providers::resolve(
+            model,
+            &self.api_base_url,
+            crate::providers::provider_override(self, model),
+        );
+        provider.needs_reasoning_passthrough(self, model)
     }
 }
 
@@ -748,6 +837,32 @@ mod tests {
         .expect("a partial voice block parses");
         assert!(partial.voice.enabled);
         assert_eq!(partial.voice.tier(), 2);
+    }
+
+    /// An existing `config.json` (no `backup` key) still parses and gains the
+    /// default backup target; a partial `backup` object fills only what it
+    /// names, so a hand-edited file cannot break the whole config.
+    #[test]
+    fn backup_defaults_apply_to_a_config_that_predates_it() {
+        let legacy: AppConfig = serde_json::from_str(
+            r#"{"api_base_url":"http://localhost/v1","api_key":"","model":"m"}"#,
+        )
+        .expect("a config without `backup` still parses");
+        assert_eq!(legacy.backup.target, "local");
+        assert!(!legacy.backup.is_webdav());
+        assert_eq!(legacy.backup.webdav.remote_dir, "rabbit-chat-studio");
+        assert!(!legacy.backup.webdav.allow_insecure_http);
+        assert_eq!(legacy.backup.keep, None);
+
+        let partial: AppConfig = serde_json::from_str(
+            r#"{"api_base_url":"http://localhost/v1","api_key":"","model":"m",
+                "backup":{"target":"webdav","webdav":{"url":"https://dav.example.com"}}}"#,
+        )
+        .expect("a partial backup block parses");
+        assert!(partial.backup.is_webdav());
+        assert_eq!(partial.backup.webdav.url, "https://dav.example.com");
+        assert_eq!(partial.backup.webdav.remote_dir, "rabbit-chat-studio");
+        assert_eq!(partial.backup.keep, None);
     }
 
     /// Values this build has no words for are dropped instead of rendered:

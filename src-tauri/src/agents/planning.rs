@@ -661,10 +661,8 @@ pub async fn orchestrate(
     // every sub-agent request (selection, plan, tasks, supervisor) clones this
     // one client.
     let client = build_agent_client()?;
-    let url = format!(
-        "{}/chat/completions",
-        config.api_base_url.trim_end_matches('/')
-    );
+    let url = crate::providers::resolve("", &config.api_base_url, None)
+        .chat_completions_url(&config.api_base_url);
     let orchestration = agents_config.orchestration.clone();
     // The planner may run on its own model (usually a smaller, cheaper one). An
     // explicit pick in the Agents panel wins; an empty field inherits the main

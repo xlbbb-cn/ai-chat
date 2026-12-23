@@ -43,6 +43,7 @@ use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 use zip::{write::FileOptions, ZipArchive, ZipWriter};
 
+use crate::storage::StorageBackend;
 use crate::{agents, apply_config, experience, mcp, AppConfig, AppState};
 
 /// Workspace-scoped state directories that are part of a backup, as
@@ -186,13 +187,19 @@ fn backup_chat_db(state: &AppState) -> Result<PathBuf, String> {
     Ok(backup_path)
 }
 
-fn export_backup(app: &AppHandle, backup_path: &Path) -> Result<(), String> {
+/// Build the whole backup archive into `out`.
+///
+/// The archive is always built into a staging file first and delivered by a
+/// [`crate::storage::StorageBackend`] afterwards, so the zip layout has exactly
+/// one producer and the delivery (local rename, WebDAV upload) has exactly one
+/// implementation.
+fn build_archive(app: &AppHandle, out: &Path) -> Result<(), String> {
     let state = app.state::<AppState>();
-    if let Some(parent) = backup_path.parent() {
+    if let Some(parent) = out.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
 
-    let file = fs::File::create(backup_path).map_err(|e| e.to_string())?;
+    let file = fs::File::create(out).map_err(|e| e.to_string())?;
     let mut zip = ZipWriter::new(file);
 
     emit_backup_export_status(app, "Writing config.json");
@@ -324,11 +331,150 @@ fn export_backup(app: &AppHandle, backup_path: &Path) -> Result<(), String> {
     db_result?;
 
     zip.finish().map_err(|e| e.to_string())?;
-    crate::util::lock_recover(&state.logger).log(
+    Ok(())
+}
+
+// ─── Delivery targets ────────────────────────────────────────────────────────
+
+/// Prefix and suffix of the archives this app writes. Pruning only ever
+/// deletes keys matching both, so another file that happens to live on the
+/// target is never touched.
+const BACKUP_PREFIX: &str = "rabbit-chat-studio-";
+const BACKUP_SUFFIX: &str = ".backup.zip";
+
+/// Staging file for one export: `<app-data>/tmp/backup-<uuid>.zip`.
+fn staging_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("tmp");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join(format!("backup-{}.zip", Uuid::new_v4())))
+}
+
+/// The archive name for one export. The timestamp sorts lexicographically, so
+/// "newest first" is a plain string sort on the key.
+fn backup_file_name() -> String {
+    format!(
+        "{BACKUP_PREFIX}{}{BACKUP_SUFFIX}",
+        chrono::Local::now().format("%Y%m%d-%H%M%S")
+    )
+}
+
+/// The backup settings currently saved.
+fn backup_config(app: &AppHandle) -> crate::BackupConfig {
+    let state = app.state::<AppState>();
+    let backup = crate::util::lock_recover(&state.config).backup.clone();
+    backup
+}
+
+/// The storage backend the saved settings select.
+fn storage_for_config(app: &AppHandle) -> Result<Box<dyn crate::storage::StorageBackend>, String> {
+    let cfg = backup_config(app);
+    let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    crate::storage::storage_from_config(&cfg, &app_data)
+}
+
+/// Export to one path the user picked (titlebar menu → "Export backup…").
+///
+/// Same archive as every other target; the parent directory is the local
+/// storage root and the picked file name the key, so the delivery goes through
+/// the same atomic `.part` + rename as the configured local target.
+fn export_backup(app: &AppHandle, backup_path: &Path) -> Result<(), String> {
+    let parent = backup_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let name = backup_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "Backup path has no file name".to_string())?
+        .to_string();
+    let staging = staging_path(app)?;
+    if let Err(err) = build_archive(app, &staging) {
+        let _ = fs::remove_file(&staging);
+        return Err(err);
+    }
+    let storage = crate::storage::local::LocalStorage::new(parent);
+    let delivered = tauri::async_runtime::block_on(storage.put_file(&name, &staging));
+    let _ = fs::remove_file(&staging);
+    let entry = delivered.map_err(|e| e.message())?;
+    crate::util::lock_recover(&app.state::<AppState>().logger).log(
         "INFO",
-        &format!("Backup saved to {}", backup_path.display()),
+        &format!(
+            "Backup saved to {} ({} bytes)",
+            backup_path.display(),
+            entry.size
+        ),
     );
     Ok(())
+}
+
+/// Build one archive and deliver it to `storage` under `key`, then prune the
+/// target down to the newest `keep` archives.
+async fn deliver_backup(
+    app: &AppHandle,
+    storage: &dyn crate::storage::StorageBackend,
+    key: String,
+    keep: Option<u32>,
+) -> Result<crate::storage::StorageEntry, String> {
+    let staging = staging_path(app)?;
+    let app_for_build = app.clone();
+    let staging_for_build = staging.clone();
+    let built = tauri::async_runtime::spawn_blocking(move || {
+        build_archive(&app_for_build, &staging_for_build)
+    })
+    .await
+    .map_err(|e| format!("Backup export task failed: {e}"))?;
+    if let Err(err) = built {
+        let _ = fs::remove_file(&staging);
+        return Err(err);
+    }
+    emit_backup_export_status(
+        app,
+        &format!(
+            "Delivering backup archive ({})",
+            storage.kind().as_str()
+        ),
+    );
+    let delivered = storage.put_file(&key, &staging).await;
+    let _ = fs::remove_file(&staging);
+    let entry = delivered.map_err(|e| e.message())?;
+    if let Some(keep) = keep {
+        prune_backups(storage, keep as usize).await;
+    }
+    Ok(entry)
+}
+
+/// Delete the oldest archives beyond `keep` (best effort: the backup itself is
+/// already delivered, so a failed prune is only logged).
+async fn prune_backups(storage: &dyn crate::storage::StorageBackend, keep: usize) {
+    if keep == 0 {
+        return;
+    }
+    let entries = match storage.list(BACKUP_PREFIX).await {
+        Ok(entries) => entries,
+        Err(err) => {
+            eprintln!("[backup] prune list failed: {}", err.message());
+            return;
+        }
+    };
+    let mut keys: Vec<String> = entries
+        .into_iter()
+        .map(|entry| entry.key)
+        .filter(|key| key.starts_with(BACKUP_PREFIX) && key.ends_with(BACKUP_SUFFIX))
+        .collect();
+    keys.sort();
+    if keys.len() <= keep {
+        return;
+    }
+    for key in &keys[..keys.len() - keep] {
+        if let Err(err) = storage.delete(key).await {
+            eprintln!("[backup] prune delete '{key}' failed: {}", err.message());
+        }
+    }
 }
 
 /// Run the export on a background thread and report progress through the
@@ -347,6 +493,107 @@ pub(crate) fn spawn_backup_export(app: AppHandle, backup_path: PathBuf) {
             }
         }
     });
+}
+
+/// "Back up now" against the configured target (Settings → Backup), on a
+/// background task, reporting through the same `backup-export-*` events.
+pub(crate) fn spawn_backup_to_target(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        crate::events::emit(&app, crate::events::BACKUP_EXPORT_START, ());
+        emit_backup_export_status(&app, "Preparing backup export...");
+        match backup_to_target(&app).await {
+            Ok(entry) => {
+                crate::util::lock_recover(&app.state::<AppState>().logger).log(
+                    "INFO",
+                    &format!("Backup delivered to {} ({} bytes)", entry.key, entry.size),
+                );
+                crate::events::emit(&app, crate::events::BACKUP_EXPORT_DONE, ());
+            }
+            Err(err) => {
+                crate::events::emit(&app, crate::events::BACKUP_EXPORT_ERROR, err);
+            }
+        }
+    });
+}
+
+async fn backup_to_target(app: &AppHandle) -> Result<crate::storage::StorageEntry, String> {
+    let cfg = backup_config(app);
+    let storage = storage_for_config(app)?;
+    deliver_backup(app, storage.as_ref(), backup_file_name(), cfg.keep).await
+}
+
+/// One archive on the configured target, as the settings panel lists it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct BackupFileInfo {
+    pub key: String,
+    pub size: u64,
+    /// RFC 3339 timestamp of the last modification, when the backend reports one.
+    pub modified: Option<String>,
+}
+
+/// List the backups on the configured target, newest first.
+pub(crate) async fn list_backups(app: AppHandle) -> Result<Vec<BackupFileInfo>, String> {
+    let storage = storage_for_config(&app)?;
+    let entries = storage.list(BACKUP_PREFIX).await.map_err(|e| e.message())?;
+    let mut files: Vec<BackupFileInfo> = entries
+        .into_iter()
+        .filter(|entry| entry.key.ends_with(BACKUP_SUFFIX))
+        .map(|entry| BackupFileInfo {
+            key: entry.key,
+            size: entry.size,
+            modified: entry
+                .modified
+                .map(|time| chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339()),
+        })
+        .collect();
+    // The timestamp is part of the name, so newest first is a string sort.
+    files.sort_by(|a, b| b.key.cmp(&a.key));
+    Ok(files)
+}
+
+/// Download one archive from the configured target and restore it through the
+/// same import path a local file takes.
+pub(crate) async fn restore_backup(app: AppHandle, key: String) -> Result<(), String> {
+    let storage = storage_for_config(&app)?;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("tmp");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dest = dir.join(format!("restore-{}.zip", Uuid::new_v4()));
+    emit_backup_export_status(&app, "Downloading backup archive");
+    if let Err(err) = storage.get_file(&key, &dest).await {
+        let _ = fs::remove_file(&dest);
+        return Err(err.message());
+    }
+    let app_for_import = app.clone();
+    let dest_for_import = dest.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        import_backup(&app_for_import, &dest_for_import)
+    })
+    .await
+    .map_err(|e| format!("Backup import task failed: {e}"))?;
+    let _ = fs::remove_file(&dest);
+    result
+}
+
+/// The settings panel's "Test connection": reachability + credentials + the
+/// target directory (created when missing).
+///
+/// `override_config` is the form's unsaved target, so the button tests what the
+/// user is looking at instead of what was last saved.
+pub(crate) async fn test_backup_target(
+    app: AppHandle,
+    override_config: Option<crate::BackupConfig>,
+) -> Result<(), String> {
+    let cfg = match override_config {
+        Some(cfg) => cfg,
+        None => backup_config(&app),
+    };
+    let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let storage = crate::storage::storage_from_config(&cfg, &app_data)?;
+    storage.probe().await.map_err(|e| e.message())
 }
 
 // ─── Import ──────────────────────────────────────────────────────────────────

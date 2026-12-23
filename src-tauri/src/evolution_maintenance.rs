@@ -31,8 +31,8 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State};
 
 use crate::llm_client::{
-    apply_completion_token_limit, apply_reasoning_config, build_stream_client,
-    sanitize_tool_pairs, stream_llm_request, upstream_request_headers, StreamOptions,
+    apply_completion_token_limit, build_stream_client, sanitize_tool_pairs, stream_llm_request,
+    upstream_request_headers, StreamOptions,
 };
 use crate::tools;
 use crate::workspace;
@@ -572,10 +572,8 @@ async fn run_inner(
     );
     tools_list.push(tools::skill_admin::merge_tool_definition());
 
-    let url = format!(
-        "{}/chat/completions",
-        config.api_base_url.trim_end_matches('/')
-    );
+    let url = crate::providers::resolve("", &config.api_base_url, None)
+        .chat_completions_url(&config.api_base_url);
     let client = build_stream_client()?;
     let headers = upstream_request_headers(&config, MISSION_ID);
     let started = Instant::now();
@@ -673,7 +671,7 @@ async fn run_inner(
         if let Some(temp) = config.model_settings.temperature {
             req_body["temperature"] = json!(temp);
         }
-        apply_reasoning_config(&mut req_body, &config, &model, &config.api_base_url);
+        crate::providers::apply_reasoning_config(&mut req_body, &config, &model, &config.api_base_url);
         req_body["tools"] = json!(tools_list);
         req_body["tool_choice"] = json!(if budget_low { "none" } else { "auto" });
 

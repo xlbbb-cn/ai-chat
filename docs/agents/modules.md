@@ -98,7 +98,8 @@ src/                       # React 19 + TS frontend
 
 src-tauri/
   src/lib.rs               # module list, apply_config, menu actions, `run()` wiring
-  src/config.rs            # AppConfig / ModelSettings / SecurityConfig / VoiceConfig model
+  src/config.rs            # AppConfig / ModelSettings / SecurityConfig / VoiceConfig /
+                           #   BackupConfig / WebDavTarget model
   src/state.rs             # AppState, ConfirmState (per-conversation gate)
   src/window.rs            # single-instance probe, focus_main_window, create_main_window,
                            #   set_window_vibrancy (re-exported from lib.rs as `crate::X`)
@@ -169,7 +170,10 @@ src-tauri/
                            #   cap_description)
   src/llm_client.rs        # streaming transport (SSE, retries, headers, ChatMessage,
                            #   sanitize_tool_pairs) shared by chat + sub-agents
-  src/http.rs              # shared reqwest clients (catalogue + streaming)
+  src/http.rs              # shared reqwest clients (catalogue + streaming + backup transfer)
+  src/providers/          # model-provider compatibility layer: mod.rs (ProviderAdapter
+                          #   trait, resolve(), reasoning-effort adaptation, DeepSeek
+                          #   pass-through), openai / deepseek / qwen / kimi adapters
   src/executable.rs        # PATH / PATHEXT executable resolution
   src/llm_complete.rs     # chat_completion wrapper: publishes the base, runs the
                           #   engine, calls turn-end cleanup, emits turn-state
@@ -245,6 +249,11 @@ src-tauri/
   src/model_metadata.rs    # the model catalogue, embedded at compile time from
                             #   llm_meta/model-meta.json (scripts/gen-model-meta.py): parsed
                             #   once, indexed by normalised name, no network at runtime
+  src/storage/            # backup storage targets: mod.rs (StorageBackend trait, key
+                          #   validation, storage_from_config), local.rs (a directory),
+                          #   webdav.rs (PROPFIND / MKCOL / PUT + MOVE / GET / DELETE)
+  src/backup.rs           # backup archive (zip layout, staging) + delivery to the
+                          #   configured storage target, prune, import/restore
   src/agents.rs            # sub-agents, orchestration, missions
   src/db/                  # SQLite, split by concern (paths stay `crate::db::…`):
     mod.rs                 #   connection open (WAL, busy timeout, lock), schema + its verifier

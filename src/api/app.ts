@@ -6,6 +6,7 @@ import {
   UnlistenFn,
 } from "@tauri-apps/api/event";
 import type {
+  BackupConfig,
   StartupMaintenanceState,
   UpdateInfo,
   UpdateDownloadProgress,
@@ -244,6 +245,41 @@ export async function exportBackupTo(path: string): Promise<void> {
 /** Restore a backup archive from a path the caller picked. */
 export async function importBackupFrom(path: string): Promise<void> {
   return invoke("app_import_backup", { path });
+}
+
+/** One archive on the configured backup target (`backup_list`). */
+export interface BackupFileInfo {
+  key: string;
+  size: number;
+  /** RFC 3339 modification time, when the backend reports one. */
+  modified?: string | null;
+}
+
+/**
+ * "Back up now" against the configured target (Settings → Backup). Returns as
+ * soon as the export starts; progress and the outcome arrive as
+ * `backup-export-*` events.
+ */
+export async function backupRunNow(): Promise<void> {
+  return invoke("backup_run_now");
+}
+
+/** The archives on the configured target, newest first. */
+export async function backupList(): Promise<BackupFileInfo[]> {
+  return invoke("backup_list");
+}
+
+/** Download one archive from the configured target and restore it. */
+export async function backupRestoreRemote(key: string): Promise<void> {
+  return invoke("backup_restore_remote", { key });
+}
+
+/**
+ * Reachability + credentials check for the target. `backup` is the settings
+ * form's current (possibly unsaved) target; omit it to test the saved one.
+ */
+export async function backupTestConnection(backup?: BackupConfig): Promise<void> {
+  return invoke("backup_test_connection", { backup });
 }
 
 /**

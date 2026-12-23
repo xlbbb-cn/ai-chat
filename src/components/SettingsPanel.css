@@ -974,3 +974,42 @@ body:has(> .settings-overlay) .sidebar {
   padding: 10px;
   overflow: auto;
 }
+/* ---- Backup target (Settings → Backup) ---- */
+
+.settings-backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.settings-backup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-backup-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  border: 1px solid var(--t-border);
+  border-radius: 4px;
+  background: var(--c-surface-2);
+}
+
+.settings-backup-name {
+  font-size: 12px;
+  color: var(--t-text);
+  overflow-wrap: anywhere;
+}
+
+.settings-backup-meta {
+  font-size: 12px;
+  color: var(--t-muted);
+  white-space: nowrap;
+}

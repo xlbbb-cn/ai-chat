@@ -1,0 +1,494 @@
+//! Model-provider compatibility layer.
+//!
+//! The app talks to every vendor over one OpenAI-compatible surface, but each
+//! vendor bends that contract in its own places: Qwen switches thinking with
+//! `enable_thinking`, Kimi's thinking models reject `temperature` and require
+//! a large `max_tokens`, DeepSeek's thinking mode rejects a replayed assistant
+//! message without `reasoning_content`, and providers disagree on which
+//! `reasoning_effort` depths exist.
+//!
+//! Every one of those differences used to be an `if is_qwen(...)` branch inside
+//! `llm_client`. Here each vendor is an adapter behind [`ProviderAdapter`] and
+//! [`resolve`] picks the adapter for a request from its model id and endpoint
+//! host. Call sites ask the adapter — request URL, thinking fields, request
+//! limits, reasoning pass-through, message cleanup, `/models` context window —
+//! instead of knowing vendor names themselves.
+//!
+//! The depth adaptation stays catalogue-driven: what a model accepts is read
+//! from `model_metadata`, not from the vendor, so a model newer than this build
+//! still works.
+
+pub(crate) mod deepseek;
+pub(crate) mod kimi;
+pub(crate) mod openai;
+pub(crate) mod qwen;
+
+use serde_json::{json, Value};
+
+use crate::AppConfig;
+
+/// What one request says about thinking.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct ThinkingRequest {
+    /// Value for `reasoning_effort`; `None` omits the field.
+    pub(crate) effort: Option<String>,
+    /// Value for Qwen's `enable_thinking`; `None` omits the field.
+    pub(crate) enable_thinking: Option<bool>,
+}
+
+/// Everything an adapter needs to shape one request.
+pub struct RequestContext<'a> {
+    pub config: &'a AppConfig,
+    pub model: &'a str,
+    pub base_url: &'a str,
+}
+
+/// One vendor's half of the OpenAI-compatible contract.
+///
+/// Every method carries the plain OpenAI-compatible behaviour as its default,
+/// so an adapter overrides only the fields its vendor actually changes.
+pub trait ProviderAdapter: Send + Sync {
+    /// Stable id, also the value a per-model override names.
+    fn id(&self) -> &'static str;
+
+    /// Does this adapter own the request? The model id is checked first and
+    /// the endpoint host second, case-insensitively — aggregators prefix the
+    /// vendor (`qwen/qwen4-max`) and append date stamps.
+    fn matches(&self, model: &str, base_url: &str) -> bool;
+
+    /// `{base}/chat/completions` for this endpoint.
+    fn chat_completions_url(&self, base_url: &str) -> String {
+        format!("{}/chat/completions", base_url.trim().trim_end_matches('/'))
+    }
+
+    /// `{base}/models` for this endpoint.
+    fn models_url(&self, base_url: &str) -> String {
+        format!("{}/models", base_url.trim().trim_end_matches('/'))
+    }
+
+    /// The vendor's own half of the thinking fields (Qwen's `enable_thinking`).
+    fn shape_thinking(&self, _fields: &mut ThinkingRequest, _user_value: &str) {}
+
+    /// Put the thinking configuration for one request onto the wire and apply
+    /// the vendor's documented request limits.
+    ///
+    /// Returns the effort actually sent (`None` when the field is omitted), so
+    /// a status badge can show the adapted level rather than the user's raw
+    /// choice.
+    fn shape_request(&self, body: &mut Value, ctx: &RequestContext<'_>) -> Option<String> {
+        if let Some(user_value) = resolve_reasoning_effort(ctx.config, ctx.model) {
+            let thinking = thinking_request(ctx.model, ctx.base_url, user_value);
+            if let Some(effort) = thinking.effort {
+                body["reasoning_effort"] = json!(effort);
+            }
+            if let Some(enabled) = thinking.enable_thinking {
+                body["enable_thinking"] = json!(enabled);
+            }
+        }
+        self.shape_limits(body);
+        resolve_reasoning_effort(ctx.config, ctx.model)
+            .and_then(|value| thinking_request(ctx.model, ctx.base_url, value).effort)
+    }
+
+    /// Request limits the vendor documents beyond the OpenAI schema.
+    fn shape_limits(&self, _body: &mut Value) {}
+
+    /// Must every replayed assistant message carry `reasoning_content`?
+    ///
+    /// The manual `ds_format` switch covers every provider; DeepSeek-family
+    /// models always get the normalization, because their thinking mode
+    /// rejects a replayed assistant message that omits the field. The
+    /// catalogue vendor is checked as well, for gateways that expose a
+    /// DeepSeek model under a renamed id.
+    fn needs_reasoning_passthrough(&self, config: &AppConfig, model: &str) -> bool {
+        config.ds_format || is_deepseek_model(model) || vendor_is_deepseek(config, model)
+    }
+
+    /// Clean the message list the way this provider requires before a request.
+    ///
+    /// The strict variant validates the exact shape DashScope enforces
+    /// (responses adjacent to their assistant, one per id) and is a no-op on
+    /// the sequences the chat loop builds, so it is the default for every
+    /// provider.
+    fn sanitize_tool_pairs(&self, messages: &mut Vec<Value>) {
+        crate::llm_client::sanitize_tool_pairs_strict(messages);
+    }
+
+    /// Context window advertised for one `/models` entry.
+    fn context_length(&self, entry: &Value) -> Option<u64> {
+        extract_context_length(entry)
+    }
+}
+
+/// Every adapter, in match order; the OpenAI-compatible default sits last and
+/// matches nothing, so it is the fallback [`resolve`] returns.
+static ADAPTERS: &[&dyn ProviderAdapter] = &[
+    &qwen::Qwen,
+    &kimi::Kimi,
+    &deepseek::DeepSeek,
+    &openai::OpenAi,
+];
+
+/// Resolve the adapter for one request: an explicit override wins, then the
+/// ordered registry, then the default OpenAI-compatible behaviour.
+pub fn resolve(
+    model: &str,
+    base_url: &str,
+    override_id: Option<&str>,
+) -> &'static dyn ProviderAdapter {
+    if let Some(id) = override_id.map(str::trim).filter(|id| !id.is_empty()) {
+        if let Some(adapter) = ADAPTERS
+            .iter()
+            .find(|adapter| adapter.id().eq_ignore_ascii_case(id))
+        {
+            return *adapter;
+        }
+    }
+    ADAPTERS
+        .iter()
+        .find(|adapter| adapter.matches(model, base_url))
+        .copied()
+        .unwrap_or(&openai::OpenAi)
+}
+
+/// The per-model provider override, when the user configured one.
+pub fn provider_override<'a>(config: &'a AppConfig, model: &str) -> Option<&'a str> {
+    config
+        .model_providers
+        .get(model)
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+}
+
+/// Adapt the thinking configuration for one request and put it on the wire.
+///
+/// Thin wrapper over [`ProviderAdapter::shape_request`] that resolves the
+/// adapter itself — the call sites that build a request body (chat round,
+/// sub-agent round, evolution maintenance) call this.
+pub(crate) fn apply_reasoning_config(
+    req_body: &mut Value,
+    config: &AppConfig,
+    model: &str,
+    base_url: &str,
+) -> Option<String> {
+    let provider = resolve(model, base_url, provider_override(config, model));
+    provider.shape_request(
+        req_body,
+        &RequestContext {
+            config,
+            model,
+            base_url,
+        },
+    )
+}
+
+// ─── Reasoning effort ────────────────────────────────────────────────────────
+
+/// Reasoning-effort values a user may choose, in canonical spelling.
+///
+/// The value is adapted per provider by [`adapt_to_catalog`] before it reaches
+/// the wire: providers disagree on which levels exist (GLM 5.4/5.3 and Kimi K3
+/// accept only `low`/`high`/`max`, MiniMax rejects `none`), so the user's
+/// choice is validated once here and mapped there.
+pub(crate) const REASONING_EFFORTS: [&str; 7] = [
+    "off",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+];
+
+/// Resolve the reasoning effort ("thinking depth") chosen for one model.
+///
+/// Resolution order:
+/// 1. the per-model value chosen in the chat toolbar (`model_reasoning_effort`,
+///    stored keyed by model id);
+/// 2. the legacy global `model_settings.reasoning_effort`;
+/// 3. `None` — nothing is sent, so the provider applies its own default.
+///
+/// The result is the user's choice in canonical spelling (`off`, `low`,
+/// `medium`, `high`, `max`; `minimal` and `xhigh` are accepted from older
+/// configuration files), NOT yet adapted to the provider.
+pub(crate) fn resolve_reasoning_effort(
+    config: &AppConfig,
+    model: &str,
+) -> Option<&'static str> {
+    let candidate = config
+        .model_reasoning_effort
+        .get(model)
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            let global = config.model_settings.reasoning_effort.trim();
+            (!global.is_empty()).then_some(global)
+        })?;
+
+    REASONING_EFFORTS
+        .iter()
+        .find(|effort| effort.eq_ignore_ascii_case(candidate))
+        .copied()
+}
+
+/// The vendor-name predicate every adapter's `matches` is built on: the model
+/// id first, the endpoint host second, case-insensitively, because aggregators
+/// prefix the vendor (`qwen/qwen4-max`) and append date stamps.
+pub(crate) fn provider_named(
+    model: &str,
+    base_url: &str,
+    names: &[&str],
+    hosts: &[&str],
+) -> bool {
+    let model = model.trim().to_ascii_lowercase();
+    if names.iter().any(|name| model.contains(name)) {
+        return true;
+    }
+    let host = base_url.trim().to_ascii_lowercase();
+    hosts.iter().any(|fragment| host.contains(fragment))
+}
+
+/// Rank of one depth on the user's scale: `off` 0, `minimal`/`low` 1,
+/// `medium` 2, `high` 3, `xhigh`/`max` 4.
+pub(crate) fn effort_level(user_value: &str) -> Option<usize> {
+    match user_value.trim().to_ascii_lowercase().as_str() {
+        "off" | "none" | "disabled" => Some(0),
+        "minimal" | "low" => Some(1),
+        "medium" => Some(2),
+        "high" => Some(3),
+        "xhigh" | "max" => Some(4),
+        _ => None,
+    }
+}
+
+/// The depths a catalogue entry lists, on the same scale as `effort_level`,
+/// lowest first. A depth this build has no rank for is ignored rather than
+/// guessed at.
+fn catalog_levels(efforts: &[String]) -> Vec<(usize, &'static str)> {
+    let mut levels: Vec<(usize, &'static str)> = efforts
+        .iter()
+        .filter_map(|effort| {
+            let spelled: &'static str = match effort.trim().to_ascii_lowercase().as_str() {
+                "none" => "none",
+                "low" => "low",
+                "minimal" => "minimal",
+                "medium" => "medium",
+                "high" => "high",
+                "xhigh" => "xhigh",
+                "max" => "max",
+                _ => return None,
+            };
+            Some((effort_level(spelled)?, spelled))
+        })
+        .collect();
+    levels.sort();
+    levels.dedup();
+    levels
+}
+
+/// Adapt the user's choice to the depths one catalogue entry lists.
+///
+/// The choice is sent as it is whenever the entry lists it. When it is not,
+/// the nearest depth is chosen, and the direction follows how the providers
+/// document their aliases: a missing `medium` is served by `high` (DeepSeek,
+/// GLM, Kimi and Qwen4-Max all define `medium` as `high`), a missing `max`
+/// by the highest depth listed, and a missing `low` by the lowest one.
+/// "off" is served by `none`, and only when the entry lists it.
+///
+/// `None` means the entry cannot serve this choice at all.
+pub(crate) fn adapt_to_catalog(efforts: &[String], user_value: &str) -> Option<&'static str> {
+    let level = effort_level(user_value)?;
+    let levels = catalog_levels(efforts);
+
+    if level == 0 {
+        let is_none = |(_, spelled): &(usize, &'static str)| *spelled == "none";
+        return levels.iter().any(is_none).then_some("none");
+    }
+    // Sent as it stands whenever the entry lists the chosen spelling. The two
+    // spellings of one rank are not interchangeable: a model that lists both
+    // `low` and `minimal` must get the one the user chose.
+    let spelled = user_value.trim().to_ascii_lowercase();
+    if let Some((_, value)) = levels.iter().find(|(_, value)| *value == spelled) {
+        return Some(*value);
+    }
+    if let Some((_, value)) = levels.iter().find(|(rank, _)| *rank == level) {
+        return Some(*value);
+    }
+    // From here on the choice is a depth, never the switch: "none" is not a
+    // candidate, or a missing low would turn thinking off.
+    let depths: Vec<(usize, &'static str)> =
+        levels.into_iter().filter(|(_, spelled)| *spelled != "none").collect();
+    match level {
+        1 => depths.first().map(|(_, value)| *value),
+        // medium is documented as an alias of high.
+        2 => depths
+            .iter()
+            .find(|(rank, _)| *rank >= 3)
+            .or_else(|| depths.last())
+            .map(|(_, value)| *value),
+        _ => depths.last().map(|(_, value)| *value),
+    }
+}
+
+/// The thinking fields for one request, given the user's choice.
+///
+/// The catalogue is the only source of what a model accepts:
+///
+/// - a model it does not know gets the choice as it stands, so a new model
+///   works before the catalogue is regenerated;
+/// - a model that cannot stop thinking (`reasoning_mandatory`) is never asked
+///   to: "off" sends nothing and the provider's own default applies;
+/// - a model switched by a toggle alone (`reasoning_mode == "toggle"`) gets no
+///   depth, only the switch.
+pub(crate) fn thinking_request(model: &str, base_url: &str, user_value: &str) -> ThinkingRequest {
+    let level = effort_level(user_value);
+    let entry = crate::model_metadata::find(model);
+    let mut out = ThinkingRequest::default();
+
+    let off = level == Some(0);
+    match entry {
+        Some(entry) if entry.reasoning_mandatory && off => {}
+        Some(entry) if entry.reasoning_mode == "toggle" => {}
+        Some(entry) => {
+            out.effort = adapt_to_catalog(&entry.reasoning_efforts, user_value).map(String::from);
+        }
+        None => {
+            out.effort = level.map(|rank| {
+                ["none", "low", "medium", "high", "max"][rank].to_string()
+            });
+        }
+    }
+    resolve(model, base_url, None).shape_thinking(&mut out, user_value);
+    out
+}
+
+// ─── DeepSeek-format (`reasoning_content` pass-through) ──────────────────────
+
+/// Is this a DeepSeek-family model id?
+///
+/// DS-Format applies to them automatically (see `AppConfig::ds_format_for`),
+/// because their thinking mode rejects replayed assistant messages that omit
+/// `reasoning_content`. Matching is deliberately loose: providers prefix the
+/// vendor (`deepseek/deepseek-chat`, `deepseek-ai/DeepSeek-V3.1`) and append
+/// date stamps, so a case-insensitive substring check is the stable signal.
+pub(crate) fn is_deepseek_model(model: &str) -> bool {
+    model.trim().to_ascii_lowercase().contains("deepseek")
+}
+
+/// Does the catalogue's vendor field name DeepSeek for this model? A gateway
+/// can expose a DeepSeek model under a renamed id.
+fn vendor_is_deepseek(config: &AppConfig, model: &str) -> bool {
+    config
+        .model_metadata
+        .get(model)
+        .map(|meta| meta.vendor.to_ascii_lowercase().contains("deepseek"))
+        .unwrap_or(false)
+}
+
+/// DeepSeek-format ("DS-Format") request normalization. Thinking-mode
+/// DeepSeek-family APIs reject assistant messages that come back without
+/// their `reasoning_content`:
+/// `400 invalid_request_error: The "reasoning_content" in the thinking mode
+/// must be passed back to the API` — typically on tool-call continuation
+/// rounds where the model produced no new reasoning, or when history is
+/// replayed without the trace. When enabled, every assistant message is
+/// guaranteed to carry the field (empty string when the original trace is
+/// unavailable); existing traces are always preserved unmodified. When
+/// disabled, request messages are sent untouched.
+///
+/// The flag is the *effective* DS-Format state for the request's model:
+/// `AppConfig::ds_format_for` turns it on automatically for DeepSeek-family
+/// models, so this guard is not tied to the manual Settings switch alone.
+pub(crate) fn ensure_reasoning_passthrough(req_body: &mut Value, ds_format: bool) {
+    if !ds_format {
+        return;
+    }
+    let Some(messages) = req_body.get_mut("messages").and_then(|m| m.as_array_mut()) else {
+        return;
+    };
+    for msg in messages {
+        if msg.get("role").and_then(|v| v.as_str()) == Some("assistant")
+            && !message_has_reasoning(msg)
+        {
+            msg["reasoning_content"] = json!("");
+        }
+    }
+}
+
+/// Does this message carry a non-empty `reasoning_content`?
+pub(crate) fn message_has_reasoning(msg: &Value) -> bool {
+    msg.get("reasoning_content")
+        .and_then(|v| v.as_str())
+        .map(|s| !s.is_empty())
+        .unwrap_or(false)
+}
+
+// ─── Model listing ───────────────────────────────────────────────────────────
+
+/// Context window advertised by one `/models` entry.
+///
+/// Relays name the field differently; the first present wins. `top_provider`
+/// is the OpenRouter shape.
+pub(crate) fn extract_context_length(model: &Value) -> Option<u64> {
+    const KEYS: [&str; 4] = [
+        "context_length",
+        "context_window",
+        "max_model_len",
+        "max_context_length",
+    ];
+    let parse = |v: &Value| -> Option<u64> {
+        let n = v.as_u64().or_else(|| v.as_str()?.parse().ok())?;
+        (n > 0).then_some(n)
+    };
+    for key in KEYS {
+        if let Some(v) = model.get(key).and_then(parse) {
+            return Some(v);
+        }
+    }
+    model
+        .get("top_provider")
+        .and_then(|tp| tp.get("context_length"))
+        .and_then(parse)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_prefers_the_override_then_the_registry_then_the_default() {
+        assert_eq!(resolve("qwen4-max", "", None).id(), "qwen");
+        assert_eq!(resolve("kimi-k3.1-pro", "", None).id(), "kimi");
+        assert_eq!(resolve("deepseek-v4-pro", "", None).id(), "deepseek");
+        assert_eq!(resolve("gpt-4o-mini", "https://api.openai.com/v1", None).id(), "openai");
+        // The endpoint host recognises a vendor served under another model id.
+        assert_eq!(
+            resolve("m", "https://dashscope.aliyuncs.com/compatible-mode/v1", None).id(),
+            "qwen"
+        );
+        // An explicit override wins over what the model id says.
+        assert_eq!(resolve("qwen4-max", "", Some("openai")).id(), "openai");
+        assert_eq!(resolve("gpt-4o-mini", "", Some("kimi")).id(), "kimi");
+        // An unknown override id is ignored rather than failing the request.
+        assert_eq!(resolve("qwen4-max", "", Some("no-such-provider")).id(), "qwen");
+    }
+
+    #[test]
+    fn urls_join_the_base_without_doubling_the_slash() {
+        for provider in ADAPTERS {
+            assert_eq!(
+                provider.chat_completions_url("https://example.test/v1/"),
+                "https://example.test/v1/chat/completions"
+            );
+            assert_eq!(
+                provider.chat_completions_url("https://example.test/v1"),
+                "https://example.test/v1/chat/completions"
+            );
+            assert_eq!(
+                provider.models_url("https://example.test/v1/"),
+                "https://example.test/v1/models"
+            );
+        }
+    }
+}

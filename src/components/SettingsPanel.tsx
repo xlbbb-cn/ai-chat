@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
-import { clearChatBackground, clearLogs, compactDatabase, fetchModels, fetchModelMetadata, getAppVersion, getConfig, getInstanceInfo, isDebugBuild, readSoul, saveConfig, saveSoul, setChatBackground, useDefaultChatBackground } from "../api";
-import type { AppConfig, GlassEffect, ModelMetadata, Palette, RequestHeader, VoiceConfig } from "../types";
+import { backupList, backupRestoreRemote, backupRunNow, backupTestConnection, clearChatBackground, clearLogs, compactDatabase, fetchModels, fetchModelMetadata, getAppVersion, getConfig, getInstanceInfo, isDebugBuild, readSoul, saveConfig, saveSoul, setChatBackground, useDefaultChatBackground, type BackupFileInfo } from "../api";
+import type { AppConfig, BackupConfig, GlassEffect, ModelMetadata, Palette, RequestHeader, VoiceConfig, WebDavTarget } from "../types";
 import { CAPABILITY_FLAGS, EXTERNAL_LINKS, SETTINGS_SECTIONS, defaultConfig, formatTokenCount, mergeModels, normalizeConversationHeader, normalizeCustomHeaders, openExternalUrl, parseLimitInput, updateModelSettings, withSelfEvolutionTools } from "../utils/settingsModels";
 import { CHAT_BACKGROUND_EXTENSIONS, GLASS_LEVELS, PALETTES, VOICE_INTENSITIES, VOICE_INTENSITY_LABELS, VOICE_MOODS, VOICE_MOOD_LABELS } from "../utils/settingsTheme";
 import { LOCALE_LABELS, LOCALES, useI18n, type Locale } from "../i18n";
@@ -8,7 +8,7 @@ import { matchModelCatalog, isDeepSeekModel } from "../utils/modelMetadata";
 import { formatBytes } from "../utils/format";
 import { mergeConfigSave } from "../configSave";
 import { FontAwesomeIcon, faCaretDown, faCheck, faImages, faSpinner, faXmark } from "../icons";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { confirm as confirmDialog, open as openDialog } from "@tauri-apps/plugin-dialog";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { MonitorPanel } from "./MonitorPanel";
 import { SecurityCheckCard } from "./SecurityCheckCard";
@@ -263,6 +263,96 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
     const merged = mergeModels(config.model_catalog, [next]);
     setConfig((prev) => ({ ...prev, model_catalog: merged, model: next }));
     setManualModel("");
+  }
+
+  // ── Backup (Settings → Backup) ────────────────────────────────────────────
+  // The form edits `config.backup`; "Test connection" sends those (possibly
+  // unsaved) values, while "Back up now" / the list / Restore use the saved
+  // config on the backend.
+  const backup = config.backup ?? defaultConfig.backup!;
+  const webdav = backup.webdav ?? defaultConfig.backup!.webdav;
+  const [backupFiles, setBackupFiles] = useState<BackupFileInfo[]>([]);
+  const [backupBusy, setBackupBusy] = useState<"" | "test" | "run" | "list" | "restore">("");
+  const [backupNote, setBackupNote] = useState<string | null>(null);
+  const [backupError, setBackupError] = useState<string | null>(null);
+
+  function updateBackup(patch: Partial<BackupConfig>) {
+    setConfig((prev) => ({
+      ...prev,
+      backup: { ...(prev.backup ?? defaultConfig.backup!), ...patch },
+    }));
+  }
+
+  function updateWebDav(patch: Partial<WebDavTarget>) {
+    setConfig((prev) => {
+      const current = prev.backup ?? defaultConfig.backup!;
+      return {
+        ...prev,
+        backup: { ...current, webdav: { ...current.webdav, ...patch } },
+      };
+    });
+  }
+
+  async function refreshBackupList() {
+    setBackupBusy("list");
+    setBackupError(null);
+    try {
+      setBackupFiles(await backupList());
+    } catch (err) {
+      setBackupError(String(err));
+    } finally {
+      setBackupBusy("");
+    }
+  }
+
+  async function handleBackupTest() {
+    setBackupBusy("test");
+    setBackupError(null);
+    setBackupNote(null);
+    try {
+      await backupTestConnection(config.backup);
+      setBackupNote(t("settings.backup.testOk"));
+    } catch (err) {
+      setBackupError(String(err));
+    } finally {
+      setBackupBusy("");
+    }
+  }
+
+  async function handleBackupNow() {
+    setBackupBusy("run");
+    setBackupError(null);
+    setBackupNote(null);
+    try {
+      await backupRunNow();
+      setBackupNote(t("settings.backup.runStarted"));
+      // The export runs on a background task; give it a moment, then refresh.
+      window.setTimeout(() => {
+        void refreshBackupList();
+      }, 2500);
+    } catch (err) {
+      setBackupError(String(err));
+    } finally {
+      setBackupBusy("");
+    }
+  }
+
+  async function handleBackupRestore(key: string) {
+    const confirmed = await confirmDialog(t("settings.backup.restoreConfirm", { key }), {
+      title: t("settings.backup.restoreTitle"),
+    });
+    if (!confirmed) return;
+    setBackupBusy("restore");
+    setBackupError(null);
+    setBackupNote(null);
+    try {
+      await backupRestoreRemote(key);
+      setBackupNote(t("settings.backup.restoreDone"));
+    } catch (err) {
+      setBackupError(String(err));
+    } finally {
+      setBackupBusy("");
+    }
   }
 
   async function handleSave() {
@@ -1483,6 +1573,164 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                 </label>
               </div>
             )}
+          </section>
+
+          <section id="settings-section-backup" className="settings-section">
+            <div className="settings-section-head">
+              <h3>{t("settings.backup.title")}</h3>
+              <p>{t("settings.backup.subtitle")}</p>
+            </div>
+            <div className="settings-section-body">
+              <div className="settings-field-grid">
+                <div className="settings-field-row settings-field-row-stacked">
+                  <span className="settings-field-label">{t("settings.backup.target")}</span>
+                  <Dropdown
+                    label={t("settings.backup.target")}
+                    compact
+                    value={backup.target}
+                    onChange={(target) => updateBackup({ target })}
+                    options={[
+                      { value: "local", label: t("settings.backup.targetLocal") },
+                      { value: "webdav", label: t("settings.backup.targetWebDav") },
+                    ]}
+                  />
+                </div>
+                <label className="settings-field-row settings-field-row-stacked">
+                  <span className="settings-field-label">{t("settings.backup.keep")}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={backup.keep ?? ""}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      const parsed = raw === "" ? null : Math.floor(Number(raw));
+                      updateBackup({
+                        keep: parsed !== null && Number.isFinite(parsed) && parsed > 0 ? parsed : null,
+                      });
+                    }}
+                    placeholder={t("settings.backup.keepHint")}
+                  />
+                </label>
+              </div>
+
+              {backup.target === "webdav" ? (
+                <>
+                  <label className="settings-field-row settings-field-row-stacked">
+                    <span className="settings-field-label">{t("settings.backup.webdavUrl")}</span>
+                    <input
+                      type="text"
+                      value={webdav.url}
+                      onChange={(e) => updateWebDav({ url: e.target.value })}
+                      placeholder={t("settings.backup.webdavUrlHint")}
+                    />
+                  </label>
+                  <div className="settings-field-grid">
+                    <label className="settings-field-row settings-field-row-stacked">
+                      <span className="settings-field-label">{t("settings.backup.webdavUser")}</span>
+                      <input
+                        type="text"
+                        value={webdav.username}
+                        onChange={(e) => updateWebDav({ username: e.target.value })}
+                      />
+                    </label>
+                    <label className="settings-field-row settings-field-row-stacked">
+                      <span className="settings-field-label">{t("settings.backup.webdavPassword")}</span>
+                      <input
+                        type="password"
+                        value={webdav.password}
+                        onChange={(e) => updateWebDav({ password: e.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <label className="settings-field-row settings-field-row-stacked">
+                    <span className="settings-field-label">{t("settings.backup.webdavDir")}</span>
+                    <input
+                      type="text"
+                      value={webdav.remote_dir}
+                      onChange={(e) => updateWebDav({ remote_dir: e.target.value })}
+                    />
+                  </label>
+                  <label className="settings-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={webdav.allow_insecure_http}
+                      onChange={(e) => updateWebDav({ allow_insecure_http: e.target.checked })}
+                    />
+                    <div className="settings-checkbox-copy">
+                      <span>{t("settings.backup.webdavInsecure")}</span>
+                      <small>{t("settings.backup.webdavInsecureHint")}</small>
+                    </div>
+                  </label>
+                </>
+              ) : (
+                <>
+                  <label className="settings-field-row settings-field-row-stacked">
+                    <span className="settings-field-label">{t("settings.backup.localDir")}</span>
+                    <input
+                      type="text"
+                      value={backup.local_dir}
+                      onChange={(e) => updateBackup({ local_dir: e.target.value })}
+                      placeholder="<app-data>/backups"
+                    />
+                  </label>
+                  <small className="settings-field-hint">{t("settings.backup.localDirHint")}</small>
+                </>
+              )}
+
+              <div className="settings-backup-actions">
+                <button
+                  type="button"
+                  className="settings-btn"
+                  onClick={() => void handleBackupTest()}
+                  disabled={backupBusy !== ""}
+                >
+                  {backupBusy === "test" ? t("settings.backup.busy") : t("settings.backup.test")}
+                </button>
+                <button
+                  type="button"
+                  className="settings-btn settings-btn-tinted"
+                  onClick={() => void handleBackupNow()}
+                  disabled={backupBusy !== ""}
+                >
+                  {backupBusy === "run" ? t("settings.backup.busy") : t("settings.backup.runNow")}
+                </button>
+                <button
+                  type="button"
+                  className="settings-btn"
+                  onClick={() => void refreshBackupList()}
+                  disabled={backupBusy !== ""}
+                >
+                  {backupBusy === "list" ? t("settings.backup.busy") : t("settings.backup.refresh")}
+                </button>
+              </div>
+              <small className="settings-field-hint">{t("settings.backup.savedHint")}</small>
+              {backupNote && <div className="settings-field-hint">{backupNote}</div>}
+              {backupError && <div className="settings-error">{backupError}</div>}
+
+              <div className="settings-field-row settings-field-row-stacked">
+                <span className="settings-field-label">{t("settings.backup.files")}</span>
+                {backupFiles.length === 0 ? (
+                  <small className="settings-field-hint">{t("settings.backup.noFiles")}</small>
+                ) : (
+                  <ul className="settings-backup-list">
+                    {backupFiles.map((file) => (
+                      <li key={file.key} className="settings-backup-item">
+                        <span className="settings-backup-name">{file.key}</span>
+                        <span className="settings-backup-meta">{formatBytes(file.size)}</span>
+                        <button
+                          type="button"
+                          className="settings-btn"
+                          onClick={() => void handleBackupRestore(file.key)}
+                          disabled={backupBusy !== ""}
+                        >
+                          {t("settings.backup.restore")}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
           </section>
 
           <section id="settings-section-run" className="settings-section">

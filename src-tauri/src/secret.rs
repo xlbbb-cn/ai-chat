@@ -168,7 +168,8 @@ pub mod sealed_string {
 }
 
 /// The JSON an IPC reply sends to the UI: the same object `serde_json` would
-/// build from `AppConfig`, except `api_key` is the in-memory **plaintext** key
+/// build from `AppConfig`, except every sealed field (`api_key`, and the WebDAV
+/// password at `backup.webdav.password`) is the in-memory **plaintext** value
 /// rather than a fresh ciphertext.
 ///
 /// The key is taken out before serializing, so this never seals anything and
@@ -178,9 +179,15 @@ pub mod sealed_string {
 pub fn ipc_value(config: &crate::AppConfig) -> serde_json::Value {
     let mut plain = config.clone();
     let key = std::mem::take(&mut plain.api_key);
+    // Every sealed field has to be taken out before serializing, or the reply
+    // ships the ciphertext to the UI (see the module docs).
+    let webdav_password = std::mem::take(&mut plain.backup.webdav.password);
     let mut value = serde_json::to_value(&plain).unwrap_or(serde_json::Value::Null);
     if let Some(object) = value.as_object_mut() {
         object.insert("api_key".to_string(), serde_json::Value::String(key));
+    }
+    if let Some(password) = value.pointer_mut("/backup/webdav/password") {
+        *password = serde_json::Value::String(webdav_password);
     }
     value
 }
@@ -506,5 +513,22 @@ mod tests {
         // And the frontend sending that value back lands on the same key.
         let back: crate::AppConfig = serde_json::from_value(value).unwrap();
         assert_eq!(back.api_key, "sk-ipc-plain");
+    }
+
+    /// The WebDAV password is sealed on disk like the API key, so the IPC reply
+    /// has to open it too — a nested sealed field would otherwise reach the
+    /// settings panel as `security:aesgcm:…` and be sent back as the password.
+    #[test]
+    fn the_ipc_value_carries_the_plaintext_webdav_password() {
+        let mut config = crate::AppConfig::default();
+        config.backup.webdav.password = "dav-secret".to_string();
+
+        let value = ipc_value(&config);
+        assert_eq!(value["backup"]["webdav"]["password"], "dav-secret");
+        let text = value.to_string();
+        assert!(!text.contains(PREFIX), "the ciphertext must not reach the UI: {text}");
+
+        let back: crate::AppConfig = serde_json::from_value(value).unwrap();
+        assert_eq!(back.backup.webdav.password, "dav-secret");
     }
 }

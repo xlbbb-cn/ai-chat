@@ -60,6 +60,38 @@ pub(crate) async fn app_import_backup(app: AppHandle, path: String) -> Result<()
     crate::app_import_backup(app, path).await
 }
 
+/// "Back up now" against the configured target (Settings → Backup). Progress
+/// and the outcome arrive through the `backup-export-*` events.
+#[tauri::command]
+pub(crate) fn backup_run_now(app: AppHandle) -> Result<(), String> {
+    crate::backup::spawn_backup_to_target(app);
+    Ok(())
+}
+
+/// The archives on the configured target, newest first.
+#[tauri::command]
+pub(crate) async fn backup_list(
+    app: AppHandle,
+) -> Result<Vec<crate::backup::BackupFileInfo>, String> {
+    crate::backup::list_backups(app).await
+}
+
+/// Download one archive from the configured target and restore it.
+#[tauri::command]
+pub(crate) async fn backup_restore_remote(app: AppHandle, key: String) -> Result<(), String> {
+    crate::backup::restore_backup(app, key).await
+}
+
+/// Reachability + credentials check. `backup` is the settings form's current
+/// (possibly unsaved) target; `None` tests the saved one.
+#[tauri::command]
+pub(crate) async fn backup_test_connection(
+    app: AppHandle,
+    backup: Option<crate::BackupConfig>,
+) -> Result<(), String> {
+    crate::backup::test_backup_target(app, backup).await
+}
+
 #[tauri::command]
 pub(crate) fn set_chat_background(
     app: AppHandle,

@@ -126,6 +126,23 @@ pub(crate) fn build_agent_client() -> Result<Client, String> {
     })
 }
 
+/// Client for backup transfers (WebDAV upload and download, `crate::storage`).
+///
+/// Same transport policy as [`build_stream_client`] — no total timeout, because
+/// a large archive over a slow link may legitimately take minutes and reqwest's
+/// `timeout` covers the whole body — plus [`APP_USER_AGENT`]. Redirects are NOT
+/// followed: a WebDAV server that answers a PUT with a 302 would otherwise get
+/// the method rewritten to GET and the upload silently lost.
+pub(crate) fn build_transfer_client() -> Result<Client, String> {
+    static TRANSFER: OnceLock<Client> = OnceLock::new();
+    cached(&TRANSFER, || {
+        stream_policy(Client::builder().user_agent(APP_USER_AGENT))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| format!("Failed to build HTTP client: {e}"))
+    })
+}
+
 /// Client for the MCP transports (SSE stream, plain JSON-RPC POST, streamable
 /// HTTP), process-wide for the same reason as the others: a POST per tool call
 /// with a fresh client is a TLS handshake per tool call.
@@ -200,5 +217,6 @@ mod tests {
         assert!(super::build_http_client().is_ok());
         assert!(super::build_agent_client().is_ok());
         assert!(super::build_mcp_client().is_ok());
+        assert!(super::build_transfer_client().is_ok());
     }
 }

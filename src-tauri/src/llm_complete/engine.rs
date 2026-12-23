@@ -3198,10 +3198,6 @@ pub(crate) async fn run_chat_turn(
         ..
     } = prompt;
     let mut active_skill_dirs = active_skill_dirs;
-    let url = format!(
-        "{}/chat/completions",
-        config.api_base_url.trim_end_matches('/')
-    );
     // Streaming client: no total timeout (a long thinking turn must not die at
     // 300 s), liveness via read_timeout instead. See `build_stream_client`.
     let client = build_stream_client()?;
@@ -3213,6 +3209,14 @@ pub(crate) async fn run_chat_turn(
         .map(|m| m.trim().to_string())
         .filter(|m| !m.is_empty())
         .unwrap_or_else(|| config.model.clone());
+    // The request's provider decides the endpoint URL and every vendor-specific
+    // field of the request body (see `crate::providers`).
+    let provider = crate::providers::resolve(
+        &active_model,
+        &config.api_base_url,
+        crate::providers::provider_override(&config, &active_model),
+    );
+    let url = provider.chat_completions_url(&config.api_base_url);
 
     // Everything the context compressor needs; created once per turn so the
     // summary call uses the same model, headers and cancel flag as the chat.
@@ -3506,7 +3510,7 @@ pub(crate) async fn run_chat_turn(
         // (responses adjacent to their assistant, one per id), so a sequence
         // the provider would reject is cleaned here instead of failing the
         // request.
-        sanitize_tool_pairs_strict(&mut all_messages);
+        provider.sanitize_tool_pairs(&mut all_messages);
 
         // ── Mid-turn injections ──────────────────────────────────────────────
         // The only safe place for new user text is a request boundary: see
@@ -3715,7 +3719,14 @@ pub(crate) async fn run_chat_turn(
             config.model_settings.max_complete_tokens,
             config.model_settings.max_tokens,
         );
-        apply_reasoning_config(&mut req_body, &config, &active_model, &config.api_base_url);
+        provider.shape_request(
+            &mut req_body,
+            &crate::providers::RequestContext {
+                config: &config,
+                model: &active_model,
+                base_url: &config.api_base_url,
+            },
+        );
 
         let started_at = std::time::Instant::now();
         let request_snapshot = req_body.clone();

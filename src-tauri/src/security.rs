@@ -335,7 +335,7 @@ pub(crate) async fn probe_endpoint(
     if model.is_empty() {
         return Err("Pick a model before running the check.".to_string());
     }
-    let url = format!("{base_url}/chat/completions");
+    let url = crate::providers::resolve(&model, &base_url, None).chat_completions_url(&base_url);
 
     let client = build_http_client()?;
     // The user's custom headers (gateway routing, auth) stay on: injection is

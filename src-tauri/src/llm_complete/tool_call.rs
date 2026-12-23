@@ -376,10 +376,8 @@ async fn call_subagent(
             None
         }
     };
-    let url = format!(
-        "{}/chat/completions",
-        config.api_base_url.trim_end_matches('/')
-    );
+    let url = crate::providers::resolve("", &config.api_base_url, None)
+        .chat_completions_url(&config.api_base_url);
     let client = match build_stream_client() {
         Ok(client) => client,
         Err(err) => return format!("Error: {err}"),
