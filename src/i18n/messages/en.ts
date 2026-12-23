@@ -205,6 +205,7 @@ const en = {
       pathOnly: "path",
       pathOnlyHint:
         "Content is not sent — the assistant gets the path and can read the file with a tool",
+      handoffHint: "check the reference file: {path}",
       rangeIgnored:
         "{name} cannot be sliced here — the range was ignored and only the path is sent",
       hint: "↑↓ choose · #12-24 picks lines · #2 picks a page or paragraph · Esc closes",
@@ -224,8 +225,6 @@ const en = {
       unitSlide: "slide {page} / {total}",
       unitSheet: "sheet {page} / {total}",
       unitPart: "{page} / {total} ({unit})",
-      handoffNote:
-        "[Attachment handoff — the current model cannot read these formats directly, so this message carries no bytes of them] {files}. Those paths are all you have: never guess the content. Inspect and parse each file first (e.g. `run_shell` with a parser for the format: python/pandas for xlsx, `unzip` for docx/ooxml, `pdftotext` for pdf, `tar`/`7z` for archives — install a converter when the machine has none), then continue the task with what you extracted.",
     },
     slashMention: {
       title: "Insert skill reference",

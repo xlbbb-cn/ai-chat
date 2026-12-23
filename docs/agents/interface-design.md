@@ -1286,7 +1286,8 @@ bolder name of the "new folder" row; none may restate the frame.
 - **`@` has one token and three outcomes, decided on send.** The list is every
   expressible path, not only what the model can read: the send step attaches
   the bytes, converts the container to Markdown, or hands the assistant the path
-  and lets it parse the file with a tool (`handoffNote`). Each row previews
+  and lets it parse the file with a tool (the token is rewritten to a lead-in
+  plus that path on send — `pathOnlyMentions`). Each row previews
   which, with a `text` or `path` badge — the badge is the only place the popup
   promises something about the future, which is why it follows the converter
   registry rather than a hardcoded extension list. The `/` picker leaves a plain

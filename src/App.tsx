@@ -117,6 +117,7 @@ import {
   activeMentionQuery,
   isMentionExpressible,
   mentionUnitKey,
+  pathOnlyMentions,
   refreshConvertibleExtensions,
   resolveFileMentions,
   scoreWorkspaceFile,
@@ -125,7 +126,6 @@ import type { MentionProgress, MentionResolution } from "./fileMention";
 import { partsForContent } from "./messageParts";
 import {
   canonicalTmpMentions,
-  handoffNote,
   insertMentionTokens,
   mentionTokenForPath,
   partitionByModelSupport,
@@ -4881,14 +4881,11 @@ export default function App() {
     }
 
     // A mention the model cannot read arrives as a path only (see
-    // `resolveFileMentions`): the token alone would invite a guess, so the
-    // hand-off paragraph tells the assistant to parse the file with a tool and
-    // carry on. It belongs to the user turn, so a later request replays it
-    // together with the message.
-    const sentText =
-      mentionResult.handoff.length > 0
-        ? `${messageText}\n\n${handoffNote(mentionResult.handoff)}`
-        : messageText;
+    // `resolveFileMentions`): its token is rewritten in place to the plain
+    // workspace path (`@@parts.bin` → `.data/tmp/parts.bin`), which a tool
+    // opens verbatim, and nothing is appended — an instruction paragraph would
+    // belong to the user turn and replay with the transcript on every request.
+    const sentText = pathOnlyMentions(messageText, mentionResult.handoff);
 
     // The message's `content` is built in one place (`messageParts.ts`), which
     // decides the part type from the payload and never emits a `file` part — a
@@ -6913,10 +6910,9 @@ export default function App() {
    * workspace file in `.data/tmp/` and is then referenced like any other
    * mention, so the model sees both the token and the content. Files the
    * selected model cannot consume are inserted the same way — the file stays in
-   * the workspace and the send step hands its path to the assistant with an
-   * instruction to parse it itself (`handoffNote`) — so nothing is dropped
-   * silently; the notice below only tells the user that the bytes will not be
-   * inlined into the request.
+   * the workspace and the send step rewrites its token to the path, which the
+   * assistant opens itself — so nothing is dropped silently; the notice below
+   * only tells the user that the bytes will not be inlined into the request.
    */
   const insertMentionPaths = useCallback(
     (paths: string[]) => {

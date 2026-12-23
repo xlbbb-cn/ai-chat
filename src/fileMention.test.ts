@@ -5,11 +5,13 @@
  * character closes the popup instead of offering a wrong file.
  */
 import { describe, expect, it } from "vitest";
+import { t } from "./i18n";
 import type { WorkspaceFileEntry } from "./types";
 import {
   activeMentionQuery,
   isMentionExpressible,
   parseFileMentions,
+  pathOnlyMentions,
   scoreWorkspaceFile,
 } from "./fileMention";
 
@@ -55,6 +57,48 @@ describe("parseFileMentions", () => {
 
   it("returns nothing for plain prose", () => {
     expect(parseFileMentions("no mentions here")).toEqual([]);
+  });
+});
+
+describe("pathOnlyMentions", () => {
+  // The lead-in is a translated clause, so the expectation is built from the
+  // same key: the test asserts the shape, not one locale's wording.
+  const hint = (path: string) => t("app.fileMention.handoffHint", { path });
+
+  it("replaces a tmp token with the lead-in and the path", () => {
+    expect(pathOnlyMentions("@@BOOT.bin 跑一下", [".data/tmp/BOOT.bin"])).toBe(
+      `${hint(".data/tmp/BOOT.bin")} 跑一下`,
+    );
+  });
+
+  it("drops the @ of a project path and the range it could not honour", () => {
+    expect(pathOnlyMentions("see @docs/a.bin#3-5 now", ["docs/a.bin"])).toBe(
+      `see ${hint("docs/a.bin")} now`,
+    );
+  });
+
+  it("leaves a mention of an attached file untouched", () => {
+    const text = "@src/App.tsx and @@notes.md";
+    expect(pathOnlyMentions(text, [".data/tmp/notes.md"])).toBe(
+      `@src/App.tsx and ${hint(".data/tmp/notes.md")}`,
+    );
+  });
+
+  it("leaves addresses and prose alone", () => {
+    const text = "mail me at user@example.com, no mention here";
+    expect(pathOnlyMentions(text, [".data/tmp/x.bin"])).toBe(text);
+  });
+
+  it("names every handed-over path once, and is stable twice", () => {
+    const a = ".data/tmp/a.bin";
+    const b = ".data/tmp/b.bin";
+    const once = pathOnlyMentions("@@a.bin and @@b.bin", [a, b]);
+    expect(once).toBe(`${hint(a)} and ${hint(b)}`);
+    expect(pathOnlyMentions(once, [a, b])).toBe(once);
+  });
+
+  it("returns the text unchanged when nothing is handed over", () => {
+    expect(pathOnlyMentions("@@a.bin", [])).toBe("@@a.bin");
   });
 });
 

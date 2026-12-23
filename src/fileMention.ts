@@ -50,10 +50,11 @@
  * A range on an image is ignored (with a warning) and the whole file is
  * attached.
  *
- * A mention whose file cannot travel as content is not a failure: the token
- * stays in the body, the assistant is handed the path and told to parse the
- * file itself (`handoffNote`), and the composer says which references were not
- * attached. That is the whole contract — `@` always means "this file", and
+ * A mention whose file cannot travel as content is not a failure: its token is
+ * replaced by a one-line lead-in plus the path it stands for, so the assistant
+ * opens the file itself (`pathOnlyMentions`), and the composer says which
+ * references were not attached. That is the whole contract — `@` always means
+ * "this file", and
  * *how* it arrives (inlined text, a converted document, a content part, or just
  * the path) is decided when the message is sent, from the model's capabilities
  * and from whether the conversion succeeded. The composer used to have a second
@@ -161,6 +162,40 @@ export function parseFileMentions(text: string): FileMentionToken[] {
 }
 
 /**
+ * Rewrite the mentions of `paths` in `text` to a one-line hand-off — the lead-in
+ * from `app.fileMention.handoffHint` plus the workspace path it stands for — and
+ * leave every other character alone.
+ *
+ * This is what a hand-off message carries instead of an instruction paragraph:
+ * `resolveFileMentions` could not attach the file, so the token — which is
+ * rendered as a chip in the composer — is replaced by something a tool can open
+ * verbatim (`@@BOOT.bin` → `检查参考文件: .data/tmp/BOOT.bin`). The lead-in is a
+ * clause, not a paragraph: it says "this is a file to open" rather than staying
+ * silent, and it is short enough to replay with the transcript. The range goes
+ * with the token: it could not be honoured for an unreadable file (the composer
+ * already said so), and a `#3-5` glued to a path a shell would take as part of
+ * the name is worse than nothing.
+ *
+ * A mention of a file that is *not* in `paths` is content the model already
+ * got, so its token stays as provenance. Rewriting walks backwards so the
+ * indexes of `parseFileMentions` stay valid; the result is stable if applied
+ * twice (the lead-in carries no `@`).
+ */
+export function pathOnlyMentions(text: string, paths: string[]): string {
+  if (paths.length === 0) return text;
+  const wanted = new Set(paths);
+  let out = text;
+  const tokens = parseFileMentions(text);
+  for (let index = tokens.length - 1; index >= 0; index -= 1) {
+    const token = tokens[index];
+    if (!wanted.has(token.path)) continue;
+    const hint = t("app.fileMention.handoffHint", { path: token.path });
+    out = `${out.slice(0, token.start)}${hint}${out.slice(token.end)}`;
+  }
+  return out;
+}
+
+/**
  * The mention token that the caret currently sits in, if any.
  *
  * Used by the composer to decide whether the `@` popup stays open: the token
@@ -207,9 +242,9 @@ export interface MentionResolution {
    * Workspace-relative paths the selected model cannot be *given* the bytes of
    * (an image without vision, an audio clip without audio support, a binary
    * document at all, or a file that turned out to decode as binary). They are
-   * deliberately not attached: the token already names the file, so the caller
-   * hands the path to the assistant and asks it to parse the file with a tool
-   * instead of dropping it silently.
+   * deliberately not attached — there is no content part that could carry them
+   * — so the send step rewrites their tokens to the plain paths themselves
+   * (`pathOnlyMentions`) instead of dropping the reference silently.
    */
   handoff: string[];
 }
@@ -428,8 +463,8 @@ export async function resolveFileMentions(
 
     const kind = classifyName(token.path);
     if (!supportsAttachmentKind(metadata, kind)) {
-      // Not a failure: the file stays where it is and the assistant gets the
-      // path plus an instruction to parse it (see `handoffNote`). This is the
+      // Not a failure: the file stays where it is and the send step rewrites
+      // the token to its path (see `pathOnlyMentions`). This is the
       // merged token's other half — a file that cannot travel as content still
       // names itself, and a range it cannot honour is reported instead of
       // silently dropped.

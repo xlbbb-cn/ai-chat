@@ -173,6 +173,7 @@ const zhCN: Messages = {
         "发送前会转成 Markdown 文本，可用 #2 指定页 / 段 / 幻灯片 / 工作表",
       pathOnly: "路径",
       pathOnlyHint: "不发送内容，只把路径交给助手，由它用工具读取",
+      handoffHint: "检查参考文件: {path}",
       rangeIgnored: "{name} 在此处无法切片，#N 已忽略——只发送路径。",
       hint: "↑↓ 选择 · #12-24 指定行 · #2 指定页或段 · Esc 关闭",
       loading: "正在读取工作区文件…",
@@ -190,8 +191,6 @@ const zhCN: Messages = {
       unitSlide: "第 {page} / {total} 张幻灯片",
       unitSheet: "第 {page} / {total} 个工作表",
       unitPart: "第 {page} / {total} 项（{unit}）",
-      handoffNote:
-        "【附件转交——当前模型无法直接读取这些格式，本条消息里没有它们的字节内容】{files}。路径是唯一的线索，不要猜测内容：先检查并解析每个文件（例如用 `run_shell` 调用对应格式的解析器：xlsx 用 python/pandas、docx 解压 OOXML、pdf 用 pdftotext、压缩包用 tar/7z；机器上没有就先装一个转换工具），再用解析结果继续完成工作。",
     },
     slashMention: {
       title: "插入技能引用",
