@@ -7,7 +7,7 @@
 >
 > Status: **guideline, no code moved yet.** `src/domains/` and `src-tauri/src/domains/`
 > do not exist until the first vertical module lands. When it does, the change log in
-> `AGENTS.md` gets one line and `modules.md` gets the new files.
+> `docs/agents/change-log.md` gets one row at the top and `modules.md` gets the new files.
 
 A *vertical module* is a set of files that share one industry's vocabulary: its
 data shapes, the way that data is drawn, the scripts that turn the industry's
@@ -483,7 +483,7 @@ Generic files — each change is one line or one branch:
 - [ ] `src/App.css`: `--c-<name>-*` tokens in the token block only; `interface-design.md` functional-colour list updated
 - [ ] `.data/manuals/enhanced-figures.md`: the new fence documented for the model
 - [ ] `docs/agents/modules.md`: the module's files listed
-- [ ] `AGENTS.md` change log: one line (date · change · modules · why)
+- [ ] `docs/agents/change-log.md`: one row at the top (date · change · modules · why)
 - [ ] If IPC: `src/api/<name>.ts`, `src/types/<name>.ts`, `src-tauri/src/ipc/<name>.rs`, `domains/<name>/`, `lib.rs` registrations, `backup.rs` folder list
 
 Module files:

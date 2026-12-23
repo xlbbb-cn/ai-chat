@@ -18,7 +18,7 @@ src/                       # React 19 + TS frontend
   types/                   # shared TS types, split by the same domains
   hooks/                   # `useStartupVeil`, `useMentionPopup`, `useRabbitIdle` (the
                            # empty-state face's pointer glance, random looks and the
-                           # triggered smile; see Change log in AGENTS.md)
+                           # triggered smile; see docs/agents/change-log.md)
   utils/rabbitIdle.ts      # the idle face's action table — what `useRabbitIdle` plays and
                            # the menu bar icon mirrors (`TrayAction`): four equal-weight
                            # looks (left/right/up/down — the smile is never rolled, it
