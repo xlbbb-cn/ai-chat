@@ -80,14 +80,33 @@ export function composerDirectiveSpans(
  *
  * The history list names a conversation by its first user message, and that
  * message opens with the tokens the composer inserted — `+role` words on the
- * first line, `#folder` at the head of the text. Neither is what the
- * conversation is about, so the title drops them: `+role` only at the start
- * (the composer grammar puts those words on a line of their own), `#folder`
- * only when the session's own pinned folder is known, so `#123` in prose
- * survives.
+ * first line, `#folder` at the head of the text, `/skill` wherever the caret
+ * happened to be. None of them says what the conversation is about, so the
+ * title drops all three: `+role` only at the start (the composer grammar puts
+ * those words on a line of their own), `#folder` only when the session's own
+ * pinned folder is known, `/skill` only for a name in `skillNames` — so `#123`,
+ * `1/2` and `/usr/bin` stay prose.
+ *
+ * `skillNames` may name a skill that has since been renamed or deleted (the
+ * status file keeps it): a stale `/old-skill` still opens an old message, so it
+ * still has to go.
  */
-export function stripTitleDirectives(text: string, subWorkspace?: string): string {
+export function stripTitleDirectives(
+  text: string,
+  subWorkspace?: string,
+  skillNames?: readonly string[],
+): string {
   let out = text;
+  // `/skill` first: the role words are only stripped at the very start, and a
+  // `/name` in front of them would push them off it.
+  const skills = skillNames ?? [];
+  if (skills.length > 0) {
+    const spans = composerDirectiveSpans(out, { skills: [...skills] });
+    for (let index = spans.length - 1; index >= 0; index -= 1) {
+      const span = spans[index];
+      out = `${out.slice(0, span.start)}${out.slice(span.end)}`;
+    }
+  }
   const folder = (subWorkspace ?? "").trim();
   if (folder) {
     const pattern = new RegExp(

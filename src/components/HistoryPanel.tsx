@@ -72,6 +72,16 @@ interface Props {
    * starting a fresh conversation.
    */
   onDeletedSession?: (sessionId: string) => void;
+  /**
+   * Skill names this workspace knows. A `/name` token opens the first user
+   * message exactly like `#folder` and `+role` do, and the title drops it for
+   * the same reason: it says what the turn runs with, not what the conversation
+   * is about. Only a name in this list is touched, so `/usr/bin` survives as a
+   * title. The list may name a skill that has since been renamed or deleted
+   * (the status file keeps it) — the token is still in the old message, so it
+   * still has to go.
+   */
+  knownSkills?: string[];
   onClose: () => void;
 }
 
@@ -164,6 +174,7 @@ export function HistoryPanel({
   waitingSessions,
   activity,
   onDeletedSession,
+  knownSkills,
   onClose,
 }: Props) {
   const { t, locale } = useI18n();
@@ -336,16 +347,22 @@ export function HistoryPanel({
     // The backend sends the first user message's text only (extracted from
     // multimodal content and clamped), so the list stays lightweight.
     const parsed = parseStoredContent(summary.first_user_content);
-    // The composer's `#folder` and `+role` tokens open that message; they say
-    // what the turn runs with, not what the conversation is about, so the
-    // title drops them (a custom title is the user's own words and stays).
+    // The composer's `#folder`, `+role` and `/skill` tokens open that message;
+    // they say what the turn runs with, not what the conversation is about, so
+    // the title drops them (a custom title is the user's own words and stays).
     const folder = meta?.sub_workspace ?? "";
     if (typeof parsed === "string") {
-      return stripTitleDirectives(parsed, folder) || t("history.titleEmpty");
+      return (
+        stripTitleDirectives(parsed, folder, knownSkills) ||
+        t("history.titleEmpty")
+      );
     }
     const textPart = parsed.find((p) => p.type === "text");
     if (!textPart?.text) return t("history.titleAttachment");
-    return stripTitleDirectives(textPart.text, folder) || t("history.titleAttachment");
+    return (
+      stripTitleDirectives(textPart.text, folder, knownSkills) ||
+      t("history.titleAttachment")
+    );
   }
 
   async function patchMeta(sid: string, fields: { title?: string; favorite?: boolean; archived?: boolean }) {

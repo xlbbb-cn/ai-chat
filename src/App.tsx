@@ -7495,6 +7495,7 @@ export default function App() {
                 runningSessions={runningSessions}
                 waitingSessions={waitingSessions}
                 activity={sessionActivity}
+                knownSkills={knownSkillNames}
                 onDeletedSession={(sid) => {
                   // The open conversation was deleted and nothing is left to
                   // switch to: start a fresh one, otherwise the next message

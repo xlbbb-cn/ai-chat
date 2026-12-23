@@ -71,6 +71,39 @@ describe("stripTitleDirectives", () => {
     );
   });
 
+  it("drops the `/skill` token the message invoked", () => {
+    const known = ["code-plan", "pdf"];
+    expect(stripTitleDirectives("/code-plan 帮我看这个组件", "", known)).toBe(
+      "帮我看这个组件",
+    );
+    // A role word behind the skill token still goes: it is the head now.
+    expect(stripTitleDirectives("/code-plan +设计 检查一下", "", known)).toBe(
+      "检查一下",
+    );
+    expect(stripTitleDirectives("#project /pdf 读这个", "project", known)).toBe(
+      "读这个",
+    );
+  });
+
+  it("keeps a `/word` that names no known skill", () => {
+    const known = ["code-plan", "pdf"];
+    // The grammar alone would eat the first two; the known-name set saves them.
+    expect(stripTitleDirectives("/usr/bin 里有什么", "", known)).toBe(
+      "/usr/bin 里有什么",
+    );
+    expect(stripTitleDirectives("/pdfs 目录在哪", "", known)).toBe(
+      "/pdfs 目录在哪",
+    );
+    expect(stripTitleDirectives("比例 1/2 而已", "", known)).toBe(
+      "比例 1/2 而已",
+    );
+  });
+
+  it("leaves an empty title when the message was only a skill token", () => {
+    // The caller falls back to `history.titleEmpty`.
+    expect(stripTitleDirectives("/code-plan", "", ["code-plan"])).toBe("");
+  });
+
   it("keeps `#` that is not the session's folder", () => {
     // `#123` in prose is an issue number, not a sub-workspace.
     expect(stripTitleDirectives("修复 #123 的问题", "project")).toBe(
