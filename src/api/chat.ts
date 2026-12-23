@@ -327,6 +327,21 @@ export async function stopChatCompletion(sessionId: string): Promise<boolean> {
 }
 
 /**
+ * The graceful half of Stop: end the session's turn at its next request
+ * boundary with a progress summary (plan / done / not done) instead of tearing
+ * it down where it stands.
+ *
+ * Resolves `true` when the turn will end that way. `false` means there is no
+ * turn to stop, or it is already being cancelled — the caller must then settle
+ * the turn the way a plain Stop does, because no summary can arrive.
+ */
+export async function requestTurnStopSummary(
+  sessionId: string,
+): Promise<boolean> {
+  return invoke("request_turn_stop_summary", { sessionId });
+}
+
+/**
  * Push a message into the assistant turn that is currently running.
  *
  * Returns `accepted: false` when no turn is running for this session — the
@@ -404,6 +419,10 @@ export interface TurnSnapshot {
    *  provider default. */
   reasoning_effort?: string | null;
   started_at_ms: number;
+  /** The user pressed Stop and chose "summarize, then stop": this turn is
+   *  ending with a progress summary instead of being torn down, so the composer
+   *  restores that button state when the conversation comes back. */
+  stop_summary_requested?: boolean;
   phase: string;
   content: string;
   reasoning: string;

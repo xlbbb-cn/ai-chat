@@ -853,6 +853,41 @@ fn render_agent_pick(selection: &agents::AgentSelection) -> Option<String> {
 mod goal_loop_tests {
     use super::*;
 
+    /// Both endings want the next request to be the last one, but only one
+    /// instruction can go out: the spent budget wins, because a turn over its
+    /// limit cannot run another tool round whatever the user pressed.
+    #[test]
+    fn a_spent_budget_outranks_a_stop_request() {
+        assert_eq!(
+            decide_wrap_up(Some(turn_guard::BudgetStop::Rounds), true),
+            Some(WrapUpCause::Budget)
+        );
+        assert_eq!(
+            decide_wrap_up(Some(turn_guard::BudgetStop::ToolCalls), false),
+            Some(WrapUpCause::Budget)
+        );
+        assert_eq!(decide_wrap_up(None, true), Some(WrapUpCause::StopRequest));
+        // Neither: an ordinary request boundary.
+        assert_eq!(decide_wrap_up(None, false), None);
+    }
+
+    /// A wrap-up that produced no text must not end the turn silently, and each
+    /// ending has to say its own thing — "you stopped me" is not "I ran out of
+    /// budget".
+    #[test]
+    fn each_wrap_up_ending_has_its_own_fallback_answer() {
+        assert_eq!(
+            wrap_up_fallback(Some(WrapUpCause::Budget)),
+            BUDGET_FALLBACK_ANSWER
+        );
+        assert_eq!(
+            wrap_up_fallback(Some(WrapUpCause::StopRequest)),
+            STOP_FALLBACK_ANSWER
+        );
+        assert_eq!(wrap_up_fallback(None), BUDGET_FALLBACK_ANSWER);
+        assert_ne!(BUDGET_FALLBACK_ANSWER, STOP_FALLBACK_ANSWER);
+    }
+
     /// A timer left over from an earlier turn must not suspend the goal loop:
     /// it used to end every later turn of the session with "N timer(s)
     /// pending" and no nudge, however the user asked to continue.
@@ -2799,6 +2834,142 @@ still missing."
     }));
 }
 
+/// How many open plan items the stop-summary instruction names. Eight covers a
+/// normal plan; a longer one is truncated because the instruction rides in the
+/// prompt while the model can see the whole list in its own tool results.
+const STOP_SUMMARY_MAX_ITEMS: usize = 8;
+
+/// Why the coming request is the turn's last one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum WrapUpCause {
+    /// A turn guard limit (rounds / tool calls) is spent.
+    Budget,
+    /// The user pressed Stop and chose "summarize, then stop".
+    StopRequest,
+}
+
+/// Decide whether this request boundary starts a wrap-up, and why.
+///
+/// `None` = the turn keeps going. A spent budget outranks a stop request: a turn
+/// over its limit cannot run another tool round anyway, and the instruction that
+/// goes out has to say what really ends the turn.
+fn decide_wrap_up(
+    budget_stop: Option<turn_guard::BudgetStop>,
+    stop_requested: bool,
+) -> Option<WrapUpCause> {
+    if budget_stop.is_some() {
+        Some(WrapUpCause::Budget)
+    } else if stop_requested {
+        Some(WrapUpCause::StopRequest)
+    } else {
+        None
+    }
+}
+
+/// The answer a wrap-up falls back to when the model wrote nothing usable, so
+/// neither ending is silent.
+fn wrap_up_fallback(cause: Option<WrapUpCause>) -> &'static str {
+    match cause {
+        Some(WrapUpCause::StopRequest) => STOP_FALLBACK_ANSWER,
+        _ => BUDGET_FALLBACK_ANSWER,
+    }
+}
+
+/// Tell the user and the model that the turn is stopping because the *user*
+/// asked, and turn the next request into the progress summary.
+///
+/// Shaped like [`announce_budget_stop`] — a `user` message at the tail, so the
+/// prompt prefix stays byte-identical and no strict chat template has to accept
+/// a `system` turn appearing after `tool` results — but the instruction is the
+/// opposite of "give me your best final answer": the user wants to know where
+/// the work stands (plan / done / not done), and how a later turn picks it up.
+///
+/// The caller switches tools off for that request (`wrap_up` →
+/// `tool_choice: "none"`), so "do not call a tool" is enforced, not requested.
+fn announce_stop_summary(
+    app: &AppHandle,
+    state: &AppState,
+    turn: &crate::turn::LlmTurn,
+    session_id: &str,
+    all_messages: &mut Vec<Value>,
+) {
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
+    let open_items = todos::unresolved_titles(&workspace_dir, session_id, STOP_SUMMARY_MAX_ITEMS);
+    log_app_event(
+        state,
+        "INFO",
+        format!(
+            "stop requested with summary: session_id={session_id}, open_items={}",
+            open_items.len()
+        ),
+    );
+    // The reply that follows is a summary, not an answer to what the user asked
+    // before pressing Stop. The transcript has to say why, or the next reader
+    // takes a progress report for the answer.
+    turn.emit_token(
+        "\n\n[System] Stop requested: summarizing progress (plan / done / not done) and ending the turn.\n\n"
+            .to_string(),
+    );
+    crate::events::emit(
+        app,
+        crate::events::CHAT_NOTICE,
+        crate::events::ChatNotice::StopSummary {
+            session_id: session_id.to_string(),
+        },
+    );
+    let open = if open_items.is_empty() {
+        "No plan items are recorded as open.".to_string()
+    } else {
+        format!("Open plan items: {}.", open_items.join(" | "))
+    };
+    all_messages.push(json!({
+        "role": "user",
+        "content": format!(
+            "{CONTEXT_STOP_MARKER}\nThe user stopped this turn from the interface. Tools are \
+switched off for this request: do not call one, and do not start new work. Answer immediately \
+with a short progress summary and stop — the user wants to know where things stand before \
+continuing later. Use exactly these three headings, in this order:\n\
+## Plan\n\
+what this turn set out to do (one or two lines)\n\
+## Done\n\
+what is finished and verified\n\
+## Not done\n\
+what is left, each item with the exact next step so a later turn continues without rediscovering it\n\n\
+{open}\nAnswer in the user's language, stay under ~200 words, and write nothing after the last \
+section."
+        ),
+    }));
+}
+
+/// Put the plan into a resumable state after a graceful stop.
+///
+/// A stop that summarizes is not a stop that abandons: the list stays (the next
+/// reply picks it up), so this never archives — unlike the hard Stop. Only the
+/// interrupted item is released, because nothing runs any more and an
+/// `in_progress` row would be a spinner with no process behind it.
+fn settle_plan_after_stop_summary(app: &AppHandle, state: &AppState, session_id: &str) {
+    match todos::settle_after_stop_summary(app, session_id) {
+        Ok(Some(plan)) => {
+            log_app_event(
+                state,
+                "INFO",
+                format!(
+                    "graceful stop: plan kept for session {session_id}, interrupted item released"
+                ),
+            );
+            // The event name and its `type` field belong to the todo protocol,
+            // not to the Stop button: the same payload the hard Stop emits.
+            crate::events::emit(app, crate::events::TODO_STATE, plan.payload());
+        }
+        Ok(None) => {}
+        Err(err) => log_app_event(
+            state,
+            "WARN",
+            format!("graceful stop: could not update the todo list of session {session_id}: {err}"),
+        ),
+    }
+}
+
 /// What the output-truncation branch wants the round loop to do.
 enum TruncationStep {
     /// The model was asked to continue: go straight back to the top.
@@ -3247,9 +3418,12 @@ pub(crate) async fn run_chat_turn(
         .min(turn_guard::MAX_TOOL_FAILURE_LIMIT);
     let guard = &state.tool_guard;
     // `budget_stop` is set once a limit is spent; `wrap_up` marks the single
-    // final request that goes out with `tool_choice: "none"`.
+    // final request that goes out with `tool_choice: "none"`, and `wrap_up_cause`
+    // remembers WHY it happened — a spent budget and the user's Stop want
+    // different instructions, fallbacks and plan handling.
     let mut budget_stop: Option<turn_guard::BudgetStop> = None;
     let mut wrap_up = false;
+    let mut wrap_up_cause: Option<WrapUpCause> = None;
 
     // ── Tools disabled by earlier turns ─────────────────────────────────────
     // The failure guard remembers its verdict per session, so a tool that hit
@@ -3352,10 +3526,30 @@ pub(crate) async fn run_chat_turn(
         if budget_stop.is_none() {
             budget_stop = turn.begin_round();
         }
-        if let Some(stop) = budget_stop {
-            if !wrap_up {
+        // Two things can turn the coming request into the turn's last one: a
+        // spent budget, or the user pressing Stop and asking for a progress
+        // summary (the Stop button's second option).
+        if !wrap_up {
+            if let Some(cause) = decide_wrap_up(budget_stop, turn.stop_summary_requested()) {
                 wrap_up = true;
-                announce_budget_stop(&app, &state, &turn, &session_id, stop, &mut all_messages);
+                wrap_up_cause = Some(cause);
+                match cause {
+                    WrapUpCause::Budget => {
+                        if let Some(stop) = budget_stop {
+                            announce_budget_stop(
+                                &app,
+                                &state,
+                                &turn,
+                                &session_id,
+                                stop,
+                                &mut all_messages,
+                            );
+                        }
+                    }
+                    WrapUpCause::StopRequest => {
+                        announce_stop_summary(&app, &state, &turn, &session_id, &mut all_messages);
+                    }
+                }
             }
         }
 
@@ -3567,7 +3761,13 @@ pub(crate) async fn run_chat_turn(
                         session_id
                     ),
                 );
-                final_answer = Some(BUDGET_FALLBACK_ANSWER.to_string());
+                final_answer = Some(wrap_up_fallback(wrap_up_cause).to_string());
+                if wrap_up_cause == Some(WrapUpCause::StopRequest) {
+                    // The summary never happened, but the turn is over and the
+                    // plan still has to be resumable: release the interrupted
+                    // item, keep the list.
+                    settle_plan_after_stop_summary(&app, &state, &session_id);
+                }
                 break;
             }
             Err(err) => {
@@ -3731,14 +3931,15 @@ pub(crate) async fn run_chat_turn(
         }
 
         // ── Wrap-up answer ───────────────────────────────────────────────────
-        // The budget was spent before this request, so it went out with
-        // `tool_choice: "none"`: whatever comes back is the answer for this
-        // turn. Never hold the turn open again for background results here —
-        // that is what `background_hold_rounds` would otherwise do.
+        // The budget was spent (or the user asked to stop) before this request,
+        // so it went out with `tool_choice: "none"`: whatever comes back is the
+        // answer for this turn. Never hold the turn open again for background
+        // results here — that is what `background_hold_rounds` would otherwise
+        // do.
         if wrap_up {
             let text = strip_control_markers(&sr.content);
             final_answer = Some(if text.trim().is_empty() {
-                BUDGET_FALLBACK_ANSWER.to_string()
+                wrap_up_fallback(wrap_up_cause).to_string()
             } else {
                 text
             });
@@ -3749,7 +3950,14 @@ pub(crate) async fn run_chat_turn(
             // budget-exhausted turn left a normal-looking answer over a
             // half-finished plan with nothing running — the silent stop the
             // nudge bound already reports.
-            if todos_tool_enabled {
+            if wrap_up_cause == Some(WrapUpCause::StopRequest) {
+                // A stop that summarizes does not abandon the plan: the list
+                // stays, and the next reply resumes it. Only the interrupted
+                // item is released — nothing is running any more, so an
+                // `in_progress` item would be a spinner with no process behind
+                // it.
+                settle_plan_after_stop_summary(&app, &state, &session_id);
+            } else if todos_tool_enabled {
                 let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
                 let unfinished = unfinished_count(&workspace_dir, &session_id);
                 if unfinished > 0 {

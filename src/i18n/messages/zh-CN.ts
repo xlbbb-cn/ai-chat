@@ -272,6 +272,18 @@ const zhCN: Messages = {
     stop: "停止",
     append: "追加",
     appendTitle: "追加到正在进行的回合（与 Enter 相同）；清空输入框则改为停止",
+    stoppingSummary: "总结中",
+    stopConfirm: {
+      title: "要停止这一轮吗？",
+      body:
+        "它还在干活。先总结会把自己的进度写下来再结束；立即停止则直接丢掉这一部分。",
+      instant: "立即停止",
+      instantHint: "马上中断，不做总结。",
+      graceful: "停止并总结",
+      gracefulHint: "做完当前这一步，回顾计划 / 已完成 / 未完成，然后结束。",
+      gracefulPending: "正在总结——等它写完。",
+    },
+    stopSummaryNotice: "已请求停止：模型正在总结进度，写完即结束本轮。",
     contextUsage: "上下文用量：{percent}%",
     contextUsageWithCache: "上下文用量：{percent}% · 缓存命中 {cachePercent}%",
 

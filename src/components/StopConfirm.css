@@ -1,0 +1,113 @@
+/* The Stop button's confirmation popover (components/StopConfirm.tsx).
+   Anchored above the composer's primary button, inside `.input-row-wrap`: the
+   same surface as the mention popups — `--c-popup`, one hairline, 4px radius,
+   no shadow — because it is the same kind of thing, a small choice card over
+   the input row rather than a modal about the whole window. */
+
+.stop-confirm {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  width: 272px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--c-popup);
+  border: 1px solid var(--c-border-i);
+  border-radius: 4px;
+  animation: fade-in var(--t-dur) var(--t-ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stop-confirm {
+    animation: none;
+  }
+}
+
+.stop-confirm-title {
+  margin: 0;
+  color: var(--c-text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.stop-confirm-body {
+  margin: 0;
+  color: var(--c-text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.stop-confirm-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* One row per ending: a 13px label over an 11px hint. Rows, not buttons with
+   an icon — the sentence is the decision. */
+.stop-confirm-option {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--t-dur) var(--t-ease),
+    border-color var(--t-dur) var(--t-ease);
+}
+
+.stop-confirm-label {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.stop-confirm-hint {
+  color: var(--c-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+/* The recoverable choice carries the accent as ink, not as a fill: the
+   composer's primary button is this corner's one accent fill, and a second
+   filled block 6px above it would read as two primaries. */
+.stop-confirm-option.is-primary .stop-confirm-label {
+  color: var(--c-accent-text);
+}
+
+.stop-confirm-option.is-primary:hover:not(:disabled) {
+  background: var(--c-accent-soft);
+}
+
+/* Immediate stop is the warning the requirement asks for: warning ink, the
+   warning wash on hover — the destructive recipe's shape, one hue over. */
+.stop-confirm-option.is-warning .stop-confirm-label {
+  color: var(--c-warning-text);
+}
+
+.stop-confirm-option.is-warning:hover {
+  background: var(--c-warning-soft);
+  border-color: var(--c-warning-soft);
+}
+
+.stop-confirm-option:focus-visible {
+  outline: 1px solid var(--c-accent-text);
+  outline-offset: 1px;
+}
+
+.stop-confirm-option:disabled {
+  cursor: default;
+}
+
+.stop-confirm-option:disabled .stop-confirm-label {
+  color: var(--c-muted);
+}

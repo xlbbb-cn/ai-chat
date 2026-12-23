@@ -739,6 +739,40 @@ pub(crate) fn note_gates(app: &AppHandle) {
     crate::platform::note_gates(app, waiting_gate_count(&state));
 }
 
+/// Close this conversation's pending gates without an answer.
+///
+/// The "summarize, then stop" half of the Stop button needs the turn to reach
+/// its next request boundary, and a turn parked on a dialog never will: that
+/// wait ends on an answer, on its ceiling, or on the turn's cancel flag — and a
+/// graceful stop raises none of them. The gates are therefore closed the way a
+/// timeout closes them: `unanswered` / `answers: None` say that nobody decided
+/// anything, so no tool runs and the model is not told the user refused.
+pub(crate) fn close_pending_gates(app: &AppHandle, state: &AppState, session_id: &str) {
+    let approval = {
+        let mut slots = crate::util::lock_recover(&state.confirm.sender);
+        slots.remove(session_id)
+    };
+    if let Some(pending) = approval {
+        let _ = pending.tx.send(ToolConfirmation {
+            confirmed: false,
+            unanswered: true,
+            ..Default::default()
+        });
+    }
+    let ask = {
+        let mut slots = crate::util::lock_recover(&state.confirm.todo_ask);
+        slots.remove(session_id)
+    };
+    if let Some(pending) = ask {
+        if let Some(tx) = pending.tx {
+            let _ = tx.send(crate::todos::TodoAskReply { answers: None });
+        }
+    }
+    // The wait is over for this conversation, so the platform badge has to
+    // recount — the same funnel every other slot change goes through.
+    note_gates(app);
+}
+
 /// The still-open approval request — a webview reload loses the listener and
 /// the dialog, so the restored UI fetches the pending payload the same way
 /// `get_pending_todo_ask` restores the question form.
@@ -1699,6 +1733,7 @@ pub fn run() {
             ipc::chat::get_session_sub_workspace,
 ipc::chat::get_session_embedded_roles,
             ipc::chat::stop_chat_completion,
+            ipc::chat::request_turn_stop_summary,
             ipc::chat::list_active_turns,
             ipc::chat::list_session_activity,
             ipc::chat::get_turn_snapshot,

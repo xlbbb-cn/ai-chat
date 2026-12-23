@@ -574,6 +574,25 @@ pub fn settle_on_stop(
     Ok(update.map(|summary| StopPlanUpdate { archived, summary }))
 }
 
+/// The `todos` half of the graceful Stop ("summarize, then stop").
+///
+/// Unlike [`settle_on_stop`] this never archives: the whole point of
+/// summarizing is that the plan survives the stop, so the next reply resumes
+/// it. Only the interrupted item is released, because nothing is running any
+/// more and the panel would otherwise keep a spinner with no process behind it.
+///
+/// `Ok(None)` = no plan, or nothing in it was running.
+pub fn settle_after_stop_summary(
+    app: &AppHandle,
+    session_id: &str,
+) -> Result<Option<StopPlanUpdate>, String> {
+    let update = settle_interrupted(app, session_id)?;
+    Ok(update.map(|summary| StopPlanUpdate {
+        archived: false,
+        summary,
+    }))
+}
+
 /// Whether the `todos` tool is offered to the model in this configuration.
 ///
 /// The tools panel stores the id as `todo_list`, while `tools/schema.rs` also

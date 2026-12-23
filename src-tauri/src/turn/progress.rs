@@ -67,6 +67,12 @@ pub struct TurnSnapshot {
     pub phase: String,
     pub content: String,
     pub reasoning: String,
+    /// The user pressed Stop and chose "summarize, then stop": this turn is
+    /// ending with a progress summary instead of being torn down. A webview
+    /// that switches back to the conversation restores that button state from
+    /// here, so the composer does not offer a plain Stop over a turn that is
+    /// already wrapping up.
+    pub stop_summary_requested: bool,
     pub tool_calls: Vec<Value>,
     pub injections: Vec<Value>,
     pub usage: TurnUsage,

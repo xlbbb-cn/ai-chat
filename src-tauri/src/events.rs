@@ -225,6 +225,11 @@ pub enum ChatNotice {
         rounds: u32,
         tool_calls: u32,
     },
+    /// The user pressed Stop and chose "summarize, then stop": this turn stops
+    /// calling tools and answers with the state of its plan. Informational —
+    /// the turn is still running and nothing was rejected.
+    #[serde(rename = "stop_summary")]
+    StopSummary { session_id: String },
 }
 
 /// One item delivered into a running turn (mid-turn injection or a background

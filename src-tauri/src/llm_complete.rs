@@ -286,6 +286,15 @@ const CONTEXT_BUDGET_MARKER: &str = "INTERNAL CONTEXT - TURN BUDGET";
 /// never ends silently.
 const BUDGET_FALLBACK_ANSWER: &str =
     "The turn stopped after reaching its tool budget without a written answer. Narrow the request, or raise the limit in Settings → Advanced.";
+/// Marks the wrap-up request the user asked for: the Stop button's second
+/// option ("summarize, then stop") spent the turn's next request on the
+/// progress summary instead of a budget limit doing it. See
+/// `turn::commands::request_turn_stop_summary`.
+const CONTEXT_STOP_MARKER: &str = "INTERNAL CONTEXT - USER STOPPED THIS TURN";
+/// Answer used when a graceful stop produced no summary at all: the user must
+/// not be left with an empty reply after pressing Stop.
+const STOP_FALLBACK_ANSWER: &str =
+    "Stopped at your request before a progress summary was written. The plan is kept — reply to continue from where the turn stopped.";
 /// Marks the backend nudge pushed when the model tried to end the turn while
 /// the session's todo list still has unfinished items (goal loop). A user-role
 /// message excluded from frontend-history counting like the other notices.

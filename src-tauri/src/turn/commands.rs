@@ -51,34 +51,7 @@ pub(crate) fn stop_chat_completion(
     // Background tasks must die immediately, not at the next loop iteration:
     // a foreground tool may still be blocking the turn. Only this session's
     // tasks are touched.
-    let cancelled = state.background_tasks.cancel_session(&session_id);
-    // Broadcast before the turn unwinds. Stop is the one path where the
-    // turn-end teardown may drop the entry before the runner can report it,
-    // so the UI would otherwise keep the row (and its cancel button) alive
-    // for a task that is already dying.
-    for snapshot in &cancelled {
-        crate::events::emit(&app, events::BACKGROUND_TASK_STATE, snapshot.clone());
-    }
-    crate::events::emit(
-        &app,
-        events::BACKGROUND_WAITING,
-        events::BackgroundWaiting {
-            session_id: session_id.clone(),
-            pending: 0,
-            round: None,
-        },
-    );
-    if !cancelled.is_empty() {
-        let count = cancelled.len();
-        let _ = state.logger.lock().map(|logger| {
-            logger.log(
-                "INFO",
-                &format!(
-                    "Stop pressed: cancelled {count} background task(s) of session {session_id}"
-                ),
-            );
-        });
-    }
+    cancel_background_of_session(&app, &state, &session_id, "Stop pressed");
     // The plan is not running any more: the todo module decides what that means
     // (archive it while the `todos` tool is enabled, release its interrupted
     // item while it is not) and hands back the payload — the event name and its
@@ -109,6 +82,86 @@ pub(crate) fn stop_chat_completion(
         }
     }
     found
+}
+
+/// The second half of the Stop button: end this turn at its next request
+/// boundary WITH the progress summary the user asked for, instead of tearing it
+/// down where it stands.
+///
+/// `true` when this session's turn will end with that summary — a repeated
+/// click is not an error, it changes nothing and still answers `true`. `false`
+/// means there is no turn to stop, or it is already being cancelled: the same
+/// signal [`stop_chat_completion`] gives the UI, so a caller that hears `false`
+/// settles its own bookkeeping instead of waiting for a summary.
+pub(crate) fn request_turn_stop_summary(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    session_id: String,
+) -> bool {
+    let Some(turn) = state.turns.get(&session_id) else {
+        return false;
+    };
+    // A hard stop that is already unwinding wins: no request will ever carry
+    // the summary instruction again, and answering `true` would leave the
+    // button waiting for an answer that cannot arrive.
+    if !turn.request_stop_summary() && !turn.stop_summary_requested() {
+        return false;
+    }
+    // Everything that could hold the turn open has to go NOW, or it stands in
+    // front of the summary until its own 15-minute ceiling: a pending approval
+    // or `todos ask` form is closed as "nobody answered" (the tool does not
+    // run, and the model reads that result at its next boundary), and the
+    // session's background tasks are cancelled — their results could only ever
+    // be delivered to a turn that is already ending.
+    crate::close_pending_gates(&app, &state, &session_id);
+    cancel_background_of_session(&app, &state, &session_id, "Stop (summarize) pressed");
+    let _ = state.logger.lock().map(|logger| {
+        logger.log(
+            "INFO",
+            &format!(
+                "Stop pressed with summary: session {session_id} keeps its plan and ends after a progress summary"
+            ),
+        );
+    });
+    true
+}
+
+/// Cancel this session's background tasks and publish the outcome.
+///
+/// Shared by both halves of the Stop button: a task whose result can only be
+/// delivered at a request boundary the turn will never reach again must not
+/// keep running. Broadcast BEFORE the turn unwinds — this is the one path where
+/// the turn-end teardown may drop the entry before the runner can report it, so
+/// the UI would otherwise keep the row (and its cancel button) alive for a task
+/// that is already dying.
+fn cancel_background_of_session(
+    app: &AppHandle,
+    state: &AppState,
+    session_id: &str,
+    reason: &str,
+) {
+    let cancelled = state.background_tasks.cancel_session(session_id);
+    for snapshot in &cancelled {
+        crate::events::emit(app, events::BACKGROUND_TASK_STATE, snapshot.clone());
+    }
+    crate::events::emit(
+        app,
+        events::BACKGROUND_WAITING,
+        events::BackgroundWaiting {
+            session_id: session_id.to_string(),
+            pending: 0,
+            round: None,
+        },
+    );
+    if !cancelled.is_empty() {
+        let count = cancelled.len();
+        let _ = state.logger.lock().map(|logger| {
+            logger.log(
+                "INFO",
+                &format!("{reason}: cancelled {count} background task(s) of session {session_id}"),
+            );
+        });
+    }
 }
 
 /// Push a message into the turn that is currently running for this session,

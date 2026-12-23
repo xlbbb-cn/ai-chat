@@ -105,6 +105,13 @@ pub struct LlmTurn {
     // ── Turn-owned state ────────────────────────────────────────────────────
     app: AppHandle,
     cancel: Arc<AtomicBool>,
+    /// The soft half of the Stop button: set by
+    /// [`super::commands::request_turn_stop_summary`], read at the next request
+    /// boundary, where the turn stops calling tools and answers with a progress
+    /// summary instead of being torn down. Separate from `cancel` because the
+    /// two ends differ: `cancel` ends the turn wherever it is and reports
+    /// nothing it was doing, this one still produces an answer.
+    stop_summary: Arc<AtomicBool>,
     progress: Arc<Mutex<TurnProgress>>,
     inbox: Mutex<Inbox>,
     budget: Mutex<TurnBudget>,
@@ -156,6 +163,18 @@ struct Liveness {
 /// functions): alive until claimed, dead once the claim is gone.
 fn entry_is_abandoned(token_held: bool, task_alive: bool) -> bool {
     !token_held && !task_alive
+}
+
+/// The decision behind [`LlmTurn::request_stop_summary`], split out so the rule
+/// can be tested without an `AppHandle` (same reason as `entry_is_abandoned`):
+/// a cancelled turn takes no soft stop — it is already ending — and only the
+/// first request counts.
+fn mark_stop_requested(flag: &AtomicBool, cancelled: bool) -> bool {
+    if cancelled {
+        return false;
+    }
+    flag.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
 }
 
 #[derive(Default)]
@@ -211,6 +230,7 @@ impl LlmTurn {
             config,
             app,
             cancel: Arc::new(AtomicBool::new(false)),
+            stop_summary: Arc::new(AtomicBool::new(false)),
             progress: Arc::new(Mutex::new(TurnProgress::default())),
             inbox: Mutex::new(Inbox {
                 open: true,
@@ -240,6 +260,24 @@ impl LlmTurn {
     /// Stop this turn (the Stop button, addressed by session id).
     pub fn stop(&self) {
         self.cancel.store(true, Ordering::SeqCst);
+    }
+
+    /// Ask this turn to stop at its next request boundary, with an answer.
+    ///
+    /// The second half of the Stop button ("summarize, then stop"): unlike
+    /// [`Self::stop`] the turn is not torn down, so the request that goes out
+    /// after this flag is read still comes back — with the progress summary the
+    /// user asked for. `false` when the request cannot change anything (the
+    /// turn is already being cancelled, or was already asked), so a second
+    /// click does not read as a second decision.
+    pub fn request_stop_summary(&self) -> bool {
+        mark_stop_requested(&self.stop_summary, self.is_cancelled())
+    }
+
+    /// Whether [`Self::request_stop_summary`] was called on this turn. The
+    /// engine polls it at every request boundary.
+    pub fn stop_summary_requested(&self) -> bool {
+        self.stop_summary.load(Ordering::SeqCst)
     }
 
     // ── Injection inbox ─────────────────────────────────────────────────────
@@ -514,6 +552,7 @@ impl LlmTurn {
             model: self.model.clone(),
             reasoning_effort: self.reasoning_effort(),
             started_at_ms: self.started_at_ms,
+            stop_summary_requested: self.stop_summary_requested(),
             phase,
             content,
             reasoning,
@@ -598,5 +637,20 @@ mod tests {
         let usage = TurnUsage::default();
         assert!(!usage.cache_reported);
         assert_eq!(usage.requests, 0);
+    }
+
+    #[test]
+    fn stop_summary_request_is_idempotent_and_skips_a_cancelled_turn() {
+        let flag = AtomicBool::new(false);
+        assert!(mark_stop_requested(&flag, false));
+        assert!(flag.load(Ordering::SeqCst));
+        // A second click is not a second decision.
+        assert!(!mark_stop_requested(&flag, false));
+
+        // Stop already tore the turn down: there is nothing left to summarize,
+        // and the flag must stay down so a later reader cannot think otherwise.
+        let cancelled = AtomicBool::new(false);
+        assert!(!mark_stop_requested(&cancelled, true));
+        assert!(!cancelled.load(Ordering::SeqCst));
     }
 }

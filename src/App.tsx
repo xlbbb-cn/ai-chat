@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, laz
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, onPluginUi, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, loadSessionMessages, loadSessionMessagePage, getActiveTodoList, newTurnId, listWorkspaceDirs, createWorkspaceFolder, getSessionSubWorkspace, getSessionEmbeddedRoles, listPlugins, onPluginState, openWebTarget, openWorkspaceTarget } from "./api";
+import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, onPluginUi, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, requestTurnStopSummary, loadSessionMessages, loadSessionMessagePage, getActiveTodoList, newTurnId, listWorkspaceDirs, createWorkspaceFolder, getSessionSubWorkspace, getSessionEmbeddedRoles, listPlugins, onPluginState, openWebTarget, openWorkspaceTarget } from "./api";
 import type { SessionActivityView } from "./api";
 import type { EmbeddedRole } from "./types";
 import { applyChatBackground, applyGlassEffect, applyTheme } from "./utils/theme";
@@ -69,6 +69,7 @@ import type {
 } from "./components/ChatNotice";
 import { StartScreen } from "./components/StartScreen";
 import { FileMentionPopup } from "./components/FileMentionPopup";
+import { StopConfirm } from "./components/StopConfirm";
 import { SlashMentionPopup } from "./components/SlashMentionPopup";
 import { AgentMentionPopup } from "./components/AgentMentionPopup";
 import { SubWorkspacePopup } from "./components/SubWorkspacePopup";
@@ -2324,6 +2325,18 @@ export default function App() {
               "",
           });
         }
+        // A turn the user asked to stop *with a summary* is still running:
+        // record it so the composer says "summarizing" instead of offering the
+        // same choice again (the backend answers the repeated request, but the
+        // button would look like nothing happened).
+        if (snapshot.stop_summary_requested) {
+          setSummaryStopSessions((current) => {
+            if (current.has(sid)) return current;
+            const next = new Set(current);
+            next.add(sid);
+            return next;
+          });
+        }
         try {
           const rows = await loadSessionMessages(sid).catch(
             () => [] as Awaited<ReturnType<typeof loadSessionMessages>>
@@ -3396,7 +3409,7 @@ export default function App() {
       // tool-call budget being spent. Both are informational — the turn keeps
       // running — so they surface as a warning notice, never as a failed turn.
       listen<{
-        kind: "tool_disabled" | "budget_exhausted";
+        kind: "tool_disabled" | "budget_exhausted" | "stop_summary";
         session_id?: string | null;
         tool?: string;
         failures?: number;
@@ -3409,6 +3422,13 @@ export default function App() {
         // Route by session: a winding-down turn's notice belongs to the chat
         // that spent the budget, not the one now on screen.
         if (payload.session_id && payload.session_id !== sessionIdRef.current) return;
+        if (payload.kind === "stop_summary") {
+          // The turn is ending because the user asked it to (Stop → "summarize,
+          // then stop"). Informational: the reply that follows IS the summary,
+          // so nothing here is a failure or a limit.
+          setError(t("app.stopSummaryNotice"), "info");
+          return;
+        }
         if (payload.kind === "tool_disabled") {
           setError(
             t("app.toolDisabledNotice", {
@@ -6192,6 +6212,31 @@ export default function App() {
    */
   const modelPinned = pinModel && messages.some((m) => m.role === "assistant");
 
+  // ── The Stop button's two endings ────────────────────────────────────────
+  // Stop asks before it throws a turn away: end it now, or let it write down
+  // where the work stands (plan / done / not done) and end itself. The set
+  // remembers which conversations already asked for the second one, so the
+  // button says "summarizing" instead of offering the same choice again — and a
+  // conversation switched away from and back keeps saying it.
+  const [stopConfirmOpen, setStopConfirmOpen] = useState(false);
+  const [summaryStopSessions, setSummaryStopSessions] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const stopSummaryRequested = summaryStopSessions.has(sessionId);
+  // The mark only means "this turn is wrapping up": the moment the turn stops
+  // running — the summary arrived, an error, or a hard Stop — it is spent, and
+  // so is the popover that asked.
+  useEffect(() => {
+    if (composerBusy) return;
+    setStopConfirmOpen(false);
+    setSummaryStopSessions((current) => {
+      if (!current.has(sessionId)) return current;
+      const next = new Set(current);
+      next.delete(sessionId);
+      return next;
+    });
+  }, [composerBusy, sessionId]);
+
   // ── The turn gate: one blocking surface, routed per conversation ─────────
   // A pending ask belongs to the conversation whose turn it blocks, so only
   // that conversation's window renders it. Everywhere else it is a History
@@ -6248,6 +6293,48 @@ export default function App() {
   /** Conversations with a turn in flight right now, the current one included —
    *  the count the History button shows beside its label. */
   const runningSessionCount = Object.keys(runningSessions).length;
+
+  /**
+   * The Stop button's second option: end this turn at its next request boundary
+   * with a progress summary instead of tearing it down.
+   *
+   * The turn keeps running (the summary is its last request, tools switched
+   * off), so nothing is settled here — the ordinary `chat-done` closes it. When
+   * the backend answers `false` there is no turn left to summarize, so this
+   * falls back to the plain Stop rather than leaving a composer that waits for
+   * an answer that can never arrive.
+   */
+  async function stopWithSummary() {
+    setStopConfirmOpen(false);
+    const accepted = await requestTurnStopSummary(sessionId).catch(() => false);
+    if (!accepted) {
+      stopNow();
+      return;
+    }
+    setSummaryStopSessions((current) => {
+      const next = new Set(current);
+      next.add(sessionId);
+      return next;
+    });
+  }
+
+  /**
+   * The Stop button's first option — the whole of what the click used to do:
+   * tear the turn down now.
+   */
+  function stopNow() {
+    setStopConfirmOpen(false);
+    if (streaming) {
+      void stopStreaming();
+      return;
+    }
+    if (visibleDriver && !visibleDriver.isSettled()) {
+      // Same rule as the foreground Stop: the driver settles on the click, and
+      // the sweep must not restore the badge.
+      markTurnStopped(sessionId, visibleDriver.turnId);
+      void visibleDriver.stop();
+    }
+  }
 
   async function stopStreaming() {
     // The turn this click ends, read before the invoke: the registry may forget
@@ -7901,6 +7988,13 @@ export default function App() {
               onSelect={acceptMention}
               metadata={selectedMetadata}
             />
+            <StopConfirm
+              open={stopConfirmOpen}
+              summarizing={stopSummaryRequested}
+              onInstant={stopNow}
+              onGraceful={() => void stopWithSummary()}
+              onDismiss={() => setStopConfirmOpen(false)}
+            />
             <textarea
               ref={textareaRef}
               className="chat-input"
@@ -8043,23 +8137,29 @@ export default function App() {
                     appendComposer();
                     return;
                   }
-                  if (streaming) {
-                    void stopStreaming();
-                    return;
-                  }
-                  if (visibleDriver && !visibleDriver.isSettled()) {
-                    // Same rule as the foreground Stop: the driver settles on
-                    // the click, and the sweep must not restore the badge.
-                    markTurnStopped(sessionId, visibleDriver.turnId);
-                    void visibleDriver.stop();
+                  if (composerBusy) {
+                    // A turn holds work a cancel throws away, so Stop asks
+                    // first (see `StopConfirm`); a second click folds the card
+                    // away again without deciding anything.
+                    setStopConfirmOpen((open) => !open);
                     return;
                   }
                   void sendMessage();
                 }}
                 disabled={backupExporting || (!composerBusy && !input.trim())}
                 title={canAppend ? t("app.appendTitle") : undefined}
+                // The popover's anchor: this button toggles it, so its own
+                // click must not also count as "clicked outside" and dismiss
+                // the card it just opened.
+                data-stop-confirm-anchor=""
               >
-                {canAppend ? t("app.append") : composerBusy ? t("app.stop") : t("app.send")}
+                {canAppend
+                  ? t("app.append")
+                  : composerBusy
+                    ? stopSummaryRequested
+                      ? t("app.stoppingSummary")
+                      : t("app.stop")
+                    : t("app.send")}
               </button>
             </motion.div>
           </div>

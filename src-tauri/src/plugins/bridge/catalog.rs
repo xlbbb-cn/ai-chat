@@ -120,6 +120,7 @@ const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "list_background_tasks", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_session_activity", level: Level::Read, bridged: true, summary: "What every conversation of this workspace is doing right now: the running turn, the files it holds, the ones it touched " },
     MethodInfo { name: "stop_chat_completion", level: Level::Turn, bridged: true, summary: "" },
+    MethodInfo { name: "request_turn_stop_summary", level: Level::Turn, bridged: true, summary: "" },
     MethodInfo { name: "fetch_model_metadata", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "fetch_models", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "get_config", level: Level::Read, bridged: true, summary: "" },
@@ -273,6 +274,7 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "list_background_tasks" => json_ok(crate::ipc::chat::list_background_tasks(args.opt("session_id")?, caller.state()?)),
         "list_session_activity" => json_ok(crate::ipc::chat::list_session_activity(caller.app()?.clone(), args.opt("viewer")?).await),
         "stop_chat_completion" => json_ok(crate::ipc::chat::stop_chat_completion(caller.app()?.clone(), args.req("session_id")?, caller.state()?)),
+        "request_turn_stop_summary" => json_ok(crate::ipc::chat::request_turn_stop_summary(caller.app()?.clone(), args.req("session_id")?, caller.state()?)),
         // ── config ──
         "fetch_model_metadata" => json_try(crate::ipc::config::fetch_model_metadata(caller.app()?.clone(), args.opt("force")?).await),
         "fetch_models" => json_try(crate::ipc::config::fetch_models(caller.state()?, args.opt("api_base_url")?, args.opt("api_key")?, args.opt("custom_headers")?).await),

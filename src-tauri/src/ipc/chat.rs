@@ -138,6 +138,18 @@ pub(crate) fn list_active_turns(state: State<'_, AppState>) -> Vec<crate::turn::
     crate::turn::commands::list_active_turns(state)
 }
 
+/// The graceful half of the Stop button: end this session's turn at its next
+/// request boundary with a progress summary instead of tearing it down now.
+/// `false` = no turn (or one that is already being cancelled).
+#[tauri::command]
+pub(crate) fn request_turn_stop_summary(
+    app: AppHandle,
+    session_id: String,
+    state: State<'_, AppState>,
+) -> bool {
+    crate::turn::commands::request_turn_stop_summary(app, state, session_id)
+}
+
 /// What every conversation of this workspace is doing right now: the running
 /// turn, the files it holds, the ones it touched a moment ago, and its
 /// background / timer / todo load. Shared by the History panel and the chat

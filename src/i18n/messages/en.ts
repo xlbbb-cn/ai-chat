@@ -308,6 +308,20 @@ const en = {
     append: "Add",
     appendTitle:
       "Add this to the turn that is running (Enter does the same). Clear the box to stop it instead.",
+    stoppingSummary: "Summarizing",
+    stopConfirm: {
+      title: "Stop this turn?",
+      body:
+        "It is still working. Summarizing writes down where things stand before the turn ends; stopping now throws that part away.",
+      instant: "Stop now",
+      instantHint: "Break it off at once — nothing is summarized.",
+      graceful: "Stop and summarize",
+      gracefulHint:
+        "Finish the current step, recap plan / done / not done, then end.",
+      gracefulPending: "Summarizing — waiting for the recap.",
+    },
+    stopSummaryNotice:
+      "Stopping after a progress summary: the turn ends as soon as it is written.",
     contextUsage: "Context usage: {percent}%",
     contextUsageWithCache:
       "Context usage: {percent}% · cache hit {cachePercent}%",
