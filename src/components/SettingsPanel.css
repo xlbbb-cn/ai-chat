@@ -1013,3 +1013,26 @@ body:has(> .settings-overlay) .sidebar {
   color: var(--t-muted);
   white-space: nowrap;
 }
+/* ---- Provider profiles (Settings → API) ---- */
+
+.settings-provider-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--t-border);
+  border-radius: 4px;
+  background: var(--c-surface-2);
+}
+
+.settings-provider-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.settings-provider-card input {
+  min-width: 0;
+}
+

@@ -631,6 +631,12 @@ const en = {
         "Only https is allowed by default: Basic auth over plain http leaks the password.",
       keep: "Keep",
       keepHint: "Keep only the newest N backups; blank keeps all of them.",
+      autoHours: "Automatic backup interval (hours)",
+      autoHoursHint:
+        "Blank = off. While the app runs, a backup is taken at this interval (applies after saving).",
+      autoLast: "Last automatic backup: {time}",
+      autoLastFailed: "Last automatic backup failed ({time}): {error}",
+      autoNever: "No automatic backup has run yet.",
       test: "Test connection",
       testOk: "Connection works.",
       runNow: "Back up now",
@@ -756,6 +762,20 @@ const en = {
       addModelManually: "Add model manually",
       addModelPlaceholder: "gpt-4.1-mini",
       addModelTitle: "Add this model to the catalog",
+      providers: "Providers (auto-switch by model name)",
+      providersHint:
+        "Pick a provider by model name: the first profile whose pattern matches supplies its Base URL and API key; a model that matches nothing uses the default settings above. `*` wildcards are supported (kimi-*, deepseek-*).",
+      providerName: "Name",
+      providerBaseUrl: "Base URL",
+      providerApiKey: "API key",
+      providerModels: "Model patterns (comma separated, e.g. kimi-*, deepseek-*)",
+      providerAdd: "Add provider",
+      providerRemove: "Remove provider",
+      providerFetchModels: "Fetch models",
+      adapterOverride: "Adapter override (current model)",
+      adapterAuto: "Auto (infer from model name / host)",
+      adapterOverrideHint:
+        "Force a provider compatibility adapter for the current model instead of inferring it from the model name and host.",
       contextWindow: "Context window for “{model}” (tokens)",
       contextPlaceholder: "auto (provider-reported or default)",
       contextHint:

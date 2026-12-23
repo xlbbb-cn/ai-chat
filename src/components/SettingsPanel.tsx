@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
-import { backupList, backupRestoreRemote, backupRunNow, backupTestConnection, clearChatBackground, clearLogs, compactDatabase, fetchModels, fetchModelMetadata, getAppVersion, getConfig, getInstanceInfo, isDebugBuild, readSoul, saveConfig, saveSoul, setChatBackground, useDefaultChatBackground, type BackupFileInfo } from "../api";
-import type { AppConfig, BackupConfig, GlassEffect, ModelMetadata, Palette, RequestHeader, VoiceConfig, WebDavTarget } from "../types";
+import { backupAutoStatus, backupList, backupRestoreRemote, backupRunNow, backupTestConnection, clearChatBackground, clearLogs, compactDatabase, fetchModels, fetchModelMetadata, getAppVersion, getConfig, getInstanceInfo, isDebugBuild, readSoul, saveConfig, saveSoul, setChatBackground, useDefaultChatBackground, type AutoBackupStatus, type BackupFileInfo } from "../api";
+import type { AppConfig, BackupConfig, GlassEffect, ModelMetadata, Palette, ProviderProfile, RequestHeader, VoiceConfig, WebDavTarget } from "../types";
 import { CAPABILITY_FLAGS, EXTERNAL_LINKS, SETTINGS_SECTIONS, defaultConfig, formatTokenCount, mergeModels, normalizeConversationHeader, normalizeCustomHeaders, openExternalUrl, parseLimitInput, updateModelSettings, withSelfEvolutionTools } from "../utils/settingsModels";
 import { CHAT_BACKGROUND_EXTENSIONS, GLASS_LEVELS, PALETTES, VOICE_INTENSITIES, VOICE_INTENSITY_LABELS, VOICE_MOODS, VOICE_MOOD_LABELS } from "../utils/settingsTheme";
 import { LOCALE_LABELS, LOCALES, useI18n, type Locale } from "../i18n";
@@ -9,6 +9,7 @@ import { formatBytes } from "../utils/format";
 import { mergeConfigSave } from "../configSave";
 import { FontAwesomeIcon, faCaretDown, faCheck, faImages, faSpinner, faXmark } from "../icons";
 import { confirm as confirmDialog, open as openDialog } from "@tauri-apps/plugin-dialog";
+import { listen } from "@tauri-apps/api/event";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { MonitorPanel } from "./MonitorPanel";
 import { SecurityCheckCard } from "./SecurityCheckCard";
@@ -18,6 +19,12 @@ import { Portal } from "./Portal";
 import { Dropdown } from "./Dropdown";
 import { UpdatePanel } from "./UpdatePanel";
 import "./SettingsPanel.css";
+
+/**
+ * Adapter ids the backend compatibility layer knows (`src-tauri/src/providers/`).
+ * A per-model override maps a model id to one of these; empty = infer.
+ */
+const PROVIDER_ADAPTER_IDS = ["openai", "deepseek", "qwen", "kimi"];
 
 interface Props {
   onClose: () => void;
@@ -353,6 +360,119 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
     } finally {
       setBackupBusy("");
     }
+  }
+
+  const [autoStatus, setAutoStatus] = useState<AutoBackupStatus | null>(null);
+
+  async function refreshAutoStatus() {
+    try {
+      setAutoStatus(await backupAutoStatus());
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
+  // The scheduler runs on the backend; its `backup-auto-done` event refreshes
+  // the list and the last-run line without reopening the panel.
+  useEffect(() => {
+    void refreshAutoStatus();
+    const unlisten = listen("backup-auto-done", () => {
+      void refreshAutoStatus();
+      void refreshBackupList();
+    });
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ── Provider profiles + adapter override (Settings → API) ─────────────────
+  const [providerBusy, setProviderBusy] = useState<string | null>(null);
+  const [providerError, setProviderError] = useState<string | null>(null);
+  const [providerModelsDraft, setProviderModelsDraft] = useState<Record<string, string>>({});
+
+  function updateProvider(index: number, patch: Partial<ProviderProfile>) {
+    setConfig((prev) => {
+      const providers = [...(prev.providers ?? [])];
+      if (!providers[index]) return prev;
+      providers[index] = { ...providers[index], ...patch };
+      return { ...prev, providers };
+    });
+  }
+
+  /** The models field is edited as a comma-separated list of patterns. */
+  function updateProviderModels(id: string, index: number, raw: string) {
+    setProviderModelsDraft((prev) => ({ ...prev, [id]: raw }));
+    const models = raw
+      .split(/[,，]/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+    updateProvider(index, { models });
+  }
+
+  function clearProviderModelsDraft(id: string) {
+    setProviderModelsDraft((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }
+
+  function addProvider() {
+    const id =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `provider-${Date.now()}`;
+    setConfig((prev) => ({
+      ...prev,
+      providers: [
+        ...(prev.providers ?? []),
+        { id, name: "", base_url: "", api_key: "", models: [] },
+      ],
+    }));
+  }
+
+  function removeProvider(index: number) {
+    setConfig((prev) => ({
+      ...prev,
+      providers: (prev.providers ?? []).filter((_, i) => i !== index),
+    }));
+  }
+
+  async function handleFetchProviderModels(index: number) {
+    const profile = (config.providers ?? [])[index];
+    if (!profile) return;
+    setProviderBusy(profile.id);
+    setProviderError(null);
+    try {
+      // Fetch with the profile's own fields, not the saved config: a provider
+      // can be tried before "Save Changes".
+      const remote = await fetchModels({
+        apiBaseUrl: profile.base_url,
+        apiKey: profile.api_key,
+        customHeaders: normalizeCustomHeaders(config.custom_headers),
+      });
+      const ids = remote.map((m) => m.id);
+      // The fetched ids become this profile's exact-match patterns and join the
+      // model list, so they can be picked in the chat toolbar right away.
+      updateProvider(index, { models: mergeModels(profile.models, ids) });
+      setConfig((prev) => ({ ...prev, model_catalog: mergeModels(prev.model_catalog, ids) }));
+    } catch (err) {
+      setProviderError(String(err));
+    } finally {
+      setProviderBusy(null);
+    }
+  }
+
+  function setModelProviderOverride(model: string, adapterId: string) {
+    if (!model) return;
+    setConfig((prev) => {
+      const next = { ...(prev.model_providers ?? {}) };
+      if (adapterId) next[model] = adapterId;
+      else delete next[model];
+      return { ...prev, model_providers: next };
+    });
   }
 
   async function handleSave() {
@@ -895,6 +1015,91 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                     options={modelCatalog.map((name) => ({ value: name, label: name }))}
                   />
                 </label>
+              </div>
+
+              <div className="settings-field-row settings-field-row-stacked">
+                <span className="settings-field-label">{t("settings.api.adapterOverride")}</span>
+                <Dropdown
+                  label={t("settings.api.adapterOverride")}
+                  compact
+                  value={config.model_providers?.[config.model] ?? ""}
+                  onChange={(value) => setModelProviderOverride(config.model, value)}
+                  options={[
+                    { value: "", label: t("settings.api.adapterAuto") },
+                    ...PROVIDER_ADAPTER_IDS.map((id) => ({ value: id, label: id })),
+                  ]}
+                />
+                <small className="settings-field-hint">{t("settings.api.adapterOverrideHint")}</small>
+              </div>
+
+              <div className="settings-field-row settings-field-row-stacked">
+                <span className="settings-field-label">{t("settings.api.providers")}</span>
+                <small className="settings-field-hint">{t("settings.api.providersHint")}</small>
+                {(config.providers ?? []).map((profile, index) => (
+                  <div key={profile.id || index} className="settings-provider-card">
+                    <div className="settings-provider-head">
+                      <input
+                        type="text"
+                        value={profile.name}
+                        placeholder={t("settings.api.providerName")}
+                        aria-label={t("settings.api.providerName")}
+                        onChange={(e) => updateProvider(index, { name: e.target.value })}
+                      />
+                      <button
+                        type="button"
+                        className="settings-btn"
+                        title={t("settings.api.providerRemove")}
+                        onClick={() => removeProvider(index)}
+                      >
+                        <FontAwesomeIcon icon={faXmark} aria-hidden="true" />
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={profile.base_url}
+                      placeholder={t("settings.api.providerBaseUrl")}
+                      aria-label={t("settings.api.providerBaseUrl")}
+                      onChange={(e) => updateProvider(index, { base_url: e.target.value })}
+                    />
+                    <input
+                      type="password"
+                      value={profile.api_key}
+                      placeholder={t("settings.api.providerApiKey")}
+                      aria-label={t("settings.api.providerApiKey")}
+                      onChange={(e) => updateProvider(index, { api_key: e.target.value })}
+                    />
+                    <div className="settings-inline-row">
+                      <input
+                        type="text"
+                        value={providerModelsDraft[profile.id] ?? profile.models.join(", ")}
+                        placeholder={t("settings.api.providerModels")}
+                        aria-label={t("settings.api.providerModels")}
+                        onChange={(e) => updateProviderModels(profile.id, index, e.target.value)}
+                        onBlur={() => clearProviderModelsDraft(profile.id)}
+                      />
+                      <button
+                        type="button"
+                        className="settings-btn"
+                        disabled={providerBusy === profile.id}
+                        onClick={() => void handleFetchProviderModels(index)}
+                      >
+                        {providerBusy === profile.id
+                          ? t("settings.backup.busy")
+                          : t("settings.api.providerFetchModels")}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                <div>
+                  <button
+                    type="button"
+                    className="settings-btn settings-btn-tinted"
+                    onClick={addProvider}
+                  >
+                    {t("settings.api.providerAdd")}
+                  </button>
+                </div>
+                {providerError && <div className="settings-error">{providerError}</div>}
               </div>
 
               <div className="settings-field-grid">
@@ -1612,6 +1817,37 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                   />
                 </label>
               </div>
+
+              <label className="settings-field-row settings-field-row-stacked">
+                <span className="settings-field-label">{t("settings.backup.autoHours")}</span>
+                <input
+                  type="number"
+                  min={1}
+                  value={backup.auto_hours ?? ""}
+                  onChange={(e) => {
+                    const raw = e.target.value.trim();
+                    const parsed = raw === "" ? null : Math.floor(Number(raw));
+                    updateBackup({
+                      auto_hours:
+                        parsed !== null && Number.isFinite(parsed) && parsed > 0 ? parsed : null,
+                    });
+                  }}
+                  placeholder={t("settings.backup.autoHoursHint")}
+                />
+                <small className="settings-field-hint">{t("settings.backup.autoHoursHint")}</small>
+                <small className="settings-field-hint">
+                  {autoStatus?.last_attempt_unix
+                    ? autoStatus.last_ok
+                      ? t("settings.backup.autoLast", {
+                          time: new Date(autoStatus.last_attempt_unix * 1000).toLocaleString(),
+                        })
+                      : t("settings.backup.autoLastFailed", {
+                          time: new Date(autoStatus.last_attempt_unix * 1000).toLocaleString(),
+                          error: autoStatus.last_error ?? "",
+                        })
+                    : t("settings.backup.autoNever")}
+                </small>
+              </label>
 
               {backup.target === "webdav" ? (
                 <>

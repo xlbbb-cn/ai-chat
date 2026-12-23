@@ -282,6 +282,19 @@ export async function backupTestConnection(backup?: BackupConfig): Promise<void>
   return invoke("backup_test_connection", { backup });
 }
 
+/** The automatic backup scheduler's memory (`backup_auto_status`). */
+export interface AutoBackupStatus {
+  /** Unix seconds of the last automatic attempt, or null when it never ran. */
+  last_attempt_unix?: number | null;
+  last_ok: boolean;
+  last_error?: string | null;
+}
+
+/** When the last automatic backup ran and how it went. */
+export async function backupAutoStatus(): Promise<AutoBackupStatus> {
+  return invoke("backup_auto_status");
+}
+
 /**
  * Write a standalone HTML document to `outPath` as a PDF.
  *

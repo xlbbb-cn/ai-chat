@@ -22,7 +22,9 @@ export const defaultConfig: AppConfig = {
       allow_insecure_http: false,
     },
     keep: null,
+    auto_hours: null,
   },
+  providers: [],
   logger_output: "file",
   self_evolution_mode: false,
 };

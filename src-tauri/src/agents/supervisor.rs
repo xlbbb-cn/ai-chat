@@ -321,6 +321,9 @@ async fn run_activation(
     cancelled: &AtomicBool,
     done_rx: &mut tokio::sync::oneshot::Receiver<()>,
 ) -> ActivationOutcome {
+    // The supervisor runs on the planner model; provider profiles decide the
+    // API key from that model (the URL comes from the caller, same model).
+    let endpoint = config.endpoint_for(model);
     let mut messages: Vec<Value> = vec![json!({ "role": "system", "content": system })];
     if !notes.is_empty() {
         messages.push(json!({
@@ -358,7 +361,7 @@ async fn run_activation(
             app,
             client,
             url,
-            &config.api_key,
+            endpoint.api_key,
             body,
             cancelled,
             StreamOptions {

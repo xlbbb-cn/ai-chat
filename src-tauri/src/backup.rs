@@ -38,6 +38,7 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
@@ -413,12 +414,15 @@ fn export_backup(app: &AppHandle, backup_path: &Path) -> Result<(), String> {
 }
 
 /// Build one archive and deliver it to `storage` under `key`, then prune the
-/// target down to the newest `keep` archives.
+/// target down to the newest `keep` archives. `announce` drives the export
+/// progress events; the automatic scheduler passes `false` so a scheduled run
+/// stays out of the composer's export overlay.
 async fn deliver_backup(
     app: &AppHandle,
     storage: &dyn crate::storage::StorageBackend,
     key: String,
     keep: Option<u32>,
+    announce: bool,
 ) -> Result<crate::storage::StorageEntry, String> {
     let staging = staging_path(app)?;
     let app_for_build = app.clone();
@@ -432,13 +436,15 @@ async fn deliver_backup(
         let _ = fs::remove_file(&staging);
         return Err(err);
     }
-    emit_backup_export_status(
-        app,
-        &format!(
-            "Delivering backup archive ({})",
-            storage.kind().as_str()
-        ),
-    );
+    if announce {
+        emit_backup_export_status(
+            app,
+            &format!(
+                "Delivering backup archive ({})",
+                storage.kind().as_str()
+            ),
+        );
+    }
     let delivered = storage.put_file(&key, &staging).await;
     let _ = fs::remove_file(&staging);
     let entry = delivered.map_err(|e| e.message())?;
@@ -501,7 +507,17 @@ pub(crate) fn spawn_backup_to_target(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         crate::events::emit(&app, crate::events::BACKUP_EXPORT_START, ());
         emit_backup_export_status(&app, "Preparing backup export...");
-        match backup_to_target(&app).await {
+        // One backup at a time: a scheduled run that is already in flight gets
+        // this manual one refused instead of two archives racing the target.
+        let Some(_guard) = try_begin_backup() else {
+            crate::events::emit(
+                &app,
+                crate::events::BACKUP_EXPORT_ERROR,
+                "A backup is already running".to_string(),
+            );
+            return;
+        };
+        match backup_to_target(&app, true).await {
             Ok(entry) => {
                 crate::util::lock_recover(&app.state::<AppState>().logger).log(
                     "INFO",
@@ -516,10 +532,185 @@ pub(crate) fn spawn_backup_to_target(app: AppHandle) {
     });
 }
 
-async fn backup_to_target(app: &AppHandle) -> Result<crate::storage::StorageEntry, String> {
+async fn backup_to_target(
+    app: &AppHandle,
+    announce: bool,
+) -> Result<crate::storage::StorageEntry, String> {
     let cfg = backup_config(app);
     let storage = storage_for_config(app)?;
-    deliver_backup(app, storage.as_ref(), backup_file_name(), cfg.keep).await
+    deliver_backup(app, storage.as_ref(), backup_file_name(), cfg.keep, announce).await
+}
+
+// ─── Automatic backup ────────────────────────────────────────────────────────
+
+/// Set while a manual or automatic backup is running, so a scheduled run never
+/// starts on top of a manual "Back up now" (or the other way round).
+static BACKUP_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+/// Releases [`BACKUP_IN_FLIGHT`] when the backup task ends (success or not).
+struct BackupInFlight;
+
+impl Drop for BackupInFlight {
+    fn drop(&mut self) {
+        BACKUP_IN_FLIGHT.store(false, Ordering::SeqCst);
+    }
+}
+
+fn try_begin_backup() -> Option<BackupInFlight> {
+    if BACKUP_IN_FLIGHT.swap(true, Ordering::SeqCst) {
+        None
+    } else {
+        Some(BackupInFlight)
+    }
+}
+
+/// What the scheduler remembers between runs: when the last automatic attempt
+/// happened and how it went. Its own file in the app data directory, so a
+/// background backup never rewrites `config.json`.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct AutoBackupState {
+    last_attempt_unix: u64,
+    last_ok: bool,
+    last_error: Option<String>,
+}
+
+/// The scheduler's memory as the settings panel reads it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AutoBackupStatus {
+    /// Unix seconds of the last automatic attempt (`None` = never ran).
+    pub last_attempt_unix: Option<u64>,
+    pub last_ok: bool,
+    pub last_error: Option<String>,
+}
+
+/// Is an automatic backup due? `auto_hours` of `None` / `0` switches the
+/// schedule off; a target that has never been attempted is due at once.
+pub(crate) fn auto_backup_due(
+    now_unix: u64,
+    last_attempt_unix: u64,
+    auto_hours: Option<u32>,
+) -> bool {
+    let Some(hours) = auto_hours.filter(|hours| *hours > 0) else {
+        return false;
+    };
+    last_attempt_unix == 0 || now_unix.saturating_sub(last_attempt_unix) >= u64::from(hours) * 3600
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0)
+}
+
+fn auto_state_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("backup-auto.json"))
+}
+
+fn read_auto_state(app: &AppHandle) -> AutoBackupState {
+    let Ok(path) = auto_state_path(app) else {
+        return AutoBackupState::default();
+    };
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn write_auto_state(app: &AppHandle, state: &AutoBackupState) {
+    let Ok(path) = auto_state_path(app) else {
+        return;
+    };
+    let Ok(raw) = serde_json::to_string_pretty(state) else {
+        return;
+    };
+    if let Err(err) = fs::write(&path, raw) {
+        eprintln!("[backup] cannot write auto backup state: {err}");
+    }
+}
+
+/// The scheduler's memory for the settings panel (`backup_auto_status`).
+pub(crate) fn auto_backup_status(app: &AppHandle) -> AutoBackupStatus {
+    let state = read_auto_state(app);
+    AutoBackupStatus {
+        last_attempt_unix: (state.last_attempt_unix > 0).then_some(state.last_attempt_unix),
+        last_ok: state.last_ok,
+        last_error: state.last_error,
+    }
+}
+
+/// Start the automatic backup loop: one tick a minute; a run when
+/// `backup.auto_hours` says one is due. Only the primary instance starts it —
+/// a shadow window runs on a private config copy and would back up twice.
+pub(crate) fn spawn_auto_backup_scheduler(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            ticker.tick().await;
+            if let Err(err) = auto_backup_tick(&app).await {
+                if let Some(state) = app.try_state::<AppState>() {
+                    crate::util::lock_recover(&state.logger)
+                        .log("WARN", &format!("Auto backup tick failed: {err}"));
+                }
+            }
+        }
+    });
+}
+
+async fn auto_backup_tick(app: &AppHandle) -> Result<(), String> {
+    let cfg = backup_config(app);
+    let now = unix_now();
+    let state = read_auto_state(app);
+    if !auto_backup_due(now, state.last_attempt_unix, cfg.auto_hours) {
+        return Ok(());
+    }
+    // A manual "Back up now" is already running: leave it to the next tick.
+    let Some(_guard) = try_begin_backup() else {
+        return Ok(());
+    };
+    let outcome = backup_to_target(app, false).await;
+    let next = AutoBackupState {
+        last_attempt_unix: now,
+        last_ok: outcome.is_ok(),
+        last_error: outcome.as_ref().err().cloned(),
+    };
+    write_auto_state(app, &next);
+    match &outcome {
+        Ok(entry) => {
+            if let Some(state) = app.try_state::<AppState>() {
+                crate::util::lock_recover(&state.logger).log(
+                    "INFO",
+                    &format!(
+                        "Automatic backup delivered to {} ({} bytes)",
+                        entry.key, entry.size
+                    ),
+                );
+            }
+        }
+        Err(err) => {
+            if let Some(state) = app.try_state::<AppState>() {
+                crate::util::lock_recover(&state.logger)
+                    .log("WARN", &format!("Automatic backup failed: {err}"));
+            }
+        }
+    }
+    // The settings panel refreshes its list and status on this; the payload is
+    // the outcome.
+    crate::events::emit(
+        app,
+        crate::events::BACKUP_AUTO_DONE,
+        serde_json::json!({
+            "ok": outcome.is_ok(),
+            "key": outcome.as_ref().ok().map(|entry| entry.key.clone()),
+            "error": outcome.as_ref().err().cloned(),
+        }),
+    );
+    Ok(())
 }
 
 /// One archive on the configured target, as the settings panel lists it.
@@ -1135,6 +1326,31 @@ mod tests {
         assert_eq!(safe_join(root, "/etc/passwd"), None);
         assert_eq!(safe_join(root, ""), None);
         assert_eq!(safe_join(root, "./"), None);
+    }
+
+    /// The automatic schedule: off without an interval, due at once when it
+    /// never ran, then due again exactly when the interval has elapsed.
+    #[test]
+    fn auto_backup_due_follows_the_interval() {
+        // Off: no interval, or an explicit zero.
+        assert!(!auto_backup_due(1_000, 0, None));
+        assert!(!auto_backup_due(1_000, 0, Some(0)));
+
+        // Never attempted: due immediately.
+        assert!(auto_backup_due(1_000, 0, Some(6)));
+
+        // Attempted one hour ago with a 6-hour interval: not due yet.
+        let now = 10_000_000;
+        let six_hours = 6 * 3600;
+        assert!(!auto_backup_due(now, now - 3600, Some(6)));
+        assert!(!auto_backup_due(now, now - (six_hours - 1), Some(6)));
+
+        // Exactly the interval, and beyond it: due.
+        assert!(auto_backup_due(now, now - six_hours, Some(6)));
+        assert!(auto_backup_due(now, now - six_hours - 60, Some(6)));
+
+        // A clock that jumped backwards must not make it due (saturating_sub).
+        assert!(!auto_backup_due(1_000, 9_999, Some(1)));
     }
 
     /// A database at `path` holding one history row with `text`.

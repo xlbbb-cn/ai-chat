@@ -538,6 +538,10 @@ pub const BACKUP_EXPORT_START: &str = "backup-export-start";
 pub const BACKUP_EXPORT_STATUS: &str = "backup-export-status";
 pub const BACKUP_EXPORT_DONE: &str = "backup-export-done";
 pub const BACKUP_EXPORT_ERROR: &str = "backup-export-error";
+/// Emitted by the automatic backup scheduler after each attempt; the payload is
+/// `{ ok, key, error }`. Unlike the `backup-export-*` events it never drives
+/// the export progress overlay (a scheduled backup must not lock the composer).
+pub const BACKUP_AUTO_DONE: &str = "backup-auto-done";
 pub const BACKUP_RESTORED: &str = "backup-restored";
 
 pub const UPDATE_DOWNLOAD_PROGRESS: &str = "update-download-progress";
@@ -663,6 +667,7 @@ mod tests {
             BACKUP_EXPORT_STATUS,
             BACKUP_EXPORT_DONE,
             BACKUP_EXPORT_ERROR,
+            BACKUP_AUTO_DONE,
             BACKUP_RESTORED,
             UPDATE_DOWNLOAD_PROGRESS,
             WORKSPACE_CHANGED,
@@ -673,7 +678,7 @@ mod tests {
         ];
         let unique: std::collections::HashSet<_> = names.iter().collect();
         assert_eq!(unique.len(), names.len(), "duplicate event name");
-        assert_eq!(names.len(), 52);
+        assert_eq!(names.len(), 53);
     }
 
     #[test]

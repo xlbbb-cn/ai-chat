@@ -40,6 +40,7 @@ use super::{Args, Caller, Level, MethodInfo};
 pub const HARD_DENY: &[&str] = &[
     "app_export_backup",
     "app_import_backup",
+    "backup_auto_status",
     "backup_list",
     "backup_restore_remote",
     "backup_run_now",

@@ -3211,12 +3211,16 @@ pub(crate) async fn run_chat_turn(
         .unwrap_or_else(|| config.model.clone());
     // The request's provider decides the endpoint URL and every vendor-specific
     // field of the request body (see `crate::providers`).
+    // The model decides the endpoint when provider profiles are configured
+    // (Settings → API): the first matching profile wins, else the default
+    // `api_base_url` / `api_key`.
+    let endpoint = config.endpoint_for(&active_model);
     let provider = crate::providers::resolve(
         &active_model,
-        &config.api_base_url,
+        endpoint.base_url,
         crate::providers::provider_override(&config, &active_model),
     );
-    let url = provider.chat_completions_url(&config.api_base_url);
+    let url = provider.chat_completions_url(endpoint.base_url);
 
     // Everything the context compressor needs; created once per turn so the
     // summary call uses the same model, headers and cancel flag as the chat.
@@ -3224,7 +3228,7 @@ pub(crate) async fn run_chat_turn(
         app: &app,
         client: &client,
         url: &url,
-        api_key: &config.api_key,
+        api_key: endpoint.api_key,
         model: &active_model,
         ds_format: config.ds_format_for(&active_model),
         headers: &request_headers,
@@ -3724,7 +3728,7 @@ pub(crate) async fn run_chat_turn(
             &crate::providers::RequestContext {
                 config: &config,
                 model: &active_model,
-                base_url: &config.api_base_url,
+                base_url: endpoint.base_url,
             },
         );
 
@@ -3736,7 +3740,7 @@ pub(crate) async fn run_chat_turn(
             &app,
             &client,
             &url,
-            &config.api_key,
+            endpoint.api_key,
             req_body,
             &turn_cancelled,
             Some(effective_max_tokens),

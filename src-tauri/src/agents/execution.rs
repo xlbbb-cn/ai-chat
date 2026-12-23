@@ -8,7 +8,6 @@ use super::*;
 pub(crate) async fn execute_tasks(
     app: &AppHandle,
     client: &Client,
-    url: &str,
     config: &AppConfig,
     session_id: &str,
     agents: &[SubAgent],
@@ -25,7 +24,6 @@ pub(crate) async fn execute_tasks(
         execute_parallel(
             app,
             client,
-            url,
             config,
             session_id,
             agents,
@@ -42,7 +40,6 @@ pub(crate) async fn execute_tasks(
         execute_sequential(
             app,
             client,
-            url,
             config,
             session_id,
             agents,
@@ -86,7 +83,6 @@ pub(crate) fn finish_skipped(
 pub(crate) async fn execute_parallel(
     app: &AppHandle,
     client: &Client,
-    url: &str,
     config: &AppConfig,
     session_id: &str,
     agents: &[SubAgent],
@@ -221,7 +217,6 @@ pub(crate) async fn execute_parallel(
 
                 let app_c = app.clone();
                 let client_c = client.clone();
-                let url_c = url.to_string();
                 let config_c = config.clone();
                 let session_id_c = session_id.to_string();
                 let task_c = task.clone();
@@ -244,7 +239,6 @@ pub(crate) async fn execute_parallel(
                     run_sub_agent(
                         &app_c,
                         &client_c,
-                        &url_c,
                         &config_c,
                         &session_id_c,
                         &agent,
@@ -347,7 +341,6 @@ pub(crate) async fn execute_parallel(
 pub(crate) async fn execute_sequential(
     app: &AppHandle,
     client: &Client,
-    url: &str,
     config: &AppConfig,
     session_id: &str,
     agents: &[SubAgent],
@@ -409,7 +402,6 @@ pub(crate) async fn execute_sequential(
         let res = run_sub_agent(
             app,
             client,
-            url,
             config,
             session_id,
             agent,
@@ -434,7 +426,6 @@ pub(crate) async fn execute_sequential(
 pub async fn run_sub_agent(
     app: &AppHandle,
     client: &Client,
-    url: &str,
     config: &AppConfig,
     session_id: &str,
     agent: &SubAgent,
@@ -538,7 +529,6 @@ pub async fn run_sub_agent(
             run_sub_agent_inner(
                 app,
                 client,
-                url,
                 config,
                 session_id,
                 agent,
@@ -1093,7 +1083,6 @@ pub(crate) async fn request_external_agent_approval(
 pub(crate) async fn run_sub_agent_inner(
     app: &AppHandle,
     client: &Client,
-    url: &str,
     config: &AppConfig,
     session_id: &str,
     agent: &SubAgent,
@@ -1113,7 +1102,6 @@ pub(crate) async fn run_sub_agent_inner(
     let result = run_llm_agent_body(
         app,
         client,
-        url,
         config,
         session_id,
         agent,

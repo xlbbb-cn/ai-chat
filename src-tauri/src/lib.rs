@@ -14,8 +14,8 @@ mod config;
 mod state;
 mod window;
 pub use config::{
-    AppConfig, BackupConfig, ModelSettings, RequestHeader, SecurityConfig, VoiceConfig,
-    WebDavTarget, DEFAULT_MAX_PARALLEL_TOOLS, MAX_PARALLEL_TOOLS, RETIRED_TOOL_IDS,
+    AppConfig, BackupConfig, ModelSettings, ProviderProfile, RequestHeader, SecurityConfig,
+    VoiceConfig, WebDavTarget, DEFAULT_MAX_PARALLEL_TOOLS, MAX_PARALLEL_TOOLS, RETIRED_TOOL_IDS,
     SELF_EVOLUTION_REQUIRED_TOOLS, TOOL_ID_MIGRATIONS, WORKSPACE_HISTORY_LIMIT,
 };
 pub use state::{AppState, ConfirmPending, ConfirmState, TodoAskPending, ToolConfirmation};
@@ -1454,6 +1454,13 @@ pub fn run() {
             app.manage(timer::TimerRegistry::load(timers_path, sleep_lock));
             timer::restore_on_startup(app.handle());
 
+            // Automatic backup loop: one tick a minute, a run when
+            // `backup.auto_hours` says one is due. Only the primary instance
+            // owns the schedule — a shadow window works on a private config.
+            if app.state::<AppState>().instance.is_primary() {
+                crate::backup::spawn_auto_backup_scheduler(app.handle().clone());
+            }
+
             // A database inflated by an older build (full prompts in every log
             // row) is brought back to the budget once per launch, in the
             // background: rewrite the oversized rows, then `VACUUM`.
@@ -1676,6 +1683,7 @@ pub fn run() {
             ipc::app::backup_list,
             ipc::app::backup_restore_remote,
             ipc::app::backup_test_connection,
+            ipc::app::backup_auto_status,
             ipc::app::app_export_pdf,
             ipc::app::save_markdown_file,
             ipc::app::set_window_vibrancy,

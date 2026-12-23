@@ -168,9 +168,9 @@ pub mod sealed_string {
 }
 
 /// The JSON an IPC reply sends to the UI: the same object `serde_json` would
-/// build from `AppConfig`, except every sealed field (`api_key`, and the WebDAV
-/// password at `backup.webdav.password`) is the in-memory **plaintext** value
-/// rather than a fresh ciphertext.
+/// build from `AppConfig`, except every sealed field (`api_key`, the WebDAV
+/// password at `backup.webdav.password`, and each `providers[].api_key`) is
+/// the in-memory **plaintext** value rather than a fresh ciphertext.
 ///
 /// The key is taken out before serializing, so this never seals anything and
 /// never needs the master key. Disk writes keep serializing `AppConfig`
@@ -182,12 +182,24 @@ pub fn ipc_value(config: &crate::AppConfig) -> serde_json::Value {
     // Every sealed field has to be taken out before serializing, or the reply
     // ships the ciphertext to the UI (see the module docs).
     let webdav_password = std::mem::take(&mut plain.backup.webdav.password);
+    let provider_keys: Vec<String> = plain
+        .providers
+        .iter_mut()
+        .map(|profile| std::mem::take(&mut profile.api_key))
+        .collect();
     let mut value = serde_json::to_value(&plain).unwrap_or(serde_json::Value::Null);
     if let Some(object) = value.as_object_mut() {
         object.insert("api_key".to_string(), serde_json::Value::String(key));
     }
     if let Some(password) = value.pointer_mut("/backup/webdav/password") {
         *password = serde_json::Value::String(webdav_password);
+    }
+    if let Some(providers) = value.get_mut("providers").and_then(|v| v.as_array_mut()) {
+        for (profile, key) in providers.iter_mut().zip(provider_keys) {
+            if let Some(object) = profile.as_object_mut() {
+                object.insert("api_key".to_string(), serde_json::Value::String(key));
+            }
+        }
     }
     value
 }
@@ -530,5 +542,38 @@ mod tests {
 
         let back: crate::AppConfig = serde_json::from_value(value).unwrap();
         assert_eq!(back.backup.webdav.password, "dav-secret");
+    }
+
+    /// The same rule covers every provider profile key: each is sealed on disk
+    /// and has to reach the settings list in plaintext.
+    #[test]
+    fn the_ipc_value_carries_each_provider_profiles_plaintext_key() {
+        let mut config = crate::AppConfig::default();
+        config.providers = vec![
+            crate::ProviderProfile {
+                id: "p1".to_string(),
+                name: "Kimi".to_string(),
+                base_url: "https://api.moonshot.cn/v1".to_string(),
+                api_key: "sk-kimi".to_string(),
+                models: vec!["kimi-*".to_string()],
+            },
+            crate::ProviderProfile {
+                id: "p2".to_string(),
+                name: "DeepSeek".to_string(),
+                base_url: "https://api.deepseek.com/v1".to_string(),
+                api_key: "sk-deepseek".to_string(),
+                models: vec!["deepseek-chat".to_string()],
+            },
+        ];
+
+        let value = ipc_value(&config);
+        assert_eq!(value["providers"][0]["api_key"], "sk-kimi");
+        assert_eq!(value["providers"][1]["api_key"], "sk-deepseek");
+        let text = value.to_string();
+        assert!(!text.contains(PREFIX), "the ciphertext must not reach the UI: {text}");
+
+        let back: crate::AppConfig = serde_json::from_value(value).unwrap();
+        assert_eq!(back.providers[0].api_key, "sk-kimi");
+        assert_eq!(back.providers[1].api_key, "sk-deepseek");
     }
 }

@@ -206,6 +206,11 @@ pub struct BackupConfig {
     pub webdav: WebDavTarget,
     /// Keep only the newest N backups on the target (`None` = keep all).
     pub keep: Option<u32>,
+    /// Automatic backup interval in hours (`None` / `0` = off). While the app
+    /// runs, the scheduler writes one archive to the target at most once per
+    /// this many hours; the last attempt lives in `<app-data>/backup-auto.json`,
+    /// not here, so a background backup never rewrites `config.json`.
+    pub auto_hours: Option<u32>,
 }
 
 impl Default for BackupConfig {
@@ -215,6 +220,7 @@ impl Default for BackupConfig {
             local_dir: String::new(),
             webdav: WebDavTarget::default(),
             keep: None,
+            auto_hours: None,
         }
     }
 }
@@ -262,6 +268,115 @@ impl Default for WebDavTarget {
             password: String::new(),
             remote_dir: "rabbit-chat-studio".to_string(),
             allow_insecure_http: false,
+        }
+    }
+}
+
+/// One OpenAI-compatible endpoint plus the model-name patterns that route to
+/// it (Settings → API → providers). The first profile with a matching pattern
+/// supplies the base URL and the API key for a request; a model that matches
+/// nothing keeps using `api_base_url` / `api_key`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct ProviderProfile {
+    /// Stable id for the settings list (never interpreted by the backend).
+    pub id: String,
+    /// Display name shown in the settings list.
+    pub name: String,
+    /// OpenAI-compatible base URL, e.g. `https://api.moonshot.cn/v1`.
+    pub base_url: String,
+    /// Sealed in `config.json` like the default API key.
+    #[serde(with = "crate::secret::sealed_string")]
+    pub api_key: String,
+    /// Model-name patterns: an exact id (`deepseek-chat`) or a `*` wildcard
+    /// (`kimi-*`), case-insensitive.
+    pub models: Vec<String>,
+}
+
+impl ProviderProfile {
+    /// Does one of this profile's patterns match the model id?
+    pub fn matches(&self, model: &str) -> bool {
+        self.models
+            .iter()
+            .any(|pattern| model_pattern_matches(pattern, model))
+    }
+}
+
+/// `*` wildcard match over a model id, case-insensitive. Without a `*` the
+/// whole id has to match; with one, the anchored head/tail (when present) must
+/// agree and every middle part must appear in order — `kimi-*`, `*-turbo`,
+/// `deepseek-*chat`.
+pub(crate) fn model_pattern_matches(pattern: &str, model: &str) -> bool {
+    let pattern = pattern.trim().to_ascii_lowercase();
+    let model = model.trim().to_ascii_lowercase();
+    if pattern.is_empty() || model.is_empty() {
+        return false;
+    }
+    if !pattern.contains('*') {
+        return pattern == model;
+    }
+    let parts: Vec<&str> = pattern.split('*').collect();
+    let mut rest = model.as_str();
+    let mut parts = parts.as_slice();
+    // Anchored head: the pattern does not start with `*`.
+    if !pattern.starts_with('*') {
+        let head = parts[0];
+        if !rest.starts_with(head) {
+            return false;
+        }
+        rest = &rest[head.len()..];
+        parts = &parts[1..];
+    }
+    // Anchored tail: the pattern does not end with `*`.
+    let mut tail = None;
+    if !pattern.ends_with('*') {
+        tail = Some(parts[parts.len() - 1]);
+        parts = &parts[..parts.len() - 1];
+    }
+    for part in parts {
+        if part.is_empty() {
+            continue;
+        }
+        match rest.find(part) {
+            Some(pos) => rest = &rest[pos + part.len()..],
+            None => return false,
+        }
+    }
+    match tail {
+        Some(tail) if !tail.is_empty() => rest.ends_with(tail),
+        _ => true,
+    }
+}
+
+/// The endpoint a request for one model goes to — the matched provider
+/// profile, or the default `api_base_url` / `api_key` when nothing matched.
+pub struct Endpoint<'a> {
+    pub base_url: &'a str,
+    pub api_key: &'a str,
+    /// The profile that supplied the endpoint, `None` for the default.
+    pub profile: Option<&'a ProviderProfile>,
+}
+
+impl AppConfig {
+    /// Resolve the endpoint for a request sent with `model`: the first provider
+    /// profile whose patterns match (a profile without a base URL is skipped),
+    /// else the default endpoint.
+    pub fn endpoint_for(&self, model: &str) -> Endpoint<'_> {
+        if let Some(profile) = self
+            .providers
+            .iter()
+            .find(|profile| !profile.base_url.trim().is_empty() && profile.matches(model))
+        {
+            return Endpoint {
+                base_url: profile.base_url.trim(),
+                api_key: &profile.api_key,
+                profile: Some(profile),
+            };
+        }
+        Endpoint {
+            base_url: self.api_base_url.trim(),
+            api_key: &self.api_key,
+            profile: None,
         }
     }
 }
@@ -345,6 +460,13 @@ pub struct AppConfig {
     /// carries no vendor name on an endpoint whose host carries none either.
     #[serde(default)]
     pub model_providers: HashMap<String, String>,
+    /// Provider profiles (Settings → API): several OpenAI-compatible endpoints,
+    /// each with its own Base URL, API key and model-name patterns. A request's
+    /// endpoint is resolved from the model it is sent with
+    /// (`AppConfig::endpoint_for`); models that match no profile keep
+    /// `api_base_url` / `api_key`.
+    #[serde(default)]
+    pub providers: Vec<ProviderProfile>,
     #[serde(default)]
     pub system_message: String,
     /// Human-tone layer ("voice", Settings → System). Appended to the END of
@@ -581,6 +703,7 @@ impl Default for AppConfig {
             model_metadata: HashMap::new(),
             model_reasoning_effort: HashMap::new(),
             model_providers: HashMap::new(),
+            providers: Vec::new(),
             system_message: String::new(),
             voice: VoiceConfig::default(),
             selected_tools: vec![],
@@ -805,9 +928,10 @@ impl AppConfig {
     /// vendor is checked as well, for gateways that expose a DeepSeek model
     /// under a renamed id.
     pub fn ds_format_for(&self, model: &str) -> bool {
+        let endpoint = self.endpoint_for(model);
         let provider = crate::providers::resolve(
             model,
-            &self.api_base_url,
+            endpoint.base_url,
             crate::providers::provider_override(self, model),
         );
         provider.needs_reasoning_passthrough(self, model)
@@ -863,6 +987,82 @@ mod tests {
         assert_eq!(partial.backup.webdav.url, "https://dav.example.com");
         assert_eq!(partial.backup.webdav.remote_dir, "rabbit-chat-studio");
         assert_eq!(partial.backup.keep, None);
+        assert_eq!(partial.backup.auto_hours, None);
+    }
+
+    /// Model-name routing: exact ids, `*` wildcards in any position, and the
+    /// case-insensitive comparison every provider spells its ids with.
+    #[test]
+    fn model_patterns_match_exact_and_wildcard_ids() {
+        assert!(model_pattern_matches("deepseek-chat", "deepseek-chat"));
+        assert!(!model_pattern_matches("deepseek-chat", "deepseek-reasoner"));
+        assert!(model_pattern_matches("DeepSeek-Chat", "deepseek-chat"));
+
+        assert!(model_pattern_matches("kimi-*", "kimi-k2-0905-preview"));
+        assert!(!model_pattern_matches("kimi-*", "moonshot-v1"));
+        assert!(model_pattern_matches("*-turbo", "gpt-4o-turbo"));
+        assert!(!model_pattern_matches("*-turbo", "gpt-4o"));
+        assert!(model_pattern_matches("deepseek-*chat", "deepseek-v3-chat"));
+        assert!(!model_pattern_matches("deepseek-*chat", "deepseek-v3"));
+        assert!(model_pattern_matches("qwen*max", "qwen4-max"));
+        assert!(model_pattern_matches("*", "anything"));
+        assert!(!model_pattern_matches("", "anything"));
+        assert!(!model_pattern_matches("kimi-*", ""));
+    }
+
+    /// A request's endpoint comes from the first profile whose pattern matches
+    /// the model; a model that matches nothing keeps the default endpoint, and
+    /// a profile without a base URL never wins.
+    #[test]
+    fn endpoint_for_picks_the_first_matching_profile() {
+        let mut config = AppConfig::default();
+        config.api_base_url = "https://default.example/v1".into();
+        config.api_key = "sk-default".into();
+        config.providers = vec![
+            ProviderProfile {
+                id: "p1".into(),
+                name: "Kimi".into(),
+                base_url: "https://api.moonshot.cn/v1".into(),
+                api_key: "sk-kimi".into(),
+                models: vec!["kimi-*".into()],
+            },
+            ProviderProfile {
+                id: "p2".into(),
+                name: "DeepSeek".into(),
+                base_url: "https://api.deepseek.com/v1".into(),
+                api_key: "sk-deepseek".into(),
+                models: vec!["deepseek-chat".into()],
+            },
+            ProviderProfile {
+                id: "p3".into(),
+                name: "Shadowed".into(),
+                base_url: "https://shadow.example/v1".into(),
+                api_key: "sk-shadow".into(),
+                models: vec!["kimi-k2".into()],
+            },
+            ProviderProfile {
+                id: "p4".into(),
+                name: "Incomplete".into(),
+                base_url: "  ".into(),
+                api_key: "sk-empty".into(),
+                models: vec!["gpt-*".into()],
+            },
+        ];
+
+        let kimi = config.endpoint_for("kimi-k2-0905");
+        assert_eq!(kimi.base_url, "https://api.moonshot.cn/v1");
+        assert_eq!(kimi.api_key, "sk-kimi");
+        assert_eq!(kimi.profile.map(|p| p.name.as_str()), Some("Kimi"));
+
+        let deepseek = config.endpoint_for("deepseek-chat");
+        assert_eq!(deepseek.base_url, "https://api.deepseek.com/v1");
+        assert_eq!(deepseek.api_key, "sk-deepseek");
+
+        // No profile matches: the default endpoint stays in charge.
+        let other = config.endpoint_for("gpt-4o-mini");
+        assert_eq!(other.base_url, "https://default.example/v1");
+        assert_eq!(other.api_key, "sk-default");
+        assert!(other.profile.is_none());
     }
 
     /// Values this build has no words for are dropped instead of rendered:

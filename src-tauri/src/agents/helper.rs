@@ -561,7 +561,6 @@ fn finish_agent_run(
 pub(crate) async fn run_llm_agent_body(
     app: &AppHandle,
     client: &Client,
-    url: &str,
     config: &AppConfig,
     session_id: &str,
     agent: &SubAgent,
@@ -620,6 +619,15 @@ pub(crate) async fn run_llm_agent_body(
         mut total_tokens,
         mut tool_calls_count,
     } = setup;
+    // The model this agent runs on decides the endpoint (provider profiles),
+    // and with it the URL and the API key of every request below.
+    let endpoint = config.endpoint_for(&model);
+    let url = crate::providers::resolve(
+        &model,
+        endpoint.base_url,
+        crate::providers::provider_override(config, &model),
+    )
+    .chat_completions_url(endpoint.base_url);
     let mut iterations: u32 = 0;
     loop {
         if cancelled.load(Ordering::SeqCst) {
@@ -745,8 +753,8 @@ pub(crate) async fn run_llm_agent_body(
 
         match compress_working_memory_if_needed(
             client,
-            url,
-            &config.api_key,
+            &url,
+            endpoint.api_key,
             &headers,
             model,
             &static_system_prompt,
@@ -884,7 +892,7 @@ pub(crate) async fn run_llm_agent_body(
         }
         // Same thinking depth as the chat toolbar / config, adapted to what
         // the model this agent runs on accepts.
-        crate::providers::apply_reasoning_config(&mut req_body, config, model, &config.api_base_url);
+        crate::providers::apply_reasoning_config(&mut req_body, config, model, endpoint.base_url);
         if !req_tools.is_empty() {
             req_body["tools"] = json!(req_tools);
             req_body["tool_choice"] = json!("auto");
@@ -916,8 +924,8 @@ pub(crate) async fn run_llm_agent_body(
         let stream_result = stream_llm_request(
             app,
             client,
-            url,
-            &config.api_key,
+            &url,
+            endpoint.api_key,
             req_body,
             cancelled,
             StreamOptions {

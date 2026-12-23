@@ -376,8 +376,6 @@ async fn call_subagent(
             None
         }
     };
-    let url = crate::providers::resolve("", &config.api_base_url, None)
-        .chat_completions_url(&config.api_base_url);
     let client = match build_stream_client() {
         Ok(client) => client,
         Err(err) => return format!("Error: {err}"),
@@ -408,7 +406,6 @@ async fn call_subagent(
                 let res = agents::run_sub_agent(
                     &app_for_task,
                     &client,
-                    &url,
                     &config_for_task,
                     &session_for_task,
                     &agent,
@@ -429,7 +426,6 @@ async fn call_subagent(
     let res = agents::run_sub_agent(
         app,
         &client,
-        &url,
         config,
         session_id,
         agent,

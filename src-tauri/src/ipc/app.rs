@@ -92,6 +92,13 @@ pub(crate) async fn backup_test_connection(
     crate::backup::test_backup_target(app, backup).await
 }
 
+/// The automatic backup scheduler's memory: when the last attempt ran and how
+/// it went (`last_attempt_unix: None` = never ran).
+#[tauri::command]
+pub(crate) fn backup_auto_status(app: AppHandle) -> crate::backup::AutoBackupStatus {
+    crate::backup::auto_backup_status(&app)
+}
+
 #[tauri::command]
 pub(crate) fn set_chat_background(
     app: AppHandle,

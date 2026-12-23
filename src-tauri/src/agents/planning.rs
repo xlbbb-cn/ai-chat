@@ -661,14 +661,21 @@ pub async fn orchestrate(
     // every sub-agent request (selection, plan, tasks, supervisor) clones this
     // one client.
     let client = build_agent_client()?;
-    let url = crate::providers::resolve("", &config.api_base_url, None)
-        .chat_completions_url(&config.api_base_url);
     let orchestration = agents_config.orchestration.clone();
     // The planner may run on its own model (usually a smaller, cheaper one). An
     // explicit pick in the Agents panel wins; an empty field inherits the main
     // chat model, which is what every mission used before the field existed.
     // Selection, the task plan and the mbus supervisor all use this value.
     let model = orchestration.planner_model_or(&config.model).to_string();
+    // The planner model decides the endpoint (provider profiles), and with it
+    // the URL and the API key every planning call below uses.
+    let endpoint = config.endpoint_for(&model);
+    let url = crate::providers::resolve(
+        &model,
+        endpoint.base_url,
+        crate::providers::provider_override(config, &model),
+    )
+    .chat_completions_url(endpoint.base_url);
     // Same headers as the main chat: configured conversation-id header plus
     // the user's custom headers, so planning calls reach the same gateway.
     let headers = upstream_request_headers(config, session_id);
@@ -729,7 +736,7 @@ pub async fn orchestrate(
             app,
             &client,
             &url,
-            &config.api_key,
+            endpoint.api_key,
             &headers,
             &model,
             messages,
@@ -744,7 +751,7 @@ pub async fn orchestrate(
             app,
             &client,
             &url,
-            &config.api_key,
+            endpoint.api_key,
             &headers,
             &model,
             messages,
@@ -758,7 +765,7 @@ pub async fn orchestrate(
             app,
             &client,
             &url,
-            &config.api_key,
+            endpoint.api_key,
             &headers,
             &model,
             messages,
@@ -891,7 +898,6 @@ pub async fn orchestrate(
     let bus_for_executor = mission_bus.clone();
     let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
     let executor_client = client.clone();
-    let executor_url = url.clone();
     let executor_cancelled = cancelled.clone();
     let executor_workspace = workspace_dir.clone();
     let executor_exchange = exchange_area.clone();
@@ -899,7 +905,6 @@ pub async fn orchestrate(
         let results = execute_tasks(
             app,
             &executor_client,
-            &executor_url,
             config,
             session_id,
             &working_agents,

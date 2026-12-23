@@ -340,6 +340,13 @@ export interface AppConfig {
    * from the model id and the endpoint host. Backend: `AppConfig::model_providers`.
    */
   model_providers?: Record<string, string>;
+  /**
+   * Provider profiles (Settings → API): several OpenAI-compatible endpoints,
+   * each with its own base URL, API key and model-name patterns. A request's
+   * endpoint is resolved from the model it is sent with; models that match no
+   * profile keep `api_base_url` / `api_key`. Backend: `AppConfig::providers`.
+   */
+  providers?: ProviderProfile[];
 }
 
 /** Injection checks (Settings → Security). */
@@ -356,6 +363,24 @@ export interface SecurityConfig {
    * value to 8–100000 and falls back to 256.
    */
   user_injection_threshold?: number;
+}
+
+/**
+ * One OpenAI-compatible provider endpoint and the model-name patterns that
+ * route to it (Settings → API → providers). The first profile with a matching
+ * pattern supplies the base URL and the API key for a request.
+ */
+export interface ProviderProfile {
+  /** Stable id for the settings list (never interpreted by the backend). */
+  id: string;
+  /** Display name shown in the settings list. */
+  name: string;
+  /** OpenAI-compatible base URL, e.g. `https://api.moonshot.cn/v1`. */
+  base_url: string;
+  /** Sealed in `config.json`; the IPC reply carries it in plaintext. */
+  api_key: string;
+  /** Model-name patterns: exact id or `*` wildcard (`kimi-*`), case-insensitive. */
+  models: string[];
 }
 
 /** A WebDAV collection that holds the backups (Settings → Backup). */
@@ -381,6 +406,12 @@ export interface BackupConfig {
   local_dir: string;
   webdav: WebDavTarget;
   keep?: number | null;
+  /**
+   * Automatic backup interval in hours (`null` / absent = off). The scheduler
+   * runs while the app is open; the last attempt lives in
+   * `<app-data>/backup-auto.json`.
+   */
+  auto_hours?: number | null;
 }
 
 export interface ModelSettings {

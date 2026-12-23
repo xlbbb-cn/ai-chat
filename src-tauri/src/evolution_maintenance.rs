@@ -528,6 +528,8 @@ async fn run_inner(
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| config.model.clone());
+    // Provider profiles decide the endpoint from the model (Settings → API).
+    let endpoint = config.endpoint_for(&model);
 
     let app_data = app.path().app_data_dir().ok();
     let inventory = build_inventory(&workspace_dir, app_data.as_deref());
@@ -572,8 +574,12 @@ async fn run_inner(
     );
     tools_list.push(tools::skill_admin::merge_tool_definition());
 
-    let url = crate::providers::resolve("", &config.api_base_url, None)
-        .chat_completions_url(&config.api_base_url);
+    let url = crate::providers::resolve(
+        &model,
+        endpoint.base_url,
+        crate::providers::provider_override(&config, &model),
+    )
+    .chat_completions_url(endpoint.base_url);
     let client = build_stream_client()?;
     let headers = upstream_request_headers(&config, MISSION_ID);
     let started = Instant::now();
@@ -671,7 +677,7 @@ async fn run_inner(
         if let Some(temp) = config.model_settings.temperature {
             req_body["temperature"] = json!(temp);
         }
-        crate::providers::apply_reasoning_config(&mut req_body, &config, &model, &config.api_base_url);
+        crate::providers::apply_reasoning_config(&mut req_body, &config, &model, endpoint.base_url);
         req_body["tools"] = json!(tools_list);
         req_body["tool_choice"] = json!(if budget_low { "none" } else { "auto" });
 
@@ -690,7 +696,7 @@ async fn run_inner(
             app,
             &client,
             &url,
-            &config.api_key,
+            endpoint.api_key,
             req_body,
             &cancel,
             StreamOptions {
