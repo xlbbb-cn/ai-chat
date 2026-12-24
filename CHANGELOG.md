@@ -11,6 +11,47 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.16.10](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.16.10) — 2026-12-24
+
+### 新增
+
+- **backup**: include the workspace plugins directory in the archive ([`9a11e50`](https://github.com/xlbbb-cn/ai-chat/commit/9a11e50f9d7ab377a0e835a207e57bf92696282e))
+  - workspace_backup_dirs 从 7 项增到 8 项：加入 ("plugins", plugins::plugins_dir(workspace_dir))（<workspace>/.data/plugins， 整目录含 .link-token / wechat-bridge-state.json 等状态文件，与 skills/mcp 等目录一致）；打包为 workspace/plugins/...，还原侧 restore_workspace_dirs 遍历同一数组自动覆盖。
+  - app data 的 experiences/、sub_agents.json + agents/，workspace 的 skills/、 mcp/、scripts/ 本就在归档内（已核对）；plugin-backups/ 不打包。
+  - 模块头 zip 布局清单、architecture.md Backup 条目、change-log.md 同步。
+- scheduled auto backup, provider routing by model name, adapter override UI ([`f1fa594`](https://github.com/xlbbb-cn/ai-chat/commit/f1fa59441a2befe5b955be354f7c860646b17871))
+  - 定时自动备份：`BackupConfig.auto_hours`（None/0=关）；状态记在 `<app-data>/backup-auto.json`（last_attempt_unix / last_ok / last_error，不写 config.json）。 `backup.rs` 新增 `spawn_auto_backup_scheduler`（tokio 60s tick，仅 primary 实例启动）、 `auto_backup_due` 纯函数、`BACKUP_IN_FLIGHT` 互斥（与手动「立即备份」共用）；自动备份 走 `deliver_backup(..., announce=false)`，不发 `backup-export-*` 事件（不锁输入框）， 完成后发新事件 `backup-auto-done`；新 IPC `backup_auto_status`（HARD_DENY， `scripts/gen-plugin-catalog.py` + `catalog.rs` 同步）。
+  - 多套供应商按模型名自动切换：`ProviderProfile { id, name, base_url, api_key(sealed), models }` 与 `AppConfig.providers`；`model_pattern_matches`（`*` 通配、大小写不敏感）； `AppConfig::endpoint_for(model)` 取首个匹配 profile 的 base_url + api_key，否则回落默认 `api_base_url` / `api_key`。全部请求构建点改用它：`engine.rs`、`helper.rs`（子代理， `url` 参数从 run_llm_agent_body → run_sub_agent_inner → run_sub_agent → execute_* 链路 移除，按 agent 模型现算）、`planning.rs`、`supervisor.rs`、`evolution_maintenance.rs`、 `llm_complete/tool_call.rs`、`config.rs::ds_format_for`；`secret::ipc_value` 同时还原 `providers[].api_key`。
+  - 适配器覆盖 UI + 供应商编辑器（Settings → API）：`config.model_providers[当前模型]` 下拉 （auto/openai/deepseek/qwen/kimi）+ 供应商列表（名称 / Base URL / API Key / 模型匹配， 逗号分隔，`*` 通配，可「获取模型」并入匹配与 model_catalog）；Settings → 备份增加 自动备份间隔与上次自动备份状态（监听 `backup-auto-done` 刷新）。
+  - 文档：docs/agents/modules.md、architecture.md、change-log.md 同步。
+- **backup**: add a storage abstraction (local + WebDAV) and a provider compatibility layer ([`614ac5f`](https://github.com/xlbbb-cn/ai-chat/commit/614ac5fc1da409d5d0b78f9bad186c0654e83893))
+  - 存储层 `src-tauri/src/storage/`：`StorageBackend` trait（`put_file` / `get_file` / `list` / `delete` / `probe`，boxed future，不引入 async-trait）+ `validate_key` （与 `backup::safe_join` 同规则）+ `storage_from_config`。两个实现：`local.rs` （目录，`.part` + rename 原子写）与 `webdav.rs`（Basic auth 走 header、`PROPFIND` 手写命名空间无关解析、`MKCOL`、`PUT <key>.part` 后 `MOVE` 发布并在 405/501 回退 直传、`GET` 流式落盘、`DELETE`；默认只允许 https）。`http.rs` 新增 `build_transfer_client` 槽（无总超时、不跟随重定向）。
+  - 备份改造 `backup.rs`：`build_archive` 先写 `<app-data>/tmp` 暂存，再交给 `StorageBackend::put_file` 投递并按 `keep` 修剪；标题栏导出与 IPC 导出走同一 本地后端。`BackupConfig`（`target` local/webdav、`local_dir`、 `webdav{url,username,password(sealed),remote_dir,allow_insecure_http}`、`keep`） 进 `AppConfig`，`secret::ipc_value` 同时还原 `backup.webdav.password`。新 IPC `backup_run_now` / `backup_list` / `backup_restore_remote` / `backup_test_connection`（后者可接表单未保存的值），四个命令全部 HARD_DENY。
+  - 供应商层 `src-tauri/src/providers/`：`ProviderAdapter` trait（`resolve`、 `shape_request` / `shape_thinking` / `shape_limits`、 `needs_reasoning_passthrough`、`sanitize_tool_pairs`、`chat_completions_url` / `models_url`、`context_length`）+ openai / deepseek / qwen / kimi 适配器； `llm_client.rs` 的 effort 映射、`thinking_request`、`apply_reasoning_config`、 `ensure_reasoning_passthrough`、`is_deepseek_model` 迁入，`ds_format_for` 委托 provider，7 处手写 `/chat/completions`、`/models` URL 与 3 处 `apply_reasoning_config` 调用点改为 provider 调用（现有测试原样通过）； `AppConfig::model_providers` 支持按模型覆盖 adapter id。
+  - 前端：Settings 新增「备份」分区（目标 / WebDAV 字段 / 保留份数 / 测试连接 / 立即备份 / 备份列表 + 恢复），`types/config.ts` 加 `BackupConfig` / `WebDavTarget` / `model_providers`，`api/app.ts` 加 4 个包装 + `BackupFileInfo`，i18n zh-CN + en。
+  - 文档：`docs/agents/modules.md`、`architecture.md` 与 `change-log.md` 顶部一行。
+
+### 修复
+
+- **backup**: drop todos, deliver and attachments from the archive ([`07bbb96`](https://github.com/xlbbb-cn/ai-chat/commit/07bbb96834b959579b41066753c1bc3d5be28aca))
+  - workspace_backup_dirs 8 项 → 5 项：删掉 todos（待办列表）、deliver（子代理 交付物）、attachments（会话图片载荷），保留 memory / skills / scripts / mcp / plugins。
+  - 模块头 zip 布局清单删掉三行并注明三类不备份；restore_workspace_dirs 文档 注释同步。
+  - 还原侧遍历同一数组：旧归档里的 workspace/todos、workspace/deliver、 workspace/attachments 条目直接忽略（不写回、不动本地现有目录）。
+  - 测试改为 5 项断言 + 断言三项不在列表内。
+  - 文档：architecture.md Backup 条目清单更新；change-log.md 顶部一行。
+- **backup**: tag archive names with the workspace so targets stay separated ([`38a4c47`](https://github.com/xlbbb-cn/ai-chat/commit/38a4c476f3360c5caa59469cc54678b2e1129ab6))
+  - 归档名从 rabbit-chat-studio-<stamp>.backup.zip 改为 rabbit-chat-studio-<slug>-<hash6>-<stamp>.backup.zip： workspace_slug（工作区目录名小写、仅保留字母数字/.-_、其余折成 -、截 40 字、 空回落 workspace）+ workspace_path_digest（规范化路径 FNV-1a 取 6 位 hex： 小写、\ → /、去尾斜杠，区分同名不同路径的工作区）。
+  - list_backups 与 prune_backups（新增纯函数 prune_candidates）只作用于当前工作区 前缀 rabbit-chat-studio-<slug>-<hash6>-：修正多工作区共用同一目标时互相列出、 keep 误删别的工作区归档的问题。
+  - backup_to_target / deliver_backup 用 state.workspace_dir 生成名字（手动与自动 同一路径）；标题栏保存对话框默认名改用 backup::default_export_file_name。
+  - 旧格式（无工作区段）不再列出/修剪，文件留在目标上不动。
+  - 文档：architecture.md / modules.md / change-log.md 同步。
+
+### 杂项
+
+- bump version to 3.16.10 ([`db7c357`](https://github.com/xlbbb-cn/ai-chat/commit/db7c357c09d4782a0a6811bee8a3f4bd055f0c3f))
+
+**完整对比**：[v3.16.9...v3.16.10](https://github.com/xlbbb-cn/ai-chat/compare/v3.16.9...v3.16.10)
+
 ## [v3.16.9](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.16.9) — 2026-12-23
 
 ### 修复
@@ -842,15 +883,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 - bump the manifests to 3.14.4 ([`69f3426`](https://github.com/xlbbb-cn/ai-chat/commit/69f34261dac3a1b4dff349e2d272d430ad152a34))
 
 **完整对比**：[v3.14.3...v3.14.4](https://github.com/xlbbb-cn/ai-chat/compare/v3.14.3...v3.14.4)
-
-## [v3.14.3](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.14.3) — 2026-12-09
-
-### 修复
-
-- **turn**: settle the interface at the Stop click ([`42f0bab`](https://github.com/xlbbb-cn/ai-chat/commit/42f0babb833be1686ef9c0034a5d4fdea20598aa))
-
-### 杂项
-
-- bump the manifests to 3.14.3 ([`1fb57d2`](https://github.com/xlbbb-cn/ai-chat/commit/1fb57d291421304cbd7ab91edae2918680b17103))
-
-**完整对比**：[v3.14.2...v3.14.3](https://github.com/xlbbb-cn/ai-chat/compare/v3.14.2...v3.14.3)
