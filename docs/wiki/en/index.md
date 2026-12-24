@@ -4,7 +4,7 @@
 
 Rabbit Chat Studio is a Tauri 2 + Rust + React desktop client. It is not tied to a model vendor: any endpoint that speaks the OpenAI Chat Completions API can be used. Beyond chat, it gives the agent a real workspace: skills, files, commands, memory, todos, timers, MCP servers and sub-agents all operate inside one directory boundary, and every request and tool call is recorded locally.
 
-> These pages document **Rabbit Chat Studio v3.16.9**. Every English page has a Simplified Chinese counterpart; tool names, file names and config keys stay in English in both languages.
+> These pages document **Rabbit Chat Studio v3.16.10**. Every English page has a Simplified Chinese counterpart; tool names, file names and config keys stay in English in both languages.
 
 Typical use cases:
 
