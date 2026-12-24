@@ -9,13 +9,10 @@
 //! agents/...              `llm` agent definitions (md, app-wide)
 //! backgrounds/...         chat background photo (app-wide)
 //! workspace/memory/...    workspace-scoped memory notes
-//! workspace/todos/...     workspace-scoped todo lists
 //! workspace/skills/...    workspace skills (the one skills root)
 //! workspace/scripts/...   run_shell script library
 //! workspace/mcp/...       self-built MCP servers (evolution mode)
 //! workspace/plugins/...   workspace plugins (`.data/plugins`, whole directory)
-//! workspace/deliver/...   sub-agent deliverables, one dir per chat session
-//! workspace/attachments/...  image payloads the transcript references
 //! workspace/mcp.conf      roster of those servers (merged with mcp_servers.json)
 //! workspace/skills.status workspace skill enablement + metadata
 //! workspace/soul.md       the personality definition (Settings → System)
@@ -28,6 +25,11 @@
 //! `workspace/` prefix stands for `<workspace>/.data/`. Import applies
 //! `config.json` first (which may switch the active workspace) and then
 //! restores the workspace-scoped folders into the newly active workspace.
+//!
+//! Not in the archive: todo lists (`workspace/todos/`), sub-agent deliverables
+//! (`workspace/deliver/`) and transcript image payloads
+//! (`workspace/attachments/`). They stay where they are; a restore of an older
+//! archive that still carries those entries ignores them.
 //!
 //! Import replaces the workspace database too (see `restore_chat_db`). The
 //! archive's `chat.db` is written to a staging file and opened there first, so
@@ -50,10 +52,12 @@ use crate::{agents, apply_config, experience, mcp, AppConfig, AppState};
 
 /// Workspace-scoped state directories that are part of a backup, as
 /// `(zip name, path under <workspace>/.data)`.
-fn workspace_backup_dirs(workspace_dir: &Path) -> [(&'static str, PathBuf); 8] {
+///
+/// Todo lists (`todos`), sub-agent deliverables (`deliver`) and transcript
+/// image payloads (`attachments`) are deliberately not backed up.
+fn workspace_backup_dirs(workspace_dir: &Path) -> [(&'static str, PathBuf); 5] {
     [
         ("memory", crate::workspace::memory_root(workspace_dir)),
-        ("todos", crate::workspace::todos_root(workspace_dir)),
         ("skills", crate::workspace::skills_root(workspace_dir)),
         ("scripts", crate::workspace::scripts_root(workspace_dir)),
         ("mcp", crate::workspace::mcp_root(workspace_dir)),
@@ -61,11 +65,6 @@ fn workspace_backup_dirs(workspace_dir: &Path) -> [(&'static str, PathBuf); 8] {
         // directory, its state files included (`.link-token`, the bridge state
         // json), so a restore brings the plugin links back with the plugins.
         ("plugins", crate::plugins::plugins_dir(workspace_dir)),
-        ("deliver", crate::workspace::deliver_root(workspace_dir)),
-        // The transcript's image payloads are files, not rows (see `db.rs`):
-        // a backup that carried `chat.db` alone would restore rows whose
-        // pictures are gone.
-        ("attachments", crate::workspace::attachments_root(workspace_dir)),
     ]
 }
 
@@ -900,9 +899,9 @@ pub(crate) async fn test_backup_target(
 
 // ─── Import ──────────────────────────────────────────────────────────────────
 
-/// Restore the workspace-scoped folders (`memory`, `todos`, `skills`,
-/// `scripts`, `mcp`, `deliver`) and the skill status file from the archive
-/// into `<workspace>/.data`.
+/// Restore the workspace-scoped folders (`memory`, `skills`, `scripts`, `mcp`,
+/// `plugins`) and the skill status file from the archive into
+/// `<workspace>/.data`.
 ///
 /// Folders present in the archive replace their on-disk counterpart; folders
 /// that are absent from the archive are left untouched. Entry paths are
@@ -1551,26 +1550,22 @@ mod tests {
         assert!(prune_candidates(keys, &mine, 0).is_empty());
     }
 
-    /// The archive carries every workspace-scoped state directory — the
-    /// workspace plugins included — and each entry sits under `<workspace>/.data`.
+    /// The archive carries the curated workspace state — memory, skills,
+    /// scripts, MCP servers and plugins — and each entry sits under
+    /// `<workspace>/.data`. Todo lists, deliverables and image attachments are
+    /// deliberately not backed up.
     #[test]
     fn workspace_backup_dirs_covers_plugins_under_data_root() {
         let workspace = Path::new("E:/ai-chat");
         let dirs = workspace_backup_dirs(workspace);
         let names: Vec<&str> = dirs.iter().map(|(name, _)| *name).collect();
-        assert_eq!(
-            names,
-            vec![
-                "memory",
-                "todos",
-                "skills",
-                "scripts",
-                "mcp",
-                "plugins",
-                "deliver",
-                "attachments"
-            ]
-        );
+        assert_eq!(names, vec!["memory", "skills", "scripts", "mcp", "plugins"]);
+        for excluded in ["todos", "deliver", "attachments"] {
+            assert!(
+                !names.contains(&excluded),
+                "{excluded} must not be backed up"
+            );
+        }
         let data_root = crate::workspace::data_root(workspace);
         for (name, path) in &dirs {
             assert_eq!(path, &data_root.join(*name), "unexpected path for {name}");
