@@ -1,6 +1,6 @@
 [package]
 name = "rabbit-chat-studio"
-version = "3.16.9"
+version = "3.16.10"
 description = "OpenAI-compatible chat client with skills"
 authors = []
 license = "MIT"
