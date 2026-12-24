@@ -11,6 +11,53 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.16.11](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.16.11) — 2026-12-24
+
+### 修复
+
+- **providers**: let an explicit adapter override drive the thinking fields ([`b9f8c2c`](https://github.com/xlbbb-cn/ai-chat/commit/b9f8c2c765e036828f08ee575072aae97b9a04a6))
+  - thinking_request(adapter, model, value) calls the passed adapter's shape_thinking instead of re-resolving by model id, so a model_providers override drives reasoning_effort / enable_thinking / thinking as well
+  - default needs_reasoning_passthrough falls back to a `deepseek` model id, so a DeepSeek model behind an OpenAI-compatible adapter still replays reasoning_content
+  - RETIRED_TOOL_IDS gains `experience`, the id left behind by the removed global experience vault, dropped on load / save / read
+  - tests: pass resolve(...) into thinking_request, add the adapter-override and passthrough cases plus the experience retirement assertion
+  - docs/agents/change-log.md: one new row
+- **llm**: give the chat stream its own User-Agent ([`8b28e33`](https://github.com/xlbbb-cn/ai-chat/commit/8b28e33e3ca7d1bd4d9a4db4988fd789ed21a545))
+  - llm_client.rs：新增 STREAM_USER_AGENT（`Rabbit Chat Studio v<版本>`，版本由 Cargo.toml 在编译期拼入），在 stream_llm_request 的每个 round 上挂 User-Agent 头，relay/gateway 日志能看出是哪个应用、哪个版本发来的请求，不再是匿名的 HTTP 客户端。
+  - 头挂在 RequestBuilder 而不是共享的 build_stream_client：一个连接池服务所有调用点，头属于这一次请求；Settings 里配置了 User-Agent 行时不重复发送（抽出通用的 has_request_header，has_authorization_header 改为委托它），因为 reqwest 的 header() 是 append，两条会一起发出去。
+  - http.rs：APP_USER_AGENT 的注释原来写「聊天流故意不带 UA」，与新行为矛盾，改为指向 llm_client::STREAM_USER_AGENT；后台 agent / 更新检查仍是 rabbit-chat-studio/<版本>，两者依然可区分。
+  - 测试：the_chat_stream_user_agent_names_the_client_and_version、a_configured_user_agent_header_is_not_sent_twice。
+
+### 重构
+
+- **providers**: add GLM adapter, own the model catalogue, serve adapter ids over IPC ([`7a8527b`](https://github.com/xlbbb-cn/ai-chat/commit/7a8527bdc115bdd3e4fabeaf566e194fe955c632))
+  - providers/glm.rs: Z.ai / BigModel adapter (thinking table by generation, temperature/top_p limits)
+  - move model_metadata.rs under providers/ as the model-info fallback, re-export DTOs at crate root
+  - providers::adapter_ids() + IPC provider_adapter_ids; frontend drops the hardcoded PROVIDER_ADAPTER_IDS
+- **providers**: drop the internal ds_format pipeline and add Gemini / MiniMax adapters ([`56a5a02`](https://github.com/xlbbb-cn/ai-chat/commit/56a5a02926ac73b1fc3a160fefe53c580ac2dd20))
+  - DS-Format 不再是内部管道：`ProviderAdapter` 新增 `shape_messages`（默认在 `needs_reasoning_passthrough(ctx.config, ctx.model)` 为真时调 `ensure_reasoning_passthrough(body)`），默认 `shape_request` 先调它；`ensure_reasoning_passthrough(body)` 去掉 `ds_format: bool` 参数；新增 `providers::apply_message_shaping(req_body, config, model, base_url)` 并由 planner supervisor 在流式调用前显式调用。
+  - 删除 `AppConfig.ds_format` / `AppConfig::ds_format_for` 及其测试、`StreamOptions.ds_format`、`ContextCompressor.ds_format`、`stream_request` 的 `ds_format` 参数、`is_deepseek_model`；`stream_llm_request` 不再在入口调用 `ensure_reasoning_passthrough`，`llm_client.rs` 不再 re-export；`needs_reasoning_passthrough` 默认只查目录 vendor（改名网关 id 的兜底），`deepseek.rs` override 返回 `true`。
+  - 新增 `src-tauri/src/providers/gemini.rs`（`id="gemini"`，按模型名 `gemini` / 主机 `generativelanguage`、`ai.google.dev` 匹配；`shape_thinking` 按官方深度表修正：`max`→`high`、`xhigh` 仅 `gemini-4-neon`/`gemini-4-hydrogen`/`gemini-helium`、`minimal` 遇 Gemini 4 非 helium→`low`、`none` 仅 Gemini 2.5 生效）与 `providers/minimax.rs`（`id="minimax"`，按模型名 `minimax`/`abab`、主机 `minimax.io`/`minimaxi.com`/`minimax.chat` 匹配；自家思考模型删掉 `none`，同端点的 `DeepSeek-Flash` 仍走 DeepSeek 规则）；`shape_thinking` 增加 `model: &str` 参数；`ADAPTERS` 顺序 qwen / kimi / deepseek / minimax / gemini / openai。
+  - 前端：Settings 去掉 DS-Format 复选框 / `dsFormatAuto` / `isDeepSeekModel` / `AppConfig.ds_format` 类型 / 3 个 i18n 键 / `.settings-checkbox input:disabled` 规则；适配器覆盖下拉加入 `gemini`、`minimax`。
+  - 文档：`docs/agents/{architecture.md,modules.md,change-log.md}` 与 `docs/wiki/{zh,en}` 的 configuration-and-backup / interface-and-chat / prompts-and-context / faq 同步。
+- **experience**: remove the global experience package feature ([`d12f09b`](https://github.com/xlbbb-cn/ai-chat/commit/d12f09b04fc155bdcf55797403a1ecb01064ea8b))
+  - 删除经验包子系统：`experience.rs`、`tools/experience.rs`、`ipc/experiences.rs`（`list_experiences` / `delete_experience`）与前端 `ExperiencePanel.tsx` / `.css`；`lib.rs` / `ipc/mod.rs` / `tools/mod.rs` / `tools/schema.rs` / `tools/execute/mod.rs` / `tools/batch.rs` 解除引用，`tools/file_actions.rs` 去掉 `self_evolution` 形参，`skills.rs` 的自我进化提示去掉 EXPERIENCE PACKAGES 块与 `store_clause`。
+  - 清理只为经验包存在的代码：`backup.rs` 的 `experiences/` 打包与还原两段移除（`add_tree_to_zip` 注释改指 `backgrounds/`），`evolution_maintenance.rs` 去掉 `experience_inventory` 与 `build_inventory` 的 `app_data` 形参，`plugins/package.rs` 删 `strip_settings` / `install_dir` / `dir_plugin_id` / `dir_schema_file` / `copy_payload`，`util::walk_files` 与 `Path`/`PathBuf` 导入改 `#[cfg(test)]`；`workspace.rs` 顺带删掉从未被引用的 `attachments_root`（原编译警告）。
+  - 桥接表对齐生成器：`scripts/gen-plugin-catalog.py` 的 `DENY` 去掉 `delete_experience`、补上 `call_plugin_page_tool`（`plugin_id` 是参数，桥接即跨插件），`TURN` 补 `request_turn_stop_summary`；`scripts/plugin-catalog-template.rs` 补回 HARD_DENY 注释、删掉测试未用的 `args`；`plugins/bridge/catalog.rs` 用 `--emit` 重新生成。
+  - 前端与手册：`SettingsPanel.tsx` 去调试入口与弹层，`App.tsx` 去 `app.tip.archiveExperience`，`toolKinds.ts` 去 `experience`（连带 `faBoxOpen`），`api/skills.ts` 去经验包类型与两个命令，`en.ts` / `zh-CN.ts` 去 `experiencePanel` 等四组键；`prompt.rs`、`plugins/runtime.rs`、`ipc/plugins.rs`、`env.rs` 注释与 `.data/manuals/create-plugin.md` 手册改述。
+  - 文档：`docs/agents/{architecture,modules,interface-design,turn-policy,change-log}.md` 与 `docs/wiki/{zh,en}` 相应页同步（skills 整节删除、tools-overview、configuration-and-backup 步骤重编号、workspace-and-data、index、quick-start、plugins）；`scripts/gen-architecture.py` 里 9 处旧「交付物」文案改成 `.data/tmp/agents` 交换区。
+- **agents**: move the sub-agent exchange area to .data/tmp/agents ([`71113ff`](https://github.com/xlbbb-cn/ai-chat/commit/71113ff694ca641e0bef02e7ce83235fc3017d0c))
+  - 删除 `.data/deliver`：`workspace.rs` 去掉 `deliver_root` / `session_deliver_root` 与启动时的 `create_dir_all`，新增 `exchange_root`（`tmp/agents`）与 `session_exchange_root`（仍按路径分量校验 session id），启动只建 `scripts/` 与 `tmp/`，两个测试同步改名。
+  - 子代理交换区改到 `.data/tmp/agents/<session-id>/<batch-id>/`：`agents/exchange.rs` 批次根与子代理提示（中转区，不是交付副本；用户要留的写进 `./<project>/...`），删 `DeliverableFile` / `DeliverableBatch` / `list_session_deliverables` 及列表测试；`db/history.rs` 删会话时清理 `session_exchange_root`。
+  - 删两个 IPC：`list_deliverables`（`agents.rs` / `ipc/agents.rs`）与 `app_open_session_deliver_dir`（`ipc/app.rs` / `lib.rs`）；插件桥 `catalog.rs` / `policy.rs` 与 `scripts/gen-plugin-catalog.py` 同步去掉（交换批次落在 tmp 子目录，composer 的 24h 清扫碰不到，也不进备份）。
+  - 前端删交付物面板：`AgentMissionPanel.tsx` / `.css` 的区块、按钮与样式，`listDeliverables` / `openSessionDeliverDir` / `DeliverableFile` / `DeliverableBatch`，`openDeliverablesDir` 改名 `openWorkspaceDataDir`，i18n 删 7 个 `mission.*` 键、`appMenuOpenDeliverables` 改 `appMenuOpenWorkspaceData`，`missionsHint` 去掉「交付物」。
+  - 文案与文档同步：`backup.rs`、`workspace_files.rs`、`cloud.rs`、`helper.rs`、`planning.rs`、`llm_complete/tool_call.rs`、`fileMention.ts`、`composerFiles.ts`；`docs/agents/{architecture.md,modules.md,turn-policy.md,change-log.md}` 与 `docs/wiki/{zh,en}` 10 页。
+
+### 杂项
+
+- bump version to 3.16.11 ([`acfa80d`](https://github.com/xlbbb-cn/ai-chat/commit/acfa80d9a1fbdbd8340426204ccbb57ead2e8453))
+
+**完整对比**：[v3.16.10...v3.16.11](https://github.com/xlbbb-cn/ai-chat/compare/v3.16.10...v3.16.11)
+
 ## [v3.16.10](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.16.10) — 2026-12-24
 
 ### 新增
@@ -818,68 +865,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 - bump version to 3.15.0 ([`22f9f56`](https://github.com/xlbbb-cn/ai-chat/commit/22f9f5695feb4017aa2a6a772182ad4de5067490))
 
 **完整对比**：[v3.14.4...v3.15.0](https://github.com/xlbbb-cn/ai-chat/compare/v3.14.4...v3.15.0)
-
-## [v3.14.4](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.14.4) — 2026-12-10
-
-### 新增
-
-- **plugins**: export report dialog and off-main-thread package import/export ([`2db64ea`](https://github.com/xlbbb-cn/ai-chat/commit/2db64ea1db1964a77001971c71ee10dd898fee99))
-- **i18n**: shorter todo description, drop the plugin-system hint ([`f835c73`](https://github.com/xlbbb-cn/ai-chat/commit/f835c735ee23a52e8f8f764e78649c8663703180))
-- **tools**: compact plugin row in the tools sidebar ([`1be0af5`](https://github.com/xlbbb-cn/ai-chat/commit/1be0af5171929145d6a5d4f75fbb4e8607b71d89))
-- **agents**: `agent_admin` follows self-evolution mode alone, not the sub-agent switch ([`06fa9c3`](https://github.com/xlbbb-cn/ai-chat/commit/06fa9c3ce9d82b01acea1ae3434a1dd7e2a910e3))
-  - 下发（`engine.rs::build_turn_tools`）与派发（`tool_call.rs`）的门控从 `subagents_enabled && self_evolution_mode` 收成只看自进化，统一走新增的 `tools::agent_admin::is_available`；拒绝文案同步。
-  - `create-subagent` 手册的指针公告同样只跟自进化走，不再依赖子智能体开关。
-  - `call_subagent` 的门控保持不变：开关关着时新建的智能体只进入花名册， 本会话里不能被委派；打开开关后即可选中。工具描述里点明这一句。
-  - `build_turn_tools` 的 `subagents_enabled` 参数因此再无读者，连同两个调用点 一起删除（`enabled_agents` 已表达「开关开且花名册非空」）。
-  - 测试：`agent_admin` 增加门控用例（自进化关→不下发，开→下发）。
-  - 文档：`docs/agents/modules.md`、wiki 中英 `sub-agents.md` 同步。
-- **agents**: self-evolution creates llm/cli/cloud sub-agents, manual included ([`e114340`](https://github.com/xlbbb-cn/ai-chat/commit/e11434079b54afafc211d747d980da260461fe83))
-  - `agent_admin`（自进化 + 子智能体系统开着时的第三个工具，与 `memory`、`mcp_self` 并列） 现在真的能建出智能体：`SubAgent::id` 补上 `#[serde(default)]`，手册写的「省略 `id` 即 创建」不再在反序列化就报 `missing field 'id'`；id 仍由 core 派生（`llm` 取 `custom/<slug>`，`cli` / `cloud` 取 UUID）。
-  - 广播条件从 `!enabled_agents.is_empty() && self_evolution_mode` 改成 `subagents_enabled && self_evolution_mode`：一个 agent 都没有时也能创建第一个，不再出现 「指针公告了手册、工具却不在列表里」的死锁；`call_subagent` 依旧按 roster 判。
-  - `save` 加整体替换守卫：更新已有 `id` 时缺 `system_prompt` / `cli.command` / `cloud.endpoint` 直接拒绝且不落盘，避免静默清空别人的字段；`list` 每行补 `command:` / `endpoint:` / `approval:`，让模型能自检写对了没有；回执改准——新 agent 从**下一条消息** 起可委派（一轮对话只在开始时解析一次 roster，原来的「本轮下一个请求」是错的）。
-  - `create-subagent` 手册重写到与 `create-mcp-server` 同级（160 行）：类型选择表、`agent` 通用字段表、`llm` / `cli` / `cloud` 三张字段表（含 `cli.default_timeout_seconds`、 `cloud.poll_*` 全部项与默认值）、三段可照抄的 JSON 示例（cli argv 模板、cloud 单响应、 cloud 异步轮询）、模板占位符与保留键、常见错误串。种子文件仍由 `manuals.rs` 按指纹刷新， 旧版留 `.bak.n`。
-  - 测试：`agents/tests.rs` 12 个用例（不带 `id` 创建 `cli`/`cloud`、空 command / endpoint 拒绝且不写文件、`llm` 定义落盘并派生 `custom/code-reviewer`、类型不可改、按 id 更新不重复、 library 文件不可删），`manuals.rs` 增加手册覆盖面与字节稳定性用例。
-  - 文档：`docs/agents/modules.md` 补 `agent_admin` 条目（唯一写 roster 的工具、双开关门禁、 `require_read` 门禁、`id` 的 serde default、整体替换语义）；wiki 中英 `sub-agents.md` 新增「让智能体自己创建子智能体（自进化模式）」一节。
-- **plugins**: import prepares the runtime and export names what stayed behind ([`4b0e840`](https://github.com/xlbbb-cn/ai-chat/commit/4b0e840bc26b9693e3296281dea2522f5d12b868))
-  - `import_plugin_package` 在文件落位后再跑一遍与 spawn 相同的运行环境检查 （`plugins/runtime.rs::prepare`）：manifest 指定的解释器经 app-data 工具目录解析， 再把文件夹声明的依赖装上——`requirements.txt` 用 `uv` 进挂载的 venv， `package.json` 的 `dependencies` 用 `npm install --omit=dev`。结果写进 `PluginImportReport.runtime`（`{lines, problems}`）；没有 app-data 环境时该字段为 `null`，保持旧的「只落文件」行为。
-  - 导入前正在运行的插件只有 `problems` 为空时才重新启动；否则文件留在原处、实例保持 停止，管理面板把每一条问题（各自带着修复命令）作为错误提示列出。缺运行环境不回滚： 插件是装上了，只是还不能启动。
-  - 导出报告新增 `skipped_names`：未随包导出的隐藏文件、`*.bak.*` 与符号链接按相对路径 列出（目录以 `/` 结尾），`node_modules` 等依赖目录仍只计入 `skipped` 计数。
-  - 插件管理器：导入按钮改成「正在导入并安装依赖…」，导入后按 `runtime` 报「运行环境 就绪」或逐条列出问题；导出提示未随包导出的文件，其中含 `.env` 时明说导入方需自行 填写这些值。
-  - i18n en / zh-CN / zh-TW 同步；`prompt.rs`（技能文档里「导入即准备环境」一句）、 `docs/agents/architecture.md` 与 `src/types.ts` 的 `PluginRuntimeReport` 一并更新， 并补上导出符号链接命名、导入报告 runtime 槽位、runtime 序列化三个用例。
-- **plugins**: the settings page is a form, not a schema dump ([`fd5130e`](https://github.com/xlbbb-cn/ai-chat/commit/fd5130ec4680843197f55d832d42a2dacece910c))
-  - 新增 6 种字段类型：`list`（标签编辑器）、`keyvalue`（名/值成对行）、 `multiselect`、`url`、`color`、`code`。`coerce` 逐一对齐：`list` / `multiselect` 也接受 `a, b` 这样的手写文本并去空去重，`keyvalue` 键必须唯一、按名排序落盘， `color` 归一成 `#rrggbb`（`#abc` 展开），`url` 只收 http(s)。同时新增 `presentation`（dropdown / segmented / slider / textarea / file / directory， 未知值归一成空串而不是让整个 schema 报废）、`span`、`max_items`，以及分区的 `columns` / `collapsed` / `note`。
-  - 控件回到设计系统：布尔改成 36×20 的 `.toggle-switch`，枚举 ≤3 项走选项条、 更多走 `Dropdown`（不再用原生 `<select>`），`path` 真正接上文件/文件夹选择器 与「在文件管理器中显示」，`secret` 补眼睛、清除，并在清空时明说「保存后将删除」。 字段的 `default` 首次下发到窗口，`FormField.default` 对 `secret` 恒为 null —— schema 里写的凭据不进前端。
-  - 编辑体验：脏态吸底栏（`N 项未保存的更改`、放弃改动、Ctrl/Cmd+S）、单字段恢复 默认、分区折叠、两列网格、保存失败滚到第一个出错字段。`src/pluginForm.ts` 是 Rust `coerce` 的前端镜像，边打边报，`npm test` 里 18 个用例守着两边同判。
-  - 吸底栏是一条带，不是一张卡：`margin: 16px -22px 0` 通栏，面板让出自身底部内边距 （sticky 元素进不去滚动容器的 padding，那 28px 正是它「浮」起来的空隙），并留 8px 垂直呼吸；总线消息流标题收成 32px 折叠行，选择记在 `localStorage`。
-  - 文档：`architecture.md`、`modules.md`、`interface-design.md`（新增 PATCH v2.5） 与 wiki 中英 `plugins.md` 的字段类型表都已同步；参考插件 `echo` 的 `config.schema.yaml` 加了一段默认折叠的 Field showcase，每种控件各一行，由 `the_reference_plugin_s_schema_still_loads` 守着不漂。
-- **plugins**: the app hosts service plugins and injects the bus endpoint ([`02e9498`](https://github.com/xlbbb-cn/ai-chat/commit/02e9498117828de236a4d16170c37d9fc0b148b7))
-  - service 插件新增 `managed: true`：进程由宿主启动（`instances` 个），端点通过 `PLUGIN_LINK_ADDRESS` / `PLUGIN_LINK_TOKEN` 交棒；15 秒内没拨入即判定启动失败并 杀掉子进程，报错点名这两个变量。`stop`、禁用、切换工作区与应用退出都连同进程树 一起回收（`PluginHost::managed_children`），spawn/both 的子进程同样拿到端点变量。 `transport: "both"` 配 `managed` 在加载时被拒，不会被悄悄当成 spawn。
-  - 插件管理器不再常驻展示服务接入点与令牌，改为工具栏最左的「复制端点信息」 （内容与 `plugin.json` 的约定同形），服务型插件行加「宿主启动」徽章；帮助页第 4 节 改写为「宿主托管 / 外部守护」两条路径。
-  - 插件系统开关从「设置 → 运行」移到工具侧边栏底部并即时落盘，`plugins_enabled` 加入 `CONFIG_FIELDS_OWNED_ELSEWHERE`，设置保存不再回滚它；设置里留一行指向说明。
-  - 新增插件测试：`managed` 校验、环境变量注入、以及真起 Node 服务进程拨入 → 收编两个实例 → 走 socket 调用 → `stop` 回收进程的端到端用例。
-  - 同步 `prompt.rs`、`docs/agents/architecture.md`、`docs/agents/modules.md` 与 wiki 的 en/zh（plugins、tools-overview、configuration-and-backup、workspace-and-data）。
-
-### 修复
-
-- **plugins**: the package symlink test compiles on Unix ([`7e11708`](https://github.com/xlbbb-cn/ai-chat/commit/7e1170885a1928f7af91c6742fceea8d661dd89b))
-- **mcp**: the pre-flight command check looks where the spawn actually looks ([`0b1b24c`](https://github.com/xlbbb-cn/ai-chat/commit/0b1b24ce37853f3611cdbba1a035f7de6ffe5b30))
-- **tools**: file content is the stale-write witness; one atomic write path ([`cf12dcc`](https://github.com/xlbbb-cn/ai-chat/commit/cf12dccac887faa11c2957b81e01a5eb56527738))
-  - file_locks: ReadStamp and PathRecord.last_write carry a content fingerprint; stale_reason now asks (1) has the writer read this file and (2) does its read-time fingerprint match the disk, independent of the in-memory registry (survives app restart). WriterId{session,mission} keeps sub-agents of one session from overwriting each other.
-  - file_actions: `write` over an existing file requires a prior read (same 40-line preview refusal as `patch`); read stamps are taken only after a successful full read; a refused patch no longer counts as a read.
-  - workspace::write_atomic: temp file + rename, shared by file_actions, memory, todos, agents/files, skill_admin, mcp_self, figures and write_soul (drops two private copies).
-  - docs/agents/modules.md 42-43 updated; session_activity no longer claims run_shell is a blind spot for the next write.
-- **plugins**: plugin-manager window trace goes to the app log, not a temp file ([`ec21c9d`](https://github.com/xlbbb-cn/ai-chat/commit/ec21c9d9406424ac470ca5dab7f268feaf6f574b))
-- **tools**: one lock key for the verbatim and the plain spelling of a file ([`d18e416`](https://github.com/xlbbb-cn/ai-chat/commit/d18e4164380340ff2ad41efe737000a1ecc647f0))
-- **tools**: read the manual gate's lock registry from AppState, not the app ([`f645da4`](https://github.com/xlbbb-cn/ai-chat/commit/f645da4f8e1d3adbe5fe048765772ca2a488810b))
-  - 两处门禁改为从已持有的 `AppState.file_locks` 取注册表
-  - 新增源码扫描测试，禁止代码行再出现 `state::<…FileLockRegistry>`
-
-### 性能
-
-- **start**: drop the double-helix field from the boot veil ([`4400bd2`](https://github.com/xlbbb-cn/ai-chat/commit/4400bd2f0d00d611eae03a8fa057fb392cc3f6a5))
-
-### 杂项
-
-- bump the manifests to 3.14.4 ([`69f3426`](https://github.com/xlbbb-cn/ai-chat/commit/69f34261dac3a1b4dff349e2d272d430ad152a34))
-
-**完整对比**：[v3.14.3...v3.14.4](https://github.com/xlbbb-cn/ai-chat/compare/v3.14.3...v3.14.4)
