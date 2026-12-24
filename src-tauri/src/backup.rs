@@ -13,6 +13,7 @@
 //! workspace/skills/...    workspace skills (the one skills root)
 //! workspace/scripts/...   run_shell script library
 //! workspace/mcp/...       self-built MCP servers (evolution mode)
+//! workspace/plugins/...   workspace plugins (`.data/plugins`, whole directory)
 //! workspace/deliver/...   sub-agent deliverables, one dir per chat session
 //! workspace/attachments/...  image payloads the transcript references
 //! workspace/mcp.conf      roster of those servers (merged with mcp_servers.json)
@@ -49,13 +50,17 @@ use crate::{agents, apply_config, experience, mcp, AppConfig, AppState};
 
 /// Workspace-scoped state directories that are part of a backup, as
 /// `(zip name, path under <workspace>/.data)`.
-fn workspace_backup_dirs(workspace_dir: &Path) -> [(&'static str, PathBuf); 7] {
+fn workspace_backup_dirs(workspace_dir: &Path) -> [(&'static str, PathBuf); 8] {
     [
         ("memory", crate::workspace::memory_root(workspace_dir)),
         ("todos", crate::workspace::todos_root(workspace_dir)),
         ("skills", crate::workspace::skills_root(workspace_dir)),
         ("scripts", crate::workspace::scripts_root(workspace_dir)),
         ("mcp", crate::workspace::mcp_root(workspace_dir)),
+        // Plugins are workspace-scoped state like the rest: the whole
+        // directory, its state files included (`.link-token`, the bridge state
+        // json), so a restore brings the plugin links back with the plugins.
+        ("plugins", crate::plugins::plugins_dir(workspace_dir)),
         ("deliver", crate::workspace::deliver_root(workspace_dir)),
         // The transcript's image payloads are files, not rows (see `db.rs`):
         // a backup that carried `chat.db` alone would restore rows whose
@@ -1544,6 +1549,36 @@ mod tests {
         // Keeping everything, or keeping zero, never deletes.
         assert!(prune_candidates(keys.clone(), &mine, 3).is_empty());
         assert!(prune_candidates(keys, &mine, 0).is_empty());
+    }
+
+    /// The archive carries every workspace-scoped state directory — the
+    /// workspace plugins included — and each entry sits under `<workspace>/.data`.
+    #[test]
+    fn workspace_backup_dirs_covers_plugins_under_data_root() {
+        let workspace = Path::new("E:/ai-chat");
+        let dirs = workspace_backup_dirs(workspace);
+        let names: Vec<&str> = dirs.iter().map(|(name, _)| *name).collect();
+        assert_eq!(
+            names,
+            vec![
+                "memory",
+                "todos",
+                "skills",
+                "scripts",
+                "mcp",
+                "plugins",
+                "deliver",
+                "attachments"
+            ]
+        );
+        let data_root = crate::workspace::data_root(workspace);
+        for (name, path) in &dirs {
+            assert_eq!(path, &data_root.join(*name), "unexpected path for {name}");
+        }
+        assert_eq!(
+            crate::plugins::plugins_dir(workspace),
+            data_root.join("plugins")
+        );
     }
 
     /// A database at `path` holding one history row with `text`.
