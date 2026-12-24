@@ -337,11 +337,17 @@ fn build_archive(app: &AppHandle, out: &Path) -> Result<(), String> {
 
 // ─── Delivery targets ────────────────────────────────────────────────────────
 
-/// Prefix and suffix of the archives this app writes. Pruning only ever
-/// deletes keys matching both, so another file that happens to live on the
-/// target is never touched.
+/// Prefix and suffix of the archives this app writes. Every archive also
+/// carries a workspace tag between them
+/// (`rabbit-chat-studio-<tag>-<stamp>.backup.zip`), so two workspaces sharing
+/// one target never list or prune each other's archives; pruning only ever
+/// deletes keys matching the current workspace's prefix and the suffix, so
+/// another file that happens to live on the target is never touched.
 const BACKUP_PREFIX: &str = "rabbit-chat-studio-";
 const BACKUP_SUFFIX: &str = ".backup.zip";
+
+/// Longest workspace slug allowed inside an archive name.
+const WORKSPACE_SLUG_MAX: usize = 40;
 
 /// Staging file for one export: `<app-data>/tmp/backup-<uuid>.zip`.
 fn staging_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -354,13 +360,92 @@ fn staging_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join(format!("backup-{}.zip", Uuid::new_v4())))
 }
 
-/// The archive name for one export. The timestamp sorts lexicographically, so
-/// "newest first" is a plain string sort on the key.
-fn backup_file_name() -> String {
+/// The archive-safe spelling of the workspace directory name: letters, digits
+/// (any script), `.`, `-` and `_` survive (ASCII lowercased); every other
+/// character collapses to one `-`; the result is trimmed and capped at
+/// [`WORKSPACE_SLUG_MAX`], and an empty name falls back to `workspace`.
+fn workspace_slug(workspace_dir: &Path) -> String {
+    let name = workspace_dir
+        .file_name()
+        .map(|name| name.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let mut slug = String::new();
+    for ch in name.chars() {
+        if ch.is_alphanumeric() || matches!(ch, '.' | '-' | '_') {
+            slug.push(ch);
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let capped: String = slug.chars().take(WORKSPACE_SLUG_MAX).collect();
+    let trimmed = capped.trim_matches('-');
+    if trimmed.is_empty() {
+        "workspace".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Six hex digits of FNV-1a over the normalised workspace path. It tells two
+/// workspaces with the same directory name apart (`E:\ai-chat` vs
+/// `D:\ai-chat`) on a shared target; the path is lowercased, `\` → `/` and
+/// trailing separators dropped first, so the same workspace hashes the same
+/// however the path is spelled.
+fn workspace_path_digest(workspace_dir: &Path) -> String {
+    let normalised = workspace_dir
+        .to_string_lossy()
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    let normalised = normalised.trim_end_matches('/');
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in normalised.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")[..6].to_string()
+}
+
+/// `<slug>-<digest>`: the part of the archive name that says which workspace
+/// the archive belongs to.
+fn workspace_tag(workspace_dir: &Path) -> String {
     format!(
-        "{BACKUP_PREFIX}{}{BACKUP_SUFFIX}",
+        "{}-{}",
+        workspace_slug(workspace_dir),
+        workspace_path_digest(workspace_dir)
+    )
+}
+
+/// The key prefix every archive of one workspace shares
+/// (`rabbit-chat-studio-<tag>-`). Listing and pruning are scoped to it.
+fn workspace_backup_prefix(workspace_dir: &Path) -> String {
+    format!("{BACKUP_PREFIX}{}-", workspace_tag(workspace_dir))
+}
+
+/// The archive name for one export: `<prefix><timestamp>.backup.zip`. The
+/// timestamp sorts lexicographically, so "newest first" is a plain string sort
+/// on the key.
+fn backup_file_name(prefix: &str) -> String {
+    format!(
+        "{prefix}{}{BACKUP_SUFFIX}",
         chrono::Local::now().format("%Y%m%d-%H%M%S")
     )
+}
+
+/// The default file name the titlebar menu's save dialog offers:
+/// `rabbit-chat-studio-<tag>.backup.zip` (no timestamp — the user picks the
+/// place, and may rename it).
+pub(crate) fn default_export_file_name(app: &AppHandle) -> String {
+    format!(
+        "{BACKUP_PREFIX}{}{BACKUP_SUFFIX}",
+        workspace_tag(&current_workspace_dir(app))
+    )
+}
+
+/// The live workspace directory (`AppState.workspace_dir`), cloned.
+fn current_workspace_dir(app: &AppHandle) -> PathBuf {
+    let state = app.state::<AppState>();
+    let dir = crate::util::lock_recover(&state.workspace_dir).clone();
+    dir
 }
 
 /// The backup settings currently saved.
@@ -449,35 +534,52 @@ async fn deliver_backup(
     let _ = fs::remove_file(&staging);
     let entry = delivered.map_err(|e| e.message())?;
     if let Some(keep) = keep {
-        prune_backups(storage, keep as usize).await;
+        // Prune only this workspace's archives: another workspace sharing the
+        // target keeps its own prefix and is never touched.
+        let prefix = workspace_backup_prefix(&current_workspace_dir(app));
+        prune_backups(storage, &prefix, keep as usize).await;
     }
     Ok(entry)
 }
 
-/// Delete the oldest archives beyond `keep` (best effort: the backup itself is
-/// already delivered, so a failed prune is only logged).
-async fn prune_backups(storage: &dyn crate::storage::StorageBackend, keep: usize) {
+/// The keys [`prune_backups`] would delete: the oldest archives of `prefix`
+/// beyond `keep`. Keys of another workspace (or of the old un-tagged naming
+/// scheme) do not start with `prefix` and are never candidates.
+fn prune_candidates(
+    keys: impl IntoIterator<Item = String>,
+    prefix: &str,
+    keep: usize,
+) -> Vec<String> {
+    if keep == 0 {
+        return Vec::new();
+    }
+    let mut own: Vec<String> = keys
+        .into_iter()
+        .filter(|key| key.starts_with(prefix) && key.ends_with(BACKUP_SUFFIX))
+        .collect();
+    own.sort();
+    if own.len() <= keep {
+        return Vec::new();
+    }
+    own[..own.len() - keep].to_vec()
+}
+
+/// Delete the oldest archives of `prefix` beyond `keep` (best effort: the
+/// backup itself is already delivered, so a failed prune is only logged).
+async fn prune_backups(storage: &dyn crate::storage::StorageBackend, prefix: &str, keep: usize) {
     if keep == 0 {
         return;
     }
-    let entries = match storage.list(BACKUP_PREFIX).await {
+    let entries = match storage.list(prefix).await {
         Ok(entries) => entries,
         Err(err) => {
             eprintln!("[backup] prune list failed: {}", err.message());
             return;
         }
     };
-    let mut keys: Vec<String> = entries
-        .into_iter()
-        .map(|entry| entry.key)
-        .filter(|key| key.starts_with(BACKUP_PREFIX) && key.ends_with(BACKUP_SUFFIX))
-        .collect();
-    keys.sort();
-    if keys.len() <= keep {
-        return;
-    }
-    for key in &keys[..keys.len() - keep] {
-        if let Err(err) = storage.delete(key).await {
+    let doomed = prune_candidates(entries.into_iter().map(|entry| entry.key), prefix, keep);
+    for key in doomed {
+        if let Err(err) = storage.delete(&key).await {
             eprintln!("[backup] prune delete '{key}' failed: {}", err.message());
         }
     }
@@ -538,7 +640,8 @@ async fn backup_to_target(
 ) -> Result<crate::storage::StorageEntry, String> {
     let cfg = backup_config(app);
     let storage = storage_for_config(app)?;
-    deliver_backup(app, storage.as_ref(), backup_file_name(), cfg.keep, announce).await
+    let prefix = workspace_backup_prefix(&current_workspace_dir(app));
+    deliver_backup(app, storage.as_ref(), backup_file_name(&prefix), cfg.keep, announce).await
 }
 
 // ─── Automatic backup ────────────────────────────────────────────────────────
@@ -725,10 +828,13 @@ pub struct BackupFileInfo {
 /// List the backups on the configured target, newest first.
 pub(crate) async fn list_backups(app: AppHandle) -> Result<Vec<BackupFileInfo>, String> {
     let storage = storage_for_config(&app)?;
-    let entries = storage.list(BACKUP_PREFIX).await.map_err(|e| e.message())?;
+    // Only this workspace's archives: another workspace sharing the target
+    // keeps its own prefix and is never listed here.
+    let prefix = workspace_backup_prefix(&current_workspace_dir(&app));
+    let entries = storage.list(&prefix).await.map_err(|e| e.message())?;
     let mut files: Vec<BackupFileInfo> = entries
         .into_iter()
-        .filter(|entry| entry.key.ends_with(BACKUP_SUFFIX))
+        .filter(|entry| entry.key.starts_with(&prefix) && entry.key.ends_with(BACKUP_SUFFIX))
         .map(|entry| BackupFileInfo {
             key: entry.key,
             size: entry.size,
@@ -1351,6 +1457,93 @@ mod tests {
 
         // A clock that jumped backwards must not make it due (saturating_sub).
         assert!(!auto_backup_due(1_000, 9_999, Some(1)));
+    }
+
+    /// The workspace part of an archive name: a readable slug plus a path
+    /// digest that keeps same-named workspaces apart.
+    #[test]
+    fn workspace_tag_is_readable_and_path_specific() {
+        assert_eq!(workspace_slug(Path::new("/work/ai-chat")), "ai-chat");
+        assert_eq!(workspace_slug(Path::new("/work/我的项目")), "我的项目");
+        assert_eq!(workspace_slug(Path::new("/work/My Project!")), "my-project");
+        assert_eq!(workspace_slug(Path::new("/work/a  b__c.d")), "a-b__c.d");
+        // No usable characters, or no directory name at all: the fallback.
+        assert_eq!(workspace_slug(Path::new("/work/!!!")), "workspace");
+        assert_eq!(workspace_slug(Path::new("/")), "workspace");
+        // Long names are capped.
+        let long = "x".repeat(80);
+        assert_eq!(
+            workspace_slug(Path::new(&format!("/work/{long}"))).chars().count(),
+            WORKSPACE_SLUG_MAX
+        );
+
+        // Same folder name, different path: different tag.
+        assert_ne!(
+            workspace_tag(Path::new("E:/ai-chat")),
+            workspace_tag(Path::new("D:/ai-chat"))
+        );
+        // Same path spelled differently (case, trailing slash): same tag.
+        assert_eq!(
+            workspace_tag(Path::new("E:/ai-chat")),
+            workspace_tag(Path::new("e:/AI-CHAT/"))
+        );
+        // The digest itself ignores the separator spelling.
+        assert_eq!(
+            workspace_path_digest(Path::new("E:\\ai-chat")),
+            workspace_path_digest(Path::new("e:/AI-CHAT/"))
+        );
+        assert_eq!(workspace_path_digest(Path::new("E:/ai-chat")).len(), 6);
+
+        // The prefix carries the tag and keeps the app prefix + separator.
+        let prefix = workspace_backup_prefix(Path::new("E:/ai-chat"));
+        assert!(prefix.starts_with("rabbit-chat-studio-ai-chat-"));
+        assert!(prefix.ends_with('-'));
+    }
+
+    /// The archive name is `<workspace prefix><timestamp>.backup.zip`.
+    #[test]
+    fn backup_file_name_carries_the_workspace_prefix() {
+        let prefix = workspace_backup_prefix(Path::new("E:/ai-chat"));
+        let name = backup_file_name(&prefix);
+        assert!(name.starts_with(&prefix));
+        assert!(name.ends_with(BACKUP_SUFFIX));
+        // prefix + YYYYMMDD-HHMMSS (15 chars) + suffix
+        assert_eq!(name.len(), prefix.len() + 15 + BACKUP_SUFFIX.len());
+        let stamp = &name[prefix.len()..name.len() - BACKUP_SUFFIX.len()];
+        assert!(
+            stamp.chars().enumerate().all(|(index, ch)| {
+                if index == 8 {
+                    ch == '-'
+                } else {
+                    ch.is_ascii_digit()
+                }
+            }),
+            "unexpected stamp: {stamp}"
+        );
+    }
+
+    /// Pruning only ever considers the current workspace's prefix: another
+    /// workspace's archives (and old un-tagged names) are left alone.
+    #[test]
+    fn prune_candidates_only_touches_the_current_workspace() {
+        let mine = workspace_backup_prefix(Path::new("E:/ai-chat"));
+        let other = workspace_backup_prefix(Path::new("D:/ai-chat"));
+        let keys = vec![
+            format!("{mine}20261220-100000{BACKUP_SUFFIX}"),
+            format!("{mine}20261221-100000{BACKUP_SUFFIX}"),
+            format!("{mine}20261222-100000{BACKUP_SUFFIX}"),
+            format!("{other}20261201-100000{BACKUP_SUFFIX}"),
+            format!("rabbit-chat-studio-20261201-100000{BACKUP_SUFFIX}"),
+            "rabbit-chat-studio-notes.txt".to_string(),
+        ];
+        let doomed = prune_candidates(keys.clone(), &mine, 2);
+        assert_eq!(
+            doomed,
+            vec![format!("{mine}20261220-100000{BACKUP_SUFFIX}")]
+        );
+        // Keeping everything, or keeping zero, never deletes.
+        assert!(prune_candidates(keys.clone(), &mine, 3).is_empty());
+        assert!(prune_candidates(keys, &mine, 0).is_empty());
     }
 
     /// A database at `path` holding one history row with `text`.

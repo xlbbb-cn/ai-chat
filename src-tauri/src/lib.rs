@@ -1077,7 +1077,7 @@ pub fn run() {
                     .dialog()
                     .file()
                     .add_filter("Backup", &["zip"])
-                    .set_file_name("rabbit-chat-studio.backup.zip")
+                    .set_file_name(backup::default_export_file_name(app))
                     .blocking_save_file()
                 {
                     if let Some(backup_path) = path.into_path().ok() {

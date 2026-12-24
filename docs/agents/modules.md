@@ -257,7 +257,9 @@ src-tauri/
   src/backup.rs           # backup archive (zip layout, staging) + delivery to the
                           #   configured storage target, prune, import/restore, the
                           #   automatic backup scheduler (backup.auto_hours, state in
-                          #   <app-data>/backup-auto.json, backup_auto_status)
+                          #   <app-data>/backup-auto.json, backup_auto_status);
+                          #   workspace-tagged archive names (slug + path hash6),
+                          #   list/prune scoped to the current workspace's prefix
   src/agents.rs            # sub-agents, orchestration, missions
   src/db/                  # SQLite, split by concern (paths stay `crate::db::…`):
     mod.rs                 #   connection open (WAL, busy timeout, lock), schema + its verifier
