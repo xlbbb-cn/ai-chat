@@ -39,7 +39,6 @@ See [Quick Start](Quick-Start) for the full first-run walkthrough.
 | Memory, todos, delayed timers | [Memory, Todos and Timers](Memory-Todos-and-Timers) |
 | Add MCP servers | [MCP Servers](MCP-Servers) |
 | Install a plugin so a local long-running program becomes a model tool | [Plugins](Plugins) |
-| Reuse methods and scripts across workspaces (global experience packages) | [Skills](Skills#experience-packages-cross-workspace) |
 | Configure LLM / CLI / cloud sub-agents, mission bus and planner takeover | [Sub-Agents](Sub-Agents) |
 | System prompt, context compression, reasoning | [Prompts and Context](Prompts-and-Context) |
 | Palette, chat background, glass, notification card | [Interface and Chat](Interface-and-Chat) |

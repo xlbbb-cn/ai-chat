@@ -172,7 +172,6 @@ pub(super) async fn handle_file_actions(
     mission_id: Option<&str>,
     session_id: Option<&str>,
     call_id: Option<&str>,
-    self_evolution: bool,
     cancel: Option<&std::sync::Arc<std::sync::atomic::AtomicBool>>,
 ) -> ToolResult {
     if args["action"].as_str().unwrap_or("") == "read" {
@@ -184,7 +183,6 @@ pub(super) async fn handle_file_actions(
             mission_id,
             session_id,
             call_id,
-            self_evolution,
         )
         .await;
     }
@@ -213,7 +211,6 @@ async fn read_action(
     mission_id: Option<&str>,
     session_id: Option<&str>,
     call_id: Option<&str>,
-    self_evolution: bool,
 ) -> ToolResult {
     let path_str = args["path"].as_str().unwrap_or("");
     let root_dir = workspace_dir.to_path_buf();
@@ -257,22 +254,7 @@ async fn read_action(
                         locks.record_read_by(&writer, &p);
                         ToolResult::output(truncate_tool_output(text))
                     }
-                    Err(err) => {
-                        // Program-side resolution: the experience registry
-                        // answers by extension/magic bytes, so this never
-                        // depends on the model guessing.
-                        let hint = if self_evolution {
-                            super::experience::unsupported_hint(app, &p)
-                        } else {
-                            None
-                        };
-                        match hint {
-                            Some(hint) => {
-                                ToolResult::error(format!("Error reading file: {err}\n\n{hint}"))
-                            }
-                            None => ToolResult::error(format!("Error reading file: {}", err)),
-                        }
-                    }
+                    Err(err) => ToolResult::error(format!("Error reading file: {}", err)),
                 };
             }
 

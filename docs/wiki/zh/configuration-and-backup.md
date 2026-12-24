@@ -197,7 +197,6 @@ mcp_servers.json        MCP 服务器
 sub_agents.json         子智能体 + 编排
 agents/...              `llm` 智能体定义（应用级，Markdown）
 backgrounds/...         聊天区背景照片（应用级）
-experiences/...         全局经验包（应用级，`guide.md` + 可选的 skill/scripts/mcp/plugin 部件）
 workspace/memory/...    当前工作区记忆
 workspace/todos/...     当前工作区待办
 workspace/skills/...    当前工作区技能
@@ -221,11 +220,10 @@ chat.db                 SQLite 快照（VACUUM INTO）
 1. 读取并应用 `config.json`（可能切换工作区）；
 2. 写入 `sub_agents.json`；
 3. **合并 `agents/**/*.md`** 到应用级 `agents/` 库（完全相同的文件不动）；
-4. 合并 `experiences/`（应用级全局经验包，同名 slug 覆盖，旧副本留 `.bak.n`）；
-5. 恢复 `backgrounds/`（替换整个目录），让 `config.json` 里的背景路径继续有效；
-6. 把 `workspace/memory`、`workspace/todos`、`workspace/skills`、`workspace/scripts`、`workspace/mcp`、`workspace/mcp.conf` 恢复到**当前**工作区的 `.data`；
-7. 恢复 `workspace/skills.status`；
-8. **替换 `chat.db`**。包里的快照先写到运行中数据库旁边的暂存文件，在那里打开一次——旧版本写下的数据库就是在这一步升到当前 schema——然后才换进 `<工作区>/.data/chat.db`。被替换掉的那份留在旁边名为 `chat.before-restore-<时间戳>.db`：恢复是整份历史换掉，这份副本是唯一的退路。界面上的对话会重新开始，因为它属于刚刚被换掉的那个数据库。
+4. 恢复 `backgrounds/`（替换整个目录），让 `config.json` 里的背景路径继续有效；
+5. 把 `workspace/memory`、`workspace/todos`、`workspace/skills`、`workspace/scripts`、`workspace/mcp`、`workspace/mcp.conf` 恢复到**当前**工作区的 `.data`；
+6. 恢复 `workspace/skills.status`；
+7. **替换 `chat.db`**。包里的快照先写到运行中数据库旁边的暂存文件，在那里打开一次——旧版本写下的数据库就是在这一步升到当前 schema——然后才换进 `<工作区>/.data/chat.db`。被替换掉的那份留在旁边名为 `chat.before-restore-<时间戳>.db`：恢复是整份历史换掉，这份副本是唯一的退路。界面上的对话会重新开始，因为它属于刚刚被换掉的那个数据库。
 
 包里 `chat.db` 打不开时（下载被截断，或这份库当前版本迁移不了），导入会返回这个错误而不是替换：上面第 6 步的目录已经恢复，但运行中的数据库一点没动。更早的备份包本来就没有 `chat.db`，那种情况历史原样保留。
 
@@ -239,7 +237,7 @@ chat.db                 SQLite 快照（VACUUM INTO）
 
 ```text
 <应用数据>/                    → config.json、mcp_servers.json、sub_agents.json、
-                                 agents/、backgrounds/、experiences/、
+                                 agents/、backgrounds/、
                                  shadow/
 <工作区>/.data/                → chat.db、memory/、todos/、skills/、skills.status、
                                  timers.json、scripts/、mcp/、mcp.conf、plugins/

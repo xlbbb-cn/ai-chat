@@ -31,11 +31,12 @@ use super::{Args, Caller, Level, MethodInfo};
 /// everything that rewrites the app's configuration / workspace / backups /
 /// update / plugin packages, and everything that writes the capability
 /// catalogue the model loads on its next turn (skills, sub-agents, MCP servers,
-/// experiences, agent probes) — a plugin writing those would be feeding the
+/// agent probes) — a plugin writing those would be feeding the
 /// model's prompt from the side. `get_plugin_events` is here because
 /// `drain: true` empties the *model's* event queue, and the two
 /// `convert_*_mention` commands need a `Channel<T>` with no other end over the
-/// bus.
+/// bus. `call_plugin_page_tool` names its plugin in an argument, so bridging it
+/// would let one plugin reach another plugin's tools.
 pub const HARD_DENY: &[&str] = &[
 //__DENY__
 ];
@@ -394,7 +395,6 @@ mod tests {
     fn one_row_is_capped_on_a_character_boundary() {
         let long: String = "你".repeat(HISTORY_MAX_CONTENT_BYTES / 3 + 10);
         let mut records = vec![row(1, &long), row(2, "short")];
-        let args = Args::new(serde_json::json!({}));
         let mut capped = 0;
         for r in &mut records {
             if cap_bytes(&mut r.content, HISTORY_MAX_CONTENT_BYTES) {

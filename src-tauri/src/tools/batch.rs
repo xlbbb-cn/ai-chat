@@ -80,7 +80,7 @@ pub(crate) fn call_mode(name: &str, args: &Value, is_mcp: bool) -> CallMode {
         // Everything else mutates round state (`use_skill`), a per-session
         // file another call may read-modify-write (`memory`, `todos`), the
         // timer registry, the mission database or the tool registry
-        // (`background_task`, `mcp_self`, `skill_merge`, `experience`).
+        // (`background_task`, `mcp_self`, `skill_merge`).
         _ => CallMode::Barrier,
     }
 }
@@ -225,7 +225,6 @@ mod tests {
             "background_task",
             "mcp_self",
             "skill_merge",
-            "experience",
             "add_task",
             "update_task_status",
             "get_active_tasks",

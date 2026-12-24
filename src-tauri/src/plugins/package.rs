@@ -13,9 +13,8 @@
 //! `<workspace>/.data/plugin-backups/<id>-<stamp>/` instead of being deleted,
 //! and every failure after the first write rolls the folder back.
 //!
-//! An experience package's `plugin/` part is the same payload as a folder, so
-//! [`install_dir`] runs it through the identical pipeline (staging, loader
-//! verification, backup, rollback) — one installer, two sources.
+//! Every import runs the same pipeline: staging, loader verification, backup,
+//! rollback.
 
 use super::{
     config, load_plugins, plugin_view, plugins_dir, slugify_segment, Plugin, PluginManifest,
@@ -85,8 +84,8 @@ pub struct PluginImportReport {
     pub replaced: Option<String>,
     /// What the runtime check found after the files landed: the interpreter the
     /// manifest asks for and the dependencies the folder declares, installed.
-    /// `None` when the import ran without an app-data environment (the
-    /// experience-package path prepares on its own) or nothing was checked.
+    /// `None` when the import ran without an app-data environment or nothing
+    /// was checked.
     #[serde(default)]
     pub runtime: Option<RuntimeReport>,
 }
@@ -211,39 +210,6 @@ fn exportable_settings_in(
     match serde_yaml::to_string(&serde_json::Value::Object(values)) {
         Ok(text) => (Some(text), removed, None),
         Err(err) => (None, removed, Some(format!("serialize settings: {err}"))),
-    }
-}
-
-/// Apply the export's settings rules to a payload folder that was copied rather
-/// than zipped — an experience package's `plugin/` part is shared exactly like an
-/// export, so it must not carry a value the schema marks `secret`.
-///
-/// Judged from the payload alone (its own schema file), so it works for a folder
-/// that is not loaded in this workspace: `pack` and `distill` both need that.
-/// `schema_file` is what the manifest names, `None` for the default. Returns the
-/// line for the report, `None` when there was nothing to do.
-pub fn strip_settings(payload: &Path, schema_file: Option<&str>) -> Result<Option<String>, String> {
-    let values = payload.join(config::VALUES_FILE);
-    if !values.is_file() {
-        return Ok(None);
-    }
-    let (kept, removed, note) =
-        exportable_settings_in(payload, schema_file.unwrap_or(config::SCHEMA_FILE));
-    match kept {
-        Some(text) => {
-            fs::write(&values, text).map_err(|err| format!("write {}: {err}", values.display()))?;
-            Ok(Some(match removed {
-                0 => format!("settings carried in `{}`", config::VALUES_FILE),
-                count => format!("{count} secret setting(s) removed from `{}`", config::VALUES_FILE),
-            }))
-        }
-        None => {
-            let _ = fs::remove_file(&values);
-            let why = note.unwrap_or_else(|| {
-                format!("nothing left in `{}` that is not a secret", config::VALUES_FILE)
-            });
-            Ok(Some(format!("settings left out of the package: {why}")))
-        }
     }
 }
 
@@ -580,113 +546,12 @@ pub fn import_plugin(workspace: &Path, source: &Path) -> Result<PluginImportRepo
     install_staged(workspace, &staging, &id, files, bytes, true)
 }
 
-/// Install a plugin folder that is already on disk — the shape an experience
-/// package carries as its `plugin/` part.
-///
-/// Same rules as a zip import: the payload is copied to a staging folder first
-/// (dependency noise excluded), the id comes from the manifest, the loader has
-/// the last word, and the copy this one replaces is moved to
-/// `<workspace>/.data/plugin-backups/`.
-pub fn install_dir(
-    workspace: &Path,
-    source: &Path,
-    overwrite: bool,
-) -> Result<PluginImportReport, String> {
-    if !source.join(MANIFEST_FILE).is_file() {
-        return Err(format!(
-            "{} carries no {MANIFEST_FILE}",
-            source.display()
-        ));
-    }
-    let Some(id) = dir_plugin_id(source) else {
-        return Err(format!(
-            "{MANIFEST_FILE} declares no usable id (set `id`, or `name`)"
-        ));
-    };
-    let staging = staging_root(workspace)?;
-    let copied = copy_payload(source, &staging).and_then(|counts| {
-        check_staged(&staging, &id)?;
-        Ok(counts)
-    });
-    let (files, bytes) = match copied {
-        Ok(counts) => counts,
-        Err(err) => {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(err);
-        }
-    };
-    install_staged(workspace, &staging, &id, files, bytes, overwrite)
-}
-
-/// The id a plugin *folder* installs as: the manifest's `id`, else its `name`.
-pub fn dir_plugin_id(dir: &Path) -> Option<String> {
-    let text = fs::read_to_string(dir.join(MANIFEST_FILE)).ok()?;
-    let manifest: PluginManifest = serde_json::from_str(&text).ok()?;
-    for candidate in [manifest.id.as_str(), manifest.name.as_str()] {
-        let id = slugify_segment(candidate);
-        if !id.is_empty() {
-            return Some(id);
-        }
-    }
-    None
-}
-
-/// The settings schema a plugin *folder* names (the default when it names none).
-pub fn dir_schema_file(dir: &Path) -> Option<String> {
-    let text = fs::read_to_string(dir.join(MANIFEST_FILE)).ok()?;
-    let manifest: PluginManifest = serde_json::from_str(&text).ok()?;
-    Some(manifest.schema_file().to_string())
-}
-
 /// A private folder beside the plugins, so a half-written payload is never
 /// visible to the loader.
 fn staging_root(workspace: &Path) -> Result<PathBuf, String> {
     let staging = backup_root(workspace).join(format!(".staging-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&staging).map_err(|err| format!("create {}: {err}", staging.display()))?;
     Ok(staging)
-}
-
-/// Copy a plugin folder's payload into `staging`; returns `(files, bytes)`.
-///
-/// The same rules the archive path applies: dependency folders and hidden
-/// entries never travel, and the caps are enforced while copying rather than
-/// after a folder has already filled the disk.
-pub(crate) fn copy_payload(source: &Path, staging: &Path) -> Result<(usize, u64), String> {
-    let mut sources: Vec<PathBuf> = Vec::new();
-    // The archive path reports what it left out; the folder copy does not.
-    let mut skipped_names = Vec::new();
-    collect_files(source, "", &mut sources, &mut skipped_names)?;
-    if sources.len() > MAX_PACKAGE_FILES {
-        return Err(format!(
-            "the plugin folder holds {} files; a package carries at most {MAX_PACKAGE_FILES}",
-            sources.len()
-        ));
-    }
-    let mut files = 0usize;
-    let mut bytes = 0u64;
-    for path in sources {
-        let relative = path
-            .strip_prefix(source)
-            .map_err(|err| format!("{}: {err}", path.display()))?;
-        let target = staging.join(relative);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|err| format!("create {}: {err}", parent.display()))?;
-        }
-        bytes += fs::copy(&path, &target)
-            .map_err(|err| format!("copy {}: {err}", path.display()))?;
-        if bytes > MAX_PACKAGE_BYTES {
-            return Err(format!(
-                "the plugin folder holds more than {} MB",
-                MAX_PACKAGE_BYTES / (1024 * 1024)
-            ));
-        }
-        files += 1;
-    }
-    if !staging.join(MANIFEST_FILE).is_file() {
-        return Err(format!("the folder carries no {MANIFEST_FILE}"));
-    }
-    Ok((files, bytes))
 }
 
 /// Move a validated staging folder into place as `<workspace>/.data/plugins/<id>`.

@@ -158,7 +158,7 @@ src-tauri/
                            #     (bash/sh), fs.rs
   src/events.rs            # event-name constants + payload structs (push IPC contract)
   src/ipc/                 # thin #[tauri::command] layer, one module per domain
-    app.rs config.rs chat.rs evolution.rs history.rs skills.rs experiences.rs
+    app.rs config.rs chat.rs evolution.rs history.rs skills.rs
     import.rs            #   the Skills / Sub Agents import page's two commands
     mcp.rs agents.rs tools.rs workspace.rs update.rs figures.rs notify.rs
     security.rs

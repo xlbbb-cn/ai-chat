@@ -386,7 +386,6 @@ const DREAM_PHASE_KEYS = {
  */
 const EMPTY_TIP_KEYS = [
   "app.tip.organizeMemory",
-  "app.tip.archiveExperience",
   "app.tip.skills",
   "app.tip.subAgents",
   "app.tip.fileMentions",

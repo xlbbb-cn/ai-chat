@@ -197,7 +197,6 @@ mcp_servers.json        MCP servers
 sub_agents.json         sub-agents + orchestration
 agents/...              `llm` agent definitions (app-wide, Markdown)
 backgrounds/...         chat background photo (app-wide)
-experiences/...         global experience packages (app-wide: `guide.md` + optional skill/scripts/mcp/plugin parts)
 workspace/memory/...    current workspace memory
 workspace/todos/...     current workspace todos
 workspace/skills/...    current workspace skills
@@ -221,11 +220,10 @@ Import:
 1. reads and applies `config.json` (which may switch the workspace);
 2. writes `sub_agents.json`;
 3. **merges `agents/**/*.md`** into the app-global `agents/` store (an identical file is left untouched);
-4. merges `experiences/` (app-wide packages; a same-slug folder is replaced, the old copy kept as `.bak.n`);
-5. restores `backgrounds/` (replacing the folder) so the background path in `config.json` still resolves;
-6. restores `workspace/memory`, `workspace/todos`, `workspace/skills`, `workspace/scripts`, `workspace/mcp` and `workspace/mcp.conf` into the **current** workspace's `.data`;
-7. restores `workspace/skills.status`;
-8. **replaces `chat.db`**. The archive's snapshot is written to a staging file beside the live database and opened there first — that is where a database written by an older version is migrated up to the current schema — and only then swapped in for `<workspace>/.data/chat.db`. The database it replaces is kept next to it as `chat.before-restore-<timestamp>.db`: a restore replaces the whole history, and that copy is the only way back. The conversation on screen starts over, because it belonged to the database that just went away.
+4. restores `backgrounds/` (replacing the folder) so the background path in `config.json` still resolves;
+5. restores `workspace/memory`, `workspace/todos`, `workspace/skills`, `workspace/scripts`, `workspace/mcp` and `workspace/mcp.conf` into the **current** workspace's `.data`;
+6. restores `workspace/skills.status`;
+7. **replaces `chat.db`**. The archive's snapshot is written to a staging file beside the live database and opened there first — that is where a database written by an older version is migrated up to the current schema — and only then swapped in for `<workspace>/.data/chat.db`. The database it replaces is kept next to it as `chat.before-restore-<timestamp>.db`: a restore replaces the whole history, and that copy is the only way back. The conversation on screen starts over, because it belonged to the database that just went away.
 
 An archive whose `chat.db` cannot be opened — a truncated download, or a file this build cannot migrate — returns that error instead of swapping: the folders from step 6 are already in place, but the running database is left untouched. Archives written before the database was part of the export simply carry no `chat.db`, and the history is left as it is.
 
@@ -239,7 +237,7 @@ The most reliable method is to quit the app and copy both locations:
 
 ```text
 <app data>/                     → config.json, mcp_servers.json, sub_agents.json,
-                                  agents/, backgrounds/, experiences/,
+                                  agents/, backgrounds/,
                                   shadow/
 <workspace>/.data/              → chat.db, memory/, todos/, skills/, skills.status,
                                   timers.json, scripts/, mcp/, mcp.conf, plugins/

@@ -291,9 +291,7 @@ pub fn self_evolution_skill_root(
 ///
 /// The audience decides which capabilities the text may name: the main chat
 /// owns `use_skill` and `mcp_self` (a sub-agent calling either only earns an
-/// unknown-tool error), while the `experience` tool is handed to both — so the
-/// sub-agent variant routes the installed parts through `file_actions` /
-/// `run_shell` instead. `memory_hint` must mirror the request pipeline
+/// unknown-tool error). `memory_hint` must mirror the request pipeline
 /// (`config.memory_hint` for the main chat, always `false` for sub-agents),
 /// because the text states that matched titles are prepended to the user
 /// message.
@@ -309,15 +307,8 @@ pub fn self_evolution_prompt(
 
     // Only describe what this audience can actually call: an agent holding a
     // bare `file_actions` + `run_shell` set used to receive the whole
-    // experience-package and evolution-memory contract (~2.5k characters) for
-    // tools it does not have.
+    // evolution-memory contract (~2.5k characters) for tools it does not have.
     let has_memory = tools.iter().any(|tool| tool == "memory");
-    let has_experience = tools.iter().any(|tool| tool == "experience");
-    let store_clause = if has_experience {
-        ", apart from the experience store described below"
-    } else {
-        ""
-    };
 
     let opener = if for_sub_agent {
         "SELF-EVOLUTION: this workspace is self-evolving and you may edit skills yourself — \
@@ -334,28 +325,6 @@ pub fn self_evolution_prompt(
         "A skill is a folder containing `skill.md`: YAML frontmatter with `name` and \
          `description`, then the instructions that `use_skill` loads into the conversation."
     };
-
-    // ── EXPERIENCE PACKAGES: the run-them part depends on the audience ──────
-    let experience_run = if for_sub_agent {
-        "then run what it placed with your ordinary tools: read the skill part with \
-         `file_actions` (`./.data/skills/<slug>/skill.md`), run the scripts with `run_shell` \
-         (`.data/scripts` is on the child `PATH`); the MCP part needs the main agent's \
-         `mcp_self`, so report that starting the server belongs to the main agent."
-    } else {
-        "then use the ordinary tools on what it placed: `use_skill` for the skill, `run_shell` \
-         for the scripts in `.data/scripts` (that directory is on the child `PATH`), `mcp_self` \
-         for the server."
-    };
-
-    // The plugin part is the one `install` leaves running, so both audiences are
-    // told to call its tools instead of starting anything themselves.
-    let experience_plugin = "The `plugin/` part is the exception: `install` resolves the \
-        interpreter its manifest asks for through the app-data environment, installs what its \
-        `requirements.txt` / `package.json` declares and starts the instances, so \
-        `plugin_<id>_<tool>` answers in the same turn (`prepare_env: false` only reports those \
-        commands, `start: false` leaves them stopped). A report line starting with `Not ready` \
-        means the folder is installed but cannot start: fix what it names, then `plugin` action \
-        `start`.";
 
     // The hint claim must agree with the request pipeline: with `memory_hint`
     // off, no titles are prepended and the text must not say they are. What the
@@ -390,7 +359,7 @@ pub fn self_evolution_prompt(
         "{opener}\
          The one skill directory is `{}` (workspace-relative: `./.data/skills`); there is no \
          second one — do not create or look for it, and never reference app-data paths or any \
-         path outside the workspace root{store_clause}.\n\
+          path outside the workspace root.\n\
          Edit with `file_actions` and workspace-relative `./.data/skills/...` paths: `mkdir` a \
          skill folder, `write`/`patch` its `skill.md`, `move`/`rename` to reorganise, `delete` to \
          remove. {skill_shape} Every mutation creates a \
@@ -412,21 +381,6 @@ pub fn self_evolution_prompt(
              credentials in a script; the tool description carries the protocol and the workflow.\n\n\
              ",
         );
-    }
-
-    if has_experience {
-        out.push_str(&format!(
-            "EXPERIENCE PACKAGES (global, app-data top level): `experience` reaches \
-         `<app_data>/experiences/<slug>/` — a portable folder with a `guide.md` plus optional \
-         `skill/`, `scripts/`, `mcp/` and `plugin/` parts, and it survives every workspace switch. \
-         `search` before re-solving a familiar problem from scratch, `load` to read the method, \
-         `install` to copy the parts into this workspace — {experience_run} {experience_plugin} \
-         `pack` snapshots workspace artifacts into a package (`skill`, `scripts`, `mcp`, \
-         `plugin`), `distill` folds several into one, `forget` archives one. Matchers are \
-         program-side (`ext:docx`, `magic:504b0304:word/`, `mime:…`, `name:…`, `tag:…`). \
-         `requires` lists what the machine needs — for anything but a plugin's own declared \
-         dependencies, installing it is your job and nothing runs a probe to find out.\n\n",
-        ));
     }
 
     if has_memory {
@@ -974,8 +928,8 @@ mod tests {
 
     /// The self-evolution block must only describe tools its audience actually
     /// holds: a sub-agent with a bare file/shell set used to be handed the
-    /// whole experience + evolution-memory contract (~2.5k characters) for
-    /// tools it cannot call, on every task's first request.
+    /// whole evolution-memory contract (~2.5k characters) for tools it cannot
+    /// call, on every task's first request.
     #[test]
     fn self_evolution_prompt_describes_only_the_tools_the_audience_holds() {
         let root = Path::new("E:/ws");
@@ -984,20 +938,11 @@ mod tests {
         let text = self_evolution_prompt(Some(root), true, false, &bare);
         assert!(text.starts_with("SELF-EVOLUTION"));
         assert!(text.contains("`./.data/skills`"));
-        assert!(!text.contains("EXPERIENCE PACKAGES"));
         assert!(!text.contains("EVOLUTION MEMORY"));
         assert!(!text.contains("TRUST CALIBRATION"));
-        // The dangling pointer to a section that is not there must be gone too.
-        assert!(!text.contains("experience store described below"));
 
-        let full = [
-            "memory".to_string(),
-            "experience".to_string(),
-            "file_actions".to_string(),
-        ];
+        let full = ["memory".to_string(), "file_actions".to_string()];
         let text = self_evolution_prompt(Some(root), false, true, &full);
-        assert!(text.contains("EXPERIENCE PACKAGES"));
-        assert!(text.contains("experience store described below"));
         assert!(text.contains("EVOLUTION MEMORY"));
         assert!(text.contains("TRUST CALIBRATION"));
         assert!(text.contains("ARCHIVING MEMORY INTO A SKILL"));

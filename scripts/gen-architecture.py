@@ -274,7 +274,7 @@ BANDS = [
                  ("files.rs", "llm 型 agent 的 markdown 定义 + index.yaml", "n"),
                  ("mbus.rs", "进程内 pub/sub 任务总线", "n"),
                  ("supervisor.rs", "事件驱动监督者 · 最多 10 次激活", "n"),
-                 ("exchange.rs", ".data/tmp 交付物交换区", "n"),
+                 ("exchange.rs", "子代理交换区 .data/tmp/agents", "n"),
              ]),
          ]),
     dict(num="07", name="能力层", path="独立模块",
@@ -299,11 +299,11 @@ BANDS = [
                  ("todos/", "任务清单", "n"),
                  ("timers.json", "未到点的 delay timer", "n"),
              ]),
-             ("工作区 · 技能与交付", [
+             ("工作区 · 技能与交换区", [
                  ("skills/ + skills.status", "技能唯一根 + 启用状态", "n"),
                  ("scripts/", "run_cmd 脚本库", "n"),
                  ("mcp/ + mcp.conf", "自建 MCP 服务器", "n"),
-                 ("tmp/", "交付物交换区 · 永久保留", "n"),
+                 ("tmp/agents/", "子代理交换区 · 中转，随会话删除", "n"),
              ]),
              ("应用数据", [
                  ("config.json", "30 个配置字段", "n"),
@@ -590,15 +590,15 @@ def diagram_agents():
           f'style="font-family:inherit">ask_main_agent · 子智能体回问主模型</text>')
 
     # F — exchange area
-    card(CX - mw / 2, mw, yF, ".data/tmp/<batch>/<task>/", "交付物按任务分目录落地 · 永久保留")
+    card(CX - mw / 2, mw, yF, ".data/tmp/agents/<session-id>/<batch-id>/", "子代理交换区 · 中转，不是交付副本")
     merge([x + bw / 2 for x in bxs], yE + CHH / 2, CX, yF - CHH / 2)
 
     # G — report
     card(CX - mw / 2, mw, yG, "MissionReport", "文件清单 + 摘要 → 主智能体用 file_actions 读取")
     fan(CX, yF + CHH / 2, [CX], yG - CHH / 2)
 
-    s.text(nx, yF + 4, "交付物不进 profile 备份", 11, "var(--c-muted)")
-    s.text(nx, yF + 22, "⋯ 应用菜单可打开该目录", 11, "var(--c-muted)")
+    s.text(nx, yF + 4, "交换区不进 profile 备份", 11, "var(--c-muted)")
+    s.text(nx, yF + 22, "⋯ 应用菜单可打开 .data/tmp", 11, "var(--c-muted)")
 
     s.h = yG + CHH / 2 + 26
     return s.render()
@@ -1041,9 +1041,9 @@ def build_html(d1, d2, d3):
 
   <section id="agents">
     <div class="sec-head"><span class="sec-num">03</span><h2>子智能体编排</h2></div>
-    <p class="sec-note">规划器把一条请求拆成若干 Task，交给三类后端并行执行；交付物走
-      <code style="font-family:var(--mono);font-size:12px">.data/tmp</code>
-      而不是塞进答案，监督者只在旁边观察、不碰文件。</p>
+    <p class="sec-note">规划器把一条请求拆成若干 Task，交给三类后端并行执行；交换文件走
+      <code style="font-family:var(--mono);font-size:12px">.data/tmp/agents</code>
+      这个中转区，而不是塞进答案，监督者只在旁边观察、不碰文件。</p>
     <p class="figure-hint">左右滑动查看完整架构图</p>
     <div class="figure" role="region" aria-label="子智能体编排图，可横向滚动" tabindex="0">
 {d3}
@@ -1079,7 +1079,7 @@ def build_html(d1, d2, d3):
 <b>skills.status</b>       <span class="cm"># 启用状态的唯一真源</span>
 <b>scripts/</b>            <span class="cm"># run_cmd 脚本库（审批 + 预览）</span>
 <b>mcp/ + mcp.conf</b>     <span class="cm"># 自建 MCP 服务器</span>
-<b>tmp/&lt;batch&gt;/&lt;task&gt;/</b>  <span class="cm"># 子智能体交付物，永久保留</span>
+<b>tmp/agents/&lt;sid&gt;/&lt;batch&gt;/</b>  <span class="cm"># 子智能体交换区，随会话删除</span>
 <b>timers.json</b>         <span class="cm"># 未到点的 delay timer</span></pre>
       </div>
     </div>
@@ -1117,8 +1117,10 @@ def build_html(d1, d2, d3):
            记录仍留在 <code>skills.status</code>，只是不再进模型。</p>
       </div>
       <div class="rule">
-        <h3>交付物不清理</h3>
-        <p><code>.data/tmp</code> 永久保留，且刻意不进应用状态备份——它是交换区，不是状态。</p>
+        <h3>交换区不清理</h3>
+        <p><code>.data/tmp</code> 刻意不进应用状态备份——它是暂存区，不是状态；直接放在
+           <code>tmp/</code> 的粘贴文件 24 小时后被扫掉，<code>agents/</code> 下的批次在子目录里，
+           扫不到，随会话删除。</p>
       </div>
       <div class="rule">
         <h3>单实例 + shadow 窗口</h3>

@@ -392,7 +392,6 @@ pub async fn execute_tool(
                 mission_id,
                 session_id,
                 call_id,
-                config.self_evolution_mode,
                 cancel,
             )
             .await
@@ -594,20 +593,6 @@ pub async fn execute_tool(
                     call_id,
                 )
             }
-        }
-        "experience" => {
-            // Global experience packages: only while self-evolution mode is
-            // on, never mixed with skills / scripts / MCP servers.
-            experience::handle(
-                app,
-                &args,
-                &workspace_dir,
-                config,
-                mission_id,
-                session_id,
-                cancel,
-            )
-            .await
         }
         // Plugin system: the control tool and every manifest-declared
         // `plugin_<id>_<tool>` function. Marketing a plugin's own tools needs no

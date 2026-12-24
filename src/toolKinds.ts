@@ -23,7 +23,6 @@
 import type { IconDefinition } from "./icons";
 import {
   faBookOpen,
-  faBoxOpen,
   faBrain,
   faCalculator,
   faCircle,
@@ -105,7 +104,6 @@ const TOOL_KINDS: Record<string, ToolKind> = {
   serve: { kind: "exec", icon: faTerminal },
   background_task: { kind: "exec", icon: faTerminal },
   memory: { kind: "knowledge", icon: faBrain },
-  experience: { kind: "knowledge", icon: faBoxOpen },
   use_skill: { kind: "knowledge", icon: faWandMagicSparkles },
   skill_read: { kind: "knowledge", icon: faBookOpen },
   skill_merge: { kind: "knowledge", icon: faScroll },

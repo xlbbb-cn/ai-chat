@@ -12,7 +12,6 @@ pub(crate) mod agent_admin;
 pub(crate) mod batch;
 pub(crate) mod calculator;
 mod execute;
-pub(crate) mod experience;
 mod file_actions;
 pub(crate) mod file_locks;
 pub(crate) mod memory;

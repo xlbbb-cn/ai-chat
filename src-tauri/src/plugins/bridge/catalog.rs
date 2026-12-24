@@ -31,7 +31,7 @@ use super::{Args, Caller, Level, MethodInfo};
 /// everything that rewrites the app's configuration / workspace / backups /
 /// update / plugin packages, and everything that writes the capability
 /// catalogue the model loads on its next turn (skills, sub-agents, MCP servers,
-/// experiences, agent probes) — a plugin writing those would be feeding the
+/// agent probes) — a plugin writing those would be feeding the
 /// model's prompt from the side. `get_plugin_events` is here because
 /// `drain: true` empties the *model's* event queue, and the two
 /// `convert_*_mention` commands need a `Channel<T>` with no other end over the
@@ -49,7 +49,6 @@ pub const HARD_DENY: &[&str] = &[
     "confirm_command",
     "convert_document_mention",
     "convert_pdf_mention",
-    "delete_experience",
     "delete_mcp_server",
     "delete_plugin",
     "delete_skill",
@@ -122,8 +121,8 @@ const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "list_active_turns", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_background_tasks", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_session_activity", level: Level::Read, bridged: true, summary: "What every conversation of this workspace is doing right now: the running turn, the files it holds, the ones it touched " },
+    MethodInfo { name: "request_turn_stop_summary", level: Level::Turn, bridged: true, summary: "The graceful half of the Stop button: end this session's turn at its next request boundary with a progress summary inste" },
     MethodInfo { name: "stop_chat_completion", level: Level::Turn, bridged: true, summary: "" },
-    MethodInfo { name: "request_turn_stop_summary", level: Level::Turn, bridged: true, summary: "" },
     MethodInfo { name: "fetch_model_metadata", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "fetch_models", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "get_config", level: Level::Read, bridged: true, summary: "" },
@@ -131,7 +130,6 @@ const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "get_evolution_maintenance_state", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "start_evolution_maintenance", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "stop_evolution_maintenance", level: Level::Write, bridged: true, summary: "" },
-    MethodInfo { name: "list_experiences", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "app_open_figures_dir", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "save_figure", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "save_figure_html", level: Level::Write, bridged: true, summary: "" },
@@ -274,8 +272,8 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "list_active_turns" => json_ok(crate::ipc::chat::list_active_turns(caller.state()?)),
         "list_background_tasks" => json_ok(crate::ipc::chat::list_background_tasks(args.opt("session_id")?, caller.state()?)),
         "list_session_activity" => json_ok(crate::ipc::chat::list_session_activity(caller.app()?.clone(), args.opt("viewer")?).await),
-        "stop_chat_completion" => json_ok(crate::ipc::chat::stop_chat_completion(caller.app()?.clone(), args.req("session_id")?, caller.state()?)),
         "request_turn_stop_summary" => json_ok(crate::ipc::chat::request_turn_stop_summary(caller.app()?.clone(), args.req("session_id")?, caller.state()?)),
+        "stop_chat_completion" => json_ok(crate::ipc::chat::stop_chat_completion(caller.app()?.clone(), args.req("session_id")?, caller.state()?)),
         // ── config ──
         "fetch_model_metadata" => json_try(crate::ipc::config::fetch_model_metadata(caller.app()?.clone(), args.opt("force")?).await),
         "fetch_models" => json_try(crate::ipc::config::fetch_models(caller.state()?, args.opt("api_base_url")?, args.opt("api_key")?, args.opt("custom_headers")?).await),
@@ -285,8 +283,6 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "get_evolution_maintenance_state" => json_ok(crate::ipc::evolution::get_evolution_maintenance_state(caller.state()?)),
         "start_evolution_maintenance" => json_try(crate::ipc::evolution::start_evolution_maintenance(caller.app()?.clone(), caller.state()?, args.opt("model_override")?)),
         "stop_evolution_maintenance" => json_ok(crate::ipc::evolution::stop_evolution_maintenance(caller.state()?)),
-        // ── experiences ──
-        "list_experiences" => json_try(crate::ipc::experiences::list_experiences(caller.app()?.clone())),
         // ── figures ──
         "app_open_figures_dir" => json_try(crate::ipc::figures::app_open_figures_dir(caller.app()?.clone())),
         "save_figure" => json_try(crate::ipc::figures::save_figure(caller.state()?, args.req("id")?, args.req("png_base64")?)),
@@ -702,7 +698,6 @@ mod tests {
     fn one_row_is_capped_on_a_character_boundary() {
         let long: String = "你".repeat(HISTORY_MAX_CONTENT_BYTES / 3 + 10);
         let mut records = vec![row(1, &long), row(2, "short")];
-        let args = Args::new(serde_json::json!({}));
         let mut capped = 0;
         for r in &mut records {
             if cap_bytes(&mut r.content, HISTORY_MAX_CONTENT_BYTES) {

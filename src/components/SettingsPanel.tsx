@@ -13,7 +13,6 @@ import { listen } from "@tauri-apps/api/event";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { MonitorPanel } from "./MonitorPanel";
 import { SecurityCheckCard } from "./SecurityCheckCard";
-import { ExperiencePanel } from "./ExperiencePanel";
 import { MemoryPanel } from "./MemoryPanel";
 import { Portal } from "./Portal";
 import { Dropdown } from "./Dropdown";
@@ -91,7 +90,6 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
   const [chatBackgroundError, setChatBackgroundError] = useState<string | null>(null);
   const [showMonitor, setShowMonitor] = useState(false);
   const [showMemoryMonitor, setShowMemoryMonitor] = useState(false);
-  const [showExperiences, setShowExperiences] = useState(false);
   const [showUpdatePanel, setShowUpdatePanel] = useState(false);
   const [appVersion, setAppVersion] = useState("");
   const [debugBuild, setDebugBuild] = useState(false);
@@ -2240,14 +2238,6 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                   </button>
                 </div>
               )}
-              {config.self_evolution_mode && (
-                <div className="settings-field-row">
-                  <span className="settings-field-label">{t("settings.debug.experiences")}</span>
-                  <button type="button" className="settings-btn" onClick={() => setShowExperiences(true)}>
-                    {t("settings.debug.launchMonitor")}
-                  </button>
-                </div>
-              )}
               {!sessionId && !config.self_evolution_mode && (
                 <small className="settings-field-hint">{t("settings.debug.monitorsEmpty")}</small>
               )}
@@ -2402,16 +2392,6 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
           <div className="mission-monitor-overlay" role="dialog" aria-modal="true" aria-label={t("settings.evolutionMemoryMonitorAria")}>
             <div className="mission-monitor-modal memory-monitor-modal">
               <MemoryPanel onClose={() => setShowMemoryMonitor(false)} />
-            </div>
-          </div>
-        </Portal>
-      )}
-
-      {showExperiences && (
-        <Portal>
-          <div className="mission-monitor-overlay" role="dialog" aria-modal="true" aria-label={t("settings.experiencesAria")}>
-            <div className="mission-monitor-modal experience-monitor-modal">
-              <ExperiencePanel onClose={() => setShowExperiences(false)} />
             </div>
           </div>
         </Portal>

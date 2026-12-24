@@ -62,7 +62,7 @@ Background tasks keep every normal check: risk assessment and confirmation still
 One assistant round can carry several tool calls. **Tools sidebar → Parallel tool calls** (`config.parallel_tools`, on by default) decides whether they run at the same time:
 
 - **Concurrent**: `file_actions` `read` / `list` / `search` / `diff`, `run_shell` with `run_type: "direct"`, `calculator`, `skill_read`, `call_subagent` and every MCP tool. A round costs the slowest call instead of the sum — a slot that frees starts the next call at once instead of waiting for the whole batch.
-- **Alone, in order** (and they split the round into segments): `use_skill` (it changes the allowed commands and skill directories the rest of the round sees), the `run_shell` `serve` actions (`start` / `stop` / `list` mutate the process registry the rest of the round depends on), `memory` / `todos` / `timer_*` (read-modify-write on a session file), mutating `file_actions` actions (write / patch / rename / move / mkdir / delete), `background_task`, `mcp_self`, `skill_merge`, `experience`, the plugin tools (`plugin` and `plugin_<id>_<tool>`), the mission-board tools, and any tool the app does not know.
+- **Alone, in order** (and they split the round into segments): `use_skill` (it changes the allowed commands and skill directories the rest of the round sees), the `run_shell` `serve` actions (`start` / `stop` / `list` mutate the process registry the rest of the round depends on), `memory` / `todos` / `timer_*` (read-modify-write on a session file), mutating `file_actions` actions (write / patch / rename / move / mkdir / delete), `background_task`, `mcp_self`, `skill_merge`, the plugin tools (`plugin` and `plugin_<id>_<tool>`), the mission-board tools, and any tool the app does not know.
 - **Calls per round** (`config.max_parallel_tools`, default 4, range 1–8): how many independent calls may run at once. `1` behaves like the switch being off — strictly one call at a time.
 - **What the model is told**: a request carrying tools sends `parallel_tool_calls: true` while the switch is on (and the count is above 1) and `false` when it is off — so off also means one tool call per round. There is no separate setting; the main chat and sub-agents both follow this switch.
 - **MCP is per server**: calls to different servers (HTTP and SSE ones included) run together; several calls to the same stdio server still queue — one pipe carries one request at a time.
@@ -77,7 +77,7 @@ One assistant round can carry several tool calls. **Tools sidebar → Parallel t
 - the two switches in the Tools panel are shown locked (checked, greyed out, marked *Required*);
 - the backend enforces the same invariant (`AppConfig::effective_tools()`), so the Tools panel, a backup restore or a hand-edited `config.json` cannot switch them off;
 - `use_skill` is advertised even when no skill is enabled yet, so a skill the assistant just wrote can be loaded in the same turn;
-- the model also receives `mcp_self` (see [MCP Servers](MCP-Servers)), `experience` (see [Skills](Skills#experience-packages-cross-workspace)) and the dedicated `evolution` memory scope.
+- the model also receives `mcp_self` (see [MCP Servers](MCP-Servers)) and the dedicated `evolution` memory scope.
 
 Turning the mode off leaves the selection alone — the tools simply become optional again.
 
@@ -92,7 +92,6 @@ These are not controlled by the Tools panel; they depend on context:
 | `call_subagent` | **Agents → Sub-agent system** is on and at least one sub-agent is enabled (automatic planning is a separate switch) |
 | MCP tools | At least one MCP server is enabled under **MCP**; names come from the server |
 | `mcp_self` | Self-evolution mode is on — build/register/start the assistant's own MCP servers |
-| `experience` | Self-evolution mode is on — global experience packages: search, read the method, install into the workspace |
 | `plugin` / `plugin_<id>_<tool>` | **Tools sidebar → Plugin system** (at the bottom of the panel) is on (`config.plugins_enabled`): one control tool plus one per plugin capability, rebuilt inside a round whenever a manifest changes. See [Plugins](Plugins) |
 | `todos` | The Todos tool is enabled |
 | `timer_*` | The Timer tool is enabled |

@@ -280,7 +280,7 @@ Boundaries:
 
 - Two separate caps: `calls_per_minute` (120) for everything, `turns_per_minute` (2) only for the methods that *start* a turn; `chat.stop` is deliberately outside the turn budget (stopping has to work exactly when the budget is spent), and `0` disables either.
 - Every call lands in a 200-entry audit ring (event `plugin-ipc`) the manager shows.
-- Some methods **never open**, whatever the manifest says: the user's own decision gates (`confirm_command`, `todo_ask_reply`), everything that rewrites configuration / workspace / backups / updates / plugin packages, and every writer of the capability catalogue the model loads on its next turn (skills, sub-agents, MCP servers, experiences, probes).
+- Some methods **never open**, whatever the manifest says: the user's own decision gates (`confirm_command`, `todo_ask_reply`), everything that rewrites configuration / workspace / backups / updates / plugin packages, and every writer of the capability catalogue the model loads on its next turn (skills, sub-agents, MCP servers, probes).
 - Rows a plugin writes emit `history-changed` and the history list plus any open conversation refresh; but a plugin turn is **not livestreamed into the window** — tokens reach the plugin, and the user sees the settled result.
 - It is not a sandbox: the plugin process already runs with your privileges; the bridge is the least-privilege, audited path.
 

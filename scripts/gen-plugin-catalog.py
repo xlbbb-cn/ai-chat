@@ -24,18 +24,17 @@ confirm_command todo_ask_reply
 notify_turn_action
 save_config save_soul set_model_context_length
 save_sub_agent delete_sub_agent save_agent_orchestration probe_agent_cli probe_agent_cloud
-delete_experience
 save_skills_status save_skill delete_skill import_catalog_items
 save_mcp_server delete_mcp_server mcp_start_stdio
 save_plugin_manifest save_plugin_ipc delete_plugin export_plugin_package import_plugin_package
-save_plugin_config reset_plugin_config get_plugin_page
+save_plugin_config reset_plugin_config get_plugin_page call_plugin_page_tool
 app_export_backup app_import_backup backup_auto_status backup_run_now backup_list backup_restore_remote backup_test_connection set_window_vibrancy
 convert_pdf_mention convert_document_mention set_workspace_dir forget_workspace
 download_update open_update_file
 get_plugin_events get_plugin_bus_records
 """.split()
 
-TURN = "chat_completion stop_chat_completion inject_user_message".split()
+TURN = "chat_completion stop_chat_completion inject_user_message request_turn_stop_summary".split()
 
 WRITE = """
 app_open_data_dir app_open_workspace_dir app_open_workspace_tmp_dir app_open_ws_data_dir

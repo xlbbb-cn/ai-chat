@@ -9,7 +9,6 @@ pub(crate) mod app;
 pub(crate) mod chat;
 pub(crate) mod config;
 pub(crate) mod evolution;
-pub(crate) mod experiences;
 pub(crate) mod figures;
 pub(crate) mod history;
 pub(crate) mod import;

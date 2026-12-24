@@ -36,7 +36,6 @@ mod env;
 mod events;
 mod evolution_maintenance;
 mod executable;
-mod experience;
 mod fatal;
 mod figures;
 mod html_pdf;
@@ -1739,7 +1738,7 @@ ipc::chat::get_session_embedded_roles,
             ipc::history::list_interactions,
             ipc::history::get_interaction,
             ipc::history::get_session_stats,
-            // Skills and experience packages.
+            // Skills.
             ipc::skills::list_skills,
             ipc::skills::save_skill,
             ipc::skills::delete_skill,
@@ -1749,8 +1748,6 @@ ipc::chat::get_session_embedded_roles,
             // Repository import (the Skills / Sub Agents panels' import page).
             ipc::import::list_import_catalog,
             ipc::import::import_catalog_items,
-            ipc::experiences::list_experiences,
-            ipc::experiences::delete_experience,
             // MCP servers.
             ipc::mcp::list_mcp_servers,
             ipc::mcp::save_mcp_server,

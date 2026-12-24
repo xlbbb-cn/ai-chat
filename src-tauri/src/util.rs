@@ -6,6 +6,7 @@
 //! The shared version puts the policy in the name so a caller picks one on
 //! purpose instead of inheriting whichever copy its module happened to hold.
 
+#[cfg(test)]
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -25,6 +26,7 @@ pub(crate) fn now_ms() -> i64 {
 /// before it is visited, so a caller keeps its own policy — hidden files,
 /// backups, vendor directories — without another copy of the recursion. An
 /// unreadable directory contributes nothing instead of failing the walk.
+#[cfg(test)]
 pub(crate) fn walk_files(
     root: &Path,
     max_depth: usize,

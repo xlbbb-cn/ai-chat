@@ -109,7 +109,6 @@ Application-level files do not live in the workspace:
 | `sub_agents.json` | Sub-agents + orchestration |
 | `agents/` | `llm` agent definitions (Markdown) + the `index.yaml` discovery manifest |
 | `backgrounds/` | Chat background photo (copied in from your original file, named `chat-background-<id>`; the built-in wallpaper lives here too) |
-| `experiences/` | Global experience packages `experiences/<slug>/`: `guide.md` plus optional skill / scripts / mcp / plugin parts, kept across workspaces |
 | `shadow/` | Primary-instance lock + one forked config per extra window |
 | `app-<date>.log` | Debug-build logs, one file per day (release builds do not write them by default) |
 | `workspace/` | Default workspace |

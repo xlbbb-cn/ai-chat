@@ -999,8 +999,8 @@ window showing that session does not livestream a plugin turn; the user sees it 
 
 Never available, whatever `allow` says: the user's own gates (`confirm_command`,
 `todo_ask_reply`), anything that rewrites settings, the workspace, backups, updates or plugin
-packages, and the catalogue the model loads next turn (skills, sub-agents, MCP servers,
-experiences) — writing those is editing the model's prompt from the side.
+packages, and the catalogue the model loads next turn (skills, sub-agents, MCP servers)
+— writing those is editing the model's prompt from the side.
 
 Rules:
 - A refusal is data, not an exception: `ok:false` with a reason naming the field (`ipc.allow`,
@@ -1328,16 +1328,15 @@ How the row fits:
    `{"plugin":"<id>","tool":"<name>","args":{…}}`.
 4. The system must be enabled first (`plugins_enabled`, the row at the bottom of the tools
    side panel), otherwise no plugin tool reaches the model.
-5. A plugin that should travel: `experience` action `pack` with `{"plugin":"<id>"}` puts it in
-   a portable package, and `install` on the other machine lands it at `.data/plugins/<manifest
-   id>/`, resolves the interpreter through the app-data environment, installs what
-   `requirements.txt` (`uv pip install --python <venv python> -r …`) or `package.json`
-   (`npm install --omit=dev` in the folder) declares, then starts the instances. Declare the
-   dependencies in those files: the static import scan is not trusted (`import yaml` names
-   PyYAML only by convention), so nothing is installed from it.
-   Importing the plugin's `.zip` in the plugin manager does the same runtime check and install,
-   so a dependency it declares is in place before the first start; a problem it reports means
-   the plugin is installed but stays stopped until that line is fixed.
+5. A plugin that should travel: export it as a `.zip` in the plugin manager (or zip the folder
+   yourself) and import that `.zip` on the other machine. The import lands it at
+   `.data/plugins/<manifest id>/`, resolves the interpreter through the app-data environment,
+   installs what `requirements.txt` (`uv pip install --python <venv python> -r …`) or
+   `package.json` (`npm install --omit=dev` in the folder) declares, then starts the
+   instances. Declare the dependencies in those files: the static import scan is not trusted
+   (`import yaml` names PyYAML only by convention), so nothing is installed from it. A
+   problem the import reports means the plugin is installed but stays stopped until that line
+   is fixed.
 
 ## Rules
 

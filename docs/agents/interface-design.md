@@ -543,7 +543,7 @@ never fills a row, tints a surface, or paints a label or a line.
 | `--c-kind-write` | `#931A77` | `#F8A5DD` | Mutating: `file_actions write` / `patch` / `delete` / `move` / `mkdir` |
 | `--c-kind-search` | `#0B7F7F` | `#25C2C2` | Looking something up: `file_actions search` |
 | `--c-kind-exec` | `#6D540A` | `#E4C062` | Processes: `run_shell`, `serve`, `background_task` |
-| `--c-kind-knowledge` | `#6A34AB` | `#B699EB` | The assistant's own stores: `memory`, `experience`, `use_skill`, `skill_read` |
+| `--c-kind-knowledge` | `#6A34AB` | `#B699EB` | The assistant's own stores: `memory`, `use_skill`, `skill_read` |
 | `--c-kind-plan` | `#0A6650` | `#78DCA9` | Its own bookkeeping: `todos`, `timer_*`, `calculator` |
 | `--c-kind-agent` | `#2F62D8` | `#86A8F7` | Work handed to someone else: `call_subagent`, the task tools, the planner |
 
@@ -1609,10 +1609,9 @@ While the chat is idle (empty transcript, no maintenance pass and no result
 bubble) the empty state is just the still, blinking face plus one small feature bubble
 underneath, which switches to a different random tip every 7s. It quietly
 teaches the discovery-level features a new user may never find on their own —
-Memory consolidation, archiving a workflow as a portable experience, creating
-skills and MCP servers, sub-agents, the script library, model and thinking-depth
-controls, `@` file mentions, figure cards, workspace switching, the nap face,
-timers / background tasks and backup export.
+Memory consolidation, creating skills and MCP servers, sub-agents, the script
+library, model and thinking-depth controls, `@` file mentions, figure cards,
+workspace switching, the nap face, timers / background tasks and backup export.
 There is no separate "Start a conversation" headline or hint line in this idle
 state — the face and its one caption line below it are the whole screen.
 

@@ -113,8 +113,6 @@ const en = {
     tip: {
       organizeMemory:
         "Save facts with the memory tool; review them in Settings → Debug.",
-      archiveExperience:
-        "In self-evolution mode, ask the assistant to pack a workflow as an experience.",
       skills:
         "Enable a skill in the Skills panel, then type /skill to load it.",
       subAgents: "Type +agent in a new chat to embed a sub-agent's role.",
@@ -936,7 +934,6 @@ const en = {
       clearTurnActive:
         "A turn is running — clearing waits until it finishes.",
       evolutionMemory: "Evolution memory",
-      experiences: "Experience packages",
       launchMonitor: "Launch Monitor",
       monitorsEmpty:
         "No monitor here: open a session, or turn on self-evolution mode.",
@@ -975,7 +972,6 @@ const en = {
     },
 
     evolutionMemoryMonitorAria: "Evolution memory monitor",
-    experiencesAria: "Experience packages",
   },
 
   memoryPanel: {
@@ -995,41 +991,6 @@ const en = {
     archivedMeta: "{entries} entries · {chars} chars",
     archivedMissing: " · skill file missing",
     detailFailed: "Could not load the entry.",
-  },
-
-  experiencePanel: {
-    title: "Experience packages",
-    summary: "{count} packages",
-    loading: "Loading…",
-    empty:
-      "No experience package yet; create one with the experience tool's pack action.",
-    loadFailed: "Could not read the experience list.",
-    toolCount: "{count} tools",
-    noTools: "no tools",
-    labelWhen: "Matches",
-    labelTools: "Tools",
-    labelTrust: "Trust",
-    trustOk: "confirmed",
-    trustPending: "asks on first run",
-    labelSource: "Source workspace",
-    labelDir: "Location",
-    delete: "Archive",
-    deleteConfirm: "Archive {slug}?",
-    deleteFailed: "Could not archive the package.",
-    labelParts: "Parts",
-    partsNone: "none",
-    labelInstalled: "Installed here",
-    installedNone: "not installed in this workspace",
-    partSkill: "skill",
-    partMcp: "mcp",
-    partPlugin: "plugin",
-    labelRequires: "Requires",
-    requiresNone: "none recorded",
-    requiresFrom: "snapshot from {host}",
-    labelReady: "This machine",
-    checking: "checking…",
-    ready: "everything present",
-    deps: "{count} deps",
   },
 
   skills: {

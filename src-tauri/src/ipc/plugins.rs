@@ -191,8 +191,7 @@ pub(crate) async fn export_plugin_package(
 /// declares (`requirements.txt`, `package.json`), installed into the mounted
 /// environment. A plugin that was running before the import is started again
 /// only when that check is clean; otherwise its instances stay stopped and
-/// `report.runtime.problems` names the fix — the same rule the experience
-/// package's `install` follows.
+/// `report.runtime.problems` names the fix.
 #[tauri::command]
 pub(crate) async fn import_plugin_package(
     state: State<'_, AppState>,

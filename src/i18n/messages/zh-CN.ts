@@ -96,7 +96,6 @@ const zhCN: Messages = {
 
     tip: {
       organizeMemory: "用记忆工具保存事实，在设置 → 调试里查看。",
-      archiveExperience: "在自我进化模式下，让助手把一套流程打包成经验。",
       skills: "在技能面板启用技能，然后输入 /skill 加载。",
       subAgents: "在新会话输入 +智能体 嵌入子智能体的角色。",
       fileMentions: "在输入框输入 @ 附加文件；PDF 会自动转成 Markdown。",
@@ -836,7 +835,6 @@ const zhCN: Messages = {
       compactTurnActive: "对话进行中 —— 结束后才能压缩。",
       clearTurnActive: "对话进行中 —— 结束后才能清理。",
       evolutionMemory: "自进化记忆",
-      experiences: "全局经验包",
       launchMonitor: "打开监视器",
       monitorsEmpty: "这里没有可用的监视器：打开会话，或开启自我进化模式。",
     },
@@ -871,7 +869,6 @@ const zhCN: Messages = {
     },
 
     evolutionMemoryMonitorAria: "自进化记忆监视器",
-    experiencesAria: "全局经验包",
   },
 
   memoryPanel: {
@@ -890,40 +887,6 @@ const zhCN: Messages = {
     archivedMeta: "{entries} 条 · {chars} 字符",
     archivedMissing: " · 技能文件缺失",
     detailFailed: "无法读取该条目。",
-  },
-
-  experiencePanel: {
-    title: "全局经验包",
-    summary: "{count} 个经验包",
-    loading: "正在读取…",
-    empty: "还没有经验包；用 experience 工具的 pack 操作创建。",
-    loadFailed: "无法读取经验包列表。",
-    toolCount: "{count} 个工具",
-    noTools: "无工具",
-    labelWhen: "匹配",
-    labelTools: "工具",
-    labelTrust: "信任",
-    trustOk: "已确认",
-    trustPending: "首次运行时询问",
-    labelSource: "来源工作区",
-    labelDir: "位置",
-    delete: "归档",
-    deleteConfirm: "确认归档 {slug}？",
-    deleteFailed: "归档失败。",
-    labelParts: "部件",
-    partsNone: "无",
-    labelInstalled: "已安装到当前工作区",
-    installedNone: "当前工作区未安装",
-    partSkill: "技能",
-    partMcp: "MCP",
-    partPlugin: "插件",
-    labelRequires: "环境需求",
-    requiresNone: "未记录",
-    requiresFrom: "快照来自 {host}",
-    labelReady: "本机",
-    checking: "检查中…",
-    ready: "均已具备",
-    deps: "{count} 项依赖",
   },
 
   skills: {

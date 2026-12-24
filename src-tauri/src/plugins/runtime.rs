@@ -1,8 +1,8 @@
 //! Preparing the runtime a plugin needs on the machine it just landed on.
 //!
-//! A plugin folder travels well (an experience package's `plugin/` part, a
-//! `.zip` package) but the host does not: `runtime: python` needs an
-//! interpreter that resolves to something other than the Windows Store stub,
+//! A plugin folder travels well (a `.zip` package or a copied folder) but the
+//! host does not: `runtime: python` needs an interpreter that resolves to
+//! something other than the Windows Store stub,
 //! and a plugin importing `yaml` needs that distribution inside *the*
 //! environment its child runs with. [`prepare`] answers both, in the order the
 //! spawn would hit them:

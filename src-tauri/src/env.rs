@@ -230,7 +230,7 @@ pub fn mounted_venv(data_dir: &Path) -> Option<PathBuf> {
 
 /// The app-data directory as a tool sees it: `app.path().app_data_dir()`, with
 /// the state's config path as the fallback when Tauri cannot resolve it. One
-/// helper so the venv mount and the experience store agree on the location.
+/// helper so the venv mount and the plugin runtime agree on the location.
 pub fn data_dir_from_app(app: &AppHandle) -> Option<PathBuf> {
     if let Ok(dir) = app.path().app_data_dir() {
         return Some(dir);
