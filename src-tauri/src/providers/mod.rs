@@ -2,12 +2,13 @@
 //!
 //! The app talks to every vendor over one OpenAI-compatible surface, but each
 //! vendor bends that contract in its own places: Qwen switches thinking with
-//! `enable_thinking`, Kimi's thinking models reject `temperature` and require
-//! a large `max_tokens`, DeepSeek's thinking mode rejects a replayed assistant
-//! message without `reasoning_content`, Gemini and MiniMax reject depths they
-//! do not serve (`none` cannot stop a Gemini 3/4 or a MiniMax thinking model,
-//! and Gemini has no `max`), and providers disagree on which
-//! `reasoning_effort` depths exist.
+//! `enable_thinking`, GLM switches it with a `thinking` object and serves only
+//! `low` / `high` / `max` from GLM-5.3 on, Kimi's thinking models reject
+//! `temperature` and require a large `max_tokens`, DeepSeek's thinking mode
+//! rejects a replayed assistant message without `reasoning_content`, Gemini
+//! and MiniMax reject depths they do not serve (`none` cannot stop a Gemini
+//! 3/4 or a MiniMax thinking model, and Gemini has no `max`), and providers
+//! disagree on which `reasoning_effort` depths exist.
 //!
 //! Every one of those differences used to be an `if is_qwen(...)` branch inside
 //! `llm_client`. Here each vendor is an adapter behind [`ProviderAdapter`] and
@@ -17,13 +18,15 @@
 //! instead of knowing vendor names themselves.
 //!
 //! The depth adaptation stays catalogue-driven: what a model accepts is read
-//! from `model_metadata`, not from the vendor, so a model newer than this build
-//! still works.
+//! from the embedded [`model_metadata`] catalogue this layer owns and falls
+//! back to, not from the vendor, so a model newer than this build still works.
 
 pub(crate) mod deepseek;
 pub(crate) mod gemini;
+pub(crate) mod glm;
 pub(crate) mod kimi;
 pub(crate) mod minimax;
+pub mod model_metadata;
 pub(crate) mod openai;
 pub(crate) mod qwen;
 
@@ -38,6 +41,9 @@ pub(crate) struct ThinkingRequest {
     pub(crate) effort: Option<String>,
     /// Value for Qwen's `enable_thinking`; `None` omits the field.
     pub(crate) enable_thinking: Option<bool>,
+    /// Value for GLM's `thinking` object (`{"type": "enabled" | "disabled"}`);
+    /// `None` omits the object.
+    pub(crate) thinking_enabled: Option<bool>,
 }
 
 /// Everything an adapter needs to shape one request.
@@ -71,9 +77,10 @@ pub trait ProviderAdapter: Send + Sync {
     }
 
     /// The vendor's own half of the thinking fields: Qwen's `enable_thinking`,
-    /// Gemini's own depth table and MiniMax's refusal of `none`. Runs after the
-    /// catalogue has picked a depth; `model` is the id the request is sent with,
-    /// so a rule can be scoped to one model family.
+    /// GLM's `thinking` switch and depth table, Gemini's own depth table and
+    /// MiniMax's refusal of `none`. Runs after the catalogue has picked a
+    /// depth; `model` is the id the request is sent with, so a rule can be
+    /// scoped to one model family.
     fn shape_thinking(&self, _fields: &mut ThinkingRequest, _model: &str, _user_value: &str) {}
 
     /// Put the thinking configuration and the replayed messages for one request
@@ -91,6 +98,9 @@ pub trait ProviderAdapter: Send + Sync {
             }
             if let Some(enabled) = thinking.enable_thinking {
                 body["enable_thinking"] = json!(enabled);
+            }
+            if let Some(enabled) = thinking.thinking_enabled {
+                body["thinking"] = json!({ "type": if enabled { "enabled" } else { "disabled" } });
             }
         }
         self.shape_limits(body);
@@ -149,8 +159,16 @@ static ADAPTERS: &[&dyn ProviderAdapter] = &[
     &deepseek::DeepSeek,
     &minimax::MiniMax,
     &gemini::Gemini,
+    &glm::Glm,
     &openai::OpenAi,
 ];
+
+/// Ids of every registered adapter, in match order (the OpenAI-compatible
+/// default included). The Settings panel reads them over IPC for its per-model
+/// override dropdown, so a new adapter shows up without a frontend change.
+pub fn adapter_ids() -> Vec<String> {
+    ADAPTERS.iter().map(|adapter| adapter.id().to_string()).collect()
+}
 
 /// Resolve the adapter for one request: an explicit override wins, then the
 /// ordered registry, then the default OpenAI-compatible behaviour.
@@ -390,7 +408,7 @@ pub(crate) fn adapt_to_catalog(efforts: &[String], user_value: &str) -> Option<&
 ///   depth, only the switch.
 pub(crate) fn thinking_request(model: &str, base_url: &str, user_value: &str) -> ThinkingRequest {
     let level = effort_level(user_value);
-    let entry = crate::model_metadata::find(model);
+    let entry = model_metadata::find(model);
     let mut out = ThinkingRequest::default();
 
     let off = level == Some(0);
@@ -494,6 +512,8 @@ mod tests {
         assert_eq!(resolve("deepseek-v4-pro", "", None).id(), "deepseek");
         assert_eq!(resolve("gemini-3.1-pro-preview", "", None).id(), "gemini");
         assert_eq!(resolve("MiniMax-M4", "", None).id(), "minimax");
+        assert_eq!(resolve("glm-5.4", "", None).id(), "glm");
+        assert_eq!(resolve("z-ai/glm-5.3-flash", "", None).id(), "glm");
         assert_eq!(resolve("gpt-4o-mini", "https://api.openai.com/v1", None).id(), "openai");
         // The endpoint host recognises a vendor served under another model id.
         assert_eq!(
@@ -505,6 +525,14 @@ mod tests {
             "gemini"
         );
         assert_eq!(resolve("m", "https://api.minimax.io/v1", None).id(), "minimax");
+        assert_eq!(
+            resolve("m", "https://api.z.ai/api/paas/v4", None).id(),
+            "glm"
+        );
+        assert_eq!(
+            resolve("m", "https://open.bigmodel.cn/api/paas/v4", None).id(),
+            "glm"
+        );
         // The model id wins over the host: `DeepSeek-Flash` is served on the
         // MiniMax endpoint but keeps its own vendor rules.
         assert_eq!(
@@ -516,8 +544,24 @@ mod tests {
         assert_eq!(resolve("gpt-4o-mini", "", Some("kimi")).id(), "kimi");
         assert_eq!(resolve("gemini-3.1-pro-preview", "", Some("openai")).id(), "openai");
         assert_eq!(resolve("MiniMax-M4", "", Some("gemini")).id(), "gemini");
+        assert_eq!(resolve("glm-5.4", "", Some("openai")).id(), "openai");
+        assert_eq!(resolve("gpt-4o-mini", "", Some("glm")).id(), "glm");
         // An unknown override id is ignored rather than failing the request.
         assert_eq!(resolve("qwen4-max", "", Some("no-such-provider")).id(), "qwen");
+    }
+
+    #[test]
+    fn adapter_ids_lists_every_registered_adapter_once() {
+        let ids = adapter_ids();
+        assert_eq!(ids.len(), ADAPTERS.len());
+        for (id, adapter) in ids.iter().zip(ADAPTERS) {
+            assert_eq!(id.as_str(), adapter.id());
+        }
+        let mut unique = ids.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), ids.len(), "adapter ids must be unique");
+        assert!(ids.contains(&"openai".to_string()));
     }
 
     #[test]
@@ -610,6 +654,46 @@ mod tests {
                 .as_deref(),
             Some("none")
         );
+    }
+
+    /// GLM's documented controls: GLM-5.3 and later always think and accept
+    /// only `low` / `high` / `max`, GLM-5.2 takes the whole enum, and before
+    /// 5.2 there is no `reasoning_effort` — the `thinking` switch alone.
+    #[test]
+    fn glm_depths_follow_its_documented_table() {
+        // GLM-5.4: thinking cannot stop, and the three listed depths pass.
+        assert_eq!(
+            thinking_request("glm-5.4", "", "low").effort.as_deref(),
+            Some("low")
+        );
+        assert_eq!(
+            thinking_request("glm-5.4", "", "max").effort.as_deref(),
+            Some("max")
+        );
+        let off = thinking_request("glm-5.4", "", "off");
+        assert_eq!(off.effort, None);
+        assert_eq!(off.thinking_enabled, None);
+        // A GLM-5.3+ model the catalogue does not know gets a value the vendor
+        // accepts: `medium` becomes `high`, `off` omits the field.
+        assert_eq!(
+            thinking_request("glm-9-unknown", "", "medium")
+                .effort
+                .as_deref(),
+            Some("high")
+        );
+        assert_eq!(thinking_request("glm-9-unknown", "", "off").effort, None);
+        // GLM-5.2 accepts `none` as the stop-thinking value.
+        assert_eq!(
+            thinking_request("glm-5.2", "", "off").effort.as_deref(),
+            Some("none")
+        );
+        // GLM-4.5 .. GLM-5.1 have only the `thinking` switch.
+        let off46 = thinking_request("glm-4.6", "", "off");
+        assert_eq!(off46.effort, None);
+        assert_eq!(off46.thinking_enabled, Some(false));
+        let on46 = thinking_request("glm-4.6", "", "high");
+        assert_eq!(on46.effort, None);
+        assert_eq!(on46.thinking_enabled, Some(true));
     }
 
     /// The pass-through is an adapter decision: routed to the DeepSeek adapter

@@ -179,6 +179,15 @@ export async function fetchModelMetadata(
 }
 
 /**
+ * Ids of the backend model-provider adapters (`src-tauri/src/providers/`),
+ * in match order. The Settings panel builds its per-model override dropdown
+ * from this list — the backend registry is the only source of adapter names.
+ */
+export async function providerAdapterIds(): Promise<string[]> {
+  return invoke("provider_adapter_ids");
+}
+
+/**
  * The model a conversation is pinned to — the one its first turn froze, or
  * `null` when it never sent one.
  *

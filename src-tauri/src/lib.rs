@@ -19,6 +19,9 @@ pub use config::{
     SELF_EVOLUTION_REQUIRED_TOOLS, TOOL_ID_MIGRATIONS, WORKSPACE_HISTORY_LIMIT,
 };
 pub use state::{AppState, ConfirmPending, ConfirmState, TodoAskPending, ToolConfirmation};
+// The provider layer owns the embedded model catalogue; these DTOs stay
+// reachable from the crate root for the public config surface.
+pub use providers::model_metadata::{ModelMetadata, ModelPricing};
 // Window-level OS integration (backdrops, the notification card's work area,
 // the context-menu switch, the macOS status bar) lives in `crate::platform`,
 // one folder per OS.
@@ -51,7 +54,6 @@ mod manuals;
 // `pdf2md-rs` and `knowledge-graph`), not a module: nothing here declares it.
 pub mod mcp;
 mod mention_cache;
-pub mod model_metadata;
 mod notify;
 mod open_target;
 mod pdf_mentions;
@@ -1692,6 +1694,7 @@ pub fn run() {
             ipc::config::set_model_context_length,
             ipc::config::fetch_models,
             ipc::config::fetch_model_metadata,
+            ipc::config::provider_adapter_ids,
             // Injection checks (Settings → Security).
             ipc::security::run_injection_probe,
             ipc::security::get_user_injection_report,

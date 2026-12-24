@@ -2,7 +2,7 @@
  * Matching of remote model ids against the model-metadata catalogue
  * (`src-tauri/llm_meta/model-meta.json`, generated from OpenRouter's
  * public model list by `scripts/gen-model-meta.py` and embedded in the
- * binary — see `src-tauri/src/model_metadata.rs`), plus the thinking-depth
+ * binary — see `src-tauri/src/providers/model_metadata.rs`), plus the thinking-depth
  * rules the control and the request path share.
  *
  * A provider's `/models` listing and the catalogue frequently disagree on the
@@ -326,7 +326,7 @@ export function matchModelCatalog(
         const key = normalizeModelName(entry.model_name);
         // Several ids can reduce to one key (`…:batch`, a dated revision). The
         // backend index keeps the entry that lists the most reasoning depths
-        // (`embedded` in `model_metadata.rs`); a tie keeps the first, so both
+        // (`embedded` in `providers/model_metadata.rs`); a tie keeps the first, so both
         // sides answer with the same entry.
         const fuller =
             (held: ModelMetadata) =>

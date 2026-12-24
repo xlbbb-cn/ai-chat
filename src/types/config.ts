@@ -329,7 +329,7 @@ export interface AppConfig {
   backup?: BackupConfig;
   /**
    * Per-model provider override for the compatibility layer: model id →
-   * adapter id (`openai` / `deepseek` / `qwen` / `kimi` / `gemini` / `minimax`).
+   * adapter id (`openai` / `deepseek` / `qwen` / `kimi` / `gemini` / `minimax` / `glm`).
    * Absent = inferred
    * from the model id and the endpoint host. Backend: `AppConfig::model_providers`.
    */

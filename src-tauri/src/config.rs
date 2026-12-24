@@ -1,7 +1,7 @@
 // Extracted from `lib.rs`. Kept reachable as `crate::<Name>` through the
 // re-exports in `lib.rs`, so no caller changed.
 use crate::logger::LoggerOutput;
-use crate::model_metadata::ModelMetadata;
+use crate::providers::model_metadata::ModelMetadata;
 use crate::turn_guard;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -449,7 +449,7 @@ pub struct AppConfig {
     pub model_reasoning_effort: HashMap<String, String>,
     /// Per-model provider override for the compatibility layer
     /// (`crate::providers::resolve`): a model id mapped to an adapter id
-    /// (`openai`, `deepseek`, `qwen`, `kimi`, `gemini`, `minimax`). Absent = the
+    /// (`openai`, `deepseek`, `qwen`, `kimi`, `gemini`, `minimax`, `glm`). Absent = the
     /// adapter is inferred
     /// from the model id and the endpoint host. Only needed for a model id that
     /// carries no vendor name on an endpoint whose host carries none either.

@@ -2,7 +2,7 @@
 //!
 //! Keep the argument names identical to `src/api.ts`: they are the wire names.
 
-use crate::model_metadata::ModelMetadata;
+use crate::providers::model_metadata::ModelMetadata;
 use crate::AppConfig;
 use crate::AppState;
 use crate::RemoteModel;
@@ -71,5 +71,12 @@ pub(crate) async fn fetch_model_metadata(
     app: tauri::AppHandle,
     force: Option<bool>,
 ) -> Result<Vec<ModelMetadata>, String> {
-    crate::model_metadata::fetch_model_metadata(app, force).await
+    crate::providers::model_metadata::fetch_model_metadata(app, force).await
+}
+
+/// Ids of the backend provider adapters (`src-tauri/src/providers/`), for the
+/// Settings panel's per-model override list.
+#[tauri::command]
+pub(crate) fn provider_adapter_ids() -> Vec<String> {
+    crate::providers::adapter_ids()
 }

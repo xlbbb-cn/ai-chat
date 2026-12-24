@@ -126,6 +126,7 @@ const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "fetch_model_metadata", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "fetch_models", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "get_config", level: Level::Read, bridged: true, summary: "" },
+    MethodInfo { name: "provider_adapter_ids", level: Level::Read, bridged: true, summary: "Ids of the backend provider adapters (`src-tauri/src/providers/`), for the Settings panel's per-model override list." },
     MethodInfo { name: "read_soul", level: Level::Read, bridged: true, summary: "Read the current workspace's personality file (`<workspace>/.data/soul.md`)." },
     MethodInfo { name: "get_evolution_maintenance_state", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "start_evolution_maintenance", level: Level::Write, bridged: true, summary: "" },
@@ -278,6 +279,7 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "fetch_model_metadata" => json_try(crate::ipc::config::fetch_model_metadata(caller.app()?.clone(), args.opt("force")?).await),
         "fetch_models" => json_try(crate::ipc::config::fetch_models(caller.state()?, args.opt("api_base_url")?, args.opt("api_key")?, args.opt("custom_headers")?).await),
         "get_config" => json_ok(redact_config(crate::get_config(caller.state()?))),
+        "provider_adapter_ids" => json_ok(crate::ipc::config::provider_adapter_ids()),
         "read_soul" => json_ok(crate::ipc::config::read_soul(caller.state()?)),
         // ── evolution ──
         "get_evolution_maintenance_state" => json_ok(crate::ipc::evolution::get_evolution_maintenance_state(caller.state()?)),

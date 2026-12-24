@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { backupAutoStatus, backupList, backupRestoreRemote, backupRunNow, backupTestConnection, clearChatBackground, clearLogs, compactDatabase, fetchModels, fetchModelMetadata, getAppVersion, getConfig, getInstanceInfo, isDebugBuild, readSoul, saveConfig, saveSoul, setChatBackground, useDefaultChatBackground, type AutoBackupStatus, type BackupFileInfo } from "../api";
+import { backupAutoStatus, backupList, backupRestoreRemote, backupRunNow, backupTestConnection, clearChatBackground, clearLogs, compactDatabase, fetchModels, fetchModelMetadata, getAppVersion, getConfig, getInstanceInfo, isDebugBuild, providerAdapterIds, readSoul, saveConfig, saveSoul, setChatBackground, useDefaultChatBackground, type AutoBackupStatus, type BackupFileInfo } from "../api";
 import type { AppConfig, BackupConfig, GlassEffect, ModelMetadata, Palette, ProviderProfile, RequestHeader, VoiceConfig, WebDavTarget } from "../types";
 import { CAPABILITY_FLAGS, EXTERNAL_LINKS, SETTINGS_SECTIONS, defaultConfig, formatTokenCount, mergeModels, normalizeConversationHeader, normalizeCustomHeaders, openExternalUrl, parseLimitInput, updateModelSettings, withSelfEvolutionTools } from "../utils/settingsModels";
 import { CHAT_BACKGROUND_EXTENSIONS, GLASS_LEVELS, PALETTES, VOICE_INTENSITIES, VOICE_INTENSITY_LABELS, VOICE_MOODS, VOICE_MOOD_LABELS } from "../utils/settingsTheme";
@@ -18,12 +18,6 @@ import { Portal } from "./Portal";
 import { Dropdown } from "./Dropdown";
 import { UpdatePanel } from "./UpdatePanel";
 import "./SettingsPanel.css";
-
-/**
- * Adapter ids the backend compatibility layer knows (`src-tauri/src/providers/`).
- * A per-model override maps a model id to one of these; empty = infer.
- */
-const PROVIDER_ADAPTER_IDS = ["openai", "deepseek", "qwen", "kimi", "gemini", "minimax"];
 
 interface Props {
   onClose: () => void;
@@ -93,6 +87,10 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
   const [showUpdatePanel, setShowUpdatePanel] = useState(false);
   const [appVersion, setAppVersion] = useState("");
   const [debugBuild, setDebugBuild] = useState(false);
+  // Adapter ids come from the backend registry over IPC, so a provider adapter
+  // added on the Rust side appears in the override dropdown with no frontend
+  // change.
+  const [adapterIds, setAdapterIds] = useState<string[]>([]);
   /** A second instance: this window's settings live in a temporary copy that
    *  is deleted when it closes (`instance.rs`), so `Save Changes` here is
    *  durable only until the next launch. */
@@ -143,6 +141,10 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
         setConfig({ ...cfg, model_catalog: modelCatalog, model_settings: cfg.model_settings ?? {} });
       })
       .catch(console.error);
+  }, []);
+
+  useEffect(() => {
+    providerAdapterIds().then(setAdapterIds).catch(console.error);
   }, []);
 
   // The personality definition is a workspace file, not a config field, so it
@@ -1017,7 +1019,7 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                   onChange={(value) => setModelProviderOverride(config.model, value)}
                   options={[
                     { value: "", label: t("settings.api.adapterAuto") },
-                    ...PROVIDER_ADAPTER_IDS.map((id) => ({ value: id, label: id })),
+                    ...adapterIds.map((id) => ({ value: id, label: id })),
                   ]}
                 />
                 <small className="settings-field-hint">{t("settings.api.adapterOverrideHint")}</small>

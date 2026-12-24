@@ -22,7 +22,7 @@ export interface ModelPricing {
  * `src/utils/modelMetadata.ts`), so it is not necessarily identical to the
  * remote model id; `match_score` records how close the two names were
  * (1 = identical after normalisation). Mirrors the Rust `ModelMetadata` struct
- * in `src-tauri/src/model_metadata.rs`.
+ * in `src-tauri/src/providers/model_metadata.rs`.
  */
 export interface ModelMetadata {
   model_name: string;

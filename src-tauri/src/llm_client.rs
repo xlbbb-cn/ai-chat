@@ -2181,7 +2181,7 @@ mod tests {
     fn every_adapted_depth_is_one_the_model_lists() {
         let choices = ["off", "low", "medium", "high", "max"];
         let mut checked = 0;
-        for entry in crate::model_metadata::embedded_entries() {
+        for entry in crate::providers::model_metadata::embedded_entries() {
             if entry.reasoning_efforts.is_empty() {
                 continue;
             }
@@ -2239,7 +2239,7 @@ mod tests {
     /// A model switched by a toggle alone gets no depth, whatever is chosen.
     #[test]
     fn a_toggle_only_model_is_sent_no_depth() {
-        let toggle = crate::model_metadata::embedded_entries()
+        let toggle = crate::providers::model_metadata::embedded_entries()
             .into_iter()
             .find(|entry| entry.reasoning_mode == "toggle")
             .expect("the catalogue lists toggle models");
@@ -2306,6 +2306,27 @@ mod tests {
         apply_reasoning_config(&mut qwen, &config, "qwen4-max", "");
         assert_eq!(qwen["reasoning_effort"], "none");
         assert_eq!(qwen["enable_thinking"], false);
+    }
+
+    #[test]
+    fn glm_shapes_its_thinking_switch_and_documented_limits() {
+        let mut config = crate::AppConfig::default();
+        config.model_reasoning_effort.insert("glm-4.6".into(), "off".into());
+        config.model_reasoning_effort.insert("glm-5.4".into(), "medium".into());
+
+        let mut off = serde_json::json!({ "model": "glm-4.6", "temperature": 1.5 });
+        apply_reasoning_config(&mut off, &config, "glm-4.6", "");
+        assert_eq!(off["thinking"]["type"], "disabled");
+        assert!(off.get("reasoning_effort").is_none());
+        assert_eq!(off["temperature"], 1.0);
+
+        let mut modern = serde_json::json!({ "model": "glm-5.4", "top_p": 0.0 });
+        let sent = apply_reasoning_config(&mut modern, &config, "glm-5.4", "");
+        // `medium` is not a GLM-5.4 level; the adapter sends `high`.
+        assert_eq!(sent.as_deref(), Some("high"));
+        assert_eq!(modern["reasoning_effort"], "high");
+        assert!(modern.get("thinking").is_none());
+        assert_eq!(modern["top_p"], 0.01);
     }
 
     #[test]

@@ -157,7 +157,7 @@ ai-chat/
 │  ├─ src/workspace_files.rs    `@` 提及用的工作区文件列表
 │  ├─ src/workspace.rs          `.data` 布局
 │  ├─ src/backup.rs             导出/导入
-│  ├─ src/model_metadata.rs     合并能力目录
+│  ├─ src/providers/model_metadata.rs     合并能力目录
 │  ├─ src/update.rs             更新检查/下载
 │  ├─ src/logger.rs             文件/终端日志
 │  ├─ src/process_guard.rs      子进程清理

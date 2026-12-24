@@ -156,7 +156,7 @@ ai-chat/
 │  ├─ src/workspace_files.rs    workspace file listing for `@` mentions
 │  ├─ src/workspace.rs          `.data` layout
 │  ├─ src/backup.rs             export/import
-│  ├─ src/model_metadata.rs     merged capability catalogue
+│  ├─ src/providers/model_metadata.rs     merged capability catalogue
 │  ├─ src/update.rs             update check/download
 │  ├─ src/logger.rs             file/terminal logging
 │  ├─ src/process_guard.rs      child cleanup

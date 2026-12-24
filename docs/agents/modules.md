@@ -173,9 +173,12 @@ src-tauri/
                            #   sanitize_tool_pairs) shared by chat + sub-agents
   src/http.rs              # shared reqwest clients (catalogue + streaming + backup transfer)
   src/providers/          # model-provider compatibility layer: mod.rs (ProviderAdapter
-                          #   trait, resolve(), provider_override, reasoning-effort
-                          #   adaptation, DeepSeek pass-through), openai / deepseek /
-                          #   qwen / kimi / gemini / minimax adapters
+                          #   trait, resolve(), provider_override, adapter_ids(),
+                          #   reasoning-effort adaptation, DeepSeek pass-through),
+                          #   openai / deepseek / qwen / kimi / gemini / minimax / glm
+                          #   adapters, model_metadata.rs (the embedded model catalogue:
+                          #   info / data fallback, parsed once, indexed by normalised
+                          #   name, no network at runtime)
   src/executable.rs        # PATH / PATHEXT executable resolution
   src/llm_complete.rs     # chat_completion wrapper: publishes the base, runs the
                           #   engine, calls turn-end cleanup, emits turn-state
@@ -248,9 +251,6 @@ src-tauri/
     src/settings.rs        #   Engine + Settings (module-owned; no AppConfig fields)
     src/neo4j.rs           #   Neo4jRepo over the `neo4rs` driver
   src/mcp.rs               # MCP transports/log; panel warmup pool + per-owner McpSession (turn/task)
-  src/model_metadata.rs    # the model catalogue, embedded at compile time from
-                            #   llm_meta/model-meta.json (scripts/gen-model-meta.py): parsed
-                            #   once, indexed by normalised name, no network at runtime
   src/storage/            # backup storage targets: mod.rs (StorageBackend trait, key
                           #   validation, storage_from_config), local.rs (a directory),
                           #   webdav.rs (PROPFIND / MKCOL / PUT + MOVE / GET / DELETE)
