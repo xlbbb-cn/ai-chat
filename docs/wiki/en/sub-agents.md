@@ -280,8 +280,8 @@ Rules:
 - `context` is appended to the task description; use it for file paths, findings and constraints.
 - The main agent waits for the result.
 - With **Settings → Run → Background execution** on, `run_in_background: true` returns a `bg-…` id immediately: the sub-agent keeps running, the main agent continues, and the report is delivered before its next request (the turn stays open until then). Sub-agents themselves never receive the flag.
-- Every call (and every planner mission) gets a **deliverable exchange directory**: `<workspace>/.data/deliver/<session-id>/<batch-id>/` with a `shared/` folder plus one folder per task. The sub-agent's prompt names its own and the shared folder; large outputs should be written there instead of being squeezed into the answer, and a dependent task is told to read `<exchange-root>/<task-id>/<file>`. The mission report and the `call_subagent` result list the produced files with sizes, so the main agent can open them with `file_actions`.
-- The exchange area is **permanent** — nothing cleans it automatically. Open it via the title-bar **`⋯` menu → Open deliverables folder**, the button next to the mission monitor's refresh, or the mission panel's deliverables list, which reveals the files a finished mission left behind. It is part of a backup and is deleted together with its session. `cloud` agents cannot reach the local workspace and return deliverables inline; `llm` and `cli` agents use the folders.
+- Every call (and every planner mission) gets an **exchange directory**: `<workspace>/.data/tmp/agents/<session-id>/<batch-id>/` with a `shared/` folder plus one folder per task. The sub-agent's prompt names its own and the shared folder; large working files should be written there instead of being squeezed into the answer, and a dependent task is told to read `<exchange-root>/<task-id>/<file>`. It is a handoff between tasks, not the delivered copy: whatever the user should keep is written into the workspace's project folder (`./<project>/...`) by the main agent. The mission report and the `call_subagent` result list the produced files with sizes, so the main agent can open them with `file_actions`.
+- The exchange area lives in a sub-directory of `.data/tmp`: a plain file directly in `tmp/` expires after a day, sub-directories are never swept, and the whole `tmp/` tree stays out of backups; the session's directory is deleted with the session. `cloud` agents cannot reach the local workspace and return deliverables inline; `llm` and `cli` agents use the folders.
 - The final answer is still written by the main agent; sub-agents never reply to the user directly.
 
 ## Mission state and monitor
@@ -299,7 +299,6 @@ Open the **Sub Agents** panel and press **Missions** in its footer (right of **N
 
 - mission status, root task description, context;
 - active tasks and their statuses;
-- the deliverables the mission produced;
 - episodic summary;
 - final report;
 - created/updated timestamps.

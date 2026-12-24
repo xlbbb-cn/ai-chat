@@ -13,8 +13,8 @@
 //!     todos/<session>/...      todos tool
 //!     skills/<name>/skill.md   workspace skills (the only skills root)
 //!     scripts/                 run_shell script library (on the child PATH)
-//!     deliver/<session-id>/<batch-id>/...  sub-agent deliverable exchange area
 //!     tmp/                     scratch: composer pastes + PDF mention cache
+//!     tmp/agents/<session-id>/<batch-id>/...  sub-agent exchange area
 //!     mcp/<slug>/server.*      self-built MCP servers (evolution mode)
 //!     mcp.conf                 self-built server roster (merged with the
 //!                              app-data mcp_servers.json)
@@ -162,39 +162,29 @@ pub fn scripts_root(workspace_dir: &Path) -> PathBuf {
 
 /// The workspace scratch root (`<workspace>/.data/tmp`).
 ///
-/// Two writers share it: a PDF mention caches its Markdown under `pdf/`
-/// (`pdf_mentions`), and a file pasted or dropped into the composer lands as
-/// `<name>` and is addressed as `@@<name>` (`workspace_files`). Each owns its
-/// own lifetime: a composer paste is a plain file in this folder and expires
-/// after 24 h (swept on the way into the next paste), the PDF cache drops
-/// entries older than a week when the next conversion is written. Sub-agent
-/// deliverables live in [`deliver_root`] instead.
+/// Three writers share it: a PDF mention caches its Markdown under `pdf/`
+/// (`pdf_mentions`), a file pasted or dropped into the composer lands as
+/// `<name>` and is addressed as `@@<name>` (`workspace_files`), and the
+/// sub-agent exchange batches live under `agents/` ([`exchange_root`]). Each
+/// owns its own lifetime: a composer paste is a plain file in this folder and
+/// expires after 24 h (swept on the way into the next paste), the PDF cache
+/// drops entries older than a week when the next conversion is written, and an
+/// exchange batch sits in a sub-directory, so the 24 h file sweep never touches
+/// it.
 pub fn tmp_root(workspace_dir: &Path) -> PathBuf {
     data_root(workspace_dir).join("tmp")
 }
 
-/// Root of the sub-agent deliverable exchange areas
-/// (`<workspace>/.data/deliver`).
+/// Root of the sub-agent exchange areas (`<workspace>/.data/tmp/agents`).
 ///
-/// One sub-directory per chat session (`<session-id>/`), and one batch directory
-/// per mission / direct `call_subagent` call inside it. Deliverables are user
-/// output, so nothing prunes them automatically: a session's directory is
-/// deleted together with the session, and the rest stays until the user removes
-/// it. Unlike `tmp/` this is part of a backup archive.
-pub fn deliver_root(workspace_dir: &Path) -> PathBuf {
-    data_root(workspace_dir).join("deliver")
-}
-
-/// Attachment payload store (`<workspace>/.data/attachments`).
-///
-/// Image payloads of the transcript live here instead of inside the database
-/// row (see the "attachment payload store" section in `db.rs`): one file per
-/// payload, named by its FNV-1a fingerprint, holding the exact `data:` URL.
-/// Content-addressed and flat on purpose — a forked or copied session keeps
-/// pointing at the same files, and `gc_attachments` drops what nothing
-/// references any more.
-pub fn attachments_root(workspace_dir: &Path) -> PathBuf {
-    data_root(workspace_dir).join("attachments")
+/// One sub-directory per chat session ([`session_exchange_root`]), and one
+/// batch directory per mission / direct `call_subagent` call inside it. The
+/// area is a handoff between sub-agents, not user output: it lives in the
+/// scratch tree (a backup archive leaves it out), but inside a sub-directory,
+/// so the composer paste sweep never prunes it. A session's directory is
+/// deleted together with the session; the rest stays until the user removes it.
+pub fn exchange_root(workspace_dir: &Path) -> PathBuf {
+    tmp_root(workspace_dir).join("agents")
 }
 
 /// The user's personality definition (`<workspace>/.data/soul.md`).
@@ -238,7 +228,7 @@ pub fn write_soul(workspace_dir: &Path, content: &str) -> Result<(), String> {
 
 /// Validate a session id that is about to become a directory name.
 ///
-/// Both `<workspace>/.data/deliver/<session-id>/` and
+/// Both `<workspace>/.data/tmp/agents/<session-id>/` and
 /// `<workspace>/.data/todos/<session-id>/` use the id as a path component, so
 /// a value that could navigate (separator, `..`, empty) is refused instead of
 /// sanitized. Chat sessions use UUIDs, so a valid id always passes.
@@ -259,13 +249,13 @@ pub fn validate_session_id(session_id: &str) -> Result<&str, String> {
     Ok(trimmed)
 }
 
-/// Deliverable exchange area of one chat session
-/// (`<workspace>/.data/deliver/<session-id>`).
+/// Exchange area of one chat session
+/// (`<workspace>/.data/tmp/agents/<session-id>`).
 ///
 /// The session id becomes a path component, so it is validated instead of
 /// sanitized (see [`validate_session_id`]).
-pub fn session_deliver_root(workspace_dir: &Path, session_id: &str) -> Result<PathBuf, String> {
-    Ok(deliver_root(workspace_dir).join(validate_session_id(session_id)?))
+pub fn session_exchange_root(workspace_dir: &Path, session_id: &str) -> Result<PathBuf, String> {
+    Ok(exchange_root(workspace_dir).join(validate_session_id(session_id)?))
 }
 
 /// Todo list directory of one chat session
@@ -321,16 +311,12 @@ pub fn timers_path(workspace_dir: &Path) -> PathBuf {
 /// by the feature that owns them, except `memory`, which the memory tool and
 /// the automatic conclusion recorder create before writing, and `scripts` /
 /// `tmp`, which are created here so the script library and the composer scratch
-/// area exist from the first launch. `deliver` is created here too, so the
-/// deliverables folder can always be opened even before the first mission.
+/// area exist from the first launch.
 pub fn ensure_data_layout(workspace_dir: &Path) -> std::io::Result<()> {
     let root = data_root(workspace_dir);
     std::fs::create_dir_all(&root)?;
     std::fs::create_dir_all(scripts_root(workspace_dir))?;
-    // The exchange root exists from the first launch so the main agent can
-    // always open/inspect it; batch directories are created on demand.
     std::fs::create_dir_all(tmp_root(workspace_dir))?;
-    std::fs::create_dir_all(deliver_root(workspace_dir))?;
     mark_hidden(&root);
     Ok(())
 }
@@ -564,7 +550,7 @@ mod tests {
         assert_eq!(skills_root(workspace), data.join("skills"));
         assert_eq!(scripts_root(workspace), data.join("scripts"));
         assert_eq!(tmp_root(workspace), data.join("tmp"));
-        assert_eq!(deliver_root(workspace), data.join("deliver"));
+        assert_eq!(exchange_root(workspace), data.join("tmp").join("agents"));
         assert_eq!(mcp_root(workspace), data.join("mcp"));
         assert_eq!(skills_status_path(workspace), data.join("skills.status"));
         assert_eq!(timers_path(workspace), data.join("timers.json"));
@@ -669,12 +655,16 @@ mod tests {
     }
 
     #[test]
-    fn session_deliver_root_validates_the_path_component() {
+    fn session_exchange_root_validates_the_path_component() {
         let workspace = Path::new("/workspace");
         let session = "6f1c2a9e-0b7d-4c4e-8f1a-3d2b1c0d9e8f";
         assert_eq!(
-            session_deliver_root(workspace, session).unwrap(),
-            workspace.join(".data").join("deliver").join(session)
+            session_exchange_root(workspace, session).unwrap(),
+            workspace
+                .join(".data")
+                .join("tmp")
+                .join("agents")
+                .join(session)
         );
         assert_eq!(
             session_todos_root(workspace, session).unwrap(),
@@ -682,7 +672,7 @@ mod tests {
         );
         for bad in ["", "  ", ".", "..", "../escape", "a/b", "a\\b"] {
             assert!(
-                session_deliver_root(workspace, bad).is_err(),
+                session_exchange_root(workspace, bad).is_err(),
                 "'{bad}' must be refused"
             );
         }

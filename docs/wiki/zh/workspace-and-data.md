@@ -75,15 +75,14 @@
       <id>/config.yaml         该插件的设置值（在插件管理器里改）
       <id>/config.schema.yaml  可选的设置表单定义
       .link-token              服务式插件的一次性连接令牌
-    deliver/
-      <session-id>/<batch-id>/ 子智能体交付物交换区：shared/ + 每个任务一个目录
     attachments/
       <fnv1a>.dataurl          聊天里的图片载荷：数据库只存 attachment:// 引用
     tmp/
       pdf/<stem>-<digest>.md   缓存的 @ 提及 PDF→Markdown 转换
+      agents/<session-id>/<batch-id>/ 子智能体交换区：shared/ + 每个任务一个目录
 ```
 
-`scripts/`、`tmp/` 与 `deliver/` 在启动时创建。`deliver/` 与其会话同寿——它纳入配置备份，会话删除时一并消失；可从标题栏 `⋯` 菜单（**打开交付物目录**）或任务监视器刷新按钮旁进入。`tmp/` 是纯草稿区：直接放在其中的普通文件一天后过期。脚本库会列给模型，也纳入配置备份。`plugins/` 不会自动创建：它完全由你（或助手）放文件进来，见 [插件](插件)。
+`scripts/` 与 `tmp/` 在启动时创建。`tmp/` 是纯草稿区：直接放在其中的普通文件一天后过期；子智能体的交换批次在它的 `agents/` 子目录里（子目录不会被清理，也不进配置备份），随会话一起删除。脚本库会列给模型，也纳入配置备份。`plugins/` 不会自动创建：它完全由你（或助手）放文件进来，见 [插件](插件)。
 
 `attachments/` 保存带图消息的图片载荷（每个文件的文件名是内容的指纹，同一张图只存一份），数据库行里只留 `attachment://` 引用，读历史时再还原成原来的 `data:` URL——发给模型的字节不变。它纳入配置备份；被删会话留下的孤立文件在下次启动时回收。
 
@@ -172,7 +171,7 @@ copy <旧工作区>/.data  →  <新工作区>/.data
 - 交互监视器 → **压缩数据库** 清理过期日志并执行 `VACUUM`；
 - 删除不需要的历史会话。
 
-删除一个会话会连带删掉它的一切：`session_meta` / `session_summaries` 行、`api_requests` 与 `interaction_log` 里属于它的行、`agent_missions` / `agent_bus_messages` / `agent_tasks` 记录，以及 `.data/deliver/<会话 id>/`、`.data/todos/<会话 id>/` 两个目录，并取消它还没触发的计时器。数据库**文件大小**只有在 **压缩数据库**（`VACUUM`）之后才会变小；启动时还会顺手清掉"日志里有、会话已不存在"的残留行。
+删除一个会话会连带删掉它的一切：`session_meta` / `session_summaries` 行、`api_requests` 与 `interaction_log` 里属于它的行、`agent_missions` / `agent_bus_messages` / `agent_tasks` 记录，以及 `.data/tmp/agents/<会话 id>/`、`.data/todos/<会话 id>/` 两个目录，并取消它还没触发的计时器。数据库**文件大小**只有在 **压缩数据库**（`VACUUM`）之后才会变小；启动时还会顺手清掉"日志里有、会话已不存在"的残留行。
 
 想让删会话后立刻把空间还给磁盘，打开 **设置 → 调试 → 删除会话后压缩数据库**：一次删除腾出 32 MB 以上时，文件会在后台重写（需要与数据库等量的空闲磁盘）。不足这个量级时，空闲页直接留给后续写入复用。
 

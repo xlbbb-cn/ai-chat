@@ -4,7 +4,6 @@
 
 use crate::agents::cli;
 use crate::agents::cloud;
-use crate::agents::exchange;
 use crate::agents::mbus::AgentBusMessageView;
 use crate::agents::AgentMention;
 use crate::agents::AgentOrchestration;
@@ -70,14 +69,6 @@ pub(crate) async fn probe_agent_cloud(
     headers: Option<Vec<KeyValue>>,
 ) -> Result<cloud::CloudProbe, String> {
     crate::agents::probe_agent_cloud(endpoint, token, headers).await
-}
-
-#[tauri::command]
-pub(crate) fn list_deliverables(
-    state: State<'_, AppState>,
-    session_id: String,
-) -> Result<Vec<exchange::DeliverableBatch>, String> {
-    crate::agents::list_deliverables(state, session_id)
 }
 
 #[tauri::command]

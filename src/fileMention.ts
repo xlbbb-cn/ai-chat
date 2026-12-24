@@ -16,7 +16,7 @@
  *
  * - `@@qa-items.json`      → `.data/tmp/qa-items.json`
  * - `@@qa-items.json#5-9`  → the same file, lines 5…9
- * - `@@20261111-155012-ab/shared/out.md` → a sub-agent deliverable
+ * - `@@agents/<session>/<batch>/shared/out.md` → a sub-agent exchange file
  *
  * Text files count *lines*:
  *

@@ -55,7 +55,7 @@ While a reply streams you can **switch conversations freely or start a new chat*
 - **Each conversation keeps its own input draft**, so unsent text is still there after switching back and forth.
 - Confirmation dialogs and ask forms belong to the conversation that raised them, not to the one you are looking at.
 - A webview reload re-attaches from the turn snapshot, so a reply that kept running still lands in the database. The one narrow window is a turn that settles between the snapshot and the re-attach.
-- **Deleting** a running conversation is refused (stop it or wait for it to finish): the turn is still writing that session's rows and owns its deliverables directory.
+- **Deleting** a running conversation is refused (stop it or wait for it to finish): the turn is still writing that session's rows and owns its exchange batches.
 - **Switching the workspace** is refused while any turn runs: a turn resolves tool paths against the workspace it started in and writes through that database handle.
 - How many conversations may run at once is set by **Settings → Advanced → Max concurrent sessions** (`max_concurrent_turns`, default 4, `0` = unlimited, hard cap 16). A new turn inside the same session supersedes the old one and takes no extra slot.
 
@@ -90,9 +90,9 @@ The **Fork** button on a persisted message:
 - leaves the original session untouched;
 - useful for returning to a decision point and asking a different question.
 
-## Session deliverables
+## Sub-agent exchange files
 
-When a turn runs sub-agents or other background work, the files they produce are kept as that session's **deliverables**; the mission panel lists them per session, and the title-bar `⋯` menu opens the deliverables folder (`.data/deliver`). Delivery does not delete them, so a long mission can be inspected afterwards.
+Large files sub-agents pass to each other live in the session's exchange directory (`.data/tmp/agents/<session-id>/<batch-id>/`), which is deleted with the session; results the user should keep are written into the workspace's project folder by the main agent. The exchange area is a handoff between tasks, not long-lived storage.
 
 ### Why a long session does not get slower
 

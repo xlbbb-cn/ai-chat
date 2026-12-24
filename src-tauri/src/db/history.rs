@@ -1240,9 +1240,9 @@ pub(crate) fn delete_history(
     state: tauri::State<'_, crate::AppState>,
     after_rows_deleted: impl FnOnce(&str),
 ) -> Result<(), String> {
-    // A running turn still writes this session's rows (and owns its
-    // deliverables directory); deleting underneath it would race the
-    // persistence and pull the ground out from under its tools.
+    // A running turn still writes this session's rows (and owns its exchange
+    // batches); deleting underneath it would race the persistence and pull the
+    // ground out from under its tools.
     if state.turns.is_active(&session_id) {
         return Err(
             "This conversation is still running. Stop it (or wait for it to finish) before deleting it."
@@ -1264,16 +1264,16 @@ pub(crate) fn delete_history(
         ),
     );
 
-    // Workspace state owned by the session goes with it: deliverables are the
-    // user output it produced (`<ws>/.data/deliver/<session-id>/`) and the todo
+    // Workspace state owned by the session goes with it: the sub-agent exchange
+    // batches it produced (`<ws>/.data/tmp/agents/<session-id>/`) and the todo
     // lists are the plan it wrote (`<ws>/.data/todos/<session-id>/`). Both are
     // plain directories, so a failure is logged and never blocks deleting the
     // conversation.
     let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     for (label, dir) in [
         (
-            "deliverables",
-            crate::workspace::session_deliver_root(&workspace_dir, &session_id),
+            "sub-agent exchange",
+            crate::workspace::session_exchange_root(&workspace_dir, &session_id),
         ),
         (
             "todo lists",

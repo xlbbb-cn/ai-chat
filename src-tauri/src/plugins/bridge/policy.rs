@@ -206,7 +206,7 @@ impl MethodInfo {
             _ if prefixed(&["list_workspace", "read_workspace", "import_workspace", "save_pasted", "save_markdown", "workspace_", "get_workspace", "set_workspace", "app_open_", "forget_workspace"]) => Category::Workspace,
             "ui.open_session" | "ui.open_panel" | "ui.toast" => Category::Ui,
         _ if prefixed(&["show_", "focus_", "open_", "set_window", "set_chat_background", "clear_chat_background", "reveal_", "close_"]) => Category::Ui,
-            _ if prefixed(&["get_config", "list_mcp", "list_skills", "list_sub_agents", "get_agent", "list_agent", "list_deliverables", "list_mission", "refresh_agent", "get_soul", "list_evolution", "read_evolution", "get_active_todo", "get_pending", "convertible_extensions", "get_plugin", "list_plugin", "get_app_version", "is_debug_build", "get_instance_info"]) => Category::Config,
+            _ if prefixed(&["get_config", "list_mcp", "list_skills", "list_sub_agents", "get_agent", "list_agent", "list_mission", "refresh_agent", "get_soul", "list_evolution", "read_evolution", "get_active_todo", "get_pending", "convertible_extensions", "get_plugin", "list_plugin", "get_app_version", "is_debug_build", "get_instance_info"]) => Category::Config,
             _ => Category::Other,
         }
     }

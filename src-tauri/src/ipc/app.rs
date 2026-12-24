@@ -28,14 +28,6 @@ pub(crate) fn app_open_ws_data_dir(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub(crate) fn app_open_session_deliver_dir(
-    app: AppHandle,
-    session_id: String,
-) -> Result<(), String> {
-    crate::app_open_session_deliver_dir(app, session_id)
-}
-
-#[tauri::command]
 pub(crate) fn app_open_issue_page(app: AppHandle) -> Result<(), String> {
     crate::app_open_issue_page(app)
 }

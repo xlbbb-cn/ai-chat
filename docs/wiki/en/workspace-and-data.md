@@ -75,15 +75,14 @@ After a switch:
       <id>/config.yaml         that plugin's setting values (edited in the manager)
       <id>/config.schema.yaml  optional settings-form definition
       .link-token              one-time connection token for service plugins
-    deliver/
-      <session-id>/<batch-id>/ sub-agent deliverable exchange: shared/ + one folder per task
     attachments/
       <fnv1a>.dataurl          image payloads of the transcript (the database keeps a reference)
     tmp/
       pdf/<stem>-<digest>.md   cached @-mention PDF→Markdown conversions
+      agents/<session-id>/<batch-id>/ sub-agent exchange: shared/ + one folder per task
 ```
 
-`scripts/`, `tmp/` and `deliver/` are created at startup. `deliver/` lives as long as its session — it is part of a backup and disappears when the session is deleted; open it via the title-bar `⋯` menu (**Open deliverables folder**) or the button next to the mission monitor's refresh. `tmp/` is pure scratch: a plain file sitting directly in it expires after a day. The script library is listed to the model and included in backups. `plugins/` is never created for you: it only holds what you (or the assistant) put in it — see [Plugins](Plugins).
+`scripts/` and `tmp/` are created at startup. `tmp/` is pure scratch: a plain file sitting directly in it expires after a day, while the sub-agent exchange batches live in its `agents/` sub-directory (sub-directories are never swept and stay out of backups) and disappear with their session. The script library is listed to the model and included in backups. `plugins/` is never created for you: it only holds what you (or the assistant) put in it — see [Plugins](Plugins).
 
 `attachments/` holds the image payloads of messages that carry pictures: one file per payload, named by the fingerprint of its content, so the same picture is stored once. The database row keeps only an `attachment://` reference and inflates it back into the original `data:` URL when the history is read — the bytes sent to the model are unchanged. It is part of a backup, and files whose session was deleted are collected at the next startup.
 
@@ -172,7 +171,7 @@ Controls:
 - Interaction Monitor → **Compact database** prunes expired logs and runs `VACUUM`;
 - delete unneeded history sessions.
 
-Deleting one session takes everything it owns with it: its `session_meta` / `session_summaries` rows, its rows in `api_requests` and `interaction_log`, its `agent_missions` / `agent_bus_messages` / `agent_tasks` records, the `.data/deliver/<session-id>/` and `.data/todos/<session-id>/` directories, and any timer it still had pending. The database **file size** only shrinks after **Compact database** (`VACUUM`); startup additionally sweeps rows that live in the log tables but whose session no longer exists.
+Deleting one session takes everything it owns with it: its `session_meta` / `session_summaries` rows, its rows in `api_requests` and `interaction_log`, its `agent_missions` / `agent_bus_messages` / `agent_tasks` records, the `.data/tmp/agents/<session-id>/` and `.data/todos/<session-id>/` directories, and any timer it still had pending. The database **file size** only shrinks after **Compact database** (`VACUUM`); startup additionally sweeps rows that live in the log tables but whose session no longer exists.
 
 To get the disk space back right after a delete, turn on **Settings → Debug → Compact the database after deleting a chat**: when a delete frees at least 32 MB, the file is rewritten in the background (it needs free disk space equal to the database size). Below that threshold the free pages are simply reused.
 

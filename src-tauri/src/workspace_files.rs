@@ -21,8 +21,9 @@
 //! subdirectory of `.data`, so the mention can still be read back while the
 //! database, skills and scripts stay unreachable from the composer. The stored
 //! name is the file's own (no timestamp prefix), which is what keeps `@@<name>`
-//! short; the folder is shared with the sub-agent exchange batches and the PDF
-//! cache, and those are directories, so the stale sweep never touches them.
+//! short; the folder is shared with the PDF cache and the sub-agent exchange
+//! batches (`agents/`), and those are directories, so the stale sweep never
+//! touches them.
 //!
 //! Every path is resolved against the workspace root and must stay inside it:
 //! the UI can only *name* a path, so this check is the only thing between a
@@ -618,8 +619,8 @@ fn write_composer_paste(
 ///
 /// Everything directly inside `.data/tmp` is scratch by contract (that is what
 /// `@@<name>` addresses), so a day-old file there was never used. Only *files*
-/// are considered: the sub-agent deliverable exchange
-/// ([`crate::agents::exchange`]) and the PDF conversion cache
+/// are considered: the sub-agent exchange area
+/// ([`crate::agents::exchange`], under `agents/`) and the PDF conversion cache
 /// ([`crate::pdf_mentions`]) are directories, and a directory is never touched.
 fn sweep_composer_tmp(workspace: &Path) {
     let root = composer_tmp_root(workspace);

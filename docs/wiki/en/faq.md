@@ -130,7 +130,6 @@ Look up the symptom. Each entry gives the most likely cause first, then the next
 | Mission monitor is empty | No sub-agent ran; workspace DB switched? |
 | External agent did not prompt | `require_approval` off; already approved this run |
 | Sub-agents keep messaging each other | They hit the per-pair cap and the planner was notified; raise **Messages per agent pair** if the exchange is legitimate |
-| Deliverables folder is empty | The task returned everything inline, or it was a `cloud` agent (no workspace access) |
 
 ## Timers
 

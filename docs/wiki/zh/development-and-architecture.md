@@ -35,7 +35,7 @@ crate/二进制名：`rabbit-chat-studio`（`src-tauri/Cargo.toml`），库目�
 │ agents/cli.rs      本地 CLI 子进程                                            │
 │ agents/cloud.rs    远程 HTTP 端点 + 轮询                                      │
 │ agents/files.rs    文件型 `llm` 定义（Markdown frontmatter）                  │
-│ agents/exchange.rs `.data/deliver` 交付物交换区                                   │
+│ agents/exchange.rs `.data/tmp/agents` 子智能体交换区                              │
 │ agents/mbus.rs     任务总线：发布/订阅 + 实时状态登记                          │
 │ agents/supervisor.rs 规划器监督器（事件驱动，仅总线工具）                      │
 │ instance.rs        单实例 / 影子窗口（配置分叉）                              │
@@ -144,7 +144,7 @@ ai-chat/
 │  ├─ src/agents.rs             子智能体、编排、任务
 │  ├─ src/agents/cli.rs         CLI 后端
 │  ├─ src/agents/cloud.rs       Cloud 后端
-│  ├─ src/agents/exchange.rs    `.data/deliver` 交付物交换区
+│  ├─ src/agents/exchange.rs    `.data/tmp/agents` 子智能体交换区
 │  ├─ src/agents/files.rs       `llm` 定义（Markdown 解析/序列化/扫描）
 │  ├─ src/agents/mbus.rs        任务总线（发布/订阅 + 状态登记）
 │  ├─ src/agents/supervisor.rs  规划器监督器

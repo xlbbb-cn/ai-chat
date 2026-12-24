@@ -41,7 +41,7 @@ Paths are relative to the workspace root. Preferred forms:
 
 Absolute paths are accepted only if they are inside the workspace root; `../`, `C:\Windows`, `/etc` and similar are rejected.
 
-Temporary and scratch output belongs in `.data/tmp/` (files sitting directly in it expire after a day, so long-lived output belongs in a subdirectory); sub-agent deliverables arrive in `.data/deliver/<session-id>/`.
+Temporary and scratch output belongs in `.data/tmp/` (files sitting directly in it expire after a day, so long-lived output belongs in a subdirectory; sub-agent exchange batches arrive in `.data/tmp/agents/<session-id>/`). Results the user should keep are written into the workspace's project folder.
 
 ### Path and protection rules
 

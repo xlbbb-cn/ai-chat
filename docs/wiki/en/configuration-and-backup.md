@@ -204,12 +204,11 @@ workspace/skills/...    current workspace skills
 workspace/scripts/...   run_shell script library
 workspace/mcp/...       self-built MCP server scripts (self-evolution mode)
 workspace/mcp.conf      roster of those servers
-workspace/deliver/...   sub-agent deliverables, one directory per session
 workspace/skills.status skill enablement
 chat.db                 SQLite snapshot (VACUUM INTO)
 ```
 
-The sub-agent deliverable exchange area (`<workspace>/.data/deliver/<session-id>/`) **is** exported; it is pruned when the session is deleted.
+Sub-agent exchange batches live in `<workspace>/.data/tmp/agents/<session-id>/`, part of the scratch tree, so they are **not** exported; they are pruned when the session is deleted.
 
 `chat.db` is a consistent `VACUUM INTO` snapshot; the app briefly blocks sending while it is created. Import writes it back into the active workspace (see below), so a restored backup really does carry the conversation history.
 

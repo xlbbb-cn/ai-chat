@@ -148,7 +148,7 @@
   timers.json             本工作区待触发的延时定时器
   scripts/                run_shell 脚本库
   tmp/                    输入框粘贴 + PDF 提及缓存
-  deliver/<session>/…     子智能体交付物，每个批次一个目录
+    agents/<session>/…    子智能体交换区，每个批次一个目录
 ```
 
 ## 7. 下一步

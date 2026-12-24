@@ -204,12 +204,11 @@ workspace/skills/...    当前工作区技能
 workspace/scripts/...   run_shell 脚本库
 workspace/mcp/...       自建 MCP 服务器脚本（自我进化模式）
 workspace/mcp.conf      这些服务器的清单
-workspace/deliver/...   子智能体交付物，每个会话一个目录
 workspace/skills.status 技能启用状态
 chat.db                 SQLite 快照（VACUUM INTO）
 ```
 
-子智能体的交付物交换区（`<工作区>/.data/deliver/<会话 id>/`）**会**导出；删除会话时一并清理。
+子智能体的交换批次在 `<工作区>/.data/tmp/agents/<会话 id>/`，属于草稿区，**不**进压缩包；删除会话时一并清理。
 
 `chat.db` 是一致性的 `VACUUM INTO` 快照；生成期间应用会短暂禁止发送。导入会把它写回当前工作区（见下），所以恢复备份确实能带回聊天记录。
 

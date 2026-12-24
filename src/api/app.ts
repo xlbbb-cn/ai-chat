@@ -202,14 +202,9 @@ export async function openWorkspaceTmpDir(): Promise<void> {
   return invoke("app_open_workspace_tmp_dir");
 }
 
-/** Open `<workspace>/.data/deliver` — the root of all session deliverables. */
-export async function openDeliverablesDir(): Promise<void> {
+/** Open `<workspace>/.data` — the workspace state directory. */
+export async function openWorkspaceDataDir(): Promise<void> {
   return invoke("app_open_ws_data_dir");
-}
-
-/** Open `<workspace>/.data/deliver/<session-id>` — this chat's deliverables. */
-export async function openSessionDeliverDir(sessionId: string): Promise<void> {
-  return invoke("app_open_session_deliver_dir", { sessionId });
 }
 
 /** Open `<app_data>/agents` (the `llm` agent definition folder). */

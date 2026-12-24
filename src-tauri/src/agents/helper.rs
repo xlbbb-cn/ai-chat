@@ -1595,8 +1595,9 @@ pub(crate) fn build_mission_results_block(
     if let Some(area) = exchange {
         body.push_str(&format!(
             "Deliverable exchange area: {} (workspace-relative: {})\n\
-             Read deliverables with `file_actions` before answering; do not paste huge files \
-             verbatim into the answer.\n\n",
+             Read the files with `file_actions` before answering; do not paste huge files \
+             verbatim into the answer. This area is scratch, not the deliverable: write what \
+             the user keeps into the workspace's project folder (`./<project>/...`).\n\n",
             area.root().display(),
             area.relative_root(),
         ));

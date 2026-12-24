@@ -26,10 +26,11 @@
 //! `config.json` first (which may switch the active workspace) and then
 //! restores the workspace-scoped folders into the newly active workspace.
 //!
-//! Not in the archive: todo lists (`workspace/todos/`), sub-agent deliverables
-//! (`workspace/deliver/`) and transcript image payloads
-//! (`workspace/attachments/`). They stay where they are; a restore of an older
-//! archive that still carries those entries ignores them.
+//! Not in the archive: todo lists (`workspace/todos/`), the `/tmp` scratch tree
+//! (composer pastes, PDF cache and the sub-agent exchange area under
+//! `workspace/tmp/`) and transcript image payloads (`workspace/attachments/`).
+//! They stay where they are; a restore of an older archive that still carries
+//! those entries ignores them.
 //!
 //! Import replaces the workspace database too (see `restore_chat_db`). The
 //! archive's `chat.db` is written to a staging file and opened there first, so
@@ -53,7 +54,8 @@ use crate::{agents, apply_config, experience, mcp, AppConfig, AppState};
 /// Workspace-scoped state directories that are part of a backup, as
 /// `(zip name, path under <workspace>/.data)`.
 ///
-/// Todo lists (`todos`), sub-agent deliverables (`deliver`) and transcript
+/// Todo lists (`todos`), the `/tmp` scratch tree (`tmp` — composer pastes, the
+/// PDF cache and the sub-agent exchange area in `tmp/agents`) and transcript
 /// image payloads (`attachments`) are deliberately not backed up.
 fn workspace_backup_dirs(workspace_dir: &Path) -> [(&'static str, PathBuf); 5] {
     [

@@ -111,11 +111,10 @@ It shows the current session's mission records:
 | Created/updated | Database timestamps |
 | Context | Root task context |
 | Active tasks | Each task's id, name, description, status |
-| Deliverables | Files the finished mission left in the exchange area |
 | Episodic summary | Summary saved during execution |
 | Final report | Report written by `mark_mission_accomplished` |
 
-Refreshes every 2 seconds, can be refreshed manually, and has a **Deliverables folder** button that opens `<workspace>/.data/deliver/<session-id>` — the sub-agent deliverable exchange area — for manual cleanup.
+Refreshes every 2 seconds and can be refreshed manually.
 
 Tables:
 

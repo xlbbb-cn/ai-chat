@@ -184,7 +184,8 @@ export function isTmpPath(path: string): boolean {
  * The name a mention is *shown* by.
  *
  * A file in `.data/tmp` is addressed as `@@<name>`: that folder *is* the
- * workspace tmp area (composer pastes, sub-agent deliverables, the PDF cache),
+ * workspace tmp area (composer pastes, sub-agent exchange batches, the PDF
+ * cache),
  * so the short form is honest about the lifetime and keeps
  * `.data/tmp/qa-items.json` out of every message. A real path in the body also
  * reads to the model as "open this file", which is the tool call the inlined

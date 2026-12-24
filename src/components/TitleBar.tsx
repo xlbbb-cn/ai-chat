@@ -28,9 +28,9 @@ import {
     getWorkspaceHistory,
     importBackupFrom,
     openAppDataDir,
-    openDeliverablesDir,
     openIssuePage,
     openMarkdownFile,
+    openWorkspaceDataDir,
     openWorkspaceDir,
     setWorkspaceDir,
     showNotifyCard,
@@ -354,8 +354,8 @@ export function TitleBar({
 
     const handleOpenWorkspaceDir = () => run(openWorkspaceDir);
 
-    /** `<workspace>/.data/deliver` — the root of every session's deliverables. */
-    const handleOpenDeliverablesDir = () => run(openDeliverablesDir);
+    /** `<workspace>/.data` — the workspace state directory. */
+    const handleOpenWorkspaceDataDir = () => run(openWorkspaceDataDir);
 
     const handleSaveBackup = () =>
         run(async () => {
@@ -672,9 +672,9 @@ export function TitleBar({
                             type="button"
                             role="menuitem"
                             className="titlebar-menu-item"
-                            onClick={handleOpenDeliverablesDir}
+                            onClick={handleOpenWorkspaceDataDir}
                         >
-                            {t("app.appMenuOpenDeliverables")}
+                            {t("app.appMenuOpenWorkspaceData")}
                         </button>
                         <button
                             type="button"

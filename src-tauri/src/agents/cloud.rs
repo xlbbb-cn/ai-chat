@@ -8,8 +8,8 @@
 // OpenAI-compatible chat endpoint as well as custom agent services — and with
 // generation APIs (text-to-image, image-to-image, text/image-to-video) whose
 // answer is the generated media itself: when the extracted result is a base64
-// payload or a media URL, it is saved into the task's deliverable directory
-// and only the saved paths travel back to the main agent.
+// payload or a media URL, it is saved into the task's exchange directory under
+// `.data/tmp/agents/…` and only the saved paths travel back to the main agent.
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -773,7 +773,7 @@ pub async fn probe(
 /// Runs a `cloud`-type agent: POSTs the task, then either reads the result
 /// straight from the response or polls `poll_url` until it is done. When the
 /// result carries generated media (a base64 payload or a media URL) it is
-/// saved into `deliver` — the task's deliverable directory — and only the
+/// saved into the task's exchange directory (`tmp/agents/…`) and only the
 /// saved workspace-relative paths travel back to the main agent.
 #[allow(clippy::too_many_arguments)]
 pub async fn run(
@@ -1202,7 +1202,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let target = DeliverTarget {
             dir: dir.clone(),
-            relative: ".data/deliver/test/task".to_string(),
+            relative: ".data/tmp/agents/test/task".to_string(),
         };
         // A tiny PNG header wrapped in a data URL.
         let png_bytes: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x01\x02";
@@ -1211,7 +1211,7 @@ mod tests {
             base64::engine::general_purpose::STANDARD.encode(png_bytes)
         );
         let saved = save_decoded_payload(&data_url, &target).unwrap().unwrap();
-        assert!(saved.relative.starts_with(".data/deliver/test/task/image-"));
+        assert!(saved.relative.starts_with(".data/tmp/agents/test/task/image-"));
         assert!(saved.relative.ends_with(".png"));
         assert_eq!(saved.kind, "image/png");
         let file_name = saved.relative.rsplit('/').next().unwrap().to_string();

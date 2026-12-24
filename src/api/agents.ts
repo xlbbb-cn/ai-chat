@@ -7,7 +7,6 @@ import type {
   AgentOrchestration,
   AgentMissionSnapshot,
   AgentBusMessage,
-  DeliverableBatch,
   CliProbe,
   CloudProbe,
   KeyValue,
@@ -56,16 +55,6 @@ export async function listAgentMissions(
   sessionId: string,
 ): Promise<AgentMissionSnapshot[]> {
   return invoke("list_agent_missions", { sessionId });
-}
-
-/**
- * Deliverable files produced in this chat session
- * (`.data/deliver/<session-id>/<batch>/…`), newest batch first.
- */
-export async function listDeliverables(
-  sessionId: string,
-): Promise<DeliverableBatch[]> {
-  return invoke("list_deliverables", { sessionId });
 }
 
 export async function listMissionBusMessages(

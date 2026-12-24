@@ -357,10 +357,10 @@ async fn call_subagent(
     };
 
     // Deliverables are exchanged through
-    // `<workspace>/.data/deliver/<session-id>`. A cloud agent cannot write the
-    // workspace itself, but the app stores the media it generates (image/video)
-    // in its task directory and reports the saved paths, so it gets a
-    // directory like `llm` / `cli` agents do.
+    // `<workspace>/.data/tmp/agents/<session-id>`. A cloud agent cannot write
+    // the workspace itself, but the app stores the media it generates
+    // (image/video) in its task directory and reports the saved paths, so it
+    // gets a directory like `llm` / `cli` agents do.
     let exchange = match agents::exchange::ExchangeArea::create(
         workspace_dir,
         session_id,

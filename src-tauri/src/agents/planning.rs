@@ -1087,7 +1087,8 @@ fn plan_subject_block(workspace_dir: &Path, exchange_root: &Path) -> String {
         Deliverable exchange area: {exchange_root} — every task gets a directory named after its id, \
         shared files go to {exchange_root}/shared. In `context`, name a dependency artifact as \
         `<task-id>/<filename>` relative to the exchange root; never paste large artifacts into a \
-        description.\n\n\
+        description. It is scratch: whatever the user keeps belongs in the workspace's project \
+        folder.\n\n\
         Task fields, set only what the request itself implies:\n\
         - `cwd` — the one workspace-relative directory the work happens in (e.g. \"./apps/web\"); omit \
         it for the workspace root, and never invent a directory the conversation does not mention.\n\
@@ -1745,7 +1746,7 @@ mod tests {
         let prompt = merged_plan_prompt(
             &roster(),
             Path::new("/ws/project"),
-            Path::new("/ws/project/.data/deliver/s1/b1"),
+            Path::new("/ws/project/.data/tmp/agents/s1/b1"),
         );
 
         assert!(prompt.contains(r#"{"delegate":false,"why":"..."}"#));
@@ -1755,7 +1756,7 @@ mod tests {
         assert!(prompt.contains("Step 3 — only for delegate:true"));
         assert!(prompt.contains("id=a3 name=A3"));
         assert!(prompt.contains("must be exactly one of: a1, a2, a3"));
-        assert!(prompt.contains("/ws/project/.data/deliver/s1/b1/shared"));
+        assert!(prompt.contains("/ws/project/.data/tmp/agents/s1/b1/shared"));
         // A surviving doubled brace would make the example unparseable.
         assert!(!prompt.contains("{{"), "escaped braces leaked into the prompt");
     }

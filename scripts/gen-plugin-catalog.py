@@ -39,7 +39,7 @@ TURN = "chat_completion stop_chat_completion inject_user_message".split()
 
 WRITE = """
 app_open_data_dir app_open_workspace_dir app_open_workspace_tmp_dir app_open_ws_data_dir
-app_open_session_deliver_dir app_open_issue_page app_open_agents_dir app_open_markdown
+app_open_issue_page app_open_agents_dir app_open_markdown
 set_chat_background use_default_chat_background clear_chat_background
 app_export_pdf save_markdown_file
 cancel_background_task

@@ -197,7 +197,7 @@ src-tauri/
     mission_tools.rs       #   mission-ledger tools (add/update/list/accomplish)
     cli.rs                 #   `cli` backend: headless coding CLIs
     cloud.rs               #   `cloud` backend: remote HTTP agent endpoints
-    exchange.rs            #   `.data/deliver` deliverable area (session/batch/task dirs)
+    exchange.rs            #   `.data/tmp/agents` sub-agent exchange area (session/batch/task dirs)
     files.rs               #   `llm` definitions: markdown parse/serialize, scan, sync
   src/skills.rs            # SKILL.md frontmatter parser, list/save/delete,
                            # workspace skill status (.data/skills.status)

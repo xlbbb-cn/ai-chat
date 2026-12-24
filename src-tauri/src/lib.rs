@@ -183,8 +183,8 @@ pub(crate) fn app_open_workspace_dir(app: AppHandle) -> Result<(), String> {
 
 /// Open `<workspace>/.data/tmp` — the workspace scratch root.
 ///
-/// It holds the PDF conversion cache (expires on its own) and the composer
-/// pastes (24 h). Sub-agent deliverables live in `.data/deliver` instead.
+/// It holds the PDF conversion cache (expires on its own), the composer
+/// pastes (24 h) and the sub-agent exchange batches (`agents/`).
 pub(crate) fn app_open_workspace_tmp_dir(app: AppHandle) -> Result<(), String> {
     let workspace = crate::util::lock_recover(&app.state::<AppState>().workspace_dir).clone();
     let dir = workspace::tmp_root(&workspace);
@@ -194,26 +194,11 @@ pub(crate) fn app_open_workspace_tmp_dir(app: AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// Open `<workspace>/.data/` — the root of every session's deliverables.
+/// Open `<workspace>/.data/` — the workspace state directory (database,
+/// memory, skills, scripts, tmp).
 pub(crate) fn app_open_ws_data_dir(app: AppHandle) -> Result<(), String> {
     let workspace = crate::util::lock_recover(&app.state::<AppState>().workspace_dir).clone();
     let dir = workspace::data_root(&workspace);
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    app.opener()
-        .open_path(dir.to_string_lossy().into_owned(), None::<&str>)
-        .map_err(|e| e.to_string())
-}
-
-/// Open `<workspace>/.data/deliver/<session-id>` — one chat's deliverables.
-///
-/// The session id is validated by `workspace::session_deliver_root`, so the
-/// command cannot be pointed at an arbitrary directory.
-pub(crate) fn app_open_session_deliver_dir(
-    app: AppHandle,
-    session_id: String,
-) -> Result<(), String> {
-    let workspace = crate::util::lock_recover(&app.state::<AppState>().workspace_dir).clone();
-    let dir = workspace::session_deliver_root(&workspace, &session_id)?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     app.opener()
         .open_path(dir.to_string_lossy().into_owned(), None::<&str>)
@@ -1673,7 +1658,6 @@ pub fn run() {
             ipc::app::app_open_workspace_dir,
             ipc::app::app_open_workspace_tmp_dir,
             ipc::app::app_open_ws_data_dir,
-            ipc::app::app_open_session_deliver_dir,
             ipc::app::app_open_issue_page,
             ipc::app::app_open_agents_dir,
             ipc::app::app_open_markdown,
@@ -1801,7 +1785,6 @@ ipc::chat::get_session_embedded_roles,
             ipc::agents::get_agent_orchestration,
             ipc::agents::save_agent_orchestration,
             ipc::agents::list_agent_missions,
-            ipc::agents::list_deliverables,
             ipc::agents::list_mission_bus_messages,
             ipc::agents::probe_agent_cli,
             ipc::agents::probe_agent_cloud,

@@ -34,7 +34,7 @@ Crate/binary name: `rabbit-chat-studio` (`src-tauri/Cargo.toml`), library target
 │ agents/cli.rs      local CLI child processes                                  │
 │ agents/cloud.rs    remote HTTP endpoints + polling                            │
 │ agents/files.rs    file-backed `llm` definitions (Markdown frontmatter)       │
-│ agents/exchange.rs `.data/deliver` deliverable exchange area                      │
+│ agents/exchange.rs `.data/tmp/agents` sub-agent exchange area                     │
 │ agents/mbus.rs     mission bus: pub/sub + live status registry                │
 │ agents/supervisor.rs planner supervisor (event-driven, mbus-only tools)        │
 │ instance.rs        single instance / shadow windows on forked configs         │
@@ -143,7 +143,7 @@ ai-chat/
 │  ├─ src/agents.rs             sub-agents, orchestration, missions
 │  ├─ src/agents/cli.rs         CLI backend
 │  ├─ src/agents/cloud.rs       cloud backend
-│  ├─ src/agents/exchange.rs    `.data/deliver` deliverable exchange area
+│  ├─ src/agents/exchange.rs    `.data/tmp/agents` sub-agent exchange area
 │  ├─ src/agents/files.rs       `llm` definitions (Markdown parse/serialize/scan)
 │  ├─ src/agents/mbus.rs        mission bus (pub/sub + status registry)
 │  ├─ src/agents/supervisor.rs  planner supervisor

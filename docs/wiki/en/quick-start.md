@@ -149,7 +149,7 @@ Workspace-level files live in `<workspace>/.data/`:
   timers.json             this workspace's pending delay timers
   scripts/                run_shell script library
   tmp/                    composer pastes + PDF mention cache
-  deliver/<session>/…     sub-agent deliverables, one directory per batch
+    agents/<session>/…    sub-agent exchange, one directory per batch
 ```
 
 ## 7. Next steps
