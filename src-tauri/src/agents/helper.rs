@@ -944,7 +944,6 @@ pub(crate) async fn run_llm_agent_body(
                 // it through `agent-task-error` instead.
                 emit_errors: false,
                 usage_max_tokens: None,
-                ds_format: config.ds_format_for(model),
                 headers: &headers,
                 progress: None,
             },

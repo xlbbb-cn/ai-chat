@@ -91,9 +91,6 @@ pub(crate) async fn call_llm_once(
         // OpenAI-compatible gateways ignore this field; harmless when they do.
         body["temperature"] = json!(temperature);
     }
-    // No DS-Format normalization needed here: these prompts only ever carry
-    // system/user messages plus (for a repair retry) the model's own previous
-    // text, never a streamed assistant turn with tool calls.
     apply_completion_token_limit(
         &mut body,
         Some(max_complete_tokens),

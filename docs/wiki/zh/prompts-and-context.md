@@ -171,7 +171,6 @@ Rabbit Chat Studio 不注入默认人设，也不悄悄改写你的系统消息�
 | Top P | 设置 → 高级 | `top_p` | 0–1 |
 | 最大补全 token | 设置 → 高级 | `max_complete_tokens`（旧 `max_tokens`） | 单条回复上限 |
 | 思考深度 | 输入框右侧 | `reasoning_effort` | 默认/低/中/高；按模型保存 |
-| DS-Format | 设置 → 高级 | 请求规范化 | 为 DeepSeek 思考模型补 `reasoning_content` |
 
 ### 思考深度
 
@@ -188,7 +187,7 @@ DeepSeek 系思考模型要求在工具调用续轮里让 assistant 消息带上
 400 invalid_request_error: The "reasoning_content" in the thinking mode must be passed back to the API
 ```
 
-开启后，应用给缺少该字段的 assistant 消息补空字符串，并保留已有的推理痕迹。其他供应商请关闭。
+没有这个设置项：由供应商适配器决定（DeepSeek 模型 id、DeepSeek 端点或按模型设置的适配器覆盖都会开启；改名网关暴露的 DeepSeek 模型仍会通过目录的 vendor 字段命中）。开启后应用给缺少该字段的 assistant 消息补空字符串，并保留已有的推理痕迹，其他供应商不受影响。
 
 ## 流式健壮性
 
@@ -245,7 +244,7 @@ DeepSeek 系思考模型要求在工具调用续轮里让 assistant 消息带上
 | 模型从不调工具 | 模型支持工具吗？工具开了吗？系统消息里禁止了吗？ |
 | 模型从不加载技能 | `description` 里写了触发条件吗？技能启用了吗？是否已加载过？ |
 | 400 上下文超长 | 上下文窗口填得比供应商真实上限大？减少历史或调小 |
-| 400 reasoning_content | DeepSeek 思考模型？开启 DS-Format |
+| 400 reasoning_content | DeepSeek 模型但 id 认不出？把该模型的适配器覆盖设为 `deepseek` |
 | 400 reasoning_effort | 供应商不支持；把思考深度设为默认 |
 | 压缩之后回答变差 | 把重要结论写进记忆，或开新对话 |
 | 每轮都在压缩 | 静态负载本身超窗口——精简系统消息/历史，或调大上下文窗口 |

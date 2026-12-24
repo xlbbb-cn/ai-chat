@@ -38,7 +38,6 @@ Rabbit Chat Studio 的配置分两层：
 | `model_metadata` | object | `{}` | 从合并目录匹配到的能力；仅本地 |
 | `model_reasoning_effort` | object | `{}` | 按模型的思考深度：`minimal` / `low` / `medium` / `high` |
 | `model_settings` | object | `{}` | 温度、Top P、补全上限等 |
-| `ds_format` | boolean | `false` | 为 DeepSeek 思考模型补 `reasoning_content`（模型 id 命中 DeepSeek 时自动开启） |
 | `system_message` | string | 空 | 你的基础系统提示 |
 | `conversation_id_header` | string? | 空 | 携带会话 id 的额外请求头，如 `X-Conversation-Id` |
 | `custom_headers` | `{name, value}[]` | `[]` | 加到每个聊天请求上的额外头 |

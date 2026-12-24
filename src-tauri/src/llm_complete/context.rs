@@ -775,7 +775,6 @@ pub(crate) struct ContextCompressor<'a> {
     pub(crate) url: &'a str,
     pub(crate) api_key: &'a str,
     pub(crate) model: &'a str,
-    pub(crate) ds_format: bool,
     pub(crate) headers: &'a [(String, String)],
     pub(crate) cancelled: &'a AtomicBool,
 }
@@ -885,7 +884,6 @@ impl ContextCompressor<'_> {
                 emit_tokens: false,
                 emit_errors: false,
                 usage_max_tokens: None,
-                ds_format: self.ds_format,
                 headers: self.headers,
                 progress: None,
             },
@@ -1204,7 +1202,7 @@ pub(crate) fn blankable_reasoning(messages: &[Value], keep_rounds: usize) -> (us
 ///
 /// The field is set to an empty string and never removed: DeepSeek-family
 /// providers reject an assistant message that lacks the key altogether
-/// (`llm_client::ensure_reasoning_passthrough` injects `""` for the same
+/// (`providers::ensure_reasoning_passthrough` injects `""` for the same
 /// reason), so an empty string keeps the shape valid. Idempotent — a second
 /// call on the same list finds nothing left to blank.
 pub(crate) fn trim_old_reasoning(messages: &mut [Value], keep_rounds: usize) -> (usize, usize) {

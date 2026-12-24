@@ -171,7 +171,6 @@ The 90% pre-check compares an **estimate** against the window, not the provider'
 | Top P | Settings → Advanced | `top_p` | 0–1 |
 | Max completion tokens | Settings → Advanced | `max_complete_tokens` (legacy `max_tokens`) | Per-reply limit |
 | Thinking depth | Right of the input | `reasoning_effort` | Default/low/medium/high; stored per model |
-| DS-Format | Settings → Advanced | request normalization | Fills `reasoning_content` for DeepSeek thinking models |
 
 ### Thinking depth
 
@@ -188,7 +187,7 @@ DeepSeek-family thinking models may require assistant messages to carry `reasoni
 400 invalid_request_error: The "reasoning_content" in the thinking mode must be passed back to the API
 ```
 
-When on, the app adds an empty string to assistant messages missing the field and preserves existing traces. Keep it off for other providers.
+There is no setting for it: the provider adapter decides (a DeepSeek model id, a DeepSeek endpoint or the per-model adapter override turns it on; a gateway exposing a DeepSeek model under a renamed id still matches through the catalogue vendor). The app then adds an empty string to assistant messages missing the field and preserves existing traces; other providers are left untouched.
 
 ## Streaming resilience
 
@@ -245,7 +244,7 @@ More reliable: state "write the conclusion to memory" in the task itself.
 | Model never calls tools | Does the model support tools? Are tools enabled? Does the system message forbid them? |
 | Model never loads skills | Does `description` include triggers? Is the skill enabled? Was it already loaded? |
 | 400 context length exceeded | Is the context window larger than the provider's real limit? Reduce history or lower it |
-| 400 reasoning_content | DeepSeek thinking model? Enable DS-Format |
+| 400 reasoning_content | DeepSeek model under an unrecognised id? Set the per-model adapter override to `deepseek` |
 | 400 reasoning_effort | Provider does not support it; set thinking depth to Default |
 | Answers get worse after compression | Write important conclusions to memory, or start a new chat |
 | Compression repeats every turn | The static payload alone exceeds the window — lower the system message/history, or raise the context window |

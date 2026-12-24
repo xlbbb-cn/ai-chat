@@ -381,10 +381,10 @@ fn explicit_skill_invocations_reads_only_the_newest_user_message() {
 }
 
 #[test]
-fn ds_format_fills_missing_assistant_reasoning_and_preserves_originals() {
-    // DS-Format on: assistant messages without a reasoning trace (tool-call
-    // continuation rounds, legacy history) get an empty-string fallback;
-    // original traces stay untouched; non-assistant messages are skipped.
+fn reasoning_passthrough_fills_missing_assistant_reasoning_and_preserves_originals() {
+    // Assistant messages without a reasoning trace (tool-call continuation
+    // rounds, legacy history) get an empty-string fallback; original traces
+    // stay untouched; non-assistant messages are skipped.
     let mut body = json!({
         "model": "deepseek-v4-flash",
         "messages": [
@@ -395,7 +395,7 @@ fn ds_format_fills_missing_assistant_reasoning_and_preserves_originals() {
             { "role": "assistant", "content": "round 2 without reasoning" },
         ]
     });
-    ensure_reasoning_passthrough(&mut body, true);
+    crate::providers::ensure_reasoning_passthrough(&mut body);
     let msgs = body["messages"].as_array().unwrap();
     assert_eq!(msgs[1]["reasoning_content"], json!("thinking..."));
     assert_eq!(msgs[3]["reasoning_content"], json!(""));
@@ -404,32 +404,42 @@ fn ds_format_fills_missing_assistant_reasoning_and_preserves_originals() {
 }
 
 #[test]
-fn ds_format_fills_null_reasoning_content() {
+fn reasoning_passthrough_fills_null_reasoning_content() {
     let mut body = json!({
         "model": "deepseek-v4-flash",
         "messages": [
             { "role": "assistant", "content": "hello", "reasoning_content": null },
         ]
     });
-    ensure_reasoning_passthrough(&mut body, true);
+    crate::providers::ensure_reasoning_passthrough(&mut body);
     assert_eq!(body["messages"][0]["reasoning_content"], json!(""));
 }
 
 #[test]
-fn ds_format_disabled_leaves_messages_untouched() {
-    let mut body = json!({
-        "model": "deepseek-v4-flash",
-        "messages": [
-            { "role": "user", "content": "hi" },
-            { "role": "assistant", "content": "hello" },
-        ]
-    });
-    ensure_reasoning_passthrough(&mut body, false);
-    assert!(body["messages"][1].get("reasoning_content").is_none());
+fn reasoning_passthrough_is_the_provider_adapters_decision() {
+    // The shaping path applies the normalization exactly when the resolved
+    // adapter asks for it: a DeepSeek model gets the field, an OpenAI-shaped
+    // endpoint leaves the same messages untouched.
+    let config = crate::AppConfig::default();
+    let body = || {
+        json!({
+            "messages": [
+                { "role": "user", "content": "hi" },
+                { "role": "assistant", "content": "hello" },
+            ]
+        })
+    };
+    let mut deepseek = body();
+    let _ = crate::providers::apply_reasoning_config(&mut deepseek, &config, "deepseek-chat", "");
+    assert_eq!(deepseek["messages"][1]["reasoning_content"], json!(""));
+
+    let mut other = body();
+    let _ = crate::providers::apply_reasoning_config(&mut other, &config, "gpt-4o-mini", "");
+    assert!(other["messages"][1].get("reasoning_content").is_none());
 }
 
 #[test]
-fn deepseek_model_ids_are_detected_regardless_of_vendor_prefix_and_case() {
+fn deepseek_model_ids_resolve_to_the_deepseek_adapter_regardless_of_prefix_and_case() {
     for id in [
         "deepseek-chat",
         "deepseek-reasoner",
@@ -437,12 +447,17 @@ fn deepseek_model_ids_are_detected_regardless_of_vendor_prefix_and_case() {
         "deepseek-ai/DeepSeek-R1",
         "  deepseek/deepseek-chat  ",
     ] {
-        assert!(is_deepseek_model(id), "{id} should be treated as DeepSeek");
+        assert_eq!(
+            crate::providers::resolve(id, "", None).id(),
+            "deepseek",
+            "{id} should resolve to the DeepSeek adapter"
+        );
     }
     for id in ["gpt-4o-mini", "qwen3-max", "", "  "] {
-        assert!(
-            !is_deepseek_model(id),
-            "{id} should not be treated as DeepSeek"
+        assert_ne!(
+            crate::providers::resolve(id, "", None).id(),
+            "deepseek",
+            "{id} should not resolve to the DeepSeek adapter"
         );
     }
 }

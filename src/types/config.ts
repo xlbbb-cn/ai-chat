@@ -95,13 +95,6 @@ export interface AppConfig {
   model_reasoning_effort?: Record<string, string>;
   model_settings?: ModelSettings;
   /**
-   * DS-Format (DeepSeek format): pass `reasoning_content` back on assistant
-   * messages as DeepSeek-family thinking models require. DeepSeek-family
-   * models always get it automatically; the switch only forces it for other
-   * providers.
-   */
-  ds_format?: boolean;
-  /**
    * How many of the newest assistant rounds keep their `reasoning_content`
    * when the next request is built; older rounds' reasoning is blanked (the
    * field stays, as an empty string). Missing / `null` = keep every round
@@ -336,7 +329,8 @@ export interface AppConfig {
   backup?: BackupConfig;
   /**
    * Per-model provider override for the compatibility layer: model id →
-   * adapter id (`openai` / `deepseek` / `qwen` / `kimi`). Absent = inferred
+   * adapter id (`openai` / `deepseek` / `qwen` / `kimi` / `gemini` / `minimax`).
+   * Absent = inferred
    * from the model id and the endpoint host. Backend: `AppConfig::model_providers`.
    */
   model_providers?: Record<string, string>;

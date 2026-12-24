@@ -175,7 +175,7 @@ src-tauri/
   src/providers/          # model-provider compatibility layer: mod.rs (ProviderAdapter
                           #   trait, resolve(), provider_override, reasoning-effort
                           #   adaptation, DeepSeek pass-through), openai / deepseek /
-                          #   qwen / kimi adapters
+                          #   qwen / kimi / gemini / minimax adapters
   src/executable.rs        # PATH / PATHEXT executable resolution
   src/llm_complete.rs     # chat_completion wrapper: publishes the base, runs the
                           #   engine, calls turn-end cleanup, emits turn-state

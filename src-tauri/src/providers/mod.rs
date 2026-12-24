@@ -4,7 +4,9 @@
 //! vendor bends that contract in its own places: Qwen switches thinking with
 //! `enable_thinking`, Kimi's thinking models reject `temperature` and require
 //! a large `max_tokens`, DeepSeek's thinking mode rejects a replayed assistant
-//! message without `reasoning_content`, and providers disagree on which
+//! message without `reasoning_content`, Gemini and MiniMax reject depths they
+//! do not serve (`none` cannot stop a Gemini 3/4 or a MiniMax thinking model,
+//! and Gemini has no `max`), and providers disagree on which
 //! `reasoning_effort` depths exist.
 //!
 //! Every one of those differences used to be an `if is_qwen(...)` branch inside
@@ -19,7 +21,9 @@
 //! still works.
 
 pub(crate) mod deepseek;
+pub(crate) mod gemini;
 pub(crate) mod kimi;
+pub(crate) mod minimax;
 pub(crate) mod openai;
 pub(crate) mod qwen;
 
@@ -66,16 +70,20 @@ pub trait ProviderAdapter: Send + Sync {
         format!("{}/models", base_url.trim().trim_end_matches('/'))
     }
 
-    /// The vendor's own half of the thinking fields (Qwen's `enable_thinking`).
-    fn shape_thinking(&self, _fields: &mut ThinkingRequest, _user_value: &str) {}
+    /// The vendor's own half of the thinking fields: Qwen's `enable_thinking`,
+    /// Gemini's own depth table and MiniMax's refusal of `none`. Runs after the
+    /// catalogue has picked a depth; `model` is the id the request is sent with,
+    /// so a rule can be scoped to one model family.
+    fn shape_thinking(&self, _fields: &mut ThinkingRequest, _model: &str, _user_value: &str) {}
 
-    /// Put the thinking configuration for one request onto the wire and apply
-    /// the vendor's documented request limits.
+    /// Put the thinking configuration and the replayed messages for one request
+    /// onto the wire and apply the vendor's documented request limits.
     ///
     /// Returns the effort actually sent (`None` when the field is omitted), so
     /// a status badge can show the adapted level rather than the user's raw
     /// choice.
     fn shape_request(&self, body: &mut Value, ctx: &RequestContext<'_>) -> Option<String> {
+        self.shape_messages(body, ctx);
         if let Some(user_value) = resolve_reasoning_effort(ctx.config, ctx.model) {
             let thinking = thinking_request(ctx.model, ctx.base_url, user_value);
             if let Some(effort) = thinking.effort {
@@ -93,15 +101,28 @@ pub trait ProviderAdapter: Send + Sync {
     /// Request limits the vendor documents beyond the OpenAI schema.
     fn shape_limits(&self, _body: &mut Value) {}
 
+    /// Normalize the replayed message list for this vendor before a request
+    /// goes out.
+    ///
+    /// DeepSeek's thinking mode rejects a replayed assistant message that omits
+    /// `reasoning_content` (`needs_reasoning_passthrough`), so the adapter that
+    /// needs the field fills it in here (empty string when the original trace
+    /// is unavailable; existing traces stay untouched). Other vendors replay
+    /// the messages as built.
+    fn shape_messages(&self, body: &mut Value, ctx: &RequestContext<'_>) {
+        if self.needs_reasoning_passthrough(ctx.config, ctx.model) {
+            ensure_reasoning_passthrough(body);
+        }
+    }
+
     /// Must every replayed assistant message carry `reasoning_content`?
     ///
-    /// The manual `ds_format` switch covers every provider; DeepSeek-family
-    /// models always get the normalization, because their thinking mode
-    /// rejects a replayed assistant message that omits the field. The
-    /// catalogue vendor is checked as well, for gateways that expose a
-    /// DeepSeek model under a renamed id.
+    /// A vendor whose thinking mode rejects a replayed assistant message that
+    /// omits the field says so here (the DeepSeek adapter does). The default
+    /// checks the catalogue vendor, for a gateway that exposes a DeepSeek
+    /// model under a renamed id `resolve` cannot recognise from the id alone.
     fn needs_reasoning_passthrough(&self, config: &AppConfig, model: &str) -> bool {
-        config.ds_format || is_deepseek_model(model) || vendor_is_deepseek(config, model)
+        vendor_is_deepseek(config, model)
     }
 
     /// Clean the message list the way this provider requires before a request.
@@ -126,6 +147,8 @@ static ADAPTERS: &[&dyn ProviderAdapter] = &[
     &qwen::Qwen,
     &kimi::Kimi,
     &deepseek::DeepSeek,
+    &minimax::MiniMax,
+    &gemini::Gemini,
     &openai::OpenAi,
 ];
 
@@ -181,6 +204,30 @@ pub(crate) fn apply_reasoning_config(
             base_url,
         },
     )
+}
+
+/// Normalize the replayed message list of one request body through the adapter
+/// the model and endpoint resolve to (see [`ProviderAdapter::shape_messages`]).
+///
+/// The builders that call [`apply_reasoning_config`] or
+/// [`ProviderAdapter::shape_request`] get this inside the request shaping; the
+/// planner supervisor builds its body without the thinking fields and calls it
+/// here instead.
+pub(crate) fn apply_message_shaping(
+    req_body: &mut Value,
+    config: &AppConfig,
+    model: &str,
+    base_url: &str,
+) {
+    let provider = resolve(model, base_url, provider_override(config, model));
+    provider.shape_messages(
+        req_body,
+        &RequestContext {
+            config,
+            model,
+            base_url,
+        },
+    );
 }
 
 // ─── Reasoning effort ────────────────────────────────────────────────────────
@@ -359,22 +406,11 @@ pub(crate) fn thinking_request(model: &str, base_url: &str, user_value: &str) ->
             });
         }
     }
-    resolve(model, base_url, None).shape_thinking(&mut out, user_value);
+    resolve(model, base_url, None).shape_thinking(&mut out, model, user_value);
     out
 }
 
 // ─── DeepSeek-format (`reasoning_content` pass-through) ──────────────────────
-
-/// Is this a DeepSeek-family model id?
-///
-/// DS-Format applies to them automatically (see `AppConfig::ds_format_for`),
-/// because their thinking mode rejects replayed assistant messages that omit
-/// `reasoning_content`. Matching is deliberately loose: providers prefix the
-/// vendor (`deepseek/deepseek-chat`, `deepseek-ai/DeepSeek-V3.1`) and append
-/// date stamps, so a case-insensitive substring check is the stable signal.
-pub(crate) fn is_deepseek_model(model: &str) -> bool {
-    model.trim().to_ascii_lowercase().contains("deepseek")
-}
 
 /// Does the catalogue's vendor field name DeepSeek for this model? A gateway
 /// can expose a DeepSeek model under a renamed id.
@@ -386,24 +422,19 @@ fn vendor_is_deepseek(config: &AppConfig, model: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// DeepSeek-format ("DS-Format") request normalization. Thinking-mode
-/// DeepSeek-family APIs reject assistant messages that come back without
-/// their `reasoning_content`:
+/// Thinking-mode DeepSeek-family APIs reject assistant messages that come back
+/// without their `reasoning_content`:
 /// `400 invalid_request_error: The "reasoning_content" in the thinking mode
 /// must be passed back to the API` — typically on tool-call continuation
 /// rounds where the model produced no new reasoning, or when history is
-/// replayed without the trace. When enabled, every assistant message is
-/// guaranteed to carry the field (empty string when the original trace is
-/// unavailable); existing traces are always preserved unmodified. When
-/// disabled, request messages are sent untouched.
+/// replayed without the trace. Every assistant message is guaranteed to carry
+/// the field (empty string when the original trace is unavailable); existing
+/// traces are always preserved unmodified.
 ///
-/// The flag is the *effective* DS-Format state for the request's model:
-/// `AppConfig::ds_format_for` turns it on automatically for DeepSeek-family
-/// models, so this guard is not tied to the manual Settings switch alone.
-pub(crate) fn ensure_reasoning_passthrough(req_body: &mut Value, ds_format: bool) {
-    if !ds_format {
-        return;
-    }
+/// Runs only through [`ProviderAdapter::shape_messages`], which asks
+/// [`ProviderAdapter::needs_reasoning_passthrough`] — the vendor decides, so
+/// there is no request flag or user setting.
+pub(crate) fn ensure_reasoning_passthrough(req_body: &mut Value) {
     let Some(messages) = req_body.get_mut("messages").and_then(|m| m.as_array_mut()) else {
         return;
     };
@@ -461,15 +492,30 @@ mod tests {
         assert_eq!(resolve("qwen4-max", "", None).id(), "qwen");
         assert_eq!(resolve("kimi-k3.1-pro", "", None).id(), "kimi");
         assert_eq!(resolve("deepseek-v4-pro", "", None).id(), "deepseek");
+        assert_eq!(resolve("gemini-3.1-pro-preview", "", None).id(), "gemini");
+        assert_eq!(resolve("MiniMax-M4", "", None).id(), "minimax");
         assert_eq!(resolve("gpt-4o-mini", "https://api.openai.com/v1", None).id(), "openai");
         // The endpoint host recognises a vendor served under another model id.
         assert_eq!(
             resolve("m", "https://dashscope.aliyuncs.com/compatible-mode/v1", None).id(),
             "qwen"
         );
+        assert_eq!(
+            resolve("m", "https://generativelanguage.googleapis.com/v1beta/openai", None).id(),
+            "gemini"
+        );
+        assert_eq!(resolve("m", "https://api.minimax.io/v1", None).id(), "minimax");
+        // The model id wins over the host: `DeepSeek-Flash` is served on the
+        // MiniMax endpoint but keeps its own vendor rules.
+        assert_eq!(
+            resolve("DeepSeek-Flash", "https://api.minimax.io/v1", None).id(),
+            "deepseek"
+        );
         // An explicit override wins over what the model id says.
         assert_eq!(resolve("qwen4-max", "", Some("openai")).id(), "openai");
         assert_eq!(resolve("gpt-4o-mini", "", Some("kimi")).id(), "kimi");
+        assert_eq!(resolve("gemini-3.1-pro-preview", "", Some("openai")).id(), "openai");
+        assert_eq!(resolve("MiniMax-M4", "", Some("gemini")).id(), "gemini");
         // An unknown override id is ignored rather than failing the request.
         assert_eq!(resolve("qwen4-max", "", Some("no-such-provider")).id(), "qwen");
     }
@@ -490,5 +536,107 @@ mod tests {
                 "https://example.test/v1/models"
             );
         }
+    }
+
+    /// Gemini's documented effort table: no `max`, `none` only switches
+    /// thinking off on 2.5, `minimal` is a 400 on Gemini 4 except
+    /// `gemini-helium`, and `xhigh` exists on three models only.
+    #[test]
+    fn gemini_depths_follow_its_documented_table() {
+        // A depth the catalogue lists is sent as it stands.
+        assert_eq!(
+            thinking_request("gemini-3.1-pro-preview", "", "medium")
+                .effort
+                .as_deref(),
+            Some("medium")
+        );
+        // Gemini 3 lists `none` in the catalogue but cannot stop thinking:
+        // the field is omitted instead of sending a value it rejects.
+        assert_eq!(
+            thinking_request("gemini-3-flash-preview", "", "off").effort,
+            None
+        );
+        // "off" is a real switch on Gemini 2.5.
+        assert_eq!(
+            thinking_request("gemini-2.5-custom", "", "off")
+                .effort
+                .as_deref(),
+            Some("none")
+        );
+        // A model the catalogue does not know still gets a value Gemini
+        // accepts: `max` becomes `high`, `minimal` on Gemini 4 becomes `low`.
+        assert_eq!(
+            thinking_request("gemini-9-unknown", "", "max")
+                .effort
+                .as_deref(),
+            Some("high")
+        );
+        assert_eq!(
+            thinking_request("gemini-4-unknown", "", "minimal")
+                .effort
+                .as_deref(),
+            Some("low")
+        );
+        // An unknown model's `xhigh` arrives as the top rank (`max`), which
+        // Gemini serves as `high`; `xhigh` itself comes from a catalogue entry
+        // and the `minimal` / `xhigh` vendor rules are covered in the adapter's
+        // own test.
+        assert_eq!(
+            thinking_request("gemini-9-unknown", "", "xhigh")
+                .effort
+                .as_deref(),
+            Some("high")
+        );
+    }
+
+    /// MiniMax's documented effort table: five depths on M4, `none` is a 400
+    /// on its thinking models, and M3 ignores the field.
+    #[test]
+    fn minimax_depths_follow_its_documented_table() {
+        assert_eq!(
+            thinking_request("MiniMax-M4", "", "max").effort.as_deref(),
+            Some("max")
+        );
+        // Thinking cannot be stopped: "off" omits the field.
+        assert_eq!(thinking_request("MiniMax-M4", "", "off").effort, None);
+        // A MiniMax model the catalogue does not know never gets `none`.
+        assert_eq!(thinking_request("MiniMax-M9", "", "off").effort, None);
+        // M3 is toggle-only: no depth whatever is chosen.
+        assert_eq!(thinking_request("minimax-m3", "", "high").effort, None);
+        // DeepSeek-Flash on the same endpoint keeps its own `none`.
+        assert_eq!(
+            thinking_request("DeepSeek-Flash", "https://api.minimax.io/v1", "off")
+                .effort
+                .as_deref(),
+            Some("none")
+        );
+    }
+
+    /// The pass-through is an adapter decision: routed to the DeepSeek adapter
+    /// it is always on, an explicit adapter override selects it too, and the
+    /// catalogue vendor catches a gateway exposing DeepSeek under a renamed id.
+    #[test]
+    fn the_deepseek_adapter_owns_the_reasoning_passthrough() {
+        let mut config = crate::AppConfig::default();
+        assert!(resolve("deepseek-chat", "", None)
+            .needs_reasoning_passthrough(&config, "deepseek-chat"));
+        assert!(resolve("deepseek-ai/DeepSeek-V3.1", "", None)
+            .needs_reasoning_passthrough(&config, "deepseek-ai/DeepSeek-V3.1"));
+        assert!(resolve("m", "https://api.deepseek.com/v1", None)
+            .needs_reasoning_passthrough(&config, "m"));
+        assert!(resolve("gpt-4o-mini", "", Some("deepseek"))
+            .needs_reasoning_passthrough(&config, "gpt-4o-mini"));
+        assert!(!resolve("gpt-4o-mini", "https://api.openai.com/v1", None)
+            .needs_reasoning_passthrough(&config, "gpt-4o-mini"));
+        config.model_metadata.insert(
+            "renamed-v3".to_string(),
+            serde_json::from_value(serde_json::json!({
+                "model_name": "DeepSeek-V3",
+                "vendor": "DeepSeek",
+            }))
+            .unwrap(),
+        );
+        assert!(resolve("renamed-v3", "", None)
+            .needs_reasoning_passthrough(&config, "renamed-v3"));
     }
 }

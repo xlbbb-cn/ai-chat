@@ -860,11 +860,6 @@ const en = {
       mcpDescriptionMaxChars: "Cap MCP tool descriptions at N characters",
       mcpDescriptionMaxCharsHint:
         "Cut every description in an MCP tool's schema to N characters (whitespace folded, cut at a word boundary). Empty = verbatim (default); 400 is a good start. Changing it breaks the prompt cache once.",
-      dsFormat: "DS-Format (DeepSeek)",
-      dsFormatHint:
-        "Send reasoning_content back on assistant messages, as some endpoints require.",
-      dsFormatAuto:
-        "Always on for {model}: reasoning_content is always passed back.",
       enhancedFigures: "Enhanced drawing",
       enhancedFiguresHint:
         "Let the assistant draw Mermaid, SVG and HTML figures, saved to figures/.",

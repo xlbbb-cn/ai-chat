@@ -87,7 +87,6 @@ Settings shows "Matched <name> · N% similarity"; use it to judge whether a fall
 | Temperature | `temperature`, 0–2; empty = provider default |
 | Top P | `top_p`, 0–1; empty = provider default |
 | Max completion tokens | `model_settings.max_complete_tokens`, per-reply limit |
-| DS-Format | Pass `reasoning_content` back to DeepSeek-family thinking models; keep off for other providers |
 
 Two different limits:
 

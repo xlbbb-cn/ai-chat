@@ -88,7 +88,6 @@
 | Temperature | `temperature`，0–2；留空用服务商默认 |
 | Top P | `top_p`，0–1；留空用服务商默认 |
 | 最大完成 tokens | `model_settings.max_complete_tokens`，单次回复上限 |
-| DS-Format | 把 `reasoning_content` 回传给 DeepSeek 系思考模型；其它服务商请关闭 |
 
 两个不同的限制：
 

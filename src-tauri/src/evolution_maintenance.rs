@@ -712,7 +712,6 @@ async fn run_inner(
                 emit_tokens: false,
                 emit_errors: false,
                 usage_max_tokens: None,
-                ds_format: config.ds_format_for(&model),
                 headers: &headers,
                 progress: None,
             },

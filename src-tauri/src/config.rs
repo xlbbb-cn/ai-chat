@@ -395,18 +395,12 @@ pub struct AppConfig {
     pub model_catalog: Vec<String>,
     #[serde(default)]
     pub model_settings: ModelSettings,
-    /// DS-Format (DeepSeek format): pass `reasoning_content` back on assistant
-    /// messages as DeepSeek-family thinking models require. DeepSeek-family
-    /// models always get it (see `ds_format_for`); the switch only forces it
-    /// for other providers.
-    #[serde(default)]
-    pub ds_format: bool,
     /// How many of the newest assistant rounds keep their `reasoning_content`
     /// when the next request is built (`None` = keep every round, the default;
     /// `Some(k)` = blank the reasoning of everything older than the newest `k`
     /// that carry it — the field stays, as an empty string, because a provider
     /// rejects an assistant message without the key, see
-    /// `llm_client::ensure_reasoning_passthrough`). A thinking model replays
+    /// `providers::ensure_reasoning_passthrough`). A thinking model replays
     /// every earlier round's reasoning into each later round, and in a long
     /// turn that is the bulk of the prompt. Off by default because blanking
     /// costs a prompt-prefix break at the oldest blanked message — see
@@ -455,7 +449,8 @@ pub struct AppConfig {
     pub model_reasoning_effort: HashMap<String, String>,
     /// Per-model provider override for the compatibility layer
     /// (`crate::providers::resolve`): a model id mapped to an adapter id
-    /// (`openai`, `deepseek`, `qwen`, `kimi`). Absent = the adapter is inferred
+    /// (`openai`, `deepseek`, `qwen`, `kimi`, `gemini`, `minimax`). Absent = the
+    /// adapter is inferred
     /// from the model id and the endpoint host. Only needed for a model id that
     /// carries no vendor name on an endpoint whose host carries none either.
     #[serde(default)]
@@ -694,7 +689,6 @@ impl Default for AppConfig {
             model: "gpt-4o-mini".into(),
             model_catalog: vec!["gpt-4o-mini".to_string()],
             model_settings: ModelSettings::default(),
-            ds_format: false,
             reasoning_replay_keep_rounds: None,
             mcp_description_max_chars: None,
             conversation_id_header: None,
@@ -917,24 +911,6 @@ impl AppConfig {
             tools.push("plugin".to_string());
         }
         tools
-    }
-
-    /// Effective DS-Format state for a request against `model`.
-    ///
-    /// The manual switch covers every provider, but DeepSeek-family models
-    /// always get the normalization: their thinking mode rejects assistant
-    /// messages that do not carry `reasoning_content`, so asking the user to
-    /// flip a switch per model is a needless failure mode. The catalogue
-    /// vendor is checked as well, for gateways that expose a DeepSeek model
-    /// under a renamed id.
-    pub fn ds_format_for(&self, model: &str) -> bool {
-        let endpoint = self.endpoint_for(model);
-        let provider = crate::providers::resolve(
-            model,
-            endpoint.base_url,
-            crate::providers::provider_override(self, model),
-        );
-        provider.needs_reasoning_passthrough(self, model)
     }
 }
 
@@ -1186,31 +1162,6 @@ mod tests {
         let tools = config.effective_tools();
         assert!(!tools.contains(&"file_actions".to_string()));
         assert!(!tools.contains(&"memory".to_string()));
-    }
-
-    /// DeepSeek-family models get DS-Format without the manual switch; the
-    /// catalogue vendor is the fallback for renamed gateway ids.
-    #[test]
-    fn ds_format_is_automatic_for_deepseek_models() {
-        let mut config = AppConfig::default();
-
-        assert!(!config.ds_format_for("gpt-4o-mini"));
-        assert!(config.ds_format_for("deepseek-chat"));
-        assert!(config.ds_format_for("deepseek-ai/DeepSeek-V3.1"));
-
-        config.ds_format = true;
-        assert!(config.ds_format_for("gpt-4o-mini"));
-
-        config.ds_format = false;
-        config.model_metadata.insert(
-            "renamed-v3".to_string(),
-            serde_json::from_value(serde_json::json!({
-                "model_name": "DeepSeek-V3",
-                "vendor": "DeepSeek",
-            }))
-            .unwrap(),
-        );
-        assert!(config.ds_format_for("renamed-v3"));
     }
 
     /// Duplicates in the persisted selection are collapsed.

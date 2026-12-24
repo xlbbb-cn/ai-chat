@@ -356,6 +356,9 @@ async fn run_activation(
             Some(MAX_ACTIVATION_TOKENS),
             Some(super::LLM_DEFAULT_MAX_TOKENS),
         );
+        // The planner's replayed assistant rounds follow the provider's message
+        // contract too (see `ProviderAdapter::shape_messages`).
+        crate::providers::apply_message_shaping(&mut body, config, model, endpoint.base_url);
 
         let call = stream_llm_request(
             app,
@@ -376,7 +379,6 @@ async fn run_activation(
                 reasoning_event: None,
                 emit_usage: false,
                 usage_max_tokens: None,
-                ds_format: config.ds_format_for(model),
                 headers,
                 progress: None,
                 emit_tokens: false,

@@ -4,7 +4,7 @@ import type { AppConfig, BackupConfig, GlassEffect, ModelMetadata, Palette, Prov
 import { CAPABILITY_FLAGS, EXTERNAL_LINKS, SETTINGS_SECTIONS, defaultConfig, formatTokenCount, mergeModels, normalizeConversationHeader, normalizeCustomHeaders, openExternalUrl, parseLimitInput, updateModelSettings, withSelfEvolutionTools } from "../utils/settingsModels";
 import { CHAT_BACKGROUND_EXTENSIONS, GLASS_LEVELS, PALETTES, VOICE_INTENSITIES, VOICE_INTENSITY_LABELS, VOICE_MOODS, VOICE_MOOD_LABELS } from "../utils/settingsTheme";
 import { LOCALE_LABELS, LOCALES, useI18n, type Locale } from "../i18n";
-import { matchModelCatalog, isDeepSeekModel } from "../utils/modelMetadata";
+import { matchModelCatalog } from "../utils/modelMetadata";
 import { formatBytes } from "../utils/format";
 import { mergeConfigSave } from "../configSave";
 import { FontAwesomeIcon, faCaretDown, faCheck, faImages, faSpinner, faXmark } from "../icons";
@@ -23,7 +23,7 @@ import "./SettingsPanel.css";
  * Adapter ids the backend compatibility layer knows (`src-tauri/src/providers/`).
  * A per-model override maps a model id to one of these; empty = infer.
  */
-const PROVIDER_ADAPTER_IDS = ["openai", "deepseek", "qwen", "kimi"];
+const PROVIDER_ADAPTER_IDS = ["openai", "deepseek", "qwen", "kimi", "gemini", "minimax"];
 
 interface Props {
   onClose: () => void;
@@ -170,13 +170,6 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
   if (currentMetadata?.deprecated) {
     capabilityBadges.push({ key: "deprecated", label: t("settings.api.capabilityDeprecated") });
   }
-  /**
-   * DS-Format is forced on for DeepSeek-family models by the backend
-   * (`AppConfig::ds_format_for`), so the switch mirrors that state instead of
-   * pretending the user can turn it off.
-   */
-  const dsFormatAuto = isDeepSeekModel(config.model, currentMetadata);
-
   function addCustomHeader() {
     setConfig((prev) => ({
       ...prev,
@@ -1635,28 +1628,6 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                     </small>
                   </label>
                 </div>
-
-                <label className="settings-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={dsFormatAuto || (config.ds_format ?? false)}
-                    disabled={dsFormatAuto}
-                    onChange={(e) =>
-                      setConfig((prev) => ({
-                        ...prev,
-                        ds_format: e.target.checked,
-                      }))
-                    }
-                  />
-                  <div className="settings-checkbox-copy">
-                    <span>{t("settings.advanced.dsFormat")}</span>
-                    <small>
-                      {dsFormatAuto
-                        ? t("settings.advanced.dsFormatAuto", { model: config.model })
-                        : t("settings.advanced.dsFormatHint")}
-                    </small>
-                  </div>
-                </label>
 
                 <label className="settings-checkbox">
                   <input

@@ -3230,7 +3230,6 @@ pub(crate) async fn run_chat_turn(
         url: &url,
         api_key: endpoint.api_key,
         model: &active_model,
-        ds_format: config.ds_format_for(&active_model),
         headers: &request_headers,
         cancelled: turn_cancelled.as_ref(),
     };
@@ -3572,7 +3571,7 @@ pub(crate) async fn run_chat_turn(
         // the prompt. `reasoning_replay_keep_rounds` keeps the newest rounds
         // verbatim and blanks the rest — blanked, not deleted: a provider that
         // requires the key rejects a message without it (see
-        // `ensure_reasoning_passthrough`).
+        // `providers::ensure_reasoning_passthrough`).
         //
         // A blanking changes bytes at the oldest blanked message, so the
         // provider's prefix cache holds up to there and re-prefills what
@@ -3744,7 +3743,6 @@ pub(crate) async fn run_chat_turn(
             req_body,
             &turn_cancelled,
             Some(effective_max_tokens),
-            config.ds_format_for(&active_model),
             &request_headers,
             Some(&session_id),
             Some(&turn_id),

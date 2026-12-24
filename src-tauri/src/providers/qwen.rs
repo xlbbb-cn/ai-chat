@@ -19,7 +19,7 @@ impl ProviderAdapter for Qwen {
         )
     }
 
-    fn shape_thinking(&self, fields: &mut ThinkingRequest, user_value: &str) {
+    fn shape_thinking(&self, fields: &mut ThinkingRequest, _model: &str, user_value: &str) {
         fields.enable_thinking = effort_level(user_value).map(|rank| rank != 0);
     }
 }

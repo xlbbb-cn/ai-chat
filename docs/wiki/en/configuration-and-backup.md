@@ -38,7 +38,6 @@ Rabbit Chat Studio configuration has two layers:
 | `model_metadata` | object | `{}` | Capabilities matched from the merged catalogue; local only |
 | `model_reasoning_effort` | object | `{}` | Per-model thinking depth: `minimal` / `low` / `medium` / `high` |
 | `model_settings` | object | `{}` | Temperature, Top P, completion limit, etc. |
-| `ds_format` | boolean | `false` | Fill `reasoning_content` for DeepSeek thinking models (auto-enabled when the model id matches DeepSeek) |
 | `system_message` | string | empty | Your base system prompt |
 | `conversation_id_header` | string? | empty | Extra header that carries the session id, e.g. `X-Conversation-Id` |
 | `custom_headers` | `{name, value}[]` | `[]` | Extra request headers added to every chat request |

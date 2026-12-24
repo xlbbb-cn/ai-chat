@@ -27,7 +27,7 @@ Look up the symptom. Each entry gives the most likely cause first, then the next
 | Chat works but tools never run | Model does not support tools; switch to a function-calling model |
 | Context window is wrong | Set it manually; providers do not always report it |
 | Attachment skipped | Model lacks vision/files/audio; switch models or remove the file |
-| `reasoning_content` 400 | DeepSeek thinking model; enable DS-Format |
+| `reasoning_content` 400 | DeepSeek thinking model; the adapter turns it on — set the per-model adapter override if the id is renamed |
 | `reasoning_effort` 400 | Provider rejects it; set thinking depth to Default |
 | Reply is cut off | Raise **Max completion tokens**; check the provider limit |
 | Model matched with a low similarity | The merged catalogue does not know that id; capabilities may be partial — set the context window manually |

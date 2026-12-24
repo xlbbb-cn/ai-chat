@@ -13,11 +13,9 @@ use tauri::{AppHandle, Manager};
 use crate::db;
 
 pub(crate) use crate::http::{build_http_client, build_stream_client};
-pub(crate) use crate::providers::{ensure_reasoning_passthrough, resolve_reasoning_effort};
+pub(crate) use crate::providers::resolve_reasoning_effort;
 #[cfg(test)]
-pub(crate) use crate::providers::{
-    adapt_to_catalog, apply_reasoning_config, is_deepseek_model, thinking_request,
-};
+pub(crate) use crate::providers::{adapt_to_catalog, apply_reasoning_config, thinking_request};
 
 /// Streaming retry policy: attempts and the two backoff steps.
 const STREAM_MAX_RETRIES: usize = 3;
@@ -427,10 +425,6 @@ pub struct StreamOptions<'a> {
     pub emit_errors: bool,
     /// Optional —— token ceiling used for usage ratio reporting.
     pub usage_max_tokens: Option<u32>,
-    /// DS-Format (`config.ds_format`): normalize the request so assistant
-    /// messages carry `reasoning_content` back, as DeepSeek-family thinking
-    /// models require.
-    pub ds_format: bool,
     /// Extra HTTP headers attached to every attempt: the conversation-id
     /// header (`AppConfig::conversation_id_header`, default
     /// `x-conversation-id`) plus the user-configured custom headers. Built once
@@ -1693,12 +1687,10 @@ pub async fn stream_llm_request(
     cancelled: &AtomicBool,
     opts: StreamOptions<'_>,
 ) -> Result<StreamResult, String> {
-    // Single choke point for every streaming request (main agent + sub-agents):
-    // DS-Format guard, see `ensure_reasoning_passthrough`.
-    ensure_reasoning_passthrough(&mut req_body, opts.ds_format);
-    // Same choke point, attachment side: an image that arrived inside a `file`
-    // part becomes `image_url`, and a non-image `file` part the model did not
-    // advertise is degraded to text — see `normalize_content_parts`.
+    // Single choke point for every streaming request (main agent + sub-agents),
+    // attachment side: an image that arrived inside a `file` part becomes
+    // `image_url`, and a non-image `file` part the model did not advertise is
+    // degraded to text — see `normalize_content_parts`.
     normalize_content_parts(&mut req_body);
     // Same choke point, image side: every inline base64 image (a pasted
     // screenshot, an `@image` mention, a `file` part that just became
@@ -1932,7 +1924,6 @@ pub(crate) async fn stream_request(
     req_body: Value,
     cancelled: &AtomicBool,
     usage_max_tokens: Option<u32>,
-    ds_format: bool,
     headers: &[(String, String)],
     session_id: Option<&str>,
     turn_id: Option<&str>,
@@ -1955,7 +1946,6 @@ pub(crate) async fn stream_request(
             emit_tokens: true,
             emit_errors: true,
             usage_max_tokens,
-            ds_format,
             headers,
             progress,
         },

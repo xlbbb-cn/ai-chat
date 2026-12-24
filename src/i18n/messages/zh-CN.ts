@@ -774,9 +774,6 @@ const zhCN: Messages = {
       mcpDescriptionMaxChars: "MCP 工具描述截断到 N 字",
       mcpDescriptionMaxCharsHint:
         "把 MCP 工具 schema 里每个 description 截到 N 字（折叠空白、按词边界截断）。留空 = 原样发送（默认）；400 是个不错的起点。改动会让前缀缓存断一次。",
-      dsFormat: "DS-Format（DeepSeek 格式）",
-      dsFormatHint: "在助手消息上回传 reasoning_content，部分端点需要。",
-      dsFormatAuto: "{model} 固定开启：reasoning_content 始终回传。",
       enhancedFigures: "增强画图",
       enhancedFiguresHint:
         "让助手画图：Mermaid、SVG 和 HTML 图，保存到 figures/。",
