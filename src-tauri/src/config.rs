@@ -10,9 +10,10 @@ use std::collections::HashMap;
 /// They can still linger in a persisted `selected_tools` (the knowledge graph
 /// tool was removed, its client now lives in the standalone `knowledge-graph`
 /// crate at `src/utils/knowledge_graph`; `run_cmd` was merged into
-/// `run_shell`). Dropping them on load / save / read keeps the prompt, the
-/// dispatcher and the Tools panel free of phantom tools.
-pub const RETIRED_TOOL_IDS: [&str; 2] = ["knowledge_graph", "run_cmd"];
+/// `run_shell`; `experience` was removed with the global experience vault).
+/// Dropping them on load / save / read keeps the prompt, the dispatcher and
+/// the Tools panel free of phantom tools.
+pub const RETIRED_TOOL_IDS: [&str; 3] = ["knowledge_graph", "run_cmd", "experience"];
 
 /// Tool ids that moved into another tool.
 ///
@@ -1098,12 +1099,14 @@ mod tests {
             "run_cmd".to_string(),
             "run_shell".to_string(),
             "knowledge_graph".to_string(),
+            "experience".to_string(),
             "memory".to_string(),
         ];
 
         config.strip_retired_tools();
         // `run_cmd` follows its merge into `run_shell` and collapses into the
-        // entry that was already there; `knowledge_graph` is simply dropped.
+        // entry that was already there; `knowledge_graph` and `experience`
+        // are simply dropped.
         assert_eq!(
             config.selected_tools,
             vec!["run_shell".to_string(), "memory".to_string()]
@@ -1113,9 +1116,11 @@ mod tests {
         // selection that never went through `strip_retired_tools`.
         config.selected_tools.push("knowledge_graph".to_string());
         config.selected_tools.push("run_cmd".to_string());
+        config.selected_tools.push("experience".to_string());
         let tools = config.effective_tools();
         assert!(!tools.contains(&"knowledge_graph".to_string()));
         assert!(!tools.contains(&"run_cmd".to_string()));
+        assert!(!tools.contains(&"experience".to_string()));
         assert_eq!(
             tools.iter().filter(|tool| *tool == "run_shell").count(),
             1,

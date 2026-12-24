@@ -92,7 +92,7 @@ pub trait ProviderAdapter: Send + Sync {
     fn shape_request(&self, body: &mut Value, ctx: &RequestContext<'_>) -> Option<String> {
         self.shape_messages(body, ctx);
         if let Some(user_value) = resolve_reasoning_effort(ctx.config, ctx.model) {
-            let thinking = thinking_request(ctx.model, ctx.base_url, user_value);
+            let thinking = thinking_request(self, ctx.model, user_value);
             if let Some(effort) = thinking.effort {
                 body["reasoning_effort"] = json!(effort);
             }
@@ -105,7 +105,7 @@ pub trait ProviderAdapter: Send + Sync {
         }
         self.shape_limits(body);
         resolve_reasoning_effort(ctx.config, ctx.model)
-            .and_then(|value| thinking_request(ctx.model, ctx.base_url, value).effort)
+            .and_then(|value| thinking_request(self, ctx.model, value).effort)
     }
 
     /// Request limits the vendor documents beyond the OpenAI schema.
@@ -129,10 +129,11 @@ pub trait ProviderAdapter: Send + Sync {
     ///
     /// A vendor whose thinking mode rejects a replayed assistant message that
     /// omits the field says so here (the DeepSeek adapter does). The default
-    /// checks the catalogue vendor, for a gateway that exposes a DeepSeek
-    /// model under a renamed id `resolve` cannot recognise from the id alone.
+    /// checks the model id and catalogue vendor as a fallback, so a DeepSeek
+    /// model served under an OpenAI-compatible adapter (or under a renamed id
+    /// `resolve` cannot recognise) still gets the pass-through.
     fn needs_reasoning_passthrough(&self, config: &AppConfig, model: &str) -> bool {
-        vendor_is_deepseek(config, model)
+        model.to_ascii_lowercase().contains("deepseek") || vendor_is_deepseek(config, model)
     }
 
     /// Clean the message list the way this provider requires before a request.
@@ -406,7 +407,11 @@ pub(crate) fn adapt_to_catalog(efforts: &[String], user_value: &str) -> Option<&
 ///   to: "off" sends nothing and the provider's own default applies;
 /// - a model switched by a toggle alone (`reasoning_mode == "toggle"`) gets no
 ///   depth, only the switch.
-pub(crate) fn thinking_request(model: &str, base_url: &str, user_value: &str) -> ThinkingRequest {
+pub(crate) fn thinking_request(
+    adapter: &(impl ProviderAdapter + ?Sized),
+    model: &str,
+    user_value: &str,
+) -> ThinkingRequest {
     let level = effort_level(user_value);
     let entry = model_metadata::find(model);
     let mut out = ThinkingRequest::default();
@@ -424,7 +429,7 @@ pub(crate) fn thinking_request(model: &str, base_url: &str, user_value: &str) ->
             });
         }
     }
-    resolve(model, base_url, None).shape_thinking(&mut out, model, user_value);
+    adapter.shape_thinking(&mut out, model, user_value);
     out
 }
 
@@ -589,7 +594,7 @@ mod tests {
     fn gemini_depths_follow_its_documented_table() {
         // A depth the catalogue lists is sent as it stands.
         assert_eq!(
-            thinking_request("gemini-3.1-pro-preview", "", "medium")
+            thinking_request(&*crate::providers::resolve("gemini-3.1-pro-preview", "", None), "gemini-3.1-pro-preview", "medium")
                 .effort
                 .as_deref(),
             Some("medium")
@@ -597,12 +602,12 @@ mod tests {
         // Gemini 3 lists `none` in the catalogue but cannot stop thinking:
         // the field is omitted instead of sending a value it rejects.
         assert_eq!(
-            thinking_request("gemini-3-flash-preview", "", "off").effort,
+            thinking_request(&*crate::providers::resolve("gemini-3-flash-preview", "", None), "gemini-3-flash-preview", "off").effort,
             None
         );
         // "off" is a real switch on Gemini 2.5.
         assert_eq!(
-            thinking_request("gemini-2.5-custom", "", "off")
+            thinking_request(&*crate::providers::resolve("gemini-2.5-custom", "", None), "gemini-2.5-custom", "off")
                 .effort
                 .as_deref(),
             Some("none")
@@ -610,13 +615,13 @@ mod tests {
         // A model the catalogue does not know still gets a value Gemini
         // accepts: `max` becomes `high`, `minimal` on Gemini 4 becomes `low`.
         assert_eq!(
-            thinking_request("gemini-9-unknown", "", "max")
+            thinking_request(&*crate::providers::resolve("gemini-9-unknown", "", None), "gemini-9-unknown", "max")
                 .effort
                 .as_deref(),
             Some("high")
         );
         assert_eq!(
-            thinking_request("gemini-4-unknown", "", "minimal")
+            thinking_request(&*crate::providers::resolve("gemini-4-unknown", "", None), "gemini-4-unknown", "minimal")
                 .effort
                 .as_deref(),
             Some("low")
@@ -626,7 +631,7 @@ mod tests {
         // and the `minimal` / `xhigh` vendor rules are covered in the adapter's
         // own test.
         assert_eq!(
-            thinking_request("gemini-9-unknown", "", "xhigh")
+            thinking_request(&*crate::providers::resolve("gemini-9-unknown", "", None), "gemini-9-unknown", "xhigh")
                 .effort
                 .as_deref(),
             Some("high")
@@ -638,18 +643,18 @@ mod tests {
     #[test]
     fn minimax_depths_follow_its_documented_table() {
         assert_eq!(
-            thinking_request("MiniMax-M4", "", "max").effort.as_deref(),
+            thinking_request(&*crate::providers::resolve("MiniMax-M4", "", None), "MiniMax-M4", "max").effort.as_deref(),
             Some("max")
         );
         // Thinking cannot be stopped: "off" omits the field.
-        assert_eq!(thinking_request("MiniMax-M4", "", "off").effort, None);
+        assert_eq!(thinking_request(&*crate::providers::resolve("MiniMax-M4", "", None), "MiniMax-M4", "off").effort, None);
         // A MiniMax model the catalogue does not know never gets `none`.
-        assert_eq!(thinking_request("MiniMax-M9", "", "off").effort, None);
+        assert_eq!(thinking_request(&*crate::providers::resolve("MiniMax-M9", "", None), "MiniMax-M9", "off").effort, None);
         // M3 is toggle-only: no depth whatever is chosen.
-        assert_eq!(thinking_request("minimax-m3", "", "high").effort, None);
+        assert_eq!(thinking_request(&*crate::providers::resolve("minimax-m3", "", None), "minimax-m3", "high").effort, None);
         // DeepSeek-Flash on the same endpoint keeps its own `none`.
         assert_eq!(
-            thinking_request("DeepSeek-Flash", "https://api.minimax.io/v1", "off")
+            thinking_request(&*crate::providers::resolve("DeepSeek-Flash", "https://api.minimax.io/v1", None), "DeepSeek-Flash", "off")
                 .effort
                 .as_deref(),
             Some("none")
@@ -663,35 +668,35 @@ mod tests {
     fn glm_depths_follow_its_documented_table() {
         // GLM-5.4: thinking cannot stop, and the three listed depths pass.
         assert_eq!(
-            thinking_request("glm-5.4", "", "low").effort.as_deref(),
+            thinking_request(&*crate::providers::resolve("glm-5.4", "", None), "glm-5.4", "low").effort.as_deref(),
             Some("low")
         );
         assert_eq!(
-            thinking_request("glm-5.4", "", "max").effort.as_deref(),
+            thinking_request(&*crate::providers::resolve("glm-5.4", "", None), "glm-5.4", "max").effort.as_deref(),
             Some("max")
         );
-        let off = thinking_request("glm-5.4", "", "off");
+        let off = thinking_request(&*crate::providers::resolve("glm-5.4", "", None), "glm-5.4", "off");
         assert_eq!(off.effort, None);
         assert_eq!(off.thinking_enabled, None);
         // A GLM-5.3+ model the catalogue does not know gets a value the vendor
         // accepts: `medium` becomes `high`, `off` omits the field.
         assert_eq!(
-            thinking_request("glm-9-unknown", "", "medium")
+            thinking_request(&*crate::providers::resolve("glm-9-unknown", "", None), "glm-9-unknown", "medium")
                 .effort
                 .as_deref(),
             Some("high")
         );
-        assert_eq!(thinking_request("glm-9-unknown", "", "off").effort, None);
+        assert_eq!(thinking_request(&*crate::providers::resolve("glm-9-unknown", "", None), "glm-9-unknown", "off").effort, None);
         // GLM-5.2 accepts `none` as the stop-thinking value.
         assert_eq!(
-            thinking_request("glm-5.2", "", "off").effort.as_deref(),
+            thinking_request(&*crate::providers::resolve("glm-5.2", "", None), "glm-5.2", "off").effort.as_deref(),
             Some("none")
         );
         // GLM-4.5 .. GLM-5.1 have only the `thinking` switch.
-        let off46 = thinking_request("glm-4.6", "", "off");
+        let off46 = thinking_request(&*crate::providers::resolve("glm-4.6", "", None), "glm-4.6", "off");
         assert_eq!(off46.effort, None);
         assert_eq!(off46.thinking_enabled, Some(false));
-        let on46 = thinking_request("glm-4.6", "", "high");
+        let on46 = thinking_request(&*crate::providers::resolve("glm-4.6", "", None), "glm-4.6", "high");
         assert_eq!(on46.effort, None);
         assert_eq!(on46.thinking_enabled, Some(true));
     }
@@ -722,5 +727,31 @@ mod tests {
         );
         assert!(resolve("renamed-v3", "", None)
             .needs_reasoning_passthrough(&config, "renamed-v3"));
+        assert!(resolve("deepseek-v3", "", Some("openai"))
+            .needs_reasoning_passthrough(&config, "deepseek-v3"));
+    }
+
+    /// An explicit adapter override shapes both the adapter's own fields and
+    /// `thinking_request` — `shape_request` must not re-resolve by model id.
+    #[test]
+    fn an_adapter_override_also_drives_thinking_fields() {
+        let mut config = crate::AppConfig::default();
+        config.model_reasoning_effort.insert("chat-x".to_string(), "medium".to_string());
+        config.model_providers.insert("chat-x".to_string(), "glm".to_string());
+        let mut body = json!({});
+        apply_reasoning_config(&mut body, &config, "chat-x", "https://gw.example/v1");
+        assert_eq!(body["reasoning_effort"], json!("high"));
+        assert!(body.get("thinking").is_none());
+
+        config.model_providers.insert("chat-x".to_string(), "openai".to_string());
+        let mut openai_body = json!({});
+        apply_reasoning_config(&mut openai_body, &config, "chat-x", "https://gw.example/v1");
+        assert_eq!(openai_body["reasoning_effort"], json!("medium"));
+
+        config.model_reasoning_effort.insert("chat-y".to_string(), "off".to_string());
+        config.model_providers.insert("chat-y".to_string(), "qwen".to_string());
+        let mut qwen_body = json!({});
+        apply_reasoning_config(&mut qwen_body, &config, "chat-y", "https://gw.example/v1");
+        assert_eq!(qwen_body["enable_thinking"], json!(false));
     }
 }

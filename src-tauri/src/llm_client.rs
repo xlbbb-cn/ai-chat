@@ -2172,7 +2172,7 @@ mod tests {
     /// Helper: the effort `apply_reasoning_config` puts on the wire for one
     /// (model, base_url, user choice), with nothing else configured.
     fn sent_effort(model: &str, base_url: &str, choice: &str) -> Option<String> {
-        thinking_request(model, base_url, choice).effort
+        thinking_request(&*crate::providers::resolve(model, base_url, None), model, choice).effort
     }
 
     /// Every depth of every model in the catalogue resolves to a depth that
@@ -2260,17 +2260,17 @@ mod tests {
     /// other providers never see that field.
     #[test]
     fn qwen_is_switched_through_enable_thinking() {
-        let on = thinking_request("qwen4-max", "", "high");
+        let on = thinking_request(&*crate::providers::resolve("qwen4-max", "", None), "qwen4-max", "high");
         assert_eq!(on.enable_thinking, Some(true));
-        let off = thinking_request("qwen4-max", "", "off");
+        let off = thinking_request(&*crate::providers::resolve("qwen4-max", "", None), "qwen4-max", "off");
         assert_eq!(off.enable_thinking, Some(false));
 
         // The endpoint host recognises a Qwen model served under another id.
-        let host = thinking_request("m", "https://dashscope.aliyuncs.com/compatible-mode/v1", "off");
+        let host = thinking_request(&*crate::providers::resolve("m", "https://dashscope.aliyuncs.com/compatible-mode/v1", None), "m", "off");
         assert_eq!(host.enable_thinking, Some(false));
 
-        assert_eq!(thinking_request("glm-5.3", "", "high").enable_thinking, None);
-        assert_eq!(thinking_request("gpt-5", "https://api.openai.com/v1", "high").enable_thinking, None);
+        assert_eq!(thinking_request(&*crate::providers::resolve("glm-5.3", "", None), "glm-5.3", "high").enable_thinking, None);
+        assert_eq!(thinking_request(&*crate::providers::resolve("gpt-5", "https://api.openai.com/v1", None), "gpt-5", "high").enable_thinking, None);
     }
 
     #[test]
