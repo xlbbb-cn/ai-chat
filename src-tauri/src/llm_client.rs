@@ -548,6 +548,19 @@ pub(crate) fn is_retryable_http_error_body(body: &str) -> bool {
     is_retryable_network_error(&extract_upstream_error_message(body))
 }
 
+/// The `User-Agent` every streamed chat request identifies itself with:
+/// `Rabbit Chat Studio v<version>` — the product name from `tauri.conf.json`.
+///
+/// The version is baked in from `Cargo.toml` at build time, so the header
+/// names the release that sent the request — there is no runtime "unknown
+/// version" case. It is attached to the `RequestBuilder` in
+/// [`stream_llm_request`] rather than to the shared stream client
+/// ([`build_stream_client`]): one pool serves every call site, so the header
+/// belongs to the request, and a `User-Agent` row configured in Settings
+/// still wins ([`has_request_header`]).
+pub(crate) const STREAM_USER_AGENT: &str =
+    concat!("Rabbit Chat Studio v", env!("CARGO_PKG_VERSION"));
+
 
 /// Default header correlating every upstream request with the chat session it belongs to.
 pub(crate) const CONVERSATION_ID_HEADER: &str = "x-conversation-id";
@@ -609,13 +622,21 @@ pub(crate) fn upstream_request_headers(
     headers
 }
 
+/// `true` when the resolved headers already carry the named header (HTTP
+/// header names are case-insensitive). The default for that header is then
+/// skipped, so the value configured in Settings wins instead of being sent
+/// twice.
+pub(crate) fn has_request_header(headers: &[(String, String)], name: &str) -> bool {
+    headers
+        .iter()
+        .any(|(existing, _)| existing.eq_ignore_ascii_case(name))
+}
+
 /// `true` when the resolved headers already carry `Authorization` (for
 /// example a custom row in Settings). Callers then skip `bearer_auth` so the
 /// configured value wins instead of being sent twice.
 pub(crate) fn has_authorization_header(headers: &[(String, String)]) -> bool {
-    headers
-        .iter()
-        .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+    has_request_header(headers, "authorization")
 }
 
 /// Apply pre-resolved headers to a request. Names or values `reqwest` rejects
@@ -1720,6 +1741,13 @@ pub async fn stream_llm_request(
         if !has_authorization_header(opts.headers) {
             request = request.bearer_auth(api_key);
         }
+        // The client names itself on every round, so a relay or gateway log
+        // shows which app and release sent the request instead of a nameless
+        // HTTP client. A `User-Agent` row from Settings is left alone —
+        // reqwest appends headers, so both would otherwise be sent.
+        if !has_request_header(opts.headers, "user-agent") {
+            request = request.header(reqwest::header::USER_AGENT, STREAM_USER_AGENT);
+        }
         request = apply_request_headers(request, opts.headers);
 
         let res = match send_with_cancel(request.json(&req_body), cancelled).await {
@@ -2338,6 +2366,33 @@ mod tests {
         assert!(!is_parallel_tool_calls_rejection(
             "HTTP 400: Invalid value for 'temperature': must be <= 2"
         ));
+    }
+
+    /// The chat stream names itself and its release: `Rabbit Chat Studio v<version>`.
+    /// The version comes from `Cargo.toml`, so the header can never claim a
+    /// release other than the binary that sent it.
+    #[test]
+    fn the_chat_stream_user_agent_names_the_client_and_version() {
+        assert_eq!(
+            STREAM_USER_AGENT,
+            format!("Rabbit Chat Studio v{}", env!("CARGO_PKG_VERSION"))
+        );
+        assert!(STREAM_USER_AGENT.is_ascii());
+        // A header value cannot carry a line break.
+        assert!(!STREAM_USER_AGENT.contains('\r'));
+        assert!(!STREAM_USER_AGENT.contains('\n'));
+    }
+
+    /// A `User-Agent` row configured in Settings suppresses ours, the way an
+    /// `Authorization` row suppresses `bearer_auth` — reqwest appends headers,
+    /// so both would otherwise be sent.
+    #[test]
+    fn a_configured_user_agent_header_is_not_sent_twice() {
+        let configured = vec![("User-Agent".to_string(), "my-proxy".to_string())];
+        assert!(has_request_header(&configured, "user-agent"));
+        assert!(has_request_header(&configured, "USER-AGENT"));
+        assert!(!has_request_header(&configured, "x-conversation-id"));
+        assert!(!has_request_header(&[], "user-agent"));
     }
 }
 

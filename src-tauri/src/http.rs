@@ -34,9 +34,10 @@ use std::time::Duration;
 /// always matches the binary that sent the request — there is no runtime
 /// "unknown version" case to fall back on. Used by the cloud-agent /
 /// sub-agent clients ([`build_agent_client`]) and by the update check
-/// (`crate::update`). The chat stream deliberately keeps reqwest's default
-/// (no header): a gateway can only tell background agent traffic apart from
-/// the conversation when the two differ.
+/// (`crate::update`). The chat stream does not use this constant: it names
+/// itself with the display name instead (`Rabbit Chat Studio v<version>`,
+/// `crate::llm_client::STREAM_USER_AGENT`), so a gateway can still tell
+/// background agent traffic apart from the conversation.
 pub(crate) const APP_USER_AGENT: &str = concat!("rabbit-chat-studio/", env!("CARGO_PKG_VERSION"));
 
 /// Transport policy shared by the streaming clients below: no total
