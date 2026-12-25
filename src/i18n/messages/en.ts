@@ -1007,6 +1007,8 @@ const en = {
     allowedCommandsPlaceholder: "e.g. curl, wget, git  (empty = unrestricted)",
     allowedCommandsHint:
       "Comma-separated executable names. Leave empty to allow all.",
+    usage: "loaded in {count} turn(s)",
+    usageNever: "never loaded",
     promptEditor: {
       aria: "Edit system prompt",
       title: "System Prompt Editor",

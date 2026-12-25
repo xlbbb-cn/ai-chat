@@ -42,3 +42,11 @@ pub(crate) fn filter_existing_skills(
 ) -> Vec<String> {
     crate::skills::filter_existing_skills(state, names)
 }
+
+/// Per-skill load counts from the turn archive (`turn_context.loaded_skills`):
+/// how many turns loaded each skill and when the latest of them ran.
+#[tauri::command]
+pub(crate) fn list_skill_usage(state: State<'_, AppState>) -> Vec<crate::db::SkillUsageRow> {
+    let db = crate::db::lock_db(&state);
+    crate::db::skill_usage(&db)
+}

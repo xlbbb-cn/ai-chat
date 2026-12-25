@@ -70,3 +70,12 @@ export interface SkillsStatus {
   updated_at?: string;
   skills: Record<string, SkillStatusEntry>;
 }
+
+/** One skill's usage across the turn archive (`turn_context.loaded_skills`). */
+export interface SkillUsageEntry {
+  name: string;
+  /** Turns that loaded this skill. */
+  turns: number;
+  /** Timestamp of the newest such turn, if any. */
+  last_used?: string | null;
+}

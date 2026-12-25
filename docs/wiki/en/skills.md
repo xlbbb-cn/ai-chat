@@ -41,6 +41,7 @@ Skills are **workspace-scoped**: each workspace has its own set and enablement s
 - A disabled skill is not listed to the model and cannot be loaded with `use_skill`.
 - Deleting the skill folder does not remove its `skills.status` entry; the record stays until the folder returns.
 - The panel keys enablement by the frontmatter `name`.
+- Each skill row also shows how often the turn archive loaded it (`turn_context.loaded_skills`): `loaded in N turn(s)` or `never loaded` — the same aggregate the maintenance inventory's long-unused list reads.
 
 ## SKILL.md format
 

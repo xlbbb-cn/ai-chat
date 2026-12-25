@@ -2146,3 +2146,80 @@ pub fn prunable_payload_bytes(db: &rusqlite::Connection, days: i64) -> i64 {
     )
     .unwrap_or(0)
 }
+
+/// One skill's usage across the turn archive.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SkillUsageRow {
+    pub name: String,
+    /// Turns whose `turn_context.loaded_skills` named this skill.
+    pub turns: u32,
+    /// Timestamp of the newest turn that loaded it.
+    pub last_used: Option<String>,
+}
+
+/// Aggregate `turn_context.loaded_skills` over the whole archive: how many
+/// turns loaded each skill and when the latest of them ran.
+///
+/// `loaded_skills` is a JSON array of names written by the archive projection
+/// (`db::archive`), so each row's array is parsed in Rust — a LIKE over the
+/// column would count `review` inside `code-review`.
+pub(crate) fn skill_usage(conn: &Connection) -> Vec<SkillUsageRow> {
+    let mut out: std::collections::HashMap<String, SkillUsageRow> =
+        std::collections::HashMap::new();
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT c.loaded_skills, h.timestamp FROM turn_context c \
+         JOIN history h ON h.id = c.row_id \
+         WHERE c.loaded_skills IS NOT NULL",
+    ) else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, Option<String>>(1)?,
+        ))
+    }) else {
+        return Vec::new();
+    };
+    for (raw, timestamp) in rows.flatten() {
+        let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(&raw)
+        else {
+            continue;
+        };
+        for item in items {
+            let Some(name) = item
+                .as_str()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+            else {
+                continue;
+            };
+            let entry = out
+                .entry(name.to_string())
+                .or_insert_with(|| SkillUsageRow {
+                    name: name.to_string(),
+                    turns: 0,
+                    last_used: None,
+                });
+            entry.turns = entry.turns.saturating_add(1);
+            if let Some(stamp) = timestamp.as_deref() {
+                let newer = entry
+                    .last_used
+                    .as_deref()
+                    .map(|current| stamp > current)
+                    .unwrap_or(true);
+                if newer {
+                    entry.last_used = Some(stamp.to_string());
+                }
+            }
+        }
+    }
+    let mut list: Vec<SkillUsageRow> = out.into_values().collect();
+    list.sort_by(|left, right| {
+        right
+            .turns
+            .cmp(&left.turns)
+            .then_with(|| left.name.cmp(&right.name))
+    });
+    list
+}

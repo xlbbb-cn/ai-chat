@@ -903,6 +903,8 @@ const zhCN: Messages = {
     allowedCommands: "允许的命令",
     allowedCommandsPlaceholder: "例如 curl, wget, git（留空 = 不限制）",
     allowedCommandsHint: "以逗号分隔的可执行文件名。留空表示允许全部。",
+    usage: "在 {count} 轮中加载过",
+    usageNever: "从未加载",
     promptEditor: {
       aria: "编辑系统提示词",
       title: "系统提示词编辑器",

@@ -5,6 +5,7 @@ import type {
   ArchivedSkill,
   Skill,
   SkillsStatus,
+  SkillUsageEntry,
 } from "../types";
 
 export async function listSkills(): Promise<Skill[]> {
@@ -41,6 +42,14 @@ export async function getSkillsStatus(): Promise<SkillsStatus> {
 /** Persist the workspace skill status (enablement + metadata). */
 export async function saveSkillsStatus(status: SkillsStatus): Promise<void> {
   return invoke("save_skills_status", { status });
+}
+
+/**
+ * Per-skill load counts from the turn archive (`turn_context.loaded_skills`):
+ * how many turns loaded each skill and when the latest of them ran.
+ */
+export async function listSkillUsage(): Promise<SkillUsageEntry[]> {
+  return invoke("list_skill_usage");
 }
 
 // ─── Self-evolution memory ───────────────────────────────────────────────────

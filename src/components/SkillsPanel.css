@@ -43,6 +43,18 @@
   text-overflow: ellipsis;
 }
 
+/* Turn-archive usage of the skill (`turn_context.loaded_skills`): a quiet
+   third line, tabular so the count never shifts the row. */
+.skill-usage {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--c-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .skill-actions {
   display: flex;
   align-items: center;

@@ -624,3 +624,42 @@ fn a_database_from_an_older_build_opens_and_serves_its_transcript() {
     drop(conn);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `skill_usage` counts turns per loaded skill across the archive and keeps
+/// the newest timestamp — the aggregate the Skills panel and the maintenance
+/// inventory read.
+#[test]
+fn skill_usage_aggregates_loaded_skills_across_turns() {
+    let conn = archive_conn();
+    let insert = |content: &str, skills: &str, stamp: &str| {
+        conn.execute(
+            "INSERT INTO history (session_id, role, content, timestamp) \
+             VALUES ('s1', 'assistant', ?1, ?2)",
+            rusqlite::params![content, stamp],
+        )
+        .unwrap();
+        let id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO turn_context (row_id, session_id, loaded_skills) VALUES (?1, 's1', ?2)",
+            rusqlite::params![id, skills],
+        )
+        .unwrap();
+    };
+    insert("one", r#"["code-review","deploy"]"#, "2026-12-20 10:00:00");
+    insert("two", r#"["code-review"]"#, "2026-12-20 11:00:00");
+    insert("three", r#"["code-review"]"#, "2026-12-21 09:00:00");
+
+    let usage = skill_usage(&conn);
+    let review = usage
+        .iter()
+        .find(|row| row.name == "code-review")
+        .expect("code-review is counted");
+    assert_eq!(review.turns, 3);
+    assert_eq!(review.last_used.as_deref(), Some("2026-12-21 09:00:00"));
+    let deploy = usage
+        .iter()
+        .find(|row| row.name == "deploy")
+        .expect("deploy is counted");
+    assert_eq!(deploy.turns, 1);
+    assert_eq!(deploy.last_used.as_deref(), Some("2026-12-20 10:00:00"));
+}

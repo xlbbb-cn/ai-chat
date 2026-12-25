@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
-import { listSkills, saveSkill, deleteSkill } from "../api";
-import type { Skill } from "../types";
+import { listSkills, saveSkill, deleteSkill, listSkillUsage } from "../api";
+import type { Skill, SkillUsageEntry } from "../types";
 import { useI18n } from "../i18n";
 import { FontAwesomeIcon, faAnglesLeft, faPen, faXmark } from "../icons";
 import { MarkdownPreview } from "./MarkdownPreview";
@@ -24,6 +24,7 @@ const emptySkill = (): Skill => ({
 export function SkillsPanel({ activeSkillIds, onToggle, onClose }: Props) {
   const { t } = useI18n();
   const [skills, setSkills] = useState<Skill[]>([]);
+  const [usage, setUsage] = useState<Record<string, SkillUsageEntry>>({});
   const [editing, setEditing] = useState<Skill | null>(null);
   const [originalName, setOriginalName] = useState<string | null>(null);
   const [isPromptEditorOpen, setIsPromptEditorOpen] = useState(false);
@@ -31,8 +32,12 @@ export function SkillsPanel({ activeSkillIds, onToggle, onClose }: Props) {
   const [importOpen, setImportOpen] = useState(false);
 
   const reloadSkills = async () => {
-    const updated = await listSkills();
+    const [updated, usageRows] = await Promise.all([
+      listSkills(),
+      listSkillUsage().catch(() => [] as SkillUsageEntry[]),
+    ]);
     setSkills(updated.sort((a, b) => a.name.localeCompare(b.name)));
+    setUsage(Object.fromEntries(usageRows.map((row) => [row.name, row])));
   };
 
   useEffect(() => {
@@ -253,6 +258,11 @@ export function SkillsPanel({ activeSkillIds, onToggle, onClose }: Props) {
                         {skill.name}
                       </span>
                       <span className="skill-transport">{skill.description}</span>
+                      <span className="skill-usage">
+                        {usage[skill.name]?.turns
+                          ? t("skills.usage", { count: usage[skill.name].turns })
+                          : t("skills.usageNever")}
+                      </span>
                     </div>
                     <div className="skill-actions">
                       <button className="skill-action-btn" onClick={() => startEdit(skill)} title={t("common.edit")}>

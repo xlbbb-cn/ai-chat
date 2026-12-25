@@ -41,6 +41,7 @@
 - 停用的技能不会列给模型，也无法用 `use_skill` 加载。
 - 删除技能目录不会移除 `skills.status` 里的记录；记录会保留到目录重新出现。
 - 面板按 frontmatter 的 `name` 记录启用状态。
+- 每行还显示它在回合归档里被加载过几次（`turn_context.loaded_skills`）：`在 N 轮中加载过` 或 `从未加载`——维护 inventory 的「长期未用」读的是同一份聚合。
 
 ## SKILL.md 格式
 

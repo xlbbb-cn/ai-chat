@@ -531,7 +531,11 @@ async fn run_inner(
     // Provider profiles decide the endpoint from the model (Settings → API).
     let endpoint = config.endpoint_for(&model);
 
-    let inventory = build_inventory(&workspace_dir);
+    let skill_usage = {
+        let db = crate::db::lock_db(state);
+        crate::db::skill_usage(&db)
+    };
+    let inventory = build_inventory(&workspace_dir, &skill_usage);
     let system_prompt = build_system_prompt(&workspace_dir);
 
     // `session` notes live in `AppState` and this pass runs under its own
@@ -1190,13 +1194,14 @@ fn build_system_prompt(workspace_dir: &Path) -> String {
     )
 }
 
-fn build_inventory(workspace_dir: &Path) -> String {
+fn build_inventory(workspace_dir: &Path, skill_usage: &[crate::db::SkillUsageRow]) -> String {
     let skills_root = workspace::skills_root(workspace_dir);
     let status = fs::read_to_string(workspace::skills_status_path(workspace_dir))
         .ok()
         .and_then(|raw| serde_json::from_str::<crate::skills::SkillsStatus>(&raw).ok());
 
     let mut skills: Vec<String> = Vec::new();
+    let mut long_unused: Vec<String> = Vec::new();
     let mut total_skills = 0usize;
     if let Ok(entries) = fs::read_dir(&skills_root) {
         let mut folders: Vec<PathBuf> = entries
@@ -1230,8 +1235,23 @@ fn build_inventory(workspace_dir: &Path) -> String {
                 .filter(|source| !source.is_empty())
                 .unwrap_or("unknown");
             let enabled = entry.map(|entry| entry.enabled).unwrap_or(false);
+            let usage = skill_usage.iter().find(|row| row.name == name);
+            let usage_note = match usage {
+                Some(row) => format!(
+                    "used in {} turn(s){}",
+                    row.turns,
+                    row.last_used
+                        .as_deref()
+                        .map(|stamp| format!(", last {stamp}"))
+                        .unwrap_or_default()
+                ),
+                None => "never loaded".to_string(),
+            };
+            if skill_is_long_unused(usage) {
+                long_unused.push(name.clone());
+            }
             skills.push(format!(
-                "- folder: {folder_name} | name: {name} | source: {source} | enabled: {enabled} | description: {}",
+                "- folder: {folder_name} | name: {name} | source: {source} | enabled: {enabled} | {usage_note} | description: {}",
                 clip(&description, MAX_INVENTORY_DESCRIPTION_CHARS)
             ));
         }
@@ -1249,6 +1269,13 @@ fn build_inventory(workspace_dir: &Path) -> String {
             out.push_str(&format!(
                 "- (+{} more skill(s) not listed)\n",
                 total_skills - skills.len()
+            ));
+        }
+        if !long_unused.is_empty() {
+            out.push_str(&format!(
+                "- long unused (never loaded, or last loaded more than {} day(s) ago): {}\n",
+                SKILL_UNUSED_DAYS,
+                long_unused.join(", ")
             ));
         }
     }
@@ -1339,6 +1366,24 @@ fn build_inventory(workspace_dir: &Path) -> String {
     out.push_str(&review_queue_inventory(workspace_dir));
     out.push_str(&trace_inventory(workspace_dir));
     out
+}
+
+/// Days without a load after which a skill counts as long unused in the
+/// inventory.
+const SKILL_UNUSED_DAYS: i64 = 30;
+
+/// Whether a skill is "long unused": never loaded, or last loaded more than
+/// [`SKILL_UNUSED_DAYS`] ago. A timestamp that does not parse counts as stale —
+/// the inventory only proposes, it never deletes.
+fn skill_is_long_unused(usage: Option<&crate::db::SkillUsageRow>) -> bool {
+    let Some(row) = usage else { return true };
+    let Some(stamp) = row.last_used.as_deref() else {
+        return true;
+    };
+    let Ok(parsed) = chrono::NaiveDateTime::parse_from_str(stamp.trim(), "%Y-%m-%d %H:%M:%S") else {
+        return true;
+    };
+    (chrono::Utc::now().naive_utc() - parsed).num_days() >= SKILL_UNUSED_DAYS
 }
 
 /// The turns queued since the last completed pass — a failed turn, or one that
@@ -1668,7 +1713,7 @@ mod tests {
         )
         .unwrap();
 
-        let inventory = build_inventory(&workspace);
+        let inventory = build_inventory(&workspace, &[]);
         assert!(inventory.contains("Memory to forget"));
         assert!(inventory.contains("key: 报告已生成"), "{inventory}");
         assert!(inventory.contains("Memory to merge"));
@@ -1698,7 +1743,7 @@ mod tests {
         )
         .unwrap();
 
-        let inventory = build_inventory(&workspace);
+        let inventory = build_inventory(&workspace, &[]);
         assert!(inventory.contains("folder: demo"));
         assert!(inventory.contains("name: demo-skill"));
         assert!(inventory.contains("source: self-evolution"));
@@ -1724,7 +1769,7 @@ mod tests {
             .iter()
             .any(|entry| entry.meta.key == crate::tools::memory::MAINTENANCE_PROGRESS_KEY));
 
-        let inventory = build_inventory(&workspace);
+        let inventory = build_inventory(&workspace, &[]);
         assert!(inventory.contains("Previous maintenance progress"));
         assert!(inventory.contains("Last action: skill_merge target=alpha"));
 
