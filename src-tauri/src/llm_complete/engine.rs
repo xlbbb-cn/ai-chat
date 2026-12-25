@@ -4482,6 +4482,16 @@ nudges={goal_nudges}, unfinished={unfinished}"
             },
         );
     }
+    // The entries the turn was shown get one more hit (and one more failed hit
+    // when the turn failed somewhere) — cumulative in their front matter, so
+    // the signal outlives the trace window.
+    if trace.enabled {
+        crate::tools::memory::record_trace_usage(
+            &trace_workspace_dir,
+            &trace.injected,
+            trace.failed(),
+        );
+    }
     record_turn_conclusion(
         &app,
         &state,

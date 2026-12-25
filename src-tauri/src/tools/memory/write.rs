@@ -401,6 +401,8 @@ pub(in crate::tools::memory) fn upsert_evolution_entry_with_source(
                     last_conflict_at: None,
                     evidence: 0,
                     uses: 0,
+                    trace_hits: 0,
+                    trace_failed_hits: 0,
                     pinned: false,
                     source: source.to_string(),
                     created_at: now.clone(),

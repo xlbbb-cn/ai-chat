@@ -19,7 +19,7 @@
 //! workspace without the mode writes nothing here.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -215,4 +215,41 @@ pub fn key_usage(workspace_dir: &Path) -> (HashMap<String, KeyUsage>, usize) {
         }
     }
     (usage, total)
+}
+
+/// Add one finished turn's usage to the entries it was shown.
+///
+/// `key_usage` counts over the retained traces, so a key's count disappears
+/// as soon as its trace rotates out. The same numbers are therefore written
+/// into the entry's front matter (`trace_hits` / `trace_failed_hits`,
+/// cumulative): the panel and the maintenance inventory can read "this entry
+/// was in front of the model in N turns, M of them failed" long after the
+/// trace is gone.
+///
+/// Only the injected entries are rewritten; a turn that injected nothing
+/// touches no file. Best-effort — a failed write never fails the turn.
+pub fn record_trace_usage(workspace_dir: &Path, keys: &[String], failed: bool) -> usize {
+    if keys.is_empty() {
+        return 0;
+    }
+    let wanted: HashSet<&str> = keys.iter().map(|key| key.as_str()).collect();
+    let mut updated = 0;
+    for entry in load_evolution_entries(workspace_dir) {
+        if !wanted.contains(entry.meta.key.as_str()) {
+            continue;
+        }
+        let Some(path) = entry.path.clone() else {
+            continue;
+        };
+        let mut updated_entry = entry;
+        updated_entry.meta.trace_hits = updated_entry.meta.trace_hits.saturating_add(1);
+        if failed {
+            updated_entry.meta.trace_failed_hits =
+                updated_entry.meta.trace_failed_hits.saturating_add(1);
+        }
+        if write_atomic(&path, &evolution_entry_to_md(&updated_entry)).is_ok() {
+            updated += 1;
+        }
+    }
+    updated
 }

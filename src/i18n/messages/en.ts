@@ -984,6 +984,7 @@ const en = {
     conflicts: "{count}× contradicted",
     evidence: "{count}× confirmed",
     uses: "{count}× used",
+    traceUsage: "in {hits} turns · {failed} failed",
     archivedTitle: "Archived into skills ({count} entries)",
     archivedMeta: "{entries} entries · {chars} chars",
     archivedMissing: " · skill file missing",

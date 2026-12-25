@@ -29,6 +29,10 @@ export interface EvolutionMemoryEntry {
   last_conflict?: string | null;
   evidence: number;
   uses: number;
+  /** Cumulative turns in which the entry was injected. */
+  trace_hits: number;
+  /** Of those, the turns that failed somewhere. */
+  trace_failed_hits: number;
   pinned: boolean;
   source: string;
   updated_at: string;

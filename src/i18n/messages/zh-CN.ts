@@ -881,6 +881,7 @@ const zhCN: Messages = {
     conflicts: "冲突 {count} 次",
     evidence: "确认 {count} 次",
     uses: "使用 {count} 次",
+    traceUsage: "注入 {hits} 轮 · {failed} 轮失败",
     archivedTitle: "已归档到技能（{count} 条）",
     archivedMeta: "{entries} 条 · {chars} 字符",
     archivedMissing: " · 技能文件缺失",

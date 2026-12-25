@@ -79,6 +79,13 @@ pub struct EvolutionMeta {
     pub evidence: u32,
     /// Times the entry was explicitly retrieved/searched.
     pub uses: u32,
+    /// Turns in which this entry was injected (`trace::record_trace_usage`):
+    /// cumulative, so the signal outlives the trace window.
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub trace_hits: u32,
+    /// Of those, the turns that failed somewhere.
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub trace_failed_hits: u32,
     pub pinned: bool,
     /// `verified` | `auto` | `user`.
     pub source: String,
@@ -88,6 +95,10 @@ pub struct EvolutionMeta {
     pub last_used_at: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<String>,
+}
+
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
 }
 
 /// One parsed evolution entry.
@@ -603,6 +614,8 @@ pub fn parse_evolution_entry(path: &Path) -> Option<EvolutionEntry> {
             last_conflict_at: None,
             evidence: 1,
             uses: 0,
+            trace_hits: 0,
+            trace_failed_hits: 0,
             pinned: false,
             source: if is_auto { "auto" } else { "verified" }.to_string(),
             created_at: mtime.clone(),

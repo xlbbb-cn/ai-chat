@@ -23,6 +23,10 @@ pub struct EvolutionMemoryView {
     pub last_conflict: Option<String>,
     pub evidence: u32,
     pub uses: u32,
+    /// Cumulative turns in which this entry was injected.
+    pub trace_hits: u32,
+    /// Of those, the turns that failed somewhere.
+    pub trace_failed_hits: u32,
     pub pinned: bool,
     pub source: String,
     pub updated_at: String,
@@ -52,6 +56,8 @@ pub fn evolution_memory_view(workspace_dir: &Path) -> Vec<EvolutionMemoryView> {
             last_conflict: scored.entry.meta.last_conflict.clone(),
             evidence: scored.entry.meta.evidence,
             uses: scored.entry.meta.uses,
+            trace_hits: scored.entry.meta.trace_hits,
+            trace_failed_hits: scored.entry.meta.trace_failed_hits,
             pinned: scored.entry.meta.pinned,
             source: scored.entry.meta.source.clone(),
             updated_at: scored.entry.meta.updated_at.clone(),

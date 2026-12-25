@@ -88,7 +88,7 @@ MEMORY (matched, verify before relying): build-tag-first · python-default
 
 #### 写入门与每回合轨迹
 
-`evolution` 的自动写入先过一道闸（`tools/memory/gate.rs`）：最多 8 条 curated anchor（非自动、`confidence ≥ 4`）按同一套排序占着渲染块，一个候选若把其中任何一条挤出预算就被拒收，并点名是哪一条——低信任写入、没有变化的确认，以及 anchor 自己不受这道闸约束。每个回合还会落一份轨迹到 `<工作区>/.data/evolution/trace/`（只保留最新 100 份）：注入了哪些 key、每一步用了什么工具、哪一步失败（失败行的原文）、这一轮怎么结束的；只存摘要，不存工具输出。以失败结束、或写了 `[goal:DONE]` 收尾的回合还会排进 `<工作区>/.data/evolution/review-queue.jsonl`；维护 inventory 先读这个队列，完成的 pass 会清空它（空态的小脸下方显示待复盘数）。
+`evolution` 的自动写入先过一道闸（`tools/memory/gate.rs`）：最多 8 条 curated anchor（非自动、`confidence ≥ 4`）按同一套排序占着渲染块，一个候选若把其中任何一条挤出预算就被拒收，并点名是哪一条——低信任写入、没有变化的确认，以及 anchor 自己不受这道闸约束。每个回合还会落一份轨迹到 `<工作区>/.data/evolution/trace/`（只保留最新 100 份）：注入了哪些 key、每一步用了什么工具、哪一步失败（失败行的原文）、这一轮怎么结束的；只存摘要，不存工具输出。以失败结束、或写了 `[goal:DONE]` 收尾的回合还会排进 `<工作区>/.data/evolution/review-queue.jsonl`；维护 inventory 先读这个队列，完成的 pass 会清空它（空态的小脸下方显示待复盘数）。每个回合还会给它注入过的条目各加一次 `trace_hits`（这一轮有失败再加 `trace_failed_hits`）——front matter 里的累计计数，超出 100 条轨迹窗口也还在；记忆面板会显示。
 
 ### 信任校准（`evolution`）
 

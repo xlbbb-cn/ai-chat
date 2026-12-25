@@ -1477,6 +1477,33 @@ fn trace_inventory(workspace_dir: &Path) -> String {
         }
     }
 
+    // Persisted usage counters (front matter): cumulative, so an entry that
+    // keeps riding into failed turns stays visible after its trace rotated out.
+    let mut persisted: Vec<crate::tools::memory::EvolutionEntry> =
+        crate::tools::memory::load_evolution_entries(workspace_dir)
+            .into_iter()
+            .filter(|entry| entry.meta.trace_hits > 0 || entry.meta.trace_failed_hits > 0)
+            .collect();
+    persisted.sort_by(|left, right| {
+        right
+            .meta
+            .trace_failed_hits
+            .cmp(&left.meta.trace_failed_hits)
+            .then_with(|| right.meta.trace_hits.cmp(&left.meta.trace_hits))
+            .then_with(|| left.meta.key.cmp(&right.meta.key))
+    });
+    if !persisted.is_empty() {
+        out.push_str(
+            "\nPersisted trace usage on entries (cumulative trace_hits / trace_failed_hits):\n",
+        );
+        for entry in persisted.iter().take(10) {
+            out.push_str(&format!(
+                "- {}: {} injected, {} in a failed turn\n",
+                entry.meta.key, entry.meta.trace_hits, entry.meta.trace_failed_hits
+            ));
+        }
+    }
+
     // Automatic entries no traced turn ever asked for. A proposal list only:
     // the pass decides, and an entry it keeps is kept.
     let stale: Vec<crate::tools::memory::EvolutionEntry> =

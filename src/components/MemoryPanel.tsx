@@ -129,6 +129,14 @@ export function MemoryPanel({ onClose, refreshKey = 0 }: Props) {
                   )}
                   <span>{t("memoryPanel.evidence", { count: entry.evidence })}</span>
                   <span>{t("memoryPanel.uses", { count: entry.uses })}</span>
+                  {entry.trace_hits > 0 && (
+                    <span>
+                      {t("memoryPanel.traceUsage", {
+                        hits: entry.trace_hits,
+                        failed: entry.trace_failed_hits,
+                      })}
+                    </span>
+                  )}
                   {entry.pinned && (
                     <span className="memory-badge">{t("memoryPanel.pinned")}</span>
                   )}

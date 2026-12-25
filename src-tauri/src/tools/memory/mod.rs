@@ -1032,6 +1032,41 @@ mod tests {
         assert!(!path.exists());
     }
 
+    /// `record_trace_usage` accumulates trace hits (and failed hits) into the
+    /// entry front matter, so the signal outlives the trace window.
+    #[test]
+    fn trace_usage_is_written_back_to_the_entry() {
+        let workspace = TempWorkspace::new("trace-usage");
+        workspace.write(
+            "used-key",
+            "---\nformat_version: 2\nkey: used-key\ntitle: Used\ntags: []\n---\n\nbody\n",
+        );
+        assert_eq!(
+            record_trace_usage(&workspace.dir, &["used-key".to_string()], true),
+            1
+        );
+        let entry = load_evolution_entries(&workspace.dir)
+            .into_iter()
+            .find(|entry| entry.meta.key == "used-key")
+            .unwrap();
+        assert_eq!(entry.meta.trace_hits, 1);
+        assert_eq!(entry.meta.trace_failed_hits, 1);
+
+        record_trace_usage(&workspace.dir, &["used-key".to_string()], false);
+        let entry = load_evolution_entries(&workspace.dir)
+            .into_iter()
+            .find(|entry| entry.meta.key == "used-key")
+            .unwrap();
+        assert_eq!(entry.meta.trace_hits, 2);
+        assert_eq!(entry.meta.trace_failed_hits, 1);
+
+        // An unknown key touches nothing.
+        assert_eq!(
+            record_trace_usage(&workspace.dir, &["missing".to_string()], true),
+            0
+        );
+    }
+
     /// The sweep judge names the event, a reusable fact names its subject.
     #[test]
     fn noise_patterns_flag_progress_reports_only() {
