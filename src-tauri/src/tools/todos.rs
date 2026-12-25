@@ -51,6 +51,12 @@ pub struct TodoRecord {
     pub id: String,
     pub session_id: String,
     pub list_id: String,
+    /// Id of the parent item when this one is a subtask (the hierarchy is one
+    /// level deep: the renderer indents a subtask under its parent and treats
+    /// everything else as a root). Absent in list files written before this
+    /// field existed — `serde(default)` reads those as a root item.
+    #[serde(default)]
+    pub parent_id: Option<String>,
     pub title: String,
     pub description: String,
     pub status: String,
@@ -336,6 +342,7 @@ pub fn add_todo(
     session_id: &str,
     title: &str,
     description: &str,
+    parent_id: Option<&str>,
 ) -> Result<TodoListSummary, String> {
     let trimmed_title = title.trim();
     if trimmed_title.is_empty() {
@@ -344,6 +351,34 @@ pub fn add_todo(
     let workspace = workspace_path(app)?;
     lock_session(session_id, || {
         let mut list = get_or_create_active_list(&workspace, session_id)?;
+        // Resolve the parent first: a subtask must point at an item already in
+        // this list (the exact id, or an unambiguous prefix — the rendered
+        // list block prints the first 8 chars of the id).
+        let parent_id = match parent_id.map(str::trim).filter(|id| !id.is_empty()) {
+            None => None,
+            Some(raw) => {
+                let matches: Vec<&TodoRecord> = list
+                    .todos
+                    .iter()
+                    .filter(|todo| todo.id == raw || todo.id.starts_with(raw))
+                    .collect();
+                match matches.as_slice() {
+                    [parent] => Some(parent.id.clone()),
+                    [] => {
+                        return Err(format!(
+                            "Unknown parent_id '{}' — it must be the id of an item in this list.",
+                            raw
+                        ))
+                    }
+                    _ => {
+                        return Err(format!(
+                            "Ambiguous parent_id '{}' — pass more of the id.",
+                            raw
+                        ))
+                    }
+                }
+            }
+        };
         let pos = list
             .todos
             .iter()
@@ -356,6 +391,7 @@ pub fn add_todo(
             id: Uuid::new_v4().to_string(),
             session_id: session_id.to_string(),
             list_id: list.list_id.clone(),
+            parent_id,
             title: trimmed_title.to_string(),
             description: description.trim().to_string(),
             status: TodoStatus::Pending.as_str().to_string(),
@@ -1087,19 +1123,53 @@ fn render_list_block_unchecked(summary: &TodoListSummary) -> String {
         summary.pending, summary.in_progress, summary.completed, summary.cancelled
     ));
     body.push_str("Items (id | status | title):\n");
+    // One level of nesting: an item whose `parent_id` names another item of
+    // this list renders indented right below it. A dangling parent id (a
+    // hand-edited file, a deleted parent) falls back to a root line, and an
+    // item not reachable from any root (a parent cycle) still renders at root
+    // level — nothing disappears from the block.
+    let has_parent = |todo: &TodoRecord| {
+        todo.parent_id
+            .as_deref()
+            .map(|parent| summary.todos.iter().any(|candidate| candidate.id == parent))
+            .unwrap_or(false)
+    };
+    let mut rendered: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for todo in summary.todos.iter().filter(|todo| !has_parent(todo)) {
+        render_todo_line(&mut body, todo, 0);
+        rendered.insert(todo.id.as_str());
+        for child in summary
+            .todos
+            .iter()
+            .filter(|child| child.parent_id.as_deref() == Some(todo.id.as_str()))
+        {
+            render_todo_line(&mut body, child, 1);
+            rendered.insert(child.id.as_str());
+        }
+    }
     for todo in &summary.todos {
-        // Char-boundary safe: ids are UUIDs today, but a manually edited list
-        // file must not be able to panic this render path.
-        let short_id: String = todo.id.chars().take(8).collect();
-        body.push_str(&format!(
-            "  - [{}] {} | {}\n",
-            short_id, todo.status, todo.title
-        ));
+        if !rendered.contains(todo.id.as_str()) {
+            render_todo_line(&mut body, todo, 0);
+        }
     }
     body.push_str(
         "\nUse the `todos` tool (actions: list, add, update_status, clear_completed, archive, ask) to manage this list. Re-run action `list` whenever you need a fresh view of progress before planning the next step."
     );
     body
+}
+
+/// Render one item line; `depth` 1 is a subtask (indented under its parent).
+fn render_todo_line(body: &mut String, todo: &TodoRecord, depth: usize) {
+    // Char-boundary safe: ids are UUIDs today, but a manually edited list
+    // file must not be able to panic this render path.
+    let short_id: String = todo.id.chars().take(8).collect();
+    body.push_str(&format!(
+        "  {}- [{}] {} | {}\n",
+        "  ".repeat(depth),
+        short_id,
+        todo.status,
+        todo.title
+    ));
 }
 
 // ─── Tool handler (LLM interface) ────────────────────────────────────────────
@@ -1161,6 +1231,7 @@ pub(super) async fn handle_todos_tool(
                 return "Error: 'title' is required for the 'add' action.".to_string();
             }
             let description = args["description"].as_str().unwrap_or("").to_string();
+            let parent_id = args["parent_id"].as_str().map(str::to_string);
             let _ = emit_tool_progress(
                 app,
                 mission_id,
@@ -1168,7 +1239,7 @@ pub(super) async fn handle_todos_tool(
                 call_id,
                 format!("*Adding todo: {}*\n", title.trim()),
             );
-            match add_todo(app, session_id, &title, &description) {
+            match add_todo(app, session_id, &title, &description, parent_id.as_deref()) {
                 Ok(summary) => {
                     let payload = json!({
                         "type": "todo_state",
@@ -1330,6 +1401,7 @@ mod tests {
             id: Uuid::new_v4().to_string(),
             session_id: session_id.to_string(),
             list_id: list_id.to_string(),
+            parent_id: None,
             title: "Test todo".to_string(),
             description: "".to_string(),
             status: status.to_string(),
@@ -1685,6 +1757,40 @@ mod tests {
             Some(fresh.list_id)
         );
         let _ = fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn subtask_renders_indented_under_its_parent() {
+        let list_id = "list-tree";
+        let session = "sess-tree";
+        let mut parent = sample_record(list_id, session, "pending");
+        parent.title = "Ship the goal hierarchy".to_string();
+        let mut child = sample_record(list_id, session, "pending");
+        child.title = "Write the subtask test".to_string();
+        child.parent_id = Some(parent.id.clone());
+        // A subtask of a subtask is not a supported level: it renders as a
+        // root (and must still show up — nothing may disappear).
+        let mut grandchild = sample_record(list_id, session, "pending");
+        grandchild.title = "Grandchild".to_string();
+        grandchild.parent_id = Some(child.id.clone());
+        let list = sample_list(
+            list_id,
+            session,
+            vec![parent.clone(), child.clone(), grandchild.clone()],
+        );
+        let block = render_list_block_unchecked(&list);
+        let parent_line = format!("  - [{}] pending | Ship the goal hierarchy", &parent.id[..8]);
+        let child_line = format!("    - [{}] pending | Write the subtask test", &child.id[..8]);
+        assert!(block.contains(&parent_line), "parent line missing:\n{block}");
+        assert!(block.contains(&child_line), "child line not indented:\n{block}");
+        assert!(
+            block.find(&parent_line).unwrap() < block.find(&child_line).unwrap(),
+            "the subtask must render below its parent"
+        );
+        assert!(
+            block.contains(&format!("  - [{}] pending | Grandchild", &grandchild.id[..8])),
+            "an unreachable item must still render at root level:\n{block}"
+        );
     }
 
     #[test]

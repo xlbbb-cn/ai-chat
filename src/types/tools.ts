@@ -79,6 +79,8 @@ export interface TodoRecord {
   id: string;
   session_id: string;
   list_id: string;
+  /** Parent item id when this is a subtask (`todos` add `parent_id`). */
+  parent_id?: string | null;
   title: string;
   description: string;
   status: string;

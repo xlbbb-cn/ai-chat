@@ -158,7 +158,7 @@ The main agent and parallel sub-agents in the same session share one list. A new
 | Action | Parameters | Description |
 | --- | --- | --- |
 | `list` | — | Return the current list, item ids and statuses |
-| `add` | `title`, optional `description` | Append an item, initially `pending` |
+| `add` | `title`, optional `description`, optional `parent_id` | Append an item, initially `pending`; with `parent_id` (an existing item's id, exact or unambiguous prefix) it is a subtask, rendered indented under its parent (one level deep) |
 | `update_status` | `todo_id`, `status` | `pending` → `in_progress` → `completed` / `cancelled` |
 | `clear_completed` | — | Remove completed items |
 | `archive` | optional `new_title` | Archive the current list and start a new one (default title `Working plan`) |

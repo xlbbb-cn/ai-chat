@@ -158,7 +158,7 @@ memory search scope="all" query="build"
 | 动作 | 参数 | 说明 |
 | --- | --- | --- |
 | `list` | — | 返回当前列表、条目 id 与状态 |
-| `add` | `title`，可选 `description` | 追加条目，初始为 `pending` |
+| `add` | `title`，可选 `description`、`parent_id` | 追加条目，初始为 `pending`；带 `parent_id`（已有条目的 id，完整或不歧义前缀）时作为子任务缩进渲染在其父条目下方（只有一层） |
 | `update_status` | `todo_id`、`status` | `pending` → `in_progress` → `completed` / `cancelled` |
 | `clear_completed` | — | 移除已完成条目 |
 | `archive` | 可选 `new_title` | 归档当前列表并新建（默认标题 `Working plan`） |

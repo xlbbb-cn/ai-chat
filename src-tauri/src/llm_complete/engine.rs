@@ -940,6 +940,7 @@ mod goal_loop_tests {
             id: uuid::Uuid::new_v4().to_string(),
             session_id: session_id.to_string(),
             list_id: "list-1".to_string(),
+            parent_id: None,
             title: status.to_string(),
             description: String::new(),
             status: status.to_string(),

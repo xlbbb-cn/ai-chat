@@ -346,7 +346,7 @@ pub fn get_all_tools(
             "type": "function",
             "function": {
                 "name": "todos",
-                "description": "Manage this session's todo list. Call 'list' first. 'add' appends an item, 'update_status' moves one (pending -> in_progress -> completed/cancelled), 'clear_completed' drops finished items, 'archive' starts a fresh list. 'ask' shows a question form in the UI and blocks until the user answers — use it for decisions that need their choice, not for what the conversation already answers.",
+                "description": "Manage this session's todo list. Call 'list' first. 'add' appends an item (optionally as a subtask of an existing item via 'parent_id'), 'update_status' moves one (pending -> in_progress -> completed/cancelled), 'clear_completed' drops finished items, 'archive' starts a fresh list. 'ask' shows a question form in the UI and blocks until the user answers — use it for decisions that need their choice, not for what the conversation already answers.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -362,6 +362,10 @@ pub fn get_all_tools(
                         "description": {
                             "type": "string",
                             "description": "Optional longer description with acceptance criteria ('add' only)."
+                        },
+                        "parent_id": {
+                            "type": "string",
+                            "description": "Optional id of an existing item this one is a subtask of ('add' only). The subtask renders indented under its parent; keep the hierarchy one level deep (a subtask of a subtask is listed as a root)."
                         },
                         "todo_id": {
                             "type": "string",
