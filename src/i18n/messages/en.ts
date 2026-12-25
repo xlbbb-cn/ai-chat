@@ -108,6 +108,8 @@ const en = {
       ariaRunning:
         "Napping while tidying skills and memory; double-click to stop, not recommended",
       failed: "Memory maintenance failed: {error}",
+      reviewPending:
+        "{count} turn(s) waiting for a retrospective — click the face to tidy",
     },
 
     tip: {

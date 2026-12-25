@@ -31,6 +31,7 @@ mod handler;
 mod hint;
 mod load;
 mod panel;
+mod review;
 mod session;
 mod sweep;
 mod trace;
@@ -47,6 +48,7 @@ pub(in crate::tools::memory) use handler::*;
 pub use hint::*;
 pub use load::*;
 pub use panel::*;
+pub use review::*;
 pub use session::*;
 pub use sweep::*;
 pub use trace::*;
@@ -989,6 +991,45 @@ mod tests {
         persist_session_memory(&workspace.dir, "sess-1", &HashMap::new());
         assert!(!session_memory_file(&workspace.dir, "sess-1").exists());
         assert!(load_session_memories(&workspace.dir).is_empty());
+    }
+
+    /// The review queue dedupes by turn, skips a corrupt line, caps the file
+    /// and is removed by `clear_review_queue`.
+    #[test]
+    fn review_queue_enqueues_dedupes_caps_and_clears() {
+        let workspace = TempWorkspace::new("review-queue");
+        let item = |turn: &str, reason: &str| ReviewItem {
+            session_id: "sess".to_string(),
+            turn_id: turn.to_string(),
+            queued_at: "2026-12-25T00:00:00Z".to_string(),
+            reason: reason.to_string(),
+            failed_steps: 1,
+            injected: vec!["k".to_string()],
+            user_text: "do it".to_string(),
+        };
+        enqueue_review(&workspace.dir, &item("t1", "failed"));
+        enqueue_review(&workspace.dir, &item("t1", "failed"));
+        enqueue_review(&workspace.dir, &item("t2", "goal_done"));
+        let pending = pending_reviews(&workspace.dir);
+        assert_eq!(pending.len(), 2);
+        assert_eq!(pending[1].reason, "goal_done");
+        assert_eq!(pending_review_count(&workspace.dir), 2);
+
+        // A corrupt line is skipped rather than poisoning the queue.
+        let path = review_queue_path(&workspace.dir);
+        let mut raw = fs::read_to_string(&path).unwrap();
+        raw.push_str("{not json\n");
+        fs::write(&path, raw).unwrap();
+        assert_eq!(pending_review_count(&workspace.dir), 2);
+
+        for index in 0..REVIEW_QUEUE_MAX_ITEMS + 5 {
+            enqueue_review(&workspace.dir, &item(&format!("bulk-{index}"), "failed"));
+        }
+        assert_eq!(pending_review_count(&workspace.dir), REVIEW_QUEUE_MAX_ITEMS);
+
+        clear_review_queue(&workspace.dir);
+        assert_eq!(pending_review_count(&workspace.dir), 0);
+        assert!(!path.exists());
     }
 
     /// The sweep judge names the event, a reusable fact names its subject.

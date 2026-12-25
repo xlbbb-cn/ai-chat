@@ -809,6 +809,7 @@ async fn run_inner(
                 );
             } else {
                 clear_progress(state, &workspace_dir);
+                crate::tools::memory::clear_review_queue(&workspace_dir);
                 append_pass_record(
                     &workspace_dir,
                     &format!(
@@ -1129,7 +1130,9 @@ fn build_system_prompt(workspace_dir: &Path) -> String {
               says no cluster is large enough, skip this step.\n\
          6. Diagnose failed turns. The inventory lists the traced turns that failed together \
          with the memory keys that were injected into them (the newest five) and how often each \
-         key was consulted. For each listed turn, at most five per pass:\n\
+         key was consulted. The Review queue lists the turns queued since the last completed \
+         pass (failed turns and turns that closed with [goal:DONE]) — look at those first. For \
+         each listed turn, at most five per pass:\n\
             - Read every injected entry with `memory` action `get` before judging it.\n\
             - Fix what the failure is evidence against: an outdated command, the wrong \
               interpreter, a path that moved, a gotcha missing its flag. Rewrite the entry with \
@@ -1333,7 +1336,46 @@ fn build_inventory(workspace_dir: &Path) -> String {
         out.push_str(&clip(&progress, 3_000));
         out.push('\n');
     }
+    out.push_str(&review_queue_inventory(workspace_dir));
     out.push_str(&trace_inventory(workspace_dir));
+    out
+}
+
+/// The turns queued since the last completed pass — a failed turn, or one that
+/// closed by declaring `[goal:DONE]`. Listed ahead of the trace window so the
+/// pass looks at the freshest evidence first.
+fn review_queue_inventory(workspace_dir: &Path) -> String {
+    let pending = crate::tools::memory::pending_reviews(workspace_dir);
+    let mut out = String::new();
+    out.push_str(&format!(
+        "\nReview queue: {} turn(s) ended in failure or declared [goal:DONE] since the last completed pass — look at these first.\n",
+        pending.len()
+    ));
+    if pending.is_empty() {
+        out.push_str("- (none)\n");
+        return out;
+    }
+    for item in pending.iter().rev().take(10) {
+        out.push_str(&format!(
+            "- turn {}#{} | reason {} | {} failed step(s) | injected: {} | user: {}\n",
+            clip(&item.session_id, 24),
+            clip(&item.turn_id, 24),
+            clip(&item.reason, 16),
+            item.failed_steps,
+            if item.injected.is_empty() {
+                "none".to_string()
+            } else {
+                item.injected.join(", ")
+            },
+            clip(&item.user_text, 90),
+        ));
+    }
+    if pending.len() > 10 {
+        out.push_str(&format!(
+            "- (+{} more queued turn(s) not listed)\n",
+            pending.len() - 10
+        ));
+    }
     out
 }
 

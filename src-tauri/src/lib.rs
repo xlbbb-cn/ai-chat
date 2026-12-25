@@ -1728,6 +1728,7 @@ ipc::chat::get_session_embedded_roles,
             ipc::evolution::start_evolution_maintenance,
             ipc::evolution::stop_evolution_maintenance,
             ipc::evolution::get_evolution_maintenance_state,
+            ipc::evolution::get_review_queue_count,
             // History / monitor database.
             ipc::history::save_history,
             ipc::history::list_history_sessions,

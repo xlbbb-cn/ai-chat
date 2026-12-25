@@ -3368,6 +3368,9 @@ pub(crate) async fn run_chat_turn(
     // the `memory` tool, so the automatic fallback doesn't duplicate it.
     let mut final_answer: Option<String> = None;
     let mut memory_tool_called = false;
+    // Whether the final answer ended with `[goal:DONE]`: a finished goal is
+    // queued for the next maintenance pass like a failed turn.
+    let mut goal_done_marker = false;
 
     // ── Structured turn trace ───────────────────────────────────────────────
     // What the memory layer pointed at, which tools ran and how the turn ended
@@ -4088,6 +4091,7 @@ unfinished={unfinished}"
                 turn.emit_error(&err);
                 return Err(err);
             }
+            goal_done_marker = trailing_goal_marker(&sr.content);
             final_answer = Some(text);
             break;
         }
@@ -4341,6 +4345,7 @@ nudges={goal_nudges}, unfinished={unfinished}"
                 return Err(err);
             }
 
+            goal_done_marker = trailing_goal_marker(&sr.content);
             final_answer = Some(final_text);
             break;
         }
@@ -4457,6 +4462,26 @@ nudges={goal_nudges}, unfinished={unfinished}"
     } else {
         "incomplete"
     });
+    // ── Review queue ─────────────────────────────────────────────────────────
+    // A turn that failed somewhere, or one that closed by declaring the goal
+    // done, is queued for the next maintenance pass: its inventory reads the
+    // queue first, so the freshest evidence is looked at without hunting the
+    // trace window.
+    if trace.enabled && (trace.failed() || goal_done_marker) {
+        let failed_steps = trace.steps.iter().filter(|step| !step.ok).count();
+        crate::tools::memory::enqueue_review(
+            &trace_workspace_dir,
+            &crate::tools::memory::ReviewItem {
+                session_id: trace.session_id.clone(),
+                turn_id: trace.turn_id.clone(),
+                queued_at: chrono::Utc::now().to_rfc3339(),
+                reason: if trace.failed() { "failed" } else { "goal_done" }.to_string(),
+                failed_steps,
+                injected: trace.injected.clone(),
+                user_text: trace.user_text.clone(),
+            },
+        );
+    }
     record_turn_conclusion(
         &app,
         &state,

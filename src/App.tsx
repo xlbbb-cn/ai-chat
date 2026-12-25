@@ -4,6 +4,7 @@ import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, onPluginUi, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, requestTurnStopSummary, loadSessionMessages, loadSessionMessagePage, getActiveTodoList, newTurnId, listWorkspaceDirs, createWorkspaceFolder, getSessionSubWorkspace, getSessionEmbeddedRoles, listPlugins, onPluginState, openWebTarget, openWorkspaceTarget } from "./api";
 import type { SessionActivityView } from "./api";
+import { getReviewQueueCount } from "./api/evolution";
 import type { EmbeddedRole } from "./types";
 import { applyChatBackground, applyGlassEffect, applyTheme } from "./utils/theme";
 import { isStartupMaintenanceBusy, useStartupVeil } from "./hooks/useStartupVeil";
@@ -816,6 +817,8 @@ export default function App() {
    */
   const [pinModel, setPinModel] = useState(false);
   const [dreamState, setDreamState] = useState<"idle" | "running">("idle");
+  /** Pending review-queue turns (the empty-state caption under the face). */
+  const [reviewPending, setReviewPending] = useState(0);
   const [dreamGlyphs, setDreamGlyphs] = useState<string[]>(() => makeDreamGlyphs());
   /** Live phase/round/tool count shown instead of the idle greeting. */
   const [dreamProgress, setDreamProgress] = useState<{
@@ -2784,6 +2787,25 @@ export default function App() {
       unlisten.then((fn) => fn());
     };
   }, [setError, t]);
+
+  // Pending review count shown in the empty state: turns queued since the last
+  // completed maintenance pass. Refreshed when the mode turns on, when the
+  // empty state is shown again, and when a pass finishes (which drains it).
+  useEffect(() => {
+    if (!selfEvolutionMode || messages.length !== 0) {
+      setReviewPending(0);
+      return;
+    }
+    let cancelled = false;
+    getReviewQueueCount()
+      .then((count) => {
+        if (!cancelled) setReviewPending(count);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [selfEvolutionMode, dreamState, messages.length]);
 
   // Rotate the empty-state feature tip while the home page is idle: slide the
   // current one downward, then mount a new random one that slides in from above.
@@ -7729,6 +7751,11 @@ export default function App() {
                   key={tipIndex}
                 >
                   {t(EMPTY_TIP_KEYS[tipIndex])}
+                </div>
+              )}
+              {selfEvolutionMode && dreamState !== "running" && reviewPending > 0 && (
+                <div className="empty-review-pending" role="status">
+                  {t("app.dream.reviewPending", { count: reviewPending })}
                 </div>
               )}
             </div>

@@ -43,6 +43,15 @@ export async function getEvolutionMaintenanceState(): Promise<boolean> {
   return invoke("get_evolution_maintenance_state");
 }
 
+/**
+ * How many turns are waiting in the review queue — turns that ended in
+ * failure or declared their goal done since the last completed pass. The
+ * empty-state face shows the number; a completed pass drains it.
+ */
+export async function getReviewQueueCount(): Promise<number> {
+  return invoke("get_review_queue_count");
+}
+
 /** Subscribe to the maintenance turn's start / terminal state. */
 export async function onEvolutionMaintenanceState(
   cb: (state: EvolutionMaintenanceState) => void,

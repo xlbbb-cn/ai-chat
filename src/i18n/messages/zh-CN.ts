@@ -92,6 +92,7 @@ const zhCN: Messages = {
       ariaStart: "点击让我小憩一下，整理技能与记忆",
       ariaRunning: "正在小憩并整理技能与记忆，双击可终止，不建议",
       failed: "记忆整理失败：{error}",
+      reviewPending: "{count} 轮待复盘——点小脸整理",
     },
 
     tip: {

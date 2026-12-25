@@ -2592,6 +2592,15 @@ html[data-chat-bg] .messages {
   animation: empty-tip-out var(--t-dur) var(--t-ease) forwards;
 }
 
+/* Pending review-queue turns under the tip: a quiet caption with no surface —
+   it only says how many turns wait for the next completed pass. */
+.empty-review-pending {
+  margin: 4px auto 0;
+  color: var(--c-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* While the nap runs, the greeting's two lines become one live status block:
    the same 17px/500 title plus a 14px muted detail, so the empty state keeps
    its size when the greeting is swapped back in. Counts use tabular figures so

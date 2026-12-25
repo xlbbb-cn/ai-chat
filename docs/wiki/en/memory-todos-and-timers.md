@@ -88,7 +88,7 @@ The turn-start hint frozen into the user message never changes during the turn �
 
 #### The write gate and the per-turn trace
 
-An automatic `evolution` write passes a gate first (`tools/memory/gate.rs`): up to 8 curated anchors (non-auto, `confidence ≥ 4`) hold the rendered block in the same ranking order, and a candidate that would push any of them out of the budget is refused and the anchor is named — low-trust writes, confirmations that change nothing, and the anchors themselves are exempt. Every turn also leaves a trace in `<workspace>/.data/evolution/trace/` (the newest 100 are kept): which keys were placed, what each step ran, which step failed (the failing line as it was), and how the turn ended; summaries only, never tool output.
+An automatic `evolution` write passes a gate first (`tools/memory/gate.rs`): up to 8 curated anchors (non-auto, `confidence ≥ 4`) hold the rendered block in the same ranking order, and a candidate that would push any of them out of the budget is refused and the anchor is named — low-trust writes, confirmations that change nothing, and the anchors themselves are exempt. Every turn also leaves a trace in `<workspace>/.data/evolution/trace/` (the newest 100 are kept): which keys were placed, what each step ran, which step failed (the failing line as it was), and how the turn ended; summaries only, never tool output. A turn that failed somewhere, or that closed by declaring `[goal:DONE]`, is also queued in `<workspace>/.data/evolution/review-queue.jsonl`; the maintenance inventory reads that queue first and a completed pass clears it (the empty-state face shows the pending count).
 
 ### Trust calibration (`evolution`)
 
