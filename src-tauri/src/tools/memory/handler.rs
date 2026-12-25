@@ -150,6 +150,7 @@ pub(in crate::tools) async fn handle_memory_tool(
                     "scope": "session",
                 });
                 session_mem.insert(key.clone(), entry.clone());
+                persist_session_memory(workspace_dir, session_id, session_mem);
                 let _ = emit_tool_progress(
                     app,
                     mission_id,
@@ -275,6 +276,7 @@ pub(in crate::tools) async fn handle_memory_tool(
                 }
                 match session_mem.remove(&key) {
                     Some(_) => {
+                        persist_session_memory(workspace_dir, session_id, session_mem);
                         let _ = emit_tool_progress(
                             app,
                             mission_id,

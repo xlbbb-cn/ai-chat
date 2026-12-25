@@ -448,6 +448,12 @@ pub(crate) fn apply_config(
         // opened again) and the new file's set is armed here.
         timer::rebase_workspace(app, workspace::timers_path(&new_workspace_path));
 
+        // The session memory scope is persisted per workspace
+        // (`<workspace>/.data/memory/session`): swap the in-memory map for the
+        // new workspace's files.
+        *crate::util::lock_recover(&state.session_memories) =
+            tools::memory::load_session_memories(&new_workspace_path);
+
         // The active skill list is workspace-scoped too: skills that came from
         // the old workspace may not exist in the new one. Notify the UI so it
         // can reload `skills.status` and re-validate the selection.
@@ -1426,7 +1432,7 @@ pub fn run() {
                 ),
                 session_activity,
                 background_tasks: Default::default(),
-                session_memories: Mutex::new(Default::default()),
+                session_memories: Mutex::new(tools::memory::load_session_memories(&workspace_dir)),
                 prompt_shapes: Mutex::new(Default::default()),
                 tool_guard: Default::default(),
                 startup_maintenance: Mutex::new(Default::default()),

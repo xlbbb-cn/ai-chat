@@ -1915,10 +1915,11 @@ fn apply_compression_outcome(
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        crate::util::lock_recover(&state.session_memories)
-            .entry(session_id.to_string())
-            .or_default()
-            .insert(key, entry);
+        let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
+        let mut memories = crate::util::lock_recover(&state.session_memories);
+        let session_mem = memories.entry(session_id.to_string()).or_default();
+        session_mem.insert(key, entry);
+        crate::tools::memory::persist_session_memory(&workspace_dir, session_id, session_mem);
     }
     // The summarizer streams with every UI event off, so its tokens never
     // reached the usage gauge. Report the provider's real figures here, or the

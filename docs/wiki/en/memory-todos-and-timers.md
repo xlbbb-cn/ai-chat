@@ -6,7 +6,7 @@ These three tools let the agent continue beyond a single turn: remember conclusi
 
 | Scope | Storage | Lifetime | Good for |
 | --- | --- | --- | --- |
-| `session` | Process memory | Current session; cleared on app restart | Task context, in-progress notes |
+| `session` | `<workspace>/.data/memory/session/<session>.json` | Current session; persisted per workspace, survives an app restart | Task context, in-progress notes |
 | `user` | `<workspace>/.data/memory/user/<key>.md` | Across sessions, per workspace | User preferences, general insights |
 | `repo` | `<workspace>/.data/memory/repo/<key>.md` | Across sessions, per workspace | Codebase conventions, build commands, project facts |
 | `evolution` | `<workspace>/.data/memory/evolution/<key>.md` | Across sessions, per workspace | Verified, reusable facts — see below |
@@ -282,7 +282,7 @@ A typical long task:
 
 | Symptom | Check |
 | --- | --- |
-| Memory not found | Scope; workspace switched; session memory cleared on restart |
+| Memory not found | Scope; workspace switched (every scope is per workspace, `session` included) |
 | `scope: "all"` cannot add | By design; add/delete need a concrete scope |
 | `evolution` scope rejected | Self-evolution mode is off; the scope only exists while it is on |
 | The notebook keeps filling with auto conclusions | Expected: each is distilled and `source: auto` entries are capped; delete stale ones or run `memory action="consolidate"` |

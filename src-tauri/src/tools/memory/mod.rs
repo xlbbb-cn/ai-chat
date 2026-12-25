@@ -31,6 +31,7 @@ mod handler;
 mod hint;
 mod load;
 mod panel;
+mod session;
 mod sweep;
 mod trace;
 mod write;
@@ -46,6 +47,7 @@ pub(in crate::tools::memory) use handler::*;
 pub use hint::*;
 pub use load::*;
 pub use panel::*;
+pub use session::*;
 pub use sweep::*;
 pub use trace::*;
 pub use write::*;
@@ -953,6 +955,40 @@ mod tests {
         assert!(wants_memory_consolidation("帮我整理记忆"));
         assert!(wants_memory_consolidation("Please consolidate memory now"));
         assert!(!wants_memory_consolidation("explain how memory works"));
+    }
+
+    /// The session scope is persisted per workspace: an entry survives a
+    /// reload, a corrupt file is skipped, and an empty map removes the file.
+    #[test]
+    fn session_memory_persists_and_reloads() {
+        let workspace = TempWorkspace::new("session-persist");
+        let mut entries: HashMap<String, serde_json::Value> = HashMap::new();
+        entries.insert(
+            "note-a".to_string(),
+            serde_json::json!({
+                "key": "note-a",
+                "content": "hello",
+                "tags": [],
+                "scope": "session",
+            }),
+        );
+        persist_session_memory(&workspace.dir, "sess-1", &entries);
+        let loaded = load_session_memories(&workspace.dir);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded["sess-1"]["note-a"]["content"], "hello");
+
+        // A file that does not parse is skipped, not fatal.
+        fs::write(
+            session_memory_dir(&workspace.dir).join("broken.json"),
+            "{not json",
+        )
+        .unwrap();
+        assert_eq!(load_session_memories(&workspace.dir).len(), 1);
+
+        // An empty map deletes the file — "no notes" is a missing file.
+        persist_session_memory(&workspace.dir, "sess-1", &HashMap::new());
+        assert!(!session_memory_file(&workspace.dir, "sess-1").exists());
+        assert!(load_session_memories(&workspace.dir).is_empty());
     }
 
     /// The sweep judge names the event, a reusable fact names its subject.

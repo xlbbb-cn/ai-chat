@@ -6,7 +6,7 @@
 
 | 作用域 | 存储 | 生命周期 | 适合 |
 | --- | --- | --- | --- |
-| `session` | 进程内存 | 本次会话，重启即失效 | 任务上下文、进行中的笔记 |
+| `session` | `<工作区>/.data/memory/session/<session>.json` | 本次会话；按工作区落盘，重启仍在 | 任务上下文、进行中的笔记 |
 | `user` | `<工作区>/.data/memory/user/<key>.md` | 跨会话、按工作区 | 用户偏好、通用经验 |
 | `repo` | `<工作区>/.data/memory/repo/<key>.md` | 跨会话、按工作区 | 代码约定、构建命令、项目事实 |
 | `evolution` | `<工作区>/.data/memory/evolution/<key>.md` | 跨会话、按工作区 | 已验证的可复用事实（见下） |
@@ -282,7 +282,7 @@ memory search scope="all" query="build"
 
 | 现象 | 排查 |
 | --- | --- |
-| 找不到记忆 | 作用域对不对；是否换了工作区；`session` 作用域重启即失效 |
+| 找不到记忆 | 作用域对不对；是否换了工作区（各作用域都按工作区，`session` 也在 `<工作区>/.data/memory/session/` 里） |
 | `scope: "all"` 不能新增 | 设计如此；add/delete 需要具体作用域 |
 | `evolution` 作用域被拒 | 自我进化模式没开，该作用域只在开启时存在 |
 | 笔记本不断被自动结论塞满 | 正常：每条都经过蒸馏且限制了 `source: auto` 数量；删掉过期条目或跑 `memory action="consolidate"` |

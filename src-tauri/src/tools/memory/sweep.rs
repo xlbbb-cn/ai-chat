@@ -227,8 +227,10 @@ pub fn noise_candidates(workspace_dir: &Path) -> Vec<NoiseCandidate> {
 /// Returns `<session>:<key>` for every entry removed.
 pub fn prune_session_noise(state: &crate::AppState) -> Vec<String> {
     let mut removed: Vec<String> = Vec::new();
+    let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     let mut memories = crate::util::lock_recover(&state.session_memories);
     for (session_id, entries) in memories.iter_mut() {
+        let before = entries.len();
         entries.retain(|key, value| {
             let content = value
                 .get("content")
@@ -241,6 +243,9 @@ pub fn prune_session_noise(state: &crate::AppState) -> Vec<String> {
                 true
             }
         });
+        if entries.len() != before {
+            persist_session_memory(&workspace_dir, session_id, entries);
+        }
     }
     removed
 }
