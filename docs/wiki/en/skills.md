@@ -149,7 +149,7 @@ allowed-commands:
 - opens a dedicated `evolution` memory scope for verified facts (see [Memory, Todos and Timers](Memory-Todos-and-Timers));
 - the assistant can load a skill it just wrote with `use_skill`, even before you enable it in the panel;
 - the model also receives the `mcp_self` tool and can build its own MCP servers (see [MCP Servers](MCP-Servers));
-- a maintenance pass ("nap") can consolidate the skill and memory it has accumulated: while it runs the empty-state greeting is replaced by a progress line (phase, round, tool calls), a finished pass leaves a clickable report bubble, and a partial pass writes a resume note so the next pass continues instead of starting over.
+- a maintenance pass ("nap") can consolidate the skill and memory it has accumulated: while it runs the empty-state greeting is replaced by a progress line (phase, round, tool calls), a finished pass leaves a clickable report bubble, and a partial pass writes a resume note so the next pass continues instead of starting over. Each kind of write has a per-pass ceiling that anneals toward a floor as completed passes accumulate (read from `passes.jsonl`), and every pass keeps one exploration slot: one `memory add` flagged `exploration: true` for an unproven idea the inventory does not list.
 
 This is a high-risk switch: the model can change its own instructions. Use it briefly in a controlled workspace and inspect the `.bak` files and `git diff` afterwards.
 

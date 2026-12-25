@@ -79,16 +79,105 @@ const MAX_MEMORY_DELETES_PER_PASS: u32 = 40;
 const MAX_MEMORY_CONSOLIDATIONS_PER_PASS: u32 = 10;
 const MAX_SKILL_MERGES_PER_PASS: u32 = 10;
 
-/// What one pass has already committed, by kind of write.
-#[derive(Default)]
-struct PassBudgets {
+/// Passes over which the per-pass ceilings anneal from their start to their
+/// floor.
+const PASS_ANNEAL_PASSES: usize = 20;
+/// The settled ceilings: once enough passes have run, a pass changes less.
+const MIN_MEMORY_ADDS_PER_PASS: u32 = 4;
+const MIN_MEMORY_DELETES_PER_PASS: u32 = 15;
+const MIN_MEMORY_CONSOLIDATIONS_PER_PASS: u32 = 4;
+const MIN_SKILL_MERGES_PER_PASS: u32 = 4;
+/// One add per pass may be an exploration: a new hypothesis no inventory line
+/// backs (flagged `exploration: true` on the `memory add` call).
+const EXPLORATION_ADDS_PER_PASS: u32 = 1;
+
+/// The per-pass ceilings in force for one pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PassLimits {
     memory_adds: u32,
     memory_deletes: u32,
     memory_consolidations: u32,
     skill_merges: u32,
+    exploration_adds: u32,
+}
+
+/// Linearly anneal one ceiling from `start` (pass 0) to `floor` (pass
+/// [`PASS_ANNEAL_PASSES`] and later).
+fn anneal_ceiling(start: u32, floor: u32, completed: usize) -> u32 {
+    let progress = (completed.min(PASS_ANNEAL_PASSES) as f64) / (PASS_ANNEAL_PASSES as f64);
+    let value = start as f64 - (start.saturating_sub(floor) as f64) * progress;
+    value.round() as u32
+}
+
+/// The ceilings after `completed` earlier passes: early passes get room to try
+/// things, later ones tighten toward the floor — once the store is settled a
+/// pass should change less, not more. One exploration slot is kept at every
+/// level.
+fn annealed_limits(completed: usize) -> PassLimits {
+    PassLimits {
+        memory_adds: anneal_ceiling(
+            MAX_MEMORY_ADDS_PER_PASS,
+            MIN_MEMORY_ADDS_PER_PASS,
+            completed,
+        ),
+        memory_deletes: anneal_ceiling(
+            MAX_MEMORY_DELETES_PER_PASS,
+            MIN_MEMORY_DELETES_PER_PASS,
+            completed,
+        ),
+        memory_consolidations: anneal_ceiling(
+            MAX_MEMORY_CONSOLIDATIONS_PER_PASS,
+            MIN_MEMORY_CONSOLIDATIONS_PER_PASS,
+            completed,
+        ),
+        skill_merges: anneal_ceiling(
+            MAX_SKILL_MERGES_PER_PASS,
+            MIN_SKILL_MERGES_PER_PASS,
+            completed,
+        ),
+        exploration_adds: EXPLORATION_ADDS_PER_PASS,
+    }
+}
+
+/// How many passes have completed in this workspace, from the pass log. A
+/// missing or unreadable log counts as zero — the start ceilings apply.
+fn completed_passes(workspace_dir: &Path) -> usize {
+    let Ok(raw) = fs::read_to_string(pass_log_path(workspace_dir)) else {
+        return 0;
+    };
+    raw.lines()
+        .filter(|line| {
+            serde_json::from_str::<Value>(line)
+                .ok()
+                .and_then(|record| record["detail"].as_str().map(str::to_string))
+                .map(|detail| detail.contains("outcome=completed"))
+                .unwrap_or(false)
+        })
+        .count()
+}
+
+/// What one pass has already committed, by kind of write.
+struct PassBudgets {
+    limits: PassLimits,
+    memory_adds: u32,
+    memory_deletes: u32,
+    memory_consolidations: u32,
+    skill_merges: u32,
+    exploration_adds: u32,
 }
 
 impl PassBudgets {
+    fn new(limits: PassLimits) -> Self {
+        Self {
+            limits,
+            memory_adds: 0,
+            memory_deletes: 0,
+            memory_consolidations: 0,
+            skill_merges: 0,
+            exploration_adds: 0,
+        }
+    }
+
     /// Count one call against the pass ceiling.
     ///
     /// `Err(notice)` is the tool result the model receives instead of the call
@@ -98,34 +187,51 @@ impl PassBudgets {
         let parsed: Value = serde_json::from_str(args).unwrap_or_default();
         match name {
             "skill_merge" => {
-                if self.skill_merges >= MAX_SKILL_MERGES_PER_PASS {
+                if self.skill_merges >= self.limits.skill_merges {
                     return Err(format!(
-                        "Error: this pass has already merged {MAX_SKILL_MERGES_PER_PASS} skill groups. Report the remaining overlaps as deferred and finish the pass."
+                        "Error: this pass has already merged {} skill groups. Report the remaining overlaps as deferred and finish the pass.",
+                        self.limits.skill_merges
                     ));
                 }
                 self.skill_merges += 1;
             }
             "memory" => match parsed["action"].as_str().unwrap_or("") {
                 "add" => {
-                    if self.memory_adds >= MAX_MEMORY_ADDS_PER_PASS {
-                        return Err(format!(
-                            "Error: this pass has already written {MAX_MEMORY_ADDS_PER_PASS} memory entries. Report the remaining merges as deferred and finish the pass."
-                        ));
+                    // One add per pass may be an exploration — a new
+                    // hypothesis no inventory line backs. It spends its own
+                    // slot instead of the add ceiling.
+                    if parsed["exploration"].as_bool().unwrap_or(false) {
+                        if self.exploration_adds >= self.limits.exploration_adds {
+                            return Err(format!(
+                                "Error: this pass has already spent its {} exploration slot. Report the rest as deferred and finish the pass.",
+                                self.limits.exploration_adds
+                            ));
+                        }
+                        self.exploration_adds += 1;
+                    } else {
+                        if self.memory_adds >= self.limits.memory_adds {
+                            return Err(format!(
+                                "Error: this pass has already written {} memory entries. Report the remaining merges as deferred and finish the pass.",
+                                self.limits.memory_adds
+                            ));
+                        }
+                        self.memory_adds += 1;
                     }
-                    self.memory_adds += 1;
                 }
                 "delete" => {
-                    if self.memory_deletes >= MAX_MEMORY_DELETES_PER_PASS {
+                    if self.memory_deletes >= self.limits.memory_deletes {
                         return Err(format!(
-                            "Error: this pass has already deleted {MAX_MEMORY_DELETES_PER_PASS} memory entries. Report the rest as deferred and finish the pass."
+                            "Error: this pass has already deleted {} memory entries. Report the rest as deferred and finish the pass.",
+                            self.limits.memory_deletes
                         ));
                     }
                     self.memory_deletes += 1;
                 }
                 "consolidate" if parsed["phase"].as_str().unwrap_or("") == "apply" => {
-                    if self.memory_consolidations >= MAX_MEMORY_CONSOLIDATIONS_PER_PASS {
+                    if self.memory_consolidations >= self.limits.memory_consolidations {
                         return Err(format!(
-                            "Error: this pass has already archived {MAX_MEMORY_CONSOLIDATIONS_PER_PASS} clusters. Report the rest as deferred and finish the pass."
+                            "Error: this pass has already archived {} clusters. Report the rest as deferred and finish the pass.",
+                            self.limits.memory_consolidations
                         ));
                     }
                     self.memory_consolidations += 1;
@@ -139,13 +245,17 @@ impl PassBudgets {
 
     /// One-line summary of what the pass committed.
     fn summary(&self) -> String {
-        format!(
+        let mut summary = format!(
             "memory_adds={} memory_deletes={} consolidations={} skill_merges={}",
             self.memory_adds,
             self.memory_deletes,
             self.memory_consolidations,
             self.skill_merges
-        )
+        );
+        if self.exploration_adds > 0 {
+            summary.push_str(&format!(" exploration_adds={}", self.exploration_adds));
+        }
+        summary
     }
 }
 
@@ -592,7 +702,10 @@ async fn run_inner(
     let mut phase = "inventory";
     // What this pass has committed so far, against the per-kind ceilings in
     // `PassBudgets` — stated in the prompt, enforced here.
-    let mut budgets = PassBudgets::default();
+    // The ceilings anneal with the number of completed passes in this
+    // workspace (read from the pass log), so a settled store changes less.
+    let limits = annealed_limits(completed_passes(&workspace_dir));
+    let mut budgets = PassBudgets::new(limits);
 
     log(
         state,
@@ -1058,6 +1171,11 @@ fn build_system_prompt(workspace_dir: &Path) -> String {
     let skills_root = workspace::skills_root(workspace_dir);
     let status_path = workspace::skills_status_path(workspace_dir);
     let memory_root = workspace::memory_root(workspace_dir);
+    let limits = annealed_limits(completed_passes(workspace_dir));
+    let adds = limits.memory_adds;
+    let deletes = limits.memory_deletes;
+    let consolidations = limits.memory_consolidations;
+    let merges = limits.skill_merges;
     format!(
         "You are the workspace evolution maintainer of Rabbit Chat Studio. This is a background maintenance \
          pass, not a conversation: the user is not present, nobody will answer a question, and \
@@ -1090,7 +1208,7 @@ fn build_system_prompt(workspace_dir: &Path) -> String {
               reuse, otherwise delete it.\n\
             - Never delete `evolution-maintenance-progress` (the resume note, also excluded from \
               consolidation plans), a `pinned` entry, or an entry with `uses` >= 3. Delete at most \
-              40 entries per pass.\n\
+              {deletes} entries per pass.\n\
          3. Merge duplicate memory. \"Memory to merge\" groups entries that state the same thing \
          under different keys — two notes about the same interpreter or the same build command. \
          For each group:\n\
@@ -1102,12 +1220,12 @@ fn build_system_prompt(workspace_dir: &Path) -> String {
               trusted source.\n\
             - Delete the redundant keys (`memory action delete`, one call per key) only after \
               the merged entry exists.\n\
-            - Handle at most 10 groups per pass and report the rest as deferred. Do not merge \
+            - Handle at most {adds} groups per pass and report the rest as deferred. Do not merge \
               notes that merely share a topic but say different things. Use `memory` action \
               `search` when you suspect a duplicate the inventory did not list.\n\
          4. Merge overlapping self-evolution skills. Two self-evolution skills that cover the \
          same subject (same tool, same workflow, same project area) should become one focused \
-         skill. Handle at most 10 overlapping groups per pass; report any remaining overlaps as \
+         skill. Handle at most {merges} overlapping groups per pass; report any remaining overlaps as \
          deferred instead of starting them:\n\
             - Read the source SKILL.md files.\n\
             - Choose an existing self-evolution folder as the target (prefer the broader or \
@@ -1124,8 +1242,8 @@ fn build_system_prompt(workspace_dir: &Path) -> String {
               `file_actions`.\n\
             - Never merge unrelated skills just to reduce the count.\n\
          5. Consolidate evolution memory into skills. Call `memory` with action `consolidate`, \
-         scope `evolution`, phase `plan`. Handle at most 10 clusters per pass; if more are \
-         eligible, do the ten largest and report the rest as deferred. For every cluster worth \
+         scope `evolution`, phase `plan`. Handle at most {consolidations} clusters per pass; if more are \
+         eligible, do the {consolidations} largest and report the rest as deferred. For every cluster worth \
          keeping:\n\
             - Write one skill whose frontmatter `source-memory` lists every key in the cluster.\n\
             - Call `memory` action `consolidate`, scope `evolution`, phase `apply` with the same \
@@ -1171,8 +1289,12 @@ fn build_system_prompt(workspace_dir: &Path) -> String {
          - Every memory edit must answer something the inventory listed — a failed trace, a \
            noise line, a duplicate group, a cluster plan, or the low-confidence list. An edit \
            with none of those behind it is guesswork.\n\
-         - The per-pass ceilings are enforced by the app (10 new entries, 40 deletes, 10 \
-           archives, 10 skill merges). A refusal means: stop that kind of work, report the rest \
+         - Exploration slot: one `memory add` per pass may be an unproven idea the inventory \
+           does not list (a hypothesis, an untested command). Pass `exploration: true` on that \
+           call; it spends its own slot instead of the add ceiling. Use it at most once per pass.\n\
+         - The per-pass ceilings are enforced by the app ({adds} new entries, {deletes} deletes, \
+           {consolidations} archives, {merges} skill merges) and anneal toward a floor as \
+           completed passes accumulate. A refusal means: stop that kind of work, report the rest \
            as deferred, and finish the pass.\n\
          - If the inventory contains a \"Previous maintenance progress\" note, treat it as \
            authoritative: verify what is already saved, then continue the deferred items instead \
@@ -1808,5 +1930,72 @@ mod tests {
         assert!(blocked("search", ".").is_ok());
 
         fs::remove_dir_all(&workspace).ok();
+    }
+
+    /// The per-pass ceilings anneal with the number of completed passes: the
+    /// first pass gets the full constants, later ones tighten to the floor,
+    /// and the exploration slot stays at one at every level.
+    #[test]
+    fn pass_limits_anneal_with_completed_passes() {
+        let first = annealed_limits(0);
+        assert_eq!(first.memory_adds, MAX_MEMORY_ADDS_PER_PASS);
+        assert_eq!(first.memory_deletes, MAX_MEMORY_DELETES_PER_PASS);
+        assert_eq!(
+            first.memory_consolidations,
+            MAX_MEMORY_CONSOLIDATIONS_PER_PASS
+        );
+        assert_eq!(first.skill_merges, MAX_SKILL_MERGES_PER_PASS);
+        assert_eq!(first.exploration_adds, 1);
+
+        let mid = annealed_limits(10);
+        assert!(mid.memory_adds < first.memory_adds);
+        assert!(mid.memory_adds > MIN_MEMORY_ADDS_PER_PASS);
+
+        let settled = annealed_limits(100);
+        assert_eq!(settled.memory_adds, MIN_MEMORY_ADDS_PER_PASS);
+        assert_eq!(settled.memory_deletes, MIN_MEMORY_DELETES_PER_PASS);
+        assert_eq!(
+            settled.memory_consolidations,
+            MIN_MEMORY_CONSOLIDATIONS_PER_PASS
+        );
+        assert_eq!(settled.skill_merges, MIN_SKILL_MERGES_PER_PASS);
+        assert_eq!(settled.exploration_adds, 1);
+    }
+
+    #[test]
+    fn completed_passes_counts_only_completed_log_lines() {
+        let workspace = temp_workspace("anneal-log");
+        assert_eq!(completed_passes(&workspace), 0);
+        let path = pass_log_path(&workspace);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            concat!(
+                "{\"at\":\"t1\",\"detail\":\"outcome=completed round=3 memory_adds=1\"}\n",
+                "{\"at\":\"t2\",\"detail\":\"outcome=budget exhausted round=10\"}\n",
+                "{\"at\":\"t3\",\"detail\":\"outcome=completed round=4\"}\n",
+                "not json\n"
+            ),
+        )
+        .unwrap();
+        assert_eq!(completed_passes(&workspace), 2);
+        fs::remove_dir_all(&workspace).ok();
+    }
+
+    #[test]
+    fn the_exploration_slot_is_spent_once_beyond_the_add_ceiling() {
+        let mut budgets = PassBudgets::new(annealed_limits(0));
+        for _ in 0..MAX_MEMORY_ADDS_PER_PASS {
+            budgets.admit("memory", r#"{"action":"add"}"#).unwrap();
+        }
+        assert!(budgets.admit("memory", r#"{"action":"add"}"#).is_err());
+        // The exploration flag has its own slot and still admits one add.
+        budgets
+            .admit("memory", r#"{"action":"add","exploration":true}"#)
+            .unwrap();
+        assert!(budgets
+            .admit("memory", r#"{"action":"add","exploration":true}"#)
+            .is_err());
+        assert!(budgets.summary().contains("exploration_adds=1"));
     }
 }
