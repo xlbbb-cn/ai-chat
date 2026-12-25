@@ -129,6 +129,7 @@ const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "provider_adapter_ids", level: Level::Read, bridged: true, summary: "Ids of the backend provider adapters (`src-tauri/src/providers/`), for the Settings panel's per-model override list." },
     MethodInfo { name: "read_soul", level: Level::Read, bridged: true, summary: "Read the current workspace's personality file (`<workspace>/.data/soul.md`)." },
     MethodInfo { name: "get_evolution_maintenance_state", level: Level::Read, bridged: true, summary: "" },
+    MethodInfo { name: "get_review_queue_count", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "start_evolution_maintenance", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "stop_evolution_maintenance", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "app_open_figures_dir", level: Level::Write, bridged: true, summary: "" },
@@ -182,6 +183,7 @@ const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "filter_existing_skills", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "get_skills_status", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_skills", level: Level::Read, bridged: true, summary: "" },
+    MethodInfo { name: "list_skill_usage", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "cancel_timer", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "get_sleep_lock_state", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_archived_skills", level: Level::Read, bridged: true, summary: "" },
@@ -283,6 +285,7 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "read_soul" => json_ok(crate::ipc::config::read_soul(caller.state()?)),
         // ── evolution ──
         "get_evolution_maintenance_state" => json_ok(crate::ipc::evolution::get_evolution_maintenance_state(caller.state()?)),
+        "get_review_queue_count" => json_ok(crate::ipc::evolution::get_review_queue_count(caller.state()?)),
         "start_evolution_maintenance" => json_try(crate::ipc::evolution::start_evolution_maintenance(caller.app()?.clone(), caller.state()?, args.opt("model_override")?)),
         "stop_evolution_maintenance" => json_ok(crate::ipc::evolution::stop_evolution_maintenance(caller.state()?)),
         // ── figures ──
@@ -351,6 +354,7 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "filter_existing_skills" => json_ok(crate::ipc::skills::filter_existing_skills(caller.state()?, args.req("names")?)),
         "get_skills_status" => json_ok(crate::ipc::skills::get_skills_status(caller.state()?)),
         "list_skills" => json_ok(crate::ipc::skills::list_skills(caller.state()?)),
+        "list_skill_usage" => json_ok(crate::ipc::skills::list_skill_usage(caller.state()?)),
         // ── tools ──
         "cancel_timer" => json_try(crate::ipc::tools::cancel_timer(caller.app()?.clone(), args.req("id")?)),
         "get_sleep_lock_state" => json_ok(crate::ipc::tools::get_sleep_lock_state(caller.app()?.state::<crate::tools::timer::SleepLock>())),
