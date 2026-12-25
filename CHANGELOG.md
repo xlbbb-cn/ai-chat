@@ -11,6 +11,67 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.17.0](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.17.0) — 2026-12-25
+
+### 新增
+
+- **skills**: gate skill writes on the frontmatter still parsing ([`0c6cb19`](https://github.com/xlbbb-cn/ai-chat/commit/0c6cb194f08ba5e5122ecc04eaf2262f552cbf86))
+  - tools/file_actions.rs: `skill_write_violation(path, content, skills_root)` — a `skill.md` / `SKILL.md` one level under the skills root must parse (`skills::parse_skill_md`); the `write` and `patch` actions refuse a change that would break it before anything is touched (the file stays as it was, so there is nothing to restore)
+  - tools/skill_admin.rs: `merge_skill` re-reads the written target and re-parses it; on failure it restores the previous target from its `.bak.N` backup (or removes a brand-new broken file) before enabling anything or retiring a source
+  - tests: `skill_writes_must_keep_the_frontmatter_parsable`; the merge test now asserts the written target parses
+  - docs/wiki/{en,zh}/skills.md + docs/agents/change-log.md
+- **evolution**: anneal the per-pass ceilings and keep an exploration slot ([`0d0b713`](https://github.com/xlbbb-cn/ai-chat/commit/0d0b713e7edb6b33937c941d337c4fc007e5cdc6))
+  - evolution_maintenance.rs: `PassLimits` / `anneal_ceiling` / `annealed_limits` / `completed_passes` — the ceilings start at the old constants and tighten linearly to a floor (4 adds / 15 deletes / 4 consolidations / 4 skill merges) over 20 completed passes, counted from the `outcome=completed` lines of `passes.jsonl`
+  - `PassBudgets::new(limits)`; `admit` enforces the annealed ceilings and gives one `memory add` per pass flagged `exploration: true` its own slot instead of the add ceiling; `summary` appends `exploration_adds=N`
+  - build_system_prompt: the stated numbers follow the annealed limits and the RULES gain the exploration-slot paragraph
+  - tests: `pass_limits_anneal_with_completed_passes`, `completed_passes_counts_only_completed_log_lines`, `the_exploration_slot_is_spent_once_beyond_the_add_ceiling`
+  - docs/wiki/{en,zh}/skills.md + docs/agents/change-log.md
+- **todos**: let an item name a parent so a plan can hold subtasks ([`a42e609`](https://github.com/xlbbb-cn/ai-chat/commit/a42e6096c61e07cf9a38772aedbeed511ce78314))
+  - tools/todos.rs: `TodoRecord.parent_id` (`serde(default)`, old list files read as roots); `add_todo` takes `parent_id` and resolves it against the list (exact id or an unambiguous prefix; unknown/ambiguous is an error); `render_list_block_unchecked` renders a subtask indented under its parent (one level deep — a dangling parent falls back to a root and an item in a parent cycle still renders, nothing disappears)
+  - tools/schema.rs: `todos` description + `parent_id` parameter
+  - types/tools.ts: `parent_id` on `TodoRecord`
+  - tests: `subtask_renders_indented_under_its_parent`
+  - docs/wiki/{en,zh}/memory-todos-and-timers.md + docs/agents/change-log.md
+- **skills**: aggregate skill usage from the turn archive ([`8a7961f`](https://github.com/xlbbb-cn/ai-chat/commit/8a7961fc02c278a0371db3f62403cd5c4f8712a8))
+  - db/history.rs: `SkillUsageRow` + `skill_usage(conn)` — counts turns per loaded skill (`turn_context.loaded_skills`) and keeps the newest timestamp
+  - ipc/skills.rs + lib.rs: new command `list_skill_usage`
+  - evolution_maintenance.rs: `build_inventory` takes the usage rows, adds `used in N turn(s), last …` / `never loaded` per skill, and a "long unused" summary (never loaded or >30 days without a load)
+  - SkillsPanel: each skill row shows `loaded in N turn(s)` / `never loaded` (api, types, i18n en/zh, `.skill-usage` CSS)
+  - db/archive_tests.rs: `skill_usage_aggregates_loaded_skills_across_turns`
+  - docs/wiki/{en,zh}/skills.md + docs/agents/change-log.md
+- **memory**: write trace usage back into the entry front matter ([`b5b72fe`](https://github.com/xlbbb-cn/ai-chat/commit/b5b72fec9b29f5f1a582dbcfeb2bf2fadc4d06f2))
+  - tools/memory/entry.rs: `EvolutionMeta` 新增 `trace_hits` / `trace_failed_hits`（serde(default)、零值不序列化，旧文件兼容）
+  - tools/memory/trace.rs: `record_trace_usage`——turn 收尾时给本轮注入过的条目各 +1 `trace_hits`，失败回合再 +1 `trace_failed_hits`，只重写有变化的条目
+  - llm_complete/engine.rs: trace.finish 之后调用 `record_trace_usage`
+  - tools/memory/panel.rs + src/components/MemoryPanel.tsx + types + i18n: 记忆面板显示累计计数
+  - evolution_maintenance.rs: inventory 在「Memory consulted」之后列出条目的持久计数
+  - docs/wiki/{en,zh}/memory-todos-and-timers.md、docs/agents/architecture.md、docs/agents/change-log.md
+- **memory**: queue failed and goal-done turns for the next maintenance pass ([`4d4242a`](https://github.com/xlbbb-cn/ai-chat/commit/4d4242a239022ea1b7842be761f0a28f5e1dbb59))
+  - tools/memory/review.rs（新）: `ReviewItem` / `enqueue_review` / `pending_reviews` / `pending_review_count` / `clear_review_queue`——`<workspace>/.data/evolution/review-queue.jsonl`，按 (session, turn) 去重，上限 50 条，坏行跳过
+  - llm_complete/engine.rs: trace 收尾后入队（turn 失败，或最终答复以 `[goal:DONE]` 收尾）
+  - evolution_maintenance.rs: inventory 在 trace 段前先列 Review queue；pass 完成时清空队列；prompt 第 6 步提示先看队列
+  - ipc/evolution.rs + lib.rs: 新命令 `get_review_queue_count`
+  - App.tsx / api/evolution.ts / i18n / App.css: 空态小脸下方显示「N 轮待复盘」，维护完成后自动刷新
+  - docs/wiki/{en,zh}/memory-todos-and-timers.md、docs/agents/architecture.md、docs/agents/change-log.md
+- **memory**: persist the session memory scope to disk ([`e2cce2e`](https://github.com/xlbbb-cn/ai-chat/commit/e2cce2e76aff40bbb2a5ec05972be72d5f8b0880))
+  - tools/memory/session.rs（新）: `session_memory_dir` / `session_memory_file` / `persist_session_memory` / `load_session_memories`——按会话存到 `<workspace>/.data/memory/session/<id>.json`（write_atomic；空 map 删文件；解析失败的文件跳过）
+  - tools/memory/handler.rs: session 作用域 `add` / `delete` 后写盘
+  - llm_complete/engine.rs: 压缩归档 `session-archive-N` 写入 session map 后写盘
+  - tools/memory/sweep.rs: `prune_session_noise` 有改动的会话写盘
+  - lib.rs: 启动时从磁盘加载 `session_memories`；`apply_config` 切工作区时重新加载新工作区的会话记忆
+  - docs/wiki/{en,zh}/memory-todos-and-timers.md、docs/agents/turn-policy.md、docs/agents/change-log.md: 同步「session 已落盘」
+
+### 修复
+
+- **plugins**: register the two new IPC commands in the bridge catalog ([`93fa534`](https://github.com/xlbbb-cn/ai-chat/commit/93fa53465002072d8fd6fdfef8b08df6d43bdeb9))
+  - plugins/bridge/catalog.rs: `get_review_queue_count` (G2) and `list_skill_usage` (G4) got a level (Read) and a dispatch arm — the `every_command_has_a_level` test caught them missing after the full `--lib` run
+
+### 杂项
+
+- bump version to 3.17.0 ([`f4a2b8b`](https://github.com/xlbbb-cn/ai-chat/commit/f4a2b8bf9d38c29ffbfa859c1cfb9887b5a38787))
+
+**完整对比**：[v3.16.11...v3.17.0](https://github.com/xlbbb-cn/ai-chat/compare/v3.16.11...v3.17.0)
+
 ## [v3.16.11](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.16.11) — 2026-12-24
 
 ### 修复
@@ -820,48 +881,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 - feat(llm meta) gen file ([`375049a`](https://github.com/xlbbb-cn/ai-chat/commit/375049a89eaa34d33e78d386946846d94d1d8f03))
 
 **完整对比**：[v3.15.0...v3.15.1](https://github.com/xlbbb-cn/ai-chat/compare/v3.15.0...v3.15.1)
-
-## [v3.15.0](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.15.0) — 2026-12-10
-
-### 新增
-
-- **toolbar**: show the running-session count on the History button ([`799a0e3`](https://github.com/xlbbb-cn/ai-chat/commit/799a0e3eec9f8d8792149daa1a93de8e411f44fa))
-
-### 修复
-
-- **window**: gate the WINDOW_CORNER_RADIUS re-export on macOS ([`98d5b71`](https://github.com/xlbbb-cn/ai-chat/commit/98d5b718c8462e599e676a05297f3dd0dd06e2e5))
-  - `window::WINDOW_CORNER_RADIUS` 只在 macOS 下定义（`window.rs`），而 `lib.rs` 无条件 `pub(crate) use` 它，非 macOS 平台会因符号不存在而编译失败
-  - 唯一读取方是 `notify.rs` 里 macOS 分支的 `apply_vibrancy`，所以把 re-export 放进同一个 `#[cfg(target_os = "macos")]`，Windows/Linux 不再引用一个不存在的常量
-- **tools**: serve shutdown counts a zombie as exited on macOS ([`6a17d5a`](https://github.com/xlbbb-cn/ai-chat/commit/6a17d5a119cdad9f63d83dafbc327e5c5cc8b6ed))
-  - 新增 `#[cfg(target_os = "macos")]` 的 `pid_gone`：用 `sysctl(CTL_KERN, KERN_PROC, KERN_PROC_PID, pid)` 读 `p_stat`，`SZOMB` 和 `p_pid == 0`（无此进程）都算作已退出，语义与 Linux 的 `/proc` 分支对齐。 sysctl 被拒（sandbox / EPERM）时降级回 `kill(pid, 0)`，只会在"仍存活"方向 误判，是安全侧。
-  - libc 在 macOS 上不导出 `kinfo_proc`，故以 `#[repr(C)]` 手写前 44 字节，并用 const 断言钉死 `size_of == 648` 与 `_p_flag`/`p_stat`/`p_pid` 的偏移：SDK 布局一变即编译失败，而不是运行时静默读错字段。
-  - 新增 `pid_gone_distinguishes_dead_live_and_zombie`：已 wait 回收 = gone、 运行中 = not gone、kill 后故意不 wait 制造的僵尸 = gone，把"僵尸即已退出" 这个契约写进测试，因为它直接决定关闭是立刻返回还是空转 3 秒。
-
-### 重构
-
-- modularize and decouple across backend and frontend ([`1acb99e`](https://github.com/xlbbb-cn/ai-chat/commit/1acb99ee30b6b351e77bfdcc96ed54aa190cd77d))
-  - util::walk_files replaces experience.rs local recursion
-  - db/history: delete_history no longer imports tools; timer cancel moved to ipc/history via after_rows_deleted callback
-  - tools/memory.rs (6927) -> tools/memory/{mod,entry,load,hint,write,consolidate,sweep,handler,panel}.rs
-  - lib.rs (3568) -> 2024 + config.rs / state.rs / window.rs, items re-exported at crate root so crate::X paths are unchanged
-  - mcp.rs (2973) -> mcp/{mod,types,config,stdio,http,tools}.rs
-  - plugins/bridge.rs (2016) -> bridge/{mod,policy,args,chat}.rs
-  - App.tsx (7847) -> ~7445: theme DOM helpers to utils/theme.ts; useMentionPopup (three mention popups), useStartupVeil extracted
-  - api.ts / types.ts split into per-domain files with re-export barrels
-  - ChatMessage.tsx (2194) -> 1267: markdown/highlights/stream helpers to utils/message*.ts
-  - SettingsPanel.tsx (2078) -> 1894: pure helpers to utils/settingsTheme.ts, settingsModels.ts
-  - i18n: remove zh-TW locale
-  - scripts/gen-changelog.cjs keeps latest 20 versions (--keep)
-  - docs/agents/turn-policy.md holds turn-guard rules; modules.md is layout index only
-  - AGENTS.md change log and layout updated
-
-### 文档
-
-- **agents**: add the domain-module guide for industry extensions ([`10437d6`](https://github.com/xlbbb-cn/ai-chat/commit/10437d6ecda232f7b3027242ea6965185232fb25))
-- **agents**: record that the tools::serve failure is fixed ([`06baaed`](https://github.com/xlbbb-cn/ai-chat/commit/06baaed0a2fcaa5cde230b86456ce8725c476fba))
-
-### 杂项
-
-- bump version to 3.15.0 ([`22f9f56`](https://github.com/xlbbb-cn/ai-chat/commit/22f9f5695feb4017aa2a6a772182ad4de5067490))
-
-**完整对比**：[v3.14.4...v3.15.0](https://github.com/xlbbb-cn/ai-chat/compare/v3.14.4...v3.15.0)
