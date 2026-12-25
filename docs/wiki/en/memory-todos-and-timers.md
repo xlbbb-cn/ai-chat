@@ -2,6 +2,8 @@ These three tools let the agent continue beyond a single turn: remember conclusi
 
 ## Memory (`memory`)
 
+> **See it first**: this section, together with self-evolution, is drawn as an interactive 3D page — [Memory and self-evolution, visualised](https://xlbbb-cn.github.io/ai-chat/memory-viz/index.html). Four stages: turn loop → store → recall scoring → maintenance pass; the numbers come from the workspace's real memory store, and you can type a query to watch the hint line being scored and trimmed to its 200-character budget.
+
 ### Scopes
 
 | Scope | Storage | Lifetime | Good for |
