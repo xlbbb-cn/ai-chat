@@ -264,6 +264,30 @@ fn merge_skill(workspace_dir: &Path, args: &Value) -> String {
     if let Err(error) = crate::workspace::write_atomic(&target_file, skill_md.as_bytes()) {
         return format!("Error writing '{}': {error}", target_file.display());
     }
+    // Post-write verification: the file on disk must parse as the skill that
+    // was validated above. Anything else means the write did not land as
+    // intended — put the previous target back (or remove a brand-new broken
+    // file) before anything is enabled or any source is retired.
+    let written = fs::read_to_string(&target_file)
+        .map_err(|error| error.to_string())
+        .and_then(|raw| skills::parse_skill_md(&raw).map(|_| ()));
+    if let Err(error) = written {
+        let undo = match &target_backup {
+            Some(backup) => match fs::copy(backup, &target_file) {
+                Ok(_) => format!("restored the previous target from {}", backup.display()),
+                Err(restore) => format!("could not restore the previous target: {restore}"),
+            },
+            None => match fs::remove_file(&target_file) {
+                Ok(_) => "removed the invalid new target file".to_string(),
+                Err(remove) => format!("could not remove the invalid target file: {remove}"),
+            },
+        };
+        return format!(
+            "Error: merged skill '{}' failed verification after writing ({}): {error} — {undo}; no source was touched.",
+            skill.name,
+            target_file.display()
+        );
+    }
     if let Err(error) = skills::enable_skill_for_workspace(workspace_dir, &skill.name) {
         return format!(
             "Error: merged skill was written but could not be enabled: {error}"
@@ -388,6 +412,8 @@ mod tests {
         let skills_root = workspace::skills_root(&workspace);
         let merged = fs::read_to_string(skills_root.join("alpha").join("skill.md")).unwrap();
         assert!(merged.contains("beta body"));
+        // The post-write verification reads the target back: it must parse.
+        assert!(skills::parse_skill_md(&merged).is_ok());
         assert!(skills_root.join("alpha").join("skill.md.bak.1").is_file());
         assert!(skills_root.join("beta.bak.1").is_dir());
         assert!(!skills_root.join("beta").exists());

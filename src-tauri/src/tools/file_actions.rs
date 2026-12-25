@@ -373,6 +373,16 @@ async fn handle_other_actions(
                     );
                     match locks
                         .with_write_guard_as(&writer, "write", std::slice::from_ref(&p), || {
+                            // The skill gate: a write that would leave `skill.md`
+                            // unparsable is refused before anything is touched —
+                            // the previous content stays, so there is nothing to
+                            // restore from a backup.
+                            if let Some(error) = skill_write_violation(&p, content_str, &skills_root) {
+                                return format!(
+                                    "Error: refusing to write {} — a skill file must parse as a skill (frontmatter name + description): {}. The file is unchanged.",
+                                    path_str, error
+                                );
+                            }
                             let backup = match backup_protected_path(&p, backup_root) {
                                 Ok(backup) => backup,
                                 Err(e) => return format!("Error: {}", e),
@@ -678,6 +688,15 @@ async fn handle_other_actions(
                             match fs::read_to_string(&p) {
                                 Ok(original) => match apply_unified_patch(&original, &patch_str) {
                                     Ok((patched, notes)) => {
+                                        // The skill gate: refuse a patch that would
+                                        // break the skill's frontmatter before it is
+                                        // written — the file stays as it was.
+                                        if let Some(error) = skill_write_violation(&p, &patched, &skills_root) {
+                                            return format!(
+                                                "Error: refusing to patch {} — the patched skill file would not parse: {}. The file is unchanged.",
+                                                path_str, error
+                                            );
+                                        }
                                         match crate::workspace::write_atomic(&p, patched.as_bytes()) {
                                         Ok(_) => {
                                             let notes = if notes.is_empty() {
@@ -1055,6 +1074,34 @@ pub(super) fn backup_protected_path(
     Ok(Some(backup_path))
 }
 
+/// The gate a skill write has to pass: a `skill.md` / `SKILL.md` directly
+/// inside a skill folder (one level under the skills root) must still parse as
+/// a skill after the write. `Some(error)` is the reason the write is refused —
+/// the file is left untouched, so there is nothing to restore.
+///
+/// A file that merely happens to be called `skill.md` (a template, a note in a
+/// sub-folder) is not a skill definition and is not checked.
+fn skill_write_violation(path: &Path, content: &str, skills_root: &Path) -> Option<String> {
+    let is_skill_doc = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| name.eq_ignore_ascii_case("skill.md"))
+        .unwrap_or(false);
+    if !is_skill_doc {
+        return None;
+    }
+    let Some(folder) = path.parent() else {
+        return None;
+    };
+    if folder.parent() != Some(skills_root) {
+        return None;
+    }
+    match crate::skills::parse_skill_md(content) {
+        Ok(_) => None,
+        Err(error) => Some(error),
+    }
+}
+
 /// Maximum size of a single file accepted by the `diff` action. The Myers diff
 /// costs roughly O(N·D) in the number of changed lines, so a pair of
 /// multi-megabyte files (minified bundles, huge logs) would block the async
@@ -1288,6 +1335,39 @@ mod tests {
 
         assert!(backup_protected_path(&file, None).unwrap().is_none());
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The skill gate: a `skill.md` directly under the skills root must parse;
+    /// a broken write is refused (the file is left untouched), and a file that
+    /// merely happens to be named skill.md elsewhere is not checked.
+    #[test]
+    fn skill_writes_must_keep_the_frontmatter_parsable() {
+        let root = make_temp_dir("skill-gate");
+        let skills_root = root.join("skills");
+        let valid = "---\nname: demo\ndescription: d\n---\n\nbody\n";
+        let broken = "---\nname: [oops\n---\n";
+        let skill_doc = skills_root.join("demo").join("skill.md");
+        assert!(skill_write_violation(&skill_doc, valid, &skills_root).is_none());
+        assert!(skill_write_violation(&skill_doc, broken, &skills_root).is_some());
+        // The upper-case spelling is the same document.
+        let upper = skills_root.join("demo").join("SKILL.md");
+        assert!(skill_write_violation(&upper, broken, &skills_root).is_some());
+        // A file that is not a skill definition is not checked.
+        assert!(skill_write_violation(&root.join("notes.md"), broken, &skills_root).is_none());
+        assert!(skill_write_violation(
+            &skills_root.join("demo").join("notes.md"),
+            broken,
+            &skills_root
+        )
+        .is_none());
+        // Only one level under the skills root is a skill folder.
+        assert!(skill_write_violation(
+            &skills_root.join("a").join("b").join("skill.md"),
+            broken,
+            &skills_root
+        )
+        .is_none());
         let _ = fs::remove_dir_all(&root);
     }
 

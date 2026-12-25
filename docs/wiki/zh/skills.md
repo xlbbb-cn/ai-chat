@@ -144,6 +144,7 @@ allowed-commands:
 - 让助手通过 `file_actions` **自行安装、扩展、编辑、删除技能**——`mkdir` 建目录，`write` / `patch` 写 `skill.md`，`move` 重组，`delete` 删除；
 - 唯一的技能根目录是 `<workspace>/.data/skills`——没有第二个技能位置，助手被告知这一点；
 - 修改或删除该根目录下的任何内容前，会创建 `<文件名>.bak.N` 备份（整个目录则是 `demo.bak.1`）；
+- 写入或 patch 若会让 `skill.md` 解析失败（frontmatter 损坏、缺 `name` / `description`），会在动文件之前被拒收——文件原样不动；合并写完目标后会重新读回校验，没落盘成合法技能就从 `.bak.N` 恢复上一个目标；
 - 在 `skills.status` 里把来源标记为 `self-evolution`；
 - **强制打开 `file_actions` 与 `memory` 工具**——它们在工具面板里被锁定，无法关闭：面板关不掉、备份关不掉、手改 `config.json` 也关不掉；
 - 打开专用的 `evolution` 记忆作用域存放已验证事实（见 [记忆待办与定时器](记忆待办与定时器)）；

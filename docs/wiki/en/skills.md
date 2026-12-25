@@ -144,6 +144,7 @@ allowed-commands:
 - lets the assistant **install, extend, edit and delete skills itself** through `file_actions` — `mkdir` a folder, `write` / `patch` its `skill.md`, `move` to reorganise, `delete` to remove;
 - the one skill root is `<workspace>/.data/skills` — there is no second skills location, and the assistant is told so;
 - creates `<filename>.bak.N` backups before modifying or deleting anything under that root (`demo.bak.1` for a whole folder);
+- a write or patch that would leave a `skill.md` unparsable (broken frontmatter, missing `name` / `description`) is refused before anything is touched — the file stays as it was; a merge re-reads its target after writing and restores the previous one from its `.bak.N` if the write did not land intact;
 - marks the source as `self-evolution` in `skills.status`;
 - **forces the `file_actions` and `memory` tools on** — they are locked in the Tools panel and cannot be switched off, not by the panel, not by a backup restore, not by a hand-edited `config.json`;
 - opens a dedicated `evolution` memory scope for verified facts (see [Memory, Todos and Timers](Memory-Todos-and-Timers));
