@@ -37,6 +37,10 @@ src/                       # React 19 + TS frontend
   utils/settingsTheme.ts   # palette / glass / voice option tables for SettingsPanel
   utils/settingsModels.ts  # model-list merge, header and limit-input normalisers
                            # for SettingsPanel; pure functions, unit-tested
+  utils/payloadFormat.ts   # the inspector panel's payload formatter: a JSON
+                           # argument / result laid out one member per line with
+                           # its `\n` escapes decoded, tolerant of the clip the
+                           # backend marks with an ellipsis; pure, unit-tested
   subWorkspaceMention.ts   # composer `#folder` token: detector, ranking, the
                            #   "new folder" validity rule, token strip/read;
                            #   pure, tested in `subWorkspaceMention.test.ts`

@@ -4,6 +4,7 @@ import { useI18n } from "../i18n";
 import { FontAwesomeIcon, faAnglesRight } from "../icons";
 import { toolKind, toolKindLabelKey } from "../toolKinds";
 import { formatDuration } from "../utils/format";
+import { formatPayload } from "../utils/payloadFormat";
 import "./InspectorPanel.css";
 
 interface Props {
@@ -16,27 +17,17 @@ interface Props {
   onClose: () => void;
 }
 
-/** Pretty-print a JSON payload when it parses; otherwise show it as sent. */
-function prettyInput(input: string): string {
-  try {
-    return JSON.stringify(JSON.parse(input), null, 2);
-  } catch {
-    // A clipped or non-JSON argument comes through verbatim — the ellipsis the
-    // backend cut it with is part of what the reader is shown.
-    return input;
-  }
-}
-
 /**
  * What one tool call was asked to do and what came back.
  *
  * The transcript row carries a single line and a clipped head; the panel is
  * where the call itself is readable: the arguments the model wrote and the
- * head of the result the tool returned. Both are the *recorded* copies — with
- * they are recorded on every call (the interaction-recording switch does not
- * gate them), and a call that has neither — an argument-less call, an empty
- * result, a row written before the inspector existed — says so instead of
- * showing an empty box.
+ * head of the result the tool returned, laid out as the JSON they are
+ * (`formatPayload`: it also turns a `\n` inside a script or a file body into
+ * the line break it stands for). They are recorded on every call — the
+ * interaction-recording switch does not gate them — and a call that has
+ * neither (an argument-less call, an empty result, a row written before the
+ * inspector existed) says so instead of showing an empty box.
  *
  * No React outside this file: the panel is a plain reader of `ToolCallEntry`.
  */
@@ -99,7 +90,7 @@ function InspectorPanelRow({ entry, onClose }: Props) {
         <section className="inspector-section">
           <h3 className="inspector-section-title">{t("inspector.input")}</h3>
           {input ? (
-            <pre className="inspector-pre">{prettyInput(input)}</pre>
+            <pre className="inspector-pre">{formatPayload(input)}</pre>
           ) : (
             <p className="inspector-empty">{t("inspector.noInput")}</p>
           )}
@@ -109,7 +100,7 @@ function InspectorPanelRow({ entry, onClose }: Props) {
           <h3 className="inspector-section-title">{t("inspector.output")}</h3>
           {failure && <p className="inspector-error">{failure}</p>}
           {showOutput ? (
-            <pre className="inspector-pre">{output}</pre>
+            <pre className="inspector-pre">{formatPayload(output)}</pre>
           ) : (
             !failure && <p className="inspector-empty">{t("inspector.noOutput")}</p>
           )}
