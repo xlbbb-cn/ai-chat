@@ -11,6 +11,102 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.17.1](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.17.1) — 2026-12-26
+
+### 新增
+
+- **ui**: move the sleep-lock mark to the right end of the titlebar, icon only ([`25cca34`](https://github.com/xlbbb-cn/ai-chat/commit/25cca347f529093ad7aaf066fea3a6343ca7ce82))
+  - src/components/TitleBar.tsx：睡眠锁定标记只渲染 `faBolt`，文字不再可见；状态文本（`已阻止休眠` / `已阻止休眠 · 本轮 mm:ss`，随每秒 `now` 刷新）移到 `aria-label`，`title` 为 `状态 · app.timers.sleepLockHint`。文字逻辑抽成 `sleepLockState`，未增删 i18n 键。
+  - src/App.css：`.sleep-lock-badge` 改为 22×22 图标章（4px 圆角、hairline `--c-border` + `--c-surface` 底、闪电 10px `--c-success` 居中），`margin-left: auto` 使其靠右（`.titlebar-drag` 最后一个子元素，紧邻 `⋯` 菜单，bar gap 6px），`flex: 0 0 auto` 窄窗不收缩；删掉胶囊的 padding/gap/font-size/transition；同步修正 `.titlebar-title` / `.titlebar-workspace-wrap` / `.titlebar-workspace` 里过时的注释。
+  - docs/agents/interface-design.md：Window chrome 表左簇行去掉 sleep badge、`Git branch mark, control` 行改写、新增 `Sleep-lock mark` 行；新增 `PATCH v2.8` 取舍表。
+- **ui**: add the git branch mark and new-workspace action to the titlebar ([`1fbdadf`](https://github.com/xlbbb-cn/ai-chat/commit/1fbdadfbc6bce62c16ba803ef9a5ff5e828ceec5))
+  - src-tauri/src/git.rs、src-tauri/src/ipc/workspace.rs、src-tauri/src/lib.rs：新增工作区 git 事实与分支切换。`head()` 直接读 `<gitdir>/HEAD`（向上找 `.git`，`gitdir:` 指针覆盖 worktree/submodule；`ref: refs/heads/x` 取分支名，40/64 位 hex 取前 7 位短 hash + `detached`），不 spawn git、不弹控制台、git 未安装也可用；`branches()` 用 `for-each-ref --format=%(HEAD)%09%(refname:short) refs/heads`，`switch()` 用 `git switch -- <branch>`（`platform::no_window` + `GIT_TERMINAL_PROMPT=0`，失败回传 git 原文）。`workspace_git_head` 非仓库返回 `Ok(None)`；`workspace_git_switch` 在 `state.turns.any()` 时拒绝，与 `set_workspace_dir` 同一条守卫；三个命令都 async + `spawn_blocking` 并登记进 `generate_handler!`。模块内 5 个单测（HEAD 解析、向上查找、`gitdir:` 指针、真实 `git init` 的列表/切换/游离/拒绝）。
+  - scripts/gen-plugin-catalog.py、src-tauri/src/plugins/bridge/catalog.rs：`workspace_git_switch` 进 WRITE 名单并重新 `--emit`（顺带写回 `get_review_queue_count`、`list_skill_usage` 两条既有的 doc summary 漂移）。scripts/baselines/module-edges.txt 只按排序手工补 `git -> platform` 与 `ipc -> git` 两条——树上本就有约 20 条既有未入基线的新边，没有跑 `--update-baseline` 把它们一并纳入。
+  - src/api/workspace.ts、src/types/workspace.ts、src/i18n/messages/en.ts、src/i18n/messages/zh-CN.ts：`GitHead` / `GitBranch` 类型与 `getWorkspaceGitHead` / `getWorkspaceGitBranches` / `switchWorkspaceGitBranch`，新增 10 个文案键（新建工作区三项；分支提示、游离提示、当前标记、加载、空态等）。
+  - src/components/TitleBar.tsx、src/App.css：工作区菜单新增 `新建工作区…`，原生保存对话框命名+选位置，路径交给现有 `switchWorkspace` → `prepare_workspace` 负责建目录与 `.data`。工作区指示器右侧渲染分支标记（`faCodeBranch` + 名字；非 git 仓库不渲染任何东西），点击开本地分支弹层（复用工作区菜单框架与折叠动画），当前分支行 `disabled` 但不降透明度，仅流式或切换中禁用 + 55%；选定即 `git switch`，失败原文弹窗并重读 HEAD。HEAD 在工作区变化、回合起止、窗口聚焦、开菜单时重读，`headReadSeq` 防止旧响应覆盖新值。
+  - docs/agents/interface-design.md、docs/agents/modules.md、docs/agents/architecture.md、docs/agents/change-log.md：Window chrome 表加 git 分支标记与分支弹层两行、记 PATCH v2.7 与拒绝的诱惑；模块图加 `src/git.rs`；架构文档补 git 分支标记条目；change-log 顶部一行。
+- **ui**: add internal volume shading to the home rabbit face ([`b25c65f`](https://github.com/xlbbb-cn/ai-chat/commit/b25c65fe93e5d1ed9f286ca36966b05bae297b07))
+  - RabbitFace.tsx 新增可选 sculpted 参数（默认 false）：在头部椭圆内、眼睛图层下方绘制左上受光/右下背光的球面径向明暗与两道内缘明暗弧，渐变 id 用 useId 隔离；轮廓、位置、四种状态色（currentColor）和眼睛 --c-bg 镂空均不变，不加外投影/外发光/滤镜。
+  - App.tsx 首页普通与可点击两个分支传 sculpted；notify.tsx 不传，桌面通知卡的兔头保持扁平。
+  - App.css 在明/暗 token 区新增 --rabbit-vol-* 颜色 token，并在 .rabbit-hop 作用域配置 stop-color 规则，token 之外无字面色值。
+  - interface-design.md 与 change-log.md 记录 mark 内部体积明暗这一例外及其范围（不动托盘与其它标记）。
+- **ui**: lay out the inspector's tool input and output as JSON ([`38f6438`](https://github.com/xlbbb-cn/ai-chat/commit/38f643875f7b62651d64a963e72dfc85fbbf90da))
+  - utils/payloadFormat.ts（新）：`formatPayload` 把一次调用的参数/结果按 JSON 排版——一行一成员，字符串里的 `\n` / `\t` / `\"` / `\\` / `\uXXXX` 解码成实际字符（脚本、命令、写入的文件正文因此按行显示），`\r` 丢弃以免 CRLF 变双换行；用字符级走查而不是 `JSON.parse`，所以被后端 2000/4000 字符截断、尾部带 `…` 的载荷同样能排版，且只在「能解析的 JSON」或「以 `…` 结尾且形如 JSON 对象/数组」时才动手，普通文本结果与恰好以 `{` 开头的代码片段不动
+  - InspectorPanel.tsx：去掉原来的 `prettyInput`（`JSON.stringify` 保留 `\n` 转义，截断后 `JSON.parse` 失败直接退回一行原文），输入与输出都走 `formatPayload`；顺带整理组件注释
+  - utils/payloadFormat.test.ts（新）：8 个用例——缩进、`\n` 解码、嵌套数组与空容器、转义解码、截断载荷、非 JSON 文本与代码片段原样返回
+  - docs：modules.md 加 `utils/payloadFormat.ts` 一行，change-log 对应行同步
+- **ui**: add the right-dock inspector for one tool call ([`869d190`](https://github.com/xlbbb-cn/ai-chat/commit/869d19066cd1997732d3de20c72f40612d2a346c))
+  - tools/outcome.rs, types/chat.ts：`ToolOutcome` 增 `input`（参数 JSON，2000 字符截断）与 `output`（结果头部，4000 字符截断），`measure` 用现有 `args`/`result` 直接填充，`for_transcript` 只清 `preview`/`last_line`，二者不受交互记录开关影响（开关默认关闭，否则面板永远「未记录」）；新增 1 个测试并扩充记录开关测试
+  - InspectorPanel.tsx/.css（新）：右 dock 显示一次调用的输入与输出，JSON 可解析时缩进，Escape 关闭，复用 `.panel-header`/`.close-btn`
+  - ToolCallGroup.tsx/.css, ChatMessage.tsx, App.tsx, App.css：展开行成为可点目标（Enter/Space 可达，行内输出折叠与取消按钮 stopPropagation 保留），选中行高亮；`.messages` 包进 `.transcript-region`，右面板绝对定位其中（高度等于 message 区，不占工具栏与输入区），复用 `SIDEBAR_SPRING` + 镜像 `RIGHT_PANEL_HIDDEN`；历史页条目的解析优先取 transcript 里的实时条目，否则用点击时的快照，会话切换即关闭
+  - utils/format.ts, icons.ts, i18n：`formatDuration` 移出 ToolCallGroup 两处共用，加 `faAnglesRight` 与 `inspector.*` 文案
+  - docs：interface-design.md PATCH v2.6、modules.md、change-log 同步
+- **timer**: schedule a timer at a local wall-clock time ([`cbf8238`](https://github.com/xlbbb-cn/ai-chat/commit/cbf8238df7ee3059b9740f2407862abf5e67ebe6))
+  - tools/timer.rs, schema.rs, execute: `timer_set` 新增 `at`（`HH:MM[:SS]` = 今天该时刻、已过顺延到明天；`YYYY-MM-DD HH:MM[:SS]`，本地时区、DST 空档报错），与 `delay_seconds` 二选一，`resolve_fire_at` 的报错列出 WALL_CLOCK_FORMS，`schedule_at` 接管调度、`schedule` 退化为薄封装，幂等与 1 s–30 天窗口不变；新增 6 个单测
+  - prompt.rs, llm_complete/engine.rs：`clock_note` 的开关由 `&VoiceConfig` 改为 `enabled: bool`，选中 `timer` 工具时即使语音层关闭也注入时钟（`at` 必须对着 `Now:` 行算）；TIMER 提示补 `at` 用法
+  - 前端 App.tsx, utils/time.ts, i18n：新增 `formatFireAt`，定时器 chip 的 title 前置绝对触发时间（`app.timers.firesAt`）
+  - docs：wiki en/zh、architecture.md 与 change-log 同步
+- **llm**: make a compressed context recoverable and gate the summary ([`e9b1953`](https://github.com/xlbbb-cn/ai-chat/commit/e9b1953ba5c642a4e7a1f02ecb2595e4107229b8))
+  - llm_complete/context.rs：新增 `compress_prepare`（只读拆分 + 表决）—— 被拒或没有可压缩内容时 `all_messages` 逐字节不变：原来两条退回路径都会 `rebuild_context_messages`，把 todo 块和每轮脚手架挪到保留窗之前，等于 白白付一次冷重填
+  - llm_complete/context.rs：`merge_summary_lines` 超 `CONTEXT_SUMMARY_MAX_LINES` 时保头保尾并插 `[… N lines omitted …]`（原来 `split_off` 丢头部——原始意图、 最初完成的工作都在那里，同文件 `cap_transcript` / `clip_summary` 早就保头）
+  - llm_complete/context.rs：`accept_summary` 改收 `SummarySource { transcript, previous }`，在形状检查之上加三道确定性检查：未决工作被写成已完成 （`mentions_unresolved` 两边对比）、上一版摘要的四个 `STABLE_SECTION_TITLES` 被丢、`ungrounded_identifiers` 编造标识符超过 2 个（反引号内、snake_case、 文件名、多段路径都要在 transcript 里出现过）
+  - llm_complete/context.rs：摘要提示词加两条硬规则（不得引入 transcript 没有的 路径/符号/结论；未完成的事必须仍写成未完成）；上一版摘要从「merge it — do not lose its information」改成「incremental UPDATE, not a rewrite」框架，要求前 四段原样保留、只重写 6-7 段——递归改写摘要会逐次漂移
+  - llm_complete/context.rs：`log_summary_request` 把摘要请求写进自己的 `api_requests` 行（`prefix_break = "summary"`）；`db/monitor.rs` 的 context in use / 最新 model 与 `security.rs::user_injection_report` 用 `COALESCE(prefix_break,'') <> 'summary'` 排除它（否则摘要 prompt 会被当成 「当前上下文用量」，注入报告的 delta 链也会被它打断）；`ContextCompressor` 新增 `session_id` 用于归属
+  - llm_complete.rs：新增 `CONTEXT_SUMMARY_RECALL_NOTE`（第四代摘要 framing 行）， `render_summary_message_body` 写入、`extract_summary_body` 逐代剥离——老行 仍可解析
+  - tools/history_recall.rs（新）：只读工具 `history_recall`——`grep`（文本或正则， 返回 `#id [role] 时间戳` + 一行上下文）/ `read`（id 或 id 区间原文）；每条 语句都钉死 `session_id = ?1`，看不到别的会话；输出刻意限长（单次 6K 字符、 单条 1.5K、区间 ≤40 条），因为取回结果会作为不缓存的尾部输入追加
+  - tools/{mod.rs,execute/mod.rs,schema.rs}：注册 + 分发 + schema 描述； config.rs `effective_tools` 恒定追加 `history_recall`（像 `plugin` 一样）， 压缩自己会发生，回查的路必须不问自来；`src/toolKinds.ts` 给 read 色 + 放大镜
+  - docs/agents/{architecture.md,turn-policy.md,modules.md,change-log.md} 与 wiki en/zh（prompts-and-context、interface-and-chat、tools-overview）：压缩 段落按代码对齐（7 段 / min 5 / 保留窗由 `deeper_keep_recent` 决定 / 子代理在 `agents/mission.rs`）、验收门三查、摘要请求入日志、取证工具与指针行
+
+### 修复
+
+- **ui**: glide the home rabbit's gaze from its current position ([`590f0cb`](https://github.com/xlbbb-cn/ai-chat/commit/590f0cb60cdb452baf5fb6eea9b9e219bcbe0725))
+  - rabbitIdle.ts 新增纯函数 rabbitGazeDurationMs / rabbitGazeAt（inout/out 缓动）与 rabbitPointerGazePlan：随机看位移按距离取 200–440ms 缓入缓出，指针大幅切换（>2.5 单位）用 180–300ms 缓入缓出、小幅跟手用 100–180ms 缓出。
+  - useRabbitIdle.ts 记录最后写入 DOM 的位置 pos，所有位移从当前 pos 插值到新目标（不再用 look * p 从 (0,0) 起算）；合并为单一自停 rAF 循环推进位置 tween、随机看阶段（去程→800ms 停留→回程）和微笑 cross-fade。指针打断、离开窗口、blur、微笑打断看动作全部改为平滑过渡，仅卸载/换脸清理立即 place(0,0)；重复触发微笑只顺延停留、不闪变。
+  - rabbitIdle.test.ts 新增 7 个测试覆盖左→右首帧不跳、中点过中心、单调不回跳、夹紧边界、零位移完成与指针重定向连续收敛。
+  - interface-design.md 与 change-log.md 同步视线 tween 契约；托盘图标仍按设计整帧切换，未改动。
+- **ui**: render the thinking body and tool rows a transcript page loads ([`b8739ed`](https://github.com/xlbbb-cn/ai-chat/commit/b8739eddb8f8cca680c56c39f5fa19395c53eacf))
+  - ChatMessage.tsx：`storedReasoning` 改 `message.reasoning_content || embeddedThought.reasoningContent || null`。`embeddedThought.reasoningContent` 在没有内嵌 `<details>` 块时是空串而不是 nullish，`??` 被空串短路，转写页按行 id 取回的思考正文（`loadedReasoning`）永远渲染不出来（卡片在、正文空白）
+  - ToolCallGroup.tsx：列表 key 改 `entry.task_id || \`stub-${index}\``。digest 桩条目的 `task_id` 全是空串，重复 key 让真实列表到达时协调到错误的行，残留空壳 stub 并出现重复行，折叠再展开才恢复
+- **memory**: gate two test-only entry points behind cfg(test) ([`7007669`](https://github.com/xlbbb-cn/ai-chat/commit/700766982ae0a2f06bf5a25bc5162036e71f015e))
+  - gate.rs / review.rs：`check_evolution_candidate` 与 `clear_review_queue` 在生产构建里已无调用点（写路径直接调 `check_evolution_candidate_excluding`，维护流程改用 `remove_reviews` 只删已展示条目），加 `#[cfg(test)]` 归位为测试专用入口，并订正 review.rs 里那句失效的「维护结束时调用」注释。
+  - mod.rs：gate.rs 唯一的 `pub` 项被 `cfg(test)` 掉后，`pub use gate::*;` 在非测试构建成了空重导出（unused_imports），拆成 `#[cfg(test)] pub use gate::*;` 与 `#[cfg(not(test))] pub(in crate::tools::memory) use gate::*;` 两行互斥，两种构建都零警告，没有用 `#[allow(...)]` 压警告。
+
+### 重构
+
+- **ui**: remove the 1px token-usage bar above the composer ([`b7dd241`](https://github.com/xlbbb-cn/ai-chat/commit/b7dd241c922393676057c07a3e8a90c7863a5a02))
+  - src/App.tsx：删掉 `.usage-panel` 的 progressbar 块（`role="progressbar"` / `usage-panel-fill` / `usage-panel-sweep` 与其 `aria-*`），token 用量统计原样保留：`chat-usage` 监听、`usage` 累计、`usageReady`、`turnStats` 与回答页脚的统计都不动，同一批数字改挂到 `.input-area` 的 `data-context-usage` / `data-cache-hit` / `data-context-pending` / `data-context-label` 上（界面不画线，数字仍可观测，`noUnusedLocals` 也仍满足）；顺带把 5 处还提「用量条」的注释改成对应说法。
+  - src/App.css：删 `.usage-panel` / `.usage-panel-fill(.danger)` / `.usage-panel-sweep` / `@keyframes usage-panel-sweep` 与只为它们存在的 `prefers-reduced-motion` 块；`.input-area` 的 `border-top: 1px solid transparent` 保留（维持高度、无 1px 位移），`.input-area` / `position: relative` / `.mention-progress` 三处注释不再描述用量条。
+  - src/components/MonitorPanel.css：2px 轨道注释去掉与输入栏 1px 边条的对比。
+  - docs/wiki（en/zh 各四篇）：interface-and-chat / prompts-and-context / quick-start / mcp-servers 改述为「界面不再画用量条，比例仍随每次请求回报」，interface-and-chat 故障表里「用量条一直扫动」那行删掉；docs/agents/change-log.md 记一行。
+
+### 文档
+
+- **wiki**: document the git branch mark, new workspace and sleep-lock mark ([`25b9717`](https://github.com/xlbbb-cn/ai-chat/commit/25b97179c39340e804d77b3e46187501b0fdac9d))
+  - docs/wiki/{zh,en}/workspace-and-data.md：工作区切换菜单补「新建工作区…」（系统保存对话框命名+选位置，创建目录连同 `.data/` 并切换）；补 Git 仓库分支标记（右侧分支名/游离短哈希、点击开本地分支列表并 `git switch`、dirty 时 git 原样报错、非仓库不显示、流式/切换中灰显）。
+  - docs/wiki/{zh,en}/interface-and-chat.md：窗口布局左簇说明加分支标记；睡眠锁定激活时右端（`⋯` 左侧）的细线闪电方章与悬停状态。
+- **site**: add the context-compression 3D visualisation page ([`88f295f`](https://github.com/xlbbb-cn/ai-chat/commit/88f295ff939fa309b36fe7817afbc2243ce2bc78))
+  - ① 触发 — 上下文窗口 = 立着的水位罐，0.8（响应后压缩）/ 0.9（预测式预检）阈值环 + 溢出线；拖水位滑块看四条路径（预检 / 响应后 / 溢出→反应式保留 6 条 / 换模型）哪条亮；面板给 14 天 prompt 五档直方图 + 未命中 8 类分桶（append 81.7% / cold / truncated / tools / system@idx / user@idx / skills@idx / assistant@idx）。
+  - ② 切分 — prompt 铺成一条「带子」（宽度 ∝ token）：pinned → 摘要 → 历史 → todo → tail → 最后用户消息；拖「最近一条工具输出 1.5k–60k token」滑块，按源码公式 budget = max(6 000, (总量−静态头)/3) 现场算 deeper_keep_recent（上限 12、最少 2）并做 is_clean_split_boundary 对齐；older 橙 / 保留窗绿 / 边界竖线 / 3 个锚点金点跟着动。
+  - ③ 摘要与验收 — 老区 → cap_transcript 96k → 摘要核心（7 段 SUMMARY_SECTION_TITLES）→ 六道闸门 → 出口：金色摘要块（clip_summary 8k）或机械账本（merge_summary_lines 120 行）；5 个场景 chip 是 accept_summary 的 JS 复刻（合格 / 编造 3 个标识符 / 未决项被写成已完成 / 增量丢稳定段 / length 截断），点下去闸门逐条绿/红，结论文字与 Rust 一致。
+  - ④ 落地与取回 — rebuild_context_messages 后的顺序（pinned → 摘要消息（四条 framing）→ todo → 每轮脚手架 → 保留窗），被压的沉到 history 地窖；面板给 session_summaries 覆盖点实测、history_recall 四个上限；查询 chip 做 grep、点一行做 read，3D 里一道束把那条拉上来。
+  - docs/wiki/{zh,en}/prompts-and-context.md：在「自动压缩 / Automatic compression」开头加「先看长相 / See it first」引用块，链到页面绝对 URL（同一份 md 也进 GitHub wiki，相对路径在那边 404）；页面标题区加返回该 wiki 页的相对链接与 canonical。
+  - docs/site/sitemap.xml：收录 context-viz/index.html 一条。
+- **site**: publish the memory & self-evolution 3D visualisation page ([`0602f88`](https://github.com/xlbbb-cn/ai-chat/commit/0602f8840f8ebb36a4ab6dc5c6354bcafb512615))
+  - docs/wiki/{zh,en}/memory-todos-and-timers.md：在「记忆（memory）」一节开头加引导链接，指到站点上的页面（绝对 URL——同一份 markdown 也进 GitHub wiki，相对路径在那边 404）；页面标题区加返回该 wiki 页的相对链接与 canonical。
+  - docs/site/sitemap.xml：收录 memory-viz/index.html 一条。
+  - 重新跑 gen-site.ps1：architecture.html 94 223 bytes、wiki 40 页（中文 20 / 英文 20）、v3.17.0、无断链；这三处生成产物不入库（CI 重建）。浏览器探过：/memory-viz/index.html 200、控制台 0 错 0 警、两个 wiki 记忆页都含该链接、返回链接 200。
+
+### 杂项
+
+- bump version to 3.17.1 ([`15e3c51`](https://github.com/xlbbb-cn/ai-chat/commit/15e3c51499f86962d3edb642ef1c928b2e3efa0e))
+
+### 其它
+
+- feate(file_action)L:file_actions` 结果里重复附加的提示词收紧。 ([`22a157a`](https://github.com/xlbbb-cn/ai-chat/commit/22a157a0aca4ff2a629d984426f9265a74746fee))
+- **memory**: P0 risk ([`98f5d36`](https://github.com/xlbbb-cn/ai-chat/commit/98f5d3618ac2041f23cd0d9b25141eb2444cad14))
+
+**完整对比**：[v3.17.0...v3.17.1](https://github.com/xlbbb-cn/ai-chat/compare/v3.17.0...v3.17.1)
+
 ## [v3.17.0](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.17.0) — 2026-12-25
 
 ### 新增
@@ -823,61 +919,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 - **ci**: accept the module edges the 1acb99e refactor added ([`53bacee`](https://github.com/xlbbb-cn/ai-chat/commit/53bacee19004826ba37db3cda81ca14f80f0eea9))
 
 **完整对比**：[v3.15.1...v3.15.2](https://github.com/xlbbb-cn/ai-chat/compare/v3.15.1...v3.15.2)
-
-## [v3.15.1](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.15.1) — 2026-12-11
-
-### 新增
-
-- **tools**: prefer the @@ line number in file_actions patch, warn on large drift ([`3c4673a`](https://github.com/xlbbb-cn/ai-chat/commit/3c4673a3a43c08ff0ea50ba7ce3609bc8daff708))
-- **ui**: list only the catalogue depths in the thinking-depth picker ([`991ba89`](https://github.com/xlbbb-cn/ai-chat/commit/991ba89fc7d70500fbfcc57e6fddbd1df030fcb0))
-  - 思考强度下拉框只列出当前模型目录（model-meta.json）实际声明的档位，不再显示灰掉的不可用行；"默认"行始终保留
-  - reasoningDepthSupport 改为逐档判断：low 接受 low/minimal，max 接受 max/xhigh，medium / high 需目录明确列出，off 需要 none 且模型允许关闭思考；目录不认识的模型保持全量开放，toggle 模型仍只给开关
-  - App.tsx 按 depthSupport 过滤选项；存储的档位没有对应行时（切换模型、或配置里存的是 minimal / xhigh）触发器回退显示"默认"，请求仍按原值发送、由后端就近换算
-  - i18n：reasoningDepthTitle 改为"仅列出该模型支持的档位"（中英同步），删除随灰行一起失效的 reasoningOffUnsupported
-  - types/models.ts 修正指向不存在的 reasoningDepthOptions 的注释；docs/agents/architecture.md 同步新规则；AGENTS.md 记录变更
-  - 新增 src/utils/modelMetadata.test.ts（6 个用例）：缺档位、minimal→low、xhigh→max、Off 的三种条件、toggle 模型、未知模型全量
-- **llm**: drive thinking depth from the embedded model catalogue ([`64a5271`](https://github.com/xlbbb-cn/ai-chat/commit/64a52712e4811645d812b2bb77aa3a5e5b4142d5))
-  - `src-tauri/gen/llm_meta/model-meta.json`（474 个模型，由 `scripts/gen-model-meta.py` 生成）用 `include_str!` 编译进程序， 运行时不联网；`ModelMetadata` 映射目录的全部字段（思考档位、 是否可关闭、思考模式、默认档位、价格、发布日期、知识截止等）。
-  - `llm_client.rs` 按模型列出的档位换算用户选择（`adapt_to_catalog` / `thinking_request`），删除厂商映射表和硬编码的不可关闭名单。 修掉两个真实问题：模型缺「低」时换算结果可能变成关闭思考； 模型同时列出 `low` 和 `minimal` 时总是发送 `low`。
-  - 前端思考深度下拉对不可关闭的模型禁用「关闭」并给出提示； 同名条目取档位最全的一条，与后端一致。
-  - 仅剩两处仍按厂商名判断（目录里没有对应信息）：Qwen 额外发送 `enable_thinking`，Kimi 的 `max_tokens` 不低于 16000 且不发 `temperature`。
-  - 文档同步：AGENTS、架构说明、wiki 中英文、隐私政策（目录随应用 内置，不再查询 models.dev / OpenRouter / llm-metadata）。
-- **llm**: adapt thinking depth to each provider; drop two unused assets ([`a99cca3`](https://github.com/xlbbb-cn/ai-chat/commit/a99cca3fad73127eefdf3f04d21611e7a15686d6))
-- **plugins**: page the bridged history reads and redact the MCP registry ([`c2d8ba6`](https://github.com/xlbbb-cn/ai-chat/commit/c2d8ba633ea4c15623e8624b5c93a83716de3a8e))
-- **plugins**: ui.open_session / ui.open_panel / ui.toast verbs and a live view for plugin turns ([`5c11d30`](https://github.com/xlbbb-cn/ai-chat/commit/5c11d30e2a05a770f0b5ef433a36fb6afa004ec1))
-- **plugins**: show the bridge policy as capabilities and attach session_id to chat events ([`869ccb3`](https://github.com/xlbbb-cn/ai-chat/commit/869ccb3350d85310e612dcc43c665d72722d2669))
-  - chat-token / chat-done / chat-error / chat-retry now carry the session_id they belong to (omitted when unknown), so a subscriber can tell which conversation a token or a finished turn belongs to.
-  - MethodInfo gains a Category (bridge / chat / turn / workspace / ui / config / other); ipc.status adds a grouped capabilities view next to methods, and the read-only command list_ipc_capabilities exposes the table to the manager window.
-  - The IPC editor in the plugin manager draws the table as grouped checkboxes with read/write/turn badges (turn verbs granted while 	urns is off are marked); the textarea remains the source of truth and still accepts prefix entries.
-  - After an import, the notice lists the categories the imported manifest's policy reaches and highlights when it can start turns.
-
-### 修复
-
-- **util**: make walk_files test compare platform path separators ([`09a6e6d`](https://github.com/xlbbb-cn/ai-chat/commit/09a6e6d31a8e75821818c916b8ea00e39f1b24ba))
-
-### 重构
-
-- **tools**: drop the read gate and STALE WRITE check from file_actions patch ([`57bdb82`](https://github.com/xlbbb-cn/ai-chat/commit/57bdb82f10d38cd66b7cc6788de8b3c8e264f951))
-  - file_locks: 新增 `with_path_lock_as`；`guarded` 增加 `check_stale` 参数，其他调用方传 true
-  - file_actions: patch 分支删除 `has_read_as` 检查，改用 `with_path_lock_as`
-  - schema: patch 参数说明不再写 "Re-read first"，改为区间读即可
-  - 新增测试 `path_lock_skips_the_staleness_check_but_write_keeps_it`
-  - AGENTS.md 记录变更
-- **models**: move the embedded model catalogue from gen/llm_meta to src-tauri/llm_meta ([`0c0488b`](https://github.com/xlbbb-cn/ai-chat/commit/0c0488b4d230402537ef7e57873b20c089d1861b))
-  - src-tauri/gen/llm_meta 整体 git mv 到 src-tauri/llm_meta（model-meta.json、README.md，历史保留），gen/ 回到只放 Tauri 自动生成的 schemas/
-  - model_metadata.rs 的 include_str! 改读 ../llm_meta/model-meta.json，注释与 expect 消息同步
-  - scripts/gen-model-meta.py 的默认输出路径与帮助文本指向新位置
-  - src-tauri/.gitignore 删除 llm_meta 的忽略/放行规则，目录整体纳入版本控制
-  - README、config.example.md、docs/agents、docs/wiki 中英文、前端三处注释里的路径跟随（两份框线图补空格保持对齐）
-  - AGENTS.md 变更日志新增一行
-
-### 杂项
-
-- bump version to 3.15.1 ([`544e96b`](https://github.com/xlbbb-cn/ai-chat/commit/544e96b36764473efef92b637bb87187517d6ff3))
-- **catalog**: remove the unused model-catalog crate and its Pages job ([`ca864ea`](https://github.com/xlbbb-cn/ai-chat/commit/ca864eaca19f92e2e41cad0217f1bd1333915523))
-
-### 其它
-
-- feat(llm meta) gen file ([`375049a`](https://github.com/xlbbb-cn/ai-chat/commit/375049a89eaa34d33e78d386946846d94d1d8f03))
-
-**完整对比**：[v3.15.0...v3.15.1](https://github.com/xlbbb-cn/ai-chat/compare/v3.15.0...v3.15.1)
