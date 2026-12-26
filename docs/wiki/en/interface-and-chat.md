@@ -4,9 +4,10 @@ This page covers the window layout and a complete chat turn: how models are conf
 
 The app uses a frameless window with a custom title bar:
 
-- The left side shows the current workspace folder name with a thin red underline.
+- The left side shows the current workspace folder name with a thin red underline; inside a Git repository the current-branch mark follows it (click to switch local branches — see [Workspace and Data](Workspace-and-Data)).
 - The middle is the drag region (`data-tauri-drag-region`); double-click maximizes/restores.
 - On macOS the window buttons are the platform's traffic lights — 12px red / amber / green dots in close / minimize / maximize order, with the native `×`, `−` and zoom-triangle glyphs appearing only on hover or keyboard focus — and they sit on the left. Windows and Linux keep the neutral minimize / maximize / close icon buttons on the right.
+- While sleep lock is active, the right end of the bar — just left of the `⋯` menu — shows a hairline square holding only a bolt: the machine will not sleep while a timer is pending or a reply streams; hovering shows the state, with the running time during a turn.
 - The `⋯` menu contains: open app data directory, open workspace directory, open workspace data folder (`.data`), export backup, restore backup, Markdown editor, report an issue, About Rabbit Chat Studio.
 - On macOS the app additionally shows the native menu bar (File / Edit / Tools / About). On Windows and Linux no native menu bar is drawn — the title-bar `⋯` menu above is the only menu, and the webview handles the clipboard shortcuts natively.
 - macOS also puts a rabbit status icon in the menu bar (a template bitmap whose home-screen face blinks every 4.6 s): left-click brings the main window back and focuses it, the right-click menu offers New chat / Quit (labelled in the UI language), and the icon's title is a badge counting running chats, driven by the same turn state. Only the primary instance creates it; it is drawn at about 14pt, four fifths of the 18pt menu bar height.

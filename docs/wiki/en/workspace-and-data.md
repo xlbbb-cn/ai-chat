@@ -17,7 +17,11 @@ The workspace is Rabbit Chat Studio's core boundary: skills, memory, todos, chat
 
 The workspace name in the title bar *is* the switcher: it opens a dropdown of recently used workspaces (`workspace_history`, newest first, max 10). The current one is marked **Current**, a missing folder is marked **Not found** and can be **removed from the list (the folder is not deleted)**; picking an entry switches immediately — Settings has no workspace directory field and there is no **Save Changes** step. Every switch is recorded in `workspace_history`, which travels with a backup.
 
+The same menu's **New workspace…** opens the system save dialog — name the folder and choose where to put it; the app creates the directory (with its hidden `.data/`) and switches to it immediately. **Choose another folder…** picks an existing directory.
+
 While a reply is still streaming the entries are greyed out and the menu says "A reply is still streaming — switch when the turn ends." A turn owns the workspace it started in.
+
+When the workspace is inside a Git repository (or sits in a subfolder of one), a branch mark appears to the right of the workspace name in the title bar: a branch glyph plus the checked-out branch — or a 7-character commit hash when HEAD is detached. Clicking it opens the local branches, the current one marked **Current**; picking another runs `git switch` in place. If uncommitted changes would be overwritten, git refuses and its message is shown verbatim. While a reply streams or a switch runs, the rows are greyed out. Outside a Git repository nothing is shown.
 
 If the saved path no longer exists when the app starts (the directory was moved, renamed or unmounted), the app falls back to `<app data>/workspace/` instead of failing to start; the title bar then shows that folder, and clicking it lets you pick the real directory again.
 
