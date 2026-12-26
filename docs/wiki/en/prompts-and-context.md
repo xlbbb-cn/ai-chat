@@ -115,6 +115,8 @@ The composer no longer draws a usage bar; the same figures are still reported pe
 
 ## Automatic compression
 
+> **See it first**: this section is drawn as an interactive 3D page — [Context compression, visualised](https://xlbbb-cn.github.io/ai-chat/context-viz/index.html). Four stages: trigger (the 0.8/0.9 water line) → split (the kept window and its boundary) → summary and acceptance (seven sections, six deterministic gates) → landing and recall (the rebuilt prompt + `history_recall`). The numbers come from 14 days of real `api_requests` aggregates plus the constants in the source; the page lets you drag the water level and the latest tool output, and pick five summary scenarios to watch a gate reject.
+
 Compression is not a heuristic truncation any more. Two paths exist, both ending in the same durable summary:
 
 | Path | When it runs |
