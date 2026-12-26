@@ -416,9 +416,9 @@
 
   /* Control fills — what a field, a tonal button, a page sheet or a floating
      card paints. Opaque here, so every platform keeps the opaque look; the
-     vibrancy block below re-points them at translucent tints so a control on
-     the glass frame stops reading as a solid block. A call site that sits on a
-     glass band uses these instead of `--c-surface`:
+     vibrancy block below re-points `--c-field` / `--c-btn` at translucent
+     tints so a control on the glass frame stops reading as a solid block. A
+     call site that sits on a glass band uses these instead of `--c-surface`:
        --c-field  inputs, textareas, selects, segmented / palette options
        --c-btn    tonal buttons, list rows, nav items
        --c-sheet  a page canvas that replaces the transcript (Settings)
@@ -427,11 +427,13 @@
   --c-field: var(--c-surface);
   --c-btn: var(--c-surface-2);
   --c-sheet: var(--c-surface);
-  /* The page and the side panel are the two surfaces large enough to hold a
-     wall of text, and both are opaque at every glass level and on every
-     platform: a sheet that a glyph of the conversation can be seen through is
-     a readability constraint, not a material. Mixed from `--c-bg` (not
-     `--c-surface`), so a panel's cards still sit a shade above its shell. */
+  /* The page, the side panel and the floating cards all hold a wall of text,
+     and all three are opaque at every glass level and on every platform: a
+     surface that a glyph of the conversation can be seen through is a
+     readability constraint, not a material. A picker at 84% let the transcript
+     behind the model list read as a grey haze, so `--c-popup` sits in this lane
+     too. `--c-panel` is mixed from `--c-bg` (not `--c-surface`), so a panel's
+     cards still sit a shade above its shell. */
   --c-panel: var(--c-bg);
   --c-popup: var(--c-surface);
 
@@ -1129,14 +1131,11 @@ html[data-glass-fallback]:not([data-glass="off"]) {
   /* A tonal fill stays one step off the band: denser, so it reads as a patch
      rather than as a hairline. */
   --c-btn: color-mix(in srgb, var(--c-surface) 55%, transparent);
-  /* The page and the side panel stay opaque here too — `--c-sheet` and
-     `--c-panel` are not re-pointed at a tint, unlike `--c-field` / `--c-btn` /
-     `--c-popup`. A window backdrop is allowed to reach the frame bands; it
-     never reaches a surface that holds a wall of text (docs/agents/interface-design.md, "Control
-     fills"). */
-  /* Floating cards sit over the reading column, not over the desktop: they keep
-     most of their body and blur what is behind them. */
-  --c-popup: color-mix(in srgb, var(--c-surface) 84%, transparent);
+  /* The page, the side panel and the floating cards stay opaque here too —
+     `--c-sheet`, `--c-panel` and `--c-popup` are not re-pointed at a tint,
+     unlike `--c-field` / `--c-btn`. A window backdrop is allowed to reach the
+     frame bands; it never reaches a surface that holds a wall of text
+     (docs/agents/interface-design.md, "Control fills"). */
 
   /* The transcript's floor. It cannot borrow `--c-window`: 24–58% of the
      surface under a wall of 13px text loses the palette's contrast guarantee
@@ -1199,14 +1198,9 @@ html[data-vibrancy] .chat-area {
   background: transparent;
 }
 
-/* The pickers open over the transcript — an opaque sheet — so CSS *can* blur
-   what is behind them even though it cannot blur the desktop. They are the one
-   place where `backdrop-filter` still earns its cost under vibrancy. */
-html[data-vibrancy] .file-mention-popup,
-html[data-vibrancy] .dropdown-popup {
-  -webkit-backdrop-filter: var(--glass-scrim-filter);
-  backdrop-filter: var(--glass-scrim-filter);
-}
+/* The pickers take no scrim blur: with `--c-popup` opaque at every level a
+   `backdrop-filter` on one would only re-blur a fill that already hides
+   everything behind it (docs/agents/interface-design.md, "Control fills"). */
 
 /* ══════════════════════════════════════════════════════════════════════════
    Glass without a window backdrop — the app paints its own
@@ -1267,16 +1261,11 @@ html[data-glass-fallback]:not([data-glass="off"]) .chat-area {
   background: transparent;
 }
 
-/* Popups keep their scrim blur: they open over the transcript, which is opaque
-   enough to blur. The page sheets (`--c-sheet`: Settings, the prompt editor)
-   are not in this list — they are opaque at every level (docs/agents/interface-design.md, "Control
-   fills"), so a `backdrop-filter` on one would only re-blur a fill that already
-   hides everything behind it. */
-html[data-glass-fallback]:not([data-glass="off"]) .file-mention-popup,
-html[data-glass-fallback]:not([data-glass="off"]) .dropdown-popup {
-  -webkit-backdrop-filter: var(--glass-scrim-filter);
-  backdrop-filter: var(--glass-scrim-filter);
-}
+/* Neither the page sheets (`--c-sheet`: Settings, the prompt editor) nor the
+   floating cards (`--c-popup`: the model and `@` pickers, the confirmation
+   panels) take a `backdrop-filter` here: both are opaque at every level
+   (docs/agents/interface-design.md, "Control fills"), so a blur would only
+   re-blur a fill that already hides everything behind it. */
 
 body {
   background-color: var(--c-bg);

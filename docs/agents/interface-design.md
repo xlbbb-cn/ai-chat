@@ -361,28 +361,31 @@ platform without a backdrop keeps the opaque look:
 | `--c-btn` | `var(--c-surface-2)` | `color-mix(in srgb, var(--c-surface) 55%, transparent)` | tonal buttons, list rows, nav items, inner confirmation cards |
 | `--c-sheet` | `var(--c-surface)` | `var(--c-surface)` | page canvas that replaces the transcript (Settings, prompt editor) — opaque at every level |
 | `--c-panel` | `var(--c-bg)` | `var(--c-bg)` | the side panel shell, its headers and the bands mounted inside it — opaque at every level |
-| `--c-popup` | `var(--c-surface)` | `color-mix(in srgb, var(--c-surface) 84%, transparent)` | floating cards over readable text (model picker, `@` popup, confirmation panel) |
+| `--c-popup` | `var(--c-surface)` | `var(--c-surface)` | floating cards over readable text (model picker, `@` popup, confirmation panel) — opaque at every level |
 
 `--c-field` resolving to the band tint is deliberate: a field then reads as part
 of the glass and only its hairline defines it — the same relationship the opaque
 design already had, where a field was filled with the page colour. `--c-btn`
 stays one step denser than the band, so a tonal fill still reads as a patch
-rather than as a hairline. Popups keep most of their body and pick up
-`backdrop-filter: blur(var(--glass-blur-scrim))` under vibrancy: they open over
-the reading column, so CSS *can* blur what is behind them even though it can
-never blur the desktop. Hover fills on a glass surface use `--c-active`, which is
+rather than as a hairline. Popups take neither a tint nor a
+`backdrop-filter`: a picker carries a wall of 13px model names over the
+transcript, and at 84% the conversation behind it read through the list as a
+grey haze — the same floor the large surfaces below are held to — so
+`--c-popup` is `--c-surface` at every level. Hover fills on a glass surface use `--c-active`, which is
 alpha-based in both themes and therefore never turns into a solid block.
 
-The two large surfaces sit in the opposite lane: they are opaque on every
+The three text surfaces sit in the opposite lane: they are opaque on every
 platform, at every `data-glass` level and under every backdrop, and the vibrancy
-block does not re-point them the way it re-points `--c-field` / `--c-btn` /
-`--c-popup`. They carry a wall of 13px text — the Settings page replaces the
-transcript, the side panel floats over the reading column — and a glyph of the
-conversation under either of them is a readability failure, not a tint. Partial
-densities were tried and measured first (66.667%, 95%, 94%): at 6% read-through a
-`--c-muted` session title still drops to 4.6–6.0:1 over a blurred glyph of the
-transcript and 1.9–3.1:1 at two thirds, so the whole scale sat on or under the
-4.5:1 floor the palettes promise. The floor that holds is "nothing behind reads".
+block does not re-point them the way it re-points `--c-field` / `--c-btn`. They
+carry a wall of 13px text — the Settings page replaces the transcript, the side
+panel floats over the reading column, a picker hangs over both — and a glyph of
+the conversation under any of them is a readability failure, not a tint. Partial
+densities were tried and measured first (66.667%, 95%, 94%, and 84% for the
+pickers): at 6% read-through a `--c-muted` session title still drops to 4.6–6.0:1
+over a blurred glyph of the transcript and 1.9–3.1:1 at two thirds, and the
+pickers' 16% let the transcript's glyphs show through the model list as a grey
+haze, so the whole scale sat on or under the 4.5:1 floor the palettes promise.
+The floor that holds is "nothing behind reads".
 
 `--c-sheet` is `--c-surface`: the page replaces the transcript and labels every
 row at 13px, so it takes the same fill its own cards use — the page *is* the
@@ -482,9 +485,10 @@ Rules that follow:
   5.1–7:1 on the transcript; `--c-text` 10.2–15.5:1 and `--c-muted` 4.7–6.2:1 on
   a `--c-window` band. The `--c-muted` floor (4.5:1) holds everywhere, so the
   fallback never weakens a palette's guarantee.
-- The scrim blur on `.file-mention-popup` and `.dropdown-popup` is kept: those
-  open over the transcript, which is opaque enough to blur. The page sheets
-  (`--c-sheet`: Settings, the prompt editor) are opaque, so they take none.
+- The page sheets (`--c-sheet`: Settings, the prompt editor) and the pickers
+  (`--c-popup`: `.file-mention-popup`, `.dropdown-popup`) are opaque at every
+  level, so none of them takes a `backdrop-filter` — a blur behind an opaque
+  fill is paint that cannot show.
 - **The blur stays honest.** The bands blur the wash, never text: the transcript
   scrolls inside `.messages`, not under the toolbar, so the frame's glass is
 
@@ -1240,7 +1244,8 @@ keyframe, which the same media query switches off.
 ### Overlays and popups
 
 - Modal backdrop: `rgba(128,128,128,.65)` + `backdrop-filter: blur(var(--glass-blur-scrim))`.
-- Popup / dialog surface: `--c-surface` + 1px `--c-border-i` + 4px radius, **no shadow**.
+- Popup / dialog surface: `--c-surface` + 1px `--c-border-i` + 4px radius, **no shadow**,
+  opaque at every `data-glass` level and no `backdrop-filter`.
   A popup that floats *inside* the composer uses `--c-bg-secondary` instead, so it
   separates from the frosted input bar without elevation.
 - Frosted bars: `background: var(--glass-backdrop)` + `backdrop-filter: blur(var(--glass-blur))`
