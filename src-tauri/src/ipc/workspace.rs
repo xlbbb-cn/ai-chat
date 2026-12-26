@@ -164,3 +164,48 @@ pub(crate) fn forget_workspace(
 ) -> Result<(), String> {
     crate::forget_workspace(app, state, workspace_path)
 }
+
+/// The branch (or detached commit) the workspace's git repository has checked
+/// out — the titlebar's branch mark. `None` outside a git repository, so the
+/// mark renders nothing there.
+#[tauri::command]
+pub(crate) async fn workspace_git_head(
+    state: State<'_, AppState>,
+) -> Result<Option<crate::git::GitHead>, String> {
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
+    tauri::async_runtime::spawn_blocking(move || crate::git::head(&workspace))
+        .await
+        .map_err(|err| format!("git head lookup failed: {err}"))
+}
+
+/// The local branches the titlebar's branch switcher offers.
+#[tauri::command]
+pub(crate) async fn workspace_git_branches(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::git::GitBranch>, String> {
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
+    tauri::async_runtime::spawn_blocking(move || crate::git::branches(&workspace))
+        .await
+        .map_err(|err| format!("git branch lookup failed: {err}"))?
+}
+
+/// Check out one local branch (`git switch`). Refused while any turn streams,
+/// for the same reason `set_workspace_dir` is — a running turn reads and
+/// writes the files the switch would replace under it. The UI disables the
+/// branch rows for that case; this guard makes a hand-crafted invoke fail.
+#[tauri::command]
+pub(crate) async fn workspace_git_switch(
+    state: State<'_, AppState>,
+    branch: String,
+) -> Result<(), String> {
+    if state.turns.any() {
+        return Err(
+            "A reply is still streaming — switch branches when every running turn ends."
+                .to_string(),
+        );
+    }
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
+    tauri::async_runtime::spawn_blocking(move || crate::git::switch(&workspace, &branch))
+        .await
+        .map_err(|err| format!("git switch failed: {err}"))?
+}

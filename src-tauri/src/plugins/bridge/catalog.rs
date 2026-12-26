@@ -129,7 +129,7 @@ const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "provider_adapter_ids", level: Level::Read, bridged: true, summary: "Ids of the backend provider adapters (`src-tauri/src/providers/`), for the Settings panel's per-model override list." },
     MethodInfo { name: "read_soul", level: Level::Read, bridged: true, summary: "Read the current workspace's personality file (`<workspace>/.data/soul.md`)." },
     MethodInfo { name: "get_evolution_maintenance_state", level: Level::Read, bridged: true, summary: "" },
-    MethodInfo { name: "get_review_queue_count", level: Level::Read, bridged: true, summary: "" },
+    MethodInfo { name: "get_review_queue_count", level: Level::Read, bridged: true, summary: "How many turns are waiting in the review queue — the empty-state face shows the number until the next completed maintena" },
     MethodInfo { name: "start_evolution_maintenance", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "stop_evolution_maintenance", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "app_open_figures_dir", level: Level::Write, bridged: true, summary: "" },
@@ -182,8 +182,8 @@ const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "run_injection_probe", level: Level::Write, bridged: true, summary: "Probe the configured endpoint for a hidden system prompt / tool list." },
     MethodInfo { name: "filter_existing_skills", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "get_skills_status", level: Level::Read, bridged: true, summary: "" },
+    MethodInfo { name: "list_skill_usage", level: Level::Read, bridged: true, summary: "Per-skill load counts from the turn archive (`turn_context.loaded_skills`): how many turns loaded each skill and when th" },
     MethodInfo { name: "list_skills", level: Level::Read, bridged: true, summary: "" },
-    MethodInfo { name: "list_skill_usage", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "cancel_timer", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "get_sleep_lock_state", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_archived_skills", level: Level::Read, bridged: true, summary: "" },
@@ -207,6 +207,9 @@ const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "read_workspace_file_range", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "read_workspace_image", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "save_pasted_file", level: Level::Write, bridged: true, summary: "" },
+    MethodInfo { name: "workspace_git_branches", level: Level::Read, bridged: true, summary: "The local branches the titlebar's branch switcher offers." },
+    MethodInfo { name: "workspace_git_head", level: Level::Read, bridged: true, summary: "The branch (or detached commit) the workspace's git repository has checked out — the titlebar's branch mark." },
+    MethodInfo { name: "workspace_git_switch", level: Level::Write, bridged: true, summary: "Check out one local branch (`git switch`)." },
     MethodInfo { name: "workspace_history_entries", level: Level::Read, bridged: true, summary: "" },
 ];
 
@@ -353,8 +356,8 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         // ── skills ──
         "filter_existing_skills" => json_ok(crate::ipc::skills::filter_existing_skills(caller.state()?, args.req("names")?)),
         "get_skills_status" => json_ok(crate::ipc::skills::get_skills_status(caller.state()?)),
-        "list_skills" => json_ok(crate::ipc::skills::list_skills(caller.state()?)),
         "list_skill_usage" => json_ok(crate::ipc::skills::list_skill_usage(caller.state()?)),
+        "list_skills" => json_ok(crate::ipc::skills::list_skills(caller.state()?)),
         // ── tools ──
         "cancel_timer" => json_try(crate::ipc::tools::cancel_timer(caller.app()?.clone(), args.req("id")?)),
         "get_sleep_lock_state" => json_ok(crate::ipc::tools::get_sleep_lock_state(caller.app()?.state::<crate::tools::timer::SleepLock>())),
@@ -381,6 +384,9 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "read_workspace_file_range" => json_try(crate::ipc::workspace::read_workspace_file_range(caller.state()?, args.req("path")?, args.opt("start_line")?, args.opt("end_line")?).await),
         "read_workspace_image" => json_try(crate::ipc::workspace::read_workspace_image(caller.state()?, args.req("path")?).await),
         "save_pasted_file" => json_try(crate::ipc::workspace::save_pasted_file(caller.state()?, args.req("name")?, args.req("data_base64")?).await),
+        "workspace_git_branches" => json_try(crate::ipc::workspace::workspace_git_branches(caller.state()?).await),
+        "workspace_git_head" => json_try(crate::ipc::workspace::workspace_git_head(caller.state()?).await),
+        "workspace_git_switch" => json_try(crate::ipc::workspace::workspace_git_switch(caller.state()?, args.req("branch")?).await),
         "workspace_history_entries" => json_ok(crate::ipc::workspace::workspace_history_entries(caller.state()?)),
         other => Err(format!("unknown bridge method '{other}'")),
     }

@@ -11,6 +11,7 @@ import {
     faBell,
     faBolt,
     faClone,
+    faCodeBranch,
     faEllipsis,
     faFolder,
     faHouse,
@@ -25,6 +26,8 @@ import {
     forgetWorkspace,
     getInstanceInfo,
     getWorkspaceDir,
+    getWorkspaceGitBranches,
+    getWorkspaceGitHead,
     getWorkspaceHistory,
     importBackupFrom,
     openAppDataDir,
@@ -34,10 +37,11 @@ import {
     openWorkspaceDir,
     setWorkspaceDir,
     showNotifyCard,
+    switchWorkspaceGitBranch,
 } from "../api";
 import { useI18n } from "../i18n";
 import { formatCountdown } from "../utils/time";
-import type { SleepLockState, WorkspaceHistoryEntry } from "../types";
+import type { GitBranch, GitHead, SleepLockState, WorkspaceHistoryEntry } from "../types";
 
 /**
  * The app ships frameless (`decorations: false`), so the drag region and the
@@ -110,6 +114,24 @@ export function TitleBar({
     const workspaceTriggerRef = useRef<HTMLButtonElement>(null);
     /** Pending unmount of the collapsing popup (`CLOSE_MS`). */
     const workspaceCloseTimer = useRef<number | null>(null);
+    /** What `HEAD` points at in the workspace's repository (`null` = not a
+     *  repository, or unread — the mark renders nothing in both cases). */
+    const [gitHead, setGitHead] = useState<GitHead | null>(null);
+    const [branchMenuOpen, setBranchMenuOpen] = useState(false);
+    const [branchMenuClosing, setBranchMenuClosing] = useState(false);
+    /** Rows of the open branch switcher; `null` while the read is in flight. */
+    const [branchEntries, setBranchEntries] = useState<GitBranch[] | null>(null);
+    /** Why the branch read failed (Git missing, repository gone) — shown in
+     *  the popup in place of the empty-state line. */
+    const [branchMenuNote, setBranchMenuNote] = useState<string | null>(null);
+    /** A `git switch` is in flight: the mark and the rows are inert meanwhile. */
+    const [branchSwitching, setBranchSwitching] = useState(false);
+    const branchMenuRef = useRef<HTMLDivElement>(null);
+    const branchTriggerRef = useRef<HTMLButtonElement>(null);
+    const branchCloseTimer = useRef<number | null>(null);
+    /** Only the newest `HEAD` read may land: a slower earlier one must not
+     *  overwrite a switch or a workspace change that finished after it. */
+    const headReadSeq = useRef(0);
     // The maximize glyph must follow the real window state — it also changes
     // when the user double-clicks the drag region or uses the OS shortcut.
     useEffect(() => {
@@ -200,8 +222,150 @@ export function TitleBar({
             if (workspaceCloseTimer.current !== null) {
                 window.clearTimeout(workspaceCloseTimer.current);
             }
+            if (branchCloseTimer.current !== null) {
+                window.clearTimeout(branchCloseTimer.current);
+            }
         };
     }, []);
+
+    /**
+     * Read `HEAD` for the branch mark: the backend spawns no `git` process,
+     * just a couple of small file reads, so this is cheap enough to refresh on
+     * focus and at every turn boundary.
+     */
+    const loadGitHead = useCallback(() => {
+        const seq = ++headReadSeq.current;
+        getWorkspaceGitHead()
+            .then((head) => {
+                if (seq === headReadSeq.current) setGitHead(head);
+            })
+            .catch(() => {
+                if (seq === headReadSeq.current) setGitHead(null);
+            });
+    }, []);
+
+    // The branch can move without this window: the agent runs `git checkout`
+    // inside a turn, another window switches workspace, a terminal elsewhere
+    // moves HEAD. Refresh on a workspace change, at both turn boundaries (the
+    // turn may have moved it) and when the window regains focus.
+    useEffect(() => {
+        if (!workspace) return;
+        loadGitHead();
+    }, [workspace, turnStartedAt, loadGitHead]);
+
+    useEffect(() => {
+        if (!APP_WINDOW) return;
+        let disposed = false;
+        let unlisten: (() => void) | undefined;
+        APP_WINDOW.onFocusChanged(({ payload: focused }) => {
+            if (focused) loadGitHead();
+        })
+            .then((fn) => {
+                if (disposed) fn();
+                else unlisten = fn;
+            })
+            .catch(() => { });
+        return () => {
+            disposed = true;
+            unlisten?.();
+        };
+    }, [loadGitHead]);
+
+    /** The mark is the popup's only anchor: when the workspace stops being a
+     *  repository the menu goes with it, instead of waiting for the next one. */
+    useEffect(() => {
+        if (gitHead !== null) return;
+        if (branchCloseTimer.current !== null) {
+            window.clearTimeout(branchCloseTimer.current);
+            branchCloseTimer.current = null;
+        }
+        setBranchMenuClosing(false);
+        setBranchMenuOpen(false);
+    }, [gitHead]);
+
+    const closeBranchMenu = useCallback((refocus = false) => {
+        if (refocus) branchTriggerRef.current?.focus();
+        setBranchMenuClosing(true);
+        if (branchCloseTimer.current !== null) return;
+        branchCloseTimer.current = window.setTimeout(() => {
+            branchCloseTimer.current = null;
+            setBranchMenuClosing(false);
+            setBranchMenuOpen(false);
+        }, CLOSE_MS);
+    }, []);
+
+    /** Abandon a pending collapse (the popup is re-opened or unmounted). */
+    const cancelBranchClose = useCallback(() => {
+        if (branchCloseTimer.current === null) return;
+        window.clearTimeout(branchCloseTimer.current);
+        branchCloseTimer.current = null;
+        setBranchMenuClosing(false);
+    }, []);
+
+    /** Read the branches on open: Git may have changed them since last time. */
+    const toggleBranchMenu = useCallback(() => {
+        if (branchMenuOpen) {
+            if (branchMenuClosing) {
+                cancelBranchClose();
+                setBranchMenuOpen(false);
+                return;
+            }
+            closeBranchMenu();
+            return;
+        }
+        // One menu in the left cluster at a time: the other folds away.
+        if (workspaceMenuOpen) closeWorkspaceMenu();
+        setBranchMenuOpen(true);
+        setBranchEntries(null);
+        setBranchMenuNote(null);
+        getWorkspaceGitBranches()
+            .then(setBranchEntries)
+            .catch((err) => {
+                setBranchEntries([]);
+                setBranchMenuNote(String(err));
+            });
+        loadGitHead();
+    }, [
+        branchMenuOpen,
+        branchMenuClosing,
+        cancelBranchClose,
+        closeBranchMenu,
+        workspaceMenuOpen,
+        closeWorkspaceMenu,
+        loadGitHead,
+    ]);
+
+    // Keyboard path, same as the workspace popup: opening lands on the current
+    // branch (or the first enabled row) and Escape hands focus back.
+    useEffect(() => {
+        if (!branchMenuOpen || branchMenuClosing) return;
+        const items = branchMenuRef.current?.querySelectorAll<HTMLButtonElement>(
+            ".titlebar-menu-item:not(:disabled)"
+        );
+        if (!items || items.length === 0) return;
+        const all = Array.from(items);
+        (all.find((item) => item.classList.contains("is-current")) ?? all[0]).focus();
+    }, [branchMenuOpen, branchMenuClosing, branchEntries]);
+
+    // The branch popup dismisses the same way as the workspace one.
+    useEffect(() => {
+        if (!branchMenuOpen || branchMenuClosing) return;
+        const onPointerDown = (event: PointerEvent) => {
+            if (branchMenuRef.current?.contains(event.target as Node)) return;
+            closeBranchMenu();
+        };
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key !== "Escape") return;
+            event.stopPropagation();
+            closeBranchMenu(true);
+        };
+        document.addEventListener("pointerdown", onPointerDown, true);
+        document.addEventListener("keydown", onKeyDown, true);
+        return () => {
+            document.removeEventListener("pointerdown", onPointerDown, true);
+            document.removeEventListener("keydown", onKeyDown, true);
+        };
+    }, [branchMenuOpen, branchMenuClosing, closeBranchMenu]);
 
     /**
      * A streaming reply owns the workspace it started in — its tool paths and
@@ -224,11 +388,19 @@ export function TitleBar({
             closeWorkspaceMenu();
             return;
         }
+        if (branchMenuOpen) closeBranchMenu();
         setWorkspaceMenuOpen(true);
         getWorkspaceHistory()
             .then(setWorkspaceEntries)
             .catch(() => setWorkspaceEntries([]));
-    }, [workspaceMenuOpen, workspaceMenuClosing, closeWorkspaceMenu, cancelWorkspaceClose]);
+    }, [
+        workspaceMenuOpen,
+        workspaceMenuClosing,
+        closeWorkspaceMenu,
+        cancelWorkspaceClose,
+        branchMenuOpen,
+        closeBranchMenu,
+    ]);
 
     // Keyboard path: opening lands on the current row, so Tab / Enter work
     // without a mouse and Escape hands focus back to the indicator.
@@ -331,6 +503,51 @@ export function TitleBar({
         } catch (err) {
             await messageDialog(String(err), { title: "Rabbit Chat Studio", kind: "error" })
                 .catch(() => { });
+        }
+    };
+
+    /**
+     * "New workspace…" — the native dialog picks the name and where to put it.
+     * The returned path usually does not exist yet: `set_workspace_dir` runs
+     * `prepare_workspace`, which creates the folder (and its hidden `.data`)
+     * before the config is written, so a new folder and an existing one take
+     * the same switch path.
+     */
+    const createWorkspace = async () => {
+        closeWorkspaceMenu(true);
+        try {
+            const parent = workspaceParent(workspace);
+            const separator =
+                workspace.includes("\\") && !workspace.includes("/") ? "\\" : "/";
+            const name = t("app.workspaceCreateDefaultName");
+            const selected = await saveDialog({
+                title: t("app.workspaceCreateTitle"),
+                defaultPath: parent ? `${parent}${separator}${name}` : name,
+            });
+            if (typeof selected === "string" && selected) await switchWorkspace(selected);
+        } catch (err) {
+            await messageDialog(String(err), { title: "Rabbit Chat Studio", kind: "error" })
+                .catch(() => { });
+        }
+    };
+
+    /**
+     * Check out a branch from the switcher. Git's own sentence (a dirty working
+     * tree it would overwrite, a branch that vanished) is shown verbatim, and
+     * `HEAD` is re-read afterwards either way — a refusal leaves the mark where
+     * it was, a success has to show the new name.
+     */
+    const switchBranch = async (name: string) => {
+        closeBranchMenu(true);
+        setBranchSwitching(true);
+        try {
+            await switchWorkspaceGitBranch(name);
+        } catch (err) {
+            await messageDialog(String(err), { title: "Rabbit Chat Studio", kind: "error" })
+                .catch(() => { });
+        } finally {
+            setBranchSwitching(false);
+            loadGitHead();
         }
     };
 
@@ -614,6 +831,15 @@ export function TitleBar({
                                     role="menuitem"
                                     className="titlebar-menu-item"
                                     disabled={workspaceBusy}
+                                    onClick={() => void createWorkspace()}
+                                >
+                                    {t("app.workspaceCreate")}
+                                </button>
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="titlebar-menu-item"
+                                    disabled={workspaceBusy}
                                     onClick={() => void pickWorkspace()}
                                 >
                                     {t("app.workspacePickOther")}
@@ -621,6 +847,78 @@ export function TitleBar({
                                 {shadow && (
                                     <p className="titlebar-menu-note">
                                         {t("app.workspaceShadowNote")}
+                                    </p>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                )}
+                {gitHead && (
+                    <div className="titlebar-branch-wrap" ref={branchMenuRef}>
+                        <button
+                            ref={branchTriggerRef}
+                            type="button"
+                            className={`titlebar-branch ${branchMenuOpen && !branchMenuClosing ? "is-open" : ""}`}
+                            title={
+                                gitHead.detached
+                                    ? t("app.workspaceBranchDetached", { branch: gitHead.name })
+                                    : t("app.workspaceBranchTitle", { branch: gitHead.name })
+                            }
+                            aria-label={t("app.workspaceBranchAria", { branch: gitHead.name })}
+                            aria-haspopup="menu"
+                            aria-expanded={branchMenuOpen && !branchMenuClosing}
+                            disabled={branchSwitching}
+                            onClick={toggleBranchMenu}
+                        >
+                            {/* The glyph says *branch*, the same way the folder
+                               glyph says directory; it rides the control's ink
+                               so the one colour change covers both. */}
+                            <span className="titlebar-branch-icon" aria-hidden="true">
+                                <FontAwesomeIcon icon={faCodeBranch} />
+                            </span>
+                            <span className="titlebar-branch-name">{gitHead.name}</span>
+                        </button>
+                        {branchMenuOpen && (
+                            <div
+                                className={`titlebar-menu titlebar-workspace-menu titlebar-branch-menu${branchMenuClosing ? " is-closing" : ""}`}
+                                role="menu"
+                                aria-label={t("app.workspaceBranchSwitch")}
+                            >
+                                {branchEntries === null ? (
+                                    <p className="titlebar-menu-note">
+                                        {t("app.workspaceBranchLoading")}
+                                    </p>
+                                ) : branchEntries.length === 0 ? (
+                                    <p className="titlebar-menu-note">
+                                        {branchMenuNote ?? t("app.workspaceBranchEmpty")}
+                                    </p>
+                                ) : (
+                                    branchEntries.map((entry) => (
+                                        <button
+                                            key={entry.name}
+                                            type="button"
+                                            role="menuitemradio"
+                                            aria-checked={entry.current}
+                                            className={`titlebar-menu-item titlebar-branch-item ${entry.current ? "is-current" : ""
+                                                }`}
+                                            title={entry.name}
+                                            disabled={workspaceBusy || branchSwitching || entry.current}
+                                            onClick={() => void switchBranch(entry.name)}
+                                        >
+                                            <span className="titlebar-branch-item-name">
+                                                {entry.name}
+                                            </span>
+                                            {entry.current && (
+                                                <span className="workspace-item-note">
+                                                    {t("app.workspaceBranchCurrent")}
+                                                </span>
+                                            )}
+                                        </button>
+                                    ))
+                                )}
+                                {workspaceBusy && (
+                                    <p className="titlebar-menu-note">
+                                        {t("app.workspaceBusy")}
                                     </p>
                                 )}
                             </div>

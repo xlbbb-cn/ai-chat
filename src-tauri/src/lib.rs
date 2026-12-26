@@ -41,6 +41,7 @@ mod evolution_maintenance;
 mod executable;
 mod fatal;
 mod figures;
+mod git;
 mod html_pdf;
 mod http;
 mod image_compress;
@@ -1822,6 +1823,10 @@ ipc::chat::get_session_embedded_roles,
             ipc::workspace::set_workspace_dir,
             ipc::workspace::workspace_history_entries,
             ipc::workspace::forget_workspace,
+            // Git branch mark (workspace titlebar): HEAD, branch list, switch.
+            ipc::workspace::workspace_git_head,
+            ipc::workspace::workspace_git_branches,
+            ipc::workspace::workspace_git_switch,
             // Update check and release assets.
             ipc::update::check_update,
             ipc::update::download_update,

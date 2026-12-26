@@ -1473,6 +1473,86 @@ body {
   background: var(--c-active);
 }
 
+/* ── Git branch mark ───────────────────────────────────────────────────────
+   Right of the workspace indicator: the branch (or detached commit) the
+   workspace's git repository has checked out. Nothing at all when the folder
+   is not a repository — the mark is information, and a placeholder saying
+   "no git" beside the folder name would be noise. (docs/agents/interface-design.md → Window chrome)
+
+   It is a control the way the indicator is: the same 22px box, 4px radius and
+   colour-only hover / open / focus (no ring, no fill of its own), 11px type on
+   the badge's 1.45 leading so it lands on the same ink line. The glyph is 10px
+   — a marker, not a letter — and inherits the control's ink. */
+.titlebar-branch-wrap {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.titlebar-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  white-space: nowrap;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--c-muted);
+  cursor: pointer;
+  transition: color var(--t-dur) var(--t-ease),
+    background-color var(--t-dur) var(--t-ease);
+}
+
+.titlebar-branch-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  line-height: 1;
+}
+
+/* Branch names run long (`feature/some-ticket-1234`): the name — never the
+   icon — gives up the space, and the tooltip carries it whole. */
+.titlebar-branch-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.titlebar-branch:hover,
+.titlebar-branch.is-open,
+.titlebar-branch:focus-visible {
+  background: var(--c-hover);
+  color: var(--c-text);
+}
+
+.titlebar-branch:active {
+  background: var(--c-active);
+}
+
+/* Inert while a turn streams (the switch is refused) or while a `git switch`
+   is running: dimmed like any disabled row in the chrome. */
+.titlebar-branch:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.titlebar-branch:disabled:hover {
+  background: transparent;
+  color: var(--c-muted);
+}
+
 /* "Sleep blocked" badge: the cross-platform lock holds while a timer is
    pending or the current turn is streaming (see `SleepLock` in timer.rs). It
    rides in the titlebar, right behind the app title, because the state belongs
@@ -1762,6 +1842,14 @@ body {
   }
 }
 
+/* The branch switcher hangs under the branch mark with the workspace menu's
+   frame, shade, rows and fold (it is the same `.titlebar-workspace-menu`
+   element), only as wide as a branch name needs: a list of refs, not a path. */
+.titlebar-branch-menu {
+  min-width: 200px;
+  max-width: min(360px, calc(100vw - 96px));
+}
+
 /* Each history row is a switch button plus (optionally) a trailing remove
    action. The wrapper keeps the two as siblings — a <button> inside a <button>
    is invalid — and gives the hover reveal a stable hit area. */
@@ -1858,6 +1946,43 @@ body {
 }
 
 .titlebar-workspace-item:disabled:hover {
+  background: transparent;
+}
+
+/* Branch rows: the same 32px row as the workspace list. The name is the whole
+   row (a branch has no "parent path"), so it takes the ellipsis; the current
+   branch is marked by the accent ink the workspace list already uses, plus the
+   same 11px "current" note. A current row is inert without being dimmed — it
+   is a state, not an unavailable control — while a row that is unavailable
+   (a turn is streaming, a switch is running) dims to the chrome's 55%. */
+.titlebar-branch-item {
+  flex: 1 1 auto;
+  width: 100%;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.titlebar-branch-item-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.titlebar-branch-item.is-current .titlebar-branch-item-name {
+  color: var(--c-accent-text);
+  font-weight: 500;
+}
+
+.titlebar-branch-item:disabled {
+  cursor: not-allowed;
+}
+
+.titlebar-branch-item:disabled:not(.is-current) {
+  opacity: 0.55;
+}
+
+.titlebar-branch-item:disabled:hover {
   background: transparent;
 }
 

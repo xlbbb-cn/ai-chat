@@ -52,3 +52,24 @@ export interface SavedFigure {
   /** That name already existed, so a `-2`, `-3`… suffix was used. */
   renamed: boolean;
 }
+
+/**
+ * What `HEAD` points at in the workspace's git repository
+ * (`workspace_git_head`) — the titlebar's branch mark.
+ */
+export interface GitHead {
+  /** Branch name, or the abbreviated commit hash for a detached HEAD. */
+  name: string;
+  /** `HEAD` names a commit rather than a branch (`git checkout <sha>`). */
+  detached: boolean;
+}
+
+/**
+ * One local branch the titlebar's branch switcher offers
+ * (`workspace_git_branches`).
+ */
+export interface GitBranch {
+  name: string;
+  /** `HEAD` points at this branch. */
+  current: boolean;
+}

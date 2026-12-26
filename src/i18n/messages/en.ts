@@ -91,6 +91,17 @@ const en = {
     workspacePrimaryNote:
       "Main window — the settings every window starts from, and the shared history, are saved here.",
 
+    workspaceCreate: "New workspace…",
+    workspaceCreateTitle: "New workspace",
+    workspaceCreateDefaultName: "New workspace",
+    workspaceBranchSwitch: "Switch branch",
+    workspaceBranchAria: "Branch {branch} — switch branch",
+    workspaceBranchTitle: "Git branch: {branch}",
+    workspaceBranchDetached: "Git detached HEAD: {branch}",
+    workspaceBranchCurrent: "Current",
+    workspaceBranchLoading: "Reading branches…",
+    workspaceBranchEmpty: "No local branches",
+
     dream: {
       hint: "Click to let me take a short nap",
       statusTitle: "Tidying skills and memory…",

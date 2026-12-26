@@ -76,6 +76,17 @@ const zhCN: Messages = {
     workspaceShadowNote: "本窗口用自己的设置，历史记录共用，关闭后设置丢失。",
     workspacePrimaryNote: "主窗口：各窗口启动时读取的设置与共享历史记录，都保存在这里。",
 
+    workspaceCreate: "新建工作区…",
+    workspaceCreateTitle: "新建工作区",
+    workspaceCreateDefaultName: "新工作区",
+    workspaceBranchSwitch: "切换分支",
+    workspaceBranchAria: "当前分支 {branch} — 切换分支",
+    workspaceBranchTitle: "Git 分支：{branch}",
+    workspaceBranchDetached: "Git 游离 HEAD：{branch}",
+    workspaceBranchCurrent: "当前",
+    workspaceBranchLoading: "正在读取分支…",
+    workspaceBranchEmpty: "没有本地分支",
+
     dream: {
       hint: "点击让我小憩一下",
       statusTitle: "正在整理技能与记忆…",

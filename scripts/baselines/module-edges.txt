@@ -65,6 +65,7 @@ experience -> util
 fatal -> platform
 figures -> tools
 figures -> workspace
+git -> platform
 html_pdf -> platform
 http -> update
 image_compress -> llm_client
@@ -77,6 +78,7 @@ ipc -> doc_mentions
 ipc -> events
 ipc -> evolution_maintenance
 ipc -> figures
+ipc -> git
 ipc -> instance
 ipc -> llm_client
 ipc -> llm_complete

@@ -216,6 +216,8 @@ src-tauri/
                            #   `xlbbb-cn/skill` → .data/skills/ (+ its scripts/ references/
                            #   assets/); <app_data>/import-cache/ for offline listings
   src/workspace.rs         # hidden `<workspace>/.data` layout (paths + hidden attr)
+  src/git.rs               # git facts for the titlebar branch mark: `.git/HEAD` read
+                           #   directly (worktrees via `gitdir:`), branch list + `git switch`
   src/figures.rs           # assistant figures: `<workspace>/figures/*.png`,
                            #   PNG magic + slug validation, figure / mermaid
                            #   prompt blocks (`prompt_block_for(enhanced)`)

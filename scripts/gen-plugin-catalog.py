@@ -54,7 +54,7 @@ start_plugin stop_plugin reload_plugins clear_plugin_logs
 run_injection_probe
 stop_serve_process cancel_timer snooze_timer
 reveal_update_file open_release_page
-save_pasted_file import_workspace_paths create_workspace_folder
+save_pasted_file import_workspace_paths create_workspace_folder workspace_git_switch
 """.split()
 
 # Reads that need a hand-written arm (another plugin's id, or credentials).

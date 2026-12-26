@@ -3,6 +3,8 @@ import {
   invoke,
 } from "@tauri-apps/api/core";
 import type {
+  GitBranch,
+  GitHead,
   SavedFigure,
   WorkspaceFileEntry,
   WorkspaceFileRange,
@@ -31,6 +33,31 @@ export async function setWorkspaceDir(
 /** The workspaces the titlebar switcher offers, newest first. */
 export async function getWorkspaceHistory(): Promise<WorkspaceHistoryEntry[]> {
   return invoke("workspace_history_entries");
+}
+
+/**
+ * The branch (or detached commit) the workspace's git repository has checked
+ * out — the titlebar's branch mark. `null` when the workspace is not inside a
+ * git repository, and the titlebar then draws no mark at all.
+ */
+export async function getWorkspaceGitHead(): Promise<GitHead | null> {
+  return invoke("workspace_git_head");
+}
+
+/**
+ * The local branches the titlebar's branch switcher offers. Rejects when Git
+ * is unavailable or the folder is not a repository.
+ */
+export async function getWorkspaceGitBranches(): Promise<GitBranch[]> {
+  return invoke("workspace_git_branches");
+}
+
+/**
+ * Check out one local branch (`git switch`). Refused while a turn is
+ * streaming; a dirty working tree is Git's own error, surfaced verbatim.
+ */
+export async function switchWorkspaceGitBranch(branch: string): Promise<void> {
+  return invoke("workspace_git_switch", { branch });
 }
 
 /**
