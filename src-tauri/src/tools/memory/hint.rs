@@ -115,6 +115,11 @@ pub(in crate::tools::memory) struct HintCandidate {
 /// Lowest match tier a per-step note accepts (see [`build_round_memory_hint`]).
 pub(in crate::tools::memory) const ROUND_HINT_MIN_TIER: u32 = HINT_TAG_WEIGHT;
 
+/// Per-turn caps on per-step memory hints so a long tool loop cannot exhaust
+/// the entire matching corpus via `exclude_keys` cascades.
+pub const MAX_ROUND_HINT_TRIGGERS: u32 = 5;
+pub const MAX_ROUND_HINT_KEYS: usize = 8;
+
 /// Build the confidence-ranked hint for one user message.
 ///
 /// Read-only on purpose: this runs on the request path, so it never migrates an
@@ -181,7 +186,7 @@ pub(in crate::tools::memory) fn rank_hint_candidates(
     if query_tokens.is_empty() {
         return Vec::new();
     }
-    let query_ordered = tokenize_multi(query);
+    let query_raw_ordered = tokenize_raw_multi(query);
     let keywords = pick_hint_keywords(query_tokens, &candidates);
     if keywords.is_empty() {
         return Vec::new();
@@ -192,7 +197,7 @@ pub(in crate::tools::memory) fn rank_hint_candidates(
             let (score, tier) = hint_score(
                 &candidate.views,
                 &keywords,
-                &query_ordered,
+                &query_raw_ordered,
                 candidate.confidence,
             )?;
             candidate.score = score;
@@ -388,8 +393,8 @@ pub(in crate::tools::memory) fn hint_candidates(
             continue;
         };
         candidates.push(HintCandidate {
-            // A note's name is its `# key` heading (or the file stem).
-            title: one_line(&note.key, MEMORY_HINT_ITEM_CHARS),
+            // Prefer an optional `title:` line; fall back to `# key` / file stem.
+            title: one_line(&note.display_title, MEMORY_HINT_ITEM_CHARS),
             key: note.key.clone(),
             confidence: FILE_MEMORY_CONFIDENCE,
             importance: FILE_MEMORY_IMPORTANCE,
@@ -436,14 +441,11 @@ pub(in crate::tools::memory) fn scope_note_paths(
 pub(in crate::tools::memory) struct ScopeNote {
     /// The `# key` heading, or the file stem when the heading is missing.
     pub(in crate::tools::memory) key: String,
+    /// Optional human-readable `title:` line (shown in hints instead of the slug).
+    pub(in crate::tools::memory) title: Option<String>,
     pub(in crate::tools::memory) body: String,
     pub(in crate::tools::memory) tags: Vec<String>,
     /// The optional `aliases: a, b` line: other names for the same topic.
-    ///
-    /// The note's headings are English (the model names them), while a
-    /// message is often Chinese, and `TERM_GROUPS` only bridges general
-    /// vocabulary — a product term like "毛玻璃" met nothing. This line is
-    /// where the writer states that bridge for one note.
     pub(in crate::tools::memory) aliases: Vec<String>,
 }
 
@@ -453,8 +455,7 @@ impl ScopeNote {
     /// The one definition of a note's fields: the hint's cache and the
     /// on-demand `search` both build their views from here, so they cannot
     /// disagree about what counts as the note's name. `aliases` rank with
-    /// `tags` — a weaker hit than the heading, the same as an evolution
-    /// entry's `meta.aliases`.
+    /// `tags` — a weaker hit than the heading/title.
     pub(in crate::tools::memory) fn field_texts(&self) -> [String; 4] {
         let names = self
             .tags
@@ -465,19 +466,19 @@ impl ScopeNote {
             .join(" ");
         [
             self.key.clone(),
-            self.key.clone(),
+            self.title.clone().unwrap_or_else(|| self.key.clone()),
             names,
             self.body.clone(),
         ]
     }
 }
 
-/// Read one `user` / `repo` note: `# key`, free text, optional `tags: a, b`
-/// and `aliases: a, b` lines.
+/// Read one `user` / `repo` note: `# key`, optional `title:`, free text,
+/// optional `tags: a, b` and `aliases: a, b` lines.
 pub(in crate::tools::memory) fn read_scope_note(path: &Path) -> Option<ScopeNote> {
     let raw = fs::read_to_string(path).ok()?;
-    let (body, tags, aliases) = legacy_body(&raw);
-    let body = body.trim().to_string();
+    let parsed = parse_legacy_note(&raw);
+    let body = parsed.body.trim().to_string();
     if body.is_empty() {
         return None;
     }
@@ -493,21 +494,23 @@ pub(in crate::tools::memory) fn read_scope_note(path: &Path) -> Option<ScopeNote
         .to_string();
     Some(ScopeNote {
         key: heading.unwrap_or(stem),
+        title: parsed.title,
         body,
-        tags,
-        aliases,
+        tags: parsed.tags,
+        aliases: parsed.aliases,
     })
 }
 
 /// One parsed `user` / `repo` note plus the views its fields tokenize to.
 pub(in crate::tools::memory) struct CachedNote {
-    /// File identity, validated the same way the entry cache does it: a rewrite
-    /// changes the length, an edit changes the mtime, so a note on disk is never
-    /// served stale.
     pub(in crate::tools::memory) length: u64,
     pub(in crate::tools::memory) modified: Option<std::time::SystemTime>,
     /// The `# key` heading, or the file stem when the heading is missing.
     pub(in crate::tools::memory) key: String,
+    /// Optional `title:` line, falling back to `key`.
+    pub(in crate::tools::memory) display_title: String,
+    /// Collapsed single-line body summary for cached `search` rendering.
+    pub(in crate::tools::memory) summary: String,
     pub(in crate::tools::memory) views: Arc<EntryViews>,
 }
 
@@ -517,11 +520,6 @@ pub(in crate::tools::memory) fn note_cache() -> &'static Mutex<HashMap<PathBuf, 
 }
 
 /// Read one note through the cache, parsing it only when it changed.
-///
-/// `scan_entries` has always done this for the hot entries; the notes did not,
-/// so *every* user message re-read, re-split and re-tokenized every note — the
-/// one cost on the request path that grew without a bound, on a set that already
-/// outnumbers the entries.
 pub(in crate::tools::memory) fn cached_scope_note(path: &Path) -> Option<Arc<CachedNote>> {
     let metadata = fs::metadata(path).ok()?;
     if !metadata.is_file() {
@@ -544,11 +542,14 @@ pub(in crate::tools::memory) fn cached_scope_note(path: &Path) -> Option<Arc<Cac
         return None;
     };
     let views = Arc::new(EntryViews::from_texts(note.field_texts()));
-    let ScopeNote { key, .. } = note;
+    let summary = one_line(&note.body, EVOLUTION_SUMMARY_MAX);
+    let display_title = note.title.unwrap_or_else(|| note.key.clone());
     let cached = Arc::new(CachedNote {
         length,
         modified,
-        key,
+        key: note.key,
+        display_title,
+        summary,
         views,
     });
     cache.insert(path.to_path_buf(), Arc::clone(&cached));
@@ -662,7 +663,7 @@ pub(in crate::tools::memory) fn entry_field_texts(entry: &EvolutionEntry) -> [St
 pub(in crate::tools::memory) fn hint_score(
     views: &EntryViews,
     keywords: &HashSet<String>,
-    query_ordered: &[String],
+    query_raw_ordered: &[String],
     confidence: u32,
 ) -> Option<(u32, u32)> {
     let Some(hit) = keyword_match(&views.fields, keywords) else {
@@ -671,11 +672,7 @@ pub(in crate::tools::memory) fn hint_score(
     if !hit.is_credible() {
         return None;
     }
-    let mut name_tokens: Vec<String> =
-        Vec::with_capacity(views.multi[0].len() + views.multi[1].len());
-    name_tokens.extend(views.multi[0].iter().cloned());
-    name_tokens.extend(views.multi[1].iter().cloned());
-    let phrase = phrase_match(&name_tokens, query_ordered);
+    let phrase = phrase_match(&views.raw_name, query_raw_ordered);
     let score = hit.tier * HINT_TIER_SCORE
         + hit.hits.min(HINT_HIT_SCORE_CAP) as u32 * HINT_HIT_SCORE
         + if phrase { HINT_PHRASE_SCORE } else { 0 }
@@ -751,14 +748,11 @@ pub(in crate::tools::memory) fn field_weights() -> [f32; 4] {
 pub(in crate::tools::memory) fn relevance(
     scored: &ScoredEntry,
     keywords: &HashSet<String>,
-    query_ordered: &[String],
+    query_raw_ordered: &[String],
     corpus: &CorpusStats,
 ) -> (f32, bool) {
     let fields = &scored.views.multi;
     let weights = field_weights();
-    let mut name_tokens: Vec<String> = Vec::with_capacity(fields[0].len() + fields[1].len());
-    name_tokens.extend(fields[0].iter().cloned());
-    name_tokens.extend(fields[1].iter().cloned());
     let doc_len: usize = fields.iter().map(Vec::len).sum();
 
     let mut score = 0.0f32;
@@ -780,7 +774,7 @@ pub(in crate::tools::memory) fn relevance(
     }
     score /= 1.0 + (doc_len as f32 / corpus.avg_len);
 
-    let phrase = phrase_match(&name_tokens, query_ordered);
+    let phrase = phrase_match(&scored.views.raw_name, query_raw_ordered);
     if phrase {
         score += PHRASE_BONUS;
     }
@@ -816,7 +810,7 @@ pub(in crate::tools::memory) fn rank_keyword_matches(
     query: &str,
 ) -> Vec<(KeywordMatch, ScoredEntry)> {
     let keywords = hint_keywords(query);
-    let query_ordered = tokenize_multi(query);
+    let query_raw_ordered = tokenize_raw_multi(query);
     if keywords.is_empty() {
         return Vec::new();
     }
@@ -825,7 +819,7 @@ pub(in crate::tools::memory) fn rank_keyword_matches(
         .into_iter()
         .filter_map(|scored| {
             let mut hit = keyword_match(&scored.views.fields, &keywords)?;
-            let (score, phrase) = relevance(&scored, &keywords, &query_ordered, &corpus);
+            let (score, phrase) = relevance(&scored, &keywords, &query_raw_ordered, &corpus);
             hit.score = score;
             hit.phrase = phrase;
             Some((hit, scored))
@@ -965,26 +959,19 @@ pub(in crate::tools::memory) fn render_note_matches(
     }
 
     let mut hits: Vec<NoteHit> = Vec::new();
-    for path in scope_note_paths(workspace_dir, scope) {
-        let Some(note) = read_scope_note(&path) else {
+    let note_paths = scope_note_paths(workspace_dir, scope);
+    for path in &note_paths {
+        let Some(note) = cached_scope_note(path) else {
             continue;
         };
-        // A note's name is its `# key` heading, so it ranks as a title hit.
-        // The fields come from `ScopeNote::field_texts`, the same definition
-        // the hint's cache uses, so a note the hint matched is one `search`
-        // finds too.
-        let texts = note.field_texts();
-        let fields: [Vec<String>; 4] = std::array::from_fn(|index| tokenize(&texts[index]));
-        let Some(hit) = keyword_match(&fields, &keywords) else {
+        let Some(hit) = keyword_match(&note.views.fields, &keywords) else {
             continue;
         };
-        let ScopeNote { key, body, .. } = note;
         hits.push(NoteHit {
-            key,
-            summary: one_line(&body, EVOLUTION_SUMMARY_MAX),
-            time: fs::metadata(&path)
-                .and_then(|meta| meta.modified())
-                .ok()
+            key: note.key.clone(),
+            summary: note.summary.clone(),
+            time: note
+                .modified
                 .map(chrono::DateTime::<chrono::Utc>::from),
             label: hit.tier_label(),
             tier: hit.tier,

@@ -3395,6 +3395,11 @@ pub(crate) async fn run_chat_turn(
     // The per-step pointer for the next request (rebuilt after every tool
     // round, request-only — see `CONTEXT_MEMORY_STEP_MARKER`).
     let mut step_memory_note: Option<String> = None;
+    // Caps and dedupe state so a long tool loop cannot drain the entire memory
+    // corpus into `trace.injected` via repeated `exclude_keys` queries.
+    let mut round_hint_triggers: u32 = 0;
+    let mut round_hint_keys_added: usize = 0;
+    let mut last_round_hint_query = String::new();
 
     // Skills loaded dynamically during this turn (the model can request the
     // same skill again in a later tool-call round of the same turn).
@@ -4423,26 +4428,39 @@ nudges={goal_nudges}, unfinished={unfinished}"
         // never looked up. Ask again here, on this step's own state, and let
         // the answer ride at the very tail of the next request.
         step_memory_note = None;
-        if memory_hint_enabled {
+        if memory_hint_enabled
+            && round_hint_triggers < crate::tools::memory::MAX_ROUND_HINT_TRIGGERS
+            && round_hint_keys_added < crate::tools::memory::MAX_ROUND_HINT_KEYS
+        {
             let mut parts: Vec<String> = Vec::new();
             for step in &trace.steps[steps_before..] {
-                parts.push(step.tool.clone());
-                if !step.ok && !step.summary.is_empty() {
-                    parts.push(step.summary.clone());
+                // Only failed steps carry actionable error text; a passing
+                // generic tool name (`run_shell`, `file_actions`) would keep
+                // pulling unrelated entries out of the corpus.
+                if !step.ok {
+                    parts.push(step.tool.clone());
+                    if !step.summary.is_empty() {
+                        parts.push(step.summary.clone());
+                    }
                 }
             }
-            parts.extend(crate::tools::todos::unresolved_titles(
+            let unresolved = crate::tools::todos::unresolved_titles(
                 &trace_workspace_dir,
                 &session_id,
                 3,
-            ));
-            if !parts.is_empty() {
+            );
+            parts.extend(unresolved);
+            let step_query = parts.join(" ");
+            if !parts.is_empty() && step_query != last_round_hint_query {
+                last_round_hint_query = step_query.clone();
                 if let Some(hint) = crate::tools::memory::build_round_memory_hint(
                     &trace_workspace_dir,
-                    &parts.join(" "),
+                    &step_query,
                     &trace.injected,
                     config.self_evolution_mode,
                 ) {
+                    round_hint_triggers += 1;
+                    round_hint_keys_added += hint.keys.len();
                     step_memory_note = Some(hint.text.clone());
                     trace.note_keys(&hint.keys);
                     log_event(

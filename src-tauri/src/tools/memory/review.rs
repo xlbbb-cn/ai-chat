@@ -100,6 +100,41 @@ pub fn pending_review_count(workspace_dir: &Path) -> usize {
     pending_reviews(workspace_dir).len()
 }
 
+/// Remove only the specified `(session_id, turn_id)` entries from the queue,
+/// preserving items that were not shown or not yet reviewed in this pass.
+/// Deletes the file when empty. Returns how many items were removed.
+pub fn remove_reviews(workspace_dir: &Path, done: &[(String, String)]) -> usize {
+    if done.is_empty() {
+        return 0;
+    }
+    let path = review_queue_path(workspace_dir);
+    let lines = read_review_lines(&path);
+    if lines.is_empty() {
+        return 0;
+    }
+    let before = lines.len();
+    let kept: Vec<String> = lines
+        .into_iter()
+        .filter(|raw| {
+            serde_json::from_str::<ReviewItem>(raw)
+                .map(|queued| {
+                    !done
+                        .iter()
+                        .any(|(s, t)| s == &queued.session_id && t == &queued.turn_id)
+                })
+                .unwrap_or(false)
+        })
+        .collect();
+    let removed = before.saturating_sub(kept.len());
+    if kept.is_empty() {
+        let _ = fs::remove_file(&path);
+    } else if removed > 0 {
+        let body = format!("{}\n", kept.join("\n"));
+        let _ = crate::workspace::write_atomic(&path, body.as_bytes());
+    }
+    removed
+}
+
 /// Clear the queue — called when a maintenance pass completes.
 pub fn clear_review_queue(workspace_dir: &Path) {
     let _ = fs::remove_file(review_queue_path(workspace_dir));

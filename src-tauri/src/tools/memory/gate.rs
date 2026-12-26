@@ -39,6 +39,17 @@ const GATE_ANCHOR_MIN_CONFIDENCE: u32 = 4;
 /// `None` = admit. `Some(reason)` = refuse, and the reason names the anchor the
 /// candidate would bury so the writer can merge into it instead.
 pub fn check_evolution_candidate(workspace_dir: &Path, entry: &EvolutionEntry) -> Option<String> {
+    check_evolution_candidate_excluding(workspace_dir, entry, None)
+}
+
+/// Variant that excludes a key about to be deleted (e.g. a `conflict: true`
+/// replacement) so the gate evaluates the real post-write state before the old
+/// record is removed.
+pub(in crate::tools::memory) fn check_evolution_candidate_excluding(
+    workspace_dir: &Path,
+    entry: &EvolutionEntry,
+    exclude_key: Option<&str>,
+) -> Option<String> {
     // A low-trust entry is never injected (`hint_candidates` skips it), so it
     // cannot take a slot from anything.
     if entry.meta.confidence <= LOW_TRUST_CONFIDENCE {
@@ -47,7 +58,10 @@ pub fn check_evolution_candidate(workspace_dir: &Path, entry: &EvolutionEntry) -
     if entry.meta.key == MAINTENANCE_PROGRESS_KEY {
         return None;
     }
-    let anchors = gate_anchors(workspace_dir);
+    let anchors: Vec<(String, String)> = gate_anchors(workspace_dir)
+        .into_iter()
+        .filter(|(_, key)| exclude_key != Some(key.as_str()))
+        .collect();
     if anchors.is_empty() {
         return None;
     }
@@ -73,7 +87,9 @@ pub fn check_evolution_candidate(workspace_dir: &Path, entry: &EvolutionEntry) -
     // The corpus as a reader sees it today, minus the row this write replaces:
     // updating an entry is not adding one.
     let mut baseline = hint_candidates(workspace_dir, true);
-    baseline.retain(|existing| existing.key != candidate.key);
+    baseline.retain(|existing| {
+        existing.key != candidate.key && exclude_key != Some(existing.key.as_str())
+    });
     let mut with_candidate = baseline.clone();
     with_candidate.push(candidate.clone());
 

@@ -170,20 +170,85 @@ pub(in crate::tools::memory) fn one_line(text: &str, max: usize) -> String {
 }
 
 /// First sentence (EN or CJK punctuation), used as a fallback title.
+///
+/// Strips leading Markdown markers (`## `, `- `, `> `, numbered prefixes) and
+/// skips dots inside code spans, filenames (`memory.rs`) or version strings
+/// (`v3.17.0`), so a heading like ``## 计划：`memory.rs` 的搜索`` never gets
+/// truncated into ``## 计划：`memory.``.
 pub(in crate::tools::memory) fn first_sentence(text: &str) -> String {
-    let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let first_line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("```"))
+        .unwrap_or("");
+    let cleaned = strip_leading_markdown(first_line);
+    let flat: String = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.is_empty() {
         return String::new();
     }
+    let bytes = flat.as_bytes();
+    let mut in_backtick = false;
     for (index, ch) in flat.char_indices() {
-        if matches!(ch, '。' | '！' | '？' | '.' | '!' | '?') {
-            let candidate = &flat[..index + ch.len_utf8()];
+        if ch == '`' {
+            in_backtick = !in_backtick;
+            continue;
+        }
+        if in_backtick {
+            continue;
+        }
+        let is_cjk_end = matches!(ch, '。' | '！' | '？');
+        let is_ascii_end = matches!(ch, '.' | '!' | '?') && {
+            let next_idx = index + ch.len_utf8();
+            let next = bytes.get(next_idx).copied();
+            // Only end a sentence on whitespace or end-of-line: never inside
+            // `memory.rs`, `v3.17.0`, `foo.bar` or `https://...`.
+            next.is_none() || next.map(|b| b.is_ascii_whitespace()).unwrap_or(false)
+        };
+        if is_cjk_end || is_ascii_end {
+            let candidate = flat[..index + ch.len_utf8()].trim();
             if candidate.chars().count() >= 12 {
-                return truncate_with_ellipsis(candidate.trim(), EVOLUTION_TITLE_MAX);
+                return truncate_with_ellipsis(candidate, EVOLUTION_TITLE_MAX);
             }
         }
     }
     truncate_with_ellipsis(flat.trim(), EVOLUTION_TITLE_MAX)
+}
+
+/// Remove leading Markdown heading / blockquote / list prefixes from one line.
+pub(in crate::tools::memory) fn strip_leading_markdown(line: &str) -> &str {
+    let mut s = line.trim();
+    // Headings (`# `, `## `, …)
+    let without_hashes = s.trim_start_matches('#');
+    if without_hashes.len() < s.len() && without_hashes.starts_with(' ') {
+        s = without_hashes.trim_start();
+    }
+    // Blockquotes / bullets
+    loop {
+        if let Some(rest) = s
+            .strip_prefix("> ")
+            .or_else(|| s.strip_prefix("- "))
+            .or_else(|| s.strip_prefix("* "))
+            .or_else(|| s.strip_prefix("• "))
+            .or_else(|| s.strip_prefix("+ "))
+        {
+            s = rest.trim_start();
+            continue;
+        }
+        break;
+    }
+    // Numbered list (`1. `, `2) `)
+    let digits_len = s.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digits_len > 0 {
+        let rest = &s[digits_len..];
+        if let Some(after) = rest
+            .strip_prefix(". ")
+            .or_else(|| rest.strip_prefix(") "))
+            .or_else(|| rest.strip_prefix("、"))
+        {
+            s = after.trim_start();
+        }
+    }
+    s.trim()
 }
 
 /// Lower-cased alphanumeric + CJK text, used for identity comparisons.
@@ -272,7 +337,8 @@ pub(in crate::tools::memory) const TOKEN_STOPWORDS: &[&str] = &[
 /// The tokens are kept verbatim (stemming a two-letter word can only damage
 /// it), and indexing and querying both come through here, so they always agree.
 pub(in crate::tools::memory) const SHORT_TOKEN_ALLOWLIST: &[&str] = &[
-    "ai", "cd", "ci", "db", "fs", "id", "io", "js", "os", "ts", "ui", "ux", "vm", "ws",
+    "ai", "cd", "ci", "db", "fs", "gh", "go", "id", "io", "ip", "js", "kv", "md", "os", "pr",
+    "ps", "py", "rg", "sh", "ts", "ui", "ux", "vm", "ws",
 ];
 
 /// Words that mean the same thing across the two languages this workspace mixes.
@@ -317,7 +383,7 @@ pub(in crate::tools::memory) const TERM_GROUPS: &[&[&str]] = &[
     &["session", "会话"],
     &["turn", "轮次"],
     &["cache", "缓存"],
-    &["config", "配置"],
+    &["config", "configuration", "配置"],
     &["error", "错误"],
     &["fix", "修复"],
     &["review", "审查", "评审"],
@@ -361,33 +427,39 @@ pub(in crate::tools::memory) const TERM_GROUPS: &[&[&str]] = &[
     &["parse", "解析"],
 ];
 
-/// The other words in `TERM_GROUPS` that mean the same thing, if any.
-pub(in crate::tools::memory) fn term_aliases(lower: &str) -> Option<&'static [&'static str]> {
-    static INDEX: std::sync::OnceLock<HashMap<&'static str, Vec<&'static str>>> =
-        std::sync::OnceLock::new();
+/// Map one lowercased word to its `TERM_GROUPS` index, if any.
+pub(in crate::tools::memory) fn term_group_id(lower: &str) -> Option<usize> {
+    static INDEX: std::sync::OnceLock<HashMap<&'static str, usize>> = std::sync::OnceLock::new();
     let index = INDEX.get_or_init(|| {
-        let mut index: HashMap<&'static str, Vec<&'static str>> = HashMap::new();
-        for group in TERM_GROUPS {
+        let mut index: HashMap<&'static str, usize> = HashMap::new();
+        for (id, group) in TERM_GROUPS.iter().enumerate() {
             for &term in *group {
-                let bucket = index.entry(term).or_default();
-                for &other in *group {
-                    if other != term {
-                        bucket.push(other);
-                    }
-                }
+                index.insert(term, id);
             }
         }
         index
     });
-    index.get(lower).map(Vec::as_slice)
+    index.get(lower).copied()
+}
+
+/// Canonical token for a `TERM_GROUPS` group: the group's first ASCII member,
+/// normalized through `push_token` (so `memory` and `记忆` both collapse to one
+/// token, preventing double-counting and false single-word phrase matches).
+pub(in crate::tools::memory) fn term_group_canonical(id: usize) -> String {
+    let group = TERM_GROUPS[id];
+    let head = group.iter().find(|term| term.is_ascii()).copied().unwrap_or(group[0]);
+    let mut out = Vec::with_capacity(1);
+    push_token(&mut out, head);
+    out.pop().unwrap_or_else(|| head.to_string())
 }
 
 /// One tokenizer for every matcher: lowercased, cut at real word boundaries by
-/// jieba (so CJK stops being overlapping bigrams), English stemmed (Snowball,
-/// so `building`/`built` meet `build`), stopwords dropped, sorted and deduped.
+/// jieba, English stemmed (Snowball), stopwords dropped, bilingual synonyms
+/// mapped to one canonical concept per `TERM_GROUPS` entry, sorted and deduped.
 ///
-/// The hint, `search` and the cluster/dedupe paths all go through this one
-/// function, so they cannot disagree on what a "word" is again.
+/// Using one canonical token per concept ensures `"记忆召回"` produces 2 tokens
+/// instead of 5, and a single word `"build"` never expands into a fake 2-token
+/// phrase match.
 pub(in crate::tools::memory) fn tokenize(text: &str) -> Vec<String> {
     let mut tokens = tokenize_multi(text);
     tokens.sort();
@@ -395,8 +467,8 @@ pub(in crate::tools::memory) fn tokenize(text: &str) -> Vec<String> {
     tokens
 }
 
-/// `tokenize` but keeping repeats, only for the relevance scorer which must
-/// count how often a word occurs (`tf`). Everything else wants the deduped set.
+/// `tokenize` keeping repeats (one canonical concept token per occurrence),
+/// used by the TF-IDF scorer's `tf` and length normalizer.
 pub(in crate::tools::memory) fn tokenize_multi(text: &str) -> Vec<String> {
     let mut tokens: Vec<String> = Vec::new();
     for token in jieba().tokenize(text, TokenizeMode::Default, true) {
@@ -405,12 +477,29 @@ pub(in crate::tools::memory) fn tokenize_multi(text: &str) -> Vec<String> {
             continue;
         }
         let lower = word.to_lowercase();
-        push_token(&mut tokens, &lower);
-        if let Some(aliases) = term_aliases(&lower) {
-            for alias in aliases {
-                push_token(&mut tokens, alias);
-            }
+        if TOKEN_STOPWORDS.contains(&lower.as_str()) {
+            continue;
         }
+        if let Some(group_id) = term_group_id(&lower) {
+            tokens.push(term_group_canonical(group_id));
+        } else {
+            push_token(&mut tokens, &lower);
+        }
+    }
+    tokens
+}
+
+/// Raw ordered tokens **without** `TERM_GROUPS` concept expansion, used by
+/// `phrase_match` so a single word can never match a synthetic bigram.
+pub(in crate::tools::memory) fn tokenize_raw_multi(text: &str) -> Vec<String> {
+    let mut tokens: Vec<String> = Vec::new();
+    for token in jieba().tokenize(text, TokenizeMode::Default, true) {
+        let word = token.word.trim();
+        if word.is_empty() || !word.chars().any(|ch| ch.is_alphanumeric()) {
+            continue;
+        }
+        let lower = word.to_lowercase();
+        push_token(&mut tokens, &lower);
     }
     tokens
 }
@@ -479,14 +568,33 @@ pub(in crate::tools::memory) fn split_front_matter(content: &str) -> Option<(&st
     Some((frontmatter, body))
 }
 
-/// Strip the legacy `# key` heading and the trailing `tags: a, b` /
-/// `aliases: a, b` lines.
-///
-/// Returns `(body, tags, aliases)`. The alias line is the note's own way to
-/// name its topic in other words — the file-backed twin of an evolution
-/// entry's `meta.aliases` — so it must be read back out here, not dropped.
-pub(in crate::tools::memory) fn legacy_body(raw: &str) -> (String, Vec<String>, Vec<String>) {
+/// Parsed metadata and body of a legacy (`# key` + free text) memory note.
+#[derive(Debug, Default)]
+pub(in crate::tools::memory) struct LegacyNote {
+    pub(in crate::tools::memory) title: Option<String>,
+    pub(in crate::tools::memory) body: String,
+    pub(in crate::tools::memory) tags: Vec<String>,
+    pub(in crate::tools::memory) aliases: Vec<String>,
+}
+
+/// Strip a metadata line prefix case-insensitively, accepting ASCII `:` or full-width `：`.
+fn strip_meta_prefix<'a>(line: &'a str, label: &str) -> Option<&'a str> {
+    let (prefix, rest) = line
+        .split_once(':')
+        .or_else(|| line.split_once('：'))?;
+    if prefix.trim().eq_ignore_ascii_case(label) {
+        Some(rest.trim())
+    } else {
+        None
+    }
+}
+
+/// Parse a legacy note: leading `# key`, optional `title:` line, body text, and
+/// trailing `tags: a, b` / `aliases: a, b` lines (case-insensitive, ASCII or
+/// full-width colon).
+pub(in crate::tools::memory) fn parse_legacy_note(raw: &str) -> LegacyNote {
     let mut lines: Vec<&str> = raw.lines().collect();
+    let mut title: Option<String> = None;
     let mut tags: Vec<String> = Vec::new();
     let mut aliases: Vec<String> = Vec::new();
 
@@ -494,9 +602,16 @@ pub(in crate::tools::memory) fn legacy_body(raw: &str) -> (String, Vec<String>, 
         let trimmed = first.trim();
         if trimmed.is_empty() || trimmed.starts_with("# ") {
             lines.remove(0);
-        } else {
-            break;
+            continue;
         }
+        if let Some(rest) = strip_meta_prefix(trimmed, "title") {
+            if !rest.is_empty() {
+                title = Some(rest.to_string());
+            }
+            lines.remove(0);
+            continue;
+        }
+        break;
     }
     while let Some(last) = lines.last() {
         let trimmed = last.trim();
@@ -504,20 +619,40 @@ pub(in crate::tools::memory) fn legacy_body(raw: &str) -> (String, Vec<String>, 
             lines.pop();
             continue;
         }
-        if let Some(rest) = trimmed.strip_prefix("tags:") {
+        if let Some(rest) = strip_meta_prefix(trimmed, "tags") {
             tags = split_tag_list(rest);
             lines.pop();
             continue;
         }
-        if let Some(rest) = trimmed.strip_prefix("aliases:") {
+        if let Some(rest) = strip_meta_prefix(trimmed, "aliases") {
             aliases = split_tag_list(rest);
+            lines.pop();
+            continue;
+        }
+        if let Some(rest) = strip_meta_prefix(trimmed, "title") {
+            if title.is_none() && !rest.is_empty() {
+                title = Some(rest.to_string());
+            }
             lines.pop();
             continue;
         }
         break;
     }
 
-    (lines.join("\n").trim().to_string(), tags, aliases)
+    LegacyNote {
+        title,
+        body: lines.join("\n").trim().to_string(),
+        tags,
+        aliases,
+    }
+}
+
+/// Strip the legacy `# key` heading and the trailing `tags: a, b` /
+/// `aliases: a, b` lines.
+#[allow(dead_code)]
+pub(in crate::tools::memory) fn legacy_body(raw: &str) -> (String, Vec<String>, Vec<String>) {
+    let parsed = parse_legacy_note(raw);
+    (parsed.body, parsed.tags, parsed.aliases)
 }
 
 /// `a, b, c` → `["a", "b", "c"]`: the one reader of a `tags:` / `aliases:`
@@ -550,9 +685,9 @@ pub fn parse_evolution_entry(path: &Path) -> Option<EvolutionEntry> {
         .unwrap_or("fact")
         .to_string();
 
-    if let Some((frontmatter, body)) = split_front_matter(&raw) {
-        if let Ok(meta) = serde_yaml::from_str::<EvolutionMeta>(frontmatter) {
-            if !meta.key.trim().is_empty() {
+    let fallback_raw = if let Some((frontmatter, body)) = split_front_matter(&raw) {
+        match serde_yaml::from_str::<EvolutionMeta>(frontmatter) {
+            Ok(meta) if !meta.key.trim().is_empty() => {
                 let body = body.trim().to_string();
                 let summary = one_line(&body, EVOLUTION_SUMMARY_MAX);
                 let title = if meta.title.trim().is_empty() {
@@ -589,16 +724,37 @@ pub fn parse_evolution_entry(path: &Path) -> Option<EvolutionEntry> {
                     path: Some(path.to_path_buf()),
                 });
             }
+            Ok(_) => {
+                eprintln!(
+                    "warning: evolution memory '{}' has empty key in front matter; falling back to body only",
+                    path.display()
+                );
+                body
+            }
+            Err(err) => {
+                eprintln!(
+                    "warning: failed to parse YAML front matter of '{}': {err}; falling back to body only",
+                    path.display()
+                );
+                body
+            }
         }
-    }
+    } else {
+        raw.as_str()
+    };
 
     // Legacy format: `# <key>\n\n<content>\ntags: a, b`.
-    let (body, tags, aliases) = legacy_body(&raw);
+    // When front matter was present but invalid, only its body is parsed so
+    // raw YAML lines never leak into `entry.body`.
+    let parsed = parse_legacy_note(fallback_raw);
+    let body = parsed.body;
+    let tags = parsed.tags;
+    let aliases = parsed.aliases;
     if body.is_empty() {
         return None;
     }
-    let is_auto = file_key.starts_with("conclusion-");
-    let title = first_sentence(&body);
+    let is_auto = file_key.starts_with("conclusion-") || file_key.starts_with("auto-");
+    let title = parsed.title.unwrap_or_else(|| first_sentence(&body));
     let summary = one_line(&body, EVOLUTION_SUMMARY_MAX);
     Some(EvolutionEntry {
         meta: EvolutionMeta {
@@ -608,7 +764,7 @@ pub fn parse_evolution_entry(path: &Path) -> Option<EvolutionEntry> {
             kind: "fact".to_string(),
             tags,
             importance: if is_auto { 1 } else { 3 },
-            confidence: 3,
+            confidence: if is_auto { 2 } else { 3 },
             contradictions: 0,
             last_conflict: None,
             last_conflict_at: None,

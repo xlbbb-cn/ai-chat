@@ -202,20 +202,42 @@ pub(in crate::tools) async fn handle_memory_tool(
                     return "Error: 'query' is required for memory search.".to_string();
                 }
 
-                // ── In-memory search ──
+                // ── In-memory search (concept tokens + substring fallback) ──
                 let query_lower = query.to_lowercase();
+                let query_concepts = hint_keywords(&query);
                 let in_memory_matches: Vec<&serde_json::Value> = session_mem
                     .values()
                     .filter(|entry| {
-                        let key_match = entry["key"]
-                            .as_str()
-                            .map(|k| k.to_lowercase().contains(&query_lower))
-                            .unwrap_or(false);
-                        let content_match = entry["content"]
-                            .as_str()
-                            .map(|c| c.to_lowercase().contains(&query_lower))
-                            .unwrap_or(false);
-                        key_match || content_match
+                        let key_str = entry["key"].as_str().unwrap_or("");
+                        let content_str = entry["content"].as_str().unwrap_or("");
+                        let tags_str = entry["tags"]
+                            .as_array()
+                            .map(|items| {
+                                items
+                                    .iter()
+                                    .filter_map(|v| v.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(" ")
+                            })
+                            .unwrap_or_default();
+                        let substr_match = key_str.to_lowercase().contains(&query_lower)
+                            || content_str.to_lowercase().contains(&query_lower)
+                            || tags_str.to_lowercase().contains(&query_lower);
+                        if substr_match {
+                            return true;
+                        }
+                        if query_concepts.is_empty() {
+                            return false;
+                        }
+                        let fields = [
+                            tokenize(key_str),
+                            Vec::new(),
+                            tokenize(&tags_str),
+                            tokenize(content_str),
+                        ];
+                        keyword_match(&fields, &query_concepts)
+                            .map(|hit| hit.is_credible())
+                            .unwrap_or(false)
                     })
                     .collect();
 
@@ -304,6 +326,7 @@ pub(in crate::tools) async fn handle_memory_tool(
             &content,
             &query,
             &tags,
+            &aliases,
             workspace_dir,
             mission_id,
             session_id,
@@ -323,8 +346,14 @@ pub(in crate::tools) async fn handle_memory_tool(
                 let safe_key = safe_memory_key(&key);
                 let file_path = memory_root.join(format!("{}.md", safe_key));
 
+                let title = args["title"].as_str().unwrap_or("").trim();
+                let title_line = if title.is_empty() {
+                    String::new()
+                } else {
+                    format!("title: {title}\n\n")
+                };
                 // The trailing `tags:` / `aliases:` lines are read back by
-                // `legacy_body`, which strips them from the bottom up and
+                // `parse_legacy_note`, which strips them from the bottom up and
                 // stops at the first line that is neither — so they must be
                 // the last lines, in either order.
                 let trailing_line = |label: &str, items: &[String]| -> String {
@@ -333,7 +362,7 @@ pub(in crate::tools) async fn handle_memory_tool(
                         .unwrap_or_default()
                 };
                 let file_content = format!(
-                    "# {key}\n\n{content}{}{}\n",
+                    "# {key}\n\n{title_line}{content}{}{}\n",
                     trailing_line("tags", &tags),
                     trailing_line("aliases", &aliases)
                 );
@@ -563,6 +592,7 @@ pub(in crate::tools::memory) fn handle_evolution_scope(
     content: &str,
     query: &str,
     tags: &[String],
+    aliases: &[String],
     workspace_dir: &Path,
     mission_id: Option<&str>,
     session_id: Option<&str>,
@@ -596,7 +626,7 @@ pub(in crate::tools::memory) fn handle_evolution_scope(
                 confirm: true,
             };
 
-            match upsert_evolution_entry_trusted(
+            match upsert_evolution_entry_trusted_with_aliases(
                 workspace_dir,
                 key,
                 content,
@@ -605,6 +635,7 @@ pub(in crate::tools::memory) fn handle_evolution_scope(
                 importance,
                 pinned,
                 tags,
+                aliases,
                 merge,
                 trust,
             ) {
@@ -634,6 +665,7 @@ pub(in crate::tools::memory) fn handle_evolution_scope(
                         "title": outcome.entry.display_title(),
                         "kind": outcome.entry.meta.kind,
                         "tags": outcome.entry.meta.tags,
+                        "aliases": outcome.entry.meta.aliases,
                         "importance": outcome.entry.meta.importance,
                         "confidence": outcome.entry.meta.confidence,
                         "confidence_before": outcome.confidence_before,
@@ -778,21 +810,15 @@ pub(in crate::tools::memory) fn handle_evolution_scope(
                 };
             }
 
-            // Only a credible hit counts as usage: a stray common word that
-            // merely appears somewhere in the prose must not rank the entry up
-            // over time (`uses` feeds `score_evolution_entry`). And only the
-            // ones the reply actually lists: a broad query with forty credible
-            // matches used to rank all forty up, though the model could read
-            // at most the twelve the render shows — the rest were never
-            // reached, so counting them made `uses` measure query breadth, not
-            // use.
+            // Only explicit `get` increments `uses`: counting `search` result
+            // listings turned broad queries into self-reinforcing popularity
+            // and refreshed `last_used_at` on noise entries (preventing decay
+            // and shielding `auto-*` entries from `forgettable()`).
             let credible: Vec<String> = matches
                 .iter()
                 .filter(|(hit, _)| hit.is_credible())
                 .map(|(_, scored)| scored.entry.meta.key.clone())
                 .collect();
-            let shown = credible.len().min(EVOLUTION_SEARCH_MAX_MATCHES);
-            bump_uses(workspace_dir, &credible[..shown]);
 
             // Count what the render lists: the folded weak line is a pointer,
             // not one of the answers.

@@ -239,7 +239,7 @@ pub fn get_all_tools(
                             } else {
                                 json!(["add", "get", "list", "search", "delete"])
                             },
-                            "description": "'add' stores or updates an entry, 'get' fetches by key, 'list' lists entries (ranked), 'search' finds by content (newest first), 'delete' removes one, 'consolidate' folds a large evolution cluster into a skill archive."
+                            "description": "'add' stores or updates an entry, 'get' fetches by key, 'list' lists entries (ranked), 'search' finds by content (relevance first: TF-IDF + phrase + tier, then experience and recency), 'delete' removes one, 'consolidate' folds a large evolution cluster into a skill archive."
                         },
                         "scope": {
                             "type": "string",
@@ -256,7 +256,7 @@ pub fn get_all_tools(
                         },
                         "key": {
                             "type": "string",
-                            "description": "Unique key (required for add/get/delete); a short descriptive slug like 'api-keys'. Re-adding the same key updates the entry and raises its evidence and confidence (one confirmation each)."
+                            "description": "Unique key (required for add/get/delete); a short descriptive kebab-case slug like 'python-default' (no ellipsis, no progress words like 'done'/'已完成'). Re-adding the same key updates the entry and raises its evidence and confidence (one confirmation each)."
                         },
                         "content": {
                             "type": "string",
@@ -264,7 +264,7 @@ pub fn get_all_tools(
                         },
                         "title": {
                             "type": "string",
-                            "description": "Evolution: one-line title for compact rendering (max ~100 chars)."
+                            "description": "One-line title for compact hint rendering (aim for <= 48 chars so it is never truncated; supported by evolution, user and repo)."
                         },
                         "kind": {
                             "type": "string",
@@ -307,7 +307,11 @@ pub fn get_all_tools(
                         "aliases": {
                             "type": "array",
                             "items": { "type": "string" },
-                            "description": "user/repo 'add': other names for the same note, especially the Chinese term a user would type for an English key (e.g. ['毛玻璃', '云母'] for 'acrylic-vibrancy'). They match like tags: weaker than the key, and they are what lets a Chinese message find an English-named note."
+                            "description": "user/repo/evolution 'add': other names for the same entry, especially the Chinese term a user would type for an English key (e.g. ['毛玻璃', '云母'] for 'acrylic-vibrancy'). They match like tags: weaker than the key/title, and they let a Chinese message find an English-named note."
+                        },
+                        "exploration": {
+                            "type": "boolean",
+                            "description": "Evolution maintenance only: marks a single exploratory 'add' (an unproven hypothesis not listed in the inventory) to spend the pass's dedicated exploration slot."
                         },
                         "query": {
                             "type": "string",

@@ -111,6 +111,11 @@ pub(crate) fn record_conclusion_to_memory(
         return;
     }
 
+    let (title, body) = crate::tools::memory::distill_conclusion(content);
+    if body.chars().count() < 40 || crate::tools::memory::is_transient_conclusion(&title, &body) {
+        return;
+    }
+
     let memory_root = crate::workspace::memory_root(workspace_dir).join(scope);
     if let Err(e) = fs::create_dir_all(&memory_root) {
         log_event(state, "ERROR", format!("failed to create memory dir: {e}"));
@@ -132,7 +137,11 @@ pub(crate) fn record_conclusion_to_memory(
         })
         .collect();
     let file_path = memory_root.join(format!("{safe_key}.md"));
-    let file_content = format!("# {key}\n\n{content}\n");
+    let file_content = if title.is_empty() {
+        format!("# {key}\n\n{body}\n")
+    } else {
+        format!("# {key}\n\ntitle: {title}\n\n{body}\n")
+    };
 
     match fs::write(&file_path, &file_content) {
         Ok(_) => {

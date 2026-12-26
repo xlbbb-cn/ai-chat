@@ -143,14 +143,13 @@ pub(in crate::tools::memory) fn merge_evidence(
 /// when the file is parsed and shared by both paths.
 #[derive(Debug)]
 pub(in crate::tools::memory) struct EntryViews {
-    /// `tokenize` of each `[key, title, tags, summary + body]` text: deduped,
-    /// order preserved.
+    /// `tokenize` (canonical concepts) of each `[key, title, tags+aliases, summary+body]`.
     pub(in crate::tools::memory) fields: [Vec<String>; 4],
-    /// `tokenize_multi` of the same four texts: repeats kept, for the relevance
-    /// scorer's `tf` and for the length normaliser. Cached here because
-    /// `relevance` runs once per entry per search and used to re-tokenize the
-    /// texts even though they were already in memory.
+    /// `tokenize_multi` (canonical concepts, repeats kept) for TF-IDF `tf` and `doc_len`.
     pub(in crate::tools::memory) multi: [Vec<String>; 4],
+    /// Raw ordered tokens of `[key, title]` without bilingual inline expansion,
+    /// used strictly by `phrase_match` so a single word never forms a fake bigram.
+    pub(in crate::tools::memory) raw_name: Vec<String>,
 }
 
 impl EntryViews {
@@ -174,7 +173,13 @@ impl EntryViews {
             tokenize_multi(&texts[2]),
             tokenize_multi(&texts[3]),
         ];
-        Self { fields, multi }
+        let mut raw_name = tokenize_raw_multi(&texts[0]);
+        raw_name.extend(tokenize_raw_multi(&texts[1]));
+        Self {
+            fields,
+            multi,
+            raw_name,
+        }
     }
 }
 

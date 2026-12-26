@@ -128,17 +128,24 @@ pub struct DuplicateGroup {
 /// Every guard here is about evidence, not wording: a fact that was confirmed,
 /// retrieved, pinned, marked as a recipe/pitfall/location, or written by the
 /// user outranks a progress report and is never offered to the sweep.
-pub(in crate::tools::memory) fn forgettable(entry: &EvolutionEntry) -> bool {
+///
+/// `matched_phrase`: when an `auto` note matches an explicit progress phrase
+/// (e.g. `"已完成"`, `"报告已生成"`), `uses >= 3` does **not** shield it —
+/// historical broad searches used to inflate `uses` on auto noise notes and
+/// make them permanently invisible to cleanup.
+pub(in crate::tools::memory) fn forgettable_with_phrase(
+    entry: &EvolutionEntry,
+    matched_phrase: bool,
+) -> bool {
     let meta = &entry.meta;
+    let uses_ok = meta.uses < 3 || (matched_phrase && meta.source == "auto");
     meta.key != MAINTENANCE_PROGRESS_KEY
         && !meta.pinned
         && meta.source != "user"
         && meta.importance < 4
         && meta.confidence < 4
         && meta.evidence < 3
-        // Three retrievals prove a fact earned its place; one or two are what a
-        // search over a noisy scope looks like, so they do not shield an entry.
-        && meta.uses < 3
+        && uses_ok
         && (meta.kind.is_empty() || meta.kind.eq_ignore_ascii_case("fact"))
 }
 
@@ -157,11 +164,12 @@ pub fn noise_candidates(workspace_dir: &Path) -> Vec<NoiseCandidate> {
 
     for scored in ranked_evolution_entries(workspace_dir) {
         let entry = &scored.entry;
-        if !forgettable(entry) {
+        let title = entry.display_title();
+        let matched = noise_reason(&title, &entry.meta.key);
+        if !forgettable_with_phrase(entry, matched.is_some()) {
             continue;
         }
-        let title = entry.display_title();
-        let (rank, reason) = match noise_reason(&title, &entry.meta.key) {
+        let (rank, reason) = match matched {
             Some(reason) => (0u8, reason.to_string()),
             // An `auto` note is a distilled conclusion the recorder wrote on
             // its own at importance 2: the pass reads it and keeps it only when
@@ -185,14 +193,21 @@ pub fn noise_candidates(workspace_dir: &Path) -> Vec<NoiseCandidate> {
 
     for scope in MEMORY_HINT_SCOPES {
         for path in scope_note_paths(workspace_dir, scope) {
-            let Some(ScopeNote { key: name, body, .. }) = read_scope_note(&path) else {
+            let Some(ScopeNote {
+                key: name,
+                title,
+                body,
+                ..
+            }) = read_scope_note(&path)
+            else {
                 continue;
             };
+            let display = title.unwrap_or(name);
             let stem = path
                 .file_stem()
                 .and_then(|stem| stem.to_str())
                 .unwrap_or("");
-            let Some(reason) = noise_reason(&name, stem) else {
+            let Some(reason) = noise_reason(&display, stem) else {
                 continue;
             };
             out.push((
@@ -200,7 +215,7 @@ pub fn noise_candidates(workspace_dir: &Path) -> Vec<NoiseCandidate> {
                 NoiseCandidate {
                     scope,
                     key: stem.to_string(),
-                    title: truncate_with_ellipsis(&name, SWEEP_TITLE_CLIP),
+                    title: truncate_with_ellipsis(&display, SWEEP_TITLE_CLIP),
                     body: one_line(&body, SWEEP_BODY_CLIP),
                     reason: reason.to_string(),
                 },
@@ -271,7 +286,8 @@ pub(in crate::tools::memory) fn sweep_notes(workspace_dir: &Path) -> Vec<SweepNo
             continue;
         }
         // A deletion target is not a merge target.
-        if forgettable(entry) && noise_reason(&entry.display_title(), &entry.meta.key).is_some() {
+        let matched = noise_reason(&entry.display_title(), &entry.meta.key);
+        if forgettable_with_phrase(entry, matched.is_some()) && matched.is_some() {
             continue;
         }
         notes.push(SweepNote {
@@ -294,24 +310,34 @@ pub(in crate::tools::memory) fn sweep_notes(workspace_dir: &Path) -> Vec<SweepNo
 
     for scope in MEMORY_HINT_SCOPES {
         for path in scope_note_paths(workspace_dir, scope) {
-            let Some(ScopeNote { key: name, body, tags, .. }) = read_scope_note(&path) else {
+            let Some(ScopeNote {
+                key: name,
+                title,
+                body,
+                tags,
+                ..
+            }) = read_scope_note(&path)
+            else {
                 continue;
             };
+            let display = title.unwrap_or_else(|| name.clone());
             let stem = path
                 .file_stem()
                 .and_then(|stem| stem.to_str())
                 .unwrap_or("");
-            if noise_reason(&name, stem).is_some() {
+            if noise_reason(&display, stem).is_some() {
                 continue;
             }
             notes.push(SweepNote {
                 scope,
                 key: stem.to_string(),
-                title: truncate_with_ellipsis(&name, SWEEP_TITLE_CLIP),
-                name_tokens: tokenize(&format!("{name} {}", tags.join(" ")))
+                title: truncate_with_ellipsis(&display, SWEEP_TITLE_CLIP),
+                name_tokens: tokenize(&format!("{name} {display} {}", tags.join(" ")))
                     .into_iter()
                     .collect(),
-                tokens: tokenize(&format!("{name} {body}")).into_iter().collect(),
+                tokens: tokenize(&format!("{name} {display} {body}"))
+                    .into_iter()
+                    .collect(),
             });
         }
     }
@@ -319,24 +345,21 @@ pub(in crate::tools::memory) fn sweep_notes(workspace_dir: &Path) -> Vec<SweepNo
     notes
 }
 
-/// Share of the smaller set that both sides contain (1.0 = one is a subset).
-pub(in crate::tools::memory) fn overlap(left: &HashSet<String>, right: &HashSet<String>) -> f64 {
-    let smaller = left.len().min(right.len());
-    if smaller == 0 {
-        return 0.0;
-    }
-    left.intersection(right).count() as f64 / smaller as f64
-}
-
-/// Do two notes state the same fact? Two notes about the same subject with a
-/// partly shared body qualify; two notes that merely share one word do not.
+/// Do two notes state the same fact? Uses Jaccard similarity with a minimum
+/// shared-token floor instead of raw overlap (`intersection / min`), so a
+/// short 2-word title can no longer falsely match every longer entry sharing
+/// those words.
 pub(in crate::tools::memory) fn same_fact(left: &SweepNote, right: &SweepNote) -> bool {
     if left.key == right.key && left.scope == right.scope {
         return false;
     }
-    let name = overlap(&left.name_tokens, &right.name_tokens);
-    let body = overlap(&left.tokens, &right.tokens);
-    name >= 0.45 || body >= 0.5 || (name >= 0.3 && body >= 0.25)
+    let name = jaccard(&left.name_tokens, &right.name_tokens);
+    let body = jaccard(&left.tokens, &right.tokens);
+    let shared_name = left.name_tokens.intersection(&right.name_tokens).count();
+    let shared_body = left.tokens.intersection(&right.tokens).count();
+    (name >= 0.5 && shared_name >= 2)
+        || (body >= 0.45 && shared_body >= 3)
+        || (name >= 0.3 && body >= 0.3 && shared_name >= 2)
 }
 
 pub(in crate::tools::memory) fn shared_subject(notes: &[&SweepNote]) -> String {
@@ -370,7 +393,10 @@ pub fn duplicate_groups(workspace_dir: &Path) -> Vec<DuplicateGroup> {
             if group.len() >= MAX_DUPLICATE_GROUP_SIZE {
                 continue;
             }
-            if group.iter().any(|&member| same_fact(&notes[member], note)) {
+            // Star-cluster against the group anchor rather than transitive
+            // chaining, so unrelated notes cannot be pulled together via a
+            // bridging entry.
+            if same_fact(&notes[group[0]], note) {
                 group.push(index);
                 placed = true;
                 break;

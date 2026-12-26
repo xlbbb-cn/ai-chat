@@ -4,7 +4,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use super::super::truncate_tool_output;
@@ -298,15 +298,34 @@ pub fn apply_consolidation(
     crate::skills::write_skill_with_backup(workspace_dir, &skill)?;
     crate::skills::enable_skill_for_workspace(workspace_dir, &skill.name)?;
 
-    // 2) Park the source entries in the archive (still on disk, never injected).
+    // 2) Park the source entries — plus any duplicate-body copies left on disk
+    //    that `dedupe_cached` folded away during reading — in the archive.
     let archive_dir = evolution_archive_dir(workspace_dir).join(&skill.name);
     fs::create_dir_all(&archive_dir).map_err(|error| error.to_string())?;
-    let mut moved = 0usize;
-    let mut freed = 0usize;
-    for entry in &to_archive {
-        let Some(path) = entry.path.clone() else {
+    let target_paths: HashSet<PathBuf> = to_archive
+        .iter()
+        .filter_map(|entry| entry.path.clone())
+        .collect();
+    let target_signatures: HashSet<String> = to_archive
+        .iter()
+        .map(|entry| normalize_text(&entry.body))
+        .filter(|sig| !sig.is_empty())
+        .collect();
+    let mut files_to_move: Vec<(PathBuf, usize)> = Vec::new();
+    let mut moved_paths: HashSet<PathBuf> = HashSet::new();
+    for cached in scan_entries(workspace_dir) {
+        let Some(path) = cached.entry.path.clone() else {
             continue;
         };
+        let is_target = target_paths.contains(&path);
+        let is_dup = !cached.signature.is_empty() && target_signatures.contains(&cached.signature);
+        if (is_target || is_dup) && moved_paths.insert(path.clone()) {
+            files_to_move.push((path, cached.entry.chars()));
+        }
+    }
+    let mut moved = 0usize;
+    let mut freed = 0usize;
+    for (path, entry_chars) in files_to_move {
         let file_name = path
             .file_name()
             .map(|name| name.to_owned())
@@ -318,7 +337,7 @@ pub fn apply_consolidation(
         fs::rename(&path, &target)
             .map_err(|error| format!("failed to archive {}: {error}", path.display()))?;
         moved += 1;
-        freed += entry.chars();
+        freed += entry_chars;
     }
 
     Ok(format!(
@@ -352,12 +371,33 @@ pub fn restore_consolidation(workspace_dir: &Path, skill_name: &str) -> Result<S
     let mut still_archived: Vec<String> = Vec::new();
     for key in skill.source_memory.clone() {
         let safe = safe_memory_key(&key);
-        let source = archive_dir.join(format!("{safe}.md"));
-        let target = hot_dir.join(format!("{safe}.md"));
-        if !source.is_file() {
+        let direct = archive_dir.join(format!("{safe}.md"));
+        let source = if direct.is_file() {
+            Some(direct)
+        } else {
+            // Fall back to scanning the archive directory so a key that was
+            // stored under an alias or dedupe winner's filename still restores.
+            fs::read_dir(&archive_dir).ok().and_then(|entries| {
+                entries.flatten().find_map(|entry| {
+                    let path = entry.path();
+                    if path.extension().and_then(|ext| ext.to_str()) != Some("md") {
+                        return None;
+                    }
+                    let parsed = parse_evolution_entry(&path)?;
+                    (parsed.meta.key == key || parsed.meta.aliases.iter().any(|a| a == &key))
+                        .then_some(path)
+                })
+            })
+        };
+        let Some(source) = source else {
             still_archived.push(key);
             continue;
-        }
+        };
+        let file_name = source
+            .file_name()
+            .map(|name| name.to_owned())
+            .unwrap_or_else(|| std::ffi::OsString::from(format!("{safe}.md")));
+        let target = hot_dir.join(file_name);
         if target.exists() {
             // A newer copy was recorded while the archive was parked: keep it
             // and drop the archive duplicate.
@@ -487,14 +527,21 @@ pub(in crate::tools::memory) fn last_user_message_for(session: Option<&str>) -> 
         .and_then(|map| map.get(session).cloned())
 }
 
+/// Only the silent maintenance pass may consolidate without a live user
+/// message requesting it; every other caller requires explicit consent.
+fn is_maintenance_session(session: Option<&str>) -> bool {
+    session == Some(crate::evolution_maintenance::MISSION_ID)
+}
+
 pub(in crate::tools::memory) fn record_consolidation_plan(
     session: Option<&str>,
     clusters: &[EvolutionCluster],
 ) {
     let mut slot = ConsolidationSlot::default();
-    slot.user_asked = last_user_message_for(session)
-        .map(|text| wants_memory_consolidation(&text))
-        .unwrap_or(true);
+    slot.user_asked = is_maintenance_session(session)
+        || last_user_message_for(session)
+            .map(|text| wants_memory_consolidation(&text))
+            .unwrap_or(false);
     for cluster in clusters {
         for key in &cluster.keys {
             slot.keys.insert(key.clone());
@@ -524,9 +571,10 @@ pub(in crate::tools::memory) fn check_apply_keys(
             plan_report(workspace_dir)
         ));
     };
-    let asked_now = last_user_message_for(session)
-        .map(|text| wants_memory_consolidation(&text))
-        .unwrap_or(true);
+    let asked_now = is_maintenance_session(session)
+        || last_user_message_for(session)
+            .map(|text| wants_memory_consolidation(&text))
+            .unwrap_or(false);
     if !slot.user_asked && !asked_now {
         return Err(format!(
             "Refusing to apply: archiving is destructive and the user did not explicitly ask to tidy memory (e.g. 「整理记忆」 / \"consolidate memory\"). Present the plan and ask the user first.\n\n{}",
@@ -638,7 +686,8 @@ pub(in crate::tools::memory) fn consolidate_report(
 ///
 /// The fallback recorder used to dump the whole answer, which is what made the
 /// evolution area lose density. This keeps the first paragraph plus up to three
-/// bullets, capped — a summary, never a transcript.
+/// bullets, capped — a summary, never a transcript — and strips leading
+/// Markdown markers so the derived title stays clean.
 pub fn distill_conclusion(answer: &str) -> (String, String) {
     let mut paragraph: Vec<&str> = Vec::new();
     for line in answer.lines() {
@@ -652,7 +701,10 @@ pub fn distill_conclusion(answer: &str) -> (String, String) {
         if trimmed.starts_with("```") {
             continue;
         }
-        paragraph.push(trimmed);
+        let cleaned = strip_leading_markdown(trimmed);
+        if !cleaned.is_empty() {
+            paragraph.push(cleaned);
+        }
         if paragraph.len() >= 4 {
             break;
         }
@@ -700,11 +752,57 @@ pub fn distill_conclusion(answer: &str) -> (String, String) {
     (title, body)
 }
 
+/// True when a distilled conclusion reads like a transient status update, plan,
+/// or confirmation rather than a reusable fact.
+pub fn is_transient_conclusion(title: &str, body: &str) -> bool {
+    if noise_reason(title, "").is_some() {
+        return true;
+    }
+    let head = title.trim();
+    const STATUS_PREFIXES: &[&str] = &[
+        "计划",
+        "方案",
+        "本轮",
+        "上一轮",
+        "当前进度",
+        "进展",
+        "先读",
+        "好，",
+        "好的，",
+        "已按",
+        "已经",
+        "我已",
+        "已定位",
+        "已确认",
+        "已提交",
+        "没有需要",
+        "现状梳理",
+        "根因已定位",
+        "上下文已明确",
+        "前置事实已够",
+        "两处都",
+        "开始实施",
+        "现在我",
+        "摸清了",
+        "诊断完成",
+        "诊断已完成",
+        "调研完成",
+        "完成：",
+        "完成:",
+    ];
+    if STATUS_PREFIXES.iter().any(|prefix| head.starts_with(prefix)) {
+        return true;
+    }
+    let body_head = body.trim();
+    body_head.starts_with("目前还未") || body_head.starts_with("我目前还未")
+}
+
 /// Persist one automatically distilled conclusion into the evolution area.
 ///
-/// Returns the entry key when something was written. Duplicates only bump the
-/// evidence count, and the lowest-scoring automatic entries are pruned once the
-/// cap is exceeded — automatic notes can never crowd out verified facts.
+/// Returns the entry key when something was written. Automatic notes are
+/// stored at `confidence: 2` (below the hint injection threshold) so they stay
+/// searchable on demand without crowding out verified facts; their keys never
+/// contain `…`, and transient progress/plan replies are skipped outright.
 pub fn record_auto_conclusion(
     workspace_dir: &Path,
     _session_id: &str,
@@ -714,9 +812,15 @@ pub fn record_auto_conclusion(
     if body.chars().count() < 40 {
         return None;
     }
+    if is_transient_conclusion(&title, &body) {
+        return None;
+    }
     let slug = slugify(&title, 0);
-    let key = if slug.chars().count() >= 4 {
-        format!("auto-{}", truncate_with_ellipsis(&slug, 60))
+    let trimmed_slug = crate::util::truncate_chars(&slug, 60)
+        .trim_end_matches('-')
+        .to_string();
+    let key = if trimmed_slug.chars().count() >= 4 {
+        format!("auto-{trimmed_slug}")
     } else {
         format!("auto-{}", chrono::Utc::now().format("%Y%m%d-%H%M%S"))
     };
@@ -732,7 +836,12 @@ pub fn record_auto_conclusion(
         &[],
         true,
         "auto",
-        TrustUpdate::default(),
+        TrustUpdate {
+            confidence: Some(2),
+            confirm: false,
+            ..TrustUpdate::default()
+        },
+        &[],
     )
     .ok()?;
 

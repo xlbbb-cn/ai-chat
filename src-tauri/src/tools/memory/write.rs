@@ -42,8 +42,9 @@ pub(in crate::tools::memory) fn inferred_tags(name_texts: &[String]) -> Vec<Stri
     let tokens: HashSet<String> = name_texts.iter().flat_map(|text| tokenize(text)).collect();
     TERM_GROUPS
         .iter()
-        .filter(|group| group.iter().any(|term| tokens.contains(*term)))
-        .filter_map(|group| group.iter().find(|term| term.is_ascii()).copied())
+        .enumerate()
+        .filter(|(id, _)| tokens.contains(&term_group_canonical(*id)))
+        .filter_map(|(_, group)| group.iter().find(|term| term.is_ascii()).copied())
         .map(str::to_string)
         .collect()
 }
@@ -58,7 +59,11 @@ pub(in crate::tools::memory) fn find_similar(
         return None;
     }
     let incoming_tokens: HashSet<String> = tokenize(title).into_iter().collect();
-    let incoming_tags: HashSet<String> = tags.iter().map(|tag| tag.to_lowercase()).collect();
+    let incoming_tags: HashSet<String> = tags
+        .iter()
+        .map(|tag| tag.trim().to_lowercase())
+        .filter(|tag| !tag.is_empty())
+        .collect();
 
     let mut best: Option<(f64, usize)> = None;
     for (index, entry) in entries.iter().enumerate() {
@@ -71,16 +76,22 @@ pub(in crate::tools::memory) fn find_similar(
             .meta
             .tags
             .iter()
-            .map(|tag| tag.to_lowercase())
+            .map(|tag| tag.trim().to_lowercase())
+            .filter(|tag| !tag.is_empty())
             .collect();
 
         let exact_title = !candidate_title.is_empty() && candidate_title == title_norm;
         let token_similarity = jaccard(&incoming_tokens, &candidate_tokens);
         let tag_similarity = jaccard(&incoming_tags, &candidate_tags);
+        let both_untagged = incoming_tags.is_empty() && candidate_tags.is_empty();
         let similarity = if exact_title {
             1.0
         } else if token_similarity >= 0.6 && tag_similarity >= 0.5 {
             token_similarity + tag_similarity / 2.0
+        } else if both_untagged && token_similarity >= 0.75 {
+            // Most stored entries carry no tags; require a higher title/key
+            // overlap so near-duplicates still merge without conflating topics.
+            token_similarity
         } else {
             continue;
         };
@@ -210,6 +221,37 @@ pub fn upsert_evolution_entry_trusted(
         merge,
         "verified",
         trust,
+        &[],
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn upsert_evolution_entry_trusted_with_aliases(
+    workspace_dir: &Path,
+    key: &str,
+    content: &str,
+    title: &str,
+    kind: &str,
+    importance: Option<u32>,
+    pinned: bool,
+    tags: &[String],
+    aliases: &[String],
+    merge: bool,
+    trust: TrustUpdate,
+) -> Result<UpsertOutcome, String> {
+    upsert_evolution_entry_with_source(
+        workspace_dir,
+        key,
+        content,
+        title,
+        kind,
+        importance,
+        pinned,
+        tags,
+        merge,
+        "verified",
+        trust,
+        aliases,
     )
 }
 
@@ -295,6 +337,7 @@ pub(in crate::tools::memory) fn upsert_evolution_entry_with_source(
     merge: bool,
     source: &str,
     trust: TrustUpdate,
+    aliases: &[String],
 ) -> Result<UpsertOutcome, String> {
     let dir = evolution_dir(workspace_dir);
     fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
@@ -302,11 +345,28 @@ pub(in crate::tools::memory) fn upsert_evolution_entry_with_source(
     let mut existing_entries = load_evolution_entries(workspace_dir);
     let mut merged_into: Option<String> = None;
 
+    // Infer topic tags from the incoming name *before* similarity matching so
+    // an untagged write can still merge with a tagged entry on the same topic.
+    let mut effective_tags: Vec<String> = tags
+        .iter()
+        .map(|t| t.trim())
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect();
+    for inferred in inferred_tags(&[key.to_string(), title.to_string()]) {
+        if !effective_tags
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&inferred))
+        {
+            effective_tags.push(inferred);
+        }
+    }
+
     let mut index = resolve_entry_index(&existing_entries, key);
     // A refutation must target the entry its key names — never a merely similar
     // one — so the similarity merge is off for it.
     if index.is_none() && merge && !trust.conflict && !title.trim().is_empty() {
-        if let Some(found) = find_similar(&existing_entries, title, tags) {
+        if let Some(found) = find_similar(&existing_entries, title, &effective_tags) {
             // Never fold another fact into the maintenance resume note; it is
             // a task note, not knowledge. The maintenance turn writes it by
             // key, so the normal upsert path still works.
@@ -340,15 +400,13 @@ pub(in crate::tools::memory) fn upsert_evolution_entry_with_source(
         }
     }
 
-    // A conflict *deletes* the stored fact — and every copy of it — instead of
-    // parking it at the lowest trust: a record the real result just contradicted
-    // must not stay in the memory area at all. A corrected fact supplied in the
-    // same call continues below as a brand new record.
-    let mut removed_keys: Vec<String> = Vec::new();
+    // Capture the refuted entry first without deleting it yet: when a
+    // replacement is supplied, it must pass the admission gate *before* the old
+    // record is removed so a rejected replacement can never cause data loss.
     let mut conflict_note: Option<String> = None;
     let mut removed_entry: Option<EvolutionEntry> = None;
     let mut confidence_before = 3u32;
-    let mut deleted = false;
+    let deleted = trust.conflict;
     if trust.conflict {
         let found = index.expect("the guards above reject an unknown key");
         let stored = existing_entries[found].clone();
@@ -357,9 +415,6 @@ pub(in crate::tools::memory) fn upsert_evolution_entry_with_source(
         if !note.is_empty() {
             conflict_note = Some(truncate_with_ellipsis(note, EVOLUTION_CONFLICT_NOTE_MAX));
         }
-        let report = remove_evolution_records(workspace_dir, &stored.meta.key)?;
-        removed_keys = report.keys;
-        deleted = true;
         removed_entry = Some(stored);
         // The refuted record is neither an update nor a merge target any more.
         index = None;
@@ -368,13 +423,15 @@ pub(in crate::tools::memory) fn upsert_evolution_entry_with_source(
 
     // A conflict with nothing to replace it with is a pure deletion.
     if deleted && content.trim().is_empty() {
+        let stored = removed_entry.expect("a deletion always keeps the removed record");
+        let report = remove_evolution_records(workspace_dir, &stored.meta.key)?;
         return Ok(UpsertOutcome {
-            entry: removed_entry.expect("a deletion always keeps the removed record"),
+            entry: stored,
             merged_into: None,
             created: false,
             confidence_before,
             deleted: true,
-            removed_keys,
+            removed_keys: report.keys,
             conflict_note,
             replacement: None,
         });
@@ -426,13 +483,14 @@ pub(in crate::tools::memory) fn upsert_evolution_entry_with_source(
     // What the hint can see of this entry *now*, before the write: a plain
     // confirmation changes nothing about the ranking, so the admission gate
     // below must not refuse a shape that was already on disk (see `gate.rs`).
-    let gate_before: Option<(String, String, Vec<String>, u32)> = if created {
+    let gate_before: Option<(String, String, Vec<String>, Vec<String>, u32)> = if created {
         None
     } else {
         Some((
             entry.meta.title.clone(),
             entry.body.clone(),
             entry.meta.tags.clone(),
+            entry.meta.aliases.clone(),
             entry.meta.confidence,
         ))
     };
@@ -485,6 +543,15 @@ pub(in crate::tools::memory) fn upsert_evolution_entry_with_source(
     {
         entry.meta.aliases.push(key.to_string());
     }
+    for alias in aliases {
+        let alias = alias.trim();
+        if !alias.is_empty()
+            && alias != entry.meta.key
+            && !entry.meta.aliases.iter().any(|existing| existing == alias)
+        {
+            entry.meta.aliases.push(alias.to_string());
+        }
+    }
     if !content.trim().is_empty() {
         entry.body = content.trim().to_string();
     }
@@ -512,16 +579,28 @@ pub(in crate::tools::memory) fn upsert_evolution_entry_with_source(
     // the refusal names the anchor so the writer can merge into it instead.
     let visible_change = gate_before
         .as_ref()
-        .map(|(title, body, tags, confidence)| {
+        .map(|(title, body, tags, aliases, confidence)| {
             title != &entry.meta.title
                 || body != &entry.body
                 || tags != &entry.meta.tags
+                || aliases != &entry.meta.aliases
                 || *confidence != entry.meta.confidence
         })
         .unwrap_or(true);
     if visible_change {
-        if let Some(reason) = check_evolution_candidate(workspace_dir, &entry) {
+        let exclude_key = removed_entry.as_ref().map(|old| old.meta.key.as_str());
+        if let Some(reason) =
+            check_evolution_candidate_excluding(workspace_dir, &entry, exclude_key)
+        {
             return Err(reason);
+        }
+    }
+
+    let mut removed_keys: Vec<String> = Vec::new();
+    if deleted {
+        if let Some(ref stored) = removed_entry {
+            let report = remove_evolution_records(workspace_dir, &stored.meta.key)?;
+            removed_keys = report.keys;
         }
     }
 
@@ -577,7 +656,7 @@ pub(in crate::tools::memory) fn bump_uses(workspace_dir: &Path, keys: &[String])
             continue;
         };
         let mut updated = entry;
-        updated.meta.uses = updated.meta.uses.max(1) + 1;
+        updated.meta.uses = updated.meta.uses.saturating_add(1);
         updated.meta.last_used_at = Some(now.clone());
         let _ = write_atomic(&path, &evolution_entry_to_md(&updated));
     }

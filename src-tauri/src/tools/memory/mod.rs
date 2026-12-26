@@ -915,8 +915,15 @@ mod tests {
         let err = check_apply_keys(session, &workspace.dir, &["a".to_string()]).unwrap_err();
         assert!(err.contains("No consolidation plan"), "{err}");
 
-        // A recorded plan accepts its own keys.
-        record_consolidation_plan(session, &[cluster]);
+        // A recorded plan without explicit user consent is refused for a
+        // normal session (no `.unwrap_or(true)` bypass).
+        record_consolidation_plan(session, &[cluster.clone()]);
+        let err = check_apply_keys(session, &workspace.dir, &["a".to_string()]).unwrap_err();
+        assert!(err.contains("did not explicitly ask"), "{err}");
+
+        // Explicit user intent unlocks `apply` for that plan's keys.
+        note_last_user_message("consolidate-guard-session", "帮我整理记忆");
+        record_consolidation_plan(session, &[cluster.clone()]);
         assert!(check_apply_keys(session, &workspace.dir, &["a".to_string()]).is_ok());
 
         // A key outside the plan is refused and named.
@@ -928,8 +935,14 @@ mod tests {
         .unwrap_err();
         assert!(err.contains("zzz"), "{err}");
 
+        // The silent maintenance pass is explicitly exempt from user intent.
+        let maint = Some(crate::evolution_maintenance::MISSION_ID);
+        record_consolidation_plan(maint, &[cluster]);
+        assert!(check_apply_keys(maint, &workspace.dir, &["a".to_string()]).is_ok());
+
         if let Ok(mut slots) = consolidation_slots().lock() {
             slots.remove(&consolidation_slot_key(session));
+            slots.remove(&consolidation_slot_key(maint));
         }
     }
 
@@ -2685,10 +2698,11 @@ mod tests {
             "---\nformat_version: 2\nkey: runtime\ntitle: interpreter\nimportance: 3\n\
              confidence: 4\nevidence: 1\nsource: auto\n---\n\nUse python.\n",
         );
+        let _ = fs::remove_file(workspace.evolution().join("interpreter-note.md"));
         workspace.write(
-            "interpreter-note",
-            "---\nformat_version: 2\nkey: interpreter-note\ntitle: Python note\nimportance: 3\n\
-             confidence: 4\nevidence: 1\nsource: verified\ntags: interpreter\n---\n\nUse python.\n",
+            "python-note",
+            "---\nformat_version: 2\nkey: python-note\ntitle: Python note\nimportance: 3\n\
+             confidence: 4\nevidence: 1\nsource: verified\ntags: [interpreter]\n---\n\nUse python, not python3.\n",
         );
         let hint = build_memory_hint(&workspace.dir, "interpreter", true).unwrap();
         assert_eq!(hint.keys[0], "runtime", "{}", hint.text);
@@ -2828,14 +2842,13 @@ mod tests {
         let entries = load_evolution_entries(&workspace.dir);
         let bumped = entries.iter().filter(|entry| entry.meta.uses > 0).count();
         assert_eq!(bumped, EVOLUTION_SEARCH_MAX_MATCHES);
-        // Every shown entry got the same single bump (`bump_uses` maps 0→2:
-        // a first retrieval counts as one use, never zero).
+        // Every bumped entry advances from 0 → 1 (no jump to 2).
         let uses: HashSet<u32> = entries
             .iter()
             .filter(|entry| entry.meta.uses > 0)
             .map(|entry| entry.meta.uses)
             .collect();
-        assert_eq!(uses.len(), 1, "each shown entry exactly once: {uses:?}");
+        assert_eq!(uses, HashSet::from([1]), "each entry bumped 0→1 once: {uses:?}");
         // The unlisted ones were never reached, so their count did not move.
         let untouched = entries.iter().filter(|entry| entry.meta.uses == 0).count();
         assert_eq!(untouched, 3);
@@ -3296,5 +3309,256 @@ mod tests {
             at_turn_start < LONG_HORIZON_EPISODES.len(),
             "the fixture is vacuous: the turn-start hint already answers every episode{report}"
         );
+    }
+
+    // ─── Audit regression tests ─────────────────────────────────────────────
+
+    #[test]
+    fn conflict_replacement_refused_by_gate_preserves_old_entry() {
+        let workspace = TempWorkspace::new("conflict-gate-preserve");
+        gate_corpus(&workspace);
+        write_entry(
+            &workspace,
+            "old-fact",
+            "Old replaceable fact",
+            4,
+            3,
+            "Old body to refute.",
+        );
+
+        let result = upsert_evolution_entry_trusted(
+            &workspace.dir,
+            "old-fact",
+            "Corrected replacement body",
+            "Zulu yoke delta pipeline widget integration notes today",
+            "fact",
+            Some(5),
+            false,
+            &[],
+            false,
+            TrustUpdate {
+                confidence: Some(5),
+                conflict: true,
+                note: "contradicted".to_string(),
+                confirm: false,
+            },
+        );
+        assert!(result.is_err(), "replacement should be refused by the gate");
+        let entries = load_evolution_entries(&workspace.dir);
+        assert!(
+            entries.iter().any(|entry| entry.meta.key == "old-fact"),
+            "old entry must survive when the replacement is rejected by the gate"
+        );
+    }
+
+    #[test]
+    fn malformed_yaml_frontmatter_does_not_leak_into_body() {
+        let workspace = TempWorkspace::new("bad-yaml");
+        workspace.write(
+            "broken",
+            "---\nformat_version: 2\nkey: broken\ntitle: unquoted: colon: here\nconfidence: [oops\n---\n\nClean body text.\n",
+        );
+        let parsed =
+            parse_evolution_entry(&workspace.evolution().join("broken.md")).expect("parses body");
+        assert_eq!(parsed.body, "Clean body text.");
+        assert!(!parsed.body.contains("format_version"));
+        assert!(!parsed.body.contains("confidence:"));
+    }
+
+    #[test]
+    fn apply_and_restore_consolidate_all_duplicate_and_alias_copies() {
+        let workspace = TempWorkspace::new("consolidate-dups-alias");
+        workspace.write(
+            "dup-a",
+            "---\nformat_version: 2\nkey: dup-a\ntitle: Dup fact\nkind: fact\ntags: []\nimportance: 3\nconfidence: 4\nevidence: 2\naliases:\n- old-alias\n---\n\nShared duplicate body.\n",
+        );
+        workspace.write(
+            "dup-b",
+            "---\nformat_version: 2\nkey: dup-b\ntitle: Dup fact copy\nkind: fact\ntags: []\nimportance: 3\nconfidence: 3\nevidence: 1\n---\n\nShared duplicate body.\n",
+        );
+
+        let skill_md = archive_skill_md("dup-skill", &["old-alias"]);
+        let report = apply_consolidation(&workspace.dir, &skill_md, &["old-alias".to_string()])
+            .expect("apply should succeed via alias");
+        assert!(report.contains("Archived 2 entries"), "{report}");
+        assert!(
+            load_evolution_entries(&workspace.dir).is_empty(),
+            "both duplicate-body files must leave hot memory"
+        );
+
+        let restored = restore_consolidation(&workspace.dir, "dup-skill").expect("restore alias");
+        assert!(restored.contains("Restored 1 entries"), "{restored}");
+        assert!(
+            load_evolution_entries(&workspace.dir)
+                .iter()
+                .any(|entry| entry.meta.key == "dup-a"),
+            "restoring by alias must bring back dup-a.md"
+        );
+    }
+
+    #[test]
+    fn evolution_add_persists_aliases_and_matches_bilingual_queries() {
+        let workspace = TempWorkspace::new("evo-aliases");
+        let outcome = upsert_evolution_entry_trusted_with_aliases(
+            &workspace.dir,
+            "acrylic-vibrancy",
+            "Use Windows Acrylic backdrop.",
+            "Acrylic window backdrop",
+            "fact",
+            Some(3),
+            false,
+            &[],
+            &["毛玻璃".to_string(), "云母".to_string()],
+            false,
+            TrustUpdate::confirming(),
+        )
+        .unwrap();
+        assert_eq!(outcome.entry.meta.aliases, vec!["毛玻璃", "云母"]);
+
+        let hint = build_memory_hint(&workspace.dir, "毛玻璃", true).expect("alias hits");
+        assert_eq!(hint.keys, vec!["acrylic-vibrancy"]);
+    }
+
+    #[test]
+    fn auto_conclusion_uses_clean_slug_without_ellipsis_and_low_confidence() {
+        let workspace = TempWorkspace::new("auto-clean");
+        // Transient plans / status updates are skipped completely.
+        assert!(record_auto_conclusion(
+            &workspace.dir,
+            "s1",
+            "## 计划：`memory.rs` 的搜索排序改造，包含至少四十个字符的说明以便触发长度下限检查。"
+        )
+        .is_none());
+
+        let key = record_auto_conclusion(
+            &workspace.dir,
+            "s1",
+            "Rust `memory.rs` stores YAML front matter with confidence calibrated per confirmation and keeps verified facts dense across sessions.",
+        )
+        .expect("substantive fact is recorded");
+        assert!(!key.contains('…'), "key must never contain ellipsis: {key}");
+
+        let entry = load_evolution_entries(&workspace.dir)
+            .into_iter()
+            .find(|e| e.meta.key == key)
+            .expect("entry written");
+        assert_eq!(entry.meta.source, "auto");
+        assert_eq!(entry.meta.confidence, 2, "auto notes stay below hint threshold");
+        assert!(
+            !entry.meta.title.ends_with("`memory."),
+            "title must not split inside filename dot: {}",
+            entry.meta.title
+        );
+    }
+
+    #[test]
+    fn single_bilingual_word_does_not_trigger_phrase_or_bypass_body_credibility() {
+        // 1) A single bilingual word must not trigger `phrase_match`.
+        let raw_query = tokenize_raw_multi("build");
+        let raw_title = tokenize_raw_multi("tauri build script");
+        assert!(!phrase_match(&raw_title, &raw_query));
+        let real_query = tokenize_raw_multi("memory recall");
+        let real_title = tokenize_raw_multi("memory recall scoring");
+        assert!(phrase_match(&real_title, &real_query));
+
+        // 2) One concept appearing in BOTH languages inside a body must count
+        // as 1 hit (not 2), so it cannot bypass the body-only credibility gate.
+        let workspace = TempWorkspace::new("single-concept-body");
+        write_entry(
+            &workspace,
+            "unrelated-slug",
+            "Unrelated heading",
+            4,
+            3,
+            "This prose mentions config and 配置 side by side.",
+        );
+        assert!(
+            build_memory_hint(&workspace.dir, "配置", true).is_none(),
+            "a single concept repeated in EN+ZH inside body must stay non-credible"
+        );
+    }
+
+    #[test]
+    fn two_letter_tool_tokens_like_rg_and_gh_are_indexed() {
+        let tokens = tokenize("rg 找不到，用 gh 看 pr");
+        for word in ["rg", "gh", "pr"] {
+            assert!(
+                tokens.contains(&word.to_string()),
+                "expected `{word}` in {tokens:?}"
+            );
+        }
+        // `configuration` and `config` map to the same concept as `配置`.
+        assert_eq!(tokenize("configuration"), tokenize("config"));
+        assert_eq!(tokenize("configuration"), tokenize("配置"));
+    }
+
+    #[test]
+    fn noise_sweep_still_flags_obvious_auto_progress_notes_even_with_uses() {
+        let workspace = TempWorkspace::new("auto-noise-uses");
+        workspace.write(
+            "auto-release-done",
+            "---\nformat_version: 2\nkey: auto-release-done\ntitle: Release run #115 已完成\nkind: fact\ntags: []\nimportance: 2\nconfidence: 3\nevidence: 1\nuses: 14\nsource: auto\n---\n\nRelease run #115 已完成。\n",
+        );
+        let keys: Vec<String> = noise_candidates(&workspace.dir)
+            .into_iter()
+            .map(|c| c.key)
+            .collect();
+        assert!(
+            keys.contains(&"auto-release-done".to_string()),
+            "auto progress notes must not be shielded by inflated uses: {keys:?}"
+        );
+    }
+
+    #[test]
+    fn scope_note_supports_optional_title_and_full_width_metadata() {
+        let workspace = TempWorkspace::new("scope-note-title");
+        let repo = crate::workspace::memory_root(&workspace.dir).join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        fs::write(
+            repo.join("sub-workspace-hash-anchor.md"),
+            "# sub-workspace-hash-anchor\n\ntitle：子工作区 `#` 锚点规则\n\nBody text about anchors.\naliases：子工作区, 锚点\n",
+        )
+        .unwrap();
+
+        let note = read_scope_note(&repo.join("sub-workspace-hash-anchor.md")).unwrap();
+        assert_eq!(note.title.as_deref(), Some("子工作区 `#` 锚点规则"));
+        assert_eq!(note.aliases, vec!["子工作区", "锚点"]);
+        assert_eq!(note.body, "Body text about anchors.");
+
+        let hint = build_memory_hint(&workspace.dir, "锚点", true).expect("matches alias");
+        assert!(
+            hint.text.contains("子工作区 `#` 锚点规则"),
+            "hint should render note title when present: {}",
+            hint.text
+        );
+    }
+
+    #[test]
+    fn review_queue_removes_only_processed_items() {
+        let workspace = TempWorkspace::new("review-partial");
+        for i in 1..=3 {
+            enqueue_review(
+                &workspace.dir,
+                &ReviewItem {
+                    session_id: "s".to_string(),
+                    turn_id: format!("t{i}"),
+                    queued_at: "2026-12-26T00:00:00Z".to_string(),
+                    reason: "failed".to_string(),
+                    failed_steps: 1,
+                    injected: vec![],
+                    user_text: format!("task {i}"),
+                },
+            );
+        }
+        let removed = remove_reviews(
+            &workspace.dir,
+            &[("s".to_string(), "t2".to_string())],
+        );
+        assert_eq!(removed, 1);
+        let remaining: Vec<String> = pending_reviews(&workspace.dir)
+            .into_iter()
+            .map(|item| item.turn_id)
+            .collect();
+        assert_eq!(remaining, vec!["t1", "t3"]);
     }
 }

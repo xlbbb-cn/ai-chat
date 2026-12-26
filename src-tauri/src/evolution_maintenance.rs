@@ -166,6 +166,16 @@ struct PassBudgets {
     exploration_adds: u32,
 }
 
+/// Kind of budgeted mutation committed during a maintenance pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BudgetKind {
+    SkillMerge,
+    ExplorationAdd,
+    MemoryAdd,
+    MemoryDelete,
+    MemoryConsolidation,
+}
+
 impl PassBudgets {
     fn new(limits: PassLimits) -> Self {
         Self {
@@ -178,12 +188,10 @@ impl PassBudgets {
         }
     }
 
-    /// Count one call against the pass ceiling.
-    ///
-    /// `Err(notice)` is the tool result the model receives instead of the call
-    /// running: the ceiling is enforced, not merely stated. A read-only call
-    /// (`memory get`/`search`/`list`, `file_actions read`) is free.
-    fn admit(&mut self, name: &str, args: &str) -> Result<(), String> {
+    /// Check whether a call fits within the pass ceiling **without** charging
+    /// it yet; call [`Self::commit`] only after the tool succeeds so rejected
+    /// or failed calls never burn budget.
+    fn check(&self, name: &str, args: &str) -> Result<Option<BudgetKind>, String> {
         let parsed: Value = serde_json::from_str(args).unwrap_or_default();
         match name {
             "skill_merge" => {
@@ -193,13 +201,25 @@ impl PassBudgets {
                         self.limits.skill_merges
                     ));
                 }
-                self.skill_merges += 1;
+                Ok(Some(BudgetKind::SkillMerge))
             }
             "memory" => match parsed["action"].as_str().unwrap_or("") {
                 "add" => {
-                    // One add per pass may be an exploration — a new
-                    // hypothesis no inventory line backs. It spends its own
-                    // slot instead of the add ceiling.
+                    // A conflict with empty content is a pure deletion, not an add.
+                    let is_conflict_delete = parsed["conflict"].as_bool().unwrap_or(false)
+                        && parsed["content"]
+                            .as_str()
+                            .map(|s| s.trim().is_empty())
+                            .unwrap_or(true);
+                    if is_conflict_delete {
+                        if self.memory_deletes >= self.limits.memory_deletes {
+                            return Err(format!(
+                                "Error: this pass has already deleted {} memory entries. Report the rest as deferred and finish the pass.",
+                                self.limits.memory_deletes
+                            ));
+                        }
+                        return Ok(Some(BudgetKind::MemoryDelete));
+                    }
                     if parsed["exploration"].as_bool().unwrap_or(false) {
                         if self.exploration_adds >= self.limits.exploration_adds {
                             return Err(format!(
@@ -207,7 +227,7 @@ impl PassBudgets {
                                 self.limits.exploration_adds
                             ));
                         }
-                        self.exploration_adds += 1;
+                        Ok(Some(BudgetKind::ExplorationAdd))
                     } else {
                         if self.memory_adds >= self.limits.memory_adds {
                             return Err(format!(
@@ -215,7 +235,7 @@ impl PassBudgets {
                                 self.limits.memory_adds
                             ));
                         }
-                        self.memory_adds += 1;
+                        Ok(Some(BudgetKind::MemoryAdd))
                     }
                 }
                 "delete" => {
@@ -225,7 +245,7 @@ impl PassBudgets {
                             self.limits.memory_deletes
                         ));
                     }
-                    self.memory_deletes += 1;
+                    Ok(Some(BudgetKind::MemoryDelete))
                 }
                 "consolidate" if parsed["phase"].as_str().unwrap_or("") == "apply" => {
                     if self.memory_consolidations >= self.limits.memory_consolidations {
@@ -234,11 +254,29 @@ impl PassBudgets {
                             self.limits.memory_consolidations
                         ));
                     }
-                    self.memory_consolidations += 1;
+                    Ok(Some(BudgetKind::MemoryConsolidation))
                 }
-                _ => {}
+                _ => Ok(None),
             },
-            _ => {}
+            _ => Ok(None),
+        }
+    }
+
+    fn commit(&mut self, kind: BudgetKind) {
+        match kind {
+            BudgetKind::SkillMerge => self.skill_merges += 1,
+            BudgetKind::ExplorationAdd => self.exploration_adds += 1,
+            BudgetKind::MemoryAdd => self.memory_adds += 1,
+            BudgetKind::MemoryDelete => self.memory_deletes += 1,
+            BudgetKind::MemoryConsolidation => self.memory_consolidations += 1,
+        }
+    }
+
+    /// Check and immediately charge one call (used by tests).
+    #[cfg(test)]
+    fn admit(&mut self, name: &str, args: &str) -> Result<(), String> {
+        if let Some(kind) = self.check(name, args)? {
+            self.commit(kind);
         }
         Ok(())
     }
@@ -645,7 +683,7 @@ async fn run_inner(
         let db = crate::db::lock_db(state);
         crate::db::skill_usage(&db)
     };
-    let inventory = build_inventory(&workspace_dir, &skill_usage);
+    let (inventory, shown_reviews) = build_inventory_with_reviews(&workspace_dir, &skill_usage);
     let system_prompt = build_system_prompt(&workspace_dir);
 
     // `session` notes live in `AppState` and this pass runs under its own
@@ -926,11 +964,21 @@ async fn run_inner(
                 );
             } else {
                 clear_progress(state, &workspace_dir);
-                crate::tools::memory::clear_review_queue(&workspace_dir);
+                let remaining_reviews = if shown_reviews.is_empty() {
+                    crate::tools::memory::pending_review_count(&workspace_dir)
+                } else {
+                    crate::tools::memory::remove_reviews(&workspace_dir, &shown_reviews);
+                    crate::tools::memory::pending_review_count(&workspace_dir)
+                };
+                let outcome_label = if remaining_reviews > 0 {
+                    "partial"
+                } else {
+                    "completed"
+                };
                 append_pass_record(
                     &workspace_dir,
                     &format!(
-                        "outcome=completed round={round} tool_calls={tool_calls_count} tokens={total_tokens} elapsed={}s {}",
+                        "outcome={outcome_label} round={round} tool_calls={tool_calls_count} tokens={total_tokens} elapsed={}s remaining_reviews={remaining_reviews} {}",
                         started.elapsed().as_secs(),
                         budgets.summary()
                     ),
@@ -1027,12 +1075,35 @@ async fn run_inner(
                 emit_progress(app, phase, round, tool_calls_count);
             }
 
+            let budget_kind = if ALLOWED_TOOLS.contains(&name.as_str()) {
+                match budgets.check(name, args) {
+                    Ok(kind) => Some(kind),
+                    Err(notice) => {
+                        let tool_result = crate::tools::ToolResult::error(notice);
+                        log(
+                            state,
+                            "INFO",
+                            format!(
+                                "evolution maintenance tool {tool_calls_count}: {name} → {}",
+                                clip(&tool_result.text, 300)
+                            ),
+                        );
+                        working_memory.push(json!({
+                            "role": "tool",
+                            "tool_call_id": id,
+                            "content": tool_result.text,
+                        }));
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
+
             let tool_result = if !ALLOWED_TOOLS.contains(&name.as_str()) {
                 crate::tools::ToolResult::error(format!(
                     "Error: tool '{name}' is not available in the evolution maintenance turn. Use memory, file_actions or skill_merge."
                 ))
-            } else if let Err(notice) = budgets.admit(name, args) {
-                crate::tools::ToolResult::error(notice)
             } else if name == "file_actions" {
                 match file_action_guard(&workspace_dir, &skills_root, args) {
                     Ok(()) => {
@@ -1071,6 +1142,16 @@ async fn run_inner(
                 )
                 .await
             };
+            // Charge the budget only when the mutation actually succeeded.
+            if let Some(Some(kind)) = budget_kind {
+                let failed = tool_result.is_error
+                    || tool_result.text.trim_start().starts_with("Error:")
+                    || tool_result.text.trim_start().starts_with("No evolution memory")
+                    || tool_result.text.trim_start().starts_with("The evolution-maintenance progress entry");
+                if !failed {
+                    budgets.commit(kind);
+                }
+            }
 
             log(
                 state,
@@ -1302,6 +1383,9 @@ fn build_system_prompt(workspace_dir: &Path) -> String {
          - The `session` scope is not yours to tidy: the app already dropped this session's \
            progress notes, and this pass runs under its own session id.\n\
          - Never delete an entry just to reduce the count, and never delete one you did not read.\n\
+         - Naming hygiene when adding or merging entries: use short stable kebab-case `key`s \
+           (no ellipsis, no progress words), keep `title` <= 48 chars so it fits the hint without \
+           truncation, and add Chinese `aliases` for English-keyed entries.\n\
          - Do not modify a skill whose status source is `user` (the Skills panel owns it) or whose \
            source is unknown. Refuse rather than guess.\n\
          - Do not change `skills.status` by hand; `skill_merge` and the memory tool manage it.\n\
@@ -1316,7 +1400,15 @@ fn build_system_prompt(workspace_dir: &Path) -> String {
     )
 }
 
+#[cfg(test)]
 fn build_inventory(workspace_dir: &Path, skill_usage: &[crate::db::SkillUsageRow]) -> String {
+    build_inventory_with_reviews(workspace_dir, skill_usage).0
+}
+
+fn build_inventory_with_reviews(
+    workspace_dir: &Path,
+    skill_usage: &[crate::db::SkillUsageRow],
+) -> (String, Vec<(String, String)>) {
     let skills_root = workspace::skills_root(workspace_dir);
     let status = fs::read_to_string(workspace::skills_status_path(workspace_dir))
         .ok()
@@ -1485,9 +1577,10 @@ fn build_inventory(workspace_dir: &Path, skill_usage: &[crate::db::SkillUsageRow
         out.push_str(&clip(&progress, 3_000));
         out.push('\n');
     }
-    out.push_str(&review_queue_inventory(workspace_dir));
+    let (review_text, shown_reviews) = review_queue_inventory(workspace_dir);
+    out.push_str(&review_text);
     out.push_str(&trace_inventory(workspace_dir));
-    out
+    (out, shown_reviews)
 }
 
 /// Days without a load after which a skill counts as long unused in the
@@ -1511,18 +1604,20 @@ fn skill_is_long_unused(usage: Option<&crate::db::SkillUsageRow>) -> bool {
 /// The turns queued since the last completed pass — a failed turn, or one that
 /// closed by declaring `[goal:DONE]`. Listed ahead of the trace window so the
 /// pass looks at the freshest evidence first.
-fn review_queue_inventory(workspace_dir: &Path) -> String {
+fn review_queue_inventory(workspace_dir: &Path) -> (String, Vec<(String, String)>) {
     let pending = crate::tools::memory::pending_reviews(workspace_dir);
     let mut out = String::new();
+    let mut shown: Vec<(String, String)> = Vec::new();
     out.push_str(&format!(
         "\nReview queue: {} turn(s) ended in failure or declared [goal:DONE] since the last completed pass — look at these first.\n",
         pending.len()
     ));
     if pending.is_empty() {
         out.push_str("- (none)\n");
-        return out;
+        return (out, shown);
     }
     for item in pending.iter().rev().take(10) {
+        shown.push((item.session_id.clone(), item.turn_id.clone()));
         out.push_str(&format!(
             "- turn {}#{} | reason {} | {} failed step(s) | injected: {} | user: {}\n",
             clip(&item.session_id, 24),
@@ -1543,7 +1638,7 @@ fn review_queue_inventory(workspace_dir: &Path) -> String {
             pending.len() - 10
         ));
     }
-    out
+    (out, shown)
 }
 
 /// Days without a rewrite after which an unreferenced `auto` entry counts as
@@ -1677,6 +1772,8 @@ fn trace_inventory(workspace_dir: &Path) -> String {
         crate::tools::memory::load_evolution_entries(workspace_dir)
             .into_iter()
             .filter(|entry| entry.meta.source == "auto")
+            .filter(|entry| !entry.meta.pinned && entry.meta.confidence < 4)
+            .filter(|entry| entry.meta.trace_hits == 0)
             .filter(|entry| usage.get(&entry.meta.key).map(|u| u.hits).unwrap_or(0) == 0)
             .filter(|entry| entry_age_days(entry).map(|days| days >= STALE_AFTER_DAYS).unwrap_or(false))
             .collect();
@@ -1997,5 +2094,22 @@ mod tests {
             .admit("memory", r#"{"action":"add","exploration":true}"#)
             .is_err());
         assert!(budgets.summary().contains("exploration_adds=1"));
+    }
+
+    #[test]
+    fn pass_budgets_charge_conflict_delete_as_delete_and_defer_commit() {
+        let mut budgets = PassBudgets::new(annealed_limits(0));
+        // A pure conflict delete spends the delete bucket, not the add bucket.
+        let kind = budgets
+            .check("memory", r#"{"action":"add","conflict":true,"content":""}"#)
+            .unwrap()
+            .expect("budget kind");
+        assert_eq!(kind, BudgetKind::MemoryDelete);
+        // Without commit(), nothing is charged (failed calls burn zero budget).
+        assert_eq!(budgets.memory_deletes, 0);
+        assert_eq!(budgets.memory_adds, 0);
+        budgets.commit(kind);
+        assert_eq!(budgets.memory_deletes, 1);
+        assert_eq!(budgets.memory_adds, 0);
     }
 }
