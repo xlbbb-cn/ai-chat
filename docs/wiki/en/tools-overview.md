@@ -96,6 +96,7 @@ These are not controlled by the Tools panel; they depend on context:
 | `todos` | The Todos tool is enabled |
 | `timer_*` | The Timer tool is enabled |
 | `background_task` | **Settings → Run → Background execution** is on *and* something in the payload accepts `run_in_background` (local tools, MCP tools or `call_subagent`) — with no such flag the control tool is pruned, since it would manage nothing |
+| `history_recall` | Always: the read-only way back to this session's own stored messages when a compression replaced them with a summary (`grep` by text or regex → ids, `read` by id or id range). Output is capped; every query is pinned to the calling session |
 
 Sub-agents get the tools their `allowed_tools` list grants, minus `timer` (a chat-session tool that would resume a conversation later). Every `llm` sub-agent starts with the shared `memory` tool (the panel offers it and you can uncheck it per agent): `session` scope is keyed by the main chat's session id and `user` / `repo` are workspace files, so a task can search what the main agent already learned. In self-evolution mode a sub-agent additionally receives `file_actions` and `memory` forced on — it may evolve skills and must be able to remember what it learned. `mcp_self` is never handed to a sub-agent.
 

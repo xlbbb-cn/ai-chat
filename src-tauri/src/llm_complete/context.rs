@@ -49,17 +49,18 @@ pub(crate) fn is_pinned_context_message(msg: &Value) -> bool {
 pub(crate) fn render_summary_message_body(body: &str) -> String {
     format!(
         "{CONTEXT_SUMMARY_MARKER}\n{CONTEXT_SUMMARY_CONTINUATION_PREFIX}\n\
-         {CONTEXT_SUMMARY_ARCHIVE_NOTE}\n\n{body}"
+         {CONTEXT_SUMMARY_ARCHIVE_NOTE}\n{CONTEXT_SUMMARY_RECALL_NOTE}\n\n{body}"
     )
 }
 
 pub(crate) fn extract_summary_body(content: &str) -> Option<String> {
     let rest = content.strip_prefix(CONTEXT_SUMMARY_MARKER)?;
-    // Skip the framing when present. Three generations exist: legacy rows go
+    // Skip the framing when present. Four generations exist: legacy rows go
     // straight from the marker to the body, rows written before the recall
-    // pointer carry only the continuation line, and current rows carry both.
-    // Peeling them one at a time keeps any leftover framing text out of the
-    // body — otherwise it would be re-summarized as if it were content.
+    // pointer carry only the continuation line, later ones add the archive
+    // note, and current rows add the transcript-recall note as well. Peeling
+    // them one at a time keeps any leftover framing text out of the body —
+    // otherwise it would be re-summarized as if it were content.
     let rest = rest.trim_start_matches('\n');
     let rest = rest
         .strip_prefix(CONTEXT_SUMMARY_CONTINUATION_PREFIX)
@@ -67,6 +68,10 @@ pub(crate) fn extract_summary_body(content: &str) -> Option<String> {
         .unwrap_or(rest);
     let rest = rest
         .strip_prefix(CONTEXT_SUMMARY_ARCHIVE_NOTE)
+        .map(|tail| tail.trim_start_matches('\n'))
+        .unwrap_or(rest);
+    let rest = rest
+        .strip_prefix(CONTEXT_SUMMARY_RECALL_NOTE)
         .map(|tail| tail.trim_start_matches('\n'))
         .unwrap_or(rest);
     let body = rest.trim();
@@ -278,7 +283,19 @@ pub(crate) fn merge_summary_lines(existing_summary: Option<&str>, new_lines: &[S
     merged.extend(new_lines.iter().cloned());
 
     if merged.len() > CONTEXT_SUMMARY_MAX_LINES {
-        merged = merged.split_off(merged.len() - CONTEXT_SUMMARY_MAX_LINES);
+        // Keep BOTH ends: the head carries the oldest ledger lines — the
+        // original intent, the first completed work, the early decisions —
+        // which no later line repeats, and `split_off` used to drop exactly
+        // those (the loss `cap_transcript` and `clip_summary` both refuse).
+        // The tail carries the newest material.
+        let head_budget = CONTEXT_SUMMARY_MAX_LINES / 2;
+        // The omission marker is a line of its own, so neither end may claim it.
+        let tail_budget = CONTEXT_SUMMARY_MAX_LINES - head_budget - 1;
+        let omitted = merged.len() - head_budget - tail_budget;
+        let tail = merged.split_off(merged.len() - tail_budget);
+        merged.truncate(head_budget);
+        merged.push(format!("[… {omitted} lines omitted …]"));
+        merged.extend(tail);
     }
 
     merged.join("\n")
@@ -372,6 +389,34 @@ pub(crate) fn deeper_keep_recent(all: &[Value], preferred: usize) -> usize {
         keep += 1;
     }
     keep.max(2).min(all.len().max(1))
+}
+
+/// Split the context for a compression pass and decide whether the pass is
+/// worth running at all. `None` means the prompt is to be left exactly as it
+/// arrived.
+///
+/// Deliberately read-only: when the pass is refused nothing is rebuilt, so the
+/// refusal costs no cold prefill. Rebuilding anyway (what the caller used to
+/// do) moved the todo block and the per-turn scaffolding ahead of the kept
+/// window — the layout `rebuild_context_messages` produces — and changed the
+/// prompt's bytes for no compression at all.
+pub(crate) fn compress_prepare(
+    all_messages: &[Value],
+    keep_recent: usize,
+    trigger: CompressionTrigger,
+) -> Option<ContextSplit> {
+    // Deeper than the fixed ceiling: `deeper_keep_recent` sizes the verbatim
+    // window against the compressible text, so one pass lands at a depth the
+    // following rounds do not immediately trip the trigger for.
+    let keep_recent = deeper_keep_recent(all_messages, keep_recent);
+    if all_messages.len() <= keep_recent + 2 {
+        return None;
+    }
+    let split = split_context_for_compression(all_messages.to_vec(), keep_recent);
+    if !compression_is_worthwhile(&split.older, &split.recent, trigger, split.covered_frontend) {
+        return None;
+    }
+    Some(split)
 }
 
 /// Classify the message list for compression. Unlike the pre-LLM summarizer,
@@ -680,7 +725,8 @@ pub(crate) const CONTEXT_SUMMARY_SYSTEM_PROMPT: &str = "You compress a conversat
 5. User Messages: every user instruction the transcript still contains (older entries may have been truncated to fit the window), condensed but not dropped — user feedback must never dissolve into a paraphrase.\n\
 6. Pending and Next Step: what is unfinished, and the immediate next action quoting the instruction that drives it.\n\
 7. Live State: precisely what was in flight when this summary was requested — the open question, the half-applied change, the tool output that has not been acted on yet.\n\n\
-The compressed portion is archived in this session's memory (scope `session`, keys starting `session-archive-`), so anything expensive to rediscover belongs in sections 1 and 3 verbatim rather than being left to a later lookup.\n\n\
+The compressed portion is archived in this session's memory (scope `session`, keys starting `session-archive-`) and its messages can be read back verbatim with the `history_recall` tool, so anything expensive to rediscover belongs in sections 1 and 3 verbatim rather than being left to a later lookup.\n\n\
+Two hard rules, both checked mechanically: never introduce a file path, symbol, command, count or conclusion the transcript does not contain — if you cannot point at the line it came from, leave it out; and anything unfinished in the transcript stays unfinished in section 6 — an open question, a failed command or a partly applied change must not come back as a completed result.\n\n\
 Transcript markers: a `[user]` line beginning with a bracketed marker was injected by the \
 runtime, not typed by the user. `[User update received while you were working` wraps a REAL \
 user addition written mid-turn — include the text inside it in section 5. \
@@ -723,23 +769,191 @@ pub(crate) fn summary_section_count(text: &str) -> usize {
     numbered.max(titled)
 }
 
+/// What the summary gate needs besides the answer itself.
+#[derive(Default)]
+pub(crate) struct SummarySource<'a> {
+    /// The transcript the model was shown — every identifier the summary
+    /// states is checked against exactly this text.
+    pub(crate) transcript: &'a str,
+    /// The summary this pass was asked to update (`None` on the first pass).
+    pub(crate) previous: Option<&'a str>,
+}
+
+/// The four sections that carry the work ledger. An incremental pass may
+/// extend or correct them, never drop one the previous summary carried.
+const STABLE_SECTION_TITLES: [&str; 4] = [
+    "Completed Work",
+    "Decisions and Reasons",
+    "Files and Identifiers",
+    "Errors and Fixes",
+];
+
+/// Words that mark unfinished work, matched against the lowercased text.
+const UNRESOLVED_MARKERS: [&str; 11] = [
+    "pending",
+    "next step",
+    "unfinished",
+    "to-do",
+    "todo",
+    "待办",
+    "未完成",
+    "下一步",
+    "尚未",
+    "还没",
+    "接下来",
+];
+
+/// How many identifiers a summary may state that its transcript never
+/// contained before the whole answer is refused.
+const CONTEXT_SUMMARY_MAX_UNGROUNDED_IDENTIFIERS: usize = 2;
+
+fn mentions_unresolved(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    UNRESOLVED_MARKERS
+        .iter()
+        .any(|marker| lower.contains(marker))
+}
+
+/// The literals a summary states: everything inside backticks, every
+/// snake_case word, file name and multi-segment path. Plain prose is
+/// deliberately not collected — it is paraphrase, not a claim about the record.
+fn summary_identifiers(summary: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (index, part) in summary.split('`').enumerate() {
+        let inside = index % 2 == 1;
+        for token in part.split(|c: char| {
+            !(c.is_alphanumeric() || matches!(c, '_' | '.' | '-' | '/'))
+        }) {
+            let chars = token.chars().count();
+            if chars < 3 || token.chars().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            if inside || looks_like_a_literal(token) {
+                out.push(token.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn looks_like_a_literal(token: &str) -> bool {
+    if token.chars().count() < 4 {
+        return false;
+    }
+    if token.contains('_') && token.chars().any(|c| c.is_ascii_alphabetic()) {
+        return true;
+    }
+    if let Some((stem, ext)) = token.rsplit_once('.') {
+        if !stem.is_empty()
+            && (2..=4).contains(&ext.chars().count())
+            && ext.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+            && ext.chars().all(|c| c.is_ascii_alphanumeric())
+        {
+            return true;
+        }
+    }
+    if token.contains('/') {
+        // Every solid segment must look like a name, so `and/or` never
+        // qualifies while `src/api/billing` does.
+        let segments = token
+            .split('/')
+            .filter(|segment| segment.chars().count() >= 3)
+            .count();
+        return segments >= 2;
+    }
+    false
+}
+
+/// Does the transcript contain this literal? A qualified or compound literal
+/// counts as grounded when each of its solid parts appears — the transcript may
+/// carry `llm_complete` and `context` separately while the summary joins them
+/// as `llm_complete::context`.
+fn identifier_grounded(candidate: &str, haystack_lower: &str) -> bool {
+    let lower = candidate.to_lowercase();
+    if haystack_lower.contains(&lower) {
+        return true;
+    }
+    // A trailing `:281`, `()`, `#anchor` is not the claim — the stem is.
+    if let Some(stem) = lower
+        .split(|c: char| matches!(c, '(' | ')' | ',' | ':' | '#' | '?' | '!' | '。'))
+        .find(|part| part.chars().count() >= 3)
+    {
+        if haystack_lower.contains(stem) {
+            return true;
+        }
+    }
+    let parts: Vec<&str> = lower
+        .split(|c: char| matches!(c, ':' | '/' | '\\' | '.'))
+        .filter(|part| part.chars().count() >= 3)
+        .collect();
+    parts.len() > 1 && parts.iter().all(|part| haystack_lower.contains(part))
+}
+
+/// The literals a summary asserted that the transcript never contained.
+///
+/// A model-written summary that invents a path, symbol or file name is worse
+/// than none: the next turn acts on it as fact.
+pub(crate) fn ungrounded_identifiers(summary: &str, transcript: &str) -> Vec<String> {
+    let haystack = transcript.to_lowercase();
+    let mut checked: Vec<String> = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
+    for candidate in summary_identifiers(summary) {
+        let key = candidate.to_lowercase();
+        if checked.contains(&key) {
+            continue;
+        }
+        if !identifier_grounded(&candidate, &haystack) {
+            missing.push(candidate);
+        }
+        checked.push(key);
+    }
+    missing
+}
+
 /// Does a generated answer qualify as the session summary? Everything it
 /// rejects falls through to the mechanical ledger, which never loses the
 /// region's facts. `length` is refused on principle: an answer cut by the
 /// output cap always lost its tail — pending tasks, current work, next step.
-pub(crate) fn accept_summary(finish_reason: &str, text: &str) -> Result<String, &'static str> {
+///
+/// Three deterministic checks were added on top of the shape check, each one
+/// for a failure the shape check cannot see: unresolved work turned into a
+/// result, a stable ledger section silently dropped on an incremental pass, and
+/// identifiers that occur nowhere in the transcript the summary was written
+/// from.
+pub(crate) fn accept_summary(
+    finish_reason: &str,
+    text: &str,
+    source: &SummarySource<'_>,
+) -> Result<String, String> {
     if finish_reason == "cancelled" {
-        return Err("cancelled");
+        return Err("cancelled".to_string());
     }
     if finish_reason == "length" {
-        return Err("truncated by the output cap");
+        return Err("truncated by the output cap".to_string());
     }
     let text = text.trim();
     if text.chars().count() < CONTEXT_SUMMARY_MIN_CHARS {
-        return Err("degenerate answer");
+        return Err("degenerate answer".to_string());
     }
     if summary_section_count(text) < CONTEXT_SUMMARY_MIN_SECTIONS {
-        return Err("missing sections");
+        return Err("missing sections".to_string());
+    }
+    if mentions_unresolved(source.transcript) && !mentions_unresolved(text) {
+        return Err("unresolved work lost".to_string());
+    }
+    if let Some(previous) = source.previous {
+        for title in STABLE_SECTION_TITLES {
+            if previous.contains(title) && !text.contains(title) {
+                return Err(format!("stable section dropped: {title}"));
+            }
+        }
+    }
+    let ungrounded = ungrounded_identifiers(text, source.transcript);
+    if ungrounded.len() > CONTEXT_SUMMARY_MAX_UNGROUNDED_IDENTIFIERS {
+        return Err(format!(
+            "identifiers not in the transcript: {}",
+            ungrounded.join(", ")
+        ));
     }
     Ok(clip_summary(text, CONTEXT_SUMMARY_MAX_CHARS))
 }
@@ -777,6 +991,9 @@ pub(crate) struct ContextCompressor<'a> {
     pub(crate) model: &'a str,
     pub(crate) headers: &'a [(String, String)],
     pub(crate) cancelled: &'a AtomicBool,
+    /// Chat session the pass belongs to — only used to attribute the summary
+    /// request's own `api_requests` row to the right conversation.
+    pub(crate) session_id: Option<&'a str>,
 }
 
 /// Bookkeeping threaded through a turn: how many frontend messages the
@@ -791,7 +1008,8 @@ pub(crate) struct CoverageState {
 /// Tokens the summary request itself spent. The summarizer streams with every
 /// UI event off, so without this the most expensive part of a compression —
 /// a full-price prompt of the whole older region — stays invisible in the
-/// usage gauge and in the request log.
+/// usage gauge; `log_summary_request` writes its own `api_requests` row for the
+/// request log.
 #[derive(Default, Clone, Copy)]
 pub(crate) struct SummaryUsage {
     pub(crate) prompt_tokens: u64,
@@ -837,6 +1055,50 @@ pub(crate) fn session_archive_entry(outcome: &CompressionOutcome) -> Value {
     })
 }
 
+/// `api_requests.prefix_break` written for a summary request, so the
+/// aggregates that mean "the newest round" (context in use, the injection
+/// report) skip it and the cache breakdown can attribute it instead of
+/// counting it as an ordinary prefix break.
+pub(crate) const SUMMARY_REQUEST_PREFIX_BREAK: &str = "summary";
+
+/// Record the summarizer's own request in `api_requests`.
+///
+/// The summary call is a full-price prompt over the whole older region, and it
+/// used to be invisible in the request log: its tokens only reached the turn's
+/// usage gauge. One row per summary call makes the cost of a compression, and
+/// the cold prefill it pays, visible next to the rounds it was run for.
+fn log_summary_request(
+    app: &AppHandle,
+    session_id: Option<&str>,
+    model: &str,
+    sr: &StreamResult,
+    duration_ms: i64,
+) {
+    let state = app.state::<AppState>();
+    let db = crate::db::lock_db(&state);
+    if let Err(err) = db.execute(
+        "INSERT INTO api_requests (session_id, model, response_content, finish_reason, prompt_tokens, completion_tokens, cached_tokens, duration_ms, prefix_break) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        rusqlite::params![
+            session_id,
+            model,
+            sr.content,
+            sr.finish_reason,
+            sr.prompt_tokens,
+            sr.completion_tokens,
+            sr.cached_tokens.map(i64::from),
+            duration_ms,
+            SUMMARY_REQUEST_PREFIX_BREAK,
+        ],
+    ) {
+        log_event(
+            &state,
+            "WARN",
+            format!("context summary request not stored: {err}"),
+        );
+    }
+}
+
 impl ContextCompressor<'_> {
     /// Structured conversation summary via the main model. Returns `None` on
     /// cancellation, upstream failure or a degenerate answer — the caller
@@ -853,7 +1115,15 @@ impl ContextCompressor<'_> {
         let existing_block = existing_summary
             .filter(|s| !s.trim().is_empty())
             .map(|s| {
-                format!("Previous summary (merge it — do not lose its information):\n\n{s}\n\n")
+                format!(
+                    "Previous summary — this is an incremental UPDATE, not a rewrite:\n\n{s}\n\n\
+                     Keep sections 1-4 (Completed Work, Decisions and Reasons, Files and \
+                     Identifiers, Errors and Fixes) verbatim unless this transcript corrects or \
+                     extends them; keep section 5 (User Messages) and only append the new user \
+                     instructions; rewrite sections 6-7 (Pending and Next Step, Live State) so \
+                     they describe the state after this transcript. Do not re-word, re-order or \
+                     drop a stable line.\n\n"
+                )
             })
             .unwrap_or_default();
         let req_body = json!({
@@ -866,6 +1136,7 @@ impl ContextCompressor<'_> {
             ],
             "stream": true,
         });
+        let started = std::time::Instant::now();
         let result = stream_llm_request(
             self.app,
             self.client,
@@ -908,7 +1179,21 @@ impl ContextCompressor<'_> {
             completion_tokens: sr.completion_tokens as u64,
             cached_tokens: sr.cached_tokens.map(|cached| cached as u64),
         };
-        let accepted = accept_summary(&sr.finish_reason, &sr.content);
+        log_summary_request(
+            self.app,
+            self.session_id,
+            self.model,
+            &sr,
+            started.elapsed().as_millis() as i64,
+        );
+        let accepted = accept_summary(
+            &sr.finish_reason,
+            &sr.content,
+            &SummarySource {
+                transcript,
+                previous: existing_summary,
+            },
+        );
         match &accepted {
             Ok(summary) => log_event(
                 &self.app.state::<AppState>(),
@@ -978,8 +1263,8 @@ impl ContextCompressor<'_> {
 
     /// One compression pass: split the context, summarize the older region
     /// (LLM first, mechanical fallback), rebuild the message list and report
-    /// the updated coverage. `None` = nothing to compress, `*all_messages`
-    /// left normalized but unchanged in content.
+    /// the updated coverage. `None` = nothing to compress, with `*all_messages`
+    /// left byte-identical to how it arrived.
     async fn compress_inner(
         &self,
         all_messages: &mut Vec<Value>,
@@ -988,31 +1273,12 @@ impl ContextCompressor<'_> {
         coverage: &CoverageState,
         trigger: CompressionTrigger,
     ) -> Option<CompressionOutcome> {
-        // Deeper than the fixed ceiling: `deeper_keep_recent` sizes the
-        // verbatim window against the compressible text, so one pass lands at a
-        // depth the following rounds do not immediately trip the trigger for.
-        let keep_recent = deeper_keep_recent(all_messages, keep_recent);
-        if all_messages.len() <= keep_recent + 2 {
+        // A refused pass leaves the prompt byte-identical: `compress_prepare`
+        // only reads it, so nothing is rebuilt until something is actually
+        // compressed, and no refusal pays a cold re-prefill any more.
+        let Some(split) = compress_prepare(all_messages, keep_recent, trigger) else {
             return None;
-        }
-
-        let split = split_context_for_compression(std::mem::take(all_messages), keep_recent);
-
-        if !compression_is_worthwhile(
-            &split.older,
-            &split.recent,
-            trigger,
-            split.covered_frontend,
-        ) {
-            *all_messages = rebuild_context_messages(
-                split.pinned,
-                split.existing_summary_body,
-                split.todo_block,
-                split.tail_blocks,
-                split.recent,
-            );
-            return None;
-        }
+        };
 
         let transcript = cap_transcript(
             &build_summary_transcript(&split.older),
@@ -1027,13 +1293,8 @@ impl ContextCompressor<'_> {
             None => {
                 let new_lines = summarize_older_mechanically(&split.older);
                 if new_lines.is_empty() {
-                    *all_messages = rebuild_context_messages(
-                        split.pinned,
-                        split.existing_summary_body,
-                        split.todo_block,
-                        split.tail_blocks,
-                        split.recent,
-                    );
+                    // Nothing to write: the prompt keeps its original shape,
+                    // exactly like a refused pass.
                     return None;
                 }
                 merge_summary_lines(split.existing_summary_body.as_deref(), &new_lines)
@@ -1047,21 +1308,13 @@ impl ContextCompressor<'_> {
             coverage.boundary.clone()
         };
 
-        let summary_message = json!({
-            "role": "user",
-            "content": render_summary_message_body(&merged_summary)
-        });
-        let mut rebuilt = Vec::with_capacity(
-            split.pinned.len() + split.tail_blocks.len() + 2 + split.recent.len(),
+        *all_messages = rebuild_context_messages(
+            split.pinned,
+            Some(merged_summary.clone()),
+            split.todo_block,
+            split.tail_blocks,
+            split.recent,
         );
-        rebuilt.extend(split.pinned);
-        rebuilt.push(summary_message);
-        if let Some(todo) = split.todo_block {
-            rebuilt.push(todo);
-        }
-        rebuilt.extend(split.tail_blocks);
-        rebuilt.extend(split.recent);
-        *all_messages = rebuilt;
 
         Some(CompressionOutcome {
             summary: merged_summary,

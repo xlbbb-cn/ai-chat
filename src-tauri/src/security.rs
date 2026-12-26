@@ -494,7 +494,8 @@ pub(crate) fn user_injection_report(
         .prepare(
             "SELECT id, COALESCE(timestamp, ''), COALESCE(model, ''), COALESCE(prompt_tokens, 0), \
                     user_chars, body_chars, prompt_estimate \
-             FROM api_requests WHERE session_id = ?1 ORDER BY id DESC LIMIT ?2",
+             FROM api_requests WHERE session_id = ?1 \
+             AND COALESCE(prefix_break, '') <> 'summary' ORDER BY id DESC LIMIT ?2",
         )
         .map_err(|err| err.to_string())?;
     let mut raw: Vec<RawRow> = stmt

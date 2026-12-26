@@ -1955,7 +1955,7 @@ fn session_stats_aggregates_tokens_cache_and_tool_rows() {
             id INTEGER PRIMARY KEY, session_id TEXT, model TEXT, \
             prompt_tokens INTEGER DEFAULT 0, completion_tokens INTEGER DEFAULT 0, \
             cached_tokens INTEGER, reasoning_ms INTEGER, first_token_ms INTEGER, \
-            duration_ms INTEGER DEFAULT 0, error TEXT)",
+            duration_ms INTEGER DEFAULT 0, error TEXT, prefix_break TEXT)",
         [],
     )
     .unwrap();
@@ -2023,6 +2023,19 @@ fn session_stats_aggregates_tokens_cache_and_tool_rows() {
     assert_eq!(stats.cache_reported_requests, 3);
     assert_eq!(stats.cache_hit_requests, 2);
     assert_eq!(stats.context_tokens, 500, "newest request that reported usage");
+    // A compression pass writes the summarizer's own request row (prefix_break
+    // `summary`). It is real spend and counts in the totals, but it is not the
+    // conversation's newest round and must not become "context in use".
+    conn.execute(
+        "INSERT INTO api_requests (session_id, model, prompt_tokens, prefix_break) \
+         VALUES ('s', 'gpt-test', 90000, 'summary')",
+        [],
+    )
+    .unwrap();
+    let after_summary = session_stats(&conn, "s", 128_000).unwrap();
+    assert_eq!(after_summary.context_tokens, 500);
+    assert_eq!(after_summary.requests, 5);
+    assert_eq!(after_summary.prompt_tokens, 93_500);
     assert_eq!(stats.context_window, 128_000);
     assert_eq!(stats.reasoning_requests, 2, "a round without thinking is not a 0 ms think");
     assert_eq!(stats.reasoning_ms_total, 6000);

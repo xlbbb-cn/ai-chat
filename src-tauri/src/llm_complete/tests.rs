@@ -843,31 +843,173 @@ fn estimate_counts_cjk_denser_than_ascii() {
     assert_eq!(estimate_prompt_tokens(&messages, &[]), 160);
 }
 
-#[test]
-fn accept_summary_guards_the_replacement() {
-    let complete = SUMMARY_SECTION_TITLES
+fn summary_body(titles: &[&str]) -> String {
+    titles
         .iter()
         .enumerate()
         .map(|(index, title)| format!("{}. {title}: detail", index + 1))
         .collect::<Vec<_>>()
-        .join("\n");
-    assert!(accept_summary("stop", &complete).is_ok());
+        .join("\n")
+}
+
+#[test]
+fn accept_summary_guards_the_replacement() {
+    let complete = summary_body(&SUMMARY_SECTION_TITLES);
+    let source = SummarySource::default();
+    assert!(accept_summary("stop", &complete, &source).is_ok());
     // A numbered heading survives translation, so the gate does not punish a
     // Chinese answer.
     let translated = complete.replace("Completed Work", "已完成的工作");
-    assert!(accept_summary("stop", &translated).is_ok());
+    assert!(accept_summary("stop", &translated, &source).is_ok());
     // The section that lost its tail is exactly the one a `length` cut eats.
     assert_eq!(
-        accept_summary("length", &complete).unwrap_err(),
+        accept_summary("length", &complete, &source).unwrap_err(),
         "truncated by the output cap"
     );
-    assert_eq!(accept_summary("cancelled", &complete).unwrap_err(), "cancelled");
-    assert_eq!(accept_summary("stop", "too short").unwrap_err(), "degenerate answer");
+    assert_eq!(
+        accept_summary("cancelled", &complete, &source).unwrap_err(),
+        "cancelled"
+    );
+    assert_eq!(
+        accept_summary("stop", "too short", &source).unwrap_err(),
+        "degenerate answer"
+    );
     let structureless = "x".repeat(CONTEXT_SUMMARY_MIN_CHARS + 20);
     assert_eq!(
-        accept_summary("stop", &structureless).unwrap_err(),
+        accept_summary("stop", &structureless, &source).unwrap_err(),
         "missing sections"
     );
+}
+
+#[test]
+fn accept_summary_rejects_work_that_stopped_being_unresolved() {
+    // Five sections, so the shape check passes — while the transcript still
+    // carries unfinished work and the summary reports none.
+    let summary = summary_body(&[
+        "Completed Work",
+        "Decisions and Reasons",
+        "Files and Identifiers",
+        "Errors and Fixes",
+        "User Messages",
+    ]);
+    let transcript = "[assistant] the retry loop is unfinished — TODO: wire the backoff";
+    let source = SummarySource {
+        transcript,
+        previous: None,
+    };
+    assert_eq!(
+        accept_summary("stop", &summary, &source).unwrap_err(),
+        "unresolved work lost"
+    );
+    // The same answer with its pending section is accepted.
+    let with_pending = format!("{summary}\n6. Pending and Next Step: finish the retry loop");
+    assert!(accept_summary("stop", &with_pending, &source).is_ok());
+}
+
+#[test]
+fn accept_summary_rejects_identifiers_the_transcript_never_had() {
+    let transcript = "[user] please retry in src-tauri/src/llm_complete/context.rs";
+    let summary = format!(
+        "{}\n8. Notes: touched `src-tauri/src/llm_complete/context.rs`, added \
+         `RetryBackoff`, `RetryJitterClock` and `billing/charge.rs`",
+        summary_body(&SUMMARY_SECTION_TITLES)
+    );
+    let err = accept_summary(
+        "stop",
+        &summary,
+        &SummarySource {
+            transcript,
+            previous: None,
+        },
+    )
+    .unwrap_err();
+    assert!(
+        err.starts_with("identifiers not in the transcript"),
+        "unexpected rejection: {err}"
+    );
+    // A name the transcript really carries is grounded, joined or not.
+    let grounded = format!(
+        "{}\n8. Notes: edited `llm_complete::context` in src-tauri/src/llm_complete/context.rs",
+        summary_body(&SUMMARY_SECTION_TITLES)
+    );
+    assert!(accept_summary(
+        "stop",
+        &grounded,
+        &SummarySource {
+            transcript,
+            previous: None,
+        },
+    )
+    .is_ok());
+}
+
+#[test]
+fn accept_summary_rejects_a_dropped_stable_section() {
+    let previous = summary_body(&SUMMARY_SECTION_TITLES);
+    let reduced = summary_body(&[
+        "Completed Work",
+        "Files and Identifiers",
+        "Errors and Fixes",
+        "User Messages",
+        "Pending and Next Step",
+        "Live State",
+    ]);
+    let err = accept_summary(
+        "stop",
+        &reduced,
+        &SummarySource {
+            transcript: "",
+            previous: Some(&previous),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err, "stable section dropped: Decisions and Reasons");
+}
+
+#[test]
+fn merge_summary_lines_keeps_both_ends() {
+    let existing = (0..CONTEXT_SUMMARY_MAX_LINES)
+        .map(|index| format!("existing line {index}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let merged = merge_summary_lines(Some(&existing), &["newest line".to_string()]);
+    let lines: Vec<&str> = merged.lines().collect();
+    // The oldest ledger line is the one no later line repeats — a tail-only
+    // trim (`split_off`) dropped exactly it.
+    assert_eq!(lines.first(), Some(&"existing line 0"));
+    assert_eq!(lines.last(), Some(&"newest line"));
+    assert!(lines.iter().any(|line| line.contains("lines omitted")));
+    assert!(lines.len() <= CONTEXT_SUMMARY_MAX_LINES);
+    // Nothing is dropped while the merge fits.
+    assert_eq!(
+        merge_summary_lines(Some("a\nb"), &["c".to_string()]),
+        "a\nb\nc"
+    );
+}
+
+#[test]
+fn a_refused_pass_leaves_the_prompt_layout_alone() {
+    // `build_initial_messages` puts the todo block and the per-turn scaffolding
+    // AFTER the history; a refused pass must not re-order them ahead of the
+    // kept window (that was the no-op rebuild's cold re-prefill).
+    let messages = vec![
+        json!({ "role": "system", "content": "system prompt" }),
+        json!({ "role": "user", "content": "u1" }),
+        json!({ "role": "assistant", "content": "a1" }),
+        json!({ "role": "system", "content": format!("{CONTEXT_TODO_MARKER}\n1. [ ] task") }),
+        json!({ "role": "system", "content": format!("{CONTEXT_TURN_MARKER}\nclock") }),
+        json!({ "role": "user", "content": "u2" }),
+    ];
+    let prepared = compress_prepare(&messages, 2, CompressionTrigger::Window);
+    assert!(prepared.is_none());
+    // The list still reads history → todo → scaffolding → the live message.
+    let kinds: Vec<&str> = messages
+        .iter()
+        .map(|message| message["content"].as_str().unwrap_or(""))
+        .collect();
+    assert!(kinds[3].starts_with(CONTEXT_TODO_MARKER));
+    assert!(kinds[4].starts_with(CONTEXT_TURN_MARKER));
+    assert_eq!(kinds[5], "u2");
 }
 
 #[test]

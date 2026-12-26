@@ -422,6 +422,54 @@ pub fn get_all_tools(
         }));
     }
 
+    // The verbatim record behind the summary. Compression writes a summary
+    // over older messages; the messages themselves are still stored, and this
+    // is the only way back to them. Always advertised (`effective_tools` adds
+    // it), because a compression happens without asking, so the route back
+    // must be there without asking too.
+    if selected_tools.iter().any(|t| t == "history_recall") {
+        tools.push(json!({
+            "type": "function",
+            "function": {
+                "name": "history_recall",
+                "description": "Read back THIS conversation's own earlier messages verbatim. When the context is compressed, older messages leave the prompt and a summary stands in for them — the messages themselves remain stored, and this is the way back: when a detail the summary dropped matters (an exact path, command, number, error text or the user's own wording), recall it instead of guessing or re-deriving. 'grep' searches this session's stored messages (plain text or a regular expression, case-insensitive) and prints each match as `#id [role] timestamp` plus one line of context; 'read' returns the messages of an id range (or one id) in full. Read-only; only this session's history is reachable, never another conversation's. Output is capped, and a result is appended to the next prompt as uncached input — ask narrow questions and read narrow ranges.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "action": {
+                            "type": "string",
+                            "enum": ["grep", "read"],
+                            "description": "grep to search the stored messages, read to fetch messages by id."
+                        },
+                        "query": {
+                            "type": "string",
+                            "description": "Text or regular expression to look for ('grep'). Case-insensitive."
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 20,
+                            "description": "How many matches 'grep' reports (default 8)."
+                        },
+                        "id": {
+                            "type": "integer",
+                            "description": "One message id, as 'grep' printed it ('read')."
+                        },
+                        "start": {
+                            "type": "integer",
+                            "description": "First message id of the range ('read')."
+                        },
+                        "end": {
+                            "type": "integer",
+                            "description": "Last message id of the range ('read')."
+                        }
+                    },
+                    "required": ["action"]
+                }
+            }
+        }));
+    }
+
     // Cross-session awareness: what the other conversations of this workspace
     // are doing right now (files held, recently touched, and the newest write
     // events). Read-only by design — another session's transcript is never

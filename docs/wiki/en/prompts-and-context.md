@@ -122,35 +122,35 @@ Compression is not a heuristic truncation any more. Two paths exist, both ending
 
 ### The structured summary
 
-The summary is produced by the model itself as a separate internal call (no tools, every UI event off), and it has exactly nine numbered sections:
+The summary is produced by the model itself as a separate internal call (no tools, every UI event off), and it has seven numbered sections:
 
 ```text
-1. Primary Request and Intent
-2. Key Technical Concepts
-3. Files and Code Sections      ← exact paths, what was done or found
+1. Completed Work              ← exact paths, the command that proved it, the result
+2. Decisions and Reasons
+3. Files and Identifiers       ← every path, symbol, table, key, model name, port, command
 4. Errors and Fixes
-5. Problem Solving
-6. All User Messages            ← condensed but never dropped
-7. Pending Tasks
-8. Current Work
-9. Next Step
+5. User Messages               ← condensed but never dropped
+6. Pending and Next Step
+7. Live State
 ```
 
-Sections 3 and 6 are the load-bearing ones: exact file paths and every user message survive compression, so the assistant does not "forget" an instruction or invent a path afterwards.
+Sections 1 and 3 are the load-bearing ones: exact file paths and what was actually done survive compression first, and every user message (section 5) is never dropped, so the assistant does not "forget" an instruction or invent a path afterwards. The gate is mechanical: a summary with too few sections, one that drops a section the previous summary carried, one that sounds finished while the transcript still had unfinished work, or one that names a file, symbol or path the transcript never contained is refused — the app falls back to a mechanical line ledger instead (and that ledger keeps both ends of the older messages, head and tail).
 
 ### What happens to the transcript
 
 1. the trigger is **80%** of the context window;
-2. the most recent **12 messages** are kept verbatim (only **6** on the overflow-recovery path, because the retry has to fit whatever the real cap is);
-3. everything older is replaced by the summary;
+2. the kept window is sized against the compressible text — about a third of it, floor 6,000 tokens, ceiling **12 messages** (only **6** on the overflow-recovery path, because the retry has to fit whatever the real cap is);
+3. everything older is replaced by the summary — and a pass that turns out not to be worthwhile leaves the prompt exactly as it was (nothing is rebuilt, so a refused pass costs no re-prefill);
 4. the summary is **persisted**, so next turn it is reused instead of recomputed — and a new compression **rewrites** that row rather than stacking a second summary;
 5. the chat stream shows `[System] Context compressed (older messages summarized) and persisted for next turns.`;
 6. if a compression happens mid-turn, the backend pushes an internal continuation nudge so the model keeps working instead of stopping;
-7. if the static payload alone already dominates the window, the pre-check reports *saturated* and stops retrying — compressing cannot help there, and the log says so.
+7. if the static payload alone already dominates the window, the pre-check reports *saturated* and stops retrying — compressing cannot help there, and the log says so;
+8. the summary call is recorded as its own `api_requests` row (`prefix_break = summary`), so the monitor shows what a compression costs in full — and that row is excluded from "context in use".
 
 Limits:
 
-- the summary is a summary: details outside the nine sections can still be lost;
+- the summary is a summary: details outside the seven sections can still be lost;
+- the messages it replaced are **not deleted** — they stay in the session's stored history, and the read-only `history_recall` tool reads them back (`grep` by text or regex → message ids, `read` by id or id range). The summary message itself says so, so the model asks instead of guessing; the output is capped on purpose (a recall result is uncached input at the tail of the next prompt);
 - conclusions that must survive should be written to `memory` (repo scope), which is not part of the transcript;
 - for a full audit, inspect the SQLite history or an exported `chat.db`; do not rely on the context.
 

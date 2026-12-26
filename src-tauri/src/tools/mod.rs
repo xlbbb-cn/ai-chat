@@ -14,6 +14,7 @@ pub(crate) mod calculator;
 mod execute;
 mod file_actions;
 pub(crate) mod file_locks;
+pub(crate) mod history_recall;
 pub(crate) mod memory;
 pub(crate) mod mcp_self;
 pub(crate) mod outcome;

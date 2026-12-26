@@ -911,6 +911,14 @@ impl AppConfig {
         if self.plugins_enabled && !tools.iter().any(|existing| existing == "plugin") {
             tools.push("plugin".to_string());
         }
+        // The way back to the verbatim record. Compression runs on its own, so
+        // the tool that reads the original messages back is advertised the
+        // same way — a summary that lost a detail is only recoverable while
+        // the recall tool is actually in the prompt. Read-only and scoped to
+        // the calling session, so it asks nothing of the user.
+        if !tools.iter().any(|existing| existing == "history_recall") {
+            tools.push("history_recall".to_string());
+        }
         tools
     }
 }
@@ -1181,6 +1189,9 @@ mod tests {
 
         let tools = config.effective_tools();
         assert_eq!(tools.iter().filter(|tool| *tool == "memory").count(), 1);
-        assert_eq!(tools.len(), 2);
+        // `history_recall` is added by `effective_tools` itself, never
+        // duplicated by the persisted selection.
+        assert!(tools.contains(&"history_recall".to_string()));
+        assert_eq!(tools.len(), 3);
     }
 }

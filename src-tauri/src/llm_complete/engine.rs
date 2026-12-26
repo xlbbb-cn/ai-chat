@@ -3234,6 +3234,7 @@ pub(crate) async fn run_chat_turn(
         model: &active_model,
         headers: &request_headers,
         cancelled: turn_cancelled.as_ref(),
+        session_id: Some(session_id.as_str()),
     };
 
     // Context window for this turn — the switch compression below, every

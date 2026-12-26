@@ -260,6 +260,14 @@ const CONTEXT_SUMMARY_CONTINUATION_PREFIX: &str = "[This session is being contin
 /// `extract_summary_body` strips it and never re-feeds it to the next
 /// summarizer as summary content.
 const CONTEXT_SUMMARY_ARCHIVE_NOTE: &str = "[The compressed portion is also archived in this session's memory: action `list` or `search` with scope `session`, keys starting `session-archive-`. When the summary is missing a detail you need, look it up there instead of guessing or re-deriving it.]";
+/// Second recall pointer: the messages the summary replaced are still stored
+/// verbatim for this session, and the `history_recall` tool reads them back
+/// (`grep` by text or regex, `read` by id). It is a line of its own rather
+/// than part of the archive note for two reasons: the archive holds the
+/// summaries of earlier passes while this is the raw transcript behind them,
+/// and a new line keeps every row written before it parseable —
+/// `extract_summary_body` peels one prefix per generation.
+const CONTEXT_SUMMARY_RECALL_NOTE: &str = "[The messages this summary replaced are still stored verbatim for this session: call the `history_recall` tool — action `grep` with a query, or action `read` with an id — when a detail is missing here or in the archive.]";
 /// Marks the backend continuation nudge pushed after a mid-turn compression.
 /// A user-role message (strict gateways reject mid-conversation `system`
 /// turns), but never part of the UI history — `is_frontend_user_message`

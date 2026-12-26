@@ -210,13 +210,13 @@ A thin bar above the input shows the share of the context window used by the cur
 
 When the request gets close to the window (a predictive pre-check at ~4 characters per token, tools included, plus a saturation guard), the backend compresses automatically:
 
-1. Keep roughly the last 12 messages, starting on a clean round boundary.
-2. Summarize the older history with the main model into a 9-section compact prompt (intent, concepts, files, errors and fixes, problem solving, every user message, pending work, current work, next step); tool rounds collapse into a one-line ledger, and a mechanical line summarizer stays as the fallback so compression never fails a turn.
+1. Keep a window sized against the compressible text (about a third of it, floor 6,000 tokens, ceiling ~12 messages), starting on a clean round boundary.
+2. Summarize the older history with the main model into a 7-section compact record (completed work, decisions and reasons, files and identifiers, errors and fixes, every user message, pending and next step, live state); tool rounds collapse into a one-line ledger, and a mechanical line summarizer stays as the fallback so compression never fails a turn. The gate is mechanical: too few sections, a dropped section the previous summary carried, unfinished work described as finished, or a file/symbol the transcript never contained → refused, and the mechanical ledger keeps both ends.
 3. Inject the summary as a user message with continuation framing, before the remaining history — the prompt-cache prefix stays stable.
 4. Persist the summary with the messages it covers; the next turn verifies the boundary and drops the summarized prefix, and a stale summary is discarded instead of applied.
 5. If the provider answers with a context-overflow error anyway, the turn hard-compresses once and retries once.
 
-This is not "history loss": the original messages remain in SQLite; they are simply not all sent to the model anymore.
+This is not "history loss": the original messages remain in SQLite; they are simply not all sent to the model anymore. The summary message also names the read-only `history_recall` tool, so a detail the summary dropped can be read back verbatim (`grep` by text or regex, `read` by id or id range) instead of guessed.
 
 ## Drawings in replies
 

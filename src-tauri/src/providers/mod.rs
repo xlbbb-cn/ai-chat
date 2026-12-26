@@ -50,6 +50,11 @@ pub(crate) struct ThinkingRequest {
 pub struct RequestContext<'a> {
     pub config: &'a AppConfig,
     pub model: &'a str,
+    /// No adapter reads this yet: they take the endpoint as an explicit
+    /// `base_url` argument (`matches` / `chat_completions_url` / `models_url`).
+    /// Kept as the hook for an adapter that has to inspect the endpoint host
+    /// while shaping a request.
+    #[allow(dead_code)]
     pub base_url: &'a str,
 }
 

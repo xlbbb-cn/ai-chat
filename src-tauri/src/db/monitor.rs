@@ -336,10 +336,14 @@ pub fn session_stats(
 
     // Failed requests store no usage, so the context in use is the prompt of the
     // newest row that actually reported one.
+    // "Context in use" means the newest *round*. A compression pass writes its
+    // own row (prefix_break = 'summary') whose prompt is the summarizer's, so
+    // it must not be mistaken for the conversation's current prompt size.
     stats.context_tokens = db
         .query_row(
             "SELECT COALESCE(prompt_tokens,0) FROM api_requests \
-             WHERE session_id = ?1 AND prompt_tokens > 0 ORDER BY id DESC LIMIT 1",
+             WHERE session_id = ?1 AND prompt_tokens > 0 \
+             AND COALESCE(prefix_break,'') <> 'summary' ORDER BY id DESC LIMIT 1",
             rusqlite::params![session_id],
             |row| row.get(0),
         )
@@ -411,7 +415,8 @@ pub(crate) fn get_session_stats(
         let model: String = db
             .query_row(
                 "SELECT COALESCE(model,'') FROM api_requests WHERE session_id = ?1 \
-                 AND prompt_tokens > 0 ORDER BY id DESC LIMIT 1",
+                 AND prompt_tokens > 0 AND COALESCE(prefix_break,'') <> 'summary' \
+                 ORDER BY id DESC LIMIT 1",
                 rusqlite::params![session_id],
                 |row| row.get(0),
             )

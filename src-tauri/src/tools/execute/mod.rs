@@ -561,6 +561,9 @@ pub async fn execute_tool(
                 .await
         }
         "calculator" => calculator::handle(&args),
+        // The way back to this session's own compressed messages: the rows
+        // stay in `history`, only the prompt replaced them with a summary.
+        "history_recall" => history_recall::handle(app, &args, session_id),
         // Cross-session observation: the file guard publishes into the shared
         // activity feed, this reads it back.
         "session_activity" => session_activity::handle(app, &args, session_id),
