@@ -1,0 +1,116 @@
+/* The panel's shell — geometry, the opaque sheet, its hairline and its shade —
+   is `.right-panel` in App.css, next to `.sidebar`, because the two docks are
+   one object on two edges. This file owns only what the inspector puts inside
+   it. The header bar itself is the shared `.panel-header` primitive (App.css);
+   the close button is the shared `.close-btn`. */
+
+.inspector-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 12px;
+}
+
+/* Row 1 — what ran: its kind glyph in the kind's hue, the kind's name, and the
+   time the call took against the right edge. */
+.inspector-ident {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.inspector-kind {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 13px;
+    font-size: 11px;
+    line-height: 1;
+}
+
+.inspector-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--c-text);
+}
+
+/* Metadata: a word in muted 11px, never a pill or a fill. */
+.inspector-meta {
+    flex-shrink: 0;
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--c-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+/* Row 2 — the call's own label (`tool · arguments`), the one line the
+   transcript row carries. It is what still names the call when the arguments
+   themselves are absent (an argument-less call, or recording off). */
+.inspector-desc {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--c-muted);
+    word-break: break-word;
+}
+
+/* One section per readable half of the call: the arguments that went in, the
+   result that came out. */
+.inspector-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.inspector-section-title {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--c-text);
+}
+
+/* The payload itself: a code surface on the panel's own canvas. The panel is
+   opaque (PATCH v1.9), so this reads as the field its hairline draws rather
+   than as glass over the transcript. */
+.inspector-pre {
+    margin: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-sm);
+    background: var(--c-bg);
+    color: var(--c-text);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* A failure states itself before the result it spoiled — the same semantic
+   hue the transcript row's error line carries. */
+.inspector-error {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--c-danger);
+    word-break: break-word;
+}
+
+/* Nothing to show: an argument-less call, an empty result, or a turn recorded
+   with interaction recording off. */
+.inspector-empty {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--c-muted);
+}

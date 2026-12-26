@@ -66,6 +66,8 @@ src/                       # React 19 + TS frontend
                            # settings control per schema kind),
                            # ImageLightbox (the full-window view of one picture
                            # from a message), ToolCallGroup, Portal,
+                           # InspectorPanel (the right dock: one tool call's
+                           # input and output),
                            # TitleBar, Toolbar (with ToolbarMoreMenu, the ⋯
                            # "more tools" panel), RabbitFace (the one rabbit face — empty
                            # state and notify card), DotMatrix (the React seat over the

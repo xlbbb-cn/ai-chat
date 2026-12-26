@@ -131,6 +131,18 @@ export interface ToolCallOutcome {
   duration_ms: number;
   /** Head of the result (≤ 12 lines / 800 chars), for the expander. */
   preview?: string;
+  /**
+   * The arguments the call was made with, as JSON, clipped (≤ 2000 chars) —
+   * what the inspector panel shows as the call's input. Absent for a call made
+   * with no arguments, and on rows persisted before the field existed.
+   */
+  input?: string;
+  /**
+   * Head of the result for the inspector panel (≤ 4000 chars): longer than
+   * `preview`, still not the whole result. Absent when interaction recording is
+   * off or on rows persisted before the field existed.
+   */
+  output?: string;
 }
 
 /** One sub-agent ↔ planner / peer message summary shown on a task row. */

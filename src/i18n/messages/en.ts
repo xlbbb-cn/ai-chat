@@ -582,6 +582,17 @@ const en = {
     },
   },
 
+  /* The right-hand inspector dock: what one tool call was asked to do and what
+     came back. */
+  inspector: {
+    title: "Call inspector",
+    close: "Close the inspector",
+    input: "Input",
+    output: "Output",
+    noInput: "No arguments recorded.",
+    noOutput: "No output recorded.",
+  },
+
   backgroundGroup: {
     title: "Background",
     running: "{count} running",

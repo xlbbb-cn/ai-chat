@@ -47,6 +47,7 @@ motion curve. Everything below is written against this codebase — the tokens i
    (except the deliberate dot/spinner indicators).
 5. **One motion curve.** `--t-dur` + `--t-ease` for every state change. Colour and
    border transitions only — no `scale`, no `translate` on hover. The **one** spring in the system is the side panel's entrance (`SIDEBAR_SPRING` in `src/App.tsx`): a 20px glide at stiffness 320 / damping 32, because a fixed curve cannot give a 400px panel its settle. It is disabled under `prefers-reduced-motion`.
+   (Both docks use it — the right one mirrors the travel, `x: 20`.)
 6. **Hairlines separate, not boxes.** 1px `--c-border` for structure, 1px
    `--c-border-i` for interactive outlines.
 7. **Reuse the shared primitives.** `.close-btn`, `.btn-primary`, `.btn-secondary`,
@@ -2997,6 +2998,20 @@ the same level gives a four-field page two folds and no visible field.
 
 **Refused: chips for every enum.** Past about three options a row of chips turns
 into a wall of equal-weight words. Four is where the dropdown starts.
+
+## PATCH v2.6 — the right dock (call inspector)
+
+The panel on the right is the left dock's mirror image, and it is the one place
+where the *message area* is the frame: it shows what one tool call was asked to
+do and what came back.
+
+| Spec says | Here, and why |
+|---|---|
+| a panel to the right of the transcript | **the same 400px sheet as `.sidebar`, on the other edge**: opaque `--c-panel` + `--c-bg-image` laid out at viewport width from the window's right edge (`background-position: right top`), the `--r-sm` corner on the inner edge, the `::after` left hairline starting below the header band, and `--shadow-side-left` (`-10px 0 30px var(--c-panel-shade)`) — the same hand as `--shadow-side`, mirrored |
+| the height of the window | **refused.** It lives inside `.transcript-region` — a `position: relative` wrapper around `.messages` alone — and is `position: absolute; top/right/bottom: 0`. Its height is the message area by construction: the toolbar above and the composer below are never covered, and no banner height has to be measured |
+| a second entrance animation | **refused.** The same `SIDEBAR_SPRING` and the same 20px glide, mirrored (`RIGHT_PANEL_HIDDEN` = `x: 20`); `prefers-reduced-motion` still swaps in 0ms |
+| click the row to inspect it | the expanded tool row becomes a target (`cursor: pointer`, `--c-hover`, focus ring `1px --c-accent-text`); its own controls — the output expander, the cancel button — stop the click. The inspected row carries `--c-accent-soft`, the fill a selected sidebar row uses, and **no** accent bar: the row is not a selection, it is what the panel beside the transcript is describing |
+| the content | the call's kind glyph, kind name and duration; its `tool · arguments` label; then two sections — **Input** (the arguments JSON, indented when it parses) and **Output** (the failure line in `--c-danger` above the head of the result). Both are the *recorded* copies: with interaction recording off the backend sends neither, and the panel says "No output recorded." instead of showing an empty box |
 
 ## Do's and Don'ts
 

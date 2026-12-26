@@ -3,7 +3,7 @@ import { memo, useEffect, useState } from "react";
 import { useI18n, type MessageKey, type TranslateVars } from "../i18n";
 import { FontAwesomeIcon, faBan, faChevronDown, faTriangleExclamation } from "../icons";
 import { isActiveStatus, toolKind, toolKindLabelKey, type ToolKind } from "../toolKinds";
-import { formatBytes } from "../utils/format";
+import { formatBytes, formatDuration } from "../utils/format";
 import { DotMatrix } from "./DotMatrix";
 import "./ToolCallGroup.css";
 
@@ -29,6 +29,13 @@ interface Props {
    * it still needs the list.
    */
   onOpen?: () => void;
+  /**
+   * Open one call in the inspector panel. Absent where the panel cannot be
+   * reached (a card without an inspector), and then the rows stay plain text.
+   */
+  onInspect?: (entry: ToolCallEntry) => void;
+  /** The call the inspector is showing, marked on its row. */
+  inspectedCallId?: string | null;
 }
 
 /**
@@ -130,13 +137,6 @@ function AgentLabel({ entry }: { entry: ToolCallEntry }) {
   );
 }
 
-/** `812ms` / `0.8s` / `12s` — a call's own time, never a raw millisecond count. */
-function formatDuration(ms: number): string {
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  if (ms < 10_000) return `${(ms / 1000).toFixed(1)}s`;
-  return `${Math.round(ms / 1000)}s`;
-}
-
 /**
  * What the call produced, as one muted line under the row:
  * `lines 40–80 · 0.8s`, `18 matches · 3 files`, `+42 −3`.
@@ -216,7 +216,13 @@ function resultLine(entry: ToolCallEntry): string {
   return summary ? lastLineOf(summary) : "";
 }
 
-function ToolCallGroupRow({ toolCalls, onCancelBackground, onOpen }: Props) {
+function ToolCallGroupRow({
+  toolCalls,
+  onCancelBackground,
+  onOpen,
+  onInspect,
+  inspectedCallId,
+}: Props) {
   const { t } = useI18n();
   const entries = toolCalls ?? [];
   const [open, setOpen] = useState(false);
@@ -439,95 +445,140 @@ function ToolCallGroupRow({ toolCalls, onCancelBackground, onOpen }: Props) {
             carries the count, the kind strip and the newest row. */}
         {open && (
           <ul className="tool-call-group-list">
-            {entries.map((entry) => (
-              <li
-                key={entry.task_id}
-                className={`tool-call-entry tool-call-entry--${entry.status}`}
-              >
-                <KindMark entry={entry} t={t} />
-                <span className="tool-call-entry-icon">
-                  <StatusMark
-                    status={entry.status}
-                    thinking={(entry.thinking?.chars ?? 0) > 0}
-                    t={t}
-                  />
-                </span>
-                <span className="tool-call-entry-name" title={entry.task_id}>
-                  <RowLabel entry={entry} t={t} />
-                </span>
-                <span className="tool-call-entry-desc">{entry.description}</span>
-                {/* Row 2 is either the reason a call failed or what it was
-                    doing. Both at once would fight for the same grid cell, and
-                    the failure text is the one a reader came for. */}
-                {entry.error ? (
-                  <span className="tool-call-entry-error" title={entry.error}>
-                    {entry.error}
+            {entries.map((entry) => {
+              const inspected = inspectedCallId === entry.task_id;
+              // A digest stub has no id yet (the real list is one open away,
+              // `loadRowToolCalls`): there is nothing to inspect until it
+              // arrives, so the row stays plain text.
+              const inspectable = Boolean(onInspect) && entry.task_id !== "";
+              return (
+                <li
+                  key={entry.task_id}
+                  className={`tool-call-entry tool-call-entry--${entry.status}${
+                    inspectable ? " tool-call-entry--inspectable" : ""
+                  }${inspected ? " tool-call-entry--inspected" : ""}`}
+                  tabIndex={inspectable ? 0 : undefined}
+                  aria-current={inspected ? "true" : undefined}
+                  onClick={
+                    inspectable
+                      ? (event) => {
+                          // The row owns its own controls: the output expander
+                          // and the cancel button keep their clicks.
+                          // Only controls *inside this row* count: the group
+                          // card is itself a `<details>`, so a plain `closest`
+                          // matched the ancestor and swallowed every click.
+                          const row = event.currentTarget as HTMLElement;
+                          const control = (event.target as HTMLElement).closest(
+                            "details, summary, button, a",
+                          );
+                          if (control && row.contains(control)) return;
+                          onInspect?.(entry);
+                        }
+                      : undefined
+                  }
+                  onKeyDown={
+                    inspectable
+                      ? (event) => {
+                          // Keys inside the row's own controls are theirs.
+                          if (event.target !== event.currentTarget) return;
+                          if (event.key !== "Enter" && event.key !== " ") return;
+                          event.preventDefault();
+                          onInspect?.(entry);
+                        }
+                      : undefined
+                  }
+                >
+                  <KindMark entry={entry} t={t} />
+                  <span className="tool-call-entry-icon">
+                    <StatusMark
+                      status={entry.status}
+                      thinking={(entry.thinking?.chars ?? 0) > 0}
+                      t={t}
+                    />
                   </span>
-                ) : (
-                  (() => {
-                    const detail = detailFor(entry);
-                    if (!entry.cwd && !detail) return null;
-                    return (
-                      <span className="tool-call-entry-summary">
-                        {entry.cwd ? `in ${entry.cwd}` : ""}
-                        {entry.cwd && detail ? " · " : ""}
-                        {detail}
-                      </span>
-                    );
-                  })()
-                )}
-                {(() => {
-                  const metrics = metricsFor(entry, t);
-                  if (!metrics) return null;
-                  return <span className="tool-call-entry-meta">{metrics}</span>;
-                })()}
-                {entry.mbus && (entry.mbus.sent > 0 || entry.mbus.received > 0) && (
-                  <span className="tool-call-entry-mbus">
-                    <span className="tool-call-entry-mbus-count">
-                      {t("toolGroup.mbusCounts", {
-                        sent: entry.mbus.sent,
-                        received: entry.mbus.received,
-                      })}
+                  <span className="tool-call-entry-name" title={entry.task_id}>
+                    <RowLabel entry={entry} t={t} />
+                  </span>
+                  <span className="tool-call-entry-desc">{entry.description}</span>
+                  {/* Row 2 is either the reason a call failed or what it was
+                      doing. Both at once would fight for the same grid cell, and
+                      the failure text is the one a reader came for. */}
+                  {entry.error ? (
+                    <span className="tool-call-entry-error" title={entry.error}>
+                      {entry.error}
                     </span>
-                    {entry.mbus.last && (
-                      <span className="tool-call-entry-mbus-last">
-                        {entry.mbus.last.direction === "out" ? "→ " : "← "}
-                        {entry.mbus.last.label}: {entry.mbus.last.body}
+                  ) : (
+                    (() => {
+                      const detail = detailFor(entry);
+                      if (!entry.cwd && !detail) return null;
+                      return (
+                        <span className="tool-call-entry-summary">
+                          {entry.cwd ? `in ${entry.cwd}` : ""}
+                          {entry.cwd && detail ? " · " : ""}
+                          {detail}
+                        </span>
+                      );
+                    })()
+                  )}
+                  {(() => {
+                    const metrics = metricsFor(entry, t);
+                    if (!metrics) return null;
+                    return <span className="tool-call-entry-meta">{metrics}</span>;
+                  })()}
+                  {entry.mbus && (entry.mbus.sent > 0 || entry.mbus.received > 0) && (
+                    <span className="tool-call-entry-mbus">
+                      <span className="tool-call-entry-mbus-count">
+                        {t("toolGroup.mbusCounts", {
+                          sent: entry.mbus.sent,
+                          received: entry.mbus.received,
+                        })}
                       </span>
-                    )}
-                  </span>
-                )}
-                {/* The head of the result, on demand: the row stays one line, and
-                    the full error / output is one click away instead of in the
-                    transcript. */}
-                {(() => {
-                  const output = entry.outcome?.preview ?? entry.outcome?.error;
-                  if (!output) return null;
-                  return (
-                    <details className="tool-call-entry-output">
-                      <summary>
-                        {t(
-                          entry.status === "error"
-                            ? "toolGroup.output.showError"
-                            : "toolGroup.output.show",
-                        )}
-                      </summary>
-                      <pre>{output}</pre>
-                    </details>
-                  );
-                })()}
-                {entry.background && entry.status === "running" && onCancelBackground && (
-                  <button
-                    type="button"
-                    className="inline-edit-btn tool-call-entry-cancel"
-                    title={t("app.background.cancel")}
-                    onClick={() => onCancelBackground(entry.task_id)}
-                  >
-                    {t("app.background.cancel")}
-                  </button>
-                )}
-              </li>
-            ))}
+                      {entry.mbus.last && (
+                        <span className="tool-call-entry-mbus-last">
+                          {entry.mbus.last.direction === "out" ? "→ " : "← "}
+                          {entry.mbus.last.label}: {entry.mbus.last.body}
+                        </span>
+                      )}
+                    </span>
+                  )}
+                  {/* The head of the result, on demand: the row stays one line, and
+                      the full error / output is one click away instead of in the
+                      transcript. */}
+                  {(() => {
+                    const output = entry.outcome?.preview ?? entry.outcome?.error;
+                    if (!output) return null;
+                    return (
+                      <details
+                        className="tool-call-entry-output"
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <summary>
+                          {t(
+                            entry.status === "error"
+                              ? "toolGroup.output.showError"
+                              : "toolGroup.output.show",
+                          )}
+                        </summary>
+                        <pre>{output}</pre>
+                      </details>
+                    );
+                  })()}
+                  {entry.background && entry.status === "running" && onCancelBackground && (
+                    <button
+                      type="button"
+                      className="inline-edit-btn tool-call-entry-cancel"
+                      title={t("app.background.cancel")}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onCancelBackground(entry.task_id);
+                      }}
+                    >
+                      {t("app.background.cancel")}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
       </details>

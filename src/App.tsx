@@ -52,6 +52,7 @@ import { Dropdown } from "./components/Dropdown";
 import { ModelSelect } from "./components/ModelSelect";
 import { Portal } from "./components/Portal";
 import { SidebarPanel } from "./components/SidebarPanel";
+import { InspectorPanel } from "./components/InspectorPanel";
 import { TitleBar } from "./components/TitleBar";
 import { Toolbar } from "./components/Toolbar";
 import { PluginPageModal } from "./components/PluginPageModal";
@@ -642,6 +643,12 @@ const AUTO_RESUME_MAX_TRIES = 4;
 const SIDEBAR_SPRING = { type: "spring" as const, stiffness: 320, damping: 32 };
 const SIDEBAR_SHOWN = { opacity: 1, x: 0, pointerEvents: "auto" as const };
 const SIDEBAR_HIDDEN = { opacity: 0, x: -20, pointerEvents: "none" as const };
+/**
+ * The right dock enters the same way, from its own edge: one spring for both
+ * docks, mirrored travel. Nothing else in the app uses framer-motion for a
+ * surface swap, so the motion language stays single.
+ */
+const RIGHT_PANEL_HIDDEN = { opacity: 0, x: 20, pointerEvents: "none" as const };
 
 export default function App() {
   const { t, setLocale } = useI18n();
@@ -665,6 +672,32 @@ export default function App() {
    * what keeps the top shade on while there is still something above.
    */
   const [hasEarlier, setHasEarlier] = useState(false);
+  /**
+   * The tool call the right-hand inspector dock shows.
+   *
+   * The click hands over the row's own entry and the message it was drawn in.
+   * That snapshot matters for a transcript page: a digest row's real calls are
+   * fetched inside the tool card (`loadRowToolCalls`) and never enter
+   * `messages`, so the transcript alone cannot resolve them. While the call
+   * *is* in the transcript — still running, or settling while the panel is
+   * open — the live entry wins, so the panel updates in place instead of
+   * freezing the state of the click.
+   */
+  const [inspector, setInspector] = useState<{
+    callId: string;
+    messageId: string;
+    snapshot: ToolCallEntry;
+  } | null>(null);
+  const inspectedEntry = useMemo(() => {
+    if (!inspector) return null;
+    const { callId, messageId, snapshot } = inspector;
+    if (callId) {
+      const owner = messages.find((message) => message.id === messageId);
+      const hit = owner?.tool_calls?.find((tc) => tc.task_id === callId);
+      if (hit) return hit;
+    }
+    return snapshot;
+  }, [inspector, messages]);
   const [input, setInput] = useState("");
   /**
    * The composer switches to its expanded, framed layout once the text wraps
@@ -847,6 +880,11 @@ export default function App() {
   );
   const [tipPhase, setTipPhase] = useState<"in" | "out">("in");
   const [sessionId, setSessionId] = useState<string>(() => crypto.randomUUID());
+  // The inspector belongs to the conversation it was opened in: a session
+  // switch (a new chat included — it mints a new id) closes it.
+  useEffect(() => {
+    setInspector(null);
+  }, [sessionId]);
   /**
    * Start a fresh conversation: drop the transcript, the turn-scoped bars and
    * the `+agent` roles, and mint a new session id. Shared by the "新会话"
@@ -6165,6 +6203,46 @@ export default function App() {
     [selectedModel, sessionId],
   );
 
+  /**
+   * Open one tool call in the right-hand inspector dock. Mirrors
+   * `toggleSidebar`: clicking the row the panel already shows closes it.
+   */
+  const handleInspectToolCall = useCallback((messageId: string, entry: ToolCallEntry) => {
+    setInspector((prev) => {
+      // A digest stub has no id yet: clicking one opens the panel but never
+      // toggles it closed, because two stubs would share the empty id.
+      const same =
+        prev !== null &&
+        prev.messageId === messageId &&
+        prev.callId === entry.task_id &&
+        entry.task_id !== "";
+      return same ? null : { callId: entry.task_id, messageId, snapshot: entry };
+    });
+  }, []);
+
+  const closeInspector = useCallback(() => setInspector(null), []);
+
+  /**
+   * One stable `onInspect` per message, cached by id.
+   *
+   * The callbacks reach a memoised tool card: handing the card a fresh closure
+   * per render would re-render every card on every streamed token. `ChatMessage`
+   * binds its own the same way; this is for the `tool_group` rows the
+   * transcript draws directly.
+   */
+  const inspectCallbacksRef = useRef(new Map<string, (entry: ToolCallEntry) => void>());
+  const inspectFor = useCallback(
+    (messageId: string) => {
+      let callback = inspectCallbacksRef.current.get(messageId);
+      if (!callback) {
+        callback = (entry: ToolCallEntry) => handleInspectToolCall(messageId, entry);
+        inspectCallbacksRef.current.set(messageId, callback);
+      }
+      return callback;
+    },
+    [handleInspectToolCall],
+  );
+
   function toggleSidebar(panel: Sidebar) {
     // Clicking the open panel's button closes it.
     if (sidebar === panel) {
@@ -7648,183 +7726,215 @@ export default function App() {
         {notice && <ChatNotice notice={notice} onDismiss={dismissNotice} />}
 
         {/* Messages */}
-        <div className="messages" ref={messagesRef} onScroll={handleMessagesScroll}>
-          {messages.length === 0 && (
-            <div className="empty-state">
-              <div
-                ref={hopFaceRef}
-                className={`rabbit-hop${selfEvolutionMode ? " rabbit-hop--actionable" : ""}${
-                  selfEvolutionMode && dreamState === "running" ? " rabbit-hop--sleeping" : ""
-                }`}
-                aria-hidden={selfEvolutionMode ? undefined : true}
-              >
-                {/* Visual affordance only, and idle-only: during a nap the
-                    hover bubble would collide with the dream bubble above the
-                    face, so nothing is shown on hover/focus while maintenance
-                    runs. The button's aria-label still carries the state for
-                    assistive technology. Both the hint and the button
-                    disappear when self-evolution mode is off — the face is
-                    then a plain decorative div with no hover/click. */}
-                {selfEvolutionMode && dreamState !== "running" && (
-                  <span className="rabbit-hop-hint" aria-hidden="true">
-                    {t("app.dream.hint")}
-                  </span>
-                )}
-                {selfEvolutionMode && dreamState === "running" && (
-                  <>
-                    <div className="rabbit-hop-bubble" aria-hidden="true">
-                      <div className="rabbit-hop-bubble-clip">
-                        <div className="rabbit-hop-dream-track">
-                          {[...dreamGlyphs, ...dreamGlyphs].map((glyph, index) => (
-                            <span key={index}>{glyph}</span>
-                          ))}
+        <div className="transcript-region">
+          <div className="messages" ref={messagesRef} onScroll={handleMessagesScroll}>
+            {messages.length === 0 && (
+              <div className="empty-state">
+                <div
+                  ref={hopFaceRef}
+                  className={`rabbit-hop${selfEvolutionMode ? " rabbit-hop--actionable" : ""}${
+                    selfEvolutionMode && dreamState === "running" ? " rabbit-hop--sleeping" : ""
+                  }`}
+                  aria-hidden={selfEvolutionMode ? undefined : true}
+                >
+                  {/* Visual affordance only, and idle-only: during a nap the
+                      hover bubble would collide with the dream bubble above the
+                      face, so nothing is shown on hover/focus while maintenance
+                      runs. The button's aria-label still carries the state for
+                      assistive technology. Both the hint and the button
+                      disappear when self-evolution mode is off — the face is
+                      then a plain decorative div with no hover/click. */}
+                  {selfEvolutionMode && dreamState !== "running" && (
+                    <span className="rabbit-hop-hint" aria-hidden="true">
+                      {t("app.dream.hint")}
+                    </span>
+                  )}
+                  {selfEvolutionMode && dreamState === "running" && (
+                    <>
+                      <div className="rabbit-hop-bubble" aria-hidden="true">
+                        <div className="rabbit-hop-bubble-clip">
+                          <div className="rabbit-hop-dream-track">
+                            {[...dreamGlyphs, ...dreamGlyphs].map((glyph, index) => (
+                              <span key={index}>{glyph}</span>
+                            ))}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                    <div className="rabbit-hop-zzz" aria-hidden="true">
-                      <span>z</span>
-                      <span>z</span>
-                      <span>z</span>
-                    </div>
-                  </>
-                )}
-                <div className="rabbit-hop-runner">
-                  {selfEvolutionMode ? (
+                      <div className="rabbit-hop-zzz" aria-hidden="true">
+                        <span>z</span>
+                        <span>z</span>
+                        <span>z</span>
+                      </div>
+                    </>
+                  )}
+                  <div className="rabbit-hop-runner">
+                    {selfEvolutionMode ? (
+                      <button
+                        type="button"
+                        className="rabbit-hop-bunny"
+                        aria-label={
+                          dreamState === "running"
+                            ? t("app.dream.ariaRunning")
+                            : t("app.dream.ariaStart")
+                        }
+                        aria-busy={dreamState === "running"}
+                        onClick={handleDreamClick}
+                      >
+                        <RabbitFace />
+                      </button>
+                    ) : (
+                      <div className="rabbit-hop-bunny">
+                        <RabbitFace />
+                      </div>
+                    )}
+                  </div>
+                </div>
+                {dreamState === "running" ? (
+                  <div className="empty-dream-status" role="status" aria-live="polite">
+                    <p className="empty-dream-title">{t("app.dream.statusTitle")}</p>
+                    <p
+                      className="empty-hint"
+                      title={t(DREAM_PHASE_KEYS[dreamProgress?.phase ?? "inventory"])}
+                    >
+                      {t("app.dream.statusDetail", {
+                        round: dreamProgress?.round ?? 1,
+                        tools: dreamProgress?.toolCalls ?? 0,
+                      })}
+                    </p>
+                  </div>
+                ) : dreamResult && selfEvolutionMode ? (
+                  <div className="empty-dream-result">
                     <button
                       type="button"
-                      className="rabbit-hop-bunny"
-                      aria-label={
-                        dreamState === "running"
-                          ? t("app.dream.ariaRunning")
-                          : t("app.dream.ariaStart")
-                      }
-                      aria-busy={dreamState === "running"}
-                      onClick={handleDreamClick}
+                      className="empty-dream-result-bubble"
+                      onClick={dismissDreamResult}
                     >
-                      <RabbitFace />
+                      <span className="empty-dream-result-title">
+                        {t("app.dream.resultTitle")}
+                      </span>
+                      <span className="empty-dream-result-body">{dreamResult}</span>
+                      <span className="empty-dream-result-dismiss">
+                        {t("app.dream.resultDismiss")}
+                      </span>
                     </button>
-                  ) : (
-                    <div className="rabbit-hop-bunny">
-                      <RabbitFace />
-                    </div>
-                  )}
-                </div>
+                  </div>
+                ) : null}
+                {/* The rotating tip keeps its place directly under the face —
+                    it is the face's caption, and its reserved two-line height is
+                    what stops a rewrap from moving the head. It stays mounted
+                    while a maintenance pass runs, so the block keeps its height
+                    and the nap's bubble keeps its tail against the face. */}
+                {dreamState !== "running" && !(dreamResult && selfEvolutionMode) && (
+                  <div
+                    className={`empty-tip${tipPhase === "out" ? " empty-tip--out" : ""}`}
+                    key={tipIndex}
+                  >
+                    {t(EMPTY_TIP_KEYS[tipIndex])}
+                  </div>
+                )}
+                {selfEvolutionMode && dreamState !== "running" && reviewPending > 0 && (
+                  <div className="empty-review-pending" role="status">
+                    {t("app.dream.reviewPending", { count: reviewPending })}
+                  </div>
+                )}
               </div>
-              {dreamState === "running" ? (
-                <div className="empty-dream-status" role="status" aria-live="polite">
-                  <p className="empty-dream-title">{t("app.dream.statusTitle")}</p>
-                  <p
-                    className="empty-hint"
-                    title={t(DREAM_PHASE_KEYS[dreamProgress?.phase ?? "inventory"])}
-                  >
-                    {t("app.dream.statusDetail", {
-                      round: dreamProgress?.round ?? 1,
-                      tools: dreamProgress?.toolCalls ?? 0,
-                    })}
-                  </p>
-                </div>
-              ) : dreamResult && selfEvolutionMode ? (
-                <div className="empty-dream-result">
-                  <button
-                    type="button"
-                    className="empty-dream-result-bubble"
-                    onClick={dismissDreamResult}
-                  >
-                    <span className="empty-dream-result-title">
-                      {t("app.dream.resultTitle")}
-                    </span>
-                    <span className="empty-dream-result-body">{dreamResult}</span>
-                    <span className="empty-dream-result-dismiss">
-                      {t("app.dream.resultDismiss")}
-                    </span>
-                  </button>
-                </div>
-              ) : null}
-              {/* The rotating tip keeps its place directly under the face —
-                  it is the face's caption, and its reserved two-line height is
-                  what stops a rewrap from moving the head. It stays mounted
-                  while a maintenance pass runs, so the block keeps its height
-                  and the nap's bubble keeps its tail against the face. */}
-              {dreamState !== "running" && !(dreamResult && selfEvolutionMode) && (
-                <div
-                  className={`empty-tip${tipPhase === "out" ? " empty-tip--out" : ""}`}
-                  key={tipIndex}
-                >
-                  {t(EMPTY_TIP_KEYS[tipIndex])}
-                </div>
-              )}
-              {selfEvolutionMode && dreamState !== "running" && reviewPending > 0 && (
-                <div className="empty-review-pending" role="status">
-                  {t("app.dream.reviewPending", { count: reviewPending })}
-                </div>
-              )}
-            </div>
-          )}
-          {/* One Suspense for the whole transcript: `ChatMessage` and
-              `ToolCallGroup` are lazy chunks, and a message cannot exist
-              before the first render that needs them. The chunk is normally
-              already warm (see `warmTranscriptChunk`). */}
-          <Suspense fallback={null}>
-          {messages.map((m) => {
-            // Only the row that can actually offer a retry receives the
-            // callback: its identity changes with the transcript, and handing
-            // it to every row would re-render the whole history per token.
-            const retryable =
-              m.role === "user" && m.id === pendingRetryMessageId && !streaming;
-            const newest = m.id === messages[messages.length - 1]?.id;
-            return m.role === "tool_group" ? (
-              <ToolCallGroup
-                key={m.id}
-                toolCalls={m.tool_calls}
-                onCancelBackground={handleCancelBackgroundTask}
-              />
-            ) : (
-              // One row failing to render must not blank the transcript, so
-              // every message gets its own boundary.
-              <ChatMessageBoundary key={m.id}>
-                {/* The composer's `#` folder, `+` roles and `/` skills are
-                    hidden in the user bubble and stated once, in the strip
-                    above the thinking card of the current turn's answer — the
-                    same "newest assistant row" rule the todo panel and the
-                    background group follow. */}
-                <ChatMessage
-                  message={m}
-                  showRetry={retryable}
-                  onRetry={retryable ? retryPendingUserMessage : undefined}
-                  onDelete={handleDeleteMessage}
-                  onFork={handleForkMessage}
-                  dbId={m.dbId}
+            )}
+            {/* One Suspense for the whole transcript: `ChatMessage` and
+                `ToolCallGroup` are lazy chunks, and a message cannot exist
+                before the first render that needs them. The chunk is normally
+                already warm (see `warmTranscriptChunk`). */}
+            <Suspense fallback={null}>
+            {messages.map((m) => {
+              // Only the row that can actually offer a retry receives the
+              // callback: its identity changes with the transcript, and handing
+              // it to every row would re-render the whole history per token.
+              const retryable =
+                m.role === "user" && m.id === pendingRetryMessageId && !streaming;
+              const newest = m.id === messages[messages.length - 1]?.id;
+              return m.role === "tool_group" ? (
+                <ToolCallGroup
+                  key={m.id}
+                  toolCalls={m.tool_calls}
                   onCancelBackground={handleCancelBackgroundTask}
-                  onNotice={setError}
-                  backgroundTasks={
-                    m.role === "assistant" && newest ? backgroundTasks : undefined
-                  }
-                  backgroundWaiting={
-                    m.role === "assistant" && newest ? backgroundWaiting : undefined
-                  }
-                  sessionId={sessionId}
-                  todoActive={m.role === "assistant" && m.id === todoMessageId}
-                  todosEnabled={todosToolEnabled}
-                  subWorkspace={
-                    m.role === "user" || m.id === todoMessageId
-                      ? subWorkspaceScope || undefined
-                      : undefined
-                  }
-                  turnRoles={
-                    m.role === "user" || m.id === todoMessageId
-                      ? sessionRoles
-                      : undefined
-                  }
-                  turnSkills={
-                    m.role === "user" || m.id === todoMessageId
-                      ? turnSkillsByMessage.get(m.id)
-                      : undefined
-                  }
+                onInspect={inspectFor(m.id)}
+                inspectedCallId={
+                  inspector?.messageId === m.id ? inspector.callId || null : null
+                }
                 />
-              </ChatMessageBoundary>
-            )
-          })}
-          </Suspense>
+              ) : (
+                // One row failing to render must not blank the transcript, so
+                // every message gets its own boundary.
+                <ChatMessageBoundary key={m.id}>
+                  {/* The composer's `#` folder, `+` roles and `/` skills are
+                      hidden in the user bubble and stated once, in the strip
+                      above the thinking card of the current turn's answer — the
+                      same "newest assistant row" rule the todo panel and the
+                      background group follow. */}
+                  <ChatMessage
+                    message={m}
+                    showRetry={retryable}
+                    onRetry={retryable ? retryPendingUserMessage : undefined}
+                    onDelete={handleDeleteMessage}
+                    onFork={handleForkMessage}
+                    dbId={m.dbId}
+                    onCancelBackground={handleCancelBackgroundTask}
+                  onInspectToolCall={handleInspectToolCall}
+                  inspectedToolCallId={
+                    inspector?.messageId === m.id ? inspector.callId || null : null
+                  }
+                    onNotice={setError}
+                    backgroundTasks={
+                      m.role === "assistant" && newest ? backgroundTasks : undefined
+                    }
+                    backgroundWaiting={
+                      m.role === "assistant" && newest ? backgroundWaiting : undefined
+                    }
+                    sessionId={sessionId}
+                    todoActive={m.role === "assistant" && m.id === todoMessageId}
+                    todosEnabled={todosToolEnabled}
+                    subWorkspace={
+                      m.role === "user" || m.id === todoMessageId
+                        ? subWorkspaceScope || undefined
+                        : undefined
+                    }
+                    turnRoles={
+                      m.role === "user" || m.id === todoMessageId
+                        ? sessionRoles
+                        : undefined
+                    }
+                    turnSkills={
+                      m.role === "user" || m.id === todoMessageId
+                        ? turnSkillsByMessage.get(m.id)
+                        : undefined
+                    }
+                  />
+                </ChatMessageBoundary>
+              )
+            })}
+            </Suspense>
+          </div>
+          {/* The right dock. It lives inside the transcript's wrapper rather than
+              being fixed to the window, so its height is exactly the message area:
+              it never covers the toolbar above it or the composer below. The
+              sheet, the hairline and the shade mirror `.sidebar` (App.css). */}
+        <AnimatePresence>
+          {inspectedEntry && (
+              <motion.aside
+                key="inspector"
+                className="right-panel"
+                aria-label={t("inspector.title")}
+                initial={reducedMotion ? false : RIGHT_PANEL_HIDDEN}
+                animate={SIDEBAR_SHOWN}
+                exit={RIGHT_PANEL_HIDDEN}
+                transition={reducedMotion ? { duration: 0 } : SIDEBAR_SPRING}
+                // A click inside the panel must not reach `.chat-area`, which
+                // closes the left dock — the two docks are independent.
+                onClick={(event) => event.stopPropagation()}
+              >
+              <InspectorPanel entry={inspectedEntry} onClose={closeInspector} />
+              </motion.aside>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* Input. The band no longer draws the context-usage bar along its top

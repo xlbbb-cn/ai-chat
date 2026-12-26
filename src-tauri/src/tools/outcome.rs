@@ -21,6 +21,14 @@ use super::result::ToolResult;
 const PREVIEW_LINES: usize = 12;
 const PREVIEW_CHARS: usize = 800;
 
+/// What the inspector panel keeps for one call: the call's arguments as JSON
+/// (clipped) and a longer head of the result than the row's expander shows.
+/// Recorded whatever the interaction-recording switch says — the inspector is
+/// the one place a call's input and output are read from, and without them it
+/// has nothing to show; both are capped so a row cannot grow without bound.
+const INPUT_CHARS: usize = 2000;
+const OUTPUT_CHARS: usize = 4000;
+
 /// The failure line is one row of the transcript, cut with an ellipsis; the
 /// full text is in the preview behind the expander.
 const ERROR_CHARS: usize = 200;
@@ -81,6 +89,15 @@ pub(crate) struct ToolOutcome {
     /// Head of the result (≤ 12 lines / 800 chars), for the expander.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
+    /// The arguments the call was made with, as JSON, clipped to
+    /// [`INPUT_CHARS`]: the inspector panel's input. Absent for a call that
+    /// was made with no arguments at all.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input: Option<String>,
+    /// Head of the result for the inspector panel (≤ [`OUTPUT_CHARS`] chars):
+    /// longer than `preview`, still never the whole result.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -108,6 +125,8 @@ pub(crate) fn measure(
         duration_ms,
         preview: preview_of(&result.text),
         last_line: last_line_of(&result.text),
+        input: input_of(args),
+        output: output_of(&result.text),
         ..ToolOutcome::default()
     };
 
@@ -175,7 +194,11 @@ pub(crate) fn measure(
 /// The preview is the head of the *result*, and a transcript row is written to
 /// `history` — so with interaction recording off the row keeps its numbers, its
 /// duration and the line that explains a failure, but no excerpt of what came
-/// back. `measure` itself stays pure; only this hand-off consults the switch.
+/// back. The inspector's `input` / `output` are **not** behind that switch: they
+/// are the panel's only data, capped at [`INPUT_CHARS`] / [`OUTPUT_CHARS`], and
+/// the switch is off by default, so gating them would ship a panel that always
+/// says "not recorded". `measure` itself stays pure; only this hand-off consults
+/// the switch.
 pub(crate) fn for_transcript(mut outcome: ToolOutcome) -> ToolOutcome {
     if !crate::db::log_interactions() {
         outcome.preview = None;
@@ -285,6 +308,28 @@ fn preview_of(result: &str) -> Option<String> {
     }
     preview.push('…');
     Some(preview)
+}
+
+/// The call's arguments as one clipped JSON string, for the inspector panel.
+///
+/// An argument-less call (`timer_list` is called with `{}`) has nothing to
+/// inspect, so the field stays absent instead of printing an empty object.
+fn input_of(args: &Value) -> Option<String> {
+    let text = args.to_string();
+    if text.is_empty() || text == "{}" || text == "null" {
+        return None;
+    }
+    Some(clip(&text, INPUT_CHARS))
+}
+
+/// Head of the result for the inspector panel: a longer head than the row's
+/// `preview`, still bounded, and never the whole result.
+fn output_of(result: &str) -> Option<String> {
+    let text = result.trim();
+    if text.is_empty() {
+        return None;
+    }
+    Some(clip(text, OUTPUT_CHARS))
 }
 
 /// Tail of the result: the last line that says something.
@@ -430,19 +475,24 @@ mod tests {
     /// The preview is result text and the row it lands on is stored in
     /// `history`, so it follows the interaction-recording switch. The numbers,
     /// the duration and the error line survive either way — a failure still
-    /// says why it failed with recording off.
+    /// says why it failed with recording off. The inspector's `input` / `output`
+    /// are not behind that switch, and are what the panel reads either way.
     #[test]
-    fn transcript_outcome_keeps_output_text_only_while_recording() {
+    fn transcript_outcome_gates_the_preview_but_keeps_the_inspector_text() {
         let _guard = crate::db::budget_guard();
         let raw = "alpha\nbeta";
         crate::db::set_log_interactions(true);
-        let recorded = for_transcript(measure("run_shell", &json!({}), &ok(raw), 7));
+        let recorded = for_transcript(measure("run_shell", &json!({ "code": "cat" }), &ok(raw), 7));
         assert_eq!(recorded.preview.as_deref(), Some(raw));
+        assert_eq!(recorded.input.as_deref(), Some("{\"code\":\"cat\"}"));
+        assert_eq!(recorded.output.as_deref(), Some(raw));
 
         crate::db::set_log_interactions(false);
-        let quiet = for_transcript(measure("run_shell", &json!({}), &ok(raw), 7));
+        let quiet = for_transcript(measure("run_shell", &json!({ "code": "cat" }), &ok(raw), 7));
         assert_eq!(quiet.preview, None);
         assert_eq!(quiet.last_line, None);
+        assert_eq!(quiet.input.as_deref(), Some("{\"code\":\"cat\"}"));
+        assert_eq!(quiet.output.as_deref(), Some(raw));
         assert_eq!(quiet.lines, Some(2));
         assert_eq!(quiet.bytes, Some(raw.len() as u64));
         assert_eq!(quiet.duration_ms, 7);
@@ -455,6 +505,33 @@ mod tests {
         ));
         assert_eq!(failed.preview, None);
         assert_eq!(failed.error.as_deref(), Some("Error: boom"));
+        assert_eq!(failed.output.as_deref(), Some("Error: boom"));
+    }
+
+    /// The inspector panel reads `input` / `output`: the arguments as one JSON
+    /// line and a longer head of the result than the row's expander shows —
+    /// both clipped, so a transcript row cannot grow without bound.
+    #[test]
+    fn the_inspector_keeps_the_input_and_a_longer_output() {
+        let long = "x".repeat(OUTPUT_CHARS * 2);
+        let outcome = measure(
+            "file_actions",
+            &json!({ "action": "read", "path": "src/a.ts" }),
+            &ok(&long),
+            4,
+        );
+        let input = outcome.input.unwrap();
+        assert!(input.contains("\"action\":\"read\""), "{input}");
+        assert!(input.chars().count() <= INPUT_CHARS + 1);
+        let output = outcome.output.unwrap();
+        assert_eq!(output.chars().count(), OUTPUT_CHARS + 1);
+        assert!(output.ends_with('…'));
+
+        // A call with no arguments has no input to inspect, and an empty
+        // result has no output.
+        let bare = measure("timer_list", &json!({}), &ok("  \n"), 2);
+        assert!(bare.input.is_none());
+        assert!(bare.output.is_none());
     }
 
     /// The row shows one line of output: the last one. A failure's trailer is

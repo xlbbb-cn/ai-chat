@@ -18,6 +18,7 @@ export type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
 
 export {
     faAnglesLeft,
+    faAnglesRight,
     faArrowUpRightFromSquare,
     faBan,
     faBell,

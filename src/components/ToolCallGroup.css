@@ -346,6 +346,31 @@
     line-height: 1.4;
 }
 
+/* The row is a target: clicking it opens the call in the inspector panel. Its
+   own controls — the output expander and the cancel button — keep their
+   clicks, and the row is reachable from the keyboard (Enter / Space) the same
+   way a history row is. */
+.tool-call-entry--inspectable {
+    cursor: pointer;
+}
+
+.tool-call-entry--inspectable:hover {
+    background: var(--c-hover);
+}
+
+.tool-call-entry--inspectable:focus-visible {
+    outline: 1px solid var(--c-accent-text);
+    outline-offset: -1px;
+}
+
+/* The call the inspector is showing. Same soft fill a selected sidebar row
+   carries — no accent bar: the row is not a selection, it is what the panel
+   beside the transcript is describing. */
+.tool-call-entry--inspected,
+.tool-call-entry--inspected:hover {
+    background: var(--c-accent-soft);
+}
+
 /* Leading kind glyph: what kind of work this step was, in its own hue. Sits in
    a fixed 13px column so the descriptions of every row stay on one vertical
    line — a column of aligned hues is what makes the kind readable at a glance. */

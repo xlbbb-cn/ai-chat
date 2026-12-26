@@ -38,3 +38,14 @@ export function escapeHtml(value: string): string {
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 }
+
+/**
+ * A tool call's own time: `812ms` / `0.8s` / `12s` — never a raw millisecond
+ * count. Shared by the transcript row and the inspector panel, which read the
+ * same `duration_ms` off one call.
+ */
+export function formatDuration(ms: number): string {
+    if (ms < 1000) return `${Math.round(ms)}ms`;
+    if (ms < 10_000) return `${(ms / 1000).toFixed(1)}s`;
+    return `${Math.round(ms / 1000)}s`;
+}

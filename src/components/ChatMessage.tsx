@@ -263,6 +263,16 @@ interface Props {
   /** Stop a running background tool task (its process tree is terminated). */
   onCancelBackground?: (taskId: string) => void;
   /**
+   * Open one tool call in the inspector panel (the right-hand dock). Handed
+   * straight to the tool card; a card without it keeps plain, unclickable rows.
+   * The message the row was drawn in travels with the click: a transcript
+   * page's loaded calls live inside the card, so the receiver needs to know
+   * which row it came from.
+   */
+  onInspectToolCall?: (messageId: string, entry: ToolCallEntry) => void;
+  /** The call the inspector is showing, marked on its row. */
+  inspectedToolCallId?: string | null;
+  /**
    * Live background work for this turn. Only the newest assistant message gets
    * it, so the group is drawn once — between the todo list and the body.
    */
@@ -444,6 +454,8 @@ function ChatMessageRow({
   onFork,
   dbId,
   onCancelBackground,
+  onInspectToolCall,
+  inspectedToolCallId,
   backgroundTasks,
   backgroundWaiting,
   subWorkspace,
@@ -454,6 +466,12 @@ function ChatMessageRow({
   todosEnabled = true,
 }: Props) {
   const { t, locale } = useI18n();
+  // Stable per message: the callback reaches a memoised tool card, and a fresh
+  // closure per render would re-render every card on every streamed token.
+  const handleInspectToolCall = useCallback(
+    (entry: ToolCallEntry) => onInspectToolCall?.(message.id, entry),
+    [onInspectToolCall, message.id],
+  );
   const isUser = message.role === "user";
   const isAssistant = message.role === "assistant";
   /**
@@ -1314,6 +1332,8 @@ function ChatMessageRow({
           <ToolCallGroup
             toolCalls={toolCalls}
             onCancelBackground={onCancelBackground}
+            onInspect={onInspectToolCall ? handleInspectToolCall : undefined}
+            inspectedCallId={inspectedToolCallId}
             onOpen={() => {
               // A page hands over the digest only — what the closed card draws.
               // The list itself arrives here, once, and replaces the stubs.

@@ -244,6 +244,9 @@
      above the transcript, never enough to look lifted off the window. */
   --c-panel-shade: rgba(0, 0, 0, 0.05);
   --shadow-side: 10px 0 30px var(--c-panel-shade);
+  /* The right dock is the same surface on the other edge, so it shades the
+     other edge — same hand, mirrored geometry, never a lift. */
+  --shadow-side-left: -10px 0 30px var(--c-panel-shade);
 
   /* Menu edge — the titlebar popups hang off the frosted bar and end in mid
      air over the transcript with no frame below them, so they draw their own
@@ -1926,6 +1929,67 @@ body {
    short viewport, so it alone lets the panel itself scroll. */
 .sidebar-panel.scrollable {
   overflow-y: auto;
+}
+
+/* ── The right dock and the box it lives in ────────────────────────────────
+   The inspector reads the message area, so it is not fixed to the window the
+   way `.sidebar` is: `.transcript-region` wraps exactly the transcript (the
+   flex child between the toolbar and the input area), and the panel is
+   absolutely positioned inside it. Its height is therefore the message area
+   by construction — no measurement, no banner-height coupling — and the
+   toolbar above it and the composer below it stay uncovered. */
+.transcript-region {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* One panel on the other edge: the same opaque sheet and the same silhouette
+   as `.sidebar`, mirrored — the inner edge rounded, the window's own edge
+   square. The palette wash is laid out at viewport width from the window's
+   right edge, so Cream's gradient runs continuously beside the transcript
+   instead of restarting inside a 400px box. */
+.right-panel {
+  width: 400px;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: var(--c-panel);
+  background-image: var(--c-bg-image);
+  background-size: 100vw 100%;
+  background-repeat: no-repeat;
+  background-position: right top;
+  --r-side: var(--r-sm);
+  border-radius: var(--r-side) 0 0 var(--r-side);
+  /* Same GPU hint as `.sidebar`: the entrance spring animates `transform`. */
+  will-change: transform;
+  backface-visibility: hidden;
+  z-index: 900;
+}
+
+/* The panel's header band paints the same wash, pinned the same way. */
+.right-panel .panel-header {
+  background-position: right top;
+}
+
+/* The hairline on the panel's inner edge, starting below the header band —
+   the mirror of `.sidebar::after`, which keeps the band free of a vertical
+   rule cutting through it. It follows the rounded edge via `border-radius`. */
+.right-panel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-left: 1px solid var(--c-border);
+  border-radius: inherit;
+  clip-path: inset(var(--panel-header-h) 0 0 0);
+  pointer-events: none;
 }
 
 /* Enter/exit is a spring, not a CSS animation — `SIDEBAR_SPRING` in App.tsx.
@@ -4214,6 +4278,12 @@ button.rabbit-hop-bunny:focus-visible {
    the toolbar had. */
 .sidebar {
   box-shadow: var(--shadow-side);
+}
+
+/* The right dock shades its other edge with the same hand. Only the two docks
+   carry a shade at all. */
+.right-panel {
+  box-shadow: var(--shadow-side-left);
 }
 
 .panel-header h2 {

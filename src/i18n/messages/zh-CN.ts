@@ -514,6 +514,16 @@ const zhCN: Messages = {
     },
   },
 
+  /* 右侧检查面板：一次工具调用的输入与输出。 */
+  inspector: {
+    title: "调用检查",
+    close: "关闭检查面板",
+    input: "输入",
+    output: "输出",
+    noInput: "未记录调用参数。",
+    noOutput: "未记录输出。",
+  },
+
   backgroundGroup: {
     title: "后台任务",
     running: "{count} 个运行中",
