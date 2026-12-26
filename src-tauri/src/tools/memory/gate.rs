@@ -38,6 +38,10 @@ const GATE_ANCHOR_MIN_CONFIDENCE: u32 = 4;
 ///
 /// `None` = admit. `Some(reason)` = refuse, and the reason names the anchor the
 /// candidate would bury so the writer can merge into it instead.
+///
+/// Test-only entry point: the write path calls
+/// `check_evolution_candidate_excluding` directly.
+#[cfg(test)]
 pub fn check_evolution_candidate(workspace_dir: &Path, entry: &EvolutionEntry) -> Option<String> {
     check_evolution_candidate_excluding(workspace_dir, entry, None)
 }

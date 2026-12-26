@@ -135,7 +135,9 @@ pub fn remove_reviews(workspace_dir: &Path, done: &[(String, String)]) -> usize 
     removed
 }
 
-/// Clear the queue — called when a maintenance pass completes.
+/// Clear the whole queue. Production maintenance calls `remove_reviews`, which
+/// drops only the entries it showed; this stays as the test-only reset.
+#[cfg(test)]
 pub fn clear_review_queue(workspace_dir: &Path) {
     let _ = fs::remove_file(review_queue_path(workspace_dir));
 }

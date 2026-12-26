@@ -42,7 +42,12 @@ mod write;
 pub use consolidate::*;
 #[allow(unused_imports)]
 pub use entry::*;
+// gate.rs's only `pub` item is the test-only wrapper; production reaches
+// `check_evolution_candidate_excluding` at module visibility.
+#[cfg(test)]
 pub use gate::*;
+#[cfg(not(test))]
+pub(in crate::tools::memory) use gate::*;
 pub(super) use handler::handle_memory_tool;
 pub(in crate::tools::memory) use handler::*;
 pub use hint::*;
