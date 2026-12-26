@@ -232,14 +232,6 @@ fn is_workspace_database(path: &Path, workspace_dir: &Path) -> bool {
         && file_name.as_bytes()[db_name.len()] == b'-'
 }
 
-pub(super) fn with_root_header(body: String) -> String {
-    if body.is_empty() {
-        "ROOT: ./".to_string()
-    } else {
-        format!("ROOT: ./\n{body}")
-    }
-}
-
 pub(super) fn ensure_mutation_target_allowed(
     path: &Path,
     workspace_dir: &Path,

@@ -117,7 +117,7 @@ pub fn get_all_tools(
             "type": "function",
             "function": {
                 "name": "file_actions",
-                "description": "File operations inside the workspace: `read` / `write` / `list` / `search` / `mkdir` / `patch` / `diff` / `rename` / `move` / `delete`. Use `./...` paths, or `.` for the root. Keep scratch in `.data/tmp/`; files the user keeps go in `./<project>/...`. Overwriting an existing file with `write` (or a `move` onto an existing destination) needs a prior `read` in this session; `patch`, `delete` and a `move` source do not — they are only refused when the file changed after your last read, so binary files (images, archives) can be deleted and moved without being read.",
+                "description": "File operations inside the workspace: `read` / `write` / `list` / `search` / `mkdir` / `patch` / `diff` / `rename` / `move` / `delete`. Use `./...` paths, or `.` for the root. `search` skips binary files, files over 2 MiB and build/dependency dirs (`node_modules`, `target`, `dist`, `build`, `.git`, …) unless `path` points inside one. Keep scratch in `.data/tmp/`; files the user keeps go in `./<project>/...`. Overwriting an existing file with `write` (or a `move` onto an existing destination) needs a prior `read` in this session; `patch`, `delete` and a `move` source do not — they are only refused when the file changed after your last read, so binary files (images, archives) can be deleted and moved without being read.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -178,7 +178,7 @@ pub fn get_all_tools(
                         },
                         "respect_gitignore": {
                             "type": "boolean",
-                            "description": "Respect .gitignore/.ignore/git-exclude rules ('search', default true). Build and dependency directories (node_modules/, target/, dist/, …) are pruned regardless, unless `path` points inside one, so this rarely needs changing; set false to also search files the repository ignores. `.data` stays searchable either way."
+                            "description": "Respect .gitignore/.ignore/git-exclude rules ('search', default true); set false to also search files the repository ignores. `.data` stays searchable either way."
                         },
                         "max_results": {
                             "type": "integer",

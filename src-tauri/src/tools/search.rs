@@ -8,8 +8,8 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io::Read;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 enum SearchMatcher {
     Literal {
@@ -472,11 +472,6 @@ struct SearchAccumulator {
     errors: Vec<String>,
     files_scanned: usize,
     files_glob_filtered: usize,
-    files_skipped_large: usize,
-    files_skipped_binary: usize,
-    /// Build/dependency directories the walker refused to descend into.
-    pruned_noise_dirs: usize,
-    pruned_noise_names: String,
     match_budget_left: usize,
     exhausted_reason: Option<ExhaustReason>,
     /// The background task behind this search was cancelled.
@@ -529,8 +524,9 @@ fn accumulate_scan(acc: &mut SearchAccumulator, scan: Result<FileScan, String>) 
                 return WalkState::Quit;
             }
         }
-        Ok(FileScan::TooLarge) => acc.files_skipped_large += 1,
-        Ok(FileScan::Binary) => acc.files_skipped_binary += 1,
+        // Skipped files are not counted here: the skip rule lives once in the
+        // `file_actions` description instead of in a footer on every result.
+        Ok(FileScan::TooLarge) | Ok(FileScan::Binary) => {}
         Ok(FileScan::Empty) | Ok(FileScan::FilteredOut) => {}
         Err(err) => acc.push_error(err),
     }
@@ -553,8 +549,12 @@ fn render_search_output(acc: &SearchAccumulator, max_matches: usize) -> String {
     }
 
     // The footer is emitted after the body so `truncate_tool_output`'s tail
-    // window always keeps it: the model learns *why* the list is short and can
-    // narrow the query instead of retrying the same search.
+    // window always keeps it: the model learns *why* this call's list is short
+    // and can narrow the query instead of retrying the same search. Only
+    // call-specific limits are named — binary files, >2 MiB files and pruned
+    // build/dependency dirs are skipped on every search, so that rule is stated
+    // once in the `file_actions` description instead of being repeated in a
+    // footer on every result.
     let mut notes: Vec<String> = Vec::new();
     if acc.cancelled {
         notes.push("search cancelled before completion — results are partial".to_string());
@@ -568,34 +568,10 @@ fn render_search_output(acc: &SearchAccumulator, max_matches: usize) -> String {
         )),
         None => {}
     }
-    if acc.files_skipped_large > 0 {
-        notes.push(format!(
-            "{} file(s) over {} MiB skipped",
-            acc.files_skipped_large,
-            SEARCH_MAX_FILE_BYTES / (1024 * 1024)
-        ));
-    }
-    if acc.files_skipped_binary > 0 {
-        notes.push(format!(
-            "{} binary file(s) skipped",
-            acc.files_skipped_binary
-        ));
-    }
     if acc.files_glob_filtered > 0 {
         notes.push(format!(
             "{} file(s) excluded by the `glob` filter",
             acc.files_glob_filtered
-        ));
-    }
-    if acc.pruned_noise_dirs > 0 {
-        let names = if acc.pruned_noise_names.is_empty() {
-            String::new()
-        } else {
-            format!(" ({})", acc.pruned_noise_names)
-        };
-        notes.push(format!(
-            "skipped {} build/dependency dir(s){} — search one explicitly to include it",
-            acc.pruned_noise_dirs, names
         ));
     }
     if !notes.is_empty() {
@@ -612,9 +588,7 @@ fn render_search_output(acc: &SearchAccumulator, max_matches: usize) -> String {
     output
 }
 
-/// One budgeted parallel walk over `root`. Returns the noise directories it
-/// pruned (count, distinct names) so a search that walks more than one root can
-/// merge the counters.
+/// One budgeted parallel walk over `root`.
 #[allow(clippy::too_many_arguments)]
 fn walk_tree(
     root: &Path,
@@ -625,7 +599,7 @@ fn walk_tree(
     respect_gitignore: bool,
     acc: &Mutex<SearchAccumulator>,
     exhausted: &AtomicBool,
-) -> (usize, Vec<String>) {
+) {
     let mut walker = ignore::WalkBuilder::new(root);
     walker.standard_filters(false);
     walker.hidden(!options.include_hidden);
@@ -643,32 +617,12 @@ fn walk_tree(
     // this a workspace with a 92k-file `target/` spends the entire scan budget
     // there and never reaches `src/`. `filter_entry` only ever skips *more*, so
     // it cannot resurrect an entry an ignore rule already dropped.
-    let pruned_noise_dirs = Arc::new(AtomicUsize::new(0));
-    let pruned_noise_names = Arc::new(Mutex::new(Vec::<String>::new()));
-    {
-        let pruned_noise_dirs = Arc::clone(&pruned_noise_dirs);
-        let pruned_noise_names = Arc::clone(&pruned_noise_names);
-        walker.filter_entry(move |entry| {
-            if entry.depth() == 0 || !entry.file_type().is_some_and(|kind| kind.is_dir()) {
-                return true;
-            }
-            let name = entry.file_name();
-            if !is_noise_dir_name(name) {
-                return true;
-            }
-            pruned_noise_dirs.fetch_add(1, Ordering::Relaxed);
-            let mut names = pruned_noise_names
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if names.len() < 4 {
-                let name = name.to_string_lossy().to_string();
-                if !names.contains(&name) {
-                    names.push(name);
-                }
-            }
-            false
-        });
-    }
+    walker.filter_entry(|entry| {
+        if entry.depth() == 0 || !entry.file_type().is_some_and(|kind| kind.is_dir()) {
+            return true;
+        }
+        !is_noise_dir_name(entry.file_name())
+    });
 
     let abort = options.abort.as_ref();
 
@@ -720,18 +674,10 @@ fn walk_tree(
             state
         })
     });
-
-    let pruned = pruned_noise_dirs.load(Ordering::Relaxed);
-    let names = {
-        let names = pruned_noise_names
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        names.clone()
-    };
-    (pruned, names)
 }
 
 pub(super) fn run_integrated_search(
+
     query: &str,
     target: &Path,
     target_root: &Path,
@@ -769,7 +715,7 @@ pub(super) fn run_integrated_search(
     // serialising on the accumulator mutex.
     let exhausted = AtomicBool::new(false);
 
-    let (mut pruned_noise_dirs, mut pruned_noise_names) = walk_tree(
+    walk_tree(
         target,
         target_root,
         &matcher,
@@ -797,7 +743,7 @@ pub(super) fn run_integrated_search(
             .iter()
             .any(|row| row.starts_with(".data/"));
         if !already_walked && !exhausted.load(Ordering::Relaxed) && state_dir.is_dir() {
-            let (dirs, names) = walk_tree(
+            walk_tree(
                 &state_dir,
                 target_root,
                 &matcher,
@@ -807,20 +753,12 @@ pub(super) fn run_integrated_search(
                 &acc,
                 &exhausted,
             );
-            pruned_noise_dirs += dirs;
-            for name in names {
-                if pruned_noise_names.len() < 4 && !pruned_noise_names.contains(&name) {
-                    pruned_noise_names.push(name);
-                }
-            }
         }
     }
 
     let mut acc = acc
         .into_inner()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    acc.pruned_noise_dirs = pruned_noise_dirs;
-    acc.pruned_noise_names = pruned_noise_names.join(", ");
     if options
         .abort
         .as_ref()

@@ -462,8 +462,9 @@ fn search_skips_oversized_and_binary_files() {
     assert!(output.contains("small.txt:1:needle here"));
     assert!(!output.contains("big.txt"));
     assert!(!output.contains("blob.bin"));
-    assert!(output.contains("1 file(s) over 2 MiB skipped"));
-    assert!(output.contains("1 binary file(s) skipped"));
+    // Both skips still happened; the rule is stated once in the `file_actions`
+    // description, so the result carries no footer repeating it.
+    assert!(!output.contains("[search]"), "{output}");
 
     let _ = fs::remove_dir_all(&root);
 }
@@ -487,7 +488,7 @@ fn search_prunes_build_directories_below_the_root() {
     assert!(output.contains("src/keep.rs:1:needle source"), "{output}");
     assert!(!output.contains("artifact.rs"), "{output}");
     assert!(!output.contains("index.js"), "{output}");
-    assert!(output.contains("build/dependency dir"), "{output}");
+    assert!(!output.contains("[search]"), "{output}");
 
     // The tree is still reachable when it *is* the search root: pruning only
     // ever applies below the root, never to the root itself.
@@ -495,6 +496,18 @@ fn search_prunes_build_directories_below_the_root() {
     assert!(nested.contains("artifact.rs:1:needle artifact"), "{nested}");
 
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn scratch_note_is_attached_once_per_session() {
+    let session = format!("scratch-note-{}", Uuid::new_v4());
+    assert!(super::file_actions::first_scratch_note(Some(&session)));
+    assert!(!super::file_actions::first_scratch_note(Some(&session)));
+    // Another session has not been told yet.
+    let other = format!("scratch-note-{}", Uuid::new_v4());
+    assert!(super::file_actions::first_scratch_note(Some(&other)));
+    // No session and no mission: no state to dedupe on, the note stays.
+    assert!(super::file_actions::first_scratch_note(None));
 }
 
 #[test]

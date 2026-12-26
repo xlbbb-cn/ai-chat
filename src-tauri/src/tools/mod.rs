@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
-use self::paths::{build_workspace_scoped_shell_code, with_root_header};
+use self::paths::build_workspace_scoped_shell_code;
 use self::risk::{generate_risk_report, score_to_risk_level};
 use self::search::{run_integrated_search, SearchOptions, SEARCH_MAX_MATCHES};
 

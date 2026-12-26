@@ -160,7 +160,7 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> String {
                             .and_then(|n| n.to_str())
                             .unwrap_or(rel_path)
                             .to_string();
-                        return with_root_header(format!("{} ({} bytes)", name, metadata.len()));
+                        return format!("{} ({} bytes)", name, metadata.len());
                     }
                     Err(e) => return format!("Error reading file metadata: {}", e),
                 }
@@ -185,7 +185,7 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> String {
                     } else {
                         res.join("\n")
                     };
-                    with_root_header(body)
+                    body
                 }
                 Err(e) => format!("Error listing directory: {}", e),
             }
@@ -238,7 +238,7 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> String {
             .unwrap_or_else(|e| Err(format!("Search task failed: {}", e)));
 
             match outcome {
-                Ok(output) => with_root_header(output),
+                Ok(output) => output,
                 Err(e) => format!("Error: {}", e),
             }
         }

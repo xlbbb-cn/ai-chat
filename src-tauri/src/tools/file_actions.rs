@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use tauri::AppHandle;
 use tauri::Manager;
@@ -15,7 +15,7 @@ use super::emit_tool_progress;
 use super::patch::apply_unified_patch;
 use super::paths::{
     ensure_mutation_target_allowed, path_is_within_lenient, resolve_input_path,
-    same_path_lenient, with_root_header,
+    same_path_lenient,
 };
 use super::result::ToolResult;
 use super::search::{
@@ -94,8 +94,8 @@ fn is_under_data(workspace_dir: &Path, path: &Path) -> bool {
 }
 
 /// The one statement of the scratch rule. Three places need it — the
-/// `file_actions` description (`tools/schema.rs`), the note appended to a write
-/// that landed under `.data/tmp`, and the end-of-turn nudge
+/// `file_actions` description (`tools/schema.rs`), the note appended to the
+/// first scratch write of a session, and the end-of-turn nudge
 /// (`llm_complete/engine.rs`) — and all three quote this string, so the
 /// wording can never drift into three versions again. It is deliberately
 /// exact: only files DIRECTLY inside `.data/tmp` are swept, the sweep is
@@ -143,6 +143,31 @@ pub(crate) fn turn_needs_deliverable_reminder(session_id: &str) -> bool {
         .ok()
         .and_then(|turns| turns.get(session_id).map(|t| t.scratch && !t.deliverable))
         .unwrap_or(false)
+}
+
+/// Sessions (or missions) that were already shown [`SCRATCH_RULE`] after a
+/// write into the scratch area.
+fn scratch_noted() -> &'static Mutex<HashSet<String>> {
+    static NOTED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    NOTED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// True the first time `key` asks for the scratch note, false afterwards.
+///
+/// The note is a reminder at the moment the rule first matters, not a caption
+/// on every write — a session that writes ten scratch files used to append the
+/// same sentence ten times. `None` (a call with neither session nor mission)
+/// has no state to dedupe on and keeps the old behaviour. Bounded like
+/// `scripts::note_successful_command`: cleared past a few hundred entries.
+pub(super) fn first_scratch_note(key: Option<&str>) -> bool {
+    let Some(key) = key else {
+        return true;
+    };
+    let mut noted = crate::util::lock_recover(scratch_noted());
+    if noted.len() > 512 {
+        noted.clear();
+    }
+    noted.insert(key.to_string())
 }
 
 /// Entry point for the `file_actions` tool.
@@ -407,10 +432,8 @@ async fn handle_other_actions(
                         Ok(result) => {
                             let scratch = is_scratch_path(&root_dir, &p);
                             note_write_target(session_id, scratch, !is_under_data(&root_dir, &p));
-                            if scratch {
-                                format!(
-                                    "{result}\n\n{SCRATCH_RULE}"
-                                )
+                            if scratch && first_scratch_note(session_id.or(mission_id)) {
+                                format!("{result}\n\n{SCRATCH_RULE}")
                             } else {
                                 result
                             }
@@ -433,11 +456,7 @@ async fn handle_other_actions(
                                     .and_then(|n| n.to_str())
                                     .unwrap_or(path_str)
                                     .to_string();
-                                return with_root_header(format!(
-                                    "{} ({} bytes)",
-                                    name,
-                                    metadata.len()
-                                ));
+                                return format!("{} ({} bytes)", name, metadata.len());
                             }
                         }
                         Err(_) => {}
@@ -465,12 +484,11 @@ async fn handle_other_actions(
                                     }
                                 }
                             }
-                            let body = if res.is_empty() {
+                            if res.is_empty() {
                                 "(empty directory)".to_string()
                             } else {
                                 res.join("\n")
-                            };
-                            with_root_header(body)
+                            }
                         }
                         Err(e) => format!("Error listing directory: {}", e),
                     }
@@ -530,7 +548,7 @@ async fn handle_other_actions(
                     .unwrap_or_else(|e| Err(format!("Search task failed: {}", e)));
 
                     match outcome {
-                        Ok(output) => with_root_header(output),
+                        Ok(output) => output,
                         Err(e) => format!("Error: {}", e),
                     }
                 }
