@@ -1351,10 +1351,11 @@ body {
   white-space: nowrap;
   flex: 0 0 auto;
   /* The left cluster is three runs of type at two sizes (12px title and
-     workspace label, 11px badge): a flex row centres the *boxes*, and a box
-     whose line-height is `normal` (15px for 12px type) is shorter than the
-     16.8px one the workspace label uses, so the two texts landed 0.9px apart.
-     Sharing 1.4 puts every run on one line (measured spread 0.06px). */
+     workspace label, 11px branch mark): a flex row centres the *boxes*, and
+     a box whose line-height is `normal` (15px for 12px type) is shorter than
+     the 16.8px one the workspace label uses, so the two texts landed 0.9px
+     apart. Sharing 1.4 puts the 12px runs on one line; the branch mark's 1.45
+     leading keeps it there too (measured spread 0.06px). */
   line-height: 1.4;
 }
 
@@ -1393,8 +1394,8 @@ body {
   color: var(--c-muted);
 }
 
-/* The only elastic item in the title cluster: when the window narrows, the
-   workspace name ellipsizes while the title and the sleep badge stay intact.
+/* When the window narrows, the workspace name gives up space — the title stays
+   intact and the branch mark beside it truncates at its own name.
    The red hairline marks the active workspace — see docs/agents/interface-design.md → Window chrome.
 
    The indicator is also the picker: clicking it opens the recorded workspaces.
@@ -1423,7 +1424,7 @@ body {
   font-family: inherit;
   font-size: 12px;
   /* Weight is part of the row's one voice: the app name, the folder name and
-     the sleep badge all read at 500, and colour carries the hierarchy. */
+     the branch mark all read at 500, and colour carries the hierarchy. */
   font-weight: 500;
   line-height: 1.4;
   color: var(--c-muted);
@@ -1553,26 +1554,31 @@ body {
   color: var(--c-muted);
 }
 
-/* "Sleep blocked" badge: the cross-platform lock holds while a timer is
-   pending or the current turn is streaming (see `SleepLock` in timer.rs). It
-   rides in the titlebar, right behind the app title, because the state belongs
-   to the window, not to the transcript. Informational, not a control — hairline
-   outline, no filled emphasis, sized for the 32px bar. */
+/* "Sleep blocked" mark: the cross-platform lock holds while a timer is pending
+   or the current turn is streaming (see `SleepLock` in timer.rs). The state
+   belongs to the window, not to the transcript, but it is not identity — so
+   the mark closes the drag region (`margin-left: auto`) against the `⋯` menu
+   instead of sitting beside the workspace name.
+
+   Icon only: the bolt IS the mark. Its words — `已阻止休眠` or
+   `已阻止休眠 · 本轮 00:12`, live through the per-second `now` tick — live in
+   `title` / `aria-label`, because a lone glyph must still have an accessible
+   name. Informational, not a control: the hairline outline and `--c-surface`
+   fill keep it a state badge (no hover fill, no ring, no `aria-haspopup`), and
+   its 22×22 box is the control height the workspace and branch marks use on
+   the other side of the bar. `flex: 0 0 auto` keeps it whole in a narrow
+   window — the elastic runs are the workspace and branch names. */
 .sleep-lock-badge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 1px 6px;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  flex: 0 0 auto;
   border: 1px solid var(--c-border);
   border-radius: 4px;
   background: var(--c-surface);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.45;
-  color: var(--c-muted);
-  white-space: nowrap;
-  flex-shrink: 0;
-  transition: color var(--t-dur) var(--t-ease), border-color var(--t-dur) var(--t-ease);
 }
 
 .sleep-lock-badge svg {

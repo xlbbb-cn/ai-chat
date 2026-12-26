@@ -706,6 +706,19 @@ export function TitleBar({
         </div>
     );
 
+    /**
+     * The sleep mark is icon-only, so the state keeps its words where a glyph
+     * cannot: the run time of a streaming turn and the explanation ride in
+     * `title` / `aria-label` instead of beside the bolt. Recomputed with the
+     * per-second `now` tick, so a running turn's countdown stays live.
+     */
+    const sleepLockState =
+        turnStartedAt !== null
+            ? t("app.timers.sleepLockRunning", {
+                  time: formatCountdown(now - turnStartedAt),
+              })
+            : t("app.timers.sleepLock");
+
     return (
         <header className="titlebar" data-tauri-drag-region>
             {IS_MAC && macControls}
@@ -928,15 +941,11 @@ export function TitleBar({
                 {sleepLock.active && (
                     <span
                         className="sleep-lock-badge"
-                        title={t("app.timers.sleepLockHint")}
+                        title={`${sleepLockState} · ${t("app.timers.sleepLockHint")}`}
+                        aria-label={sleepLockState}
                         data-tauri-drag-region
                     >
                         <FontAwesomeIcon icon={faBolt} />
-                        {turnStartedAt !== null
-                            ? t("app.timers.sleepLockRunning", {
-                                  time: formatCountdown(now - turnStartedAt),
-                              })
-                            : t("app.timers.sleepLock")}
                     </span>
                 )}
             </div>
