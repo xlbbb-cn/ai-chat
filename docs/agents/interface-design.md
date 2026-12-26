@@ -1510,16 +1510,32 @@ motions are the blink, a **glance**, a **random look** and a **smile on a
 moment** (`hooks/useRabbitIdle.ts`, table in `utils/rabbitIdle.ts`). The
 **glance**: the two eyes slide as one group (`RABBIT_LOOK_MAX_X` 5.2 / `_Y`
 2.8 of the 64-unit viewBox, ~8×4px on the 96px face), reach full deflection
-168px away, and re-centre when the pointer leaves the window. The **random
-looks**: one is rolled per 4.6s blink cadence and played one or two cadences
-later (4.6s / 9.2s apart) — four equal-weight directions, left / right / up /
-down (the eye pair translated 0.9 of the glance clamp on one axis, eased out
-on `--t-dur`'s curve over 240ms, held 800ms, eased back over 300ms). The
+168px away, and re-centre when the pointer leaves the window. **Every gaze
+change tweens from the position last written to the DOM (`pos`), never from
+`(0, 0)`**: a left-to-right switch crosses the face in one continuous motion
+instead of snapping back to the centre first, and interruptions (pointer move,
+window leave, blur) glide from wherever the eyes currently are. One
+self-stopping rAF loop in the hook advances the position tween, the look phase
+machine and the smile cross-fade together. The **random looks**: one is rolled
+per 4.6s blink cadence and played one or two cadences later (4.6s / 9.2s apart)
+— four equal-weight directions, left / right / up / down (the eye pair
+translated 0.9 of the glance clamp on one axis) — travelling from the current
+position over a distance-scaled **200–440ms** on an ease-in-out cubic
+(`rabbitGazeDurationMs` / `rabbitGazeAt` in `utils/rabbitIdle.ts`), holding
+`RABBIT_LOOK_HOLD_MS` 800ms, and travelling back to the resting gaze on the
+same kind of tween. A pointer retarget jumps **180–300ms ease-in-out** when it
+moves the eyes more than `RABBIT_POINTER_JUMP_UNITS` (2.5) units and runs
+**100–180ms ease-out** for small tracking steps (`rabbitPointerGazePlan`), so
+large switches show travel time while hand tracking never stalls on curve
+restarts; window leave and blur glide back to centre on the distance-scaled
+tween, and only unmount / face-swap cleanup resets position immediately. The
 **smile** is never rolled — it answers one of three moments, and has *no
 mouth*: the two tall eyes cross-fade into upward arcs (`rabbit-hop-eye-smile`,
 quadratic `^`-arcs 2.9 wide and 3.4 high, stroked 2.2 in `--c-bg` like the
 eyes), held 1200ms (`RABBIT_SMILE_HOLD_MS`) with its own 240ms rise / 300ms
-fall:
+fall (re-triggering mid-smile extends the hold from the current opacity
+without dipping, and interrupting a look glides the eyes home rather than
+snapping):
 
 - **a conversation state change or notification** — `turn-state` (a turn
   starting or settling), `confirm-required` and `todo-ask` (a gate needs the
