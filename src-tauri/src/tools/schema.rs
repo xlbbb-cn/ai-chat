@@ -512,7 +512,7 @@ pub fn get_all_tools(
             "type": "function",
             "function": {
                 "name": "timer_set",
-                "description": "One-shot delay timer that resumes this conversation later. Start the slow work first, then arm it, tell the user and END YOUR TURN: the message arrives as a new user turn with the full history.",
+                "description": "One-shot timer that resumes this conversation later — either after a delay (`delay_seconds`) or at a local wall-clock time (`at`); give exactly one of the two. Start the slow work first, then arm it, tell the user and END YOUR TURN: the message arrives as a new user turn with the full history. Re-arming the same message in the same session returns the pending timer instead of stacking a duplicate — cancel it first to change the time.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -520,7 +520,11 @@ pub fn get_all_tools(
                             "type": "integer",
                             "minimum": 1,
                             "maximum": 2592000,
-                            "description": "How long to wait before resuming, in seconds (1800 = 30 minutes). Maximum 2592000 (30 days)."
+                            "description": "How long to wait before resuming, in seconds (1800 = 30 minutes). Maximum 2592000 (30 days). Use this or `at`, not both."
+                        },
+                        "at": {
+                            "type": "string",
+                            "description": "Local wall-clock time to fire at: 'HH:MM' or 'HH:MM:SS' (today at that time, or tomorrow when it has already passed today), or 'YYYY-MM-DD HH:MM[:SS]' for a specific day (maximum 30 days out). Compute relative words like 'tomorrow 8am' against the `Now:` line of the turn notes. Use this or `delay_seconds`, not both."
                         },
                         "message": {
                             "type": "string",
@@ -531,7 +535,7 @@ pub fn get_all_tools(
                             "description": "Short label shown in the timer bar, e.g. 'collect logs'."
                         }
                     },
-                    "required": ["delay_seconds", "message"]
+                    "required": ["message"]
                 }
             }
         }));

@@ -160,6 +160,7 @@ const en = {
       title: "Timers",
       untitled: "timer",
       firesIn: "in {time}",
+      firesAt: "Fires at {time}",
       cancel: "Cancel timer",
       otherSession:
         "Timer “{label}” fired in another chat session. Insert it here to continue that task.",

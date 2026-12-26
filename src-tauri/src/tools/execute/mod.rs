@@ -420,31 +420,53 @@ pub async fn execute_tool(
                     args["delay_seconds"]
                         .as_str()
                         .and_then(|raw| raw.trim().parse().ok())
-                })
-                .unwrap_or(0);
+                });
+            // `at` is a local wall-clock reading ('08:00', '2026-01-02 08:00');
+            // an empty string is an absent `at`, not an error of its own —
+            // `resolve_fire_at` then reports which form is missing.
+            let at = args["at"]
+                .as_str()
+                .map(str::trim)
+                .filter(|raw| !raw.is_empty());
             let message = args["message"].as_str().unwrap_or("");
             let label = args["label"].as_str().unwrap_or("");
 
-            match crate::timer::schedule(app, session_id, delay_seconds, label, message) {
+            // Exactly one of the two scheduling forms; the error names the
+            // accepted spellings so the model can correct itself.
+            let fire_at =
+                match crate::timer::resolve_fire_at(delay_seconds, at, chrono::Local::now()) {
+                    Ok(fire_at) => fire_at,
+                    Err(err) => return ToolResult::error(format!("Error: {err}")),
+                };
+
+            match crate::timer::schedule_at(app, session_id, fire_at, label, message) {
                 Ok(entry) => {
+                    // The progress line names the wait the way it was asked for:
+                    // a duration for `delay_seconds`, a clock time for `at`.
+                    let when = match delay_seconds {
+                        Some(seconds) => crate::timer::format_delay(seconds),
+                        None => format!(
+                            "at {}{}",
+                            crate::timer::format_fire_at(entry.fire_at),
+                            at.map(|spec| format!(" ({spec})")).unwrap_or_default()
+                        ),
+                    };
                     let _ = emit_tool_progress(
                         app,
                         mission_id,
                         session_id,
                         call_id,
-                        format!(
-                            "*Timer set: {}*\n\n```\n{}\n```\n",
-                            crate::timer::format_delay(delay_seconds),
-                            entry.message
-                        ),
+                        format!("*Timer set: {when}*\n\n```\n{}\n```\n", entry.message),
                     );
                     let payload = json!({
                         "timer_id": entry.id,
                         "delay_seconds": delay_seconds,
+                        "at": at,
                         "fires_at": crate::timer::format_fire_at(entry.fire_at),
+                        "remaining_seconds": entry.remaining_ms() / 1000,
                         "label": entry.label,
                         "message": entry.message,
-                        "instructions": "The timer is armed. Tell the user when it will fire, then END YOUR TURN. Do not wait, poll, or sleep. When the timer fires the app injects `message` into this session as a new user turn, so you resume with the full conversation history.",
+                        "instructions": "The timer is armed — `fires_at` is the local time it fires at and `remaining_seconds` how long that is from now. If `fires_at` is not the time the user meant, cancel it with timer_cancel and arm it again (re-arming the same message returns the pending timer). Tell the user when it will fire, then END YOUR TURN. Do not wait, poll, or sleep. When the timer fires the app injects `message` into this session as a new user turn, so you resume with the full conversation history.",
                     });
                     serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string())
                 }

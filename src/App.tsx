@@ -152,7 +152,7 @@ import {
 } from "./subWorkspaceMention";
 import type { SubWorkspaceOption } from "./subWorkspaceMention";
 import { isGenerationStopped, normalizeLocale, t, useI18n } from "./i18n";
-import { formatCountdown } from "./utils/time";
+import { formatCountdown, formatFireAt } from "./utils/time";
 import { reasoningDepthSupport } from "./utils/modelMetadata";
 import { playSound } from "./utils/sounds";
 import { exportHtmlAsPdf } from "./utils/pdfExport";
@@ -7868,7 +7868,9 @@ export default function App() {
                     <div
                       key={timer.id}
                       className={`timer-chip${otherSession ? " other-session" : ""}`}
-                      title={timer.message}
+                      title={`${t("app.timers.firesAt", {
+                        time: formatFireAt(timer.fire_at),
+                      })}\n${timer.message}`}
                     >
                       <span className="timer-chip-label">
                         {timer.label || t("app.timers.untitled")}

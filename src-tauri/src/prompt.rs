@@ -265,17 +265,20 @@ pub fn soul_block(soul: &str, language: Option<&str>) -> String {
 /// rather than the system prompt, because a value that changes every minute
 /// would invalidate the provider's prefix cache on every single request.
 ///
-/// Empty while the voice layer is off — a clock is one of the tells that make a
-/// reply read as machine output, and someone who turned the layer off asked for
-/// none of it.
+/// Empty while `enabled` is false — by default that is "the voice layer is off",
+/// because a clock is one of the tells that make a reply read as machine output
+/// and someone who turned the layer off asked for none of it. The caller turns
+/// it on regardless while the `timer` tool is selected: `timer_set`'s `at`
+/// form is a local wall-clock time, and "tomorrow 8am" cannot be computed
+/// against a clock the prompt never showed.
 pub fn clock_note(
-    voice: &crate::VoiceConfig,
+    enabled: bool,
     language: Option<&str>,
     now: chrono::DateTime<chrono::Local>,
 ) -> String {
     use chrono::{Datelike, Timelike};
 
-    if !voice.enabled {
+    if !enabled {
         return String::new();
     }
     let chinese = language
@@ -1510,20 +1513,23 @@ mod voice_tests {
     fn clock_note_renders_the_local_time() {
         let cfg = voice("natural", "");
         // 2025-06-12 is a Thursday.
-        let en = clock_note(&cfg, Some("en"), at(2025, 6, 12, 23, 41));
+        let en = clock_note(cfg.enabled, Some("en"), at(2025, 6, 12, 23, 41));
         assert!(en.contains("Thursday"), "{en}");
         assert!(en.contains("2025-06-12"), "{en}");
         assert!(en.contains("23:41"), "{en}");
 
-        let zh = clock_note(&cfg, Some("zh-CN"), at(2025, 6, 12, 23, 41));
+        let zh = clock_note(cfg.enabled, Some("zh-CN"), at(2025, 6, 12, 23, 41));
         assert!(zh.contains("星期四"), "{zh}");
         assert!(zh.contains("23:41"), "{zh}");
         // Midnight and noon are not confused, and minutes are zero-padded.
-        assert!(clock_note(&cfg, Some("en"), at(2025, 6, 13, 0, 5)).contains("00:05"));
+        assert!(clock_note(cfg.enabled, Some("en"), at(2025, 6, 13, 0, 5)).contains("00:05"));
 
         let mut off = voice("natural", "");
         off.enabled = false;
-        assert!(clock_note(&off, Some("en"), at(2025, 6, 12, 23, 41)).is_empty());
+        assert!(clock_note(off.enabled, Some("en"), at(2025, 6, 12, 23, 41)).is_empty());
+        // The switch is the only gate now: the `timer` tool turns it on with the
+        // voice layer off, because `timer_set`'s `at` needs the current time.
+        assert!(!clock_note(true, Some("en"), at(2025, 6, 12, 23, 41)).is_empty());
     }
 
     /// Guards the prompt budget: the block rides in every system prompt, so a

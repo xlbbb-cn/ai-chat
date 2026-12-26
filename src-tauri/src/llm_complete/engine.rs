@@ -410,7 +410,11 @@ fn build_prompt_bundle(
         deployment, external job, rate-limit window), never busy-wait, `sleep` or poll in a loop: \
         start the slow work, arm a timer whose `message` restates what to do when it fires (that turn \
         sees only the history plus that message), tell the user when it will fire and END YOUR TURN. \
-        Check `timer_list` first to avoid duplicates, `timer_cancel` when the wait is no longer needed.";
+        Check `timer_list` first to avoid duplicates, `timer_cancel` when the wait is no longer needed. \
+        For a fixed local clock time (\"at 8am tomorrow\", \"at 18:30\") pass `at` instead of \
+        `delay_seconds` — answer it against the `Now:` line in this turn's notes, never against a \
+        guessed date — and give exactly one of the two; a past time comes back as an error, not a \
+        silent roll-forward.";
         if !system_content.is_empty() {
             system_content.push_str("\n\n");
         }
@@ -731,9 +735,12 @@ fn build_initial_messages(
     // The clock, first: what time it is decides how the same sentence should
     // land, and the voice layer cannot say "go to sleep" without it. It lives
     // in this tail rather than the system prompt because it changes every
-    // minute — see `prompt::clock_note`.
+    // minute — see `prompt::clock_note`. The `timer` tool turns it on with the
+    // voice layer off: `timer_set`'s `at` form is a local wall-clock time, so
+    // "tomorrow 8am" cannot be computed without knowing what time it is now.
     let clock = crate::prompt::clock_note(
-        &config.voice,
+        config.voice.enabled
+            || config.selected_tools.iter().any(|t| t == "timer"),
         config.language.as_deref(),
         chrono::Local::now(),
     );

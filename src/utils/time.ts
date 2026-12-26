@@ -15,6 +15,21 @@ export function formatCountdown(ms: number): string {
 }
 
 /**
+ * Local wall-clock label of an absolute fire time: `2026-01-02 08:00:00`.
+ * Mirrors the Rust `timer::format_fire_at`, so the time the timer chip's
+ * tooltip shows is the one the tool result handed the model as `fires_at` —
+ * the countdown alone cannot tell "tomorrow 8am" from "in 8 hours".
+ */
+export function formatFireAt(ms: number): string {
+  const date = new Date(ms);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
+    `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  );
+}
+
+/**
  * Uptime / elapsed label: `75` → `1m 15s`, `3700` → `1h 1m`. Kept short so a
  * monitor row stays on one line even next to a process id and a state.
  */

@@ -216,11 +216,11 @@ Some tasks cannot finish in one turn: a 30-minute log collection, a long build, 
 
 | Tool | Parameters | Description |
 | --- | --- | --- |
-| `timer_set` | `delay_seconds`, `message`, optional `label` | Schedule a one-shot timer |
+| `timer_set` | one of `delay_seconds` or `at`, plus `message` and optional `label` | Schedule a one-shot timer: after a delay, or at a local wall-clock time |
 | `timer_list` | — | List pending timers (id, label, fire time, remaining seconds, message) |
 | `timer_cancel` | `timer_id` | Cancel |
 
-`delay_seconds` range: 1 second – 30 days (2,592,000 seconds).
+Both forms share the window: 1 second – 30 days from now. `delay_seconds` counts from now; `at` is a local wall-clock reading — `HH:MM` or `HH:MM:SS` means the next occurrence (today at that time, or tomorrow once it has already passed today), `YYYY-MM-DD HH:MM[:SS]` pins the day (a `T` separator works too). Give exactly one of the two; both or neither comes back as an error that names the accepted spellings. The reading is resolved once into an absolute instant, so a later timezone or DST change does not reinterpret an armed timer, and a time that falls in a daylight-saving gap is rejected. The prompt's `Now:` line is present whenever the timer tool is selected — even with the voice layer off — because "tomorrow 8am" cannot be computed against a clock the model never saw. Re-arming the same message in the same session returns the pending timer instead of stacking a duplicate: cancel it first to change the time.
 
 ### Firing behavior
 
@@ -242,7 +242,7 @@ Some tasks cannot finish in one turn: a 30-minute log collection, a long build, 
 Above the input:
 
 - label;
-- countdown (`mm:ss` or `h:mm:ss`);
+- countdown (`mm:ss` or `h:mm:ss`), with the absolute fire time (`YYYY-MM-DD HH:MM:SS`) above the message in the chip's tooltip;
 - cancel button;
 - a **Sleep blocked** badge while the sleep lock is held.
 

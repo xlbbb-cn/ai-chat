@@ -2,7 +2,8 @@
 //!
 //! The LLM calls the `timer_set` tool when it has to wait for something slow —
 //! a 30-minute log collection, a long build, a rate-limit window — instead of
-//! busy-waiting or polling. It schedules a one-shot timer and ends its turn; the
+//! busy-waiting or polling. It schedules a one-shot timer — after a delay or at
+//! a local wall-clock time (`at`) — and ends its turn; the
 //! app re-injects the timer's `message` into the chat as a new user turn when the
 //! timer fires, so the assistant resumes the task with the full history.
 //!
@@ -508,6 +509,139 @@ fn fire(app: &AppHandle, id: &str) {
     crate::events::emit(&app, crate::events::TIMER_FIRED, entry);
 }
 
+// ─── Wall-clock fire times ───────────────────────────────────────────────────
+
+/// The local-time forms [`parse_wall_clock`] understands, spelled out in every
+/// error message so a rejected value tells the caller what would have worked.
+const WALL_CLOCK_FORMS: &str =
+    "'HH:MM', 'HH:MM:SS', 'YYYY-MM-DD HH:MM' or 'YYYY-MM-DD HH:MM:SS' (local time)";
+
+/// `HH:MM` or `HH:MM:SS` -> a time of day.
+fn parse_clock_time(raw: &str) -> Option<chrono::NaiveTime> {
+    let parts: Vec<&str> = raw.split(':').collect();
+    if parts.len() != 2 && parts.len() != 3 {
+        return None;
+    }
+    let hour: u32 = parts[0].trim().parse().ok()?;
+    let minute: u32 = parts[1].trim().parse().ok()?;
+    let second: u32 = match parts.get(2) {
+        Some(raw) => raw.trim().parse().ok()?,
+        None => 0,
+    };
+    chrono::NaiveTime::from_hms_opt(hour, minute, second)
+}
+
+/// Fire time (milliseconds since the UNIX epoch) for a local wall-clock
+/// reading.
+///
+/// - `HH:MM` / `HH:MM:SS` — today at that time, or tomorrow when the moment
+///   has already passed today.
+/// - `YYYY-MM-DD HH:MM[:SS]` (a `T` separator works too) — that day; a moment
+///   that is already past is an error, not silently rolled forward.
+///
+/// The reading is resolved **once**, here: a later timezone or DST change does
+/// not reinterpret a timer that is already armed. A daylight-saving gap has no
+/// instant and is an error; the ambiguous hour of a fall-back day takes the
+/// earlier occurrence. The result must land between [`MIN_DELAY_SECONDS`] and
+/// [`MAX_DELAY_SECONDS`] from `now` — the same window the delay form allows.
+pub fn parse_wall_clock(spec: &str, now: chrono::DateTime<chrono::Local>) -> Result<i64, String> {
+    use chrono::{LocalResult, NaiveDate, TimeZone};
+
+    let spec = spec.trim();
+    if spec.is_empty() {
+        return Err(format!("at is empty: expected {WALL_CLOCK_FORMS}."));
+    }
+    // The date, when there is one, is separated from the clock by a space or a
+    // `T` (the ISO 8601 form some models write).
+    let (date_part, clock_part) = match spec.split_once(|c: char| c == ' ' || c == 'T' || c == 't')
+    {
+        Some((date, clock)) => (Some(date.trim()), clock.trim()),
+        None => (None, spec),
+    };
+    let time = parse_clock_time(clock_part).ok_or_else(|| {
+        format!("cannot read '{spec}' as a local time: expected {WALL_CLOCK_FORMS}.")
+    })?;
+
+    let date = match date_part {
+        Some(raw) => NaiveDate::parse_from_str(raw, "%Y-%m-%d").map_err(|_| {
+            format!("cannot read '{raw}' as a date: expected YYYY-MM-DD (forms: {WALL_CLOCK_FORMS}).")
+        })?,
+        None => {
+            // "at 08:00" means the next 08:00: today, or tomorrow once today's
+            // has passed. A reading that does not exist today (spring-forward
+            // gap) counts as passed.
+            let today = now.date_naive();
+            let today_instant = match chrono::Local.from_local_datetime(&today.and_time(time)) {
+                LocalResult::Single(dt) => Some(dt),
+                LocalResult::Ambiguous(earlier, _) => Some(earlier),
+                LocalResult::None => None,
+            };
+            let passed = today_instant.map(|dt| dt <= now).unwrap_or(true);
+            if passed {
+                today
+                    .succ_opt()
+                    .ok_or_else(|| format!("'{spec}' is past the last representable day."))?
+            } else {
+                today
+            }
+        }
+    };
+
+    let instant = match chrono::Local.from_local_datetime(&date.and_time(time)) {
+        LocalResult::Single(dt) => dt,
+        LocalResult::Ambiguous(earlier, _) => earlier,
+        LocalResult::None => {
+            return Err(format!(
+                "'{spec}' does not exist in local time on {date} (daylight-saving transition)."
+            ))
+        }
+    };
+    let fire_at = instant.timestamp_millis();
+    let now_ms = now.timestamp_millis();
+    let earliest = now_ms + (MIN_DELAY_SECONDS as i64) * 1000;
+    let latest = now_ms + (MAX_DELAY_SECONDS as i64) * 1000;
+    if fire_at < earliest {
+        return Err(format!(
+            "'{spec}' is already past (it is now {}); pick a future time.",
+            format_fire_at(now_ms)
+        ));
+    }
+    if fire_at > latest {
+        return Err(format!(
+            "'{spec}' is more than {} days away; the latest allowed fire time is {}.",
+            MAX_DELAY_SECONDS / 86_400,
+            format_fire_at(latest)
+        ));
+    }
+    Ok(fire_at)
+}
+
+/// Fire time for one `timer_set` call: `delay_seconds` counts from `now`, `at`
+/// names a local clock time. Exactly one of the two is required — the tool
+/// schema allows either, so both-given and neither-given are the model's
+/// mistake and must come back as a readable error rather than a guess.
+pub fn resolve_fire_at(
+    delay_seconds: Option<u64>,
+    at: Option<&str>,
+    now: chrono::DateTime<chrono::Local>,
+) -> Result<i64, String> {
+    let at = at.map(str::trim).filter(|raw| !raw.is_empty());
+    match (delay_seconds, at) {
+        (Some(_), Some(_)) => Err(
+            "give either delay_seconds or at, not both: delay_seconds waits that many seconds from now, at names a local clock time."
+                .to_string(),
+        ),
+        (None, None) => Err(format!(
+            "one of delay_seconds or at is required: delay_seconds waits that many seconds from now, at names a local clock time ({WALL_CLOCK_FORMS})."
+        )),
+        (Some(delay), None) => {
+            validate_delay(delay)?;
+            Ok(now.timestamp_millis() + (delay as i64) * 1000)
+        }
+        (None, Some(spec)) => parse_wall_clock(spec, now),
+    }
+}
+
 /// Validate a requested delay, returning a user-facing error message.
 pub fn validate_delay(delay_seconds: u64) -> Result<(), String> {
     if !(MIN_DELAY_SECONDS..=MAX_DELAY_SECONDS).contains(&delay_seconds) {
@@ -518,15 +652,44 @@ pub fn validate_delay(delay_seconds: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// Schedule a new one-shot timer and arm it. Returns the stored entry.
-pub fn schedule(
+/// Validate an absolute fire time against the same window as the delay form,
+/// with one second of slack at the far end: the wall-clock parse happens a few
+/// milliseconds earlier, and a value that was legal then must not be rejected
+/// now.
+fn validate_fire_at(fire_at: i64, now: i64) -> Result<(), String> {
+    if fire_at <= now {
+        return Err(format!(
+            "The fire time {} is already past (it is now {}).",
+            format_fire_at(fire_at),
+            format_fire_at(now)
+        ));
+    }
+    if fire_at > now + (MAX_DELAY_SECONDS as i64) * 1000 + 1000 {
+        return Err(format!(
+            "The fire time {} is more than {} days away; the latest allowed is {}.",
+            format_fire_at(fire_at),
+            MAX_DELAY_SECONDS / 86_400,
+            format_fire_at(now + (MAX_DELAY_SECONDS as i64) * 1000)
+        ));
+    }
+    Ok(())
+}
+
+/// Schedule a new one-shot timer for an absolute fire time and arm it. Returns
+/// the stored entry.
+///
+/// The idempotency rule is the delay form's: a pending timer of the same
+/// session, label and message is returned instead of stacking a duplicate — the
+/// caller sees its `fire_at` in the result and cancels it first to move it.
+pub fn schedule_at(
     app: &AppHandle,
     session_id: &str,
-    delay_seconds: u64,
+    fire_at: i64,
     label: &str,
     message: &str,
 ) -> Result<TimerEntry, String> {
-    validate_delay(delay_seconds)?;
+    let now = now_ms();
+    validate_fire_at(fire_at, now)?;
     let message = message.trim();
     if message.is_empty() {
         return Err(
@@ -553,20 +716,38 @@ pub fn schedule(
         return Ok(existing);
     }
 
-    let now = now_ms();
     let entry = TimerEntry {
         id: uuid::Uuid::new_v4().to_string(),
         session_id: session_id.to_string(),
         label,
         message: message.to_string(),
         created_at: now,
-        fire_at: now + (delay_seconds as i64) * 1000,
+        fire_at,
     };
 
     app.state::<TimerRegistry>().insert(entry.clone());
     emit_state(app);
     arm(app, entry.clone());
     Ok(entry)
+}
+
+/// Schedule a new one-shot timer `delay_seconds` from now and arm it. Returns
+/// the stored entry.
+pub fn schedule(
+    app: &AppHandle,
+    session_id: &str,
+    delay_seconds: u64,
+    label: &str,
+    message: &str,
+) -> Result<TimerEntry, String> {
+    validate_delay(delay_seconds)?;
+    schedule_at(
+        app,
+        session_id,
+        now_ms() + (delay_seconds as i64) * 1000,
+        label,
+        message,
+    )
 }
 
 /// Cancel a pending timer. Returns the entry that was removed.
@@ -780,6 +961,135 @@ mod tests {
         assert!(validate_delay(MAX_DELAY_SECONDS + 1).is_err());
         assert!(validate_delay(MIN_DELAY_SECONDS).is_ok());
         assert!(validate_delay(1800).is_ok());
+    }
+
+    /// A local wall-clock reading, `now` for the wall-clock tests. `.earliest()`
+    /// rather than `.single()` so a machine whose zone has a DST gap on this
+    /// date picks the existing side instead of panicking.
+    fn local_at(
+        year: i32,
+        month: u32,
+        day: u32,
+        hour: u32,
+        minute: u32,
+        second: u32,
+    ) -> chrono::DateTime<chrono::Local> {
+        use chrono::TimeZone;
+        chrono::Local
+            .with_ymd_and_hms(year, month, day, hour, minute, second)
+            .earliest()
+            .expect("a local wall time")
+    }
+
+    /// `HH:MM` means the next occurrence of that time: today while it is still
+    /// ahead, tomorrow once it has passed.
+    #[test]
+    fn wall_clock_time_of_day_rolls_over_to_tomorrow() {
+        let now = local_at(2025, 6, 12, 23, 41, 0);
+        assert_eq!(
+            format_fire_at(parse_wall_clock("08:00", now).unwrap()),
+            "2025-06-13 08:00:00"
+        );
+        assert_eq!(
+            format_fire_at(parse_wall_clock("23:59", now).unwrap()),
+            "2025-06-12 23:59:00"
+        );
+        // Seconds and a one-digit hour are accepted too.
+        assert_eq!(
+            format_fire_at(parse_wall_clock("8:30:15", now).unwrap()),
+            "2025-06-13 08:30:15"
+        );
+        // Exactly the current moment has, by then, passed.
+        assert_eq!(
+            format_fire_at(parse_wall_clock("23:41", now).unwrap()),
+            "2025-06-13 23:41:00"
+        );
+    }
+
+    /// A date pins the day: a past moment is an error (rolling it forward a
+    /// year would fire at a time nobody asked for), and the 30-day ceiling of
+    /// the delay form applies to the wall-clock form as well.
+    #[test]
+    fn wall_clock_date_must_be_future_and_within_the_bound() {
+        let now = local_at(2025, 6, 12, 23, 41, 0);
+        assert_eq!(
+            format_fire_at(parse_wall_clock("2025-06-20 07:15", now).unwrap()),
+            "2025-06-20 07:15:00"
+        );
+        assert_eq!(
+            format_fire_at(parse_wall_clock("2025-06-20T07:15:30", now).unwrap()),
+            "2025-06-20 07:15:30"
+        );
+
+        let past = parse_wall_clock("2025-06-01 07:15", now).unwrap_err();
+        assert!(past.contains("already past"), "{past}");
+
+        let far = parse_wall_clock("2025-09-01 07:15", now).unwrap_err();
+        assert!(far.contains("30 days"), "{far}");
+    }
+
+    /// Every rejected spelling comes back as a message that names the accepted
+    /// forms — the model has to be able to correct itself from the error.
+    #[test]
+    fn wall_clock_rejects_unreadable_input() {
+        let now = local_at(2025, 6, 12, 12, 0, 0);
+        for bad in [
+            "",
+            "noon",
+            "12",
+            "25:00",
+            "12:60",
+            "2025-13-01 08:00",
+            "06/12 08:00",
+        ] {
+            let err = parse_wall_clock(bad, now).unwrap_err();
+            assert!(
+                err.contains("HH:MM"),
+                "'{bad}' error should list the accepted forms: {err}"
+            );
+        }
+    }
+
+    /// `delay_seconds` and `at` are mutually exclusive: both or neither is the
+    /// model's mistake and must be reported, not guessed around.
+    #[test]
+    fn resolve_fire_at_wants_exactly_one_of_the_two_forms() {
+        let now = local_at(2025, 6, 12, 12, 0, 0);
+        assert!(resolve_fire_at(None, None, now)
+            .unwrap_err()
+            .contains("one of delay_seconds or at"));
+        assert!(resolve_fire_at(Some(60), Some("08:00"), now)
+            .unwrap_err()
+            .contains("not both"));
+
+        assert_eq!(
+            resolve_fire_at(Some(60), None, now).unwrap(),
+            now.timestamp_millis() + 60_000
+        );
+        assert_eq!(
+            resolve_fire_at(None, Some(" 2025-06-20 07:15 "), now).unwrap(),
+            parse_wall_clock("2025-06-20 07:15", now).unwrap()
+        );
+        // An empty `at` is an absent `at` — a model sending `at: ""` alongside
+        // a delay meant the delay form.
+        assert_eq!(
+            resolve_fire_at(Some(30), Some("   "), now).unwrap(),
+            now.timestamp_millis() + 30_000
+        );
+        assert!(resolve_fire_at(None, Some("   "), now).is_err());
+    }
+
+    /// The absolute-time guard mirrors the delay window, with a second of slack
+    /// at the far end so the parse-then-schedule race cannot reject a time that
+    /// was legal a moment earlier.
+    #[test]
+    fn validate_fire_at_mirrors_the_delay_window() {
+        let now = now_ms();
+        assert!(validate_fire_at(now - 5_000, now).is_err());
+        assert!(validate_fire_at(now, now).is_err());
+        assert!(validate_fire_at(now + 1_000, now).is_ok());
+        assert!(validate_fire_at(now + (MAX_DELAY_SECONDS as i64) * 1000, now).is_ok());
+        assert!(validate_fire_at(now + (MAX_DELAY_SECONDS as i64) * 1000 + 5_000, now).is_err());
     }
 
     #[test]

@@ -130,6 +130,7 @@ const zhCN: Messages = {
       title: "定时器",
       untitled: "定时任务",
       firesIn: "{time} 后触发",
+      firesAt: "{time} 触发",
       cancel: "取消定时器",
       otherSession:
         "定时器「{label}」在另一个会话中触发。可填入此处以继续该任务。",
