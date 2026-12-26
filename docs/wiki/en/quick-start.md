@@ -78,7 +78,7 @@ A failed fetch does not block manual use: enter a model id under **Add Model Man
 
 ### Context window
 
-The context window is used by the usage bar and the agent's context budget. Priority:
+The context window is used by compression, the context-usage figures and the agent's context budget. Priority:
 
 1. `config.model_context_lengths[model]` (auto-filled from `/models` or entered manually);
 2. legacy `model_settings.max_tokens`;

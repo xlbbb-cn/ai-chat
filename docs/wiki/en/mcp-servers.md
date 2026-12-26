@@ -146,7 +146,7 @@ Notes:
 
 An MCP tool's `inputSchema` is sent with **every** request, whether or not that round calls it. More servers and fatter parameter lists mean a higher fixed cost — one 44-tool server measured ~30K tokens of schema per request while being called four times in the same batch of requests.
 
-The panel therefore **measures** it: every enabled server prints `N tools · ≈ X tokens per request` under its transport line. The token figure is the same yardstick the prompt estimate uses (`estimate_text_tokens`), so it lines up with the usage bar.
+The panel therefore **measures** it: every enabled server prints `N tools · ≈ X tokens per request` under its transport line. The token figure is the same yardstick the prompt estimate uses (`estimate_text_tokens`), so it lines up with the context-usage figures.
 
 When that is too expensive, **trim the description, not the capability**. Settings → Advanced → MCP tool description cap (`config.mcp_description_max_chars`, off by default):
 

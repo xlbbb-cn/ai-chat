@@ -3262,20 +3262,18 @@ button.rabbit-hop-bunny:focus-visible {
 }
 
 /* Input area — frosted like the nav, and divided from the transcript the same
-   way, by its fill alone. Its 1px transparent border keeps the band's height;
-   the only line along that edge is the context-usage bar, which paints it. */
+   way, by its fill alone. Its 1px transparent border keeps the band's height. */
 .input-area {
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 10px 12px 12px;
   border-top: 1px solid transparent;
-  /* Positioned so the band stays the containing block for `.usage-panel` and
-     `.composer-drop`, which are absolutely positioned inside it. It used to be
-     the `backdrop-filter` doing that (a filter creates a containing block for
+  /* Positioned so the band stays the containing block for `.composer-drop`,
+     which is absolutely positioned inside it. It used to be the
+     `backdrop-filter` doing that (a filter creates a containing block for
      absolutely positioned descendants); at `off` the filter is `none`, and
-     without this the bar and the drop target would resolve against
-     `.chat-area` instead. */
+     without this the drop target would resolve against `.chat-area` instead. */
   position: relative;
   background: var(--glass-backdrop);
   background-origin: border-box;
@@ -3311,72 +3309,6 @@ button.rabbit-hop-bunny:focus-visible {
   font-size: 13px;
   font-weight: 500;
   pointer-events: none;
-}
-
-/* Context-usage bar, pinned flush to the input area's top edge: absolutely
-   positioned over the band's transparent 1px border (`top: -1px`), so it is
-   the 1px line the composer ever draws and it never causes layout shift. Solid
-   fill once the request's usage is known; a moving accent sweep while a reply
-   is still streaming and `chat-usage` has not arrived. Numbers live in the
-   aria-label. */
-.usage-panel {
-  position: absolute;
-  top: -1px;
-  left: 0;
-  right: 0;
-  height: 1px;
-  overflow: hidden;
-  background: var(--c-border);
-}
-
-.usage-panel-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  background: var(--c-accent);
-  transition: width var(--t-dur) var(--t-ease);
-}
-
-.usage-panel-fill.danger {
-  background: var(--c-danger);
-}
-
-/* Indeterminate state — a soft accent dash slides across the track until the
-   provider reports this request's token usage. */
-.usage-panel-sweep {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 40%;
-  background: linear-gradient(90deg,
-      transparent 0%,
-      var(--c-accent) 18%,
-      var(--c-accent) 82%,
-      transparent 100%);
-  animation: usage-panel-sweep 1.4s linear infinite;
-}
-
-@keyframes usage-panel-sweep {
-  from {
-    transform: translateX(-100%);
-  }
-
-  to {
-    transform: translateX(250%);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .usage-panel-sweep {
-    animation: none;
-    width: 100%;
-    background: var(--c-accent);
-    opacity: 0.35;
-  }
-
-  .usage-panel-fill {
-    transition: none;
-  }
 }
 
 .input-row {
@@ -3595,8 +3527,7 @@ button.rabbit-hop-bunny:focus-visible {
 /* PDF mention conversion: `sendMessage` waits for the backend while a page range
    is rendered, so the composer shows which page it is on and how far the whole
    conversion got. Same recipe as `.injection-bar` — one muted 12px row, no fill,
-   no border — carrying a 2px accent track inside the row: the composer's usage
-   bar is the 1px line on the band's edge, this one is a bar in the stack. */
+   no border — carrying a 2px accent track inside the row. */
 .mention-progress {
   display: flex;
   align-items: center;

@@ -101,15 +101,17 @@ Set the real value under **Settings → API & Model → Context Window**. A wron
 - too large: compression happens too late and the provider may reject the request;
 - too small: compression happens too early and wastes context.
 
-### Usage bar
+### Context usage
 
-The thin bar above the input shows:
+The composer no longer draws a usage bar; the same figures are still reported per request (`chat-usage`):
 
 ```text
 (prompt_tokens + completion_tokens) / context window
 ```
 
-At 90% it turns into the warning color. Some providers do not return usage; in that case only the sweep animation is visible.
+- Compression decisions read that ratio.
+- The token statistics under a finished reply use the same report.
+- Some providers do not return usage, and then those numbers are missing (the footer stays hidden).
 
 ## Automatic compression
 

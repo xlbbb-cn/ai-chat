@@ -960,10 +960,10 @@ export default function App() {
   const [usageReady, setUsageReady] = useState(false);
   /**
    * Turn-scoped token statistics for the reply footer. `usage` above is the
-   * session-wide accumulator that feeds the context gauge, so this turn's
-   * figures need their own slot: `beginTurnStats` resets it when a turn
-   * starts and `settleTurnStats` hands the record to the assistant row when
-   * the turn ends.
+   * session-wide accumulator that feeds the composer band's context-usage
+   * figures, so this turn's figures need their own slot: `beginTurnStats`
+   * resets it when a turn starts and `settleTurnStats` hands the record to the
+   * assistant row when the turn ends.
    */
   const turnStatsRef = useRef<{
     started_at: number;
@@ -2111,7 +2111,7 @@ export default function App() {
       reasoning_ms?: number;
       session_id?: string | null;
     }>("chat-usage", (e) => {
-      // A winding-down turn must not paint the usage bar of another
+      // A winding-down turn must not attribute its usage to another
       // conversation the user already switched to. No session context (null)
       // passes — those callers have no leak surface.
       if (e.payload.session_id && e.payload.session_id !== sessionIdRef.current) return;
@@ -2138,8 +2138,8 @@ export default function App() {
           turnStats.reasoning_reported = true;
         }
       }
-      // This request's token figures are known from here on; the usage bar
-      // above the input switches from its indeterminate sweep to a real ratio.
+      // This request's token figures are known from here on: the composer band
+      // stops reporting a pending gauge and carries the real ratio.
       setUsageReady(true);
       setUsage((prevUsage) => {
         // If this is the first usage data, return it as-is
@@ -4963,8 +4963,8 @@ export default function App() {
       // the notice says which references were not attached.
       setError(mentionResult.problems.join("\n"), "warning");
     }
-    // A new request starts with no token figures yet — the usage bar above the
-    // input must sweep until this request's `chat-usage` arrives.
+    // A new request starts with no token figures yet — the composer band must
+    // report a pending gauge until this request's `chat-usage` arrives.
     setUsageReady(false);
     // Open this turn's statistics record; the footer under the finished reply
     // reads it back.
@@ -5687,8 +5687,8 @@ export default function App() {
     // so they must leave the transcript at the same moment — not `prev` plus
     // the new bubble, which would leave the old failure visible.
     setMessages([...retryBase, assistantMsg]);
-    // A new request starts with no token figures yet — the usage bar above the
-    // input must sweep until this request's `chat-usage` arrives.
+    // A new request starts with no token figures yet — the composer band must
+    // report a pending gauge until this request's `chat-usage` arrives.
     setUsageReady(false);
     // A retry is a new turn: its own duration and token totals.
     beginTurnStats();
@@ -7827,8 +7827,21 @@ export default function App() {
           </Suspense>
         </div>
 
-        {/* Input */}
-        <div className="input-area" ref={inputAreaRef} style={{ position: "relative", flexDirection: "column", alignItems: "stretch" }}>
+        {/* Input. The band no longer draws the context-usage bar along its top
+            edge: the same figures ride on it as data attributes, so the token
+            statistics stay observable (tests, devtools) without painting a
+            line. */}
+        <div
+          className="input-area"
+          ref={inputAreaRef}
+          style={{ position: "relative", flexDirection: "column", alignItems: "stretch" }}
+          data-context-usage={usagePercent}
+          data-cache-hit={usageCachePercent ?? undefined}
+          data-context-pending={streaming && !usageReady ? "true" : undefined}
+          data-context-label={
+            streaming && !usageReady ? t("chat.tokenUsage") : usageCacheTooltip
+          }
+        >
           {/* The unfinished plan, and the offer to pick it back up: nothing was
               said, so nothing is written into the transcript. Only while the
               turn is idle, and only while the voice layer is on. */}
@@ -7878,32 +7891,6 @@ export default function App() {
                   );
                 })}
               </div>
-            </div>
-          )}
-          {(usage || streaming) && (
-            <div
-              className="usage-panel"
-              role="progressbar"
-              aria-live="polite"
-              aria-busy={streaming && !usageReady}
-              aria-label={
-                streaming && !usageReady
-                  ? t("chat.tokenUsage")
-                  : usageCacheTooltip
-              }
-              title={streaming && usageReady ? usageCacheTooltip : undefined}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={streaming && !usageReady ? undefined : usagePercent}
-            >
-              {streaming && !usageReady ? (
-                <div className="usage-panel-sweep" aria-hidden="true" />
-              ) : (
-                <div
-                  className={`usage-panel-fill${usagePercent >= 90 ? " danger" : ""}`}
-                  style={{ width: `${usagePercent}%` }}
-                />
-              )}
             </div>
           )}
           {/* A convertible mention (PDF, Word/ODT, deck, workbook) converts

@@ -504,7 +504,7 @@
     font-variant-numeric: tabular-nums;
 }
 
-/* 2px usage track — a tile read-out, heavier than the composer's 1px edge bar. */
+/* 2px usage track — a tile read-out in the monitor's own scale. */
 .report-tile-meter {
     display: block;
     height: 2px;

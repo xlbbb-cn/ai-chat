@@ -146,7 +146,7 @@ Windows 上 `npx` / `npm` / `pnpm` / `yarn` / `uvx` / `conda` 以及 `.cmd` / `.
 
 一个 MCP 工具的 `inputSchema` 会随**每一次**请求发送，不管这一轮是否真的调用它。服务器越多、参数越复杂，固定成本越高——实测一个 44 工具的服务器每轮约 30K tokens 的 schema，而同一批请求里它只被调用过 4 次。
 
-所以面板会把这个成本**量出来**：每个启用的服务器在传输方式那一行下面显示 `N tools · ≈ X tokens per request`。token 数用与提示词估算同一把尺子（`estimate_text_tokens`），所以它和用量条是能对上的。
+所以面板会把这个成本**量出来**：每个启用的服务器在传输方式那一行下面显示 `N tools · ≈ X tokens per request`。token 数用与提示词估算同一把尺子（`estimate_text_tokens`），所以它和上下文用量的 token 统计是能对上的。
 
 觉得太贵就**只截描述，不砍能力**。**设置 → 高级 → MCP 工具描述截断**（`config.mcp_description_max_chars`，默认关闭）：
 

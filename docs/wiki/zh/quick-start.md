@@ -77,7 +77,7 @@
 
 ### 上下文窗口
 
-上下文窗口用于用量条和智能体的上下文预算，取值优先级：
+上下文窗口用于压缩、上下文用量统计和智能体的上下文预算，取值优先级：
 
 1. `config.model_context_lengths[model]`（从 `/models` 自动填入，或手动填写）；
 2. 旧字段 `model_settings.max_tokens`；

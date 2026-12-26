@@ -64,7 +64,7 @@ See [Quick Start](Quick-Start) for the first-run setup; this section explains wh
 | Model list | All ids available in the bottom model picker |
 | Fetch Models From API | Calls `/models` and matches the capability catalogue (the button spins while both load) |
 | Add Model Manually | Add an id when the provider has no `/models` |
-| Context window | Token window for the selected model; used by the usage bar and compression |
+| Context window | Token window for the selected model; used by compression and the context-usage figures |
 | Model capabilities | Tools, reasoning, vision, files, audio, open weights, deprecated |
 
 ### Capability badges
@@ -202,10 +202,8 @@ Details:
 
 ## Context usage and compression
 
-A thin bar above the input shows the share of the context window used by the current request:
+The share of the context window used by the current request is no longer drawn as a thin bar above the input; the numbers are still reported per request and feed the compression decision and the token statistics under a finished reply:
 
-- While generating it shows a sweep animation; after usage arrives it shows the actual percentage.
-- At 90% it turns into the warning color.
 - The window is resolved from `model_context_lengths[model]` → `model_settings.max_tokens` → a default.
 
 When the request gets close to the window (a predictive pre-check at ~4 characters per token, tools included, plus a saturation guard), the backend compresses automatically:
@@ -294,6 +292,5 @@ What you write is what the model sees as the base. The exact order is in [Prompt
 | A `@paper.pdf` mention fails | Encrypted or scanned PDFs cannot be converted; the message still sends, just without the attachment |
 | Cannot pick images | Model has no **Vision** badge; fetch models again or switch models |
 | No thinking-depth selector | Model is not matched as reasoning-capable, and no effort was saved for it |
-| Usage bar keeps sweeping | Usage has not arrived; some providers do not return usage |
 | Old content remains after Stop | Stop only interrupts generation; already-generated content stays |
 | A long answer stops early | It was truncated by the provider: the app continues once or twice, then reports it — raise **Max completion tokens** |
