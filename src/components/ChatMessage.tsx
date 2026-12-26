@@ -535,8 +535,12 @@ function ChatMessageRow({
   // and the tail window the peek reads — instead of the text, which is the
   // largest payload a turn stores (see `db::archive` in the Rust side). The body
   // is fetched the first time the card is opened, by row id.
+  // `embeddedThought.reasoningContent` is "" — not nullish — when the text
+  // embeds no `<details>` block. An empty string therefore has to count as
+  // "no body on this side too": with `??` it short-circuits and the body the
+  // card fetched by row id could never render.
   const storedReasoning =
-    message.reasoning_content ?? embeddedThought.reasoningContent;
+    message.reasoning_content || embeddedThought.reasoningContent || null;
   const [loadedReasoning, setLoadedReasoning] = useState<string | null>(null);
   // The call list a page did not send (see `tool_calls_digest`): fetched once,
   // the first time the group is opened, and never for a live turn — that one

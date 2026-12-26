@@ -445,7 +445,7 @@ function ToolCallGroupRow({
             carries the count, the kind strip and the newest row. */}
         {open && (
           <ul className="tool-call-group-list">
-            {entries.map((entry) => {
+            {entries.map((entry, index) => {
               const inspected = inspectedCallId === entry.task_id;
               // A digest stub has no id yet (the real list is one open away,
               // `loadRowToolCalls`): there is nothing to inspect until it
@@ -453,7 +453,11 @@ function ToolCallGroupRow({
               const inspectable = Boolean(onInspect) && entry.task_id !== "";
               return (
                 <li
-                  key={entry.task_id}
+                  // A digest stub carries no id (every stub is ""): using it as
+                  // the key collides, so the real list that arrives a moment
+                  // later reconciles against the wrong rows and leaves stale
+                  // stubs behind. The index keeps stubs distinct until then.
+                  key={entry.task_id || `stub-${index}`}
                   className={`tool-call-entry tool-call-entry--${entry.status}${
                     inspectable ? " tool-call-entry--inspectable" : ""
                   }${inspected ? " tool-call-entry--inspected" : ""}`}
