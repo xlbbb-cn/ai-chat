@@ -97,7 +97,10 @@ finished as `cream` + `light`, and the same goes for `macaron`.
   own adjacent group. The second sanctioned one is the transcript's
   `--chat-bg-wash`, which is the frame's own `--glass-faux` sheen rather than a
   new gradient (see "Chat background"): the boot veil and the reading column are
-  one material. Everywhere else, surfaces stay flat.
+  one material. Everywhere else, surfaces stay flat. Inside a mark (never on a
+  surface), the home empty-state face's `sculpted` volume shading is the one
+  internal-shading exception (see *Empty-state nap face*): gradients and rim
+  arcs clipped inside the head ellipse, casting nothing outside it.
 - The Macaron palette (无印骨 / Muji Bone) is the sanctioned place for a
   non-blue accent: 墨 sumi `#1A1A1A` is still the view's *one* accent (never a
   second chromatic accent), and on dark the fill flips to 麻布 linen `#E6E1D4`
@@ -1599,7 +1602,15 @@ moments plus the pointer arriving on it.
 
 - **Tokens only:** eyes `--c-bg`, bubble/hint `--c-surface` with
   `--c-border-i`; no literal hex, no elevation, and the accent appears as *ink*
-  on the actionable face only — never as a fill, a wash or a glow.
+  on the actionable face only — never as a fill, a wash or a glow. The home
+  face's 3D cue is **internal volume only** (`<RabbitFace sculpted />`): one
+  `--rabbit-vol-*` radial wash (lit upper-left, shaded lower-right) plus two
+  soft rim arcs (top-left highlight, bottom-right shade), all clipped inside
+  the head ellipse and painted **under** the eyes, with `useId()`-unique
+  gradient ids. It changes neither silhouette nor position, casts no drop
+  shadow or glow outside the head, and adds no hue — `currentColor` still
+  carries all four state inks and the eye holes stay `--c-bg`. The notify card
+  renders `RabbitFace` without `sculpted`, so the shared mark stays flat there.
 - **`prefers-reduced-motion: reduce`:** every loop stops — the face is still and
   breathing-less, eyes stay closed, the ticker is static and the `z`s are
   visible at their offset positions.
@@ -1672,7 +1683,8 @@ the in-app surfaces take over.
 face — `components/RabbitFace.tsx`, the same `.rabbit-hop` SVG the empty state
 shows — in the 56px box the card arithmetic gives it. Its `viewBox` is cropped
 to the head there (`10 10 44 44`), which puts the head at the old avatar's
-visual weight without a disc or a mask. The face keeps the shared ink
+visual weight without a disc or a mask. It also omits `sculpted`, keeping the
+flat mark even as the home face gains internal volume. The face keeps the shared ink
 (`--c-muted`) and its blink (`prefers-reduced-motion` stops it); its eye holes
 take the card's surface (`--c-surface`) instead of `--c-bg`, because what sits
 behind the face on this window is the frosted card, not the page canvas. The

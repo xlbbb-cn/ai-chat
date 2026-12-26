@@ -7780,11 +7780,11 @@ export default function App() {
                         aria-busy={dreamState === "running"}
                         onClick={handleDreamClick}
                       >
-                        <RabbitFace />
+                        <RabbitFace sculpted />
                       </button>
                     ) : (
                       <div className="rabbit-hop-bunny">
-                        <RabbitFace />
+                        <RabbitFace sculpted />
                       </div>
                     )}
                   </div>

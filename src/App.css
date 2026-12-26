@@ -255,6 +255,18 @@
   --c-menu-shade: rgba(0, 0, 0, 0.14);
   --shadow-menu: 0 10px 24px -10px var(--c-menu-shade);
 
+  /* Home rabbit-face volume (`RabbitFace sculpted`, empty state only — the
+     notify card leaves `sculpted` off and keeps the flat mark). Drawn inside
+     the head ellipse on top of `currentColor`, so the four state inks and
+     the silhouette are untouched; nothing is cast outside the head. */
+  --rabbit-vol-hi: rgba(255, 255, 255, 0.38);
+  --rabbit-vol-hi-0: rgba(255, 255, 255, 0);
+  --rabbit-vol-rim-hi: rgba(255, 255, 255, 0.58);
+  --rabbit-vol-shade-soft: rgba(15, 23, 42, 0.08);
+  --rabbit-vol-shade: rgba(15, 23, 42, 0.22);
+  --rabbit-vol-shade-0: rgba(15, 23, 42, 0);
+  --rabbit-vol-rim-shade: rgba(15, 23, 42, 0.30);
+
   /* Radii — 4px on interactive elements and nothing else. `--r-pill` is
      kept as an alias so the few pill-shaped chips square off with the rest.
      The two `--r-*window` tokens are not in-app radii: they describe the two
@@ -550,6 +562,16 @@
   --c-scroll-shade: rgba(0, 0, 0, 0.55);
   --c-panel-shade: rgba(0, 0, 0, 0.32);
   --c-menu-shade: rgba(0, 0, 0, 0.45);
+
+  /* Home rabbit-face volume, dark: the dark `--c-muted` head is a mid-light
+     slate, so the lower-right shade carries most of the sphere's turn. */
+  --rabbit-vol-hi: rgba(255, 255, 255, 0.22);
+  --rabbit-vol-hi-0: rgba(255, 255, 255, 0);
+  --rabbit-vol-rim-hi: rgba(255, 255, 255, 0.36);
+  --rabbit-vol-shade-soft: rgba(2, 6, 23, 0.16);
+  --rabbit-vol-shade: rgba(2, 6, 23, 0.42);
+  --rabbit-vol-shade-0: rgba(2, 6, 23, 0);
+  --rabbit-vol-rim-shade: rgba(2, 6, 23, 0.54);
 
   /* A lit top edge barely shows on a dark fill; it only has to break the
      silhouette, not shine. */
@@ -2863,6 +2885,38 @@ button.rabbit-hop-bunny:focus-visible {
 
 .rabbit-hop .rabbit-hop-head {
   fill: currentColor;
+}
+
+.rabbit-hop .rabbit-hop-volume {
+  pointer-events: none;
+}
+
+.rabbit-hop .rabbit-stop-hi {
+  stop-color: var(--rabbit-vol-hi);
+}
+
+.rabbit-hop .rabbit-stop-hi-0 {
+  stop-color: var(--rabbit-vol-hi-0);
+}
+
+.rabbit-hop .rabbit-stop-rim-hi {
+  stop-color: var(--rabbit-vol-rim-hi);
+}
+
+.rabbit-hop .rabbit-stop-shade-soft {
+  stop-color: var(--rabbit-vol-shade-soft);
+}
+
+.rabbit-hop .rabbit-stop-shade {
+  stop-color: var(--rabbit-vol-shade);
+}
+
+.rabbit-hop .rabbit-stop-shade-0 {
+  stop-color: var(--rabbit-vol-shade-0);
+}
+
+.rabbit-hop .rabbit-stop-rim-shade {
+  stop-color: var(--rabbit-vol-rim-shade);
 }
 
 .rabbit-hop .rabbit-hop-eye {
