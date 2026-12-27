@@ -173,7 +173,9 @@ export class BackgroundTurnDriver {
       created_at_ms: item.created_at_ms,
       ...(item.kind === "background_result"
         ? { kind: "background_result" as const }
-        : {}),
+        : item.kind === "peer_message"
+          ? { kind: "peer_message" as const }
+          : {}),
     }));
     const assistantRow: Message = {
       id: assistantId,

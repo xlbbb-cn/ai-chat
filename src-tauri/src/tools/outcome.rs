@@ -246,6 +246,11 @@ pub(crate) fn call_label(name: &str, args: &Value) -> String {
             .as_str()
             .map(first_line)
             .unwrap_or_else(|| "delegate".to_string()),
+        ("session_activity", "send") => format!(
+            "send → {}: {}",
+            args["to"].as_str().unwrap_or("?"),
+            first_line(args["message"].as_str().unwrap_or(""))
+        ),
         (_, "") => String::new(),
         _ => args_digest(args),
     };

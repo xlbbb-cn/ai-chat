@@ -98,7 +98,8 @@ const OTHER_KIND: ToolKind = { kind: "other", icon: faCircle };
 const TOOL_KINDS: Record<string, ToolKind> = {
   file_actions: FILE_ACTIONS_DEFAULT,
   // Observation, not mutation: the peer feed is one more way to read the
-  // workspace, so it wears the read hue and keeps the search glass.
+  // workspace, so it wears the read hue and keeps the search glass. Its
+  // `send` action is the exception — see `toolKind`.
   session_activity: { kind: "read", icon: faMagnifyingGlass },
   // The verbatim record behind a compressed summary: reading it back is a read.
   history_recall: { kind: "read", icon: faMagnifyingGlass },
@@ -163,6 +164,9 @@ export function toolKind(
     const byAction = action ? FILE_ACTION_KINDS[action.trim()] : undefined;
     return byAction ?? FILE_ACTIONS_DEFAULT;
   }
+  // `session_activity` reads by default; its one action that reaches another
+  // conversation (`send`) wears the agent hue — work handed to someone else.
+  if (name === "session_activity" && action?.trim() === "send") return AGENT_KIND;
   const exact = TOOL_KINDS[name];
   if (exact) return exact;
   if (MCP_TOOL_NAME.test(name)) return EXTERNAL_KIND;

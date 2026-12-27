@@ -1091,7 +1091,7 @@ const en = {
       },
       sessionActivity: {
         name: "Session Activity",
-        description: "See what other conversations of this workspace are doing",
+        description: "See what other conversations of this workspace are doing, and message them",
       },
       runShell: {
         name: "Run Shell",

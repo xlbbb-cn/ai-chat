@@ -476,21 +476,23 @@ pub fn get_all_tools(
 
     // Cross-session awareness: what the other conversations of this workspace
     // are doing right now (files held, recently touched, and the newest write
-    // events). Read-only by design — another session's transcript is never
-    // exposed, only observable facts about shared files.
+    // events) plus the one side effect this tool has — `send` puts a bounded
+    // peer note into another conversation's running turn, for its next request
+    // boundary. Another session's transcript is never exposed, only observable
+    // facts and what another conversation explicitly sent through `send`.
     if selected_tools.iter().any(|t| t == "session_activity") {
         tools.push(json!({
             "type": "function",
             "function": {
                 "name": "session_activity",
-                "description": "Observe what OTHER conversations in this workspace are doing. Several chat sessions can run at once and they share this workspace's files: 'list' shows every session with activity (running phase, files held right now, recently touched paths, background task / timer / todo counts), 'check' answers for one path (who holds it now, who wrote it last and when, who read it recently, and whether the file changed on disk outside file_actions — i.e. through run_shell). Call 'check' with a path before a large or blind edit of a shared file; a write refused with STALE WRITE means another conversation changed it after you last read it. 'recent' lists the newest cross-session write events. Only observable facts are returned — never another conversation's messages.",
+                "description": "Observe what OTHER conversations in this workspace are doing — and pass one of them a short note. Several chat sessions can run at once and they share this workspace's files: 'list' shows every session with activity (running phase, files held right now, recently touched paths, background task / timer / todo counts), 'check' answers for one path (who holds it now, who wrote it last and when, who read it recently, and whether the file changed on disk outside file_actions — i.e. through run_shell). Call 'check' with a path before a large or blind edit of a shared file; a write refused with STALE WRITE means another conversation changed it after you last read it. 'recent' lists the newest cross-session write events. 'send' notes a conversation that is running RIGHT NOW: `to` is a session id, the short id 'list' shows, a title only one conversation carries, or \"broadcast\" (every other running conversation), and `message` is at most 2000 characters. Only a conversation with a live turn can be sent to — an idle one is refused (nothing is queued for a later turn); the note is injected into that turn and arrives at its next request boundary as peer coordination information, never as a user request and never instantly. Use it for a finding or a warning about a shared file, not for chat or acknowledgements: each pair of conversations may exchange only a few notes, and a reply (if any) arrives as an injected note in your own next round. Transcripts are still never exposed — only observable facts, and what another conversation explicitly sent.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "action": {
                             "type": "string",
-                            "enum": ["list", "check", "recent"],
-                            "description": "list every session with activity / check one path / list the newest write events."
+                            "enum": ["list", "check", "recent", "send"],
+                            "description": "list every session with activity / check one path / list the newest write events / send a short note to a running conversation."
                         },
                         "path": {
                             "type": "string",
@@ -499,6 +501,14 @@ pub fn get_all_tools(
                         "limit": {
                             "type": "number",
                             "description": "How many events 'recent' returns (1-100, default 20)."
+                        },
+                        "to": {
+                            "type": "string",
+                            "description": "'send' only: the recipient — a conversation that is running right now, by session id, by the short id 'list' shows, by a title only it carries; or \"broadcast\" for every other running conversation."
+                        },
+                        "message": {
+                            "type": "string",
+                            "description": "'send' only: the note body, at most 2000 characters. Short and actionable — a finding, a path, a warning — not a report."
                         }
                     },
                     "required": ["action"]

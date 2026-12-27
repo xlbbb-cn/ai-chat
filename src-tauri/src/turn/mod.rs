@@ -184,7 +184,7 @@ struct Inbox {
 }
 
 impl Inbox {
-    fn inject(&mut self, id: String, text: String) -> bool {
+    fn inject(&mut self, id: String, text: String, kind: Option<String>) -> bool {
         let text = text.trim().to_string();
         if text.is_empty() || !self.open {
             return false;
@@ -193,6 +193,7 @@ impl Inbox {
             id,
             text,
             created_at_ms: now_ms(),
+            kind,
         });
         true
     }
@@ -286,10 +287,26 @@ impl LlmTurn {
     /// inbox is closed (the turn is winding down) — the UI then sends the text
     /// as a normal next-turn message instead of stranding it here.
     pub fn inject(&self, id: String, text: String) -> bool {
+        self.inject_with_kind(id, text, None)
+    }
+
+    /// Queue an item that is not the user speaking. `kind` rides along through
+    /// delivery: `"peer_message"` marks another conversation's note
+    /// (`tools::session_activity::PEER_MESSAGE_KIND`), which the engine
+    /// delivers without the user-update wrapper and the UI keeps as the
+    /// injected note's kind.
+    pub fn inject_with_kind(&self, id: String, text: String, kind: Option<&str>) -> bool {
         self.inbox
             .lock()
-            .map(|mut inbox| inbox.inject(id, text))
+            .map(|mut inbox| inbox.inject(id, text, kind.map(str::to_string)))
             .unwrap_or(false)
+    }
+
+    /// How many items wait in this turn's inbox (mid-turn user injections and
+    /// peer notes alike) — the receiver-side inbox cap of the session message bus
+    /// reads this (`tools::session_activity`).
+    pub fn inbox_len(&self) -> usize {
+        self.inbox.lock().map(|inbox| inbox.items.len()).unwrap_or(0)
     }
 
     /// Take the queued injections — called at a request boundary, right
@@ -619,17 +636,31 @@ mod tests {
             open: true,
             items: Vec::new(),
         };
-        assert!(inbox.inject("1".into(), "  hello  ".into()));
-        assert!(!inbox.inject("2".into(), "   ".into()));
+        assert!(inbox.inject("1".into(), "  hello  ".into(), None));
+        assert!(!inbox.inject("2".into(), "   ".into(), None));
         let drained = inbox.drain();
         assert_eq!(drained.len(), 1);
         assert_eq!(drained[0].text, "hello");
         assert!(inbox.drain().is_empty());
-        assert!(inbox.inject("3".into(), "queued".into()));
+        assert!(inbox.inject("3".into(), "queued".into(), None));
         inbox.close();
         // A closed inbox accepts nothing and drops what was queued.
-        assert!(!inbox.inject("4".into(), "late".into()));
+        assert!(!inbox.inject("4".into(), "late".into(), None));
         assert!(inbox.drain().is_empty());
+    }
+
+    #[test]
+    fn a_peer_message_keeps_its_kind_through_the_inbox() {
+        let mut inbox = Inbox {
+            open: true,
+            items: Vec::new(),
+        };
+        assert!(inbox.inject("p1".into(), "note".into(), Some("peer_message".into())));
+        assert!(inbox.inject("u1".into(), "user".into(), None));
+        let drained = inbox.drain();
+        assert_eq!(drained.len(), 2);
+        assert_eq!(drained[0].kind.as_deref(), Some("peer_message"));
+        assert_eq!(drained[1].kind, None);
     }
 
     #[test]

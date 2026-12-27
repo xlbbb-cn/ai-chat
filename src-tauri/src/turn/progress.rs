@@ -44,13 +44,20 @@ pub struct TurnProgress {
 }
 
 /// One message the user pushed into a running turn. The inbox is owned by the
-/// base, so an item can only ever be drained by the turn that accepted it.
+/// base, so an item can only ever be drained by the turn that accepted it —
+/// or, for a `peer_message`, a note another conversation sent through
+/// `session_activity`.
 #[derive(Clone, Debug, Serialize)]
 pub struct TurnInboxItem {
     pub id: String,
     pub text: String,
     /// Unix milliseconds, rendered as the "added at" clock label.
     pub created_at_ms: i64,
+    /// Why this item was queued when it is not the user speaking:
+    /// `"peer_message"` marks another conversation's note, which the engine
+    /// delivers without the user-update wrapper. Absent for user injections.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 /// Everything a re-attaching webview needs to rebuild the live assistant row

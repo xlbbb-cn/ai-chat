@@ -35,6 +35,13 @@ describe("toolKind", () => {
     expect(toolKind("file_actions", "  patch  ").kind).toBe("write");
   });
 
+  it("keeps session_activity read except its send action", () => {
+    expect(toolKind("session_activity", "list").kind).toBe("read");
+    expect(toolKind("session_activity", undefined).kind).toBe("read");
+    expect(toolKind("session_activity", "send").kind).toBe("agent");
+    expect(toolKind("session_activity", "  send  ").kind).toBe("agent");
+  });
+
   it("recognises an MCP tool by its hash segment", () => {
     expect(toolKind("f_1a2b3c4d_read_file").kind).toBe("external");
     expect(toolKind("mcp_1a2b_read_file").kind).toBe("external");

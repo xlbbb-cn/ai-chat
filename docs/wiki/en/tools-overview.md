@@ -5,7 +5,7 @@ Tools are the "what can the model do to the local world" switches. All built-in 
 | Panel name | Config id | Tool(s) seen by the model | Purpose | Tutorial |
 | --- | --- | --- | --- | --- |
 | File Actions | `file_actions` | `file_actions` | Read/write/search/patch/rename/delete files inside the workspace (including `.data`) | [Files and Commands](Files-and-Commands) |
-| Session Activity | `session_activity` | `session_activity` | Read-only: what the other conversations of this workspace are doing to its files | [Sessions and History](Sessions-and-History) |
+| Session Activity | `session_activity` | `session_activity` | What the other conversations of this workspace are doing to its files — and a short note to them | [Sessions and History](Sessions-and-History) |
 | Run Script | `run_shell` | `run_shell` | Run a PowerShell/Bash script or a `./.data/scripts` library script, including background serve | [Files and Commands](Files-and-Commands) |
 | Calculator | `calculator` | `calculator` | Evaluate expressions: arithmetic, powers, parentheses, factorial, bitwise, functions and constants | — |
 | Memory | `memory` | `memory` | Four scopes: session / user / repo / evolution | [Memory, Todos and Timers](Memory-Todos-and-Timers) |
@@ -29,11 +29,11 @@ See [Files and Commands](Files-and-Commands) and [Security and Boundaries](Secur
 
 Chat sessions run in parallel and share this workspace's files, so two of them can reach the same file. Three things make that visible instead of surprising:
 
-- **Turn on Session Activity** and the model gains `session_activity`: `list` names every conversation with activity (running phase, files held right now, recently touched paths, background / timer / todo load), `check` answers for one path (who holds it, who wrote it last and when, who read it recently, and whether the file changed on disk outside `file_actions` — that is, through a script), and `recent` lists the newest cross-session write events.
+- **Turn on Session Activity** and the model gains `session_activity`: `list` names every conversation with activity (running phase, files held right now, recently touched paths, background / timer / todo load), `check` answers for one path (who holds it, who wrote it last and when, who read it recently, and whether the file changed on disk outside `file_actions` — that is, through a script), `recent` lists the newest cross-session write events, and `send` leaves a conversation that is **running right now** a short coordination note (`to`: a session id, the short id `list` shows, a unique title, or `broadcast` for every other running conversation; `message` up to 2000 characters) — injected into that live turn, it arrives at its next request boundary as an injected note, not a user request and never instantly; an idle conversation is refused (nothing is queued for a later turn).
 - **A refusal names its peer.** Writing a file that another conversation changed after your last read is still refused with `STALE WRITE`, but the message now says which conversation wrote it and how long ago. Re-read the file, then re-apply your change.
 - **The History panel shows the file.** While a conversation is editing a file — or touched one in the last two minutes — its row carries the file name, with the full path in the tooltip.
 
-Only observable facts cross over: paths, verbs, timestamps and each conversation's own turn / todo / background load. Another conversation's messages are never exposed. A script (`run_shell`) writes files in ways no tool can see, so the feed records tracked edits rather than watching the filesystem, and it starts empty when the app starts.
+Only observable facts cross over — plus the one note a conversation explicitly `send`s: paths, verbs, timestamps, each conversation's own turn / todo / background load, and that coordination note (delivered only to a running turn and gone with it, cleared on restart). Transcripts are never exposed. `send` borrows its loop-breakers from the sub-agent message bus (mbus): a 2000-character body, four notes per pair both directions combined within 30 minutes, sixteen unread items per receiving turn's inbox. Only a conversation that is running right now (has a live turn) can be sent to — an idle one is refused and nothing is queued for a later turn, so an old note can never ambush a conversation that has since gone idle. A script (`run_shell`) writes files in ways no tool can see, so the feed records tracked edits rather than watching the filesystem, and it starts empty when the app starts.
 
 ## Background tool tasks
 

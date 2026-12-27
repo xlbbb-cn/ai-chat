@@ -323,8 +323,11 @@ export interface ChatInjection {
    * `background_result` marks the automatic delivery of a background tool
    * task's output. The UI labels it differently and clamps the preview; the
    * full text still travels into the conversation history.
+   * `peer_message` is a note another conversation sent through
+   * `session_activity` `send`: it renders like any injected note (the text
+   * itself names the sender and says it is not a user request).
    */
-  kind?: "background_result";
+  kind?: "background_result" | "peer_message";
 }
 
 /**

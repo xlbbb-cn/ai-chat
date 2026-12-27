@@ -457,7 +457,13 @@ fn build_prompt_bundle(
         whether the file changed on disk outside `file_actions`), `recent` (newest write events). \
         Ask `check` before a large or blind edit of a shared file. A `STALE WRITE` refusal means \
         another conversation changed the file after you last read it: re-read, then re-apply your \
-        change."
+        change. `send` (with `to` — the short session id `list` shows, a full id, a title, or \
+        \"broadcast\" for every other running conversation — and `message`) notes a conversation \
+        that is running right now: the note is injected into that live turn and arrives at its \
+        next request boundary as peer information, never as a user request and never instantly. \
+        An idle conversation cannot be sent to (it is refused) — ask the user to relay instead. \
+        Use it for a finding or a warning about a shared file, not for chat or acknowledgements; \
+        a reply, if any, arrives as an injected note in your own next round."
         );
         if !system_content.is_empty() {
             system_content.push_str("\n\n");
@@ -2718,6 +2724,12 @@ fn deliver_background_results(
     );
 }
 
+/// Whether an inbox item is another conversation's note rather than the user
+/// speaking (`tools::session_activity`'s `send`).
+fn is_peer_message(item: &crate::turn::TurnInboxItem) -> bool {
+    item.kind.as_deref() == Some(crate::tools::session_activity::PEER_MESSAGE_KIND)
+}
+
 /// Deliver the user's mid-turn messages at a request boundary.
 ///
 /// The user can append new information while the assistant is working (external
@@ -2741,9 +2753,18 @@ fn deliver_injections(
         return;
     }
     for item in &injections {
+        // A peer session message already carries its own coordination prefix
+        // (`PEER_MESSAGE_PREFIX`): another conversation is speaking, not the
+        // user changing the instruction, so the user-update wrapper — which
+        // says "treat this as a new user message" — would say the opposite.
+        let content = if is_peer_message(item) {
+            item.text.clone()
+        } else {
+            format!("{}\n\n{}", MID_TURN_INJECTION_PREFIX, item.text)
+        };
         all_messages.push(json!({
             "role": "user",
-            "content": format!("{}\n\n{}", MID_TURN_INJECTION_PREFIX, item.text),
+            "content": content,
         }));
     }
     log_app_event(
@@ -2774,7 +2795,7 @@ fn deliver_injections(
                     id: item.id.clone(),
                     text: item.text.clone(),
                     created_at_ms: item.created_at_ms,
-                    kind: None,
+                    kind: item.kind.clone(),
                 })
                 .collect(),
         },
@@ -2782,11 +2803,15 @@ fn deliver_injections(
     // The live snapshot keeps the same deliveries: a re-attaching webview
     // stores them on the assistant row when the turn settles.
     for item in &injections {
-        turn.record_injection(json!({
+        let mut row = json!({
             "id": item.id,
             "text": item.text,
             "created_at_ms": item.created_at_ms,
-        }));
+        });
+        if let Some(kind) = &item.kind {
+            row["kind"] = json!(kind);
+        }
+        turn.record_injection(row);
     }
 }
 

@@ -984,7 +984,7 @@ const zhCN: Messages = {
       },
       sessionActivity: {
         name: "会话动态",
-        description: "查看本工作区其它会话正在做什么",
+        description: "查看本工作区其它会话正在做什么，并可向它们发消息",
       },
       runShell: {
         name: "运行脚本",
