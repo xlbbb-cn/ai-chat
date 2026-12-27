@@ -9,6 +9,7 @@
 //! `src/utils/contextMenu.ts`.
 
 pub(crate) mod browser;
+pub(crate) mod dictation;
 pub(crate) mod fs;
 pub(crate) mod locale;
 pub(crate) mod process;

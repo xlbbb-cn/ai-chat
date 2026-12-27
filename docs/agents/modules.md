@@ -25,6 +25,10 @@ src/                       # React 19 + TS frontend
                            # answers a moment), the cadence gap, the look clamp, the hold
                            # times. Pure, tested in `rabbitIdle.test.ts`
   utils/theme.ts           # DOM-only theme / glass / vibrancy helpers used by App
+  utils/voiceDictation.ts  # voice capsule silence auto-send watcher (`VOICE_PAUSE_MS` = 1.8s),
+                           # message text flattening and current-turn process extractor
+                           # (reasoning / tool calls / answer); DOM-free, unit-tested in
+                           # `src/voiceDictation.test.ts`
   utils/messageMarkdown.ts # markdown-it instance and the text-only views of a
                            # reply (plain text, system notes, attachments) — the
                            # React-free half of ChatMessage.tsx; its image rule
@@ -78,6 +82,10 @@ src/                       # React 19 + TS frontend
                            # particle painter — running / thinking /
                            # background status lights)
                            # StartScreen (the boot veil)
+  components/VoiceInputBar.tsx # shrunk main-window voice capsule (Win/macOS): live system-
+                           # dictated textarea, auto-send on pause, expanding thinking /
+                           # tool-action / streaming-answer panel, Esc or rabbit-face restore
+  components/VoiceInputBar.css # capsule layout and `data-voice-bar` frame overrides (token-only)
   utils/figures.ts         # figure extraction from a reply: `svg` / `carve` /
                            # `html-fig` fences + raw element tags → invisible
                            # slot tokens
@@ -110,6 +118,10 @@ src-tauri/
   src/state.rs             # AppState, ConfirmState (per-conversation gate)
   src/window.rs            # single-instance probe, focus_main_window, create_main_window,
                            #   set_window_vibrancy (re-exported from lib.rs as `crate::X`)
+  src/voice_input.rs       # voice bar geometry: saves normal frame bounds/maximized/fullscreen,
+                           #   clears native backdrop + shadow, shrinks to 560×72 at work-area
+                           #   top centre (24px margin), clamps growth height, restores on exit;
+                           #   tracks dictation active flag and calls `platform::*_dictation`
   src/platform/            # THE only home for platform-specific code — one folder per OS
                            #   (`macos/`, `windows/`, `linux/`, plus any other non-macOS,
                            #   non-Windows unix); only the active target's folder compiles.
@@ -168,6 +180,8 @@ src-tauri/
     import.rs            #   the Skills / Sub Agents import page's two commands
     mcp.rs agents.rs tools.rs workspace.rs update.rs figures.rs notify.rs
     security.rs
+    voice_input.rs         #   `enter_voice_bar` / `resize_voice_bar` / `exit_voice_bar` and
+                           #   `start_system_dictation` / `stop_system_dictation` forwarders
     off_ui.rs              #   `db()` — awaits a database command on the blocking
                            #     pool (a sync command runs on the main thread and
                            #     would freeze the window while it waits for the lock)

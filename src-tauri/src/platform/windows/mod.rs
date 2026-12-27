@@ -6,6 +6,7 @@
 pub(crate) mod backdrop;
 pub(crate) mod browser;
 mod context_menu;
+pub(crate) mod dictation;
 pub(crate) mod dialog;
 pub(crate) mod fs;
 pub(crate) mod locale;

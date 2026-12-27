@@ -14,3 +14,4 @@ export * from "./api/mcp";
 export * from "./api/plugins";
 export * from "./api/agents";
 export * from "./api/import";
+export * from "./api/voiceInput";

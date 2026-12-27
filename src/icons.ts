@@ -56,6 +56,7 @@ export {
     faLink,
     faListCheck,
     faMagnifyingGlass,
+    faMicrophone,
     faMinus,
     faPaperclip,
     faPen,

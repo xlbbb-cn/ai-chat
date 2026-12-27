@@ -75,6 +75,7 @@ mod topic;
 mod turn;
 mod turn_context;
 mod update;
+mod voice_input;
 
 // The guard family lives under `turn::guard` (class-organized tree); the
 // historical `crate::turn_guard` path stays valid for every caller.
@@ -1679,6 +1680,12 @@ pub fn run() {
             ipc::app::app_export_pdf,
             ipc::app::save_markdown_file,
             ipc::app::set_window_vibrancy,
+            // Voice input bar (Windows Win+H / macOS startDictation:).
+            ipc::voice_input::enter_voice_bar,
+            ipc::voice_input::resize_voice_bar,
+            ipc::voice_input::exit_voice_bar,
+            ipc::voice_input::start_system_dictation,
+            ipc::voice_input::stop_system_dictation,
             ipc::app::get_instance_info,
             ipc::app::is_debug_build,
             // Chat background photo (app-data `backgrounds/`).

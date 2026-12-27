@@ -8,6 +8,7 @@ The app uses a frameless window with a custom title bar:
 - The middle is the drag region (`data-tauri-drag-region`); double-click maximizes/restores.
 - On macOS the window buttons are the platform's traffic lights — 12px red / amber / green dots in close / minimize / maximize order, with the native `×`, `−` and zoom-triangle glyphs appearing only on hover or keyboard focus — and they sit on the left. Windows and Linux keep the neutral minimize / maximize / close icon buttons on the right.
 - While sleep lock is active, the right end of the bar — just left of the `⋯` menu — shows a hairline square holding only a bolt: the machine will not sleep while a timer is pending or a reply streams; hovering shows the state, with the running time during a turn.
+- On Windows and macOS, the microphone button just left of the `⋯` menu is **Voice input**; it is not shown on Linux.
 - The `⋯` menu contains: open app data directory, open workspace directory, open workspace data folder (`.data`), export backup, restore backup, Markdown editor, report an issue, About Rabbit Chat Studio.
 - On macOS the app additionally shows the native menu bar (File / Edit / Tools / About). On Windows and Linux no native menu bar is drawn — the title-bar `⋯` menu above is the only menu, and the webview handles the clipboard shortcuts natively.
 - macOS also puts a rabbit status icon in the menu bar (a template bitmap whose home-screen face blinks every 4.6 s): left-click brings the main window back and focuses it, the right-click menu offers New chat / Quit (labelled in the UI language), and the icon's title is a badge counting running chats, driven by the same turn state. Only the primary instance creates it; it is drawn at about 14pt, four fifths of the 18pt menu bar height.
@@ -31,6 +32,15 @@ The small number next to a button is the number of enabled items (skills, MCP se
 
 The toolbar shrinks itself to its own available width: entries that no longer fit fold in this order — plugin menus → Tools → MCP → Skills → Agents — into the `⋯` folded card while the labels stay; the labels only go (icons only) once the bare icon row already fills 80% of the available width. Plugin menus are capped at three in the row; the rest fold from the start. History and Settings never fold, and New Chat keeps its label at every width. A plugin menu with several entries carries a `⌄` caret (it opens a dropdown); a single-entry menu is a plain button.
 
+## Voice input
+
+Available on Windows and macOS only, from the microphone button just left of the `⋯` menu on the titlebar:
+
+1. **New chat and a shrunk main window**: clicking starts a fresh conversation (handing off any running turn through the normal New chat path), then shrinks the main window itself into a `560×72` rounded capsule at the top centre of the current monitor's work area (24px from the top). No separate window is created.
+2. **System dictation**: once the capsule focuses its text field, the OS types into it — Windows sends `Win+H` (the built-in Voice typing panel; enable voice typing / speech recognition privacy on first use), and macOS sends AppKit's `startDictation:` action (enable **System Settings → Keyboard → Dictation**). It does not use the Web Speech API or a separate cloud speech key. Linux does not show the button.
+3. **Auto-send after a pause**: about **1.8 seconds** after recognised text stops changing, dictation stops and the message is sent. Press **Enter** or click the right wave button to send immediately; click it during generation to stop the reply.
+4. **Height grows with the output**: on send the capsule expands downward to show the thinking tail, tool/action steps with their status, and the streaming answer, capped at 72% of the work-area height (at most 540px) with an internally scrolling process area. When the turn finishes, choose **Dictate again** or the wave button to continue voice follow-ups in the same chat.
+5. **Restore the full window**: press **Esc** or click the blue rabbit face to restore the previous size, position, maximized state and glass backdrop; the new conversation and reply stay open in the main window.
 ## Appearance and chat background
 
 Every choice in Settings → Appearance **previews immediately**: palette, glass and language apply the moment you pick them and are written to `config.json` on **Save Changes**; a chosen chat background is copied into the app data directory and shown right away, and is persisted the same way.

@@ -44,7 +44,9 @@ motion curve. Everything below is written against this codebase — the tokens i
    light that never leaves the icon's own canvas, drawn once by the renderer and
    copied by nothing.
 4. **4px radius on interactive elements.** No pills, no large radii, no circles
-   (except the deliberate dot/spinner indicators).
+   (except the deliberate dot/spinner indicators). One explicit user-mock
+   exception is scoped to the voice capsule window and its controls
+   (`--r-voice-pill`, see *Window chrome → Voice input capsule*).
 5. **One motion curve.** `--t-dur` + `--t-ease` for every state change. Colour and
    border transitions only — no `scale`, no `translate` on hover. The **one** spring in the system is the side panel's entrance (`SIDEBAR_SPRING` in `src/App.tsx`): a 20px glide at stiffness 320 / damping 32, because a fixed curve cannot give a 400px panel its settle. It is disabled under `prefers-reduced-motion`.
    (Both docks use it — the right one mirrors the travel, `x: 20`.)
@@ -662,7 +664,12 @@ never give a panel or popup a shadow of its own.
 ```css
 --r-sm: 4px;  --r-md: 4px;  --r-lg: 4px;  --r-xl: 4px;  --r-pill: 4px;
 --r-toast: 8px;  --r-window: 4px;
+--r-voice-pill: 28px; /* only the voice capsule silhouette and its controls */
 ```
+
+`--r-voice-pill` is not an in-app control radius: it belongs to the shrunk
+main-window voice capsule (see *Window chrome → Voice input capsule*), never
+to cards, chips, inputs or buttons in the normal frame.
 
 `--r-pill` is a **historical name**, not a pill — it is 4px so old chip styles
 square off with everything else. New code should write `4px` or `var(--r-sm)`.
@@ -2451,9 +2458,59 @@ the header's own band it is deliberately absent, because a vertical line there
 would cut the glass band in two right next to the chevron and make the header read as
 a board glued to the left edge.
 
+### Voice input capsule (shrunk main window, Win/macOS)
+
+Explicit user mock (2026-12-27 screenshot) for the voice input bar: left blue
+rabbit face, centre content area, right circular wave icon. The microphone
+button in the titlebar's right cluster (`⋯` menu's left neighbour) renders on
+Windows and macOS only.
+
+- **The main window itself becomes the bar** — no extra window is created.
+  `handleStartVoice` hands off any running turn through `clearChat()`, waits
+  for a fresh `sessionId`, and `enter_voice_bar` (`src-tauri/src/voice_input.rs`)
+  saves the outer position/size, maximized/fullscreen flags and glass level,
+  lowers the minimum size to `200×72` logical, clears the native backdrop
+  (Acrylic / Mica / `NSVisualEffectView`) and turns window shadow off, then sets
+  `560×72` at the current monitor's **work-area top centre** (24px top margin).
+- **Silhouette and surface.** `<html>` gets `data-voice-bar="true"`, which
+  overrides the frame's `clip-path` to `inset(0 round var(--r-voice-pill))`
+  (`28px`), unpins `body` / `#root` / `.app-layout` from `100vh` so the window
+  height follows natural content, and hides every sibling of `.voice-bar`
+  inside `.app-layout`. The capsule paints one flat `var(--c-bg)` surface with
+  a 1px `var(--c-border)` hairline — **no shadow** and no extra accent.
+- **Exception to rule #4 (radii).** `--r-voice-pill: 28px` and the right round
+  wave icon come from the user's mock; they belong to this capsule and its
+  controls only. The left button is the shared `RabbitFace` (`viewBox`
+  `11 11 42 42`, `sculpted`, `--rabbit-face-size: 46px`, `color: var(--c-accent)`)
+  over the `--c-bg` surface. Transitions use `--t-dur` + `--t-ease`; the only
+  motion is the wave line's listening breathe (`transform: scaleY`), removed
+  under `prefers-reduced-motion`.
+- **Listening.** The focused `<textarea>` receives OS dictation (Windows `Win+H`
+  voice typing, macOS AppKit `startDictation:`), shows live text at 16px and a
+  small `--c-muted` status line. After **1.8s** (`VOICE_PAUSE_MS` in
+  `utils/voiceDictation.ts`) with no non-composing text change — or on Enter /
+  clicking the wave button — it stops dictation, blurs the field and sends via
+  the ordinary `sendMessage(text)` path into that new session. Clicking the
+  wave button with no text and failed dictation retries starting dictation;
+  otherwise it exits voice mode.
+- **Output expansion.** On send the lower panel opens and the window grows
+  downward only (`ResizeObserver` → `resize_voice_bar`, clamped to
+  `min(540, 72% of work-area height)` while staying top-centred). It shows the
+  thinking tail (`reasoning_content`), tool-action rows (status dot + tool name
+  + summary), and the streaming answer text (`pre-wrap`), with the prompt kept
+  at the top and a `max-height: 420px` internal scroll body. During output the
+  right button stops generation; once settled it starts another dictation
+  round in the same conversation.
+- **Restore.** Esc (capture phase, stops propagation) or clicking the rabbit
+  face stops dictation if active, restores minimum size `800×500`, original
+  outer rect, maximized/fullscreen state, shadow and native backdrop, removes
+  `data-voice-bar`, restores `data-vibrancy` from the returned kind, and reveals
+  the normal chat shell with the new conversation and reply intact.
+
 ---
 
 ## PATCH v1.0 — Liquid Glass material & interaction spec
+
 
 An external spec ("AI 客户端界面设计与交互规范 v1.0") was folded into this
 contract. It describes a macOS Liquid Glass client; this app is a Tauri desktop

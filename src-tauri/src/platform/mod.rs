@@ -36,6 +36,28 @@ use linux as os;
 
 // ─── Window / app-level OS integration ───────────────────────────────────────
 
+/// Whether this platform can drive native system dictation into a text field
+/// (Windows `Win+H` voice typing, macOS AppKit Dictation).
+pub(crate) fn dictation_supported() -> bool {
+    os::dictation::SUPPORTED
+}
+
+/// Start OS dictation for the window's already-focused text field.
+pub(crate) fn start_dictation(window: &WebviewWindow) -> Result<(), String> {
+    os::dictation::start(window)
+}
+
+/// Stop OS dictation previously started by this window.
+pub(crate) fn stop_dictation(window: &WebviewWindow) -> Result<(), String> {
+    os::dictation::stop(window)
+}
+
+/// Restore any OS dictation floating windows that were parked off-screen
+/// while keeping recognition state untouched (never toggles `Win+H`).
+pub(crate) fn restore_dictation_windows() {
+    os::dictation::restore_hidden();
+}
+
 /// Paint the window-level backdrop for one frosted-glass level and report
 /// what ended up in effect (`mica` / `acrylic` / `vibrancy`), or `None` when
 /// no backdrop is in effect. Called on startup and from

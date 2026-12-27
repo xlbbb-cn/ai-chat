@@ -23,3 +23,4 @@ pub(crate) mod skills;
 pub(crate) mod tools;
 pub(crate) mod update;
 pub(crate) mod workspace;
+pub(crate) mod voice_input;

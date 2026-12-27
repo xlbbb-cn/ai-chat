@@ -54,6 +54,7 @@ import { Portal } from "./components/Portal";
 import { SidebarPanel } from "./components/SidebarPanel";
 import { InspectorPanel } from "./components/InspectorPanel";
 import { TitleBar } from "./components/TitleBar";
+import { VoiceInputBar } from "./components/VoiceInputBar";
 import { Toolbar } from "./components/Toolbar";
 import { PluginPageModal } from "./components/PluginPageModal";
 import { ChatNotice } from "./components/ChatNotice";
@@ -836,6 +837,8 @@ export default function App() {
     invalidateWorkspaceFiles();
   }, [subWorkspaceScope, invalidateWorkspaceFiles]);
   const [streaming, setStreaming] = useState(false);
+  const streamingRef = useRef(streaming);
+  streamingRef.current = streaming;
   /**
    * The empty-state smiley's silent maintenance pass. `running` is driven by
    * `evolution-maintenance-state` (and restored by `get_..._state` after a
@@ -930,6 +933,8 @@ export default function App() {
     setSessionId(nextSessionId);
   }, [resetEmbeddedAgents]);
   const [sidebar, setSidebar] = useState<Sidebar>(null);
+  const [voiceMode, setVoiceMode] = useState(false);
+  const voiceStartingRef = useRef(false);
   const [activeSkillIds, setActiveSkillIds] = useState<string[]>([]);
   /**
    * Per-workspace skill status (`<workspace>/.data/skills.status`): the
@@ -4840,14 +4845,20 @@ export default function App() {
     [setError, t],
   );
 
-  const sendMessage = useCallback(async (overrideText?: string) => {
+  const sendMessage = useCallback(async (
+    overrideText?: string,
+    options?: { voiceUser?: boolean },
+  ) => {
     if (backupExporting) return;
 
-    // `overrideText` is the timer resume path: it bypasses the input box
-    // entirely, so it must not carry a `@file` mention either.
-    const autoResume = overrideText !== undefined;
+    // Timer/proactive resumes pass `overrideText` without `voiceUser`; real
+    // voice dictation is a user utterance (counts as speaking, resolves `@`
+    // mentions, follows the bottom) and must not be misread as auto-resume.
+    const isVoiceUser = options?.voiceUser === true;
+    const autoResume = overrideText !== undefined && !isVoiceUser;
     const rawText = (overrideText ?? input).trim();
-    if (!rawText || streaming) return;
+    const isStreamingNow = isVoiceUser ? streamingRef.current : streaming;
+    if (!rawText || isStreamingNow) return;
 
     // An automatic resume (a timer, the proactive layer) is not the user
     // answering, so only a typed or pasted message ends the ignore streak.
@@ -4994,6 +5005,7 @@ export default function App() {
       setSlashState({ open: false, query: "", start: 0 });
       setAgentMentionState({ open: false, query: "", start: 0 });
     }
+    streamingRef.current = true;
     setStreaming(true);
     setError(null);
     if (mentionResult.problems.length > 0) {
@@ -5274,6 +5286,8 @@ export default function App() {
     cleanupRef.current = cleanup;
     abandonTurnRef.current = cleanup.abandon;
   }, [input, messages, streaming, backupExporting, activeSkillIds, sessionId, selectedModel, reasoningEfforts, selectedMetadata, useAgentsEnabled, autoPlanEnabled, embeddedAgents, t, flushUndeliveredInjections, beginTurnStats, settleTurnStats]);
+  const sendMessageRef = useRef(sendMessage);
+  sendMessageRef.current = sendMessage;
 
   /**
    * Start the silent evolution-maintenance pass from the empty-state face.
@@ -5674,6 +5688,7 @@ export default function App() {
     // Freeze the retry button (and the composer) while the cleanup runs: the
     // request is not streaming yet, so `streaming` cannot be the only guard.
     retryingRef.current = true;
+    streamingRef.current = true;
     setStreaming(true);
     setError(null);
     try {
@@ -6280,6 +6295,20 @@ export default function App() {
     }
     resetConversation();
   }
+  async function handleStartVoice() {
+    if (voiceMode || voiceStartingRef.current) return;
+    voiceStartingRef.current = true;
+    try {
+      closeSidebar();
+      const beforeId = sessionIdRef.current;
+      await clearChat();
+      // Handoff can be refused; only enter voice mode on a real fresh session.
+      if (sessionIdRef.current === beforeId) return;
+      setVoiceMode(true);
+    } finally {
+      voiceStartingRef.current = false;
+    }
+  }
   // Latest `clearChat` for the mount-once `tray-new-chat` listener.
   newChatRef.current = clearChat;
 
@@ -6561,6 +6590,7 @@ export default function App() {
     // turn's injection window closed.)
     currentInjectionsRef.current = [];
     flushUndeliveredInjections(sessionId);
+    streamingRef.current = false;
     setStreaming(false);
   }
 
@@ -7337,8 +7367,31 @@ export default function App() {
     setResumeDismissed(resumeKey);
   }, [sessionId, resumePending, resumeKey, t]);
 
+  function handleVoiceInterrupt() {
+    return stopStreaming();
+  }
+
+  function handleVoiceSendUser(text: string) {
+    sendMessageRef.current(text, { voiceUser: true });
+  }
+
+  async function handleVoiceInterruptAndSend(text: string) {
+    await stopStreaming();
+    sendMessageRef.current(text, { voiceUser: true });
+  }
   return (
-    <div className="app-layout">
+    <div className={`app-layout${voiceMode ? " is-voice-bar" : ""}`}>
+      {voiceMode && (
+        <VoiceInputBar
+          messages={messages}
+          streaming={streaming}
+          noticeText={notice?.text ?? null}
+          onSendUser={handleVoiceSendUser}
+          onInterrupt={handleVoiceInterrupt}
+          onInterruptAndSend={handleVoiceInterruptAndSend}
+          onClose={() => setVoiceMode(false)}
+        />
+      )}
       {/* The launch's own layer: drawn until the shell is ready and the
           database pass has settled (see `components/StartScreen.tsx`). */}
       {!veilGone && (
@@ -7352,6 +7405,7 @@ export default function App() {
         turnStartedAt={turnStartedAt}
         now={timerTick}
         onBeforeWorkspaceSwitch={closeSidebar}
+        onStartVoice={() => { void handleStartVoice(); }}
       />
       {markdownEditorOpen && (
         <Portal>

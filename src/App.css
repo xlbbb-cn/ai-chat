@@ -283,6 +283,10 @@
   --r-pill: 4px;
   --r-toast: 8px;
   --r-window: 4px;
+  /* Explicit user mock exception (2026-12-27 voice bar screenshot): the
+     shrunk main-window voice capsule and its icon controls use a rounded
+     silhouette. Never use it for ordinary in-app controls. */
+  --r-voice-pill: 28px;
 
   /* Motion — one timing curve for every interactive state change. 180ms sits
      inside the 120–200ms band of the interaction spec, and the curve is a

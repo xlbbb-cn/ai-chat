@@ -3,6 +3,7 @@
 //! helpers `platform/mod.rs` dispatches to.
 
 mod backdrop;
+pub(crate) mod dictation;
 pub(crate) mod browser;
 pub(crate) mod fs;
 pub(crate) mod locale;

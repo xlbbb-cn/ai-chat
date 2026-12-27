@@ -16,6 +16,7 @@ import {
     faFolder,
     faHouse,
     faTrash,
+    faMicrophone,
     faWindowMaximize,
     faWindowMinimize,
     faWindowRestore,
@@ -57,6 +58,7 @@ const APP_WINDOW =
 
 /** macOS puts the controls on the left, Windows/Linux on the right. */
 const IS_MAC = navigator.userAgent.includes("Mac");
+const IS_WIN = navigator.userAgent.includes("Windows");
 
 /** How long the workspace popup takes to fold up (`titlebar-menu-out` in
  *  `App.css`). The element stays mounted for exactly this long after a close
@@ -88,6 +90,9 @@ interface Props {
      *  the shell closes them first instead of letting them repaint against the
      *  workspace that is being replaced. */
     onBeforeWorkspaceSwitch?: () => void;
+    /** Opens a fresh conversation and shrinks the main window into the
+     *  top-centred system-dictation capsule (Windows + macOS only). */
+    onStartVoice?: () => void;
 }
 
 export function TitleBar({
@@ -95,6 +100,7 @@ export function TitleBar({
     turnStartedAt,
     now,
     onBeforeWorkspaceSwitch,
+    onStartVoice,
 }: Props) {
     const { t } = useI18n();
     const [maximized, setMaximized] = useState(false);
@@ -949,6 +955,17 @@ export function TitleBar({
                     </span>
                 )}
             </div>
+            {onStartVoice && (IS_MAC || IS_WIN) && (
+                <button
+                    type="button"
+                    className="titlebar-btn titlebar-voice-entry"
+                    onClick={onStartVoice}
+                    title={t("voiceInput.entryTitle")}
+                    aria-label={t("voiceInput.entry")}
+                >
+                    <FontAwesomeIcon icon={faMicrophone} />
+                </button>
+            )}
             {import.meta.env.DEV && (
                 <button
                     type="button"

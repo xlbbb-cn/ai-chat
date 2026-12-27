@@ -1,0 +1,730 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  enterVoiceBar,
+  exitVoiceBar,
+  resizeVoiceBar,
+  startSystemDictation,
+  stopSystemDictation,
+} from "../api";
+import { FontAwesomeIcon, faSpinner } from "../icons";
+import { useI18n } from "../i18n";
+import type { Message } from "../types";
+import { currentGlassEffect } from "../utils/theme";
+import {
+  DictationPauseWatcher,
+  VOICE_BARGE_IN_ARM_DELAY_MS,
+  VOICE_DICTATION_TOGGLE_GAP_MS,
+  VOICE_TURN_START_GRACE_MS,
+  extractLatestTurnProcess,
+  initialVoiceLoopState,
+  thinkingStageForElapsed,
+  transitionVoiceLoop,
+  type VoiceEffect,
+  type VoiceLoopEvent,
+  type VoiceLoopState,
+} from "../utils/voiceDictation";
+import { RabbitFace } from "./RabbitFace";
+import "./VoiceInputBar.css";
+
+function settleVibrancyAttr(kind: string | null) {
+  const root = document.documentElement;
+  if (kind) {
+    root.setAttribute("data-vibrancy", kind);
+    root.removeAttribute("data-glass-fallback");
+  } else {
+    root.removeAttribute("data-vibrancy");
+    root.setAttribute("data-glass-fallback", "");
+  }
+}
+
+function autoSizeTextarea(el: HTMLTextAreaElement | null) {
+  if (!el) return;
+  el.style.height = "auto";
+  const next = Math.min(Math.max(el.scrollHeight, 28), 120);
+  el.style.height = `${next}px`;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Main-window voice mode: the real window shrinks into this top-centred
+ * capsule and drives OS dictation (Windows Win+H, macOS startDictation:).
+ * Supports continuous multi-turn listening, live thinking output with a
+ * ticking clock, and both voice and manual interruption of the answer.
+ */
+export function VoiceInputBar({
+  messages,
+  streaming,
+  noticeText,
+  onSendUser,
+  onInterrupt,
+  onInterruptAndSend,
+  onClose,
+}: {
+  messages: Message[];
+  streaming: boolean;
+  noticeText?: string | null;
+  onSendUser: (text: string) => void;
+  onInterrupt: () => Promise<void> | void;
+  onInterruptAndSend: (text: string) => Promise<void> | void;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const [loop, setLoop] = useState<VoiceLoopState>(() => initialVoiceLoopState());
+  const [dictationUiOn, setDictationUiOn] = useState(false);
+  const [bargeInReady, setBargeInReady] = useState(false);
+  const [inputText, setInputText] = useState("");
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  const loopRef = useRef(loop);
+  loopRef.current = loop;
+  const dictationOnRef = useRef(false);
+  const bargeInArmedRef = useRef(false);
+  const bargeInReadyRef = useRef(false);
+  const composingRef = useRef(false);
+  const closingRef = useRef(false);
+  const streamingPropRef = useRef(streaming);
+  streamingPropRef.current = streaming;
+
+  const barRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const thinkingBodyRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const sawStreamingRef = useRef(false);
+  const turnClockRoundRef = useRef<number>(-1);
+  const turnStartAtRef = useRef<number>(Date.now());
+  const watcherRef = useRef<DictationPauseWatcher | null>(null);
+  const applyTransitionRef = useRef<(event: VoiceLoopEvent) => void>(() => {});
+
+  if (!watcherRef.current) {
+    watcherRef.current = new DictationPauseWatcher(() => {
+      if (closingRef.current || loopRef.current.phase !== "listening") return;
+      applyTransitionRef.current({
+        type: "wave-click",
+        text: textareaRef.current?.value ?? "",
+      });
+    });
+  }
+
+  const process = useMemo(() => extractLatestTurnProcess(messages), [messages]);
+  const isOutputPhase = loop.phase === "thinking" || loop.phase === "responding";
+  const showExpanded =
+    isOutputPhase || (loop.phase === "paused" && loop.submittedText.length > 0);
+
+  const later = (fn: () => void, ms: number) => {
+    const id = setTimeout(() => {
+      timersRef.current.delete(id);
+      fn();
+    }, ms);
+    timersRef.current.add(id);
+  };
+
+  const clearLater = () => {
+    for (const id of timersRef.current) clearTimeout(id);
+    timersRef.current.clear();
+  };
+
+  const setBargeInArmed = (armed: boolean) => {
+    bargeInArmedRef.current = armed;
+    bargeInReadyRef.current = armed;
+    setBargeInReady(armed);
+  };
+
+  const focusDictationField = () => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    const end = el.value.length;
+    try {
+      el.setSelectionRange(end, end);
+    } catch {
+      /* programmatic focus selection */
+    }
+  };
+
+  const setTextareaValue = (value: string) => {
+    const el = textareaRef.current;
+    if (el) {
+      el.value = value;
+      autoSizeTextarea(el);
+    }
+    setInputText(value);
+  };
+
+  const markDictationState = (on: boolean) => {
+    dictationOnRef.current = on;
+    setDictationUiOn(on);
+  };
+
+  const restartDictationForRound = async (
+    roundId: number,
+    clearInput: boolean,
+    freshSession: boolean,
+  ) => {
+    if (closingRef.current || roundId !== loopRef.current.roundId) return;
+    if (clearInput) {
+      setTextareaValue("");
+      watcherRef.current?.reset();
+    }
+    focusDictationField();
+
+    // Only send `Win+H` off when we believe it is on — blind toggles would
+    // invert the OS dictation state.
+    if (dictationOnRef.current || freshSession) {
+      if (dictationOnRef.current) {
+        try {
+          await stopSystemDictation();
+        } catch {
+          /* best effort */
+        }
+        markDictationState(false);
+        if (freshSession) {
+          await sleep(VOICE_DICTATION_TOGGLE_GAP_MS);
+        }
+      }
+    }
+
+    if (closingRef.current || roundId !== loopRef.current.roundId) return;
+    try {
+      await startSystemDictation();
+    } catch (err) {
+      markDictationState(false);
+      if (roundId === loopRef.current.roundId) setLocalError(String(err));
+      return;
+    }
+    if (closingRef.current || roundId !== loopRef.current.roundId) return;
+
+    markDictationState(true);
+    setLocalError(null);
+    const nowPhase = loopRef.current.phase;
+    if (nowPhase === "thinking" || nowPhase === "responding") {
+      // Barge-in window during model output: give OS voice typing a moment
+      // to open and drop any residual tail before listening for interruption.
+      setBargeInArmed(false);
+      later(() => {
+        if (closingRef.current || roundId !== loopRef.current.roundId) return;
+        const p = loopRef.current.phase;
+        if (p === "thinking" || p === "responding") setBargeInArmed(true);
+      }, VOICE_BARGE_IN_ARM_DELAY_MS);
+    } else {
+      setBargeInArmed(false);
+      watcherRef.current?.reset();
+    }
+  };
+
+  const runEffects = async (effects: VoiceEffect[], roundId: number) => {
+    // Sequential on purpose: e.g. `interrupt-turn` must finish stopping the
+    // old turn before a scheduled `restart-dictation` reopens the mic.
+    for (const effect of effects) {
+      switch (effect.type) {
+        case "stop-dictation": {
+          watcherRef.current?.lock();
+          setBargeInArmed(false);
+          try {
+            await stopSystemDictation();
+          } catch {
+            /* keep restoring state */
+          }
+          markDictationState(false);
+          break;
+        }
+
+        case "submit-text": {
+          watcherRef.current?.lock();
+          setBargeInArmed(false);
+          setTextareaValue("");
+          try {
+            await stopSystemDictation();
+          } catch {
+            /* keep sending text */
+          }
+          markDictationState(false);
+          textareaRef.current?.blur();
+          onSendUserRef.current(effect.text);
+          break;
+        }
+
+        case "interrupt-and-submit": {
+          watcherRef.current?.lock();
+          setBargeInArmed(false);
+          setTextareaValue("");
+          try {
+            await stopSystemDictation();
+          } catch {
+            /* keep sending */
+          }
+          markDictationState(false);
+          if (roundId === loopRef.current.roundId || closingRef.current === false) {
+            await Promise.resolve(onInterruptAndSendRef.current(effect.text)).catch(() => {});
+          }
+          break;
+        }
+
+        case "schedule-barge-in": {
+          later(() => {
+            void restartDictationForRound(roundId, true, false);
+          }, effect.delayMs);
+          break;
+        }
+
+        case "interrupt-turn": {
+          watcherRef.current?.lock();
+          setBargeInArmed(false);
+          try {
+            await Promise.resolve(onInterruptRef.current());
+          } catch {
+            /* stopping an already-finished turn is fine */
+          }
+          break;
+        }
+
+        case "arm-after-barge-in": {
+          if (roundId !== loopRef.current.roundId || closingRef.current) break;
+          watcherRef.current?.reset();
+          focusDictationField();
+          const current = textareaRef.current?.value ?? "";
+          setInputText(current);
+          markDictationState(dictationOnRef.current);
+          // Arm the pause timer with whatever was already spoken so a short
+          // interruption is still sent even if no more words follow.
+          watcherRef.current?.update(current, false);
+          break;
+        }
+
+        case "restart-dictation": {
+          if (effect.delayMs > 0) {
+            later(() => {
+              void restartDictationForRound(roundId, effect.clearInput, true);
+            }, effect.delayMs);
+          } else {
+            await restartDictationForRound(roundId, effect.clearInput, true);
+          }
+          break;
+        }
+      }
+    }
+  };
+
+  // Latest-callback refs so timers never capture stale props.
+  const onSendUserRef = useRef(onSendUser);
+  onSendUserRef.current = onSendUser;
+  const onInterruptRef = useRef(onInterrupt);
+  onInterruptRef.current = onInterrupt;
+  const onInterruptAndSendRef = useRef(onInterruptAndSend);
+  onInterruptAndSendRef.current = onInterruptAndSend;
+
+  const applyTransition = (event: VoiceLoopEvent) => {
+    if (closingRef.current) return;
+    const prev = loopRef.current;
+    const result = transitionVoiceLoop(prev, event);
+    const next = result.state;
+    if (next === prev && result.effects.length === 0) return;
+
+    if (
+      next.roundId !== prev.roundId ||
+      result.effects.some((e) => e.type === "stop-dictation")
+    ) {
+      clearLater();
+      if (next.phase !== "thinking" && next.phase !== "responding") {
+        setBargeInArmed(false);
+      }
+    }
+    loopRef.current = next;
+    setLoop(next);
+    void runEffects(result.effects, next.roundId);
+  };
+  applyTransitionRef.current = applyTransition;
+
+  // Model stream lifecycle -> loop state. Late `streaming` flips belonging to
+  // an already interrupted round are ignored once phase is back to listening.
+  useEffect(() => {
+    if (!isOutputPhase) return;
+    const hasAnswer = (process?.answer ?? "").trim().length > 0;
+    if (streaming) {
+      sawStreamingRef.current = true;
+      applyTransitionRef.current({ type: "stream-phase", hasAnswer });
+      return;
+    }
+    if (sawStreamingRef.current) {
+      sawStreamingRef.current = false;
+      applyTransitionRef.current({ type: "turn-finished" });
+      return;
+    }
+    const roundId = loopRef.current.roundId;
+    const timer = setTimeout(() => {
+      if (
+        !closingRef.current &&
+        !streamingPropRef.current &&
+        loopRef.current.roundId === roundId &&
+        (loopRef.current.phase === "thinking" || loopRef.current.phase === "responding")
+      ) {
+        applyTransitionRef.current({ type: "turn-finished" });
+      }
+    }, VOICE_TURN_START_GRACE_MS);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [streaming, isOutputPhase, loop.roundId, Boolean(process?.answer?.trim())]);
+
+  // Ticking clock for the thinking/answering header so silence never looks frozen.
+  useEffect(() => {
+    if (!isOutputPhase) return;
+    if (loop.phase === "thinking" || turnClockRoundRef.current !== loop.roundId) {
+      if (loop.phase === "thinking" || turnClockRoundRef.current !== loop.roundId) {
+        turnStartAtRef.current = Date.now();
+        turnClockRoundRef.current = loop.roundId;
+      }
+    }
+    setElapsedSec(0);
+    const timer = setInterval(() => {
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - turnStartAtRef.current) / 1000)));
+    }, 500);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOutputPhase, loop.roundId]);
+
+  // Inner thinking box follows its own newest lines — never yanks the outer
+  // panel away from the user's reading position.
+  useEffect(() => {
+    const el = thinkingBodyRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [process?.reasoning, showExpanded]);
+
+  // Outer panel follows new tool/answer rows only when already near bottom.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !showExpanded) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    if (nearBottom) el.scrollTop = el.scrollHeight;
+  }, [showExpanded, process?.answer, process?.toolCalls.length]);
+
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.setAttribute("data-voice-bar", "true");
+    root.removeAttribute("data-vibrancy");
+    root.removeAttribute("data-glass-fallback");
+
+    let cancelled = false;
+    void enterVoiceBar(currentGlassEffect(), root.getAttribute("data-theme") === "dark")
+      .catch((err) => {
+        if (!cancelled) setLocalError(String(err));
+      })
+      .finally(() => {
+        if (cancelled) return;
+        // Fresh main window is focused now; give WebView2 a beat before Win+H.
+        later(() => {
+          if (cancelled || closingRef.current) return;
+          void restartDictationForRound(loopRef.current.roundId, true, false);
+        }, 220);
+      });
+
+    return () => {
+      cancelled = true;
+      clearLater();
+      watcherRef.current?.dispose();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const el = barRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let lastSent = -1;
+    const sync = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height);
+      if (h <= 0 || h === lastSent) return;
+      lastSent = h;
+      void resizeVoiceBar(h).catch(() => {});
+    };
+    const observer = new ResizeObserver(sync);
+    observer.observe(el);
+    sync();
+    return () => observer.disconnect();
+  }, []);
+
+  const exitAndRestore = async () => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    clearLater();
+    watcherRef.current?.lock();
+    setBargeInArmed(false);
+    try {
+      await stopSystemDictation().catch(() => {});
+      dictationOnRef.current = false;
+      textareaRef.current?.blur();
+      const kind = await exitVoiceBar().catch(() => null);
+      document.documentElement.removeAttribute("data-voice-bar");
+      settleVibrancyAttr(kind);
+      onClose();
+    } catch {
+      document.documentElement.removeAttribute("data-voice-bar");
+      onClose();
+    }
+  };
+  const exitRef = useRef(exitAndRestore);
+  exitRef.current = exitAndRestore;
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      void exitRef.current();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, []);
+
+  const handleTranscriptChange = (value: string) => {
+    setInputText(value);
+    const phase = loopRef.current.phase;
+    if (phase === "listening") {
+      watcherRef.current?.update(value, composingRef.current);
+      return;
+    }
+    if (
+      (phase === "thinking" || phase === "responding") &&
+      bargeInArmedRef.current &&
+      !composingRef.current &&
+      value.trim().length > 0
+    ) {
+      applyTransitionRef.current({ type: "barge-in-speech" });
+    }
+  };
+
+  const activeTool = process?.toolCalls.some(
+    (tc) => tc.status === "running" || tc.status === "queued" || tc.status === "waiting",
+  );
+  const statusLabel =
+    loop.phase === "listening"
+      ? dictationUiOn
+        ? t("voiceInput.listening")
+        : t("voiceInput.startingDictation")
+      : loop.phase === "paused"
+        ? t("voiceInput.paused")
+        : loop.phase === "responding"
+          ? `${t("voiceInput.answering")} · ${elapsedSec}s`
+          : activeTool
+            ? `${t("voiceInput.toolRunning")} · ${elapsedSec}s`
+            : `${t("voiceInput.thinking")} · ${elapsedSec}s`;
+
+  const stage = thinkingStageForElapsed(elapsedSec);
+  const stageHint =
+    stage === "connecting"
+      ? t("voiceInput.stageConnect")
+      : stage === "planning"
+        ? t("voiceInput.stagePlan")
+        : t("voiceInput.stageDeep");
+
+  const waveAction =
+    loop.phase === "listening"
+      ? inputText.trim()
+        ? t("voiceInput.sendNow")
+        : t("voiceInput.pauseListening")
+      : loop.phase === "paused"
+        ? inputText.trim()
+          ? t("voiceInput.sendNow")
+          : t("voiceInput.resumeListening")
+        : inputText.trim()
+          ? t("voiceInput.interruptSend")
+          : t("voiceInput.interruptListen");
+
+  const waveListeningStyle = loop.phase === "listening" || loop.phase === "paused";
+
+  return (
+    <section
+      ref={barRef}
+      className={`voice-bar${showExpanded ? " is-expanded" : ""}`}
+      aria-label={t("voiceInput.entry")}
+    >
+      <div className="voice-bar-row" data-tauri-drag-region>
+        <button
+          type="button"
+          className="voice-bar-face rabbit-hop"
+          onClick={() => void exitAndRestore()}
+          title={t("voiceInput.restoreWindow")}
+          aria-label={t("voiceInput.restoreWindow")}
+        >
+          <RabbitFace viewBox="11 11 42 42" sculpted />
+        </button>
+
+        <div className="voice-bar-center">
+          {loop.submittedText && loop.phase !== "listening" ? (
+            <div className="voice-bar-prompt is-compact" title={loop.submittedText}>
+              {loop.submittedText}
+            </div>
+          ) : null}
+          <textarea
+            ref={textareaRef}
+            className={`voice-bar-textarea${isOutputPhase ? " is-barge-in" : ""}`}
+            rows={1}
+            placeholder={
+              isOutputPhase
+                ? t("voiceInput.bargeInPlaceholder")
+                : loop.phase === "paused"
+                  ? t("voiceInput.pausedPlaceholder")
+                  : t("voiceInput.placeholder")
+            }
+            aria-label={t("voiceInput.placeholder")}
+            onChange={(event) => {
+              autoSizeTextarea(event.currentTarget);
+              handleTranscriptChange(event.currentTarget.value);
+            }}
+            onCompositionStart={() => {
+              composingRef.current = true;
+            }}
+            onCompositionEnd={(event) => {
+              composingRef.current = false;
+              handleTranscriptChange(event.currentTarget.value);
+            }}
+            onKeyDown={(event) => {
+              if (
+                event.key === "Enter" &&
+                !event.shiftKey &&
+                !event.nativeEvent.isComposing
+              ) {
+                event.preventDefault();
+                applyTransitionRef.current({
+                  type: "enter-press",
+                  text: textareaRef.current?.value ?? "",
+                });
+              }
+            }}
+          />
+          <div className={`voice-bar-status${dictationUiOn && !isOutputPhase ? " is-live" : ""}`} role="status">
+            {isOutputPhase && (
+              <FontAwesomeIcon icon={faSpinner} spin aria-hidden="true" />
+            )}
+            <span>{statusLabel}</span>
+            {isOutputPhase && bargeInReady && (
+              <span className="voice-bar-barge-badge">{t("voiceInput.speakToInterrupt")}</span>
+            )}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className={`voice-bar-wave${waveListeningStyle && loop.phase === "listening" ? " is-listening" : ""}${isOutputPhase ? " is-stopping" : ""}`}
+          onClick={() =>
+            applyTransitionRef.current({
+              type: "wave-click",
+              text: textareaRef.current?.value ?? "",
+            })
+          }
+          title={waveAction}
+          aria-label={waveAction}
+        >
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <circle className="voice-wave-ring" cx="16" cy="16" r="13.5" />
+            {isOutputPhase ? (
+              <rect className="voice-wave-stop" x="11.5" y="11.5" width="9" height="9" rx="1.5" />
+            ) : (
+              <path
+                className="voice-wave-line"
+                d="M 8.5 16.5 C 10.5 16.5, 11 12.5, 13 12.5 S 16.5 19.5, 19 19.5 S 21.5 15, 23.5 15"
+              />
+            )}
+          </svg>
+        </button>
+      </div>
+
+      {showExpanded && (
+        <div className="voice-bar-process-wrap">
+          <div className="voice-bar-process" ref={scrollRef}>
+            <div className="voice-bar-thinking">
+              <div className="voice-bar-thinking-head">
+                <span>{t("voiceInput.thinkingLabel")}</span>
+                {isOutputPhase && <span className="voice-bar-live-dot" aria-hidden="true" />}
+              </div>
+              <div className="voice-bar-thinking-body" ref={thinkingBodyRef}>
+                {process?.reasoning ? (
+                  process.reasoning
+                ) : (
+                  <span className="voice-bar-thinking-waiting">
+                    {isOutputPhase && (
+                      <span className="voice-bar-thinking-dots" aria-hidden="true">
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                    )}
+                    <span>{stageHint}</span>
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {process && process.toolCalls.length > 0 && (
+              <div className="voice-bar-tools">
+                {process.toolCalls.map((tc) => (
+                  <div
+                    className={`voice-bar-tool is-${tc.status}`}
+                    key={tc.task_id}
+                    title={tc.description}
+                  >
+                    <span className="voice-bar-tool-dot" aria-hidden="true" />
+                    <span className="voice-bar-tool-name">
+                      {tc.tool || tc.agent_name || tc.description}
+                    </span>
+                    <span className="voice-bar-tool-detail">{tc.description}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {process?.answer && (
+              <p className="voice-bar-answer">{process.answer}</p>
+            )}
+            {process?.error && <p className="voice-bar-inline-error">{process.error}</p>}
+            {!process?.answer && loop.phase === "paused" && noticeText && (
+              <p className="voice-bar-inline-error">{noticeText}</p>
+            )}
+          </div>
+          <div className="voice-bar-footer">
+            <span>{t("voiceInput.hintEsc")}</span>
+            <div className="voice-bar-footer-actions">
+              <button
+                type="button"
+                className={loop.continuous ? "is-on" : ""}
+                onClick={() =>
+                  applyTransitionRef.current({
+                    type: "set-continuous",
+                    value: !loop.continuous,
+                  })
+                }
+              >
+                {loop.continuous
+                  ? t("voiceInput.continuousOn")
+                  : t("voiceInput.continuousOff")}
+              </button>
+              {loop.phase === "paused" && (
+                <button
+                  type="button"
+                  className="is-on"
+                  onClick={() =>
+                    applyTransitionRef.current({
+                      type: "wave-click",
+                      text: textareaRef.current?.value ?? "",
+                    })
+                  }
+                >
+                  {t("voiceInput.resumeListening")}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {localError && (
+        <p className="voice-bar-inline-error" role="alert">
+          {localError}
+        </p>
+      )}
+    </section>
+  );
+}
