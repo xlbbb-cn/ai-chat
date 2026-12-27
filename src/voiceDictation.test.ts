@@ -98,21 +98,58 @@ describe("voice loop reducer", () => {
     expect(lateDone.effects).toEqual([]);
   });
 
-  it("supports manual interrupt: wave with text sends immediately, wave empty listens now", () => {
+  it("stops the answer on a wave click in output — text or empty", () => {
     const out = { ...initialVoiceLoopState(), phase: "responding" as const, submittedText: "刚才问的" };
     const withText = transitionVoiceLoop(out, { type: "wave-click", text: "改成只列三点" });
-    expect(withText.state.phase).toBe("thinking");
-    expect(withText.state.submittedText).toBe("改成只列三点");
-    expect(withText.effects).toEqual([
-      { type: "interrupt-and-submit", text: "改成只列三点" },
-      { type: "schedule-barge-in", delayMs: VOICE_BARGE_IN_START_DELAY_MS },
-    ]);
+    expect(withText.state.phase).toBe("listening");
+    expect(withText.state.roundId).toBe(out.roundId + 1);
+    expect(withText.state.submittedText).toBe("");
+    expect(withText.state.continuous).toBe(out.continuous);
+    expect(withText.effects[0]).toEqual({ type: "interrupt-turn" });
+    expect(withText.effects[1]?.type).toBe("restart-dictation");
+    // The field text never turns into a new turn by itself: the button stops.
+    expect(withText.effects.some((e) => e.type === "submit-text")).toBe(false);
 
     const empty = transitionVoiceLoop(out, { type: "wave-click", text: "  " });
     expect(empty.state.phase).toBe("listening");
     expect(empty.state.roundId).toBe(out.roundId + 1);
     expect(empty.effects[0]).toEqual({ type: "interrupt-turn" });
     expect(empty.effects[1]?.type).toBe("restart-dictation");
+  });
+
+  it("adds spoken words to the running turn without touching the round", () => {
+    const out = {
+      ...initialVoiceLoopState(),
+      phase: "responding" as const,
+      roundId: 3,
+      submittedText: "原问题",
+    };
+    const added = transitionVoiceLoop(out, { type: "inject-input", text: "  再补充一点  " });
+    expect(added.state).toBe(out);
+    expect(added.effects).toEqual([{ type: "inject-text", text: "再补充一点" }]);
+
+    // Outside the output phases, or with empty words, there is nothing to add.
+    expect(transitionVoiceLoop(initialVoiceLoopState(), { type: "inject-input", text: "补充" }).effects).toEqual([]);
+    expect(transitionVoiceLoop(out, { type: "inject-input", text: "   " }).effects).toEqual([]);
+  });
+
+  it("adopts a turn that was started outside the capsule", () => {
+    const listening = { ...initialVoiceLoopState(), roundId: 4 };
+    const adopted = transitionVoiceLoop(listening, { type: "external-turn", text: " 追加的问题 " });
+    expect(adopted.state.phase).toBe("thinking");
+    expect(adopted.state.roundId).toBe(5);
+    expect(adopted.state.submittedText).toBe("追加的问题");
+    expect(adopted.state.continuous).toBe(listening.continuous);
+    expect(adopted.effects).toEqual([
+      { type: "schedule-barge-in", delayMs: VOICE_BARGE_IN_START_DELAY_MS },
+    ]);
+
+    const paused = { ...listening, phase: "paused" as const };
+    expect(transitionVoiceLoop(paused, { type: "external-turn", text: "x" }).state.phase).toBe(
+      "thinking"
+    );
+    const already = { ...listening, phase: "responding" as const, submittedText: "在回答" };
+    expect(transitionVoiceLoop(already, { type: "external-turn", text: "x" }).state).toBe(already);
   });
 
   it("pauses without discarding the finished answer and resumes cleanly", () => {
@@ -212,15 +249,18 @@ describe("voice loop reducer", () => {
     expect(toggledOff.effects).toEqual([{ type: "stop-dictation" }]);
   });
 
-  it("ignores Enter on empty listening input and handles enter-to-submit / barge-in", () => {
+  it("ignores empty Enter and routes Enter in listening / output correctly", () => {
     const s0 = initialVoiceLoopState();
     expect(transitionVoiceLoop(s0, { type: "enter-press", text: " " }).state).toBe(s0);
     const sub = transitionVoiceLoop(s0, { type: "enter-press", text: "直接发送" });
     expect(sub.state.phase).toBe("thinking");
     const thinkingEnter = transitionVoiceLoop(sub.state, { type: "enter-press", text: "补充条件" });
-    expect(thinkingEnter.state.phase).toBe("thinking");
-    expect(thinkingEnter.state.submittedText).toBe("补充条件");
-    expect(thinkingEnter.effects[0]).toEqual({ type: "interrupt-and-submit", text: "补充条件" });
+    expect(thinkingEnter.state).toBe(sub.state);
+    expect(thinkingEnter.effects).toEqual([{ type: "inject-text", text: "补充条件" }]);
+    // Enter with no text never stops the running answer — the button does.
+    expect(transitionVoiceLoop(sub.state, { type: "enter-press", text: " " }).state).toBe(
+      sub.state
+    );
   });
 
   it("maps elapsed thinking seconds to progressive stage hints", () => {
@@ -264,7 +304,25 @@ describe("voice turn helpers", () => {
     expect(turn?.answer).toBe("处理结果");
     expect(turn?.reasoning).toBe(longReasoning);
     expect(turn?.toolCalls[0]?.tool).toBe("run_shell");
+    expect(turn?.injections).toEqual([]);
     expect(extractLatestTurnProcess([{ id: "u", role: "user", content: "只问未答" }] as Message[])).toBeNull();
+  });
+
+  it("surfaces mid-turn additions and drops background results", () => {
+    const messages = [
+      { id: "u", role: "user", content: "问题" },
+      {
+        id: "a",
+        role: "assistant",
+        content: "答案",
+        injections: [
+          { id: "i1", text: "补充一", created_at_ms: 2 },
+          { id: "i2", text: "后台结果", created_at_ms: 1, kind: "background_result" },
+        ],
+      },
+    ] as unknown as Message[];
+    const turn = extractLatestTurnProcess(messages);
+    expect(turn?.injections.map((item) => item.text)).toEqual(["补充一"]);
   });
 });
 

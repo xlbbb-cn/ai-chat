@@ -2495,9 +2495,14 @@ Windows and macOS only.
   (interim included) is written into the field and the same 2 s
   `DictationPauseWatcher` runs (`VOICE_BARGE_IN_SETTLE_MS`): more than one
   speech token (`isBargeInWorthy`, `meaningfulCharCount > 1`) followed by 2 s
-  with no newer text counts as new information and interrupts the turn as the
-  next prompt (`wave-click` → `interrupt-and-submit`); a one-token blip resets
-  the watcher, and a round that finishes while the user is still being
+  with no newer text counts as new information and is **added to the running
+  turn** — `inject-input` (state untouched, same round) → `inject-text` effect
+  → `onInject` → `App`'s `injectText` (`inject_user_message`, the composer's
+  追加 channel; an unaccepted item falls back to `pendingAutoPrompts`). The
+  answer keeps streaming; the capsule clears the field, re-arms the watcher and
+  (local engine) sends one more `start_voice_dictation` so the worker round
+  resets and the spoken words are not transcribed again. A one-token blip
+  resets the watcher, and a round that finishes while the user is still being
   transcribed keeps the live dictation and its field text for the pause sender.
   Its `asr-error` message goes into the inline error line; a fresh local
   engine thread
@@ -2533,9 +2538,23 @@ Windows and macOS only.
   rows (status dot + tool name + summary), and the streaming answer text
   (`pre-wrap`), with the prompt kept
   at the top and a `max-height: 420px` internal scroll body. During output the
-  right button stops generation; once settled the panel stays on screen — the
-  result remains readable (`turn-finished` holds `submittedText`) — while the
-  capsule listens again, and only the next submit replaces it.
+  right button stops generation (`.is-stopping` square, `wave-click` →
+  `interrupt-turn` → `stopStreaming` → listening, field cleared, nothing sent);
+  Enter in the field adds its text to the running turn exactly like a settled
+  dictation (`enter-press` → `inject-input`; `interrupt-and-submit` is gone).
+  Additions render at the top of the panel as `.voice-bar-injections` — the
+  `app.injections.title` label plus single-line rows, merging the assistant
+  row's delivered `injections` (`extractLatestTurnProcess`) with App's
+  `pendingInjections` (undelivered ones carry `app.injections.queued`). A turn
+  started outside the capsule (typically the auto-sent prompt of an undelivered
+  injection) is adopted through `external-turn`: `streaming` true while the
+  capsule is `listening`/`paused` → `thinking` with the newest user message as
+  `submittedText` and `schedule-barge-in`, so the capsule never keeps listening
+  over its own stream. The barge badge reads `speakToAdd` (“说话追加” /
+  “Speak to add”) and the output placeholder `bargeInPlaceholder` (“开口说话即可
+  追加…”). Once settled the panel stays on screen — the result remains readable
+  (`turn-finished` holds `submittedText`) — while the capsule listens again,
+  and only the next submit replaces it.
 - **Restore.** Esc (capture phase, stops propagation) or clicking the rabbit
   face stops dictation if active, restores minimum size `800×500`, original
   outer rect, maximized/fullscreen state, shadow and native backdrop, removes

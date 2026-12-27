@@ -269,6 +269,42 @@ html[data-window="frame"][data-voice-bar="true"] #root {
   line-height: 16px;
 }
 
+/* Additions spoken or typed into the running turn (same idea as the
+   composer's `.injection-bar`): one muted label plus single-line rows. */
+.voice-bar-injections {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.voice-bar-injections .voice-bar-step-label {
+  margin-bottom: 0;
+}
+
+.voice-bar-injection {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-height: 22px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.voice-bar-injection-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--c-text);
+}
+
+.voice-bar-injection-state {
+  flex: 0 0 auto;
+  color: var(--c-muted);
+  font-size: 11px;
+}
+
 .voice-bar-thinking {
   border: 1px solid var(--c-border);
   border-radius: var(--r-sm);

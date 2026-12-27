@@ -26,7 +26,9 @@ src/                       # React 19 + TS frontend
                            # times. Pure, tested in `rabbitIdle.test.ts`
   utils/theme.ts           # DOM-only theme / glass / vibrancy helpers used by App
   utils/voiceDictation.ts  # voice capsule loop reducer (listening / paused / thinking /
-                           #   responding), silence watcher, barge-in helpers;
+                           #   responding), silence watcher, barge-in helpers (`inject-input`
+                           #   adds to the running turn; `external-turn` adopts a stream
+                           #   started outside the capsule);
                            #   `isModelInitializing` status-line gate for `asr-state`
                            #   model loading; DOM-free, tested in `src/voiceDictation.test.ts`
   utils/messageMarkdown.ts # markdown-it instance and the text-only views of a
@@ -84,7 +86,9 @@ src/                       # React 19 + TS frontend
                            # StartScreen (the boot veil)
   components/VoiceInputBar.tsx # shrunk main-window voice capsule: live dictated textarea,
                            # auto-send on pause, expanding thinking / tool / answer panel,
-                           # continuous-conversation footer toggle, Esc restore
+                           # mid-turn additions (`inject-text`, `.voice-bar-injections`),
+                           # stop button in output, continuous-conversation footer toggle,
+                           # Esc restore
   components/VoiceInputBar.css # capsule layout and `data-voice-bar` frame overrides (token-only)
   utils/figures.ts         # figure extraction from a reply: `svg` / `carve` /
                            # `html-fig` fences + raw element tags → invisible

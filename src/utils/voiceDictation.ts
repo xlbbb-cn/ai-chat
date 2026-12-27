@@ -1,4 +1,4 @@
-import type { Message, MessageContent, ToolCallEntry } from "../types";
+import type { ChatInjection, Message, MessageContent, ToolCallEntry } from "../types";
 
 /**
  * The empty conversation view (`messages.length === 0`) is the app's home
@@ -125,6 +125,9 @@ export interface VoiceTurnProcess {
   answer: string;
   reasoning: string;
   toolCalls: ToolCallEntry[];
+  /** Mid-turn additions delivered to this turn (`chat-injected`), background
+   *  results filtered out — the same rule ChatMessage's visible row uses. */
+  injections: ChatInjection[];
   error?: string;
 }
 
@@ -144,6 +147,7 @@ export function extractLatestTurnProcess(messages: Message[]): VoiceTurnProcess 
       answer: messagePlainText(msg.content),
       reasoning: msg.reasoning_content ?? "",
       toolCalls: msg.tool_calls ?? [],
+      injections: (msg.injections ?? []).filter((item) => item.kind !== "background_result"),
       ...(msg.error ? { error: msg.error } : {}),
     };
   }
@@ -167,6 +171,8 @@ export interface VoiceLoopState {
 export type VoiceLoopEvent =
   | { type: "wave-click"; text: string }
   | { type: "enter-press"; text: string }
+  | { type: "inject-input"; text: string }
+  | { type: "external-turn"; text: string }
   | { type: "stream-phase"; hasAnswer: boolean }
   | { type: "turn-finished" }
   | { type: "set-continuous"; value: boolean }
@@ -178,7 +184,7 @@ export type VoiceEffect =
   | { type: "submit-text"; text: string }
   | { type: "schedule-barge-in"; delayMs: number }
   | { type: "interrupt-turn" }
-  | { type: "interrupt-and-submit"; text: string };
+  | { type: "inject-text"; text: string };
 
 export interface VoiceTransition {
   state: VoiceLoopState;
@@ -202,11 +208,7 @@ function unchanged(state: VoiceLoopState): VoiceTransition {
   return { state, effects: [] };
 }
 
-function submitTurn(
-  state: VoiceLoopState,
-  text: string,
-  interruptAndSend: boolean,
-): VoiceTransition {
+function submitTurn(state: VoiceLoopState, text: string): VoiceTransition {
   const trimmed = text.trim();
   if (!trimmed) return unchanged(state);
   const next: VoiceLoopState = {
@@ -215,15 +217,10 @@ function submitTurn(
     roundId: state.roundId + 1,
     submittedText: trimmed,
   };
-  const effects: VoiceEffect[] = interruptAndSend
-    ? [
-        { type: "interrupt-and-submit", text: trimmed },
-        { type: "schedule-barge-in", delayMs: VOICE_BARGE_IN_START_DELAY_MS },
-      ]
-    : [
-        { type: "submit-text", text: trimmed },
-        { type: "schedule-barge-in", delayMs: VOICE_BARGE_IN_START_DELAY_MS },
-      ];
+  const effects: VoiceEffect[] = [
+    { type: "submit-text", text: trimmed },
+    { type: "schedule-barge-in", delayMs: VOICE_BARGE_IN_START_DELAY_MS },
+  ];
   return { state: next, effects };
 }
 
@@ -235,7 +232,7 @@ export function transitionVoiceLoop(
     case "wave-click": {
       const text = event.text.trim();
       if (state.phase === "listening") {
-        if (text) return submitTurn(state, text, false);
+        if (text) return submitTurn(state, text);
         // No words yet: pause the microphone instead of throwing the user out
         // of voice mode. `continuous` is the Settings mode flag, so pausing
         // does not flip it.
@@ -245,7 +242,7 @@ export function transitionVoiceLoop(
         };
       }
       if (state.phase === "paused") {
-        if (text) return submitTurn(state, text, false);
+        if (text) return submitTurn(state, text);
         // Resuming keeps `state.continuous`: a Settings-off capsule pauses
         // again after this round.
         return {
@@ -253,8 +250,8 @@ export function transitionVoiceLoop(
           effects: [{ type: "restart-dictation", clearInput: true, delayMs: 0 }],
         };
       }
-      // thinking / responding — answer is interruptible.
-      if (text) return submitTurn(state, text, true);
+      // thinking / responding — clicking the wave stops the answer; spoken or
+      // typed words are additions to the running turn (`inject-input`).
       return {
         state: { ...state, phase: "listening", roundId: state.roundId + 1, continuous: state.continuous, submittedText: "" },
         effects: [
@@ -271,9 +268,38 @@ export function transitionVoiceLoop(
     case "enter-press": {
       const text = event.text.trim();
       if (state.phase === "listening" || state.phase === "paused") {
-        return text ? submitTurn(state, text, false) : unchanged(state);
+        return text ? submitTurn(state, text) : unchanged(state);
       }
-      return transitionVoiceLoop(state, { type: "wave-click", text });
+      // Model output: Enter adds the typed text to the running turn (the
+      // composer's 追加) — it never stops the answer; the wave button does.
+      return text ? transitionVoiceLoop(state, { type: "inject-input", text }) : unchanged(state);
+    }
+
+    // Words heard during model output (or typed and confirmed with Enter)
+    // become an addition to the running turn — like the composer's 追加. The
+    // state is untouched (same round, same prompt); only the `inject-text`
+    // effect runs, and the turn carries on.
+    case "inject-input": {
+      if (state.phase !== "thinking" && state.phase !== "responding") return unchanged(state);
+      const text = event.text.trim();
+      if (!text) return unchanged(state);
+      return { state, effects: [{ type: "inject-text", text }] };
+    }
+
+    // A turn started outside the capsule (an auto-sent prompt from the
+    // undelivered-injection fallback, a timer, …) becomes the capsule's output
+    // round so its status, panel and barge-in stay in step with the stream.
+    case "external-turn": {
+      if (state.phase !== "listening" && state.phase !== "paused") return unchanged(state);
+      return {
+        state: {
+          ...state,
+          phase: "thinking",
+          roundId: state.roundId + 1,
+          submittedText: event.text.trim(),
+        },
+        effects: [{ type: "schedule-barge-in", delayMs: VOICE_BARGE_IN_START_DELAY_MS }],
+      };
     }
 
     case "stream-phase": {

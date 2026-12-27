@@ -17,7 +17,7 @@ import {
 import { patchConfigSave } from "../configSave";
 import { FontAwesomeIcon, faSpinner } from "../icons";
 import { useI18n } from "../i18n";
-import type { Message } from "../types";
+import type { ChatInjection, Message } from "../types";
 import { currentGlassEffect } from "../utils/theme";
 import {
   DictationPauseWatcher,
@@ -30,6 +30,7 @@ import {
   isBargeInWorthy,
   isModelInitializing,
   meaningfulCharCount,
+  messagePlainText,
   thinkingStageForElapsed,
   transitionVoiceLoop,
   type VoiceEffect,
@@ -66,24 +67,27 @@ function sleep(ms: number): Promise<void> {
  * capsule and drives whichever dictation engine `voice_input.engine` picks:
  * the local SenseVoice engine (the transcript arrives as `asr-text` events)
  * or OS dictation (Windows Win+H, macOS startDictation:). Supports continuous
- * multi-turn listening, live thinking output with a ticking clock, and both
- * voice and manual interruption of the answer.
+ * multi-turn listening, live thinking output with a ticking clock, spoken or
+ * typed additions to the running turn (`inject-text`), and a stop button that
+ * interrupts the answer.
  */
 export function VoiceInputBar({
   messages,
   streaming,
   noticeText,
+  pendingInjections,
   onSendUser,
   onInterrupt,
-  onInterruptAndSend,
+  onInject,
   onClose,
 }: {
   messages: Message[];
   streaming: boolean;
   noticeText?: string | null;
+  pendingInjections: ChatInjection[];
   onSendUser: (text: string) => void | Promise<void>;
   onInterrupt: () => Promise<void> | void;
-  onInterruptAndSend: (text: string) => Promise<void> | void;
+  onInject: (text: string) => Promise<void> | void;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -114,6 +118,7 @@ export function VoiceInputBar({
   const turnClockRoundRef = useRef<number>(-1);
   const turnStartAtRef = useRef<number>(Date.now());
   const watcherRef = useRef<DictationPauseWatcher | null>(null);
+  const engineRef = useRef("local");
   const applyTransitionRef = useRef<(event: VoiceLoopEvent) => void>(() => {});
 
   if (!watcherRef.current) {
@@ -126,11 +131,11 @@ export function VoiceInputBar({
         return;
       }
       // Model output: more than one speech token, followed by the 2 s settle
-      // with no newer transcript, counts as new information — interrupt the
-      // turn and submit it as the next prompt.
+      // with no newer transcript, counts as new information — add it to the
+      // running turn (the composer's 追加) instead of stopping the answer.
       if ((phase === "thinking" || phase === "responding") && bargeInArmedRef.current) {
         if (isBargeInWorthy(text)) {
-          applyTransitionRef.current({ type: "wave-click", text });
+          applyTransitionRef.current({ type: "inject-input", text });
         } else {
           // A one-token blip is not new information; let later words re-arm.
           watcherRef.current?.reset();
@@ -140,6 +145,22 @@ export function VoiceInputBar({
   }
 
   const process = useMemo(() => extractLatestTurnProcess(messages), [messages]);
+  const lastUserText = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i].role === "user") return messagePlainText(messages[i].content).trim();
+    }
+    return "";
+  }, [messages]);
+  const visibleInjections = useMemo(() => {
+    const pendingIds = new Set(pendingInjections.map((item) => item.id));
+    const byId = new Map<string, ChatInjection>();
+    for (const item of [...(process?.injections ?? []), ...pendingInjections]) {
+      byId.set(item.id, item);
+    }
+    return [...byId.values()]
+      .sort((a, b) => a.created_at_ms - b.created_at_ms)
+      .map((item) => ({ item, pending: pendingIds.has(item.id) }));
+  }, [process, pendingInjections]);
   const isOutputPhase = loop.phase === "thinking" || loop.phase === "responding";
   // A finished turn keeps its process panel on screen — `turn-finished` holds
   // `submittedText` — until the next submit replaces it with the new prompt.
@@ -317,19 +338,23 @@ export function VoiceInputBar({
           break;
         }
 
-        case "interrupt-and-submit": {
-          watcherRef.current?.lock();
-          setBargeInArmed(false);
+        case "inject-text": {
+          // Added to the running turn instead of stopping it: clear the field,
+          // restart the local worker round so the already-spoken words are not
+          // transcribed again, and re-arm the settle watcher — the mic stays
+          // live for the next addition.
           setTextareaValue("");
-          try {
-            await stopVoiceDictation();
-          } catch {
-            /* keep sending */
+          watcherRef.current?.reset();
+          const injected = Promise.resolve(onInjectRef.current(effect.text)).catch(() => {});
+          if (dictationOnRef.current && engineRef.current !== "system") {
+            try {
+              await startVoiceDictation();
+            } catch {
+              /* keep the live dictation round */
+            }
           }
-          markDictationState(false);
-          if (roundId === loopRef.current.roundId || closingRef.current === false) {
-            await Promise.resolve(onInterruptAndSendRef.current(effect.text)).catch(() => {});
-          }
+          focusDictationField();
+          await injected;
           break;
         }
 
@@ -370,8 +395,8 @@ export function VoiceInputBar({
   onSendUserRef.current = onSendUser;
   const onInterruptRef = useRef(onInterrupt);
   onInterruptRef.current = onInterrupt;
-  const onInterruptAndSendRef = useRef(onInterruptAndSend);
-  onInterruptAndSendRef.current = onInterruptAndSend;
+  const onInjectRef = useRef(onInject);
+  onInjectRef.current = onInject;
 
   const applyTransition = (event: VoiceLoopEvent) => {
     if (closingRef.current) return;
@@ -433,6 +458,18 @@ export function VoiceInputBar({
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streaming, isOutputPhase, loop.roundId, Boolean(process?.answer?.trim())]);
+
+  // A turn started outside the capsule — typically the auto-sent prompt of an
+  // undelivered injection — becomes the capsule's output round so status,
+  // progress panel and barge-in stay in step instead of listening over it.
+  useEffect(() => {
+    if (!streaming) return;
+    const phase = loopRef.current.phase;
+    if (phase !== "listening" && phase !== "paused") return;
+    watcherRef.current?.lock();
+    applyTransitionRef.current({ type: "external-turn", text: lastUserText });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [streaming]);
 
   // Ticking clock for the thinking/answering header so silence never looks frozen.
   useEffect(() => {
@@ -564,6 +601,7 @@ export function VoiceInputBar({
     getConfig()
       .then((cfg) => {
         if (!alive) return;
+        engineRef.current = cfg.voice_input?.engine ?? "local";
         applyTransitionRef.current({
           type: "sync-continuous",
           value: cfg.voice_input?.continuous !== false,
@@ -658,18 +696,15 @@ export function VoiceInputBar({
         ? t("voiceInput.stagePlan")
         : t("voiceInput.stageDeep");
 
-  const waveAction =
-    loop.phase === "listening"
+  const waveAction = isOutputPhase
+    ? t("voiceInput.stopGenerating")
+    : loop.phase === "listening"
       ? inputText.trim()
         ? t("voiceInput.sendNow")
         : t("voiceInput.pauseListening")
-      : loop.phase === "paused"
-        ? inputText.trim()
-          ? t("voiceInput.sendNow")
-          : t("voiceInput.resumeListening")
-        : inputText.trim()
-          ? t("voiceInput.interruptSend")
-          : t("voiceInput.interruptListen");
+      : inputText.trim()
+        ? t("voiceInput.sendNow")
+        : t("voiceInput.resumeListening");
 
   const waveListeningStyle = loop.phase === "listening" || loop.phase === "paused";
 
@@ -739,7 +774,7 @@ export function VoiceInputBar({
             )}
             <span>{statusLabel}</span>
             {isOutputPhase && bargeInReady && (
-              <span className="voice-bar-barge-badge">{t("voiceInput.speakToInterrupt")}</span>
+              <span className="voice-bar-barge-badge">{t("voiceInput.speakToAdd")}</span>
             )}
           </div>
         </div>
@@ -773,6 +808,21 @@ export function VoiceInputBar({
       {showExpanded && (
         <div className="voice-bar-process-wrap">
           <div className="voice-bar-process" ref={scrollRef}>
+            {visibleInjections.length > 0 && (
+              <div className="voice-bar-injections">
+                <div className="voice-bar-step-label">{t("app.injections.title")}</div>
+                {visibleInjections.map(({ item, pending }) => (
+                  <div className="voice-bar-injection" key={item.id} title={item.text}>
+                    <span className="voice-bar-injection-text">{item.text}</span>
+                    {pending && (
+                      <span className="voice-bar-injection-state">
+                        {t("app.injections.queued")}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="voice-bar-thinking">
               <div className="voice-bar-thinking-head">
                 <span>{t("voiceInput.thinkingLabel")}</span>

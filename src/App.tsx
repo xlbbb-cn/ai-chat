@@ -4497,7 +4497,7 @@ export default function App() {
   );
 
   /**
-   * Push the composed text into the turn that is currently running.
+   * Push one piece of text into the turn that is currently running.
    *
    * It joins the model at the next request boundary (before the next tool
    * round or the final answer), which is the only place a turn can accept new
@@ -4505,33 +4505,43 @@ export default function App() {
    * accepts it (the reply ended in the meantime), the text is queued as a
    * normal next-turn message instead of being dropped.
    */
+  const injectText = useCallback(
+    async (rawText: string): Promise<boolean> => {
+      const text = rawText.trim();
+      if (!text || backupExporting) return false;
+
+      const item: ChatInjection = {
+        id: crypto.randomUUID(),
+        text,
+        created_at_ms: Date.now(),
+      };
+      pendingInjectionsRef.current = [...pendingInjectionsRef.current, item];
+      setPendingInjections(pendingInjectionsRef.current);
+
+      try {
+        const { accepted } = await injectUserMessage(sessionId, item.id, text);
+        if (accepted) return true;
+      } catch (err) {
+        console.error("Failed to inject mid-turn message", err);
+      }
+
+      // The turn had already made its last request: send it as the next turn.
+      pendingInjectionsRef.current = pendingInjectionsRef.current.filter(
+        (pending) => pending.id !== item.id
+      );
+      setPendingInjections(pendingInjectionsRef.current);
+      setPendingAutoPrompts((prev) => [...prev, { text, session_id: sessionId }]);
+      return false;
+    },
+    [sessionId, backupExporting]
+  );
+
   const appendInjection = useCallback(async () => {
     const text = input.trim();
     if (!text || !streaming || backupExporting) return;
-
-    const item: ChatInjection = {
-      id: crypto.randomUUID(),
-      text,
-      created_at_ms: Date.now(),
-    };
     setInput("");
-    pendingInjectionsRef.current = [...pendingInjectionsRef.current, item];
-    setPendingInjections(pendingInjectionsRef.current);
-
-    try {
-      const { accepted } = await injectUserMessage(sessionId, item.id, text);
-      if (accepted) return;
-    } catch (err) {
-      console.error("Failed to inject mid-turn message", err);
-    }
-
-    // The turn had already made its last request: send it as the next turn.
-    pendingInjectionsRef.current = pendingInjectionsRef.current.filter(
-      (pending) => pending.id !== item.id
-    );
-    setPendingInjections(pendingInjectionsRef.current);
-    setPendingAutoPrompts((prev) => [...prev, { text, session_id: sessionId }]);
-  }, [input, streaming, sessionId, backupExporting]);
+    await injectText(text);
+  }, [input, streaming, backupExporting, injectText]);
 
   /**
    * Turn-end flush: an injection still queued when the turn ended never
@@ -7394,9 +7404,18 @@ export default function App() {
     sendMessageRef.current(text, { voiceUser: true });
   }
 
-  async function handleVoiceInterruptAndSend(text: string) {
-    await stopStreaming();
-    sendMessageRef.current(text, { voiceUser: true });
+  // Speech heard while the assistant works adds to that turn instead of
+  // stopping it — the same injection channel the composer's 追加 uses (a
+  // background driver owns its own stream and takes the text directly). The
+  // capsule's stop button is what interrupts.
+  function handleVoiceInject(text: string) {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    if (driverVisible && visibleDriver) {
+      void visibleDriver.inject(trimmed);
+      return;
+    }
+    void injectText(trimmed);
   }
   return (
     <div className={`app-layout${voiceMode ? " is-voice-bar" : ""}`}>
@@ -7407,7 +7426,8 @@ export default function App() {
           noticeText={notice?.text ?? null}
           onSendUser={handleVoiceSendUser}
           onInterrupt={handleVoiceInterrupt}
-          onInterruptAndSend={handleVoiceInterruptAndSend}
+          onInject={handleVoiceInject}
+          pendingInjections={pendingInjections}
           onClose={() => setVoiceMode(false)}
         />
       )}
