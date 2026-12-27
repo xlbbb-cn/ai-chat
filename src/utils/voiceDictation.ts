@@ -67,6 +67,31 @@ export class DictationPauseWatcher {
   }
 }
 
+/**
+ * Speech characters — letters and digits in any script. The local SenseVoice
+ * decoder can hand back a lone `。` or `，` on a noise burst; punctuation and
+ * whitespace do not count as speech.
+ */
+export function meaningfulCharCount(text: string): number {
+  let count = 0;
+  for (const ch of text) {
+    if (/[\p{L}\p{N}]/u.test(ch)) count += 1;
+  }
+  return count;
+}
+
+/**
+ * Whether a local-engine transcript is speech enough to cut the answer off.
+ * Interim text is a re-decode of a buffer that is still growing and noise
+ * blips can produce a character or two, so an interim barge-in needs at least
+ * three speech characters; a finished VAD segment (`isFinal` — a real pause)
+ * needs one.
+ */
+export function isBargeInWorthy(text: string, isFinal: boolean): boolean {
+  const count = meaningfulCharCount(text);
+  return isFinal ? count >= 1 : count >= 3;
+}
+
 export function messagePlainText(content: MessageContent | undefined): string {
   if (!content) return "";
   if (typeof content === "string") return content;
@@ -257,7 +282,9 @@ export function transitionVoiceLoop(
             ...state,
             phase: "listening",
             roundId: state.roundId + 1,
-            submittedText: "",
+            // `submittedText` stays: the capsule keeps the finished turn's
+            // thinking / tools / answer panel on screen until the next submit
+            // replaces it — showExpanded in VoiceInputBar keys on it.
           },
           effects: [
             {

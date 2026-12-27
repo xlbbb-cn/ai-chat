@@ -1,0 +1,52 @@
+/**
+ * Local voice dictation (`crate::asr`): the SenseVoice model set on disk and
+ * the events the engine emits while the voice capsule listens.
+ */
+
+/** One file of the SenseVoice set (`<app_data>/env/asr/<name>`). */
+export interface AsrModelFileStatus {
+  name: string;
+  /** Expected size in bytes — checked on download and before every start. */
+  bytes: number;
+  ready: boolean;
+}
+
+/** `asr_model_status`: what the Settings row and the capsule show. */
+export interface AsrModelStatus {
+  /** Directory the files live in (and where the download writes them). */
+  dir: string;
+  /** Every file present with the expected size. */
+  installed: boolean;
+  /** Sum of the expected sizes — the download size in bytes. */
+  total_bytes: number;
+  files: AsrModelFileStatus[];
+  /** A download is running right now. */
+  downloading: boolean;
+  /** The engine thread is alive: the model is loaded (listening or paused). */
+  running: boolean;
+}
+
+/** `asr-text`: the transcript of the current listening round. */
+export interface AsrTextPayload {
+  /** Committed text of finished VAD segments plus the interim text. */
+  text: string;
+  /** A VAD segment boundary — `text` is complete for that utterance. */
+  is_final: boolean;
+}
+
+/** `asr-error`: the local engine cannot run (no microphone, model load failure). */
+export interface AsrErrorPayload {
+  message: string;
+}
+
+/** `asr-model-progress`: one chunk of one model file. */
+export interface AsrModelProgress {
+  file: string;
+  /** Bytes written for this file so far. */
+  downloaded: number;
+  /** Expected size of this file in bytes. */
+  total: number;
+  /** 0-based position of the file in the set, and the set's size. */
+  index: number;
+  count: number;
+}

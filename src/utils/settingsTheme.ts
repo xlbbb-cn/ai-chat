@@ -1,4 +1,4 @@
-import type { GlassEffect, Palette, VoiceConfig } from "../types";
+import type { GlassEffect, Palette, VoiceConfig, VoiceInputConfig } from "../types";
 import type { MessageKey } from "../i18n";
 
 export const PALETTES: { id: Palette; labelKey: MessageKey }[] = [
@@ -56,4 +56,30 @@ export const VOICE_MOOD_LABELS: Record<NonNullable<VoiceConfig["mood"]>, Message
   cheerful: "settings.system.voiceMoodCheerful",
   low: "settings.system.voiceMoodLow",
   focused: "settings.system.voiceMoodFocused",
+};
+
+/**
+ * SenseVoice language hints (Settings → System → 语音输入). `auto` lets the
+ * model decide from the audio; the rest pin one language, which helps short or
+ * noisy dictation.
+ */
+export const VOICE_INPUT_LANGUAGES: NonNullable<VoiceInputConfig["language"]>[] = [
+  "auto",
+  "zh",
+  "en",
+  "ja",
+  "ko",
+  "yue",
+];
+
+export const VOICE_INPUT_LANGUAGE_LABELS: Record<
+  NonNullable<VoiceInputConfig["language"]>,
+  MessageKey
+> = {
+  auto: "settings.voice.languageAuto",
+  zh: "settings.voice.languageZh",
+  en: "settings.voice.languageEn",
+  ja: "settings.voice.languageJa",
+  ko: "settings.voice.languageKo",
+  yue: "settings.voice.languageYue",
 };

@@ -82,8 +82,9 @@ src/                       # React 19 + TS frontend
                            # particle painter — running / thinking /
                            # background status lights)
                            # StartScreen (the boot veil)
-  components/VoiceInputBar.tsx # shrunk main-window voice capsule (Win/macOS): live system-
-                           # dictated textarea, auto-send on pause, expanding thinking /
+  components/VoiceInputBar.tsx # shrunk main-window voice capsule: live dictated textarea
+                           # (OS dictation typing, or `asr-text` events from the local
+                           # SenseVoice engine), auto-send on pause, expanding thinking /
                            # tool-action / streaming-answer panel, Esc or rabbit-face restore
   components/VoiceInputBar.css # capsule layout and `data-voice-bar` frame overrides (token-only)
   utils/figures.ts         # figure extraction from a reply: `svg` / `carve` /
@@ -113,7 +114,7 @@ src/                       # React 19 + TS frontend
 src-tauri/
   src/lib.rs               # module list, apply_config, menu actions, `run()` wiring
   src/config.rs            # AppConfig / ModelSettings / SecurityConfig / VoiceConfig /
-                           #   BackupConfig / WebDavTarget / ProviderProfile model,
+                           #   VoiceInputConfig / BackupConfig / WebDavTarget / ProviderProfile model,
                            #   AppConfig::endpoint_for (provider routing by model name)
   src/state.rs             # AppState, ConfirmState (per-conversation gate)
   src/window.rs            # single-instance probe, focus_main_window, create_main_window,
@@ -121,7 +122,16 @@ src-tauri/
   src/voice_input.rs       # voice bar geometry: saves normal frame bounds/maximized/fullscreen,
                            #   clears native backdrop + shadow, shrinks to 560×72 at work-area
                            #   top centre (24px margin), clamps growth height, restores on exit;
-                           #   tracks dictation active flag and calls `platform::*_dictation`
+                           #   `start_dictation` / `stop_dictation` dispatch `voice_input.engine`
+                           #   (local `crate::asr` vs `platform::*_dictation`), tracking which
+                           #   engine the open round is on
+  src/asr/                 # local voice dictation engine: SenseVoice-Small int8 + Silero VAD via
+                           #   sherpa-onnx in process. mod.rs = model file table (sizes + official
+                           #   URLs), `<app_data>/env/asr` paths, `ModelStatus`; download.rs =
+                           #   on-demand download (`.part` + size check, `asr-model-progress`);
+                           #   engine.rs = one thread owning the recognizer, VAD and cpal stream
+                           #   (Start/Stop/Shutdown commands; 200 ms interim re-decode, VAD
+                           #   segments → final text, `asr-text` / `asr-error`)
   src/platform/            # THE only home for platform-specific code — one folder per OS
                            #   (`macos/`, `windows/`, `linux/`, plus any other non-macOS,
                            #   non-Windows unix); only the active target's folder compiles.
@@ -180,8 +190,9 @@ src-tauri/
     import.rs            #   the Skills / Sub Agents import page's two commands
     mcp.rs agents.rs tools.rs workspace.rs update.rs figures.rs notify.rs
     security.rs
+    asr.rs                 #   `asr_model_status` / `asr_download_model`
     voice_input.rs         #   `enter_voice_bar` / `resize_voice_bar` / `exit_voice_bar` and
-                           #   `start_system_dictation` / `stop_system_dictation` forwarders
+                           #   `start_voice_dictation` / `stop_voice_dictation` forwarders
     off_ui.rs              #   `db()` — awaits a database command on the blocking
                            #     pool (a sync command runs on the main thread and
                            #     would freeze the window while it waits for the lock)

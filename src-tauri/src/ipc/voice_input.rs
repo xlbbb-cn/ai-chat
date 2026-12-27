@@ -21,12 +21,15 @@ pub(crate) fn exit_voice_bar(window: WebviewWindow) -> Result<Option<String>, St
     crate::voice_input::exit_voice_bar(window)
 }
 
+/// Open a listening round on the engine `voice_input.engine` names (local
+/// SenseVoice, or the OS dictation adapters).
 #[tauri::command]
-pub(crate) fn start_system_dictation(window: WebviewWindow) -> Result<(), String> {
-    crate::voice_input::start_system_dictation(window)
+pub(crate) fn start_voice_dictation(window: WebviewWindow) -> Result<(), String> {
+    crate::voice_input::start_dictation(window)
 }
 
+/// Close the listening round that `start_voice_dictation` opened.
 #[tauri::command]
-pub(crate) fn stop_system_dictation(window: WebviewWindow) -> Result<(), String> {
-    crate::voice_input::stop_system_dictation(window)
+pub(crate) fn stop_voice_dictation(window: WebviewWindow) -> Result<(), String> {
+    crate::voice_input::stop_dictation(window)
 }

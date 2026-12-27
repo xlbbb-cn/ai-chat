@@ -82,6 +82,15 @@ flate2 = "1"
 # by this crate (a library, not a CLI — see its README) and then inlined into
 # the prompt as text.
 pdf2md-rs = { path = "src/utils/pdf2md-rs" }
+# Local voice dictation (`asr/`): SenseVoice-Small int8 ONNX + Silero VAD run
+# in-process through the official sherpa-onnx Rust bindings, with `cpal` for
+# cross-platform microphone capture (WASAPI / CoreAudio / ALSA). Default static
+# linkage: `sherpa-onnx-sys`'s build script downloads the matching prebuilt
+# `-lib` archive from the k2-fsa/sherpa-onnx GitHub release once into
+# `target/sherpa-onnx-prebuilt/`; a restricted network can drop the same
+# archive into a directory and point `SHERPA_ONNX_ARCHIVE_DIR` at it.
+sherpa-onnx = "2.0.4"
+cpal = "0.18"
 
 [dev-dependencies]
 # The PDF mention command is tested against a real PDF generated on the fly.

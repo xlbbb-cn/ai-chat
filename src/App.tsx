@@ -837,8 +837,6 @@ export default function App() {
     invalidateWorkspaceFiles();
   }, [subWorkspaceScope, invalidateWorkspaceFiles]);
   const [streaming, setStreaming] = useState(false);
-  const streamingRef = useRef(streaming);
-  streamingRef.current = streaming;
   /**
    * The empty-state smiley's silent maintenance pass. `running` is driven by
    * `evolution-maintenance-state` (and restored by `get_..._state` after a
@@ -935,6 +933,12 @@ export default function App() {
   const [sidebar, setSidebar] = useState<Sidebar>(null);
   const [voiceMode, setVoiceMode] = useState(false);
   const voiceStartingRef = useRef(false);
+  /**
+   * `config.voice_input.enabled` — the Settings → Voice master switch. Off
+   * hides the titlebar microphone entry (TitleBar renders it only while it
+   * gets `onStartVoice`). Read once at startup; a Settings save refreshes it.
+   */
+  const [voiceInputEnabled, setVoiceInputEnabled] = useState(true);
   const [activeSkillIds, setActiveSkillIds] = useState<string[]>([]);
   /**
    * Per-workspace skill status (`<workspace>/.data/skills.status`): the
@@ -1538,6 +1542,14 @@ export default function App() {
       preloadKatex().catch((err) => console.warn("[startup] katex preload failed", err));
     }, 1000);
     return () => window.clearTimeout(timer);
+  }, []);
+
+  // The voice master switch is a config value, not per-window state: read it
+  // once so the titlebar microphone entry is right from the first frame.
+  useEffect(() => {
+    getConfig()
+      .then((cfg) => setVoiceInputEnabled(cfg.voice_input?.enabled !== false))
+      .catch(console.error);
   }, []);
 
   // The sidebar panels are lazy chunks (the `lazy()` calls above); prefetch
@@ -6296,7 +6308,7 @@ export default function App() {
     resetConversation();
   }
   async function handleStartVoice() {
-    if (voiceMode || voiceStartingRef.current) return;
+    if (voiceMode || voiceStartingRef.current || !voiceInputEnabled) return;
     voiceStartingRef.current = true;
     try {
       closeSidebar();
@@ -7405,7 +7417,9 @@ export default function App() {
         turnStartedAt={turnStartedAt}
         now={timerTick}
         onBeforeWorkspaceSwitch={closeSidebar}
-        onStartVoice={() => { void handleStartVoice(); }}
+        onStartVoice={
+          voiceInputEnabled ? () => { void handleStartVoice(); } : undefined
+        }
       />
       {markdownEditorOpen && (
         <Portal>
@@ -7536,6 +7550,7 @@ export default function App() {
                 });
               }}
               onConfigSaved={(cfg) => {
+                setVoiceInputEnabled(cfg.voice_input?.enabled !== false);
                 const catalog = Array.from(new Set([...(cfg.model_catalog ?? []), cfg.model].filter(Boolean)));
                 setAvailableModels(catalog.length > 0 ? catalog : ["gpt-4o-mini"]);
                 setSelectedModel(cfg.model || "gpt-4o-mini");

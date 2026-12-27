@@ -101,6 +101,7 @@ export const SETTINGS_SECTIONS: { id: string; labelKey: MessageKey }[] = [
   { id: "api", labelKey: "settings.sections.api" },
   { id: "security", labelKey: "settings.sections.security" },
   { id: "system", labelKey: "settings.sections.system" },
+  { id: "voice", labelKey: "settings.sections.voice" },
   { id: "advanced", labelKey: "settings.sections.advanced" },
   { id: "backup", labelKey: "settings.sections.backup" },
   { id: "run", labelKey: "settings.sections.run" },

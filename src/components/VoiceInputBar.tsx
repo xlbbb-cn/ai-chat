@@ -1,10 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
   enterVoiceBar,
   exitVoiceBar,
+  onAsrError,
+  onAsrText,
   resizeVoiceBar,
-  startSystemDictation,
-  stopSystemDictation,
+  startVoiceDictation,
+  stopVoiceDictation,
 } from "../api";
 import { FontAwesomeIcon, faSpinner } from "../icons";
 import { useI18n } from "../i18n";
@@ -17,6 +20,7 @@ import {
   VOICE_TURN_START_GRACE_MS,
   extractLatestTurnProcess,
   initialVoiceLoopState,
+  isBargeInWorthy,
   thinkingStageForElapsed,
   transitionVoiceLoop,
   type VoiceEffect,
@@ -50,9 +54,11 @@ function sleep(ms: number): Promise<void> {
 
 /**
  * Main-window voice mode: the real window shrinks into this top-centred
- * capsule and drives OS dictation (Windows Win+H, macOS startDictation:).
- * Supports continuous multi-turn listening, live thinking output with a
- * ticking clock, and both voice and manual interruption of the answer.
+ * capsule and drives whichever dictation engine `voice_input.engine` picks:
+ * the local SenseVoice engine (the transcript arrives as `asr-text` events)
+ * or OS dictation (Windows Win+H, macOS startDictation:). Supports continuous
+ * multi-turn listening, live thinking output with a ticking clock, and both
+ * voice and manual interruption of the answer.
  */
 export function VoiceInputBar({
   messages,
@@ -112,8 +118,9 @@ export function VoiceInputBar({
 
   const process = useMemo(() => extractLatestTurnProcess(messages), [messages]);
   const isOutputPhase = loop.phase === "thinking" || loop.phase === "responding";
-  const showExpanded =
-    isOutputPhase || (loop.phase === "paused" && loop.submittedText.length > 0);
+  // A finished turn keeps its process panel on screen — `turn-finished` holds
+  // `submittedText` — until the next submit replaces it with the new prompt.
+  const showExpanded = isOutputPhase || loop.submittedText.length > 0;
 
   const later = (fn: () => void, ms: number) => {
     const id = setTimeout(() => {
@@ -177,7 +184,7 @@ export function VoiceInputBar({
     if (dictationOnRef.current || freshSession) {
       if (dictationOnRef.current) {
         try {
-          await stopSystemDictation();
+          await stopVoiceDictation();
         } catch {
           /* best effort */
         }
@@ -190,7 +197,7 @@ export function VoiceInputBar({
 
     if (closingRef.current || roundId !== loopRef.current.roundId) return;
     try {
-      await startSystemDictation();
+      await startVoiceDictation();
     } catch (err) {
       markDictationState(false);
       if (roundId === loopRef.current.roundId) setLocalError(String(err));
@@ -225,7 +232,7 @@ export function VoiceInputBar({
           watcherRef.current?.lock();
           setBargeInArmed(false);
           try {
-            await stopSystemDictation();
+            await stopVoiceDictation();
           } catch {
             /* keep restoring state */
           }
@@ -238,7 +245,7 @@ export function VoiceInputBar({
           setBargeInArmed(false);
           setTextareaValue("");
           try {
-            await stopSystemDictation();
+            await stopVoiceDictation();
           } catch {
             /* keep sending text */
           }
@@ -253,7 +260,7 @@ export function VoiceInputBar({
           setBargeInArmed(false);
           setTextareaValue("");
           try {
-            await stopSystemDictation();
+            await stopVoiceDictation();
           } catch {
             /* keep sending */
           }
@@ -452,7 +459,7 @@ export function VoiceInputBar({
     watcherRef.current?.lock();
     setBargeInArmed(false);
     try {
-      await stopSystemDictation().catch(() => {});
+      await stopVoiceDictation().catch(() => {});
       dictationOnRef.current = false;
       textareaRef.current?.blur();
       const kind = await exitVoiceBar().catch(() => null);
@@ -495,6 +502,52 @@ export function VoiceInputBar({
       applyTransitionRef.current({ type: "barge-in-speech" });
     }
   };
+
+  // Local engine (`crate::asr`): the transcript arrives as events instead of
+  // the OS typing into the focused textarea — write it in the way a keystroke
+  // would. `asr-text` carries the whole round transcript (committed segments
+  // plus interim text), so the value is replaced, not appended. Events that
+  // land after a submit are dropped unless the round is listening or armed
+  // for barge-in.
+  useEffect(() => {
+    let cancelled = false;
+    let unlistenText: UnlistenFn | undefined;
+    let unlistenError: UnlistenFn | undefined;
+    void onAsrText((payload) => {
+      if (cancelled || closingRef.current) return;
+      const phase = loopRef.current.phase;
+      const listening = phase === "listening";
+      if (!listening) {
+        // Barge-in gate: only clearly-speech text may cut the answer off — a
+        // noise blip decoded into a character or two must not (interim text
+        // needs three speech characters, a finished VAD segment one).
+        const armed =
+          (phase === "thinking" || phase === "responding") && bargeInArmedRef.current;
+        if (!armed || !isBargeInWorthy(payload.text, payload.is_final)) return;
+      }
+      const el = textareaRef.current;
+      if (!el) return;
+      el.value = payload.text;
+      autoSizeTextarea(el);
+      handleTranscriptChange(payload.text);
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenText = fn;
+    });
+    void onAsrError((payload) => {
+      if (cancelled || closingRef.current) return;
+      setLocalError(payload.message);
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenError = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlistenText?.();
+      unlistenError?.();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const activeTool = process?.toolCalls.some(
     (tc) => tc.status === "running" || tc.status === "queued" || tc.status === "waiting",

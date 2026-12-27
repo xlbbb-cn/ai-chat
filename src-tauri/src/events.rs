@@ -612,6 +612,47 @@ pub struct McpServersChanged {
     pub definition_path: String,
 }
 
+// ─── Voice input (local SenseVoice dictation) ───────────────────────────────
+
+/// One transcription step from the local dictation engine (`crate::asr`).
+/// `text` is the whole transcript of the listening round so far — what the
+/// earlier VAD segment boundaries committed plus the interim text of the
+/// sentence being spoken. `is_final` marks a segment boundary (a pause, or the
+/// 8 s VAD cap), when `text` stops changing for that utterance.
+pub const ASR_TEXT: &str = "asr-text";
+/// The engine could not start or died mid-session (no microphone, model load
+/// failure, device unplugged). The capsule shows `message`; the next `start`
+/// retries from scratch.
+pub const ASR_ERROR: &str = "asr-error";
+/// Byte progress of the on-demand model download: one event per chunk, naming
+/// the file and where the three-file set stands overall.
+pub const ASR_MODEL_PROGRESS: &str = "asr-model-progress";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AsrText {
+    pub text: String,
+    pub is_final: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AsrError {
+    pub message: String,
+}
+
+/// Payload of [`ASR_MODEL_PROGRESS`].
+#[derive(Debug, Clone, Serialize)]
+pub struct AsrModelProgress {
+    /// File being written (`model.int8.onnx` / `tokens.txt` / `silero_vad.onnx`).
+    pub file: String,
+    /// Bytes written for this file so far.
+    pub downloaded: u64,
+    /// Expected byte size of this file.
+    pub total: u64,
+    /// 0-based position of the file in the set, and the set's size.
+    pub index: u32,
+    pub count: u32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -675,10 +716,13 @@ mod tests {
             MARKDOWN_EDIT_ERROR,
             NOTIFY_SHOW,
             MCP_SERVERS_CHANGED,
+            ASR_TEXT,
+            ASR_ERROR,
+            ASR_MODEL_PROGRESS,
         ];
         let unique: std::collections::HashSet<_> = names.iter().collect();
         assert_eq!(unique.len(), names.len(), "duplicate event name");
-        assert_eq!(names.len(), 53);
+        assert_eq!(names.len(), 56);
     }
 
     #[test]

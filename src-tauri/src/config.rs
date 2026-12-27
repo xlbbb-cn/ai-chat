@@ -156,6 +156,75 @@ impl VoiceConfig {
     }
 }
 
+/// Local voice dictation (Settings → System → 语音输入).
+///
+/// Picks the voice capsule's engine: `local` runs SenseVoice-Small int8
+/// through sherpa-onnx inside this process (`crate::asr`), `system` drives the
+/// OS dictation adapters (Windows `Win+H`, macOS `startDictation:`). Values are
+/// ids, not free text, so a hand-edited `config.json` falls back instead of
+/// failing to parse; [`VoiceInputConfig::normalize`] enforces that on every
+/// write and the readers trust it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VoiceInputConfig {
+    /// Master switch (Settings → Voice): off hides the titlebar microphone
+    /// entry and refuses to open the capsule or start a dictation round.
+    #[serde(default = "crate::update::default_true")]
+    pub enabled: bool,
+    /// `local` (default) or `system`.
+    #[serde(default = "default_voice_input_engine")]
+    pub engine: String,
+    /// SenseVoice language hint: `auto` (default) or one of `zh`, `en`, `ja`,
+    /// `ko`, `yue` — anything else is normalised back to `auto`.
+    #[serde(default = "default_voice_input_language")]
+    pub language: String,
+    /// Inverse text normalization (punctuation, numbers) inside SenseVoice.
+    #[serde(default = "crate::update::default_true")]
+    pub use_itn: bool,
+    /// Inference threads for the recognizer, clamped to `1..=8` (2 default).
+    #[serde(default = "default_voice_input_threads")]
+    pub num_threads: u32,
+}
+
+fn default_voice_input_engine() -> String {
+    "local".into()
+}
+
+fn default_voice_input_language() -> String {
+    "auto".into()
+}
+
+fn default_voice_input_threads() -> u32 {
+    2
+}
+
+impl Default for VoiceInputConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            engine: default_voice_input_engine(),
+            language: default_voice_input_language(),
+            use_itn: true,
+            num_threads: default_voice_input_threads(),
+        }
+    }
+}
+
+impl VoiceInputConfig {
+    pub(crate) fn normalize(&mut self) {
+        let engine = self.engine.trim().to_ascii_lowercase();
+        self.engine = match engine.as_str() {
+            "local" | "system" => engine,
+            _ => "local".into(),
+        };
+        let language = self.language.trim().to_ascii_lowercase();
+        self.language = match language.as_str() {
+            "zh" | "en" | "ja" | "ko" | "yue" => language,
+            _ => "auto".into(),
+        };
+        self.num_threads = self.num_threads.clamp(1, 8);
+    }
+}
+
 /// Injection checks (Settings → Security).
 ///
 /// The probe itself (an endpoint that silently rewrites the prompt) is a
@@ -471,6 +540,9 @@ pub struct AppConfig {
     /// conversation carry the most weight.
     #[serde(default)]
     pub voice: VoiceConfig,
+    /// Voice input engine for the titlebar capsule (Settings → System).
+    #[serde(default)]
+    pub voice_input: VoiceInputConfig,
     #[serde(default)]
     pub selected_tools: Vec<String>,
     #[serde(default)]
@@ -701,6 +773,7 @@ impl Default for AppConfig {
             providers: Vec::new(),
             system_message: String::new(),
             voice: VoiceConfig::default(),
+            voice_input: VoiceInputConfig::default(),
             selected_tools: vec![],
             self_evolution_mode: false,
             plugins_enabled: false,
@@ -1071,6 +1144,42 @@ mod tests {
         voice.normalize();
         assert_eq!(voice.intensity, "natural");
         assert_eq!(voice.mood, "cheerful");
+    }
+
+    /// The local SenseVoice engine is the default, so a config written before
+    /// `voice_input` existed gains the block on parse; unknown ids fall back
+    /// here instead of reaching the recognizer.
+    #[test]
+    fn voice_input_defaults_local_and_normalizes_unknown_ids() {
+        let legacy: AppConfig = serde_json::from_str(
+            r#"{"api_base_url":"http://localhost/v1","api_key":"","model":"m"}"#,
+        )
+        .expect("a config without `voice_input` still parses");
+        assert!(legacy.voice_input.enabled);
+        assert_eq!(legacy.voice_input.engine, "local");
+        assert_eq!(legacy.voice_input.language, "auto");
+        assert!(legacy.voice_input.use_itn);
+        assert_eq!(legacy.voice_input.num_threads, 2);
+
+        let mut input = VoiceInputConfig {
+            enabled: false,
+            engine: " SYSTEM ".into(),
+            language: " ZH ".into(),
+            use_itn: false,
+            num_threads: 0,
+        };
+        input.normalize();
+        assert_eq!(input.engine, "system");
+        assert_eq!(input.language, "zh");
+        assert_eq!(input.num_threads, 1);
+
+        input.engine = "whisper".into();
+        input.language = "fr".into();
+        input.num_threads = 99;
+        input.normalize();
+        assert_eq!(input.engine, "local");
+        assert_eq!(input.language, "auto");
+        assert_eq!(input.num_threads, 8);
     }
 
     /// Self-evolution mode owns `file_actions` and `memory`: the assistant

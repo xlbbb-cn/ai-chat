@@ -31,6 +31,7 @@ use window::{
 };
 pub(crate) use window::set_window_vibrancy;
 pub mod agents;
+mod asr;
 mod background;
 mod backup;
 mod db;
@@ -354,6 +355,7 @@ pub(crate) fn apply_config(
     // Tier / mood ids this build has no words for fall back here, so the
     // prompt renderer never has to guess.
     config.voice.normalize();
+    config.voice_input.normalize();
 
     // The workspace history lives in the persisted config, so the resolved
     // path must be recorded *before* the file is written. Resolving it here
@@ -495,6 +497,7 @@ pub(crate) fn get_config(state: State<'_, AppState>) -> AppConfig {
     // A value written by an older build must not reach the UI either.
     config.normalize_removed_palette();
     config.voice.normalize();
+    config.voice_input.normalize();
     config
 }
 
@@ -1185,6 +1188,7 @@ pub fn run() {
             let removed_palette = config.palette.as_deref() == Some("sakura");
             config.normalize_removed_palette();
             config.voice.normalize();
+            config.voice_input.normalize();
             // Frosted glass became opt-in: the default is now `off` — the opaque
             // "faux glass" band, no `backdrop-filter`, no native backdrop (see
             // docs/agents/interface-design.md, "Frosted glass"). A profile that
@@ -1680,12 +1684,16 @@ pub fn run() {
             ipc::app::app_export_pdf,
             ipc::app::save_markdown_file,
             ipc::app::set_window_vibrancy,
-            // Voice input bar (Windows Win+H / macOS startDictation:).
+            // Voice input bar (local SenseVoice engine, or OS dictation:
+            // Windows Win+H / macOS startDictation:).
             ipc::voice_input::enter_voice_bar,
             ipc::voice_input::resize_voice_bar,
             ipc::voice_input::exit_voice_bar,
-            ipc::voice_input::start_system_dictation,
-            ipc::voice_input::stop_system_dictation,
+            ipc::voice_input::start_voice_dictation,
+            ipc::voice_input::stop_voice_dictation,
+            // Local ASR model: status + on-demand download (≈230 MB, official URLs).
+            ipc::asr::asr_model_status,
+            ipc::asr::asr_download_model,
             ipc::app::get_instance_info,
             ipc::app::is_debug_build,
             // Chat background photo (app-data `backgrounds/`).

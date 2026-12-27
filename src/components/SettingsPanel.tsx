@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from "react";
-import { backupAutoStatus, backupList, backupRestoreRemote, backupRunNow, backupTestConnection, clearChatBackground, clearLogs, compactDatabase, fetchModels, fetchModelMetadata, getAppVersion, getConfig, getInstanceInfo, isDebugBuild, providerAdapterIds, readSoul, saveConfig, saveSoul, setChatBackground, useDefaultChatBackground, type AutoBackupStatus, type BackupFileInfo } from "../api";
-import type { AppConfig, BackupConfig, GlassEffect, ModelMetadata, Palette, ProviderProfile, RequestHeader, VoiceConfig, WebDavTarget } from "../types";
+import { asrModelStatus, backupAutoStatus, backupList, backupRestoreRemote, backupRunNow, backupTestConnection, clearChatBackground, clearLogs, compactDatabase, downloadAsrModel, fetchModels, fetchModelMetadata, getAppVersion, getConfig, getInstanceInfo, isDebugBuild, onAsrModelProgress, providerAdapterIds, readSoul, saveConfig, saveSoul, setChatBackground, useDefaultChatBackground, type AutoBackupStatus, type BackupFileInfo } from "../api";
+import type { AppConfig, AsrModelProgress, AsrModelStatus, BackupConfig, GlassEffect, ModelMetadata, Palette, ProviderProfile, RequestHeader, VoiceConfig, VoiceInputConfig, WebDavTarget } from "../types";
 import { CAPABILITY_FLAGS, EXTERNAL_LINKS, SETTINGS_SECTIONS, defaultConfig, formatTokenCount, mergeModels, normalizeConversationHeader, normalizeCustomHeaders, openExternalUrl, parseLimitInput, updateModelSettings, withSelfEvolutionTools } from "../utils/settingsModels";
-import { CHAT_BACKGROUND_EXTENSIONS, GLASS_LEVELS, PALETTES, VOICE_INTENSITIES, VOICE_INTENSITY_LABELS, VOICE_MOODS, VOICE_MOOD_LABELS } from "../utils/settingsTheme";
+import { CHAT_BACKGROUND_EXTENSIONS, GLASS_LEVELS, PALETTES, VOICE_INPUT_LANGUAGES, VOICE_INPUT_LANGUAGE_LABELS, VOICE_INTENSITIES, VOICE_INTENSITY_LABELS, VOICE_MOODS, VOICE_MOOD_LABELS } from "../utils/settingsTheme";
 import { LOCALE_LABELS, LOCALES, useI18n, type Locale } from "../i18n";
 import { matchModelCatalog } from "../utils/modelMetadata";
 import { formatBytes } from "../utils/format";
@@ -50,6 +50,12 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
   const voice = config.voice ?? {};
   const patchVoice = (patch: Partial<VoiceConfig>) =>
     setConfig((prev) => ({ ...prev, voice: { ...(prev.voice ?? {}), ...patch } }));
+  // Voice input engine for the titlebar capsule (`config.voice_input`):
+  // `local` = SenseVoice in process, `system` = the OS dictation adapters.
+  // Missing on an old `config.json`; every read falls back to `local` / `auto`.
+  const voiceInput = config.voice_input ?? {};
+  const patchVoiceInput = (patch: Partial<VoiceInputConfig>) =>
+    setConfig((prev) => ({ ...prev, voice_input: { ...(prev.voice_input ?? {}), ...patch } }));
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   /**
@@ -378,6 +384,61 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // SenseVoice model set (Settings → System → 语音输入): status read once on
+  // mount, byte progress streamed in while the on-demand download runs.
+  const [asrStatus, setAsrStatus] = useState<AsrModelStatus | null>(null);
+  const [asrProgress, setAsrProgress] = useState<AsrModelProgress | null>(null);
+  const [asrDownloading, setAsrDownloading] = useState(false);
+  const [asrDownloadError, setAsrDownloadError] = useState<string | null>(null);
+
+  async function refreshAsrStatus() {
+    try {
+      setAsrStatus(await asrModelStatus());
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
+  useEffect(() => {
+    void refreshAsrStatus();
+    const unlisten = onAsrModelProgress((payload) => setAsrProgress(payload));
+    return () => {
+      unlisten.then((fn) => fn()).catch(console.error);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function startAsrDownload() {
+    if (asrDownloading) return;
+    setAsrDownloadError(null);
+    setAsrDownloading(true);
+    try {
+      await downloadAsrModel();
+      await refreshAsrStatus();
+    } catch (err) {
+      setAsrDownloadError(String(err));
+    } finally {
+      setAsrDownloading(false);
+      setAsrProgress(null);
+    }
+  }
+
+  /** Bytes of the whole set written so far — progress crosses the three files. */
+  const asrOverall = (() => {
+    if (!asrStatus || !asrProgress) return null;
+    let done = 0;
+    for (const file of asrStatus.files) {
+      if (file.name === asrProgress.file) break;
+      done += file.bytes;
+    }
+    done += asrProgress.downloaded;
+    return { done, total: asrStatus.total_bytes };
+  })();
+  const asrPercent =
+    asrOverall && asrOverall.total > 0
+      ? Math.min(100, Math.round((asrOverall.done / asrOverall.total) * 100))
+      : 0;
 
   // ── Provider profiles + adapter override (Settings → API) ─────────────────
   const [providerBusy, setProviderBusy] = useState<string | null>(null);
@@ -1409,6 +1470,118 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                     />
                     <small className="settings-field-hint">{t("settings.system.soulHint")}</small>
                   </div>
+                </>
+              )}
+            </div>
+          </section>
+
+          <section id="settings-section-voice" className="settings-section">
+            <div className="settings-section-head">
+              <h3>{t("settings.voice.title")}</h3>
+              <p>{t("settings.voice.subtitle")}</p>
+            </div>
+            <div className="settings-section-body">
+              {/* Master switch: off hides the titlebar microphone entry (App
+                  passes no `onStartVoice`) and `enter_voice_bar` refuses. */}
+              <label className="settings-checkbox">
+                <input
+                  type="checkbox"
+                  checked={voiceInput.enabled ?? true}
+                  onChange={(e) => patchVoiceInput({ enabled: e.target.checked })}
+                />
+                <div className="settings-checkbox-copy">
+                  <span>{t("settings.voice.enabled")}</span>
+                  <small>{t("settings.voice.enabledHint")}</small>
+                </div>
+              </label>
+
+              {(voiceInput.enabled ?? true) && (
+                <>
+                  {/* The local engine runs SenseVoice from the files under
+                      `<app_data>/env/asr/` (downloaded on demand from the
+                      official URLs); `system` drives the OS dictation adapters
+                      (Windows Win+H / macOS startDictation:). */}
+                  <div className="settings-field-grid">
+                    <label className="settings-field-row settings-field-row-stacked">
+                      <span className="settings-field-label">{t("settings.voice.engine")}</span>
+                      <Dropdown
+                        label={t("settings.voice.engine")}
+                        compact
+                        value={voiceInput.engine ?? "local"}
+                        onChange={(engine) =>
+                          patchVoiceInput({ engine: engine as VoiceInputConfig["engine"] })
+                        }
+                        options={[
+                          { value: "local", label: t("settings.voice.engineLocal") },
+                          { value: "system", label: t("settings.voice.engineSystem") },
+                        ]}
+                      />
+                    </label>
+                    <label className="settings-field-row settings-field-row-stacked">
+                      <span className="settings-field-label">{t("settings.voice.language")}</span>
+                      <Dropdown
+                        label={t("settings.voice.language")}
+                        compact
+                        disabled={(voiceInput.engine ?? "local") !== "local"}
+                        value={voiceInput.language ?? "auto"}
+                        onChange={(language) =>
+                          patchVoiceInput({ language: language as VoiceInputConfig["language"] })
+                        }
+                        options={VOICE_INPUT_LANGUAGES.map((id) => ({
+                          value: id,
+                          label: t(VOICE_INPUT_LANGUAGE_LABELS[id]),
+                        }))}
+                      />
+                    </label>
+                  </div>
+                  {(voiceInput.engine ?? "local") === "local" && (
+                    <>
+                      <label className="settings-checkbox">
+                        <input
+                          type="checkbox"
+                          checked={voiceInput.use_itn ?? true}
+                          onChange={(e) => patchVoiceInput({ use_itn: e.target.checked })}
+                        />
+                        <div className="settings-checkbox-copy">
+                          <span>{t("settings.voice.itn")}</span>
+                          <small>{t("settings.voice.itnHint")}</small>
+                        </div>
+                      </label>
+                      <div className="settings-field-row settings-field-row-stacked">
+                        <span className="settings-field-label">{t("settings.voice.model")}</span>
+                        <small className="settings-field-hint" title={asrStatus?.dir}>
+                          {asrStatus?.installed
+                            ? t("settings.voice.modelInstalled", {
+                                size: formatBytes(asrStatus.total_bytes),
+                              })
+                            : t("settings.voice.modelMissing", {
+                                size: formatBytes(asrStatus?.total_bytes ?? 0),
+                              })}
+                          {asrStatus?.dir ? ` · ${asrStatus.dir}` : ""}
+                        </small>
+                        {asrDownloading || asrStatus?.downloading ? (
+                          <small className="settings-field-hint">
+                            {t("settings.voice.downloading", { percent: asrPercent })}
+                          </small>
+                        ) : !asrStatus?.installed ? (
+                          <div>
+                            <button
+                              type="button"
+                              className="inline-edit-btn"
+                              onClick={() => void startAsrDownload()}
+                            >
+                              {t("settings.voice.download")}
+                            </button>
+                          </div>
+                        ) : null}
+                        {asrDownloadError && (
+                          <div className="settings-error">
+                            {t("settings.voice.downloadError", { error: asrDownloadError })}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
                 </>
               )}
             </div>

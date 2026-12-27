@@ -15,3 +15,4 @@ export type * from "./types/mcp";
 export type * from "./types/plugins";
 export type * from "./types/agents";
 export type * from "./types/import";
+export type * from "./types/voice";

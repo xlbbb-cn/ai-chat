@@ -1,11 +1,15 @@
 //! Main-window geometry and state for the titlebar voice input capsule.
 //!
-//! Platform speech adapters live under `crate::platform` (`dictation.rs`):
-//! Windows drives the OS voice-typing chord (`Win+H`), macOS dispatches AppKit's
-//! `startDictation:` action. Both leave recognition to the OS and type into the
-//! capsule's focused textarea. Only Windows and macOS are supported.
+//! The capsule drives whichever dictation engine `voice_input.engine` picks
+//! (`crate::config::VoiceInputConfig`): `local` is the in-process SenseVoice
+//! engine in `crate::asr` (works on every platform cpal has an input device
+//! for), `system` is the OS dictation adapters under `crate::platform`
+//! (`dictation.rs`) — Windows drives the OS voice-typing chord (`Win+H`),
+//! macOS dispatches AppKit's `startDictation:` action, both leaving
+//! recognition to the OS and typing into the capsule's focused textarea
+//! (Windows and macOS only). This module owns the window geometry and the
+//! engine switch; it never speaks to a model itself.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tauri::{Manager, PhysicalPosition, PhysicalSize, Position, Size, WebviewWindow};
 
@@ -20,7 +24,37 @@ pub(crate) const MAIN_MIN_WIDTH: f64 = 800.0;
 pub(crate) const MAIN_MIN_HEIGHT: f64 = 500.0;
 
 static SAVED_GEOMETRY: OnceLock<Mutex<Option<SavedGeometry>>> = OnceLock::new();
-static DICTATION_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Which engine the open listening round is running: `stop` has to stay
+/// symmetric with whichever `start` opened it, even when the setting changed
+/// in between.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ActiveDictation {
+    Off,
+    System,
+    Local,
+}
+
+static ACTIVE_DICTATION: OnceLock<Mutex<ActiveDictation>> = OnceLock::new();
+
+fn active_slot() -> &'static Mutex<ActiveDictation> {
+    ACTIVE_DICTATION.get_or_init(|| Mutex::new(ActiveDictation::Off))
+}
+
+/// The configured voice input block — already normalised by
+/// `VoiceInputConfig::normalize`.
+fn voice_input_config(window: &WebviewWindow) -> crate::config::VoiceInputConfig {
+    window
+        .app_handle()
+        .try_state::<crate::state::AppState>()
+        .map(|state| crate::util::lock_recover(&state.config).voice_input.clone())
+        .unwrap_or_default()
+}
+
+/// The configured engine — anything that is not `system` means the local one.
+fn voice_engine(window: &WebviewWindow) -> String {
+    voice_input_config(window).engine
+}
 
 struct SavedGeometry {
     outer_position: PhysicalPosition<i32>,
@@ -95,7 +129,14 @@ pub(crate) fn enter_voice_bar(
     glass_level: String,
     dark: bool,
 ) -> Result<(), String> {
-    if !crate::platform::dictation_supported() {
+    // The master switch (Settings → Voice) hides the titlebar entry; the
+    // command refuses too, in case a stale window still asks.
+    if !voice_input_config(&window).enabled {
+        return Err("语音输入已在 设置 → 语音 中关闭".to_string());
+    }
+    // The OS adapters exist on Windows and macOS only; the local engine runs
+    // wherever cpal finds an input device.
+    if voice_engine(&window) == "system" && !crate::platform::dictation_supported() {
         return Err("系统语音输入仅支持 Windows 和 macOS".to_string());
     }
     {
@@ -163,9 +204,11 @@ pub(crate) fn resize_voice_bar(window: WebviewWindow, height: f64) -> Result<(),
 }
 
 pub(crate) fn exit_voice_bar(window: WebviewWindow) -> Result<Option<String>, String> {
-    // Always runs through `stop_system_dictation` so parked system dictation
-    // windows are restored even if the user toggled Win+H off themselves.
-    let _ = stop_system_dictation(window.clone());
+    // Always runs through `stop_dictation` so parked system dictation windows
+    // are restored even if the user toggled Win+H off themselves, and a local
+    // engine stops listening; the engine thread then goes with the capsule.
+    let _ = stop_dictation(window.clone());
+    crate::asr::shutdown();
     let saved = saved_slot()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -196,20 +239,48 @@ pub(crate) fn exit_voice_bar(window: WebviewWindow) -> Result<Option<String>, St
     Ok(kind)
 }
 
-pub(crate) fn start_system_dictation(window: WebviewWindow) -> Result<(), String> {
-    crate::platform::start_dictation(&window)?;
-    DICTATION_ACTIVE.store(true, Ordering::SeqCst);
+/// Open a listening round on the configured engine (`voice_input.engine`).
+pub(crate) fn start_dictation(window: WebviewWindow) -> Result<(), String> {
+    let voice_input = voice_input_config(&window);
+    if !voice_input.enabled {
+        return Err("语音输入已在 设置 → 语音 中关闭".to_string());
+    }
+    if voice_input.engine == "system" {
+        if !crate::platform::dictation_supported() {
+            return Err("系统语音输入仅支持 Windows 和 macOS".to_string());
+        }
+        crate::platform::start_dictation(&window)?;
+        *crate::util::lock_recover(active_slot()) = ActiveDictation::System;
+        return Ok(());
+    }
+    let app = window.app_handle().clone();
+    let options = crate::asr::Options::from_config(&voice_input);
+    crate::asr::start(&app, options)?;
+    *crate::util::lock_recover(active_slot()) = ActiveDictation::Local;
     Ok(())
 }
 
-pub(crate) fn stop_system_dictation(window: WebviewWindow) -> Result<(), String> {
-    if DICTATION_ACTIVE.swap(false, Ordering::SeqCst) {
-        let res = crate::platform::stop_dictation(&window);
-        crate::platform::restore_dictation_windows();
-        return res;
+/// Close the listening round that `start_dictation` opened.
+pub(crate) fn stop_dictation(window: WebviewWindow) -> Result<(), String> {
+    let active = std::mem::replace(
+        &mut *crate::util::lock_recover(active_slot()),
+        ActiveDictation::Off,
+    );
+    match active {
+        ActiveDictation::System => {
+            let res = crate::platform::stop_dictation(&window);
+            crate::platform::restore_dictation_windows();
+            res
+        }
+        ActiveDictation::Local => {
+            crate::asr::stop();
+            Ok(())
+        }
+        ActiveDictation::Off => {
+            crate::platform::restore_dictation_windows();
+            Ok(())
+        }
     }
-    crate::platform::restore_dictation_windows();
-    Ok(())
 }
 
 #[cfg(test)]

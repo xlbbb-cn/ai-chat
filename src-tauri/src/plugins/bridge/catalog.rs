@@ -40,6 +40,8 @@ use super::{Args, Caller, Level, MethodInfo};
 pub const HARD_DENY: &[&str] = &[
     "app_export_backup",
     "app_import_backup",
+    "asr_download_model",
+    "asr_model_status",
     "backup_auto_status",
     "backup_list",
     "backup_restore_remote",
@@ -54,6 +56,8 @@ pub const HARD_DENY: &[&str] = &[
     "delete_skill",
     "delete_sub_agent",
     "download_update",
+    "enter_voice_bar",
+    "exit_voice_bar",
     "export_plugin_package",
     "forget_workspace",
     "get_plugin_bus_records",
@@ -67,6 +71,7 @@ pub const HARD_DENY: &[&str] = &[
     "probe_agent_cli",
     "probe_agent_cloud",
     "reset_plugin_config",
+    "resize_voice_bar",
     "save_agent_orchestration",
     "save_config",
     "save_mcp_server",
@@ -80,6 +85,8 @@ pub const HARD_DENY: &[&str] = &[
     "set_model_context_length",
     "set_window_vibrancy",
     "set_workspace_dir",
+    "start_voice_dictation",
+    "stop_voice_dictation",
     "todo_ask_reply",
 ];
 

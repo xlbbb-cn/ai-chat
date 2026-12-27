@@ -6,6 +6,7 @@
 
 pub(crate) mod agents;
 pub(crate) mod app;
+pub(crate) mod asr;
 pub(crate) mod chat;
 pub(crate) mod config;
 pub(crate) mod evolution;

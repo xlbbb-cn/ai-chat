@@ -2485,22 +2485,32 @@ Windows and macOS only.
   over the `--c-bg` surface. Transitions use `--t-dur` + `--t-ease`; the only
   motion is the wave line's listening breathe (`transform: scaleY`), removed
   under `prefers-reduced-motion`.
-- **Listening.** The focused `<textarea>` receives OS dictation (Windows `Win+H`
-  voice typing, macOS AppKit `startDictation:`), shows live text at 16px and a
-  small `--c-muted` status line. After **1.8s** (`VOICE_PAUSE_MS` in
-  `utils/voiceDictation.ts`) with no non-composing text change — or on Enter /
-  clicking the wave button — it stops dictation, blurs the field and sends via
-  the ordinary `sendMessage(text)` path into that new session. Clicking the
-  wave button with no text and failed dictation retries starting dictation;
-  otherwise it exits voice mode.
+- **Listening.** Whichever engine `voice_input.engine` names feeds the focused
+  `<textarea>` (Settings → Voice, whose master switch `voice_input.enabled`
+  also hides the titlebar microphone entry): the default `local` engine
+  (`crate::asr`, SenseVoice-Small int8 + Silero VAD through sherpa-onnx) writes
+  its `asr-text` events into the field — only while the round is listening or
+  armed for barge-in, where a noise gate keeps blips out: the VAD hears silence
+  below the noise floor, punctuation-only decodes are dropped, and an interim
+  barge-in needs three speech characters (a finished VAD segment one) — and its
+  `asr-error` message into the inline error line;
+  `system` leaves it to OS dictation (Windows `Win+H` voice typing, macOS AppKit
+  `startDictation:`), which types into the field itself. Either way the field
+  shows live text at 16px and a small `--c-muted` status line. After **1.8s**
+  (`VOICE_PAUSE_MS` in `utils/voiceDictation.ts`) with no non-composing text
+  change — or on Enter / clicking the wave button — it stops dictation, blurs
+  the field and sends via the ordinary `sendMessage(text)` path into that new
+  session. Clicking the wave button with no text and failed dictation retries
+  starting dictation; otherwise it exits voice mode.
 - **Output expansion.** On send the lower panel opens and the window grows
   downward only (`ResizeObserver` → `resize_voice_bar`, clamped to
   `min(540, 72% of work-area height)` while staying top-centred). It shows the
   thinking tail (`reasoning_content`), tool-action rows (status dot + tool name
   + summary), and the streaming answer text (`pre-wrap`), with the prompt kept
   at the top and a `max-height: 420px` internal scroll body. During output the
-  right button stops generation; once settled it starts another dictation
-  round in the same conversation.
+  right button stops generation; once settled the panel stays on screen — the
+  result remains readable (`turn-finished` holds `submittedText`) — while the
+  capsule listens again, and only the next submit replaces it.
 - **Restore.** Esc (capture phase, stops propagation) or clicking the rabbit
   face stops dictation if active, restores minimum size `800×500`, original
   outer rect, maximized/fullscreen state, shadow and native backdrop, removes

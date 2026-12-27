@@ -116,6 +116,11 @@ export interface AppConfig {
    * is enabled / `natural` / paced.
    */
   voice?: VoiceConfig;
+  /**
+   * Voice input engine for the titlebar capsule (Settings → System → 语音输入).
+   * Missing = the backend's own default: the local SenseVoice engine.
+   */
+  voice_input?: VoiceInputConfig;
   selected_tools?: string[];
   self_evolution_mode?: boolean;
   /**
@@ -440,6 +445,26 @@ export interface VoiceConfig {
    * `enabled` is on; the timing rules live in `src/initiative.ts`.
    */
   proactive?: boolean;
+}
+
+/**
+ * Voice input engine for the titlebar capsule (Settings → System → 语音输入).
+ * `local` runs SenseVoice-Small int8 through sherpa-onnx in this process
+ * (`crate::asr`); `system` drives the OS dictation adapters (Windows `Win+H`,
+ * macOS `startDictation:`). Values are ids — the backend normalises anything
+ * else back to `local` / `auto`.
+ */
+export interface VoiceInputConfig {
+  /** Master switch (Settings → Voice): off hides the titlebar microphone entry. */
+  enabled?: boolean;
+  /** `local` (default) or `system`. */
+  engine?: "local" | "system";
+  /** SenseVoice language hint: `auto` (default) or `zh` / `en` / `ja` / `ko` / `yue`. */
+  language?: "auto" | "zh" | "en" | "ja" | "ko" | "yue";
+  /** Inverse text normalization (punctuation, numbers) inside SenseVoice. */
+  use_itn?: boolean;
+  /** Inference threads for the recognizer, 1–8 (2 default). */
+  num_threads?: number;
 }
 
 /**

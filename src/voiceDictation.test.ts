@@ -6,6 +6,8 @@ import {
   VOICE_PAUSE_MS,
   extractLatestTurnProcess,
   initialVoiceLoopState,
+  isBargeInWorthy,
+  meaningfulCharCount,
   messagePlainText,
   thinkingStageForElapsed,
   transitionVoiceLoop,
@@ -78,7 +80,9 @@ describe("voice loop reducer", () => {
     const nextListen = transitionVoiceLoop(responding.state, { type: "turn-finished" });
     expect(nextListen.state.phase).toBe("listening");
     expect(nextListen.state.roundId).toBe(3);
-    expect(nextListen.state.submittedText).toBe("");
+    // The finished turn's prompt stays held so the capsule keeps the result
+    // panel on screen until the next submit.
+    expect(nextListen.state.submittedText).toBe("总结一下项目进度");
     expect(nextListen.effects).toEqual([
       { type: "restart-dictation", clearInput: true, delayMs: VOICE_CONTINUOUS_RESTART_DELAY_MS },
     ]);
@@ -158,6 +162,9 @@ describe("voice loop reducer", () => {
     const sub = transitionVoiceLoop(s0, { type: "enter-press", text: "直接发送" });
     expect(sub.state.phase).toBe("thinking");
     const thinkingEnter = transitionVoiceLoop(sub.state, { type: "enter-press", text: "补充条件" });
+    expect(thinkingEnter.state.phase).toBe("thinking");
+    expect(thinkingEnter.state.submittedText).toBe("补充条件");
+    expect(thinkingEnter.effects[0]).toEqual({ type: "interrupt-and-submit", text: "补充条件" });
   });
 
   it("maps elapsed thinking seconds to progressive stage hints", () => {
@@ -202,5 +209,22 @@ describe("voice turn helpers", () => {
     expect(turn?.reasoning).toBe(longReasoning);
     expect(turn?.toolCalls[0]?.tool).toBe("run_shell");
     expect(extractLatestTurnProcess([{ id: "u", role: "user", content: "只问未答" }] as Message[])).toBeNull();
+  });
+});
+
+describe("barge-in noise gate", () => {
+  it("counts only letters and digits as speech", () => {
+    expect(meaningfulCharCount("")).toBe(0);
+    expect(meaningfulCharCount(" 。，… ")).toBe(0);
+    expect(meaningfulCharCount("嗯")).toBe(1);
+    expect(meaningfulCharCount("你好，world 123")).toBe(10);
+  });
+
+  it("needs three speech characters for an interim barge-in, one for a finished segment", () => {
+    expect(isBargeInWorthy("嗯", false)).toBe(false);
+    expect(isBargeInWorthy("嗯。", false)).toBe(false);
+    expect(isBargeInWorthy("等一下", false)).toBe(true);
+    expect(isBargeInWorthy("停", true)).toBe(true);
+    expect(isBargeInWorthy("。。。", true)).toBe(false);
   });
 });

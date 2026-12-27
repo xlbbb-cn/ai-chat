@@ -32,6 +32,8 @@ app_export_backup app_import_backup backup_auto_status backup_run_now backup_lis
 convert_pdf_mention convert_document_mention set_workspace_dir forget_workspace
 download_update open_update_file
 get_plugin_events get_plugin_bus_records
+enter_voice_bar resize_voice_bar exit_voice_bar start_voice_dictation stop_voice_dictation
+asr_model_status asr_download_model
 """.split()
 
 TURN = "chat_completion stop_chat_completion inject_user_message request_turn_stop_summary".split()

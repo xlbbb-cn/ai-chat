@@ -46,6 +46,25 @@ cargo check --manifest-path src-tauri/Cargo.toml \
   --config 'source.rsproxy-sparse.registry="sparse+https://rsproxy.cn/index/"'
 ```
 
+### sherpa-onnx prebuilt libraries (local voice dictation)
+
+`sherpa-onnx` (the `asr/` engine) links statically by default. Its
+`sherpa-onnx-sys` build script downloads the matching `-lib` archive once from
+`https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/<archive>`
+(`sherpa-onnx-v2.0.4-win-x64-static-MT-Release-lib.tar.bz2` on Windows x64,
+130 MB) and unpacks it into `src-tauri/target/sherpa-onnx-prebuilt/<stem>/lib`;
+every later build reuses that directory and skips the download. When the
+download stalls, fetch the archive out of band and point the build script at
+the directory that holds it (an already-unpacked `lib` dir works too via
+`SHERPA_ONNX_LIB_DIR`):
+
+```sh
+SHERPA_ONNX_ARCHIVE_DIR=<dir holding the .tar.bz2> cargo check --manifest-path src-tauri/Cargo.toml
+```
+
+The archive is built with `/MT`, so the MSVC link prints one `LNK4098`
+(LIBCMT conflicts with the default libraries) — a warning, not an error.
+
 ### Bundled webfonts (Inter + MiSans)
 
 `src/assets/fonts/` holds four subset `woff2` files — Inter's Latin subset
