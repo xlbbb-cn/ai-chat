@@ -83,8 +83,8 @@ flate2 = "1"
 # the prompt as text.
 pdf2md-rs = { path = "src/utils/pdf2md-rs" }
 # Local voice (`asr/`): microphone capture uses `cpal` (WASAPI / CoreAudio /
-# ALSA); SenseVoice + Silero VAD and MOSS-TTS-Nano TTS inference run in Python
-# child processes on the shared `py313` environment (`speech_env`), so the Rust
+# ALSA); SenseVoice + Silero VAD inference runs in a Python child process on
+# the shared `py313` environment (`speech_env`), so the Rust
 # build no longer downloads or links the ~900 MB sherpa-onnx static prebuilt.
 cpal = "0.18"
 

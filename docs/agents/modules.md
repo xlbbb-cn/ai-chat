@@ -26,16 +26,9 @@ src/                       # React 19 + TS frontend
                            # times. Pure, tested in `rabbitIdle.test.ts`
   utils/theme.ts           # DOM-only theme / glass / vibrancy helpers used by App
   utils/voiceDictation.ts  # voice capsule loop reducer (listening / paused / thinking /
-                           #   responding / speaking), silence watcher, barge-in helpers;
-                           #   `isModelInitializing` status-line gate for `asr-state` /
-                           #   `tts-state` model loading;
-                           #   DOM-free, tested in `src/voiceDictation.test.ts` and `src/ttsText.test.ts`
-  utils/ttsText.ts         # Markdown/code/URL stripping and streaming sentence splitter for
-                           #   spoken replies (pure functions, tested in `src/ttsText.test.ts`)
-  utils/ttsPlayer.ts       # TtsSpeechQueue: single-loop FIFO synthesis + gapless Web Audio
-                           #   scheduling, epoch-based immediate stop; `playWavOnce` for preview
-  api/tts.ts               # `tts_status` / `tts_download_model` / `tts_speak` (WAV bytes) /
-                           #   `tts_cancel` / `tts_voices` wrappers + progress event listeners
+                           #   responding), silence watcher, barge-in helpers;
+                           #   `isModelInitializing` status-line gate for `asr-state`
+                           #   model loading; DOM-free, tested in `src/voiceDictation.test.ts`
   utils/messageMarkdown.ts # markdown-it instance and the text-only views of a
                            # reply (plain text, system notes, attachments) — the
                            # React-free half of ChatMessage.tsx; its image rule
@@ -91,8 +84,7 @@ src/                       # React 19 + TS frontend
                            # StartScreen (the boot veil)
   components/VoiceInputBar.tsx # shrunk main-window voice capsule: live dictated textarea,
                            # auto-send on pause, expanding thinking / tool / answer panel,
-                           # MOSS-TTS-Nano spoken replies (`speaking` phase pauses mic while
-                           # sentence queue plays; footer 语音播报 toggle and 重播 button), Esc restore
+                           # continuous-conversation footer toggle, Esc restore
   components/VoiceInputBar.css # capsule layout and `data-voice-bar` frame overrides (token-only)
   utils/figures.ts         # figure extraction from a reply: `svg` / `carve` /
                            # `html-fig` fences + raw element tags → invisible
@@ -121,7 +113,7 @@ src/                       # React 19 + TS frontend
 src-tauri/
   src/lib.rs               # module list, apply_config, menu actions, `run()` wiring
   src/config.rs            # AppConfig / ModelSettings / SecurityConfig / VoiceConfig /
-                           #   VoiceInputConfig / VoiceTtsConfig / BackupConfig / WebDavTarget / ProviderProfile model,
+                           #   VoiceInputConfig / BackupConfig / WebDavTarget / ProviderProfile model,
                            #   AppConfig::endpoint_for (provider routing by model name)
   src/state.rs             # AppState, ConfirmState (per-conversation gate)
   src/window.rs            # single-instance probe, focus_main_window, create_main_window,
@@ -134,7 +126,7 @@ src-tauri/
                            #   engine the open round is on
   src/speech_env.rs        # shared APP_RUN_ENV `py313` bootstrap: find/fetch `uv` from PyPI,
                            #   create 3.13 venv, merge `ready.json`, `uv pip install` voice packages
-                           #   (`sherpa-onnx==2.0.4`, `onnxruntime`, `numpy`, `sentencepiece`),
+                           #   (`sherpa-onnx==2.0.4`, `numpy`),
                            #   `speech-env-progress` events, cached per process lifetime
   src/speech_ipc.rs        # Python child process wrapper: `<u32 len><JSON header><payload>`
                            #   binary framing, stdout reader + bounded stderr tail threads,
@@ -146,15 +138,6 @@ src-tauri/
                            #   SenseVoice via Python `sherpa_onnx` on `py313` (stdin reader
                            #   thread, generation-tagged window backlog drop); `download.rs`
                            #   ensures Python deps then downloads model files into `env/asr/`
-  src/tts/                 # MOSS-TTS-Nano ONNX TTS: `mod.rs` = 16-file manifest (763 191 513 B,
-                           #   sizes + dual mirror URLs), `download.rs` = mirror download with
-                           #   size check; `engine.rs` = persistent warm worker loop (FIFO jobs,
-                           #   atomic epoch cancel, 10 min idle unload, `tts-state` loading → ready
-                           #   around the ONNX load); `worker.py` drives
-                           #   vendored `OrtCpuRuntime` + SentencePiece (18 preset voices)
-  src/ipc/tts.rs           # thin Tauri command forwarders (`tts_status`, `tts_download_model`,
-                           #   `tts_speak` returning `tauri::ipc::Response` WAV, `tts_cancel`,
-                           #   `tts_voices`); all five HARD_DENY-listed in bridge catalog
   src/platform/            # THE only home for platform-specific code — one folder per OS
                            #   (`macos/`, `windows/`, `linux/`, plus any other non-macOS,
                            #   non-Windows unix); only the active target's folder compiles.

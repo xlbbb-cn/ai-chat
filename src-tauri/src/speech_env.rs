@@ -1,14 +1,13 @@
 //! Deterministic deployment of the shared `APP_RUN_ENV` Python runtime for
-//! local voice features (SenseVoice ASR via `sherpa-onnx` and MOSS-TTS-Nano
-//! ONNX inference via `onnxruntime`).
+//! local voice input (SenseVoice ASR via `sherpa-onnx`).
 //!
-//! Both features share the same venv the agent shells mount (`env/py313`,
-//! resolved through `env::mounted_venv` / `ready.json`) but run in separate
-//! child processes. This module prepares that environment *without* needing a
+//! The recognizer runs in its own child process on the same venv the agent
+//! shells mount (`env/py313`, resolved through `env::mounted_venv` /
+//! `ready.json`). This module prepares that environment *without* needing a
 //! model turn: it locates (or fetches from PyPI) `uv`, creates the 3.13 venv
 //! when missing, merges `ready.json` in place (never clobbering other keys the
-//! agent wrote), installs `sherpa-onnx==2.0.4 onnxruntime numpy sentencepiece`
-//! through `uv pip install` (a uv venv seeds no `pip`), and publishes the
+//! agent wrote), installs `sherpa-onnx==2.0.4 numpy` through `uv pip install`
+//! (a uv venv seeds no `pip`), and publishes the
 //! environment variables.
 
 use std::io::{Cursor, Read};
@@ -24,12 +23,7 @@ use crate::env;
 use crate::events::{self, SpeechEnvProgress};
 
 /// Packages installed into the shared Python 3.13 venv.
-const VOICE_PACKAGES: &[&str] = &[
-    "sherpa-onnx==2.0.4",
-    "onnxruntime",
-    "numpy",
-    "sentencepiece",
-];
+const VOICE_PACKAGES: &[&str] = &["sherpa-onnx==2.0.4", "numpy"];
 const TUNA_INDEX: &str = "https://pypi.tuna.tsinghua.edu.cn/simple";
 /// Process-local cache of the interpreter that passed the import check.
 static READY_PYTHON: Mutex<Option<PathBuf>> = Mutex::new(None);
@@ -148,7 +142,7 @@ async fn ensure_inner(app: &AppHandle, data_dir: &Path) -> Result<PathBuf, Strin
     env::publish(data_dir);
 
     if !deps_importable(&python).await {
-        emit_progress(app, "deps", 25, "正在安装本地语音识别与合成组件（约 200 MB）…");
+        emit_progress(app, "deps", 25, "正在安装本地语音识别组件…");
         let mut args = vec!["pip", "install", "--python"];
         let py_str = python.to_string_lossy().into_owned();
         args.push(&py_str);
@@ -174,7 +168,7 @@ async fn deps_importable(python: &Path) -> bool {
     let mut cmd = tokio::process::Command::new(python);
     cmd.arg("-B")
         .arg("-c")
-        .arg("import sherpa_onnx, onnxruntime, numpy, sentencepiece")
+        .arg("import sherpa_onnx, numpy")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
@@ -441,7 +435,7 @@ fn note_voice_packages_in_ready(env_root: &Path) {
     if desc.contains("sherpa-onnx") {
         return;
     }
-    let line = "- py313 (voice: sherpa-onnx 2.0.4, onnxruntime, numpy, sentencepiece)";
+    let line = "- py313 (voice: sherpa-onnx 2.0.4, numpy)";
     let next = if desc.trim().is_empty() {
         line.to_string()
     } else {

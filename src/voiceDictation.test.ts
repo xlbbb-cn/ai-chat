@@ -179,15 +179,7 @@ describe("voice loop reducer", () => {
     expect(second.state.phase).toBe("thinking");
     expect(second.state.continuous).toBe(false);
 
-    // TTS path: turn-finished(hasSpeech) → speaking → speech-finished falls
-    // back to paused as well instead of auto-listening.
-    const spoken = transitionVoiceLoop(second.state, { type: "turn-finished", hasSpeech: true });
-    expect(spoken.state.phase).toBe("speaking");
-    const afterSpeech = transitionVoiceLoop(spoken.state, { type: "speech-finished" });
-    expect(afterSpeech.state.phase).toBe("paused");
-    expect(afterSpeech.state.continuous).toBe(false);
-
-    const resumedAgain = transitionVoiceLoop(afterSpeech.state, { type: "wave-click", text: "" });
+    const resumedAgain = transitionVoiceLoop(second.state, { type: "wave-click", text: "" });
     expect(resumedAgain.state.phase).toBe("listening");
     expect(resumedAgain.state.continuous).toBe(false);
   });
@@ -300,14 +292,11 @@ describe("barge-in noise gate", () => {
 });
 
 describe("voice capsule initialization status", () => {
-  it("shows initializing only while the loading model belongs to the current phase", () => {
-    expect(isModelInitializing("listening", true, false)).toBe(true);
-    expect(isModelInitializing("speaking", false, true)).toBe(true);
-    expect(isModelInitializing("listening", false, false)).toBe(false);
-    expect(isModelInitializing("speaking", false, false)).toBe(false);
-    // A flag set by the other engine must not hide the phase label.
-    expect(isModelInitializing("thinking", false, true)).toBe(false);
-    expect(isModelInitializing("speaking", true, false)).toBe(false);
+  it("shows initializing only while the local dictation model loads in listening", () => {
+    expect(isModelInitializing("listening", true)).toBe(true);
+    expect(isModelInitializing("listening", false)).toBe(false);
+    expect(isModelInitializing("thinking", true)).toBe(false);
+    expect(isModelInitializing("paused", true)).toBe(false);
   });
 });
 

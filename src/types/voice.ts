@@ -47,37 +47,6 @@ export interface AsrStatePayload {
   state: "initializing" | "ready";
 }
 
-/** `tts_status`: MOSS-TTS-Nano model set and shared Python readiness. */
-export interface TtsModelStatus {
-  dir: string;
-  installed: boolean;
-  total_bytes: number;
-  files: AsrModelFileStatus[];
-  downloading: boolean;
-  python_ready: boolean;
-}
-
-/** `tts_voices`: one built-in preset voice from the manifest. */
-export interface TtsVoiceInfo {
-  id: string;
-  group: string;
-}
-
-/** `tts-model-progress`: byte progress of one model file. */
-export interface TtsModelProgress {
-  file: string;
-  downloaded: number;
-  total: number;
-  index: number;
-  count: number;
-}
-
-/** `tts-state`: model loading state of the local speech-synthesis worker. */
-export interface TtsStatePayload {
-  /** `loading` while the worker loads its ONNX sessions, `ready` when synthesis can run. */
-  state: "loading" | "ready";
-}
-
 /** `speech-env-progress`: shared Python venv / pip dependency setup stage. */
 export interface SpeechEnvProgress {
   stage: string;

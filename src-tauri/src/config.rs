@@ -230,39 +230,6 @@ impl VoiceInputConfig {
     }
 }
 
-/// MOSS-TTS-Nano local speech output on the voice capsule (Settings → System).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct VoiceTtsConfig {
-    /// Speak assistant replies aloud automatically (default off — first enable
-    /// guides the model download).
-    #[serde(default)]
-    pub auto_speak: bool,
-    /// Built-in preset voice id from MOSS-TTS-Nano's manifest.
-    #[serde(default = "default_voice_tts_voice")]
-    pub voice: String,
-    /// ONNX Runtime CPU threads, 1..=8 (default 4).
-    #[serde(default = "default_voice_tts_threads")]
-    pub cpu_threads: u32,
-}
-
-fn default_voice_tts_voice() -> String {
-    "Junhao".into()
-}
-
-fn default_voice_tts_threads() -> u32 {
-    4
-}
-
-impl Default for VoiceTtsConfig {
-    fn default() -> Self {
-        Self {
-            auto_speak: false,
-            voice: default_voice_tts_voice(),
-            cpu_threads: default_voice_tts_threads(),
-        }
-    }
-}
-
 /// Injection checks (Settings → Security).
 ///
 /// The probe itself (an endpoint that silently rewrites the prompt) is a
@@ -581,9 +548,6 @@ pub struct AppConfig {
     /// Voice input engine for the titlebar capsule (Settings → System).
     #[serde(default)]
     pub voice_input: VoiceInputConfig,
-    /// MOSS-TTS-Nano spoken replies for the voice capsule.
-    #[serde(default)]
-    pub voice_tts: VoiceTtsConfig,
     #[serde(default)]
     pub selected_tools: Vec<String>,
     #[serde(default)]
@@ -815,7 +779,6 @@ impl Default for AppConfig {
             system_message: String::new(),
             voice: VoiceConfig::default(),
             voice_input: VoiceInputConfig::default(),
-            voice_tts: VoiceTtsConfig::default(),
             selected_tools: vec![],
             self_evolution_mode: false,
             plugins_enabled: false,

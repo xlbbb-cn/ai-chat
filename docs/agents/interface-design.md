@@ -2499,12 +2499,8 @@ Windows and macOS only.
   next prompt (`wave-click` → `interrupt-and-submit`); a one-token blip resets
   the watcher, and a round that finishes while the user is still being
   transcribed keeps the live dictation and its field text for the pause sender.
-  When 语音播报 (`auto_speak`) is on, the barge-in dictation is not reopened at
-  all — `schedule-barge-in` is skipped, the mic stays closed through
-  `thinking`/`responding`, and turning 语音播报 on mid-answer stops dictation —
-  so speaker output never reaches the recognizer; the stop square or typed text
-  interrupt instead. Its
-  `asr-error` message goes into the inline error line; a fresh local engine thread
+  Its `asr-error` message goes into the inline error line; a fresh local
+  engine thread
   emits `asr-state` (`initializing` while Python + SenseVoice load, then
   `ready` once the microphone stream is open), and the status line shows
   “初始化中” (with the spinner) for as long as that load runs;
@@ -2520,13 +2516,12 @@ Windows and macOS only.
   Settings → Humanization & Voice checkbox right under the engine / language
   grid) seeds the capsule's `continuous` flag on `getConfig` through a
   `sync-continuous` transition — it only flips the flag, no pause and no
-  `stop-dictation`. On, `turn-finished` / `speech-finished` re-enters
-  `listening` after `VOICE_CONTINUOUS_RESTART_DELAY_MS`; off, it settles in
-  `paused` with the finished answer kept on screen. The footer's
-  「连续对话：开/关」 pill keeps `set-continuous` (pauses while listening,
-  resumes from paused) and writes the new value back to
-  `voice_input.continuous` via `patchConfigSave`, the same way 语音播报 does, so
-  the Settings checkbox and the pill never disagree. The wave button's pause /
+  `stop-dictation`. On, `turn-finished` re-enters `listening` after
+  `VOICE_CONTINUOUS_RESTART_DELAY_MS`; off, it settles in `paused` with the
+  finished answer kept on screen. The footer's 「连续对话：开/关」 pill keeps
+  `set-continuous` (pauses while listening, resumes from paused) and writes the
+  new value back to `voice_input.continuous` via `patchConfigSave`, so the
+  Settings checkbox and the pill never disagree. The wave button's pause /
   resume (`wave-click` with no text) leaves `continuous` untouched, so an off
   setting stays off for every resumed round until the pill or Settings flips
   it.
@@ -2541,30 +2536,6 @@ Windows and macOS only.
   right button stops generation; once settled the panel stays on screen — the
   result remains readable (`turn-finished` holds `submittedText`) — while the
   capsule listens again, and only the next submit replaces it.
-- **Spoken replies (MOSS-TTS-Nano).** `voice_tts` (`AppConfig`) controls the
-  local ONNX voice reply; default `auto_speak` off, preset `Junhao`. When the
-  answer has speakable sentences (cleaned by `utils/ttsText.ts` — code blocks,
-  URLs and Markdown markers never read), `turn-finished` with `hasSpeech`
-  enters `speaking` (mic paused via `stop-dictation`; with `auto_speak` on the
-  barge-in dictation is skipped for the whole turn — `schedule-barge-in` does
-  not reopen the mic during `thinking`/`responding`, and turning 语音播报 on
-  mid-answer stops dictation — so speaker output never reaches the recognizer.
-  Status reads “正在语音播报” and the right wave shows the stop square). While
-  the TTS worker is still loading its ONNX sessions
-  (`tts-state` `loading` → `ready`), the `speaking` status line reads
-  “初始化中” instead. `utils/ttsPlayer.ts` synthesizes one sentence at a time
-  while Web Audio schedules them gaplessly, without awaiting `AudioContext.resume()`.
-  `speech-finished` returns to `listening` after
-  `VOICE_CONTINUOUS_RESTART_DELAY_MS + VOICE_SPEECH_TAIL_DELAY_MS` (800 ms),
-  or `paused` when continuous mode is off. Clicking the wave or pressing Esc
-  stops playback, cancels `tts_cancel` and reopens listening. Footer controls
-  reuse the existing `.voice-bar-footer button` pill (`.is-on` accent wash on
-  语音播报：开, plain buttons for 语音播报：关 and 重播回答 — the latter only in
-  `speaking`/`paused`). Model-download guidance renders in `.voice-bar-tts-setup`
-  (`--c-muted`, 11px, same margins as `.voice-bar-inline-error`) and never
-  blocks the text loop. Settings → 语音播报（MOSS-TTS-Nano） sits inside the
-  existing 语音输入 card using only `settings-field-row` / `settings-checkbox` /
-  `Dropdown` / `inline-edit-btn`.
 - **Restore.** Esc (capture phase, stops propagation) or clicking the rabbit
   face stops dictation if active, restores minimum size `800×500`, original
   outer rect, maximized/fullscreen state, shadow and native backdrop, removes

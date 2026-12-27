@@ -6,6 +6,7 @@ import type {
   AsrModelStatus,
   AsrStatePayload,
   AsrTextPayload,
+  SpeechEnvProgress,
 } from "../types";
 
 /** Shrink the main window into the top-centred voice capsule and focus it. */
@@ -72,4 +73,11 @@ export function onAsrModelProgress(
   cb: (payload: AsrModelProgress) => void,
 ): Promise<UnlistenFn> {
   return listen<AsrModelProgress>("asr-model-progress", (event) => cb(event.payload));
+}
+
+/** Shared Python venv / pip dependency setup stage of the ASR runtime. */
+export function onSpeechEnvProgress(
+  cb: (payload: SpeechEnvProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<SpeechEnvProgress>("speech-env-progress", (event) => cb(event.payload));
 }

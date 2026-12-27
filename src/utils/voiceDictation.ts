@@ -27,8 +27,6 @@ export const VOICE_BARGE_IN_ARM_DELAY_MS = 650;
 export const VOICE_BARGE_IN_SETTLE_MS = 2000;
 /** Pause between model completion and auto-listening for the next turn. */
 export const VOICE_CONTINUOUS_RESTART_DELAY_MS = 500;
-/** Extra tail silence after TTS playback finishes before reopening the mic. */
-export const VOICE_SPEECH_TAIL_DELAY_MS = 300;
 /** Off-gap between `Win+H` toggles during a clean dictation session restart. */
 export const VOICE_DICTATION_TOGGLE_GAP_MS = 240;
 /** If a submitted turn never enters `streaming`, give up waiting after this. */
@@ -108,16 +106,10 @@ export function isBargeInWorthy(text: string): boolean {
 
 /**
  * Whether the voice capsule's status line should read "initializing": the
- * local dictation model is loading while the round listens (`asr-state`), or
- * the speech-synthesis model is loading while the answer is due to be spoken
- * (`tts-state`).
+ * local dictation model is loading while the round listens (`asr-state`).
  */
-export function isModelInitializing(
-  phase: VoicePhase,
-  asrInitializing: boolean,
-  ttsInitializing: boolean,
-): boolean {
-  return (phase === "listening" && asrInitializing) || (phase === "speaking" && ttsInitializing);
+export function isModelInitializing(phase: VoicePhase, asrInitializing: boolean): boolean {
+  return phase === "listening" && asrInitializing;
 }
 
 export function messagePlainText(content: MessageContent | undefined): string {
@@ -160,7 +152,7 @@ export function extractLatestTurnProcess(messages: Message[]): VoiceTurnProcess 
 
 // ─── Pure multi-turn voice loop reducer ─────────────────────────────────────
 
-export type VoicePhase = "listening" | "paused" | "thinking" | "responding" | "speaking";
+export type VoicePhase = "listening" | "paused" | "thinking" | "responding";
 
 export interface VoiceLoopState {
   phase: VoicePhase;
@@ -176,8 +168,7 @@ export type VoiceLoopEvent =
   | { type: "wave-click"; text: string }
   | { type: "enter-press"; text: string }
   | { type: "stream-phase"; hasAnswer: boolean }
-  | { type: "turn-finished"; hasSpeech?: boolean }
-  | { type: "speech-finished" }
+  | { type: "turn-finished" }
   | { type: "set-continuous"; value: boolean }
   | { type: "sync-continuous"; value: boolean };
 
@@ -262,13 +253,6 @@ export function transitionVoiceLoop(
           effects: [{ type: "restart-dictation", clearInput: true, delayMs: 0 }],
         };
       }
-      if (state.phase === "speaking") {
-        if (text) return submitTurn(state, text, true);
-        return {
-          state: { ...state, phase: "listening", roundId: state.roundId + 1, continuous: state.continuous, submittedText: "" },
-          effects: [{ type: "restart-dictation", clearInput: true, delayMs: VOICE_DICTATION_TOGGLE_GAP_MS + 120 }],
-        };
-      }
       // thinking / responding — answer is interruptible.
       if (text) return submitTurn(state, text, true);
       return {
@@ -301,14 +285,6 @@ export function transitionVoiceLoop(
 
     case "turn-finished": {
       if (state.phase !== "thinking" && state.phase !== "responding") return unchanged(state);
-      if (event.hasSpeech) {
-        // Mic closes while the remaining queued speech plays out; `speech-finished`
-        // reopens continuous listening once Web Audio drains.
-        return {
-          state: { ...state, phase: "speaking" },
-          effects: [{ type: "stop-dictation" }],
-        };
-      }
       if (state.continuous) {
         return {
           state: {
@@ -333,23 +309,6 @@ export function transitionVoiceLoop(
         state: { ...state, phase: "paused" },
         effects: [{ type: "stop-dictation" }],
       };
-    }
-
-    case "speech-finished": {
-      if (state.phase !== "speaking") return unchanged(state);
-      if (state.continuous) {
-        return {
-          state: { ...state, phase: "listening", roundId: state.roundId + 1 },
-          effects: [
-            {
-              type: "restart-dictation",
-              clearInput: true,
-              delayMs: VOICE_CONTINUOUS_RESTART_DELAY_MS + VOICE_SPEECH_TAIL_DELAY_MS,
-            },
-          ],
-        };
-      }
-      return { state: { ...state, phase: "paused" }, effects: [{ type: "stop-dictation" }] };
     }
 
     // Config load: mirror the Settings default onto the loop without the

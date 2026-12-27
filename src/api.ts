@@ -15,4 +15,3 @@ export * from "./api/plugins";
 export * from "./api/agents";
 export * from "./api/import";
 export * from "./api/voiceInput";
-export * from "./api/tts";

@@ -664,14 +664,9 @@ pub struct AsrModelProgress {
     pub count: u32,
 }
 
-/// Python voice runtime deployment / dependency-install stage progress,
-/// shared by local ASR and local TTS (`speech_env`).
+/// Python voice runtime deployment / dependency-install stage progress for the
+/// local ASR engine (`speech_env`).
 pub const SPEECH_ENV_PROGRESS: &str = "speech-env-progress";
-/// MOSS-TTS-Nano ONNX model download byte progress (`crate::tts`).
-pub const TTS_MODEL_PROGRESS: &str = "tts-model-progress";
-/// State of the local speech-synthesis model (`crate::tts`): `loading` while the
-/// Python worker loads its ONNX sessions, `ready` when synthesis can run.
-pub const TTS_STATE: &str = "tts-state";
 
 /// Payload of [`SPEECH_ENV_PROGRESS`].
 #[derive(Debug, Clone, Serialize)]
@@ -680,23 +675,6 @@ pub struct SpeechEnvProgress {
     pub stage: String,
     pub percent: u8,
     pub message: String,
-}
-
-/// Payload of [`TTS_MODEL_PROGRESS`].
-#[derive(Debug, Clone, Serialize)]
-pub struct TtsModelProgress {
-    pub file: String,
-    pub downloaded: u64,
-    pub total: u64,
-    pub index: u32,
-    pub count: u32,
-}
-
-/// Payload of [`TTS_STATE`].
-#[derive(Debug, Clone, Serialize)]
-pub struct TtsState {
-    /// `loading` / `ready`.
-    pub state: String,
 }
 
 #[cfg(test)]
@@ -767,12 +745,10 @@ mod tests {
             ASR_MODEL_PROGRESS,
             ASR_STATE,
             SPEECH_ENV_PROGRESS,
-            TTS_MODEL_PROGRESS,
-            TTS_STATE,
         ];
         let unique: std::collections::HashSet<_> = names.iter().collect();
         assert_eq!(unique.len(), names.len(), "duplicate event name");
-        assert_eq!(names.len(), 60);
+        assert_eq!(names.len(), 58);
     }
 
     #[test]

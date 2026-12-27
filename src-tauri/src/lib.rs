@@ -75,7 +75,6 @@ mod system_locale;
 mod takeover;
 mod tools;
 mod topic;
-mod tts;
 mod turn;
 mod turn_context;
 mod update;
@@ -1697,11 +1696,6 @@ pub fn run() {
             // Local ASR model: status + on-demand download (≈230 MB, official URLs).
             ipc::asr::asr_model_status,
             ipc::asr::asr_download_model,
-            ipc::tts::tts_status,
-            ipc::tts::tts_download_model,
-            ipc::tts::tts_speak,
-            ipc::tts::tts_cancel,
-            ipc::tts::tts_voices,
             ipc::app::get_instance_info,
             ipc::app::is_debug_build,
             // Chat background photo (app-data `backgrounds/`).

@@ -1,7 +1,7 @@
-//! Shared stdio framing for local Python speech workers (ASR and TTS).
+//! Shared stdio framing for the local Python speech-recognition worker.
 //!
-//! Both workers speak the same tiny binary framing on stdin/stdout so Python
-//! never has to base64 audio and Rust never has to serialize PCM through JSON:
+//! The ASR worker speaks a tiny binary framing on stdin/stdout so Python never
+//! has to base64 audio and Rust never has to serialize PCM through JSON:
 //!
 //! `<u32 LE header_len> <header_len bytes UTF-8 JSON> <bytes payload bytes>`
 //!
@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 
 /// Largest header JSON we accept before treating the stream as corrupt.
 const MAX_HEADER_BYTES: u32 = 4 * 1024 * 1024;
-/// Largest single binary payload (one TTS chunk WAV is a few MB).
+/// Largest single binary payload.
 const MAX_PAYLOAD_BYTES: u64 = 512 * 1024 * 1024;
 
 /// Serialize and write one frame to `writer`, flushing before returning.
@@ -241,24 +241,10 @@ impl PythonWorker {
         Ok(worker)
     }
 
-    pub(crate) fn stdin_handle(&self) -> Arc<Mutex<ChildStdin>> {
-        Arc::clone(&self.stdin)
-    }
-
     pub(crate) fn send(&self, header: Value, payload: &[u8]) -> Result<(), String> {
         let mut guard = crate::util::lock_recover(&self.stdin);
         write_frame(&mut *guard, &header, payload)
             .map_err(|e| format!("写入 {} 进程输入失败: {e}", self.label))
-    }
-
-    pub(crate) fn send_shared(
-        handle: &Arc<Mutex<ChildStdin>>,
-        header: Value,
-        payload: &[u8],
-    ) -> Result<(), String> {
-        let mut guard = crate::util::lock_recover(handle);
-        write_frame(&mut *guard, &header, payload)
-            .map_err(|e| format!("写入推理进程输入失败: {e}"))
     }
 
     pub(crate) fn try_recv(&self) -> Option<(Value, Vec<u8>)> {
