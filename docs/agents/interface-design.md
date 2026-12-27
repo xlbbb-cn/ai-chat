@@ -2090,7 +2090,7 @@ button.
 
 #### Mermaid diagrams
 
-`enhanced_figures` (Settings → Advanced) decides whether a drawing block is
+`enhanced_figures` (Settings → Advanced & Run) decides whether a drawing block is
 injected at all: with it on, the enhanced manual lists `mermaid` first as the
 cheap option, so a diagram that only needs structure never turns into
 hand-written `svg` / `carve` / `html-fig`; with it off the prompt carries no
@@ -2486,7 +2486,7 @@ Windows and macOS only.
   motion is the wave line's listening breathe (`transform: scaleY`), removed
   under `prefers-reduced-motion`.
 - **Listening.** Whichever engine `voice_input.engine` names feeds the focused
-  `<textarea>` (Settings → Voice, whose master switch `voice_input.enabled`
+  `<textarea>` (Settings → Humanization & Voice, whose master switch `voice_input.enabled`
   also hides the titlebar microphone entry): the default `local` engine
   (`crate::asr`, SenseVoice-Small int8 + Silero VAD through sherpa-onnx) writes
   its `asr-text` events into the field — only while the round is listening or

@@ -70,17 +70,17 @@ Rabbit Chat Studio 的配置分两层：
 | `selected_tools` | string[] | `[]` | 启用的工具 id |
 | `self_evolution_mode` | boolean | `false` | 允许助手演进自己的技能；强制开启 `file_actions` + `memory` |
 | `plugins_enabled` | boolean | `false` | 插件系统（工具侧边栏底部的“插件系统”）。开启后强制把 `plugin` 工具放进本次生效的工具集，并为每个插件声明挂上 `plugin_<id>_<tool>`；关闭时插件管理器入口也隐藏。见 [插件](插件) |
-| `background_tools` | boolean | `false` | 为 `run_shell` / `file_actions` 搜索 / MCP 工具 / `call_subagent` 下发 `run_in_background`（设置 → 运行 → 后台执行） |
+| `background_tools` | boolean | `false` | 为 `run_shell` / `file_actions` 搜索 / MCP 工具 / `call_subagent` 下发 `run_in_background`（设置 → 高级与运行 → 后台执行） |
 | `parallel_tools` | boolean | `true` | 同一轮回复里的独立工具调用同时执行（工具侧边栏的“并行工具调用”）；`false` = 严格逐个执行 |
 | `max_parallel_tools` | number | `4` | 单轮最多同时跑几个调用，限制在 1–8；`1` 等同关闭 `parallel_tools` |
-| `max_concurrent_turns` | number | `4` | 同一窗口内允许同时生成回复的会话数（设置 → 高级 → 最大并发会话数）；`0` = 不限，硬上限 16。同一会话里的新回合会顶替旧的，不占新名额 |
+| `max_concurrent_turns` | number | `4` | 同一窗口内允许同时生成回复的会话数（设置 → 高级与运行 → 最大并发会话数）；`0` = 不限，硬上限 16。同一会话里的新回合会顶替旧的，不占新名额 |
 | `memory_hint` | boolean | `true` | 在新用户消息前附一条按置信度排序的记忆提示（≤200 字符，只有标题）；`false` = 不注入。见 [记忆待办与定时器](记忆待办与定时器#请求时的记忆提示) |
-| `image_compression_enabled` | boolean | `true` | 图片进入上游请求前先压缩（设置 → 高级 → 发送前压缩图片）：内联 base64 图片（粘贴截图、`@image` 提及、由 `file` 转成的 `image_url`）先降采样再重编码。消息里存的仍是原图，所以每轮都从原图重压、界面也照旧显示原图；`false` = 原样发送 |
+| `image_compression_enabled` | boolean | `true` | 图片进入上游请求前先压缩（设置 → 高级与运行 → 发送前压缩图片）：内联 base64 图片（粘贴截图、`@image` 提及、由 `file` 转成的 `image_url`）先降采样再重编码。消息里存的仍是原图，所以每轮都从原图重压、界面也照旧显示原图；`false` = 原样发送 |
 | `image_compression_quality` | number | `88` | 重编码的 JPEG 质量，限制在 40–95；88 在 100% 缩放下与原文看不出差别，低于 ~75 截图里的文字开始糊。有真实透明的图不转 JPEG，只降采样成无损 PNG |
 | `image_compression_max_dimension` | number | `1600` | 长边上限（像素），限制在 320–4096，用 Lanczos3 降采样；1600 已超过视觉编码器真正使用的尺寸。压缩结果必须至少小 3% 才替换原图，所以压缩永远不会让请求变大 |
 | `workspace_dir` | string? | 空 | 工作区绝对路径；空 = 默认 |
 | `workspace_history` | string[] | `[]` | 最近用过的工作区（新的在前，最多 10 个），在 设置 → 工作区 里作为选择器 |
-| `main_agent_max_rounds` | number | `40` | 主智能体每轮可用请求数（设置 → 高级）；`0` 不限，上限 1000 |
+| `main_agent_max_rounds` | number | `40` | 主智能体每轮可用请求数（设置 → 高级与运行）；`0` 不限，上限 1000 |
 | `main_agent_max_tool_calls` | number | `120` | 每轮工具调用数；`0` 不限，上限 5000 |
 | `tool_failure_limit` | number | `3` | 连续失败多少次后该 **MCP** 工具在本次会话余下时间被禁用（内置工具不受此守卫）；`0` 关闭 |
 | `auto_accept_confirm_kinds` | string[] | `[]` | 自动接受的确认类型；`"*"` 全部 |
@@ -124,7 +124,7 @@ dangerous, system_config, user_software, user_data, external_agent, *
 | `palette` | string? | `default` | 配色：`default` / `cream` / `macaron`（马卡龙，粉白马卡龙色系，玫瑰粉强调色）；各有浅色与深色两套 token。旧配置中的 `sakura` 会在加载时迁移为 `default` |
 | `glass_effect` | string? | `off` | 毛玻璃强度：`off` / `subtle` / `standard` / `strong`（设置 → 外观 → 毛玻璃）；缺省按 `off`，即不透明假毛玻璃（不申请任何 backdrop 图层）。已有配置文件首次读入时会补成 `standard`，所以老用户看到的档位不会变，只有全新配置才从 `off` 起步 |
 | `chat_background` | string? | 无 | 可选的聊天区背景照片，保存为应用数据目录下的相对路径，例如 `backgrounds/chat-background-<id>.png`。在「设置 → 外观 → 聊天区背景」选择后立即把文件复制到 `<应用数据目录>/backgrounds/` |
-| `notify_when_hidden` | boolean | `true` | 窗口最小化或失去焦点时，回合结束（成功/失败）弹桌面通知卡并播放提示音（设置 → 运行 → 允许通知）；被用户停止的回合不通知。见 [界面与聊天](界面与聊天#通知卡) |
+| `notify_when_hidden` | boolean | `true` | 窗口最小化或失去焦点时，回合结束（成功/失败）弹桌面通知卡并播放提示音（设置 → 高级与运行 → 允许通知）；被用户停止的回合不通知。见 [界面与聊天](界面与聊天#通知卡) |
 | `single_instance` | boolean | `false` | 仅发布版。开：第二次启动只聚焦已有窗口。关：每次启动都是一个窗口（见[多窗口](#多窗口)）。下次启动生效 |
 | `language` | string? | 自动 | `en` / `zh-CN`（旧版保存的 `zh-TW` 按 `zh-CN` 读取） |
 | `logger_output` | string | `file` | `file` / `println`；仅调试版 |

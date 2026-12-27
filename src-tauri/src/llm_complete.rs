@@ -555,6 +555,11 @@ pub(crate) async fn chat_completion(
     // conversation itself instead of receiving every row over the IPC; `None`
     // keeps the older contract (the plugin bridge hands over its messages).
     context_row_id: Option<i64>,
+    // The turn was dictated in the voice capsule (`voiceInput: true` on the
+    // wire). Voice-originated turns apply the humanization layer by default
+    // and carry a short-reply note in the prompt tail; typed turns are
+    // untouched.
+    voice_input: Option<bool>,
     // Who is starting this turn — see [`Startup`]. Passed positionally, not on
     // the wire: the command wrapper in `ipc::chat` is the only `Window` caller.
     startup: Startup,
@@ -577,7 +582,16 @@ pub(crate) async fn chat_completion(
     // OTHER sessions are never touched — they keep running in the background.
     // The configuration is frozen into the base here; the turn never re-reads
     // live config.
-    let config = crate::util::lock_recover(&state.config).clone();
+    let mut config = crate::util::lock_recover(&state.config).clone();
+    let from_voice = voice_input.unwrap_or(false);
+    if from_voice {
+        // A voice-originated turn applies the humanization layer by default:
+        // the answer is heard in the capsule, and a flat product tone costs
+        // more there than the humanization switch the user may have turned
+        // off for typed chats. Only this turn's frozen copy is touched; the
+        // live config is left as the user set it.
+        config.voice.enabled = true;
+    }
     let model = model_override
         .as_deref()
         .map(str::trim)
@@ -623,6 +637,7 @@ pub(crate) async fn chat_completion(
         auto_plan,
         embedded_agent_ids,
         sub_workspace,
+        from_voice,
         turn,
     ));
     Ok(StartOutcome::Started { turn_id })
@@ -642,6 +657,9 @@ async fn run_turn_task(
     auto_plan: Option<bool>,
     embedded_agent_ids: Option<Vec<String>>,
     sub_workspace: Option<String>,
+    // The turn was dictated in the voice capsule: `run_chat_turn` renders the
+    // short-reply note into the prompt tail for it.
+    from_voice: bool,
     turn: std::sync::Arc<crate::turn::LlmTurn>,
 ) {
     let state = app.state::<AppState>();
@@ -795,6 +813,7 @@ async fn run_turn_task(
         model_override,
         use_agents,
         auto_plan,
+        from_voice,
         turn.clone(),
         state,
     )

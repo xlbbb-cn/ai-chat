@@ -232,6 +232,26 @@ pub fn voice_block(voice: &crate::VoiceConfig, language: Option<&str>) -> String
     out
 }
 
+/// The per-turn note for a voice-originated request: the turn was dictated in
+/// the capsule, so the reply is heard/skimmed there, not studied — keep it
+/// short. Rendered into the per-turn tail (`CONTEXT_TURN_MARKER`) by
+/// `build_initial_messages`, never into the system prompt: only the turn that
+/// came from voice carries it, and the stable prefix stays byte-identical for
+/// the provider's prefix cache.
+pub fn voice_turn_note(language: Option<&str>) -> String {
+    let chinese = language
+        .map(|lang| lang.trim().to_ascii_lowercase().starts_with("zh"))
+        .unwrap_or(false);
+    if chinese {
+        "语音输入：这一轮用户是用嘴说的。回复要短小精炼、像说话——通常一两句就说完，不列点、不写标题、不贴代码块，除非用户要。"
+            .to_string()
+    } else {
+        "VOICE INPUT: this turn came from the microphone. Keep the reply short and speakable \
+         — usually one or two sentences; no lists, headings or code blocks unless the user asks."
+            .to_string()
+    }
+}
+
 /// The user's own personality definition (`<workspace>/.data/soul.md`),
 /// appended by `build_prompt_bundle` after the voice block — last, so the
 /// character sits closest to the conversation.
@@ -1550,5 +1570,20 @@ mod voice_tests {
         println!("voice block: en {} bytes, zh {} bytes", en.len(), zh.len());
         assert!(en.len() < 1_450, "en voice block grew to {}", en.len());
         assert!(zh.len() < 1_465, "zh voice block grew to {}", zh.len());
+    }
+
+    /// The voice-turn note is per-turn, so it never inflates the stable system
+    /// prompt; it says the two things the capsule needs — short, and spoken.
+    #[test]
+    fn voice_turn_note_is_short_in_both_languages() {
+        let zh = voice_turn_note(Some("zh-CN"));
+        assert!(zh.starts_with("语音输入"));
+        assert!(zh.contains("短小精炼"));
+        let en = voice_turn_note(Some("en"));
+        assert!(en.starts_with("VOICE INPUT"));
+        assert!(en.contains("short"));
+        // Unknown/absent language renders like the voice block: English.
+        assert!(voice_turn_note(None).starts_with("VOICE INPUT"));
+        assert!(zh.len() < 300 && en.len() < 300);
     }
 }

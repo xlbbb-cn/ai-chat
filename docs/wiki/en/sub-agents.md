@@ -279,7 +279,7 @@ Rules:
 - Sub-agents **do not see the current conversation**; `task_description` must be self-contained.
 - `context` is appended to the task description; use it for file paths, findings and constraints.
 - The main agent waits for the result.
-- With **Settings → Run → Background execution** on, `run_in_background: true` returns a `bg-…` id immediately: the sub-agent keeps running, the main agent continues, and the report is delivered before its next request (the turn stays open until then). Sub-agents themselves never receive the flag.
+- With **Settings → Advanced & Run → Background execution** on, `run_in_background: true` returns a `bg-…` id immediately: the sub-agent keeps running, the main agent continues, and the report is delivered before its next request (the turn stays open until then). Sub-agents themselves never receive the flag.
 - Every call (and every planner mission) gets an **exchange directory**: `<workspace>/.data/tmp/agents/<session-id>/<batch-id>/` with a `shared/` folder plus one folder per task. The sub-agent's prompt names its own and the shared folder; large working files should be written there instead of being squeezed into the answer, and a dependent task is told to read `<exchange-root>/<task-id>/<file>`. It is a handoff between tasks, not the delivered copy: whatever the user should keep is written into the workspace's project folder (`./<project>/...`) by the main agent. The mission report and the `call_subagent` result list the produced files with sizes, so the main agent can open them with `file_actions`.
 - The exchange area lives in a sub-directory of `.data/tmp`: a plain file directly in `tmp/` expires after a day, sub-directories are never swept, and the whole `tmp/` tree stays out of backups; the session's directory is deleted with the session. `cloud` agents cannot reach the local workspace and return deliverables inline; `llm` and `cli` agents use the folders.
 - The final answer is still written by the main agent; sub-agents never reply to the user directly.
@@ -349,6 +349,6 @@ External agents run outside the app: CLI agents run with your user permissions, 
 | A new `agents/*.md` file is missing from the panel | Press **Refresh**; the panel reads `agents/index.yaml`, not the folder |
 | A discovered agent is greyed out | It has no entry in `sub_agents.json` yet: enable or edit it once |
 | Cannot delete a library agent | Only `agents/custom/**` is deletable; disable the agent instead |
-| `run_in_background` is not offered | Background execution is off in Settings → Run |
+| `run_in_background` is not offered | Background execution is off in Settings → Advanced & Run |
 | Processes remain after Stop | Normally trees are killed; check Task Manager and logs |
 | Mission monitor is empty | No sub-agent ran in this session; did the workspace DB switch? |

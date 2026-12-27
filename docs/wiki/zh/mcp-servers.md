@@ -148,7 +148,7 @@ Windows 上 `npx` / `npm` / `pnpm` / `yarn` / `uvx` / `conda` 以及 `.cmd` / `.
 
 所以面板会把这个成本**量出来**：每个启用的服务器在传输方式那一行下面显示 `N tools · ≈ X tokens per request`。token 数用与提示词估算同一把尺子（`estimate_text_tokens`），所以它和上下文用量的 token 统计是能对上的。
 
-觉得太贵就**只截描述，不砍能力**。**设置 → 高级 → MCP 工具描述截断**（`config.mcp_description_max_chars`，默认关闭）：
+觉得太贵就**只截描述，不砍能力**。**设置 → 高级与运行 → MCP 工具描述截断**（`config.mcp_description_max_chars`，默认关闭）：
 
 - 只压每个工具 `description` 的长度，按句子或词的边界裁断并加省略号，结果确定不随机；
 - 工具名、参数类型、`enum` 与 `required` 列表原样保留——模型仍然知道怎么调用，只是看不到那段冗长的说明；

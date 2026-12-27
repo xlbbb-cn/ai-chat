@@ -34,9 +34,9 @@ export const VOICE_INTENSITIES: NonNullable<VoiceConfig["intensity"]>[] = [
 ];
 
 export const VOICE_INTENSITY_LABELS: Record<NonNullable<VoiceConfig["intensity"]>, MessageKey> = {
-  restrained: "settings.system.voiceRestrained",
-  natural: "settings.system.voiceNatural",
-  warm: "settings.system.voiceWarm",
+  restrained: "settings.voice.restrained",
+  natural: "settings.voice.natural",
+  warm: "settings.voice.warm",
 };
 
 /** Mood presets, and `""` = render no mood line at all. */
@@ -50,12 +50,12 @@ export const VOICE_MOODS: NonNullable<VoiceConfig["mood"]>[] = [
 ];
 
 export const VOICE_MOOD_LABELS: Record<NonNullable<VoiceConfig["mood"]>, MessageKey> = {
-  "": "settings.system.voiceMoodNone",
-  calm: "settings.system.voiceMoodCalm",
-  warm: "settings.system.voiceMoodWarm",
-  cheerful: "settings.system.voiceMoodCheerful",
-  low: "settings.system.voiceMoodLow",
-  focused: "settings.system.voiceMoodFocused",
+  "": "settings.voice.moodNone",
+  calm: "settings.voice.moodCalm",
+  warm: "settings.voice.moodWarm",
+  cheerful: "settings.voice.moodCheerful",
+  low: "settings.voice.moodLow",
+  focused: "settings.voice.moodFocused",
 };
 
 /**

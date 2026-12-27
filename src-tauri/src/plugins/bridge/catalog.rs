@@ -271,7 +271,7 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "use_default_chat_background" => json_try(crate::ipc::app::use_default_chat_background(caller.app()?.clone(), caller.state()?)),
         // ── chat ──
         "cancel_background_task" => json_try(crate::ipc::chat::cancel_background_task(args.req("task_id")?, caller.state()?)),
-        "chat_completion" => json_try(crate::ipc::chat::chat_completion(caller.app()?.clone(), args.req("messages")?, args.req("skill_ids")?, args.req("session_id")?, args.opt("model_override")?, args.opt("use_agents")?, args.opt("auto_plan")?, args.opt("embedded_agent_ids")?, args.opt("sub_workspace")?, args.opt("turn_id")?, args.opt("context_row_id")?, caller.state()?).await),
+        "chat_completion" => json_try(crate::ipc::chat::chat_completion(caller.app()?.clone(), args.req("messages")?, args.req("skill_ids")?, args.req("session_id")?, args.opt("model_override")?, args.opt("use_agents")?, args.opt("auto_plan")?, args.opt("embedded_agent_ids")?, args.opt("sub_workspace")?, args.opt("turn_id")?, args.opt("context_row_id")?, args.opt("voice_input")?, caller.state()?).await),
         "get_active_todo_list" => json_try(crate::ipc::chat::get_active_todo_list(caller.app()?.clone(), args.req("session_id")?)),
         "get_pending_confirm" => json_ok(crate::ipc::chat::get_pending_confirm(caller.state()?, args.opt("session_id")?)),
         "get_pending_confirms" => json_ok(crate::ipc::chat::get_pending_confirms(caller.state()?)),

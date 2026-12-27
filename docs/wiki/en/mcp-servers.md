@@ -148,7 +148,7 @@ An MCP tool's `inputSchema` is sent with **every** request, whether or not that 
 
 The panel therefore **measures** it: every enabled server prints `N tools · ≈ X tokens per request` under its transport line. The token figure is the same yardstick the prompt estimate uses (`estimate_text_tokens`), so it lines up with the context-usage figures.
 
-When that is too expensive, **trim the description, not the capability**. Settings → Advanced → MCP tool description cap (`config.mcp_description_max_chars`, off by default):
+When that is too expensive, **trim the description, not the capability**. Settings → Advanced & Run → MCP tool description cap (`config.mcp_description_max_chars`, off by default):
 
 - it only shortens each tool's `description`, cut at a sentence or word boundary with an ellipsis, deterministically;
 - names, parameter types, `enum` values and `required` lists stay intact — the model still knows how to call the tool, it just loses the prose;

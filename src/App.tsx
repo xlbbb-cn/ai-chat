@@ -5293,7 +5293,7 @@ export default function App() {
         setStreaming(false);
         cleanupRef.current = null;
       },
-    }, useAgentsEnabled, autoPlanEnabled, embeddedAgentIds, currentTurnIdRef, false, contextRowId, subWorkspaceForSend);
+    }, useAgentsEnabled, autoPlanEnabled, embeddedAgentIds, currentTurnIdRef, false, contextRowId, subWorkspaceForSend, isVoiceUser);
 
     cleanupRef.current = cleanup;
     abandonTurnRef.current = cleanup.abandon;

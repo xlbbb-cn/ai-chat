@@ -248,6 +248,8 @@ pub(super) fn chat_send(caller: &Caller, args: &Args) -> Result<Value, String> {
             // just read it): hand it over rather than make the backend read the
             // same rows again.
             None,
+            // Not a voice-capsule turn: the plugin bridge has no microphone.
+            None,
             // The session is already reserved above, and only *that*
             // reservation may be replaced: if the user started a turn here in
             // the meantime, the session is theirs and this answers

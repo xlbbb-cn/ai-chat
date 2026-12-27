@@ -127,6 +127,13 @@ export async function chatCompletion(
    * positional callers above keep their argument order.
    */
   subWorkspace?: string,
+  /**
+   * The turn was dictated in the voice capsule (`sendMessage(..., { voiceUser:
+   * true })`). The backend applies the humanization layer by default for it
+   * and asks the model for a short, speakable reply. Same rule as
+   * `subWorkspace`: appended last so positional callers keep their order.
+   */
+  voiceInput?: boolean,
 ): Promise<TurnHandle> {
   const unlisteners: UnlistenFn[] = [];
 
@@ -289,6 +296,7 @@ export async function chatCompletion(
       subWorkspace: subWorkspace ?? null,
       turnId,
       contextRowId: contextRowId ?? null,
+      voiceInput: voiceInput === true,
     });
   } catch (err) {
     finish(String(err));

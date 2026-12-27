@@ -25,7 +25,7 @@ Top toolbar:
 | MCP | MCP server management |
 | Tools | Built-in tool toggles, auto-accept |
 | History | Search, favorite, archive, rename, delete sessions |
-| Settings | Appearance, API & Model, System Message, Advanced, Security, Run, Debug, About & Updates |
+| Settings | Appearance, API & Model, Security, System Message, Humanization & Voice, Advanced & Run, Backup, Debug, About & Updates |
 | More tools (`⋯`) | Appears only while something is folded; the folded card lists exactly what was folded (folded built-in tools / plugin menus) — no repeat of the row, and no History or Settings |
 
 The small number next to a button is the number of enabled items (skills, MCP servers, tools, agents). The side-panel lists share one row language: transparent rows, inset hairlines, a hover fill, relative timestamps, and the orchestration rows folded behind a single disclosure — only **Enable mode** stays visible.
@@ -37,7 +37,7 @@ The toolbar shrinks itself to its own available width: entries that no longer fi
 Available on Windows and macOS only, from the microphone button just left of the `⋯` menu on the titlebar:
 
 1. **New chat and a shrunk main window**: clicking starts a fresh conversation (handing off any running turn through the normal New chat path), then shrinks the main window itself into a `560×72` rounded capsule at the top centre of the current monitor's work area (24px from the top). No separate window is created.
-2. **Dictation engine**: **Settings → Voice** holds every voice setting and its master switch — off hides the titlebar microphone entry. The engine choice: **Local · SenseVoice** (the default) runs SenseVoice-Small int8 through sherpa-onnx inside the app — offline, no speech key; its three model files (≈230 MB) are downloaded on demand from the official URLs into `<app_data>/env/asr/`, and the same row shows the model status and the download button. **System dictation** leaves recognition to the OS: Windows sends `Win+H` (the built-in Voice typing panel; enable voice typing / speech recognition privacy on first use), macOS sends AppKit's `startDictation:` action (enable **System Settings → Keyboard → Dictation**). No Web Speech API is used. Linux does not show the button.
+2. **Dictation engine**: **Settings → Humanization & Voice** holds the humanization block (tone rules, personality, proactive check-ins — moved out of System Message) and every voice setting with its master switch — off hides the titlebar microphone entry. A turn started from the voice capsule is a *voice-originated turn*: the backend applies the humanization layer to it by default and asks for a short, speakable reply (`prompt::voice_turn_note` in the per-turn tail), even when the typing-side Humanization switch is off. The engine choice: **Local · SenseVoice** (the default) runs SenseVoice-Small int8 through sherpa-onnx inside the app — offline, no speech key; its three model files (≈230 MB) are downloaded on demand from the official URLs into `<app_data>/env/asr/`, and the same row shows the model status and the download button. **System dictation** leaves recognition to the OS: Windows sends `Win+H` (the built-in Voice typing panel; enable voice typing / speech recognition privacy on first use), macOS sends AppKit's `startDictation:` action (enable **System Settings → Keyboard → Dictation**). No Web Speech API is used. Linux does not show the button.
 3. **Auto-send after a pause**: about **1.8 seconds** after recognised text stops changing, dictation stops and the message is sent. Press **Enter** or click the right wave button to send immediately; click it during generation to stop the reply.
 4. **Height grows with the output**: on send the capsule expands downward to show the thinking tail, tool/action steps with their status, and the streaming answer, capped at 72% of the work-area height (at most 540px) with an internally scrolling process area. When the turn finishes the panel stays on screen — the result remains readable while the capsule listens again — until you submit the next question; speaking again or the wave button replaces it and continues voice follow-ups in the same chat.
 5. **Restore the full window**: press **Esc** or click the blue rabbit face to restore the previous size, position, maximized state and glass backdrop; the new conversation and reply stay open in the main window.
@@ -59,7 +59,7 @@ When a turn settles (success or failure), the assistant asks a question, or the 
 - Its one interaction is a click: hide the card and bring the main window back (un-minimized, focused).
 - The body is the first reply line or the error text, squashed to one line and capped at 160 characters; `done` / `error` / `ask` / `confirm` only color the title.
 - Sound is a separate channel: success plays the *session finished* sound, failure and asks play the *message* sound. With the window in front a success is silent and a failure only sounds (no card); a turn the user stopped sends nothing at all.
-- The master switch is **Settings → Run → Allow notifications** (`config.notify_when_hidden`, default on). The card window is prewarmed a few seconds after startup, so a very early notification waits for it to mount instead of showing blank.
+- The master switch is **Settings → Advanced & Run → Allow notifications** (`config.notify_when_hidden`, default on). The card window is prewarmed a few seconds after startup, so a very early notification waits for it to mount instead of showing blank.
 
 ## Model configuration
 
@@ -91,7 +91,7 @@ Settings shows "Matched <name> · N% similarity"; use it to judge whether a fall
 
 ### Advanced parameters
 
-**Settings → Advanced**:
+**Settings → Advanced & Run**:
 
 | Parameter | Description |
 | --- | --- |

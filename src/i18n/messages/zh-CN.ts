@@ -591,9 +591,8 @@ const zhCN: Messages = {
       api: "API 与模型",
       security: "安全检查",
       system: "系统消息",
-      voice: "语音",
+      voice: "拟人化和语音",
       advanced: "高级",
-      run: "运行",
       debug: "调试",
       about: "关于与更新",
       backup: "备份",
@@ -782,32 +781,33 @@ const zhCN: Messages = {
       subtitle: "每次对话开始时发给模型的说明。",
       content: "内容",
       placeholder: "你是一个乐于助人的助手…",
-      voice: "拟人设置",
-      voiceHint:
-        "系统提示末尾追加说话规则，并按人的节奏出字；代码仍精确，关掉则一字不加。",
-      voiceIntensity: "温度",
-      voiceRestrained: "克制",
-      voiceNatural: "自然",
-      voiceWarm: "浓烈",
-      voiceMood: "心情",
-      voiceMoodNone: "不指定",
-      voiceMoodCalm: "平静",
-      voiceMoodWarm: "温和",
-      voiceMoodCheerful: "轻快",
-      voiceMoodLow: "有点累",
-      voiceMoodFocused: "专注",
-      voiceProactive: "主动搭话",
-      voiceProactiveHint:
+    },
+
+    voice: {
+      title: "拟人化和语音",
+      subtitle:
+        "助手的说话方式——拟人化语气、性格定义与主动搭话——以及语音胶囊的麦克风听写。",
+      humanize: "拟人设置",
+      humanizeHint:
+        "系统提示末尾追加说话规则，并按人的节奏出字；代码仍精确。关掉则普通对话一字不加——语音发起的对话仍默认开启。",
+      intensity: "温度",
+      restrained: "克制",
+      natural: "自然",
+      warm: "浓烈",
+      mood: "心情",
+      moodNone: "不指定",
+      moodCalm: "平静",
+      moodWarm: "温和",
+      moodCheerful: "轻快",
+      moodLow: "有点累",
+      moodFocused: "专注",
+      proactive: "主动搭话",
+      proactiveHint:
         "安静久了或清单没做完，它会先开口说一句；夜里不打扰，每天两条，连着没人应就停。",
       soul: "性格定义",
       soulPlaceholder: "她是谁：名字、年纪、做什么、怎么说话…可以用 Markdown。",
       soulHint:
         "跟随拟人设置，开启时追加在系统提示词之后；每个工作区一份，存在 .data/soul.md，留空则一字不加。",
-    },
-
-    voice: {
-      title: "语音输入",
-      subtitle: "标题栏语音胶囊的听写：引擎、语言与模型。",
       enabled: "语音输入",
       enabledHint: "总开关：关闭后标题栏的麦克风入口隐藏，语音胶囊也不会打开。",
       engine: "引擎",
@@ -831,8 +831,9 @@ const zhCN: Messages = {
     },
 
     advanced: {
-      title: "模型高级设置",
-      subtitle: "采样参数 —— 留空则使用 API 默认值。",
+      title: "高级与运行",
+      subtitle:
+        "模型采样与上限，以及回合如何执行：后台工具、通知与窗口行为。",
       temperature: "温度",
       topP: "Top P",
       maxCompletionTokens: "最大补全 tokens",

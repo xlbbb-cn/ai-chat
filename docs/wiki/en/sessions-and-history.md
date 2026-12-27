@@ -57,7 +57,7 @@ While a reply streams you can **switch conversations freely or start a new chat*
 - A webview reload re-attaches from the turn snapshot, so a reply that kept running still lands in the database. The one narrow window is a turn that settles between the snapshot and the re-attach.
 - **Deleting** a running conversation is refused (stop it or wait for it to finish): the turn is still writing that session's rows and owns its exchange batches.
 - **Switching the workspace** is refused while any turn runs: a turn resolves tool paths against the workspace it started in and writes through that database handle.
-- How many conversations may run at once is set by **Settings → Advanced → Max concurrent sessions** (`max_concurrent_turns`, default 4, `0` = unlimited, hard cap 16). A new turn inside the same session supersedes the old one and takes no extra slot.
+- How many conversations may run at once is set by **Settings → Advanced & Run → Max concurrent sessions** (`max_concurrent_turns`, default 4, `0` = unlimited, hard cap 16). A new turn inside the same session supersedes the old one and takes no extra slot.
 
 Every turn-scoped event carries the `session_id` that emitted it and the frontend drops a payload addressed to another session, so parallel replies never bleed into each other.
 

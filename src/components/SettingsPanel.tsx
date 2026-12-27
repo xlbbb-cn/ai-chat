@@ -1383,7 +1383,18 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                   placeholder={t("settings.system.placeholder")}
                 />
               </div>
+            </div>
+          </section>
 
+          <section id="settings-section-voice" className="settings-section">
+            <div className="settings-section-head">
+              <h3>{t("settings.voice.title")}</h3>
+              <p>{t("settings.voice.subtitle")}</p>
+            </div>
+            <div className="settings-section-body">
+              {/* Humanization — the tone layer and the personality file.
+                  Moved here from System Message: everything that shapes how
+                  the assistant sounds sits in one section. */}
               <label className="settings-checkbox">
                 <input
                   type="checkbox"
@@ -1391,8 +1402,8 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                   onChange={(e) => patchVoice({ enabled: e.target.checked })}
                 />
                 <div className="settings-checkbox-copy">
-                  <span>{t("settings.system.voice")}</span>
-                  <small>{t("settings.system.voiceHint")}</small>
+                  <span>{t("settings.voice.humanize")}</span>
+                  <small>{t("settings.voice.humanizeHint")}</small>
                 </div>
               </label>
 
@@ -1409,17 +1420,17 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                       onChange={(e) => patchVoice({ proactive: e.target.checked })}
                     />
                     <div className="settings-checkbox-copy">
-                      <span>{t("settings.system.voiceProactive")}</span>
-                      <small>{t("settings.system.voiceProactiveHint")}</small>
+                      <span>{t("settings.voice.proactive")}</span>
+                      <small>{t("settings.voice.proactiveHint")}</small>
                     </div>
                   </label>
                   <div className="settings-field-grid">
                     <label className="settings-field-row settings-field-row-stacked">
                       <span className="settings-field-label">
-                        {t("settings.system.voiceIntensity")}
+                        {t("settings.voice.intensity")}
                       </span>
                       <Dropdown
-                        label={t("settings.system.voiceIntensity")}
+                        label={t("settings.voice.intensity")}
                         compact
                         value={voice.intensity ?? "natural"}
                         onChange={(intensity) =>
@@ -1433,9 +1444,9 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                     </label>
 
                     <label className="settings-field-row settings-field-row-stacked">
-                      <span className="settings-field-label">{t("settings.system.voiceMood")}</span>
+                      <span className="settings-field-label">{t("settings.voice.mood")}</span>
                       <Dropdown
-                        label={t("settings.system.voiceMood")}
+                        label={t("settings.voice.mood")}
                         compact
                         value={voice.mood ?? ""}
                         onChange={(mood) => patchVoice({ mood: mood as VoiceConfig["mood"] })}
@@ -1453,7 +1464,7 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                       staged copy, the editor writes the file. */}
                   <div className="settings-field-row settings-field-row-stacked">
                     <div className="field-title-row">
-                      <span className="settings-field-label">{t("settings.system.soul")}</span>
+                      <span className="settings-field-label">{t("settings.voice.soul")}</span>
                       <button
                         type="button"
                         className="inline-edit-btn"
@@ -1466,21 +1477,15 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                       rows={4}
                       value={soul}
                       onChange={(e) => setSoul(e.target.value)}
-                      placeholder={t("settings.system.soulPlaceholder")}
+                      placeholder={t("settings.voice.soulPlaceholder")}
                     />
-                    <small className="settings-field-hint">{t("settings.system.soulHint")}</small>
+                    <small className="settings-field-hint">{t("settings.voice.soulHint")}</small>
                   </div>
                 </>
               )}
-            </div>
-          </section>
 
-          <section id="settings-section-voice" className="settings-section">
-            <div className="settings-section-head">
-              <h3>{t("settings.voice.title")}</h3>
-              <p>{t("settings.voice.subtitle")}</p>
-            </div>
-            <div className="settings-section-body">
+              <div className="settings-divider" />
+
               {/* Master switch: off hides the titlebar microphone entry (App
                   passes no `onStartVoice`) and `enter_voice_bar` refuses. */}
               <label className="settings-checkbox">
@@ -1920,6 +1925,91 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                     <small>{t("settings.advanced.memoryHintHint")}</small>
                   </div>
                 </label>
+                <div className="settings-divider" />
+                {/* Run settings (merged in from their old section):
+                    background tools, notifications, window behavior,
+                    self evolution. */}
+                <label className="settings-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={config.background_tools ?? true}
+                    onChange={(e) =>
+                      setConfig((prev) => ({
+                        ...prev,
+                        background_tools: e.target.checked,
+                      }))
+                    }
+                  />
+                  <div className="settings-checkbox-copy">
+                    <span>{t("settings.run.backgroundTools")}</span>
+                    <small>{t("settings.run.backgroundToolsHint")}</small>
+                  </div>
+                </label>
+                <label className="settings-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={config.notify_when_hidden ?? true}
+                    onChange={(e) =>
+                      setConfig((prev) => ({
+                        ...prev,
+                        notify_when_hidden: e.target.checked,
+                      }))
+                    }
+                  />
+                  <div className="settings-checkbox-copy">
+                    <span>{t("settings.run.allowNotifications")}</span>
+                    <small>{t("settings.run.allowNotificationsHint")}</small>
+                  </div>
+                </label>
+                <label className="settings-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={config.single_instance ?? true}
+                    onChange={(e) =>
+                      setConfig((prev) => ({
+                        ...prev,
+                        single_instance: e.target.checked,
+                      }))
+                    }
+                  />
+                  <div className="settings-checkbox-copy">
+                    <span>{t("settings.run.singleInstance")}</span>
+                    <small>{t("settings.run.singleInstanceHint")}</small>
+                  </div>
+                </label>
+
+                <div className="settings-divider" />
+
+                <label className="settings-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={config.self_evolution_mode ?? false}
+                    onChange={(e) =>
+                      setConfig((prev) => {
+                        const enabled = e.target.checked;
+                        return {
+                          ...prev,
+                          self_evolution_mode: enabled,
+                          selected_tools: withSelfEvolutionTools(
+                            prev.selected_tools,
+                            enabled
+                          ),
+                        };
+                      })
+                    }
+                  />
+                  <div className="settings-checkbox-copy">
+                    <span>{t("settings.run.selfEvolution")}</span>
+                    <small>{t("settings.run.selfEvolutionHint")}</small>
+                  </div>
+                </label>
+
+                <div className="settings-divider" />
+
+                {/* The plugin system is a tool layer, so its switch and its
+                    manager live in the Tools side panel. This line only keeps the
+                    setting findable where it used to sit. */}
+                <small className="settings-field-hint">{t("settings.run.pluginsMoved")}</small>
               </div>
             )}
           </section>
@@ -2110,96 +2200,6 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                   </ul>
                 )}
               </div>
-            </div>
-          </section>
-
-          <section id="settings-section-run" className="settings-section">
-            <div className="settings-section-head">
-              <h3>{t("settings.run.title")}</h3>
-              <p>{t("settings.run.subtitle")}</p>
-            </div>
-            <div className="settings-section-body">
-              <label className="settings-checkbox">
-                <input
-                  type="checkbox"
-                  checked={config.background_tools ?? true}
-                  onChange={(e) =>
-                    setConfig((prev) => ({
-                      ...prev,
-                      background_tools: e.target.checked,
-                    }))
-                  }
-                />
-                <div className="settings-checkbox-copy">
-                  <span>{t("settings.run.backgroundTools")}</span>
-                  <small>{t("settings.run.backgroundToolsHint")}</small>
-                </div>
-              </label>
-              <label className="settings-checkbox">
-                <input
-                  type="checkbox"
-                  checked={config.notify_when_hidden ?? true}
-                  onChange={(e) =>
-                    setConfig((prev) => ({
-                      ...prev,
-                      notify_when_hidden: e.target.checked,
-                    }))
-                  }
-                />
-                <div className="settings-checkbox-copy">
-                  <span>{t("settings.run.allowNotifications")}</span>
-                  <small>{t("settings.run.allowNotificationsHint")}</small>
-                </div>
-              </label>
-              <label className="settings-checkbox">
-                <input
-                  type="checkbox"
-                  checked={config.single_instance ?? true}
-                  onChange={(e) =>
-                    setConfig((prev) => ({
-                      ...prev,
-                      single_instance: e.target.checked,
-                    }))
-                  }
-                />
-                <div className="settings-checkbox-copy">
-                  <span>{t("settings.run.singleInstance")}</span>
-                  <small>{t("settings.run.singleInstanceHint")}</small>
-                </div>
-              </label>
-
-              <div className="settings-divider" />
-
-              <label className="settings-checkbox">
-                <input
-                  type="checkbox"
-                  checked={config.self_evolution_mode ?? false}
-                  onChange={(e) =>
-                    setConfig((prev) => {
-                      const enabled = e.target.checked;
-                      return {
-                        ...prev,
-                        self_evolution_mode: enabled,
-                        selected_tools: withSelfEvolutionTools(
-                          prev.selected_tools,
-                          enabled
-                        ),
-                      };
-                    })
-                  }
-                />
-                <div className="settings-checkbox-copy">
-                  <span>{t("settings.run.selfEvolution")}</span>
-                  <small>{t("settings.run.selfEvolutionHint")}</small>
-                </div>
-              </label>
-
-              <div className="settings-divider" />
-
-              {/* The plugin system is a tool layer, so its switch and its
-                  manager live in the Tools side panel. This line only keeps the
-                  setting findable where it used to sit. */}
-              <small className="settings-field-hint">{t("settings.run.pluginsMoved")}</small>
             </div>
           </section>
 

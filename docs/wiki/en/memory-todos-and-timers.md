@@ -78,7 +78,7 @@ MEMORY (matched, verify before relying): build-tag-first · python-default
 - A repeated title keeps the better-evidenced entry; when the budget cuts entries off, the header adds `, +N more` so the model knows it is a sample, not the whole memory.
 - It runs on the request path and is **read-only**: no migration, no `uses` bump, no `confidence` change (otherwise an entry would rank itself up merely by being mentioned).
 - On `memory search`, `uses` is bumped only for the matches the reply actually lists (at most 12 credible ones), not for every credible hit a broad query found.
-- Turn it off with **Settings → Advanced → Attach a memory hint to user input** (`config.memory_hint`, default on). The hint exists only in the request sent to the model; the stored message remains exactly what the user typed.
+- Turn it off with **Settings → Advanced & Run → Attach a memory hint to user input** (`config.memory_hint`, default on). The hint exists only in the request sent to the model; the stored message remains exactly what the user typed.
 
 #### The second recall: a step note inside a long tool loop
 

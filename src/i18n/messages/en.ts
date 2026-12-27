@@ -660,9 +660,8 @@ const en = {
       api: "API & Model",
       security: "Security",
       system: "System Message",
-      voice: "Voice",
+      voice: "Humanization & Voice",
       advanced: "Advanced",
-      run: "Run",
       debug: "Debug",
       about: "About & Updates",
       backup: "Backup",
@@ -869,33 +868,34 @@ const en = {
       subtitle: "Instructions sent at the start of every conversation.",
       content: "Content",
       placeholder: "You are a helpful assistant…",
-      voice: "Humanization",
-      voiceHint:
-        "Adds style rules and a human typing pace; code stays exact. Off adds nothing.",
-      voiceIntensity: "Warmth",
-      voiceRestrained: "Restrained",
-      voiceNatural: "Natural",
-      voiceWarm: "Warm",
-      voiceMood: "Mood",
-      voiceMoodNone: "None",
-      voiceMoodCalm: "Calm",
-      voiceMoodWarm: "Close",
-      voiceMoodCheerful: "Cheerful",
-      voiceMoodLow: "Tired",
-      voiceMoodFocused: "Focused",
-      voiceProactive: "Speaks first",
-      voiceProactiveHint:
+    },
+
+    voice: {
+      title: "Humanization & Voice",
+      subtitle:
+        "How the assistant sounds — the human tone, personality and proactive check-ins — and the microphone dictation of the voice capsule.",
+      humanize: "Humanization",
+      humanizeHint:
+        "Adds style rules and a human typing pace; code stays exact. Off adds nothing to typed turns — a voice-initiated turn applies it anyway.",
+      intensity: "Warmth",
+      restrained: "Restrained",
+      natural: "Natural",
+      warm: "Warm",
+      mood: "Mood",
+      moodNone: "None",
+      moodCalm: "Calm",
+      moodWarm: "Close",
+      moodCheerful: "Cheerful",
+      moodLow: "Tired",
+      moodFocused: "Focused",
+      proactive: "Speaks first",
+      proactiveHint:
         "Speaks first after a long quiet or with work left: silent 23–08, twice a day.",
       soul: "Personality",
       soulPlaceholder:
         "Who this is: name, age, what it does, how it talks… Markdown is fine.",
       soulHint:
         "Follows Humanization: appended after the system prompt while it is on. One per workspace, kept in .data/soul.md; blank sends nothing.",
-    },
-
-    voice: {
-      title: "Voice input",
-      subtitle: "Microphone dictation for the titlebar capsule: engine, language and model.",
       enabled: "Voice input",
       enabledHint:
         "The master switch: off hides the microphone entry in the titlebar and the capsule will not open.",
@@ -920,8 +920,9 @@ const en = {
     },
 
     advanced: {
-      title: "Model Advanced Settings",
-      subtitle: "Sampling parameters — leave empty to use API defaults.",
+      title: "Advanced & Run",
+      subtitle:
+        "Model sampling and limits, plus how turns run: background tools, notifications, window behavior.",
       temperature: "Temperature",
       topP: "Top P",
       maxCompletionTokens: "Max Completion Tokens",

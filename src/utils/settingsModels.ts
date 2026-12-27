@@ -104,7 +104,6 @@ export const SETTINGS_SECTIONS: { id: string; labelKey: MessageKey }[] = [
   { id: "voice", labelKey: "settings.sections.voice" },
   { id: "advanced", labelKey: "settings.sections.advanced" },
   { id: "backup", labelKey: "settings.sections.backup" },
-  { id: "run", labelKey: "settings.sections.run" },
   { id: "debug", labelKey: "settings.sections.debug" },
   { id: "about", labelKey: "settings.sections.about" },
 ];

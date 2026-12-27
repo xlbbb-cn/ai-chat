@@ -552,6 +552,11 @@ fn build_initial_messages(
     system_content: &str,
     loaded_skills_content: &str,
     orchestration: Option<&agents::OrchestrationOutcome>,
+    // The turn was dictated in the voice capsule: the per-turn tail carries
+    // `prompt::voice_turn_note` (short, speakable reply). The humanization
+    // block itself is already in `system_content` — `chat_completion` forces
+    // `config.voice.enabled` on for the frozen config of a voice turn.
+    voice_turn: bool,
 ) -> (Vec<Value>, CoverageState, Vec<String>) {
     let mut all_messages: Vec<Value> = Vec::new();
     // Keys the turn-start hint placed (`build_memory_hint` below).
@@ -752,6 +757,11 @@ fn build_initial_messages(
     );
     if !clock.is_empty() {
         turn_notes.push(clock);
+    }
+    // The reply is read in the voice capsule: short and spoken. Per-turn, so
+    // it lives here in the tail and never dirties the cached system prefix.
+    if voice_turn {
+        turn_notes.push(crate::prompt::voice_turn_note(config.language.as_deref()));
     }
     let newest_user_text = last_user_text(messages);
     if newest_user_text.contains("{tool:")
@@ -3093,6 +3103,8 @@ pub(crate) async fn run_chat_turn(
     // Automatic planning switch, independent of `use_agents`: with it off the
     // main agent answers directly but `call_subagent` stays available.
     auto_plan: Option<bool>,
+    // The turn was dictated in the voice capsule (`chat_completion(voiceInput)`).
+    from_voice: bool,
     // The base this turn runs on: identity, frozen config, cancel flag,
     // progress snapshot, injection inbox, budget, private MCP pool. Published
     // by `chat_completion`, which also superseded any previous turn of this
@@ -3222,6 +3234,7 @@ pub(crate) async fn run_chat_turn(
         &prompt.system_content,
         &prompt.loaded_skills_content,
         orchestration.as_ref(),
+        from_voice,
     );
     let PromptBundle {
         active_skill_dirs,

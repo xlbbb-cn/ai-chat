@@ -38,6 +38,10 @@ pub(crate) async fn chat_completion(
     // contract, where the caller hands over the messages it holds (the plugin
     // bridge).
     context_row_id: Option<i64>,
+    // The turn was dictated in the voice capsule (`sendMessage(..., { voiceUser:
+    // true })`). A voice-originated turn applies the humanization layer by
+    // default and asks for a short reply — see `llm_complete::chat_completion`.
+    voice_input: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<crate::llm_complete::StartOutcome, String> {
     crate::llm_complete::chat_completion(
@@ -52,6 +56,7 @@ pub(crate) async fn chat_completion(
         sub_workspace,
         turn_id,
         context_row_id,
+        voice_input,
         // The webview's own turn: a Send in that conversation starts over.
         crate::llm_complete::Startup::Window,
         state,

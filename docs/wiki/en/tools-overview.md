@@ -37,7 +37,7 @@ Only observable facts cross over — plus the one note a conversation explicitly
 
 ## Background tool tasks
 
-With **Settings → Run → Background execution** on (`config.background_tools`), slow tools accept `run_in_background: true`:
+With **Settings → Advanced & Run → Background execution** on (`config.background_tools`), slow tools accept `run_in_background: true`:
 
 | Tool | Background form | What happens |
 | --- | --- | --- |
@@ -72,7 +72,7 @@ One assistant round can carry several tool calls. **Tools sidebar → Parallel t
 
 ## Self-evolution mode forces two tools on
 
-**Settings → Run → Enable Self-evolution Mode** does not only unlock the skill folder — it also **forces `file_actions` and `memory` on**:
+**Settings → Advanced & Run → Enable Self-evolution Mode** does not only unlock the skill folder — it also **forces `file_actions` and `memory` on**:
 
 - the two switches in the Tools panel are shown locked (checked, greyed out, marked *Required*);
 - the backend enforces the same invariant (`AppConfig::effective_tools()`), so the Tools panel, a backup restore or a hand-edited `config.json` cannot switch them off;
@@ -95,14 +95,14 @@ These are not controlled by the Tools panel; they depend on context:
 | `plugin` / `plugin_<id>_<tool>` | **Tools sidebar → Plugin system** (at the bottom of the panel) is on (`config.plugins_enabled`): one control tool plus one per plugin capability, rebuilt inside a round whenever a manifest changes. See [Plugins](Plugins) |
 | `todos` | The Todos tool is enabled |
 | `timer_*` | The Timer tool is enabled |
-| `background_task` | **Settings → Run → Background execution** is on *and* something in the payload accepts `run_in_background` (local tools, MCP tools or `call_subagent`) — with no such flag the control tool is pruned, since it would manage nothing |
+| `background_task` | **Settings → Advanced & Run → Background execution** is on *and* something in the payload accepts `run_in_background` (local tools, MCP tools or `call_subagent`) — with no such flag the control tool is pruned, since it would manage nothing |
 | `history_recall` | Always: the read-only way back to this session's own stored messages when a compression replaced them with a summary (`grep` by text or regex → ids, `read` by id or id range). Output is capped; every query is pinned to the calling session |
 
 Sub-agents get the tools their `allowed_tools` list grants, minus `timer` (a chat-session tool that would resume a conversation later). Every `llm` sub-agent starts with the shared `memory` tool (the panel offers it and you can uncheck it per agent): `session` scope is keyed by the main chat's session id and `user` / `repo` are workspace files, so a task can search what the main agent already learned. In self-evolution mode a sub-agent additionally receives `file_actions` and `memory` forced on — it may evolve skills and must be able to remember what it learned. `mcp_self` is never handed to a sub-agent.
 
 ## Turn budget and failing tools
 
-**Settings → Advanced** caps a turn (both `0` = unlimited):
+**Settings → Advanced & Run** caps a turn (both `0` = unlimited):
 
 | Field | Default | Meaning |
 | --- | --- | --- |

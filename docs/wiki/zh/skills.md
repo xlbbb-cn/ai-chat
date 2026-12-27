@@ -139,7 +139,7 @@ allowed-commands:
 
 ## 自我进化模式
 
-**设置 → 运行 → 启用自我进化模式**：
+**设置 → 高级与运行 → 启用自我进化模式**：
 
 - 让助手通过 `file_actions` **自行安装、扩展、编辑、删除技能**——`mkdir` 建目录，`write` / `patch` 写 `skill.md`，`move` 重组，`delete` 删除；
 - 唯一的技能根目录是 `<workspace>/.data/skills`——没有第二个技能位置，助手被告知这一点；

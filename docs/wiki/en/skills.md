@@ -139,7 +139,7 @@ allowed-commands:
 
 ## Self-evolution mode
 
-**Settings → Run → Enable Self-Evolution Mode**:
+**Settings → Advanced & Run → Enable Self-Evolution Mode**:
 
 - lets the assistant **install, extend, edit and delete skills itself** through `file_actions` — `mkdir` a folder, `write` / `patch` its `skill.md`, `move` to reorganise, `delete` to remove;
 - the one skill root is `<workspace>/.data/skills` — there is no second skills location, and the assistant is told so;

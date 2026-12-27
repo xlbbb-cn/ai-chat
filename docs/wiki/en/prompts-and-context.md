@@ -165,15 +165,15 @@ The 90% pre-check compares an **estimate** against the window, not the provider'
 - **Reasoning is counted.** A thinking model replays `reasoning_content` into every later round; leaving it out makes the estimate systematically low (across 1,060 DeepSeek requests it sat at 0.62x of the real `prompt_tokens`, so the 90% pre-check only ever fired past the window it guards).
 - **The estimate calibrates itself.** Each response's reported `prompt_tokens` is folded over the estimate of that same request into an exponentially weighted average, giving a scale factor clamped to 0.8–2.5. Change provider or tool set and the pre-check closes on the real figure within a few rounds.
 - **A cache miss names the block that broke it.** A fingerprint of the `tools` array and of every message is compared per round, and the first difference lands in `api_requests.prefix_break` (`tools`, `system@0`, `assistant@<index>`, `truncated@<n>`, `model`, `cold`, NULL for a pure append — the full-hit case). A hit ratio below 0.9 with a named non-`cold` break also logs a `WARN`. If a reply suddenly costs more, read that column first.
-- **Old reasoning can stop riding along.** Settings → Advanced → reasoning replay rounds (`config.reasoning_replay_keep_rounds`, empty = off, off by default): keeps `reasoning_content` for the newest k rounds and blanks it on older assistant messages — to an empty string, never by removing the key, because a provider that requires the field rejects the whole message without it. The gate is a 60K-token estimate with more than 20K blankable characters, so the re-prefill it costs is batched (roughly every 8 rounds) instead of paid every round.
+- **Old reasoning can stop riding along.** Settings → Advanced & Run → reasoning replay rounds (`config.reasoning_replay_keep_rounds`, empty = off, off by default): keeps `reasoning_content` for the newest k rounds and blanks it on older assistant messages — to an empty string, never by removing the key, because a provider that requires the field rejects the whole message without it. The gate is a 60K-token estimate with more than 20K blankable characters, so the re-prefill it costs is batched (roughly every 8 rounds) instead of paid every round.
 
 ## Reasoning and generation parameters
 
 | Parameter | Location | Request field | Notes |
 | --- | --- | --- | --- |
-| Temperature | Settings → Advanced | `temperature` | 0–2 |
-| Top P | Settings → Advanced | `top_p` | 0–1 |
-| Max completion tokens | Settings → Advanced | `max_complete_tokens` (legacy `max_tokens`) | Per-reply limit |
+| Temperature | Settings → Advanced & Run | `temperature` | 0–2 |
+| Top P | Settings → Advanced & Run | `top_p` | 0–1 |
+| Max completion tokens | Settings → Advanced & Run | `max_complete_tokens` (legacy `max_tokens`) | Per-reply limit |
 | Thinking depth | Right of the input | `reasoning_effort` | Default/low/medium/high; stored per model |
 
 ### Thinking depth
