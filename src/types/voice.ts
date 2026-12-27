@@ -24,6 +24,8 @@ export interface AsrModelStatus {
   downloading: boolean;
   /** The engine thread is alive: the model is loaded (listening or paused). */
   running: boolean;
+  /** Shared `py313` venv exists (Python deps are ensured on download/start). */
+  python_ready?: boolean;
 }
 
 /** `asr-text`: the transcript of the current listening round. */
@@ -36,6 +38,38 @@ export interface AsrTextPayload {
 
 /** `asr-error`: the local engine cannot run (no microphone, model load failure). */
 export interface AsrErrorPayload {
+  message: string;
+}
+
+/** `tts_status`: MOSS-TTS-Nano model set and shared Python readiness. */
+export interface TtsModelStatus {
+  dir: string;
+  installed: boolean;
+  total_bytes: number;
+  files: AsrModelFileStatus[];
+  downloading: boolean;
+  python_ready: boolean;
+}
+
+/** `tts_voices`: one built-in preset voice from the manifest. */
+export interface TtsVoiceInfo {
+  id: string;
+  group: string;
+}
+
+/** `tts-model-progress`: byte progress of one model file. */
+export interface TtsModelProgress {
+  file: string;
+  downloaded: number;
+  total: number;
+  index: number;
+  count: number;
+}
+
+/** `speech-env-progress`: shared Python venv / pip dependency setup stage. */
+export interface SpeechEnvProgress {
+  stage: string;
+  percent: number;
   message: string;
 }
 

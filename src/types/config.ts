@@ -121,6 +121,8 @@ export interface AppConfig {
    * Missing = the backend's own default: the local SenseVoice engine.
    */
   voice_input?: VoiceInputConfig;
+  /** MOSS-TTS-Nano spoken replies on the voice capsule. */
+  voice_tts?: VoiceTtsConfig;
   selected_tools?: string[];
   self_evolution_mode?: boolean;
   /**
@@ -465,6 +467,16 @@ export interface VoiceInputConfig {
   use_itn?: boolean;
   /** Inference threads for the recognizer, 1–8 (2 default). */
   num_threads?: number;
+}
+
+/** MOSS-TTS-Nano speech output (`AppConfig::voice_tts`). */
+export interface VoiceTtsConfig {
+  /** Speak answers aloud by default (false default). */
+  auto_speak?: boolean;
+  /** Preset voice id (`Junhao` default). */
+  voice?: string;
+  /** ONNX CPU threads, 1–8 (4 default). */
+  cpu_threads?: number;
 }
 
 /**

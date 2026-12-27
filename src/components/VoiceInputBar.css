@@ -434,6 +434,13 @@ html[data-window="frame"][data-voice-bar="true"] #root {
   background: var(--c-hover);
 }
 
+.voice-bar-tts-setup {
+  margin: 0 18px 10px 72px;
+  color: var(--c-muted);
+  font-size: 11px;
+  line-height: 16px;
+}
+
 .voice-bar-inline-error {
   margin: 0 18px 10px 72px;
   color: var(--c-danger);

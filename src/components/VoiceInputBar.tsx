@@ -9,6 +9,19 @@ import {
   startVoiceDictation,
   stopVoiceDictation,
 } from "../api";
+import {
+  downloadTtsModel,
+  getConfig,
+  onSpeechEnvProgress,
+  onTtsModelProgress,
+  saveConfig,
+  ttsCancel,
+  ttsSpeak,
+  ttsStatus,
+} from "../api";
+import { patchConfigSave } from "../configSave";
+import { TtsSpeechQueue } from "../utils/ttsPlayer";
+import { flushSpeechTail, takeCompleteSentences } from "../utils/ttsText";
 import { FontAwesomeIcon, faSpinner } from "../icons";
 import { useI18n } from "../i18n";
 import type { Message } from "../types";
@@ -72,7 +85,7 @@ export function VoiceInputBar({
   messages: Message[];
   streaming: boolean;
   noticeText?: string | null;
-  onSendUser: (text: string) => void;
+  onSendUser: (text: string) => void | Promise<void>;
   onInterrupt: () => Promise<void> | void;
   onInterruptAndSend: (text: string) => Promise<void> | void;
   onClose: () => void;
@@ -84,6 +97,8 @@ export function VoiceInputBar({
   const [inputText, setInputText] = useState("");
   const [elapsedSec, setElapsedSec] = useState(0);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [autoSpeak, setAutoSpeak] = useState(false);
+  const [ttsProgressText, setTtsProgressText] = useState<string | null>(null);
 
   const loopRef = useRef(loop);
   loopRef.current = loop;
@@ -104,6 +119,13 @@ export function VoiceInputBar({
   const turnClockRoundRef = useRef<number>(-1);
   const turnStartAtRef = useRef<number>(Date.now());
   const watcherRef = useRef<DictationPauseWatcher | null>(null);
+  const autoSpeakRef = useRef(false);
+  const voiceRef = useRef("Junhao");
+  const cpuThreadsRef = useRef(4);
+  const ttsQueueRef = useRef<TtsSpeechQueue | null>(null);
+  const speechCursorRef = useRef(0);
+  const speechHadAnyRef = useRef(false);
+  const ttsSetupRunningRef = useRef(false);
   const applyTransitionRef = useRef<(event: VoiceLoopEvent) => void>(() => {});
 
   if (!watcherRef.current) {
@@ -118,6 +140,7 @@ export function VoiceInputBar({
 
   const process = useMemo(() => extractLatestTurnProcess(messages), [messages]);
   const isOutputPhase = loop.phase === "thinking" || loop.phase === "responding";
+  const isSpeaking = loop.phase === "speaking";
   // A finished turn keeps its process panel on screen — `turn-finished` holds
   // `submittedText` — until the next submit replaces it with the new prompt.
   const showExpanded = isOutputPhase || loop.submittedText.length > 0;
@@ -223,6 +246,123 @@ export function VoiceInputBar({
     }
   };
 
+  const stopSpeechNow = () => {
+    ttsQueueRef.current?.stop();
+    void ttsCancel().catch(() => {});
+  };
+
+  const getSpeechQueue = () => {
+    if (!ttsQueueRef.current) {
+      ttsQueueRef.current = new TtsSpeechQueue({
+        synthesize: (text) => ttsSpeak(text, voiceRef.current, cpuThreadsRef.current),
+        onIdle: () => {
+          if (!closingRef.current) applyTransitionRef.current({ type: "speech-finished" });
+        },
+        onError: (message) => {
+          if (!closingRef.current && (autoSpeakRef.current || loopRef.current.phase === "speaking")) {
+            setLocalError(message);
+          }
+        },
+      });
+    }
+    return ttsQueueRef.current;
+  };
+
+  const feedSpeech = (final: boolean): boolean => {
+    if (!autoSpeakRef.current) return false;
+    const answer = process?.answer ?? "";
+    const pending = answer.slice(speechCursorRef.current);
+    let chunks: string[];
+    if (final) {
+      chunks = flushSpeechTail(pending);
+      speechCursorRef.current = answer.length;
+    } else {
+      const step = takeCompleteSentences(pending);
+      chunks = step.sentences;
+      speechCursorRef.current += step.consumedChars;
+    }
+    const queue = getSpeechQueue();
+    for (const chunk of chunks) {
+      queue.push(chunk);
+      speechHadAnyRef.current = true;
+    }
+    return speechHadAnyRef.current || queue.hasPending();
+  };
+
+  const replayLastAnswer = () => {
+    const raw = process?.answer ?? "";
+    if (!raw.trim()) return;
+    const chunks = flushSpeechTail(raw);
+    if (chunks.length === 0) return;
+    const queue = getSpeechQueue();
+    queue.stop();
+    void ttsCancel().catch(() => {});
+    for (const chunk of chunks) queue.push(chunk);
+  };
+
+  const startTtsModelSetup = () => {
+    if (ttsSetupRunningRef.current) return;
+    ttsSetupRunningRef.current = true;
+    setTtsProgressText(t("voiceInput.ttsSetupProgress", { message: "…" }));
+    void downloadTtsModel()
+      .then(() => {
+        if (closingRef.current) return;
+        setTtsProgressText(null);
+        // Speak whatever is already on screen once the pack is ready.
+        if (autoSpeakRef.current && (loopRef.current.phase === "thinking" || loopRef.current.phase === "responding")) {
+          feedSpeech(false);
+        }
+      })
+      .catch((err) => {
+        if (closingRef.current) return;
+        setTtsProgressText(null);
+        setLocalError(String(err));
+        autoSpeakRef.current = false;
+        setAutoSpeak(false);
+      })
+      .finally(() => {
+        ttsSetupRunningRef.current = false;
+      });
+  };
+
+  const toggleAutoSpeak = () => {
+    const next = !autoSpeakRef.current;
+    autoSpeakRef.current = next;
+    setAutoSpeak(next);
+    if (!next) {
+      stopSpeechNow();
+      if (loopRef.current.phase === "speaking") {
+        applyTransitionRef.current({ type: "speech-finished" });
+      }
+    } else {
+      setLocalError(null);
+      void ttsStatus()
+        .then((st) => {
+          if (!st.installed) startTtsModelSetup();
+          else if (loopRef.current.phase === "thinking" || loopRef.current.phase === "responding") {
+            feedSpeech(false);
+          }
+        })
+        .catch(() => startTtsModelSetup());
+    }
+    void (async () => {
+      try {
+        const persisted = await getConfig();
+        const owned = {
+          voice_tts: {
+            ...(persisted.voice_tts ?? {}),
+            auto_speak: next,
+            voice: voiceRef.current,
+            cpu_threads: cpuThreadsRef.current,
+          },
+        };
+        await saveConfig(patchConfigSave(owned, persisted));
+      } catch {
+        /* in-memory toggle still applies for this session */
+      }
+    })();
+  };
+
   const runEffects = async (effects: VoiceEffect[], roundId: number) => {
     // Sequential on purpose: e.g. `interrupt-turn` must finish stopping the
     // old turn before a scheduled `restart-dictation` reopens the mic.
@@ -251,7 +391,7 @@ export function VoiceInputBar({
           }
           markDictationState(false);
           textareaRef.current?.blur();
-          onSendUserRef.current(effect.text);
+          await onSendUserRef.current(effect.text);
           break;
         }
 
@@ -327,7 +467,8 @@ export function VoiceInputBar({
   const applyTransition = (event: VoiceLoopEvent) => {
     if (closingRef.current) return;
     const prev = loopRef.current;
-    const result = transitionVoiceLoop(prev, event);
+    const nextEvent = event.type === "turn-finished" ? { ...event, hasSpeech: feedSpeech(true) } : event;
+    const result = transitionVoiceLoop(prev, nextEvent);
     const next = result.state;
     if (next === prev && result.effects.length === 0) return;
 
@@ -340,11 +481,31 @@ export function VoiceInputBar({
         setBargeInArmed(false);
       }
     }
+    if (next.roundId !== prev.roundId || (next.phase === "thinking" && prev.phase !== "thinking")) {
+      stopSpeechNow();
+      speechCursorRef.current = 0;
+      speechHadAnyRef.current = false;
+    }
     loopRef.current = next;
     setLoop(next);
     void runEffects(result.effects, next.roundId);
+    if (next.phase === "speaking" && prev.phase !== "speaking") {
+      const queue = ttsQueueRef.current;
+      if (!queue || !queue.hasPending()) {
+        later(() => applyTransitionRef.current({ type: "speech-finished" }), 60);
+      }
+    }
   };
   applyTransitionRef.current = applyTransition;
+
+  // Feed closed sentences to TTS as tokens stream (first sentence synthesizes
+  // while the rest of the answer is still generating).
+  useEffect(() => {
+    if (!autoSpeak) return;
+    if (loop.phase !== "thinking" && loop.phase !== "responding") return;
+    feedSpeech(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [process?.answer, autoSpeak, loop.phase]);
 
   // Model stream lifecycle -> loop state. Late `streaming` flips belonging to
   // an already interrupted round are ignored once phase is back to listening.
@@ -432,6 +593,9 @@ export function VoiceInputBar({
       cancelled = true;
       clearLater();
       watcherRef.current?.dispose();
+      ttsQueueRef.current?.dispose();
+      ttsQueueRef.current = null;
+      void ttsCancel().catch(() => {});
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -458,6 +622,7 @@ export function VoiceInputBar({
     clearLater();
     watcherRef.current?.lock();
     setBargeInArmed(false);
+    stopSpeechNow();
     try {
       await stopVoiceDictation().catch(() => {});
       dictationOnRef.current = false;
@@ -503,7 +668,37 @@ export function VoiceInputBar({
     }
   };
 
-  // Local engine (`crate::asr`): the transcript arrives as events instead of
+  useEffect(() => {
+    let alive = true;
+    getConfig()
+      .then((cfg) => {
+        if (!alive) return;
+        const vt = cfg.voice_tts;
+        const enabled = vt?.auto_speak ?? false;
+        voiceRef.current = vt?.voice || "Junhao";
+        cpuThreadsRef.current = vt?.cpu_threads ?? 4;
+        autoSpeakRef.current = enabled;
+        setAutoSpeak(enabled);
+      })
+      .catch(() => {});
+    const unlistenModel = onTtsModelProgress((p) => {
+      if (closingRef.current || !ttsSetupRunningRef.current) return;
+      const pct = p.total > 0 ? Math.min(100, Math.round((p.downloaded / p.total) * 100)) : 0;
+      setTtsProgressText(t("voiceInput.ttsSetupProgress", { message: `${p.index + 1}/${p.count} ${pct}%` }));
+    });
+    const unlistenEnv = onSpeechEnvProgress((p) => {
+      if (closingRef.current || !ttsSetupRunningRef.current) return;
+      setTtsProgressText(t("voiceInput.ttsSetupProgress", { message: p.message }));
+    });
+    return () => {
+      alive = false;
+      unlistenModel.then((fn) => fn()).catch(() => {});
+      unlistenEnv.then((fn) => fn()).catch(() => {});
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Local engine (crate::asr): the transcript arrives as events instead of
   // the OS typing into the focused textarea — write it in the way a keystroke
   // would. `asr-text` carries the whole round transcript (committed segments
   // plus interim text), so the value is replaced, not appended. Events that
@@ -559,8 +754,10 @@ export function VoiceInputBar({
         : t("voiceInput.startingDictation")
       : loop.phase === "paused"
         ? t("voiceInput.paused")
-        : loop.phase === "responding"
-          ? `${t("voiceInput.answering")} · ${elapsedSec}s`
+        : loop.phase === "speaking"
+          ? t("voiceInput.speaking")
+          : loop.phase === "responding"
+            ? `${t("voiceInput.answering")} · ${elapsedSec}s`
           : activeTool
             ? `${t("voiceInput.toolRunning")} · ${elapsedSec}s`
             : `${t("voiceInput.thinking")} · ${elapsedSec}s`;
@@ -582,6 +779,8 @@ export function VoiceInputBar({
         ? inputText.trim()
           ? t("voiceInput.sendNow")
           : t("voiceInput.resumeListening")
+        : loop.phase === "speaking"
+          ? t("voiceInput.stopSpeaking")
         : inputText.trim()
           ? t("voiceInput.interruptSend")
           : t("voiceInput.interruptListen");
@@ -616,7 +815,9 @@ export function VoiceInputBar({
             className={`voice-bar-textarea${isOutputPhase ? " is-barge-in" : ""}`}
             rows={1}
             placeholder={
-              isOutputPhase
+              isSpeaking
+                ? t("voiceInput.speakingPlaceholder")
+                : isOutputPhase
                 ? t("voiceInput.bargeInPlaceholder")
                 : loop.phase === "paused"
                   ? t("voiceInput.pausedPlaceholder")
@@ -661,7 +862,7 @@ export function VoiceInputBar({
 
         <button
           type="button"
-          className={`voice-bar-wave${waveListeningStyle && loop.phase === "listening" ? " is-listening" : ""}${isOutputPhase ? " is-stopping" : ""}`}
+          className={`voice-bar-wave${waveListeningStyle && loop.phase === "listening" ? " is-listening" : ""}${isOutputPhase || isSpeaking ? " is-stopping" : ""}`}
           onClick={() =>
             applyTransitionRef.current({
               type: "wave-click",
@@ -673,7 +874,7 @@ export function VoiceInputBar({
         >
           <svg viewBox="0 0 32 32" aria-hidden="true">
             <circle className="voice-wave-ring" cx="16" cy="16" r="13.5" />
-            {isOutputPhase ? (
+            {isOutputPhase || isSpeaking ? (
               <rect className="voice-wave-stop" x="11.5" y="11.5" width="9" height="9" rx="1.5" />
             ) : (
               <path
@@ -754,6 +955,18 @@ export function VoiceInputBar({
                   ? t("voiceInput.continuousOn")
                   : t("voiceInput.continuousOff")}
               </button>
+              <button
+                type="button"
+                className={autoSpeak ? "is-on" : ""}
+                onClick={toggleAutoSpeak}
+              >
+                {autoSpeak ? t("voiceInput.speakOn") : t("voiceInput.speakOff")}
+              </button>
+              {(loop.phase === "speaking" || loop.phase === "paused") && (process?.answer ?? "").trim() ? (
+                <button type="button" onClick={replayLastAnswer}>
+                  {t("voiceInput.replay")}
+                </button>
+              ) : null}
               {loop.phase === "paused" && (
                 <button
                   type="button"
@@ -771,6 +984,10 @@ export function VoiceInputBar({
             </div>
           </div>
         </div>
+      )}
+
+      {ttsProgressText && (
+        <p className="voice-bar-tts-setup">{ttsProgressText}</p>
       )}
 
       {localError && (

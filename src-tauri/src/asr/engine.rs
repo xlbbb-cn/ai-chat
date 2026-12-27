@@ -1,74 +1,59 @@
-//! The local dictation engine: microphone → Silero VAD → SenseVoice → events.
+//! The local dictation engine: `cpal` microphone (Rust) → Python worker running
+//! Silero VAD + SenseVoice (`sherpa-onnx` Python package, sharing `py313`).
 //!
-//! One background thread owns everything that cannot leave it: the loaded
-//! `OfflineRecognizer`, the `VoiceActivityDetector` and the cpal stream (a
-//! stream must be dropped on the thread that created it). The capsule's
-//! `start`/`stop` calls are small commands on a channel:
+//! Why split this way: the model runs in the shared `APP_RUN_ENV` Python
+//! environment (no Rust `sherpa-onnx` static-link / 900 MB build-time download),
+//! while microphone capture and its lifecycle stay on one Rust thread (a cpal
+//! stream must be dropped on the thread that created it).
 //!
-//! - `Start` — open a listening round: a fresh VAD, a fresh transcript, the
-//!   microphone stream back on;
+//! One background thread owns the microphone stream, the persistent Python
+//! worker child and the committed transcript:
+//!
+//! - `Start` — open a listening round: reset the worker's VAD, fresh transcript,
+//!   fresh microphone stream;
 //! - `Stop` — close the round, dropping the stream so the microphone is
-//!   released, while the loaded model stays for the next round;
-//! - `Shutdown` — leave the thread (and free the model with it).
+//!   released while the loaded Python recognizer stays warm;
+//! - `Shutdown` — close the Python child (its Drop kills the tree) and leave.
 //!
-//! Recognition is "simulated streaming", the way sherpa-onnx's own
-//! `sense_voice_simulate_streaming_microphone` example does it: SenseVoice is
-//! an offline CTC model, so while speech is detected the growing buffer is
-//! re-decoded every 200 ms for the interim text, and each VAD segment — a
-//! pause, or the 8 s cap — is decoded once for the final text.
+//! Recognition is "simulated streaming" inside `worker.py`: VAD segments feed
+//! final text on pause/8 s cap, and while speech continues the utterance buffer
+//! is re-decoded every 200 ms for interim text.
 
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Mutex, OnceLock};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::SampleFormat;
-use sherpa_onnx::{
-    LinearResampler, OfflineRecognizer, OfflineRecognizerConfig, OfflineSenseVoiceModelConfig,
-    VadModelConfig, VoiceActivityDetector,
-};
+use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
-use super::{ensure_installed, ModelPaths, Options};
+use super::{ensure_installed, Options};
 use crate::events::{self, AsrError, AsrText};
+use crate::speech_ipc::{materialize_file, PythonWorker};
 
-/// SenseVoice and the Silero VAD both run at 16 kHz.
-const SAMPLE_RATE: i32 = 16_000;
-/// Silero VAD's fixed window at 16 kHz (32 ms) — the upstream example says
-/// not to change it.
+/// SenseVoice and Silero VAD run at 16 kHz; VAD window is 512 samples (32 ms).
+const SAMPLE_RATE: u32 = 16_000;
 const WINDOW_SIZE: usize = 512;
-/// How often the growing utterance is re-decoded for interim text.
-const INTERIM_INTERVAL: Duration = Duration::from_millis(200);
-/// While listening, how long one audio wait lasts before the command channel
-/// is checked again — this bounds how late a `Stop` / `Shutdown` is seen.
-const AUDIO_POLL: Duration = Duration::from_millis(20);
-/// Silero's yes/no boundary, a little above its 0.5 default: the pause timer
-/// and the barge-in gate downstream are forgiving, but a false `speech_started`
-/// still costs a decode, so the VAD is kept on the strict side.
-const VAD_THRESHOLD: f32 = 0.6;
-const VAD_MIN_SILENCE_SECS: f32 = 0.1;
-const VAD_MIN_SPEECH_SECS: f32 = 0.25;
-const VAD_MAX_SPEECH_SECS: f32 = 8.0;
-/// Windows quieter than this RMS (16 kHz f32 samples, ≈ −48 dBFS) are fed to
-/// the VAD as silence: mic hiss and a desk fan must not open a speech segment
-/// (and with it a noise "sentence" that could cut the answer off).
+/// Below this RMS (16 kHz f32 samples, ≈ −48 dBFS) a window is handed to the
+/// VAD as silence so mic hiss never opens a noise "sentence".
 const NOISE_FLOOR_RMS: f32 = 0.004;
-/// What a below-floor window looks like to the VAD.
-const SILENCE: [f32; WINDOW_SIZE] = [0.0; WINDOW_SIZE];
+const SILENCE_WINDOW: [f32; WINDOW_SIZE] = [0.0; WINDOW_SIZE];
+/// While listening, how long one audio wait lasts before the command channel
+/// and the worker output are checked again.
+const AUDIO_POLL: Duration = Duration::from_millis(20);
 
 enum Cmd {
-    /// Open a listening round: fresh VAD, fresh transcript, microphone on.
     Start,
-    /// Close the round: microphone off (the stream is dropped), model kept.
     Stop,
-    /// Leave the thread.
     Shutdown,
 }
 
 struct Session {
     cmd_tx: Sender<Cmd>,
-    handle: JoinHandle<()>,
+    handle: thread::JoinHandle<()>,
     options: Options,
 }
 
@@ -80,16 +65,13 @@ fn session_slot() -> &'static Mutex<Option<Session>> {
 
 /// Open (or re-open) a listening round on the local engine.
 ///
-/// The first call spawns the engine thread, which loads the model there; the
-/// command returns at once and the thread reports failures through
-/// [`crate::events::ASR_ERROR`]. A missing or truncated model is refused here,
-/// before any thread starts, because the capsule turns that message into a
-/// download hint.
+/// The first call spawns the engine thread, which prepares Python and loads
+/// the model there; the command returns at once and the thread reports
+/// failures through [`crate::events::ASR_ERROR`].
 pub(crate) fn start(app: &AppHandle, options: Options) -> Result<(), String> {
     ensure_installed(app)?;
     let mut slot = crate::util::lock_recover(session_slot());
     if slot.as_ref().is_some_and(|session| session.handle.is_finished()) {
-        // The thread died on an error, or was shut down without a join.
         *slot = None;
     }
     if let Some(session) = slot.as_ref() {
@@ -97,8 +79,8 @@ pub(crate) fn start(app: &AppHandle, options: Options) -> Result<(), String> {
             let _ = session.cmd_tx.send(Cmd::Start);
             return Ok(());
         }
-        // Settings changed language / ITN / threads: the recognizer bakes
-        // them at creation, so the thread has to be rebuilt.
+        // Language / ITN / thread settings changed: ask the old thread to
+        // exit (its Python worker dies with it) and start a fresh session.
         if let Some(stale) = slot.take() {
             let _ = stale.cmd_tx.send(Cmd::Shutdown);
             drop(stale.handle);
@@ -121,8 +103,7 @@ pub(crate) fn start(app: &AppHandle, options: Options) -> Result<(), String> {
     Ok(())
 }
 
-/// Close the listening round: the microphone is released, the loaded model is
-/// kept for the next `start`.
+/// Close the listening round: release the microphone, keep Python + model.
 pub(crate) fn stop() {
     let mut slot = crate::util::lock_recover(session_slot());
     if slot.as_ref().is_some_and(|session| session.handle.is_finished()) {
@@ -134,11 +115,7 @@ pub(crate) fn stop() {
     }
 }
 
-/// The capsule closed: let the thread go, and with it the loaded model.
-///
-/// The thread is not joined: the initial model load is not interruptible and
-/// could hold the caller for seconds. The command is queued and the thread
-/// exits as soon as it reaches its loop.
+/// The capsule closed: stop the thread and drop the Python child process.
 pub(crate) fn shutdown() {
     let session = crate::util::lock_recover(session_slot()).take();
     if let Some(session) = session {
@@ -153,6 +130,63 @@ pub(crate) fn is_running() -> bool {
         .is_some_and(|session| !session.handle.is_finished())
 }
 
+struct AsrBridge {
+    worker: PythonWorker,
+}
+
+impl AsrBridge {
+    fn connect(app: &AppHandle, options: &Options) -> Result<Self, String> {
+        let paths = ensure_installed(app)?;
+        let dir_buf: PathBuf = paths
+            .model
+            .parent()
+            .map(|p| p.to_path_buf())
+            .ok_or_else(|| "模型目录路径无效".to_string())?;
+        let model_dir = dir_buf.to_string_lossy().into_owned();
+        let python = tauri::async_runtime::block_on(crate::speech_env::ensure_voice_python(
+            app.clone(),
+        ))?;
+        let script_dir = dir_buf.join("runtime");
+        let script = materialize_file(&script_dir, "worker.py", include_str!("worker.py").as_bytes())?;
+        let worker = PythonWorker::spawn(&python, &script, "本地语音识别")?;
+        worker.send(
+            json!({
+                "cmd": "start",
+                "modelDir": model_dir,
+                "language": options.language,
+                "useItn": options.use_itn,
+                "numThreads": options.num_threads,
+            }),
+            b"",
+        )?;
+        // First recognizer load builds ORT sessions (~1 s warm, longer cold).
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err("加载本地语音识别模型超时".to_string());
+            }
+            match worker.recv_timeout(remaining)? {
+                Some((header, _)) => match header.get("type").and_then(Value::as_str) {
+                    Some("ready") => return Ok(Self { worker }),
+                    Some("error") => {
+                        return Err(format!(
+                            "语音识别模型加载失败：{}{}",
+                            header
+                                .get("message")
+                                .and_then(Value::as_str)
+                                .unwrap_or("未知错误"),
+                            worker.stderr_suffix()
+                        ));
+                    }
+                    _ => continue,
+                },
+                None => continue,
+            }
+        }
+    }
+}
+
 fn engine_thread(
     app: AppHandle,
     options: Options,
@@ -160,15 +194,8 @@ fn engine_thread(
     audio_tx: Sender<Vec<f32>>,
     audio_rx: Receiver<Vec<f32>>,
 ) {
-    let paths = match ensure_installed(&app) {
-        Ok(paths) => paths,
-        Err(message) => {
-            events::emit(&app, events::ASR_ERROR, AsrError { message });
-            return;
-        }
-    };
-    let recognizer = match build_recognizer(&paths, &options) {
-        Ok(recognizer) => recognizer,
+    let bridge = match AsrBridge::connect(&app, &options) {
+        Ok(b) => b,
         Err(message) => {
             events::emit(&app, events::ASR_ERROR, AsrError { message });
             return;
@@ -176,8 +203,6 @@ fn engine_thread(
     };
 
     let mut capture: Option<Capture> = None;
-    // A command picked up while idle is carried into the next iteration so the
-    // handling stays in one place.
     let mut pending: Option<Cmd> = None;
     loop {
         let mut commands: Vec<Cmd> = Vec::new();
@@ -195,20 +220,28 @@ fn engine_thread(
         for cmd in commands {
             match cmd {
                 Cmd::Start => {
-                    // A fresh round: dropping the capture frees the previous
-                    // stream, VAD state and transcript, and stale audio still
-                    // queued from it is discarded.
                     capture = None;
                     while audio_rx.try_recv().is_ok() {}
-                    match Capture::open(&app, &audio_tx, &paths) {
+                    if let Err(message) = reset_worker_round(&bridge.worker) {
+                        events::emit(&app, events::ASR_ERROR, AsrError { message });
+                    }
+                    match Capture::open(&app, &audio_tx) {
                         Ok(next) => capture = Some(next),
                         Err(message) => {
                             events::emit(&app, events::ASR_ERROR, AsrError { message });
                         }
                     }
                 }
-                Cmd::Stop => capture = None,
-                Cmd::Shutdown => leaving = true,
+                Cmd::Stop => {
+                    capture = None;
+                    if let Err(message) = reset_worker_round(&bridge.worker) {
+                        events::emit(&app, events::ASR_ERROR, AsrError { message });
+                    }
+                }
+                Cmd::Shutdown => {
+                    let _ = bridge.worker.send(json!({"cmd": "shutdown"}), b"");
+                    leaving = true;
+                }
             }
         }
         if leaving {
@@ -216,8 +249,13 @@ fn engine_thread(
         }
         match capture.as_mut() {
             Some(active) => match audio_rx.recv_timeout(AUDIO_POLL) {
-                Ok(samples) => active.process(&app, &recognizer, samples),
-                Err(RecvTimeoutError::Timeout) => {}
+                Ok(samples) => {
+                    active.process(&bridge.worker, samples);
+                    drain_worker_events(&app, &bridge.worker, Some(&mut active.committed));
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    drain_worker_events(&app, &bridge.worker, Some(&mut active.committed));
+                }
                 Err(RecvTimeoutError::Disconnected) => return,
             },
             None => match cmd_rx.recv() {
@@ -228,58 +266,93 @@ fn engine_thread(
     }
 }
 
-fn build_recognizer(paths: &ModelPaths, options: &Options) -> Result<OfflineRecognizer, String> {
-    let mut config = OfflineRecognizerConfig::default();
-    config.model_config.sense_voice = OfflineSenseVoiceModelConfig {
-        model: Some(paths.model.to_string_lossy().into_owned()),
-        language: Some(options.language.clone()),
-        use_itn: options.use_itn,
-    };
-    config.model_config.tokens = Some(paths.tokens.to_string_lossy().into_owned());
-    config.model_config.num_threads = options.num_threads;
-    OfflineRecognizer::create(&config)
-        .ok_or_else(|| "无法加载 SenseVoice 模型：文件损坏或内存不足".to_string())
+/// Flush the worker to a clean utterance boundary and discard every event
+/// produced before the reset so a previous round's partial cannot leak into
+/// the next round.
+fn reset_worker_round(worker: &PythonWorker) -> Result<(), String> {
+    worker.send(serde_json::json!({"cmd": "reset"}), b"")?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Err("重置本地语音识别状态超时".to_string());
+        }
+        match worker.recv_timeout(remaining)? {
+            Some((header, _)) => {
+                if header.get("type").and_then(Value::as_str) == Some("reset-ok") {
+                    return Ok(());
+                }
+            }
+            None => continue,
+        }
+    }
 }
 
-fn build_vad(paths: &ModelPaths) -> Result<VoiceActivityDetector, String> {
-    let mut config = VadModelConfig::default();
-    config.silero_vad.model = Some(paths.vad.to_string_lossy().into_owned());
-    config.silero_vad.threshold = VAD_THRESHOLD;
-    config.silero_vad.min_silence_duration = VAD_MIN_SILENCE_SECS;
-    config.silero_vad.min_speech_duration = VAD_MIN_SPEECH_SECS;
-    config.silero_vad.max_speech_duration = VAD_MAX_SPEECH_SECS;
-    config.silero_vad.window_size = WINDOW_SIZE as i32;
-    config.sample_rate = SAMPLE_RATE;
-    config.num_threads = 1;
-    VoiceActivityDetector::create(&config, 20.0)
-        .ok_or_else(|| "无法加载 Silero VAD 模型：文件损坏或内存不足".to_string())
+/// Apply Python `partial` / `segment` / `error` events to the Rust-side
+/// committed transcript so `AsrText` keeps its exact whole-round semantics.
+/// When no round is active (`committed = None`), stale messages are discarded.
+fn drain_worker_events(
+    app: &AppHandle,
+    worker: &PythonWorker,
+    mut committed: Option<&mut String>,
+) {
+    while let Some((header, _)) = worker.try_recv() {
+        match header.get("type").and_then(Value::as_str) {
+            Some("partial") => {
+                if let Some(buf) = committed.as_deref_mut() {
+                    let text = header.get("text").and_then(Value::as_str).unwrap_or("");
+                    if meaningful_chars(text) > 0 {
+                        let full = join_transcript(buf, text);
+                        events::emit(
+                            app,
+                            events::ASR_TEXT,
+                            AsrText {
+                                text: full,
+                                is_final: false,
+                            },
+                        );
+                    }
+                }
+            }
+            Some("segment") => {
+                if let Some(buf) = committed.as_deref_mut() {
+                    let text = header.get("text").and_then(Value::as_str).unwrap_or("");
+                    if !text.is_empty() {
+                        *buf = join_transcript(buf, text);
+                    }
+                    events::emit(
+                        app,
+                        events::ASR_TEXT,
+                        AsrText {
+                            text: buf.clone(),
+                            is_final: true,
+                        },
+                    );
+                }
+            }
+            Some("error") => {
+                let msg = header
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("本地语音识别出错");
+                log_warn(app, &format!("voice-asr worker: {msg}"));
+            }
+            _ => {}
+        }
+    }
 }
 
-/// One listening round's audio state: the stream, the VAD and the transcript.
+/// One listening round's audio state: the cpal stream and 16 kHz windowizer.
 struct Capture {
     /// Dropping the stream stops the microphone — the field is held for that.
     _stream: cpal::Stream,
     resampler: Option<LinearResampler>,
-    vad: VoiceActivityDetector,
-    /// Samples of the current round: what the interim decode reads.
-    buffer: Vec<f32>,
-    /// How far into `buffer` the VAD has been fed (a multiple of `WINDOW_SIZE`).
-    offset: usize,
-    speech_started: bool,
-    last_decode: Instant,
-    /// Committed text of the VAD segments that already finished this round.
+    pending: Vec<f32>,
     committed: String,
-    /// The last interim text emitted, so an unchanged re-decode stays silent.
-    last_partial: String,
 }
 
 impl Capture {
-    fn open(
-        app: &AppHandle,
-        audio_tx: &Sender<Vec<f32>>,
-        paths: &ModelPaths,
-    ) -> Result<Self, String> {
-        let vad = build_vad(paths)?;
+    fn open(app: &AppHandle, audio_tx: &Sender<Vec<f32>>) -> Result<Self, String> {
         let host = cpal::default_host();
         let device = host
             .default_input_device()
@@ -289,7 +362,7 @@ impl Capture {
             .map_err(|e| format!("读取麦克风配置失败: {e}"))?;
         let sample_format = supported.sample_format();
         let channels = supported.channels() as usize;
-        let mic_rate = supported.sample_rate() as i32;
+        let mic_rate = supported.sample_rate();
         let stream_config = supported.config();
 
         let stream = match sample_format {
@@ -343,16 +416,14 @@ impl Capture {
             }
             other => return Err(format!("不支持的麦克风采样格式: {other:?}")),
         }
-        .map_err(|e| format!("打开麦克风失败: {e}"))?;
+        .map_err(|e| format!("无法打开麦克风: {e}"))?;
+
         stream
             .play()
             .map_err(|e| format!("启动麦克风失败: {e}"))?;
 
         let resampler = if mic_rate != SAMPLE_RATE {
-            Some(
-                LinearResampler::create(mic_rate, SAMPLE_RATE)
-                    .ok_or_else(|| "无法创建重采样器".to_string())?,
-            )
+            Some(LinearResampler::new(mic_rate, SAMPLE_RATE))
         } else {
             None
         };
@@ -360,107 +431,82 @@ impl Capture {
         Ok(Self {
             _stream: stream,
             resampler,
-            vad,
-            buffer: Vec::new(),
-            offset: 0,
-            speech_started: false,
-            last_decode: Instant::now(),
+            pending: Vec::new(),
             committed: String::new(),
-            last_partial: String::new(),
         })
     }
 
-    /// Fold one microphone chunk in: feed the VAD, emit interim text while a
-    /// sentence is being spoken, and commit the text of each finished segment.
-    fn process(&mut self, app: &AppHandle, recognizer: &OfflineRecognizer, samples: Vec<f32>) {
-        match &self.resampler {
+    /// Resample to 16 kHz and ship 512-sample windows to the Python worker.
+    fn process(&mut self, worker: &PythonWorker, samples: Vec<f32>) {
+        match &mut self.resampler {
             Some(resampler) => {
-                let resampled = resampler.resample(&samples, false);
-                self.buffer.extend_from_slice(&resampled);
+                let resampled = resampler.resample(&samples);
+                self.pending.extend_from_slice(&resampled);
             }
-            None => self.buffer.extend_from_slice(&samples),
+            None => self.pending.extend_from_slice(&samples),
         }
 
-        // Feed the VAD a window at a time (the upstream example's loop).
-        while self.offset + WINDOW_SIZE <= self.buffer.len() {
-            let window = &self.buffer[self.offset..self.offset + WINDOW_SIZE];
-            if rms(window) >= NOISE_FLOOR_RMS {
-                self.vad.accept_waveform(window);
-            } else {
-                // Below the noise floor: hand the VAD silence instead of the
-                // hiss, so its timeline stays continuous but never opens a
-                // segment on a fan or a mic's own noise.
-                self.vad.accept_waveform(&SILENCE);
-            }
-            if !self.speech_started && self.vad.detected() {
-                self.speech_started = true;
-                self.last_decode = Instant::now();
-            }
-            self.offset += WINDOW_SIZE;
+        let windows = self.pending.len() / WINDOW_SIZE;
+        if windows == 0 {
+            return;
         }
-
-        // No speech yet: keep only the newest 10 windows — enough context for
-        // the VAD to notice a start, instead of a buffer that grows forever.
-        if !self.speech_started && self.buffer.len() > 10 * WINDOW_SIZE {
-            let trim = self.buffer.len() - 10 * WINDOW_SIZE;
-            self.offset = self.offset.saturating_sub(trim);
-            self.buffer.drain(..trim);
-        }
-
-        // Interim text while the sentence is still being spoken: SenseVoice is
-        // offline, so the growing buffer is re-decoded (the example's
-        // "simulated streaming").
-        if self.speech_started && self.last_decode.elapsed() >= INTERIM_INTERVAL {
-            self.last_decode = Instant::now();
-            let text = transcribe(recognizer, &self.buffer);
-            if !text.is_empty() && text != self.last_partial {
-                self.last_partial = text.clone();
-                let full = join_transcript(&self.committed, &text);
-                events::emit(
-                    app,
-                    events::ASR_TEXT,
-                    AsrText {
-                        text: full,
-                        is_final: false,
-                    },
-                );
+        for idx in 0..windows {
+            let slice = &self.pending[idx * WINDOW_SIZE..(idx + 1) * WINDOW_SIZE];
+            let silent = rms(slice) < NOISE_FLOOR_RMS;
+            let src = if silent { &SILENCE_WINDOW[..] } else { slice };
+            let mut bytes = Vec::with_capacity(WINDOW_SIZE * 4);
+            for s in src {
+                bytes.extend_from_slice(&s.to_le_bytes());
+            }
+            if worker
+                .send(json!({"cmd": "window", "silence": silent}), &bytes)
+                .is_err()
+            {
+                break;
             }
         }
-
-        // Completed VAD segments — a pause (min_silence) or the 8 s cap: decode
-        // once for the final text and commit it.
-        while !self.vad.is_empty() {
-            let Some(segment) = self.vad.front() else { break };
-            self.vad.pop();
-            let text = transcribe(recognizer, segment.samples());
-            if !text.is_empty() {
-                self.committed = join_transcript(&self.committed, &text);
-            }
-            events::emit(
-                app,
-                events::ASR_TEXT,
-                AsrText {
-                    text: self.committed.clone(),
-                    is_final: true,
-                },
-            );
-            self.buffer.clear();
-            self.offset = 0;
-            self.speech_started = false;
-            self.last_partial.clear();
-        }
+        self.pending.drain(..windows * WINDOW_SIZE);
     }
 }
 
-/// What the capsule needs to hear about: only errors after which the stream is
-/// no longer delivering audio. An xrun (a buffer over/underrun — one callback
-/// was late, a few ms of audio dropped) or a route change leaves the stream
-/// running and the next chunk arriving, so those go to the daily log instead
-/// of the capsule's error line.
+/// Streaming linear-interpolation resampler (replaces sherpa's LinearResampler
+/// without linking sherpa).
+struct LinearResampler {
+    step: f64,
+    pos: f64,
+    buf: Vec<f32>,
+}
+
+impl LinearResampler {
+    fn new(in_rate: u32, out_rate: u32) -> Self {
+        Self {
+            step: in_rate as f64 / out_rate as f64,
+            pos: 0.0,
+            buf: Vec::new(),
+        }
+    }
+
+    fn resample(&mut self, input: &[f32]) -> Vec<f32> {
+        self.buf.extend_from_slice(input);
+        let len = self.buf.len() as f64;
+        let mut out = Vec::new();
+        while self.pos + 1.0 < len {
+            let i = self.pos.floor() as usize;
+            let frac = self.pos - i as f64;
+            out.push((self.buf[i] as f64 * (1.0 - frac) + self.buf[i + 1] as f64 * frac) as f32);
+            self.pos += self.step;
+        }
+        let consumed = self.pos.floor() as usize;
+        if consumed > 0 {
+            self.buf.drain(..consumed);
+            self.pos -= consumed as f64;
+        }
+        out
+    }
+}
+
 fn stream_error_handler(app: &AppHandle) -> impl FnMut(cpal::Error) + Send + 'static {
     let app = app.clone();
-    // Xruns can arrive in bursts; one log line per ten seconds is enough to
-    // see the device is glitching without flooding the daily log.
     let mut last_log: Option<Instant> = None;
     move |err: cpal::Error| {
         let kind = err.kind();
@@ -488,14 +534,12 @@ fn stream_error_handler(app: &AppHandle) -> impl FnMut(cpal::Error) + Send + 'st
     }
 }
 
-/// One line in the dated app log (`AppLogger` lives in `AppState`).
 fn log_warn(app: &AppHandle, message: &str) {
     if let Some(state) = app.try_state::<crate::state::AppState>() {
         crate::util::lock_recover(&state.logger).log("WARN", message);
     }
 }
 
-/// Average interleaved frames down to one mono channel.
 fn mix_channels<I: Iterator<Item = f32>>(samples: I, channels: usize) -> Vec<f32> {
     let channels = channels.max(1);
     let mut mono = Vec::new();
@@ -513,33 +557,11 @@ fn mix_channels<I: Iterator<Item = f32>>(samples: I, channels: usize) -> Vec<f32
     mono
 }
 
-fn transcribe(recognizer: &OfflineRecognizer, samples: &[f32]) -> String {
-    if samples.is_empty() {
-        return String::new();
-    }
-    let stream = recognizer.create_stream();
-    stream.accept_waveform(SAMPLE_RATE, samples);
-    recognizer.decode(&stream);
-    let text = stream
-        .get_result()
-        .map(|result| result.text.trim().to_string())
-        .unwrap_or_default();
-    // A noise burst can come back as a lone 「。」 or 「，」 — no letters, no
-    // digits. That is not text: it must neither show a line nor arm a send or
-    // a barge-in.
-    if meaningful_chars(&text) == 0 {
-        return String::new();
-    }
-    text
-}
-
 /// Letters and digits in any script — what makes decoded text speech.
-/// Punctuation and whitespace do not count.
 pub(crate) fn meaningful_chars(text: &str) -> usize {
     text.chars().filter(|c| c.is_alphanumeric()).count()
 }
 
-/// Root-mean-square of a window of samples — the noise-floor gate.
 fn rms(samples: &[f32]) -> f32 {
     if samples.is_empty() {
         return 0.0;
@@ -549,8 +571,7 @@ fn rms(samples: &[f32]) -> f32 {
 }
 
 /// Joins the committed transcript with the next decoded piece: a space only
-/// between two Latin words — never before punctuation, never between CJK
-/// characters (punctuation, kana and Hangul count as CJK for that test).
+/// between two Latin words — never before punctuation, never between CJK.
 pub(crate) fn join_transcript(committed: &str, next: &str) -> String {
     let next = next.trim();
     if next.is_empty() {
@@ -570,17 +591,15 @@ pub(crate) fn join_transcript(committed: &str, next: &str) -> String {
 fn is_cjk(c: char) -> bool {
     matches!(
         c as u32,
-        0x3000..=0x303F   // CJK symbols and punctuation
-            | 0x3040..=0x30FF // kana
-            | 0x3400..=0x9FFF // unified ideographs
-            | 0xAC00..=0xD7AF // Hangul
-            | 0xF900..=0xFAFF // compatibility ideographs
-            | 0xFF00..=0xFFEF // half-width and full-width forms
+        0x3000..=0x303F
+            | 0x3040..=0x30FF
+            | 0x3400..=0x9FFF
+            | 0xAC00..=0xD7AF
+            | 0xF900..=0xFAFF
+            | 0xFF00..=0xFFEF
     )
 }
 
-/// Punctuation that closes the previous sentence or word — it never takes a
-/// space in front of it.
 fn is_closing_punct(c: char) -> bool {
     c.is_ascii_punctuation()
         || matches!(
@@ -591,7 +610,7 @@ fn is_closing_punct(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{join_transcript, meaningful_chars, rms, NOISE_FLOOR_RMS};
+    use super::{join_transcript, meaningful_chars, rms, LinearResampler, NOISE_FLOOR_RMS};
 
     #[test]
     fn join_transcript_keeps_cjk_together_and_spaces_latin_words() {
@@ -615,8 +634,6 @@ mod tests {
 
     #[test]
     fn rms_separates_hiss_from_speech_level_audio() {
-        // -60 dBFS hiss (amplitude 0.001) sits below the floor, a -30 dBFS
-        // tone (amplitude 0.032) above it.
         let hiss: Vec<f32> = (0..512)
             .map(|i| 0.001 * ((i as f32) * 0.3).sin())
             .collect();
@@ -624,5 +641,17 @@ mod tests {
         let speech = [0.032f32; 512];
         assert!(rms(&speech) >= NOISE_FLOOR_RMS);
         assert_eq!(rms(&[]), 0.0);
+    }
+
+    #[test]
+    fn linear_resampler_preserves_dc_and_length_ratio_across_chunks() {
+        let mut r = LinearResampler::new(48_000, 16_000);
+        let mut total = Vec::new();
+        for _ in 0..30 {
+            total.extend(r.resample(&[0.5f32; 480]));
+        }
+        let expected = (30.0 * 480.0 / 3.0) as usize;
+        assert!((total.len() as isize - expected as isize).unsigned_abs() <= 2);
+        assert!(total.iter().all(|s| (*s - 0.5).abs() < 1e-4));
     }
 }

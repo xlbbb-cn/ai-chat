@@ -1,6 +1,9 @@
 import { useState, useEffect, useRef } from "react";
 import { asrModelStatus, backupAutoStatus, backupList, backupRestoreRemote, backupRunNow, backupTestConnection, clearChatBackground, clearLogs, compactDatabase, downloadAsrModel, fetchModels, fetchModelMetadata, getAppVersion, getConfig, getInstanceInfo, isDebugBuild, onAsrModelProgress, providerAdapterIds, readSoul, saveConfig, saveSoul, setChatBackground, useDefaultChatBackground, type AutoBackupStatus, type BackupFileInfo } from "../api";
 import type { AppConfig, AsrModelProgress, AsrModelStatus, BackupConfig, GlassEffect, ModelMetadata, Palette, ProviderProfile, RequestHeader, VoiceConfig, VoiceInputConfig, WebDavTarget } from "../types";
+import { downloadTtsModel, onSpeechEnvProgress, onTtsModelProgress, ttsSpeak, ttsStatus, ttsVoices } from "../api";
+import type { SpeechEnvProgress, TtsModelProgress, TtsModelStatus, TtsVoiceInfo, VoiceTtsConfig } from "../types";
+import { playWavOnce } from "../utils/ttsPlayer";
 import { CAPABILITY_FLAGS, EXTERNAL_LINKS, SETTINGS_SECTIONS, defaultConfig, formatTokenCount, mergeModels, normalizeConversationHeader, normalizeCustomHeaders, openExternalUrl, parseLimitInput, updateModelSettings, withSelfEvolutionTools } from "../utils/settingsModels";
 import { CHAT_BACKGROUND_EXTENSIONS, GLASS_LEVELS, PALETTES, VOICE_INPUT_LANGUAGES, VOICE_INPUT_LANGUAGE_LABELS, VOICE_INTENSITIES, VOICE_INTENSITY_LABELS, VOICE_MOODS, VOICE_MOOD_LABELS } from "../utils/settingsTheme";
 import { LOCALE_LABELS, LOCALES, useI18n, type Locale } from "../i18n";
@@ -56,6 +59,9 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
   const voiceInput = config.voice_input ?? {};
   const patchVoiceInput = (patch: Partial<VoiceInputConfig>) =>
     setConfig((prev) => ({ ...prev, voice_input: { ...(prev.voice_input ?? {}), ...patch } }));
+  const voiceTts = config.voice_tts ?? {};
+  const patchVoiceTts = (patch: Partial<VoiceTtsConfig>) =>
+    setConfig((prev) => ({ ...prev, voice_tts: { ...(prev.voice_tts ?? {}), ...patch } }));
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   /**
@@ -439,6 +445,102 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
     asrOverall && asrOverall.total > 0
       ? Math.min(100, Math.round((asrOverall.done / asrOverall.total) * 100))
       : 0;
+
+  // MOSS-TTS-Nano speech output (voice_tts) and the shared Python env stage
+  // reported during ASR or TTS dependency installation.
+  const [ttsModel, setTtsModel] = useState<TtsModelStatus | null>(null);
+  const [ttsVoiceOptions, setTtsVoiceOptions] = useState<TtsVoiceInfo[]>([]);
+  const [ttsModelProgress, setTtsModelProgress] = useState<TtsModelProgress | null>(null);
+  const [ttsDownloading, setTtsDownloading] = useState(false);
+  const [ttsDownloadError, setTtsDownloadError] = useState<string | null>(null);
+  const [envStage, setEnvStage] = useState<SpeechEnvProgress | null>(null);
+  const [ttsPreviewing, setTtsPreviewing] = useState(false);
+
+  async function refreshTtsStatus() {
+    try {
+      setTtsModel(await ttsStatus());
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
+  useEffect(() => {
+    void refreshTtsStatus();
+    ttsVoices()
+      .then((v) => setTtsVoiceOptions(v))
+      .catch(() => {});
+    const unlistenModel = onTtsModelProgress((payload) => setTtsModelProgress(payload));
+    const unlistenEnv = onSpeechEnvProgress((payload) => setEnvStage(payload));
+    return () => {
+      unlistenModel.then((fn) => fn()).catch(console.error);
+      unlistenEnv.then((fn) => fn()).catch(console.error);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function startTtsDownload() {
+    if (ttsDownloading) return;
+    setTtsDownloadError(null);
+    setTtsDownloading(true);
+    try {
+      await downloadTtsModel();
+      await refreshTtsStatus();
+      const voicesNow = await ttsVoices().catch(() => []);
+      if (voicesNow.length > 0) setTtsVoiceOptions(voicesNow);
+    } catch (err) {
+      setTtsDownloadError(String(err));
+    } finally {
+      setTtsDownloading(false);
+      setTtsModelProgress(null);
+    }
+  }
+
+  async function previewTtsVoice() {
+    if (ttsPreviewing) return;
+    setTtsPreviewing(true);
+    setTtsDownloadError(null);
+    try {
+      const sample =
+        locale === "zh-CN"
+          ? "你好，我是本地语音助手，很高兴为你服务。"
+          : "Hello! This is a preview of the local voice.";
+      const wav = await ttsSpeak(sample, voiceTts.voice ?? "Junhao", voiceTts.cpu_threads ?? 4);
+      await playWavOnce(wav);
+    } catch (err) {
+      setTtsDownloadError(String(err));
+    } finally {
+      setTtsPreviewing(false);
+    }
+  }
+
+  const ttsPercent = (() => {
+    if (!ttsModel || !ttsModelProgress) return null;
+    let done = 0;
+    for (let i = 0; i < ttsModelProgress.index && i < ttsModel.files.length; i += 1) {
+      done += ttsModel.files[i].bytes;
+    }
+    done += ttsModelProgress.downloaded;
+    return ttsModel.total_bytes > 0
+      ? Math.min(100, Math.round((done / ttsModel.total_bytes) * 100))
+      : 0;
+  })();
+
+  const ttsGroupLabel = (group: string) => {
+    switch (group) {
+      case "Chinese Male":
+        return t("settings.voice.ttsGroupZhMale");
+      case "Chinese Female":
+        return t("settings.voice.ttsGroupZhFemale");
+      case "English Male":
+        return t("settings.voice.ttsGroupEnMale");
+      case "English Female":
+        return t("settings.voice.ttsGroupEnFemale");
+      case "Japanese Female":
+        return t("settings.voice.ttsGroupJaFemale");
+      default:
+        return group || "";
+    }
+  };
 
   // ── Provider profiles + adapter override (Settings → API) ─────────────────
   const [providerBusy, setProviderBusy] = useState<string | null>(null);
@@ -1579,6 +1681,9 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                             </button>
                           </div>
                         ) : null}
+                        {asrDownloading && envStage && envStage.stage !== "ready" && (
+                          <small className="settings-field-hint">{envStage.message}</small>
+                        )}
                         {asrDownloadError && (
                           <div className="settings-error">
                             {t("settings.voice.downloadError", { error: asrDownloadError })}
@@ -1587,6 +1692,95 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                       </div>
                     </>
                   )}
+
+                  <div className="settings-divider" />
+                  <div className="settings-field-row settings-field-row-stacked">
+                    <span className="settings-field-label">{t("settings.voice.ttsTitle")}</span>
+                  </div>
+                  <label className="settings-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={voiceTts.auto_speak ?? false}
+                      onChange={(e) => patchVoiceTts({ auto_speak: e.target.checked })}
+                    />
+                    <div className="settings-checkbox-copy">
+                      <span>{t("settings.voice.ttsAutoSpeak")}</span>
+                      <small>{t("settings.voice.ttsAutoSpeakHint")}</small>
+                    </div>
+                  </label>
+                  <div className="settings-field-grid">
+                    <label className="settings-field-row settings-field-row-stacked">
+                      <span className="settings-field-label">{t("settings.voice.ttsVoice")}</span>
+                      <Dropdown
+                        label={t("settings.voice.ttsVoice")}
+                        compact
+                        value={voiceTts.voice ?? "Junhao"}
+                        onChange={(voice) => patchVoiceTts({ voice })}
+                        options={ttsVoiceOptions.map((v) => ({
+                          value: v.id,
+                          label: v.group ? `${v.id} · ${ttsGroupLabel(v.group)}` : v.id,
+                        }))}
+                      />
+                    </label>
+                    <label className="settings-field-row settings-field-row-stacked">
+                      <span className="settings-field-label">{t("settings.voice.ttsThreads")}</span>
+                      <Dropdown
+                        label={t("settings.voice.ttsThreads")}
+                        compact
+                        value={String(voiceTts.cpu_threads ?? 4)}
+                        onChange={(v) => patchVoiceTts({ cpu_threads: Number(v) })}
+                        options={[1, 2, 4, 6, 8].map((n) => ({ value: String(n), label: String(n) }))}
+                      />
+                    </label>
+                  </div>
+                  <div className="settings-field-row settings-field-row-stacked">
+                    <span className="settings-field-label">{t("settings.voice.ttsModel")}</span>
+                    <small className="settings-field-hint" title={ttsModel?.dir}>
+                      {ttsModel?.installed
+                        ? t("settings.voice.modelInstalled", { size: formatBytes(ttsModel.total_bytes) })
+                        : t("settings.voice.modelMissing", {
+                            size: formatBytes(ttsModel?.total_bytes ?? 0),
+                          })}
+                      {ttsModel?.dir ? ` · ${ttsModel.dir}` : ""}
+                    </small>
+                    {ttsDownloading || ttsModel?.downloading ? (
+                      <small className="settings-field-hint">
+                        {ttsPercent !== null
+                          ? t("settings.voice.downloading", { percent: ttsPercent })
+                          : envStage?.message || t("settings.voice.downloading", { percent: 0 })}
+                      </small>
+                    ) : !ttsModel?.installed ? (
+                      <div>
+                        <button
+                          type="button"
+                          className="inline-edit-btn"
+                          onClick={() => void startTtsDownload()}
+                        >
+                          {t("settings.voice.download")}
+                        </button>
+                      </div>
+                    ) : null}
+                    {(ttsDownloading || ttsModel?.downloading) && envStage && envStage.stage !== "ready" && (
+                      <small className="settings-field-hint">{envStage.message}</small>
+                    )}
+                    <div className="settings-inline-row">
+                      {ttsModel?.installed && !ttsDownloading ? (
+                        <button
+                          type="button"
+                          className="inline-edit-btn"
+                          disabled={ttsPreviewing}
+                          onClick={() => void previewTtsVoice()}
+                        >
+                          {ttsPreviewing ? t("settings.voice.ttsPreviewing") : t("settings.voice.ttsPreview")}
+                        </button>
+                      ) : null}
+                    </div>
+                    {ttsDownloadError && (
+                      <div className="settings-error">
+                        {t("settings.voice.downloadError", { error: ttsDownloadError })}
+                      </div>
+                    )}
+                  </div>
                 </>
               )}
             </div>

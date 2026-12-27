@@ -50,6 +50,10 @@ pub(crate) async fn download_model(app: AppHandle) -> Result<(), String> {
     }
     let _guard = DownloadGuard;
 
+    // Local ASR runs in the shared Python runtime; install/verify its
+    // dependencies first (progress arrives via `speech-env-progress`).
+    crate::speech_env::ensure_voice_python(app.clone()).await?;
+
     let dir = model_dir(&app)?;
     tokio::fs::create_dir_all(&dir)
         .await

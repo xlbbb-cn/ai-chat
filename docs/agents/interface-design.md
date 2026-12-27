@@ -2488,7 +2488,7 @@ Windows and macOS only.
 - **Listening.** Whichever engine `voice_input.engine` names feeds the focused
   `<textarea>` (Settings → Humanization & Voice, whose master switch `voice_input.enabled`
   also hides the titlebar microphone entry): the default `local` engine
-  (`crate::asr`, SenseVoice-Small int8 + Silero VAD through sherpa-onnx) writes
+  (`crate::asr`, SenseVoice-Small int8 + Silero VAD via the shared Python sherpa-onnx worker) writes
   its `asr-text` events into the field — only while the round is listening or
   armed for barge-in, where a noise gate keeps blips out: the VAD hears silence
   below the noise floor, punctuation-only decodes are dropped, and an interim
@@ -2511,6 +2511,25 @@ Windows and macOS only.
   right button stops generation; once settled the panel stays on screen — the
   result remains readable (`turn-finished` holds `submittedText`) — while the
   capsule listens again, and only the next submit replaces it.
+- **Spoken replies (MOSS-TTS-Nano).** `voice_tts` (`AppConfig`) controls the
+  local ONNX voice reply; default `auto_speak` off, preset `Junhao`. When the
+  answer has speakable sentences (cleaned by `utils/ttsText.ts` — code blocks,
+  URLs and Markdown markers never read), `turn-finished` with `hasSpeech`
+  enters `speaking` (mic paused via `stop-dictation` so speaker output never
+  self-triggers barge-in; status reads “正在语音播报” and the right wave shows
+  the stop square). `utils/ttsPlayer.ts` synthesizes one sentence at a time
+  while Web Audio schedules them gaplessly, without awaiting `AudioContext.resume()`.
+  `speech-finished` returns to `listening` after
+  `VOICE_CONTINUOUS_RESTART_DELAY_MS + VOICE_SPEECH_TAIL_DELAY_MS` (800 ms),
+  or `paused` when continuous mode is off. Clicking the wave or pressing Esc
+  stops playback, cancels `tts_cancel` and reopens listening. Footer controls
+  reuse the existing `.voice-bar-footer button` pill (`.is-on` accent wash on
+  语音播报：开, plain buttons for 语音播报：关 and 重播回答 — the latter only in
+  `speaking`/`paused`). Model-download guidance renders in `.voice-bar-tts-setup`
+  (`--c-muted`, 11px, same margins as `.voice-bar-inline-error`) and never
+  blocks the text loop. Settings → 语音播报（MOSS-TTS-Nano） sits inside the
+  existing 语音输入 card using only `settings-field-row` / `settings-checkbox` /
+  `Dropdown` / `inline-edit-btn`.
 - **Restore.** Esc (capture phase, stops propagation) or clicking the rabbit
   face stops dictation if active, restores minimum size `800×500`, original
   outer rect, maximized/fullscreen state, shadow and native backdrop, removes

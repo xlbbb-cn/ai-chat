@@ -46,24 +46,28 @@ cargo check --manifest-path src-tauri/Cargo.toml \
   --config 'source.rsproxy-sparse.registry="sparse+https://rsproxy.cn/index/"'
 ```
 
-### sherpa-onnx prebuilt libraries (local voice dictation)
+### Local voice runtime (shared Python env for ASR + TTS)
 
-`sherpa-onnx` (the `asr/` engine) links statically by default. Its
-`sherpa-onnx-sys` build script downloads the matching `-lib` archive once from
-`https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/<archive>`
-(`sherpa-onnx-v2.0.4-win-x64-static-MT-Release-lib.tar.bz2` on Windows x64,
-130 MB) and unpacks it into `src-tauri/target/sherpa-onnx-prebuilt/<stem>/lib`;
-every later build reuses that directory and skips the download. When the
-download stalls, fetch the archive out of band and point the build script at
-the directory that holds it (an already-unpacked `lib` dir works too via
-`SHERPA_ONNX_LIB_DIR`):
+Local voice features do **not** link the Rust `sherpa-onnx` crate any more
+(no 130 MB archive / 900 MB static `onnxruntime.lib` at Rust build time).
+Only `cpal` stays in Rust for microphone capture; inference runs in
+separate persistent Python child processes on the shared `py313` venv
+under `APP_RUN_ENV` (`<app_data>/env`):
 
-```sh
-SHERPA_ONNX_ARCHIVE_DIR=<dir holding the .tar.bz2> cargo check --manifest-path src-tauri/Cargo.toml
-```
-
-The archive is built with `/MT`, so the MSVC link prints one `LNK4098`
-(LIBCMT conflicts with the default libraries) — a warning, not an error.
+- ASR (`src-tauri/src/asr/`): `sherpa-onnx==2.0.4` Python package running
+  SenseVoice-Small int8 + Silero VAD. Models stay in `<app_data>/env/asr/`
+  (~230 MB, downloaded on demand from `hf-mirror.com` / HuggingFace).
+- TTS (`src-tauri/src/tts/`): MOSS-TTS-Nano ONNX CPU via upstream
+  `OrtCpuRuntime` (`ort_cpu_runtime.py`, vendored Apache-2.0) — only
+  `onnxruntime`, `numpy` and `sentencepiece` are imported (no PyTorch).
+  Weights (16 files, 763 191 513 B ≈ 728 MiB) download on demand into
+  `<app_data>/env/tts-models/` from `hf-mirror.com` then `huggingface.co`.
+- `speech_env.rs` deterministically prepares `py313` (`uv` from PATH or
+  its PyPI wheel) and runs `uv pip install sherpa-onnx==2.0.4 onnxruntime
+  numpy sentencepiece` (PyPI first, Tsinghua mirror fallback) before
+  either engine starts. Both workers speak length-prefixed binary frames
+  (`speech_ipc.rs`) over stdin/stdout and are spawned with `-B` and
+  `PYTHONUTF8=1`.
 
 ### Bundled webfonts (Inter + MiSans)
 

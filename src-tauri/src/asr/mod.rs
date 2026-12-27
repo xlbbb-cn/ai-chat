@@ -1,4 +1,6 @@
-//! Local voice dictation: SenseVoice-Small int8 + Silero VAD through sherpa-onnx.
+//! Local voice dictation: SenseVoice-Small int8 + Silero VAD on the shared
+//! Python environment (`sherpa-onnx` package via `engine`'s Python worker),
+//! with `cpal` microphone capture in Rust.
 //!
 //! The voice capsule (`crate::voice_input`) runs the engine chosen in
 //! `AppConfig::voice_input`: `local` comes here, `system` goes to the OS
@@ -171,6 +173,8 @@ pub(crate) struct ModelStatus {
     pub files: Vec<ModelFileStatus>,
     pub downloading: bool,
     pub running: bool,
+    /// Whether the shared Python venv exists (deps are ensured on download/start).
+    pub python_ready: bool,
 }
 
 pub(crate) fn model_status(app: &AppHandle) -> ModelStatus {
@@ -192,6 +196,13 @@ pub(crate) fn model_status(app: &AppHandle) -> ModelStatus {
             ready,
         });
     }
+    let python_ready = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .and_then(|base| crate::env::mounted_venv(&base))
+        .map(|venv| crate::env::venv_interpreter(&venv).is_file())
+        .unwrap_or(false);
     ModelStatus {
         dir: dir
             .map(|path| path.to_string_lossy().into_owned())
@@ -201,6 +212,7 @@ pub(crate) fn model_status(app: &AppHandle) -> ModelStatus {
         files,
         downloading: is_downloading(),
         running: is_running(),
+        python_ready,
     }
 }
 

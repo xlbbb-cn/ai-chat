@@ -75,6 +75,13 @@ const en = {
     stageConnect: "Connecting to the model…",
     stagePlan: "Working out what to do…",
     stageDeep: "Reasoning through the answer…",
+    speaking: "Speaking…",
+    stopSpeaking: "Stop speaking and keep listening",
+    speakingPlaceholder: "Speaking the answer — click the wave to interrupt…",
+    speakOn: "Voice reply: on",
+    speakOff: "Voice reply: off",
+    replay: "Replay answer",
+    ttsSetupProgress: "Preparing local voice pack: {message}",
   },
 
   app: {
@@ -917,6 +924,19 @@ const en = {
       download: "Download model",
       downloading: "Downloading… {percent}%",
       downloadError: "Download failed: {error}",
+      ttsTitle: "Voice reply (MOSS-TTS-Nano)",
+      ttsAutoSpeak: "Speak assistant replies",
+      ttsAutoSpeakHint: "Speaks answers aloud by sentence in the voice capsule; microphone pauses during playback and resumes afterwards.",
+      ttsVoice: "Preset voice",
+      ttsThreads: "Synthesis threads",
+      ttsModel: "MOSS-TTS-Nano model",
+      ttsPreview: "Preview",
+      ttsPreviewing: "Playing…",
+      ttsGroupZhMale: "Chinese male",
+      ttsGroupZhFemale: "Chinese female",
+      ttsGroupEnMale: "English male",
+      ttsGroupEnFemale: "English female",
+      ttsGroupJaFemale: "Japanese female",
     },
 
     advanced: {
