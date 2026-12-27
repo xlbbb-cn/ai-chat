@@ -31,6 +31,8 @@ export const VOICE_CONTINUOUS_RESTART_DELAY_MS = 500;
 export const VOICE_DICTATION_TOGGLE_GAP_MS = 240;
 /** If a submitted turn never enters `streaming`, give up waiting after this. */
 export const VOICE_TURN_START_GRACE_MS = 8000;
+/** Tool/action rows the capsule's process panel shows at once. */
+export const MAX_VOICE_TOOL_ROWS = 6;
 
 /**
  * Resets on every non-composing text change, ignores empty transcripts, and
@@ -166,6 +168,11 @@ export interface VoiceLoopState {
   continuous: boolean;
   /** Prompt shown at the top of the expanded view while a turn runs. */
   submittedText: string;
+  /** The user closed the microphone for dictation. Orthogonal to `phase`:
+   *  it survives every transition — `turn-finished` stays paused instead of
+   *  auto-listening, and turns submitted while muted never schedule barge-in
+   *  until the mic is turned back on. */
+  micOff: boolean;
 }
 
 export type VoiceLoopEvent =
@@ -176,7 +183,10 @@ export type VoiceLoopEvent =
   | { type: "stream-phase"; hasAnswer: boolean }
   | { type: "turn-finished" }
   | { type: "set-continuous"; value: boolean }
-  | { type: "sync-continuous"; value: boolean };
+  | { type: "sync-continuous"; value: boolean }
+  // `text` is the composer's content when the shortcut fired: closing the mic
+  // with words in the field sends (listening) or appends (output) them.
+  | { type: "mic-toggle"; text?: string };
 
 export type VoiceEffect =
   | { type: "stop-dictation" }
@@ -192,7 +202,7 @@ export interface VoiceTransition {
 }
 
 export function initialVoiceLoopState(): VoiceLoopState {
-  return { phase: "listening", roundId: 1, continuous: true, submittedText: "" };
+  return { phase: "listening", roundId: 1, continuous: true, submittedText: "", micOff: false };
 }
 
 export type ThinkingStage = "connecting" | "planning" | "deep";
@@ -217,10 +227,11 @@ function submitTurn(state: VoiceLoopState, text: string): VoiceTransition {
     roundId: state.roundId + 1,
     submittedText: trimmed,
   };
-  const effects: VoiceEffect[] = [
-    { type: "submit-text", text: trimmed },
-    { type: "schedule-barge-in", delayMs: VOICE_BARGE_IN_START_DELAY_MS },
-  ];
+  const effects: VoiceEffect[] = [{ type: "submit-text", text: trimmed }];
+  // A muted microphone stays muted through the answer: no barge-in round.
+  if (!state.micOff) {
+    effects.push({ type: "schedule-barge-in", delayMs: VOICE_BARGE_IN_START_DELAY_MS });
+  }
   return { state: next, effects };
 }
 
@@ -246,14 +257,39 @@ export function transitionVoiceLoop(
         // Resuming keeps `state.continuous`: a Settings-off capsule pauses
         // again after this round.
         return {
-          state: { ...state, phase: "listening", roundId: state.roundId + 1, submittedText: "" },
+          state: {
+            ...state,
+            phase: "listening",
+            roundId: state.roundId + 1,
+            submittedText: "",
+            micOff: false,
+          },
           effects: [{ type: "restart-dictation", clearInput: true, delayMs: 0 }],
         };
       }
       // thinking / responding — clicking the wave stops the answer; spoken or
       // typed words are additions to the running turn (`inject-input`).
+      if (state.micOff) {
+        // The wave still stops the answer, but a muted microphone does not
+        // reopen: the capsule settles into paused with the mic off.
+        return {
+          state: {
+            ...state,
+            phase: "paused",
+            roundId: state.roundId + 1,
+            submittedText: "",
+          },
+          effects: [{ type: "interrupt-turn" }, { type: "stop-dictation" }],
+        };
+      }
       return {
-        state: { ...state, phase: "listening", roundId: state.roundId + 1, continuous: state.continuous, submittedText: "" },
+        state: {
+          ...state,
+          phase: "listening",
+          roundId: state.roundId + 1,
+          continuous: state.continuous,
+          submittedText: "",
+        },
         effects: [
           { type: "interrupt-turn" },
           {
@@ -298,7 +334,9 @@ export function transitionVoiceLoop(
           roundId: state.roundId + 1,
           submittedText: event.text.trim(),
         },
-        effects: [{ type: "schedule-barge-in", delayMs: VOICE_BARGE_IN_START_DELAY_MS }],
+        effects: state.micOff
+          ? []
+          : [{ type: "schedule-barge-in", delayMs: VOICE_BARGE_IN_START_DELAY_MS }],
       };
     }
 
@@ -311,7 +349,7 @@ export function transitionVoiceLoop(
 
     case "turn-finished": {
       if (state.phase !== "thinking" && state.phase !== "responding") return unchanged(state);
-      if (state.continuous) {
+      if (state.continuous && !state.micOff) {
         return {
           state: {
             ...state,
@@ -337,6 +375,57 @@ export function transitionVoiceLoop(
       };
     }
 
+    // Microphone toggle (the configurable capsule shortcut; `micOff` is the
+    // user's intent and applies across listening / thinking / responding).
+    case "mic-toggle": {
+      if (state.phase === "paused") {
+        // Paused means "not listening" — the shortcut always reopens the mic,
+        // keeping whatever was typed/dictated so far (`clearInput: false`).
+        return {
+          state: {
+            ...state,
+            micOff: false,
+            phase: "listening",
+            roundId: state.roundId + 1,
+          },
+          effects: [{ type: "restart-dictation", clearInput: false, delayMs: 0 }],
+        };
+      }
+      if (state.micOff) {
+        // Model output with the mic muted: reopen dictation for barge-in
+        // without touching the round (the turn clock keeps counting).
+        return {
+          state: { ...state, micOff: false },
+          effects: [{ type: "restart-dictation", clearInput: false, delayMs: 0 }],
+        };
+      }
+      // Closing the mic. Words sitting in the composer join the conversation:
+      // a listening capsule sends them as the turn (and the answer runs with
+      // the mic still off), a running turn takes them as an addition. An empty
+      // field just pauses listening / keeps streaming.
+      const text = (event.text ?? "").trim();
+      if (state.phase === "listening") {
+        if (text) return submitTurn({ ...state, micOff: true }, text);
+        return {
+          state: {
+            ...state,
+            micOff: true,
+            phase: "paused",
+            roundId: state.roundId + 1,
+          },
+          effects: [{ type: "stop-dictation" }],
+        };
+      }
+      // thinking / responding: the text becomes an addition (`inject-text`),
+      // then the mic closes without touching the running turn.
+      return {
+        state: { ...state, micOff: true },
+        effects: text
+          ? [{ type: "stop-dictation" }, { type: "inject-text", text }]
+          : [{ type: "stop-dictation" }],
+      };
+    }
+
     // Config load: mirror the Settings default onto the loop without the
     // pause/resume side effects of the footer toggle.
     case "sync-continuous": {
@@ -346,7 +435,7 @@ export function transitionVoiceLoop(
 
     case "set-continuous": {
       if (state.continuous === event.value) return unchanged(state);
-      if (event.value && state.phase === "paused" && !state.submittedText) {
+      if (event.value && state.phase === "paused" && !state.submittedText && !state.micOff) {
         return {
           state: {
             ...state,

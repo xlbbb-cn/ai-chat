@@ -467,6 +467,8 @@ export interface VoiceInputConfig {
   num_threads?: number;
   /** Auto-listen again after each answer (continuous conversation loop), true default. */
   continuous?: boolean;
+  /** Capsule microphone-toggle shortcut (`Ctrl+M` default; `""` = disabled). */
+  toggle_shortcut?: string;
 }
 
 /**

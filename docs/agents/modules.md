@@ -30,7 +30,11 @@ src/                       # React 19 + TS frontend
                            #   adds to the running turn; `external-turn` adopts a stream
                            #   started outside the capsule);
                            #   `isModelInitializing` status-line gate for `asr-state`
-                           #   model loading; DOM-free, tested in `src/voiceDictation.test.ts`
+                           #   model loading; `micOff` / `mic-toggle` mic switch across
+                           #   phases; DOM-free, tested in `src/voiceDictation.test.ts`
+  utils/shortcut.ts        # capsule shortcut chord parse/format/match and key-event
+                           #   capture (the configurable mic toggle); pure, tested in
+                           #   `src/utils/shortcut.test.ts`
   utils/messageMarkdown.ts # markdown-it instance and the text-only views of a
                            # reply (plain text, system notes, attachments) — the
                            # React-free half of ChatMessage.tsx; its image rule
@@ -88,8 +92,10 @@ src/                       # React 19 + TS frontend
                            # auto-send on pause, expanding thinking / tool / answer panel,
                            # mid-turn additions (`inject-text`, `.voice-bar-injections`),
                            # stop button in output, continuous-conversation footer toggle,
-                           # Esc restore
+                           # 6-row tool window, configurable mic toggle, Esc restore
   components/VoiceInputBar.css # capsule layout and `data-voice-bar` frame overrides (token-only)
+  components/ShortcutRecorder.tsx # Settings shortcut recorder (click, press chord; Esc cancels,
+                           # Backspace clears) feeding `voice_input.toggle_shortcut`
   utils/figures.ts         # figure extraction from a reply: `svg` / `carve` /
                            # `html-fig` fences + raw element tags → invisible
                            # slot tokens

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DictationPauseWatcher,
+  MAX_VOICE_TOOL_ROWS,
   VOICE_BARGE_IN_SETTLE_MS,
   VOICE_BARGE_IN_START_DELAY_MS,
   VOICE_CONTINUOUS_RESTART_DELAY_MS,
@@ -269,6 +270,170 @@ describe("voice loop reducer", () => {
     expect(thinkingStageForElapsed(2)).toBe("planning");
     expect(thinkingStageForElapsed(5.9)).toBe("planning");
     expect(thinkingStageForElapsed(6)).toBe("deep");
+  });
+});
+
+describe("microphone toggle (capsule shortcut)", () => {
+  it("pauses listening without submitting or losing the finished turn", () => {
+    const listening = {
+      ...initialVoiceLoopState(),
+      roundId: 3,
+      submittedText: "上一轮回答",
+    };
+    const muted = transitionVoiceLoop(listening, { type: "mic-toggle" });
+    expect(muted.state.micOff).toBe(true);
+    expect(muted.state.phase).toBe("paused");
+    expect(muted.state.roundId).toBe(4);
+    expect(muted.state.submittedText).toBe("上一轮回答");
+    expect(muted.effects).toEqual([{ type: "stop-dictation" }]);
+  });
+
+  it("reopens dictation from paused without clearing the field", () => {
+    const paused = {
+      ...initialVoiceLoopState(),
+      phase: "paused" as const,
+      roundId: 4,
+      micOff: true,
+      submittedText: "上一轮回答",
+    };
+    const resumed = transitionVoiceLoop(paused, { type: "mic-toggle" });
+    expect(resumed.state.micOff).toBe(false);
+    expect(resumed.state.phase).toBe("listening");
+    expect(resumed.state.roundId).toBe(5);
+    expect(resumed.state.submittedText).toBe("上一轮回答");
+    expect(resumed.effects).toEqual([
+      { type: "restart-dictation", clearInput: false, delayMs: 0 },
+    ]);
+
+    // A wave-paused capsule (micOff false) is the same intent: listen again.
+    const wavePaused = { ...paused, micOff: false };
+    const resumedAgain = transitionVoiceLoop(wavePaused, { type: "mic-toggle" });
+    expect(resumedAgain.state.phase).toBe("listening");
+    expect(resumedAgain.state.micOff).toBe(false);
+    expect(resumedAgain.effects[0]).toEqual({
+      type: "restart-dictation",
+      clearInput: false,
+      delayMs: 0,
+    });
+  });
+
+  it("toggles during model output without touching the round or the clock", () => {
+    const out = {
+      ...initialVoiceLoopState(),
+      phase: "responding" as const,
+      roundId: 3,
+      submittedText: "问题",
+    };
+    const muted = transitionVoiceLoop(out, { type: "mic-toggle" });
+    expect(muted.state.micOff).toBe(true);
+    expect(muted.state.phase).toBe("responding");
+    expect(muted.state.roundId).toBe(3);
+    expect(muted.state.submittedText).toBe("问题");
+    expect(muted.effects).toEqual([{ type: "stop-dictation" }]);
+
+    const unmuted = transitionVoiceLoop(muted.state, { type: "mic-toggle" });
+    expect(unmuted.state.micOff).toBe(false);
+    expect(unmuted.state.phase).toBe("responding");
+    expect(unmuted.state.roundId).toBe(3);
+    expect(unmuted.effects).toEqual([
+      { type: "restart-dictation", clearInput: false, delayMs: 0 },
+    ]);
+  });
+
+  it("keeps the mic off across submit, outside turns and turn-finished", () => {
+    const mutedPaused = {
+      ...initialVoiceLoopState(),
+      phase: "paused" as const,
+      micOff: true,
+    };
+    const sent = transitionVoiceLoop(mutedPaused, { type: "enter-press", text: "打字的问题" });
+    expect(sent.state.phase).toBe("thinking");
+    expect(sent.state.micOff).toBe(true);
+    expect(sent.effects).toEqual([{ type: "submit-text", text: "打字的问题" }]);
+
+    const finished = transitionVoiceLoop(
+      { ...sent.state, phase: "responding" },
+      { type: "turn-finished" },
+    );
+    expect(finished.state.phase).toBe("paused");
+    expect(finished.state.micOff).toBe(true);
+    expect(finished.effects).toEqual([{ type: "stop-dictation" }]);
+
+    const outside = transitionVoiceLoop(mutedPaused, { type: "external-turn", text: "外部回合" });
+    expect(outside.state.phase).toBe("thinking");
+    expect(outside.state.micOff).toBe(true);
+    expect(outside.effects).toEqual([]);
+  });
+
+  it("wave-click in output settles to paused when the mic is muted", () => {
+    const out = {
+      ...initialVoiceLoopState(),
+      phase: "responding" as const,
+      roundId: 3,
+      micOff: true,
+      submittedText: "回答中",
+    };
+    const stop = transitionVoiceLoop(out, { type: "wave-click", text: "" });
+    expect(stop.state.phase).toBe("paused");
+    expect(stop.state.micOff).toBe(true);
+    expect(stop.state.roundId).toBe(4);
+    expect(stop.state.submittedText).toBe("");
+    expect(stop.effects).toEqual([{ type: "interrupt-turn" }, { type: "stop-dictation" }]);
+  });
+
+  it("does not auto-listen from paused when the mic is muted", () => {
+    const paused = {
+      ...initialVoiceLoopState(),
+      phase: "paused" as const,
+      micOff: true,
+      continuous: false,
+    };
+    const enabled = transitionVoiceLoop(paused, { type: "set-continuous", value: true });
+    expect(enabled.state.continuous).toBe(true);
+    expect(enabled.state.phase).toBe("paused");
+    expect(enabled.state.micOff).toBe(true);
+    expect(enabled.effects).toEqual([]);
+  });
+
+  it("sends the composer text as the turn when the mic closes while listening", () => {
+    const listening = { ...initialVoiceLoopState(), roundId: 2 };
+    const off = transitionVoiceLoop(listening, {
+      type: "mic-toggle",
+      text: " 把这句话发出去 ",
+    });
+    expect(off.state.micOff).toBe(true);
+    expect(off.state.phase).toBe("thinking");
+    expect(off.state.roundId).toBe(3);
+    expect(off.state.submittedText).toBe("把这句话发出去");
+    // The mic stays off through the answer: no barge-in round is scheduled.
+    expect(off.effects).toEqual([{ type: "submit-text", text: "把这句话发出去" }]);
+  });
+
+  it("appends composer text to the running turn when the mic closes during output", () => {
+    const out = {
+      ...initialVoiceLoopState(),
+      phase: "responding" as const,
+      roundId: 3,
+      submittedText: "问题",
+    };
+    const off = transitionVoiceLoop(out, { type: "mic-toggle", text: " 再补充一点 " });
+    expect(off.state.micOff).toBe(true);
+    expect(off.state.phase).toBe("responding");
+    expect(off.state.roundId).toBe(3);
+    expect(off.state.submittedText).toBe("问题");
+    expect(off.effects).toEqual([
+      { type: "stop-dictation" },
+      { type: "inject-text", text: "再补充一点" },
+    ]);
+
+    // Whitespace only: an empty field closes the mic without injecting.
+    const blank = transitionVoiceLoop(out, { type: "mic-toggle", text: "   " });
+    expect(blank.state.micOff).toBe(true);
+    expect(blank.effects).toEqual([{ type: "stop-dictation" }]);
+  });
+
+  it("shows six tool rows at once", () => {
+    expect(MAX_VOICE_TOOL_ROWS).toBe(6);
   });
 });
 

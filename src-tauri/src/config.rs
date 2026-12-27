@@ -187,6 +187,11 @@ pub struct VoiceInputConfig {
     /// true by default; the capsule's footer toggle writes back to it.
     #[serde(default = "crate::update::default_true")]
     pub continuous: bool,
+    /// Capsule microphone-toggle shortcut in canonical `Ctrl+Shift+M` form;
+    /// must include Ctrl, Alt or Meta. Empty = shortcut disabled. Anything
+    /// else is normalised back to `Ctrl+M`.
+    #[serde(default = "default_voice_input_toggle_shortcut")]
+    pub toggle_shortcut: String,
 }
 
 fn default_voice_input_engine() -> String {
@@ -201,6 +206,10 @@ fn default_voice_input_threads() -> u32 {
     2
 }
 
+fn default_voice_input_toggle_shortcut() -> String {
+    "Ctrl+M".into()
+}
+
 impl Default for VoiceInputConfig {
     fn default() -> Self {
         Self {
@@ -210,6 +219,7 @@ impl Default for VoiceInputConfig {
             use_itn: true,
             num_threads: default_voice_input_threads(),
             continuous: true,
+            toggle_shortcut: default_voice_input_toggle_shortcut(),
         }
     }
 }
@@ -227,7 +237,100 @@ impl VoiceInputConfig {
             _ => "auto".into(),
         };
         self.num_threads = self.num_threads.clamp(1, 8);
+        self.toggle_shortcut = normalize_toggle_shortcut(&self.toggle_shortcut);
     }
+}
+
+/// Canonicalise the capsule mic shortcut into `Ctrl+Alt+Shift+Meta+Key`;
+/// empty stays empty (disabled), anything invalid falls back to the default.
+/// Mirrors `src/utils/shortcut.ts`.
+fn normalize_toggle_shortcut(value: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let mut ctrl = false;
+    let mut alt = false;
+    let mut shift = false;
+    let mut meta = false;
+    let mut key: Option<String> = None;
+    for raw in trimmed.split('+') {
+        let token = raw.trim().to_ascii_lowercase();
+        if token.is_empty() {
+            return default_voice_input_toggle_shortcut();
+        }
+        match token.as_str() {
+            "ctrl" | "control" | "⌃" => ctrl = true,
+            "alt" | "option" | "opt" | "⌥" => alt = true,
+            "shift" | "⇧" => shift = true,
+            "meta" | "cmd" | "command" | "super" | "win" | "⌘" => meta = true,
+            _ => {
+                if key.is_some() {
+                    return default_voice_input_toggle_shortcut();
+                }
+                match canonical_shortcut_key(&token) {
+                    Some(canonical) => key = Some(canonical),
+                    None => return default_voice_input_toggle_shortcut(),
+                }
+            }
+        }
+    }
+    let key = match key {
+        Some(key) => key,
+        None => return default_voice_input_toggle_shortcut(),
+    };
+    if !(ctrl || alt || meta) {
+        return default_voice_input_toggle_shortcut();
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if ctrl {
+        parts.push("Ctrl".into());
+    }
+    if alt {
+        parts.push("Alt".into());
+    }
+    if shift {
+        parts.push("Shift".into());
+    }
+    if meta {
+        parts.push("Meta".into());
+    }
+    parts.push(key);
+    parts.join("+")
+}
+
+fn canonical_shortcut_key(token: &str) -> Option<String> {
+    let named = match token {
+        "space" => Some("Space"),
+        "enter" => Some("Enter"),
+        "tab" => Some("Tab"),
+        "backspace" => Some("Backspace"),
+        "delete" => Some("Delete"),
+        "insert" => Some("Insert"),
+        "home" => Some("Home"),
+        "end" => Some("End"),
+        "pageup" => Some("PageUp"),
+        "pagedown" => Some("PageDown"),
+        "arrowup" => Some("ArrowUp"),
+        "arrowdown" => Some("ArrowDown"),
+        "arrowleft" => Some("ArrowLeft"),
+        "arrowright" => Some("ArrowRight"),
+        _ => None,
+    };
+    if let Some(name) = named {
+        return Some(name.to_string());
+    }
+    if token.len() == 1 && token.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Some(token.to_ascii_uppercase());
+    }
+    if let Some(rest) = token.strip_prefix('f') {
+        if let Ok(n) = rest.parse::<u8>() {
+            if (1..=12).contains(&n) {
+                return Some(format!("F{n}"));
+            }
+        }
+    }
+    None
 }
 
 /// Injection checks (Settings → Security).
@@ -1166,6 +1269,7 @@ mod tests {
         assert!(legacy.voice_input.use_itn);
         assert_eq!(legacy.voice_input.num_threads, 2);
         assert!(legacy.voice_input.continuous);
+        assert_eq!(legacy.voice_input.toggle_shortcut, "Ctrl+M");
 
         let mut input = VoiceInputConfig {
             enabled: false,
@@ -1174,21 +1278,35 @@ mod tests {
             use_itn: false,
             num_threads: 0,
             continuous: false,
+            toggle_shortcut: " ctrl + shift + m ".into(),
         };
         input.normalize();
         assert_eq!(input.engine, "system");
         assert_eq!(input.language, "zh");
         assert_eq!(input.num_threads, 1);
+        assert_eq!(input.toggle_shortcut, "Ctrl+Shift+M");
         // `normalize` leaves the continuous flag alone.
         assert!(!input.continuous);
 
         input.engine = "whisper".into();
         input.language = "fr".into();
         input.num_threads = 99;
+        input.toggle_shortcut = " alt + f2 ".into();
         input.normalize();
         assert_eq!(input.engine, "local");
         assert_eq!(input.language, "auto");
         assert_eq!(input.num_threads, 8);
+        assert_eq!(input.toggle_shortcut, "Alt+F2");
+
+        input.toggle_shortcut = "  ".into();
+        input.normalize();
+        assert_eq!(input.toggle_shortcut, "");
+        input.toggle_shortcut = "M".into();
+        input.normalize();
+        assert_eq!(input.toggle_shortcut, "Ctrl+M");
+        input.toggle_shortcut = "Ctrl+?".into();
+        input.normalize();
+        assert_eq!(input.toggle_shortcut, "Ctrl+M");
     }
 
     /// Self-evolution mode owns `file_actions` and `memory`: the assistant

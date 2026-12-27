@@ -1,0 +1,66 @@
+/* Shortcut recorder (Settings → Humanization & Voice): a compact-zone button
+   that becomes a key-capture field while recording. Colours, radius and
+   motion resolve from the Settings page's token aliases only. */
+
+.shortcut-recorder {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--t-border-i);
+  border-radius: var(--r-sm);
+  background: var(--c-field);
+  color: var(--t-text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  transition: border-color var(--t-dur) var(--t-ease),
+    background-color var(--t-dur) var(--t-ease);
+}
+
+.shortcut-recorder:hover {
+  background: var(--c-hover);
+}
+
+.shortcut-recorder:focus-visible {
+  outline: none;
+  border-color: var(--t-accent-text);
+}
+
+.shortcut-recorder.is-recording {
+  border-color: var(--t-accent-text);
+  background: var(--t-accent-soft);
+  color: var(--t-accent-text);
+}
+
+.shortcut-recorder.is-invalid {
+  border-color: var(--t-danger);
+  color: var(--t-danger);
+}
+
+.shortcut-recorder.is-empty {
+  color: var(--t-muted);
+}
+
+.shortcut-recorder-part {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.shortcut-recorder-plus {
+  color: var(--t-muted);
+}
+
+.shortcut-recorder-key {
+  padding: 0 5px;
+  border: 1px solid var(--t-border);
+  border-radius: var(--r-sm);
+  background: var(--t-bg);
+  font: inherit;
+  font-size: 11px;
+  line-height: 18px;
+}

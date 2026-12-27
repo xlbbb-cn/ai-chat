@@ -17,6 +17,8 @@ import { MemoryPanel } from "./MemoryPanel";
 import { Portal } from "./Portal";
 import { Dropdown } from "./Dropdown";
 import { UpdatePanel } from "./UpdatePanel";
+import { ShortcutRecorder } from "./ShortcutRecorder";
+import { DEFAULT_MIC_SHORTCUT } from "../utils/shortcut";
 import "./SettingsPanel.css";
 
 interface Props {
@@ -1564,6 +1566,36 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                       <small>{t("settings.voice.continuousHint")}</small>
                     </div>
                   </label>
+                  {/* Capsule microphone toggle (default Ctrl+M): recorded here,
+                      matched by VoiceInputBar while the capsule is focused. */}
+                  <div className="settings-field-row settings-field-row-stacked">
+                    <span className="settings-field-label">{t("settings.voice.micShortcut")}</span>
+                    <div className="settings-shortcut-row">
+                      <ShortcutRecorder
+                        value={voiceInput.toggle_shortcut ?? DEFAULT_MIC_SHORTCUT}
+                        onChange={(toggle_shortcut) => patchVoiceInput({ toggle_shortcut })}
+                        ariaLabel={t("settings.voice.micShortcut")}
+                        idleText={t("settings.voice.micShortcutIdle")}
+                        recordingText={t("settings.voice.micShortcutRecording")}
+                        invalidText={t("settings.voice.micShortcutInvalid")}
+                      />
+                      {(voiceInput.toggle_shortcut ?? DEFAULT_MIC_SHORTCUT) !==
+                        DEFAULT_MIC_SHORTCUT && (
+                        <button
+                          type="button"
+                          className="inline-edit-btn"
+                          onClick={() =>
+                            patchVoiceInput({ toggle_shortcut: DEFAULT_MIC_SHORTCUT })
+                          }
+                        >
+                          {t("settings.voice.micShortcutReset")}
+                        </button>
+                      )}
+                    </div>
+                    <small className="settings-field-hint">
+                      {t("settings.voice.micShortcutHint")}
+                    </small>
+                  </div>
                   {(voiceInput.engine ?? "local") === "local" && (
                     <>
                       <label className="settings-checkbox">

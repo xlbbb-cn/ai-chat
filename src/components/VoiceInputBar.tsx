@@ -21,6 +21,7 @@ import type { ChatInjection, Message } from "../types";
 import { currentGlassEffect } from "../utils/theme";
 import {
   DictationPauseWatcher,
+  MAX_VOICE_TOOL_ROWS,
   VOICE_BARGE_IN_ARM_DELAY_MS,
   VOICE_BARGE_IN_SETTLE_MS,
   VOICE_DICTATION_TOGGLE_GAP_MS,
@@ -37,6 +38,13 @@ import {
   type VoiceLoopEvent,
   type VoiceLoopState,
 } from "../utils/voiceDictation";
+import {
+  DEFAULT_MIC_SHORTCUT,
+  formatShortcut,
+  matchesShortcut,
+  parseShortcut,
+  type ShortcutChord,
+} from "../utils/shortcut";
 import { RabbitFace } from "./RabbitFace";
 import "./VoiceInputBar.css";
 
@@ -98,6 +106,9 @@ export function VoiceInputBar({
   const [elapsedSec, setElapsedSec] = useState(0);
   const [localError, setLocalError] = useState<string | null>(null);
   const [asrInitializing, setAsrInitializing] = useState(false);
+  const [micShortcut, setMicShortcut] = useState<ShortcutChord | null>(() =>
+    parseShortcut(DEFAULT_MIC_SHORTCUT),
+  );
 
   const loopRef = useRef(loop);
   loopRef.current = loop;
@@ -112,14 +123,19 @@ export function VoiceInputBar({
   const barRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const thinkingBodyRef = useRef<HTMLDivElement>(null);
+  const toolsRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const dictationBaseRef = useRef("");
+  const voiceOpsRef = useRef<Promise<unknown>>(Promise.resolve());
   const sawStreamingRef = useRef(false);
   const turnClockRoundRef = useRef<number>(-1);
   const turnStartAtRef = useRef<number>(Date.now());
   const watcherRef = useRef<DictationPauseWatcher | null>(null);
   const engineRef = useRef("local");
   const applyTransitionRef = useRef<(event: VoiceLoopEvent) => void>(() => {});
+  const micShortcutRef = useRef<ShortcutChord | null>(micShortcut);
+  micShortcutRef.current = micShortcut;
 
   if (!watcherRef.current) {
     watcherRef.current = new DictationPauseWatcher(() => {
@@ -179,6 +195,14 @@ export function VoiceInputBar({
     timersRef.current.clear();
   };
 
+  // Dictation start/stop commands are chained so a fast shortcut double-press
+  // lands in the order it was pressed — the last state wins.
+  const runVoiceOp = <T,>(op: () => Promise<T>): Promise<T> => {
+    const next = voiceOpsRef.current.then(op, op);
+    voiceOpsRef.current = next.catch(() => undefined);
+    return next;
+  };
+
   const setBargeInArmed = (armed: boolean) => {
     bargeInArmedRef.current = armed;
     bargeInReadyRef.current = armed;
@@ -217,6 +241,7 @@ export function VoiceInputBar({
     freshSession: boolean,
   ) => {
     if (closingRef.current || roundId !== loopRef.current.roundId) return;
+    if (loopRef.current.micOff) return;
     const startPhase = loopRef.current.phase;
     // Speech already dictated into the field while the answer was wrapping up
     // is the user's sentence: keep the live dictation round (a fresh worker
@@ -237,7 +262,12 @@ export function VoiceInputBar({
     }
     if (clearInput) {
       setTextareaValue("");
+      dictationBaseRef.current = "";
       watcherRef.current?.reset();
+    } else {
+      // Continuing a paused / muted round keeps what the field already holds;
+      // the local engine writes its round transcript after this prefix.
+      dictationBaseRef.current = textareaRef.current?.value ?? "";
     }
     focusDictationField();
 
@@ -246,7 +276,7 @@ export function VoiceInputBar({
     if (dictationOnRef.current || freshSession) {
       if (dictationOnRef.current) {
         try {
-          await stopVoiceDictation();
+          await runVoiceOp(() => stopVoiceDictation());
         } catch {
           /* best effort */
         }
@@ -257,15 +287,27 @@ export function VoiceInputBar({
       }
     }
 
-    if (closingRef.current || roundId !== loopRef.current.roundId) return;
+    if (
+      closingRef.current ||
+      roundId !== loopRef.current.roundId ||
+      loopRef.current.micOff
+    ) {
+      return;
+    }
     try {
-      await startVoiceDictation();
+      await runVoiceOp(() => startVoiceDictation());
     } catch (err) {
       markDictationState(false);
       if (roundId === loopRef.current.roundId) setLocalError(String(err));
       return;
     }
-    if (closingRef.current || roundId !== loopRef.current.roundId) return;
+    if (
+      closingRef.current ||
+      roundId !== loopRef.current.roundId ||
+      loopRef.current.micOff
+    ) {
+      return;
+    }
 
     markDictationState(true);
     setLocalError(null);
@@ -275,7 +317,13 @@ export function VoiceInputBar({
       // to open and drop any residual tail before listening for interruption.
       setBargeInArmed(false);
       later(() => {
-        if (closingRef.current || roundId !== loopRef.current.roundId) return;
+        if (
+          closingRef.current ||
+          roundId !== loopRef.current.roundId ||
+          loopRef.current.micOff
+        ) {
+          return;
+        }
         const p = loopRef.current.phase;
         if (p === "thinking" || p === "responding") setBargeInArmed(true);
       }, VOICE_BARGE_IN_ARM_DELAY_MS);
@@ -315,7 +363,7 @@ export function VoiceInputBar({
           watcherRef.current?.lock();
           setBargeInArmed(false);
           try {
-            await stopVoiceDictation();
+            await runVoiceOp(() => stopVoiceDictation());
           } catch {
             /* keep restoring state */
           }
@@ -327,8 +375,9 @@ export function VoiceInputBar({
           watcherRef.current?.lock();
           setBargeInArmed(false);
           setTextareaValue("");
+          dictationBaseRef.current = "";
           try {
-            await stopVoiceDictation();
+            await runVoiceOp(() => stopVoiceDictation());
           } catch {
             /* keep sending text */
           }
@@ -344,11 +393,12 @@ export function VoiceInputBar({
           // transcribed again, and re-arm the settle watcher — the mic stays
           // live for the next addition.
           setTextareaValue("");
+          dictationBaseRef.current = "";
           watcherRef.current?.reset();
           const injected = Promise.resolve(onInjectRef.current(effect.text)).catch(() => {});
           if (dictationOnRef.current && engineRef.current !== "system") {
             try {
-              await startVoiceDictation();
+              await runVoiceOp(() => startVoiceDictation());
             } catch {
               /* keep the live dictation round */
             }
@@ -504,6 +554,15 @@ export function VoiceInputBar({
     if (nearBottom) el.scrollTop = el.scrollHeight;
   }, [showExpanded, process?.answer, process?.toolCalls.length]);
 
+  // Tool rows live in their own six-row window (`.voice-bar-tools`): pin its
+  // scroll to the newest row so an arriving call slides the list up and the
+  // oldest row fades out through the top mask.
+  useEffect(() => {
+    const el = toolsRef.current;
+    if (!el || !showExpanded) return;
+    el.scrollTop = el.scrollHeight;
+  }, [showExpanded, process?.toolCalls.length]);
+
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.setAttribute("data-voice-bar", "true");
@@ -555,7 +614,7 @@ export function VoiceInputBar({
     watcherRef.current?.lock();
     setBargeInArmed(false);
     try {
-      await stopVoiceDictation().catch(() => {});
+      await runVoiceOp(() => stopVoiceDictation()).catch(() => {});
       dictationOnRef.current = false;
       textareaRef.current?.blur();
       const kind = await exitVoiceBar().catch(() => null);
@@ -572,11 +631,22 @@ export function VoiceInputBar({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        void exitRef.current();
+        return;
+      }
+      const chord = micShortcutRef.current;
+      if (!chord || event.repeat || event.isComposing) return;
+      if (!matchesShortcut(event, chord)) return;
       event.preventDefault();
       event.stopPropagation();
-      event.stopImmediatePropagation();
-      void exitRef.current();
+      applyTransitionRef.current({
+        type: "mic-toggle",
+        text: textareaRef.current?.value ?? "",
+      });
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
@@ -602,6 +672,7 @@ export function VoiceInputBar({
       .then((cfg) => {
         if (!alive) return;
         engineRef.current = cfg.voice_input?.engine ?? "local";
+        setMicShortcut(parseShortcut(cfg.voice_input?.toggle_shortcut ?? DEFAULT_MIC_SHORTCUT));
         applyTransitionRef.current({
           type: "sync-continuous",
           value: cfg.voice_input?.continuous !== false,
@@ -626,7 +697,7 @@ export function VoiceInputBar({
     let unlistenState: UnlistenFn | undefined;
     let unlistenError: UnlistenFn | undefined;
     void onAsrText((payload) => {
-      if (cancelled || closingRef.current) return;
+      if (cancelled || closingRef.current || loopRef.current.micOff) return;
       const phase = loopRef.current.phase;
       const listening = phase === "listening";
       if (!listening) {
@@ -639,9 +710,10 @@ export function VoiceInputBar({
       }
       const el = textareaRef.current;
       if (!el) return;
-      el.value = payload.text;
+      const nextValue = dictationBaseRef.current + payload.text;
+      el.value = nextValue;
       autoSizeTextarea(el);
-      handleTranscriptChange(payload.text);
+      handleTranscriptChange(nextValue);
     }).then((fn) => {
       if (cancelled) fn();
       else unlistenText = fn;
@@ -670,6 +742,7 @@ export function VoiceInputBar({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const micShortcutLabel = micShortcut ? formatShortcut(micShortcut) : null;
   const activeTool = process?.toolCalls.some(
     (tc) => tc.status === "running" || tc.status === "queued" || tc.status === "waiting",
   );
@@ -681,7 +754,9 @@ export function VoiceInputBar({
         ? t("voiceInput.listening")
         : t("voiceInput.startingDictation")
       : loop.phase === "paused"
-        ? t("voiceInput.paused")
+        ? loop.micOff
+          ? t("voiceInput.micOff")
+          : t("voiceInput.paused")
         : loop.phase === "responding"
           ? `${t("voiceInput.answering")} · ${elapsedSec}s`
           : activeTool
@@ -707,6 +782,17 @@ export function VoiceInputBar({
         : t("voiceInput.resumeListening");
 
   const waveListeningStyle = loop.phase === "listening" || loop.phase === "paused";
+  const textareaPlaceholder = isOutputPhase
+    ? loop.micOff
+      ? micShortcutLabel
+        ? t("voiceInput.micOffBargeInPlaceholder", { shortcut: micShortcutLabel })
+        : t("voiceInput.micOff")
+      : t("voiceInput.bargeInPlaceholder")
+    : loop.phase === "paused"
+      ? loop.micOff && micShortcutLabel
+        ? t("voiceInput.micOffPlaceholder", { shortcut: micShortcutLabel })
+        : t("voiceInput.pausedPlaceholder")
+      : t("voiceInput.placeholder");
 
   return (
     <section
@@ -735,13 +821,7 @@ export function VoiceInputBar({
             ref={textareaRef}
             className={`voice-bar-textarea${isOutputPhase ? " is-barge-in" : ""}`}
             rows={1}
-            placeholder={
-              isOutputPhase
-                ? t("voiceInput.bargeInPlaceholder")
-                : loop.phase === "paused"
-                  ? t("voiceInput.pausedPlaceholder")
-                  : t("voiceInput.placeholder")
-            }
+            placeholder={textareaPlaceholder}
             aria-label={t("voiceInput.placeholder")}
             onChange={(event) => {
               autoSizeTextarea(event.currentTarget);
@@ -773,8 +853,11 @@ export function VoiceInputBar({
               <FontAwesomeIcon icon={faSpinner} spin aria-hidden="true" />
             )}
             <span>{statusLabel}</span>
-            {isOutputPhase && bargeInReady && (
+            {isOutputPhase && bargeInReady && !loop.micOff && (
               <span className="voice-bar-barge-badge">{t("voiceInput.speakToAdd")}</span>
+            )}
+            {isOutputPhase && loop.micOff && (
+              <span className="voice-bar-barge-badge is-mic-off">{t("voiceInput.micOff")}</span>
             )}
           </div>
         </div>
@@ -847,20 +930,27 @@ export function VoiceInputBar({
             </div>
 
             {process && process.toolCalls.length > 0 && (
-              <div className="voice-bar-tools">
-                {process.toolCalls.map((tc) => (
-                  <div
-                    className={`voice-bar-tool is-${tc.status}`}
-                    key={tc.task_id}
-                    title={tc.description}
-                  >
-                    <span className="voice-bar-tool-dot" aria-hidden="true" />
-                    <span className="voice-bar-tool-name">
-                      {tc.tool || tc.agent_name || tc.description}
-                    </span>
-                    <span className="voice-bar-tool-detail">{tc.description}</span>
-                  </div>
-                ))}
+              <div
+                className={`voice-bar-tools${
+                  process.toolCalls.length > MAX_VOICE_TOOL_ROWS ? " has-overflow" : ""
+                }`}
+                ref={toolsRef}
+              >
+                <div className="voice-bar-tools-track">
+                  {process.toolCalls.map((tc, index) => (
+                    <div
+                      className={`voice-bar-tool is-${tc.status}`}
+                      key={tc.task_id || `stub-${index}`}
+                      title={tc.description}
+                    >
+                      <span className="voice-bar-tool-dot" aria-hidden="true" />
+                      <span className="voice-bar-tool-name">
+                        {tc.tool || tc.agent_name || tc.description}
+                      </span>
+                      <span className="voice-bar-tool-summary">{tc.description}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -873,7 +963,12 @@ export function VoiceInputBar({
             )}
           </div>
           <div className="voice-bar-footer">
-            <span>{t("voiceInput.hintEsc")}</span>
+            <span>
+              {t("voiceInput.hintEsc")}
+              {micShortcutLabel
+                ? ` · ${t("voiceInput.hintMic", { shortcut: micShortcutLabel })}`
+                : ""}
+            </span>
             <div className="voice-bar-footer-actions">
               <button
                 type="button"

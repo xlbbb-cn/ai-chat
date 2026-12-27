@@ -269,6 +269,11 @@ html[data-window="frame"][data-voice-bar="true"] #root {
   line-height: 16px;
 }
 
+.voice-bar-barge-badge.is-mic-off {
+  background: var(--c-surface);
+  color: var(--c-muted);
+}
+
 /* Additions spoken or typed into the running turn (same idea as the
    composer's `.injection-bar`): one muted label plus single-line rows. */
 .voice-bar-injections {
@@ -379,19 +384,57 @@ html[data-window="frame"][data-voice-bar="true"] #root {
   color: var(--c-muted);
 }
 
+/* Six-row window: 6 × 22px rows + 5 × 4px gaps (MAX_VOICE_TOOL_ROWS in
+   utils/voiceDictation.ts) plus the top fade band. Every row stays mounted in
+   the track; the scroll effect in VoiceInputBar.tsx pins scrollTop to the end
+   with smooth scrolling, so an arriving call slides the list up. When row 7
+   exists `.has-overflow` masks the band: the six full rows sit below it and
+   the row leaving upward fades out through it; each row fades in on mount. */
 .voice-bar-tools {
+  --voice-bar-tool-row: 22px;
+  --voice-bar-tool-gap: 4px;
+  --voice-bar-tool-fade: 14px;
+  max-height: calc(
+    var(--voice-bar-tool-row) * 6 + var(--voice-bar-tool-gap) * 5 +
+      var(--voice-bar-tool-fade)
+  );
+  overflow: hidden;
+  scroll-behavior: smooth;
+}
+
+.voice-bar-tools.has-overflow {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    var(--c-text) var(--voice-bar-tool-fade)
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    var(--c-text) var(--voice-bar-tool-fade)
+  );
+}
+
+.voice-bar-tools-track {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--voice-bar-tool-gap);
 }
 
 .voice-bar-tool {
   display: flex;
   align-items: baseline;
   gap: 7px;
-  min-height: 22px;
+  flex: 0 0 auto;
+  height: var(--voice-bar-tool-row);
   font-size: 12px;
   line-height: 18px;
+  animation: voice-bar-tool-in var(--t-dur) var(--t-ease) both;
+}
+
+@keyframes voice-bar-tool-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .voice-bar-tool-dot {
@@ -482,6 +525,14 @@ html[data-window="frame"][data-voice-bar="true"] #root {
 @media (prefers-reduced-motion: reduce) {
   .voice-bar-wave.is-listening .voice-wave-line {
     animation: none;
+  }
+
+  .voice-bar-tool {
+    animation: none;
+  }
+
+  .voice-bar-tools {
+    scroll-behavior: auto;
   }
 }
 

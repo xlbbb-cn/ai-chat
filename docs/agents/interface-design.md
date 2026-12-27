@@ -2530,12 +2530,48 @@ Windows and macOS only.
   resume (`wave-click` with no text) leaves `continuous` untouched, so an off
   setting stays off for every resumed round until the pill or Settings flips
   it.
+- **Microphone toggle (`micOff`).** `voice_input.toggle_shortcut` (canonical
+  `Ctrl+M` default, `""` = disabled, normalised in `config.rs`; Settings →
+  Humanization & Voice holds a `ShortcutRecorder` — click and press the combo,
+  Ctrl / Alt / Meta required, Esc cancels, Backspace clears) is matched in the
+  capsule's capture-phase keydown listener (`utils/shortcut.ts`) and emits
+  `mic-toggle`. `VoiceLoopState.micOff` is orthogonal to `phase`: off stops
+  dictation right away through `stop-dictation` (local: `asr::stop` drops the
+  capture stream and resets the worker round while the Python worker and
+  SenseVoice model stay loaded; system: OS dictation off) and no transcript
+  reaches the field (`onAsrText` drops events while `micOff`, the watcher is
+  locked). Closing the mic carries the composer text (`mic-toggle { text }`):
+  with words in the field, `listening` sends them as the turn (`submitTurn`
+  with `micOff` already true, so no barge-in round is scheduled) and
+  `thinking` / `responding` appends them to the running turn (`stop-dictation`
+  then `inject-text`, round untouched). An empty field settles `listening` in
+  `paused` and keeps the field text and the finished-turn panel; from
+  `thinking` / `responding` the phase and turn clock stay put (badge `micOff`,
+  barge-in disarmed, pending barge-in timers cleared). The shortcut reopens
+  dictation: from `paused` → `listening`
+  (`roundId + 1`, `restart-dictation { clearInput: false }`); during output it
+  restarts barge-in dictation without bumping `roundId`. For the local engine
+  the kept field text becomes `dictationBaseRef` and `asr-text` writes
+  `base + payload.text`, so resumed dictation appends after what was already
+  dictated. While muted, `submitTurn` / `external-turn` skip
+  `schedule-barge-in`, `turn-finished` stays `paused` even with continuous on,
+  `set-continuous` does not auto-listen, and the wave button in output
+  interrupts into `paused`; start / stop commands go through one promise queue
+  so a fast double-press lands in order. The footer hint adds `hintMic` while
+  a shortcut is configured (paused / output placeholders use
+  `micOffPlaceholder` / `micOffBargeInPlaceholder`).
 - **Output expansion.** On send the lower panel opens and the window grows
   downward only (`ResizeObserver` → `resize_voice_bar`, clamped to
   `min(540, 72% of work-area height)` while staying top-centred). It shows the
   thinking tail (`reasoning_content`) folded into a two-line window (38px,
   hidden overflow, pinned to the newest lines by the scroll effect), tool-action
-  rows (status dot + tool name + summary), and the streaming answer text
+  rows (status dot + tool name + summary) in a fixed six-row window
+  (`MAX_VOICE_TOOL_ROWS`, `.voice-bar-tools` = 6 × 22px rows + 5 × 4px gaps +
+  a 14px top fade band): every row stays mounted and the scroll effect
+  smooth-pins `scrollTop` to the end, so an arriving row slides the list up,
+  the row leaving through the top fades out under `.has-overflow`, and each
+  row fades in on mount (`prefers-reduced-motion` disables both; empty-`task_id`
+  digest stubs key as `stub-${index}`), and the streaming answer text
   (`pre-wrap`), with the prompt kept
   at the top and a `max-height: 420px` internal scroll body. During output the
   right button stops generation (`.is-stopping` square, `wave-click` →
