@@ -50,3 +50,4 @@ docs/site/import/
 
 # 同理：仓库里的 docs/banner.png 会被复制成站点资产
 .vscode/
+**/__pycache__/**

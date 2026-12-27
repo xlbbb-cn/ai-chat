@@ -41,6 +41,12 @@ export interface AsrErrorPayload {
   message: string;
 }
 
+/** `asr-state`: model loading state of the local dictation engine. */
+export interface AsrStatePayload {
+  /** `initializing` while a fresh engine thread loads Python + SenseVoice, `ready` when listening. */
+  state: "initializing" | "ready";
+}
+
 /** `tts_status`: MOSS-TTS-Nano model set and shared Python readiness. */
 export interface TtsModelStatus {
   dir: string;
@@ -64,6 +70,12 @@ export interface TtsModelProgress {
   total: number;
   index: number;
   count: number;
+}
+
+/** `tts-state`: model loading state of the local speech-synthesis worker. */
+export interface TtsStatePayload {
+  /** `loading` while the worker loads its ONNX sessions, `ready` when synthesis can run. */
+  state: "loading" | "ready";
 }
 
 /** `speech-env-progress`: shared Python venv / pip dependency setup stage. */

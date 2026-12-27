@@ -13,6 +13,7 @@ use tauri::AppHandle;
 use tokio::sync::oneshot;
 
 use super::{ensure_installed, models_root};
+use crate::events::{self, TtsState};
 use crate::speech_ipc::{materialize_file, PythonWorker};
 
 const IDLE_TIMEOUT: Duration = Duration::from_secs(600);
@@ -278,6 +279,16 @@ fn run_one_job(
     loaded_threads: &mut u32,
     threads: u32,
 ) -> Result<Vec<u8>, SynthFailure> {
+    let threads = threads.clamp(1, 16);
+    if worker_slot.is_none() || *loaded_threads != threads {
+        events::emit(
+            app,
+            events::TTS_STATE,
+            TtsState {
+                state: "loading".to_string(),
+            },
+        );
+    }
     let model_root = ensure_installed(app).map_err(SynthFailure::Report)?;
     let python = tauri::async_runtime::block_on(crate::speech_env::ensure_voice_python(app.clone()))
         .map_err(SynthFailure::Report)?;
@@ -309,7 +320,6 @@ fn run_one_job(
 
     sync_stdin_slot(worker_slot, stdin_slot);
 
-    let threads = threads.clamp(1, 16);
     if *loaded_threads != threads {
         let model_str = model_root.to_string_lossy().into_owned();
         let w = worker_slot.as_ref().expect("worker just spawned");
@@ -328,6 +338,13 @@ fn run_one_job(
                 Ok(Some((header, _))) => match header.get("type").and_then(Value::as_str) {
                     Some("loaded") => {
                         *loaded_threads = threads;
+                        events::emit(
+                            app,
+                            events::TTS_STATE,
+                            TtsState {
+                                state: "ready".to_string(),
+                            },
+                        );
                         break;
                     }
                     Some("error") | Some("fatal") => {

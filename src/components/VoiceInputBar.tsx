@@ -4,6 +4,7 @@ import {
   enterVoiceBar,
   exitVoiceBar,
   onAsrError,
+  onAsrState,
   onAsrText,
   resizeVoiceBar,
   startVoiceDictation,
@@ -14,6 +15,7 @@ import {
   getConfig,
   onSpeechEnvProgress,
   onTtsModelProgress,
+  onTtsState,
   saveConfig,
   ttsCancel,
   ttsSpeak,
@@ -29,11 +31,14 @@ import { currentGlassEffect } from "../utils/theme";
 import {
   DictationPauseWatcher,
   VOICE_BARGE_IN_ARM_DELAY_MS,
+  VOICE_BARGE_IN_SETTLE_MS,
   VOICE_DICTATION_TOGGLE_GAP_MS,
   VOICE_TURN_START_GRACE_MS,
   extractLatestTurnProcess,
   initialVoiceLoopState,
   isBargeInWorthy,
+  isModelInitializing,
+  meaningfulCharCount,
   thinkingStageForElapsed,
   transitionVoiceLoop,
   type VoiceEffect,
@@ -99,6 +104,8 @@ export function VoiceInputBar({
   const [localError, setLocalError] = useState<string | null>(null);
   const [autoSpeak, setAutoSpeak] = useState(false);
   const [ttsProgressText, setTtsProgressText] = useState<string | null>(null);
+  const [asrInitializing, setAsrInitializing] = useState(false);
+  const [ttsInitializing, setTtsInitializing] = useState(false);
 
   const loopRef = useRef(loop);
   loopRef.current = loop;
@@ -130,12 +137,25 @@ export function VoiceInputBar({
 
   if (!watcherRef.current) {
     watcherRef.current = new DictationPauseWatcher(() => {
-      if (closingRef.current || loopRef.current.phase !== "listening") return;
-      applyTransitionRef.current({
-        type: "wave-click",
-        text: textareaRef.current?.value ?? "",
-      });
-    });
+      if (closingRef.current) return;
+      const phase = loopRef.current.phase;
+      const text = textareaRef.current?.value ?? "";
+      if (phase === "listening") {
+        applyTransitionRef.current({ type: "wave-click", text });
+        return;
+      }
+      // Model output: more than one speech token, followed by the 2 s settle
+      // with no newer transcript, counts as new information — interrupt the
+      // turn and submit it as the next prompt.
+      if ((phase === "thinking" || phase === "responding") && bargeInArmedRef.current) {
+        if (isBargeInWorthy(text)) {
+          applyTransitionRef.current({ type: "wave-click", text });
+        } else {
+          // A one-token blip is not new information; let later words re-arm.
+          watcherRef.current?.reset();
+        }
+      }
+    }, VOICE_BARGE_IN_SETTLE_MS);
   }
 
   const process = useMemo(() => extractLatestTurnProcess(messages), [messages]);
@@ -196,6 +216,29 @@ export function VoiceInputBar({
     freshSession: boolean,
   ) => {
     if (closingRef.current || roundId !== loopRef.current.roundId) return;
+    const startPhase = loopRef.current.phase;
+    if ((startPhase === "thinking" || startPhase === "responding") && autoSpeakRef.current) {
+      // 语音播报开着：回答期间保持关麦，外放的声音不会被麦克风收进 ASR。
+      setBargeInArmed(false);
+      return;
+    }
+    // Speech already dictated into the field while the answer was wrapping up
+    // is the user's sentence: keep the live dictation round (a fresh worker
+    // round would drop it from the transcript) and let the pause watcher send
+    // it after the 2 s settle.
+    const pendingText = textareaRef.current?.value ?? "";
+    if (
+      clearInput &&
+      startPhase === "listening" &&
+      dictationOnRef.current &&
+      pendingText.trim().length > 0
+    ) {
+      focusDictationField();
+      setBargeInArmed(false);
+      watcherRef.current?.reset();
+      watcherRef.current?.update(pendingText, false);
+      return;
+    }
     if (clearInput) {
       setTextareaValue("");
       watcherRef.current?.reset();
@@ -237,6 +280,7 @@ export function VoiceInputBar({
       setBargeInArmed(false);
       later(() => {
         if (closingRef.current || roundId !== loopRef.current.roundId) return;
+        if (autoSpeakRef.current) return;
         const p = loopRef.current.phase;
         if (p === "thinking" || p === "responding") setBargeInArmed(true);
       }, VOICE_BARGE_IN_ARM_DELAY_MS);
@@ -259,6 +303,7 @@ export function VoiceInputBar({
           if (!closingRef.current) applyTransitionRef.current({ type: "speech-finished" });
         },
         onError: (message) => {
+          if (!closingRef.current) setTtsInitializing(false);
           if (!closingRef.current && (autoSpeakRef.current || loopRef.current.phase === "speaking")) {
             setLocalError(message);
           }
@@ -336,6 +381,17 @@ export function VoiceInputBar({
       }
     } else {
       setLocalError(null);
+      // 语音播报打开：若此刻正处在回答期的 barge-in 听写，先关麦——TTS 外放
+      // 会被麦克风收进去。
+      if (
+        (loopRef.current.phase === "thinking" || loopRef.current.phase === "responding") &&
+        dictationOnRef.current
+      ) {
+        watcherRef.current?.lock();
+        setBargeInArmed(false);
+        void stopVoiceDictation().catch(() => {});
+        markDictationState(false);
+      }
       void ttsStatus()
         .then((st) => {
           if (!st.installed) startTtsModelSetup();
@@ -354,6 +410,27 @@ export function VoiceInputBar({
             auto_speak: next,
             voice: voiceRef.current,
             cpu_threads: cpuThreadsRef.current,
+          },
+        };
+        await saveConfig(patchConfigSave(owned, persisted));
+      } catch {
+        /* in-memory toggle still applies for this session */
+      }
+    })();
+  };
+
+  const toggleContinuous = () => {
+    const next = !loopRef.current.continuous;
+    applyTransitionRef.current({ type: "set-continuous", value: next });
+    // Mirror `toggleAutoSpeak`: write the footer switch back to the Settings
+    // field so the checkbox and the capsule never disagree.
+    void (async () => {
+      try {
+        const persisted = await getConfig();
+        const owned = {
+          voice_input: {
+            ...(persisted.voice_input ?? {}),
+            continuous: next,
           },
         };
         await saveConfig(patchConfigSave(owned, persisted));
@@ -412,6 +489,9 @@ export function VoiceInputBar({
         }
 
         case "schedule-barge-in": {
+          // 语音播报开着时外放会进 ASR：回答期间不再重新开麦做语音打断，
+          // 打断改用停止方块 / 文字，播完由 `speech-finished` 恢复聆听。
+          if (autoSpeakRef.current) break;
           later(() => {
             void restartDictationForRound(roundId, true, false);
           }, effect.delayMs);
@@ -426,19 +506,6 @@ export function VoiceInputBar({
           } catch {
             /* stopping an already-finished turn is fine */
           }
-          break;
-        }
-
-        case "arm-after-barge-in": {
-          if (roundId !== loopRef.current.roundId || closingRef.current) break;
-          watcherRef.current?.reset();
-          focusDictationField();
-          const current = textareaRef.current?.value ?? "";
-          setInputText(current);
-          markDictationState(dictationOnRef.current);
-          // Arm the pause timer with whatever was already spoken so a short
-          // interruption is still sent even if no more words follow.
-          watcherRef.current?.update(current, false);
           break;
         }
 
@@ -472,6 +539,15 @@ export function VoiceInputBar({
     const next = result.state;
     if (next === prev && result.effects.length === 0) return;
 
+    if (
+      (prev.phase === "thinking" || prev.phase === "responding") &&
+      next.phase !== "thinking" &&
+      next.phase !== "responding"
+    ) {
+      // Leaving the answer: a settle timer armed by speech heard during output
+      // must not fire against the phase the capsule just moved to.
+      watcherRef.current?.lock();
+    }
     if (
       next.roundId !== prev.roundId ||
       result.effects.some((e) => e.type === "stop-dictation")
@@ -554,8 +630,9 @@ export function VoiceInputBar({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOutputPhase, loop.roundId]);
 
-  // Inner thinking box follows its own newest lines — never yanks the outer
-  // panel away from the user's reading position.
+  // Inner thinking box is a two-line window (`.voice-bar-thinking-body`) that
+  // follows its own newest lines — never yanks the outer panel away from the
+  // user's reading position.
   useEffect(() => {
     const el = thinkingBodyRef.current;
     if (el) el.scrollTop = el.scrollHeight;
@@ -658,13 +735,10 @@ export function VoiceInputBar({
       watcherRef.current?.update(value, composingRef.current);
       return;
     }
-    if (
-      (phase === "thinking" || phase === "responding") &&
-      bargeInArmedRef.current &&
-      !composingRef.current &&
-      value.trim().length > 0
-    ) {
-      applyTransitionRef.current({ type: "barge-in-speech" });
+    // Model output: every new transcript restarts the 2 s settle timer; the
+    // watcher callback decides whether >1 token arrived (`isBargeInWorthy`).
+    if ((phase === "thinking" || phase === "responding") && bargeInArmedRef.current) {
+      watcherRef.current?.update(value, composingRef.current);
     }
   };
 
@@ -679,6 +753,10 @@ export function VoiceInputBar({
         cpuThreadsRef.current = vt?.cpu_threads ?? 4;
         autoSpeakRef.current = enabled;
         setAutoSpeak(enabled);
+        applyTransitionRef.current({
+          type: "sync-continuous",
+          value: cfg.voice_input?.continuous !== false,
+        });
       })
       .catch(() => {});
     const unlistenModel = onTtsModelProgress((p) => {
@@ -690,10 +768,15 @@ export function VoiceInputBar({
       if (closingRef.current || !ttsSetupRunningRef.current) return;
       setTtsProgressText(t("voiceInput.ttsSetupProgress", { message: p.message }));
     });
+    const unlistenTtsState = onTtsState((p) => {
+      if (closingRef.current) return;
+      setTtsInitializing(p.state === "loading");
+    });
     return () => {
       alive = false;
       unlistenModel.then((fn) => fn()).catch(() => {});
       unlistenEnv.then((fn) => fn()).catch(() => {});
+      unlistenTtsState.then((fn) => fn()).catch(() => {});
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -707,18 +790,19 @@ export function VoiceInputBar({
   useEffect(() => {
     let cancelled = false;
     let unlistenText: UnlistenFn | undefined;
+    let unlistenState: UnlistenFn | undefined;
     let unlistenError: UnlistenFn | undefined;
     void onAsrText((payload) => {
       if (cancelled || closingRef.current) return;
       const phase = loopRef.current.phase;
       const listening = phase === "listening";
       if (!listening) {
-        // Barge-in gate: only clearly-speech text may cut the answer off — a
-        // noise blip decoded into a character or two must not (interim text
-        // needs three speech characters, a finished VAD segment one).
+        // Barge-in window: keep writing the transcript (interim included) into
+        // the field — the 2 s pause watcher decides whether it settles into
+        // new information (`isBargeInWorthy`: >1 speech token).
         const armed =
           (phase === "thinking" || phase === "responding") && bargeInArmedRef.current;
-        if (!armed || !isBargeInWorthy(payload.text, payload.is_final)) return;
+        if (!armed || meaningfulCharCount(payload.text) === 0) return;
       }
       const el = textareaRef.current;
       if (!el) return;
@@ -729,8 +813,16 @@ export function VoiceInputBar({
       if (cancelled) fn();
       else unlistenText = fn;
     });
+    void onAsrState((payload) => {
+      if (cancelled || closingRef.current) return;
+      setAsrInitializing(payload.state === "initializing");
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlistenState = fn;
+    });
     void onAsrError((payload) => {
       if (cancelled || closingRef.current) return;
+      setAsrInitializing(false);
       setLocalError(payload.message);
     }).then((fn) => {
       if (cancelled) fn();
@@ -739,6 +831,7 @@ export function VoiceInputBar({
     return () => {
       cancelled = true;
       unlistenText?.();
+      unlistenState?.();
       unlistenError?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -747,8 +840,10 @@ export function VoiceInputBar({
   const activeTool = process?.toolCalls.some(
     (tc) => tc.status === "running" || tc.status === "queued" || tc.status === "waiting",
   );
-  const statusLabel =
-    loop.phase === "listening"
+  const modelInitializing = isModelInitializing(loop.phase, asrInitializing, ttsInitializing);
+  const statusLabel = modelInitializing
+    ? t("voiceInput.initializing")
+    : loop.phase === "listening"
       ? dictationUiOn
         ? t("voiceInput.listening")
         : t("voiceInput.startingDictation")
@@ -758,9 +853,9 @@ export function VoiceInputBar({
           ? t("voiceInput.speaking")
           : loop.phase === "responding"
             ? `${t("voiceInput.answering")} · ${elapsedSec}s`
-          : activeTool
-            ? `${t("voiceInput.toolRunning")} · ${elapsedSec}s`
-            : `${t("voiceInput.thinking")} · ${elapsedSec}s`;
+            : activeTool
+              ? `${t("voiceInput.toolRunning")} · ${elapsedSec}s`
+              : `${t("voiceInput.thinking")} · ${elapsedSec}s`;
 
   const stage = thinkingStageForElapsed(elapsedSec);
   const stageHint =
@@ -849,8 +944,8 @@ export function VoiceInputBar({
               }
             }}
           />
-          <div className={`voice-bar-status${dictationUiOn && !isOutputPhase ? " is-live" : ""}`} role="status">
-            {isOutputPhase && (
+          <div className={`voice-bar-status${dictationUiOn && !isOutputPhase && !modelInitializing ? " is-live" : ""}`} role="status">
+            {(isOutputPhase || modelInitializing) && (
               <FontAwesomeIcon icon={faSpinner} spin aria-hidden="true" />
             )}
             <span>{statusLabel}</span>
@@ -944,12 +1039,7 @@ export function VoiceInputBar({
               <button
                 type="button"
                 className={loop.continuous ? "is-on" : ""}
-                onClick={() =>
-                  applyTransitionRef.current({
-                    type: "set-continuous",
-                    value: !loop.continuous,
-                  })
-                }
+                onClick={toggleContinuous}
               >
                 {loop.continuous
                   ? t("voiceInput.continuousOn")

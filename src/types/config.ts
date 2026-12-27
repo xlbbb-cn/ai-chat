@@ -467,6 +467,8 @@ export interface VoiceInputConfig {
   use_itn?: boolean;
   /** Inference threads for the recognizer, 1–8 (2 default). */
   num_threads?: number;
+  /** Auto-listen again after each answer (continuous conversation loop), true default. */
+  continuous?: boolean;
 }
 
 /** MOSS-TTS-Nano speech output (`AppConfig::voice_tts`). */

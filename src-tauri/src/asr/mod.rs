@@ -114,17 +114,12 @@ fn file_ready(path: &Path, expected: u64) -> bool {
         .unwrap_or(false)
 }
 
-/// Paths the engine reads from (`model.int8.onnx`, `tokens.txt`, `silero_vad.onnx`).
-pub(crate) struct ModelPaths {
-    pub model: PathBuf,
-    pub tokens: PathBuf,
-    pub vad: PathBuf,
-}
-
 /// Check that every file is present with the right size, naming the one that
 /// is not: the message lands in the capsule's error line, so it has to say
-/// what the user can do about it.
-pub(crate) fn ensure_installed(app: &AppHandle) -> Result<ModelPaths, String> {
+/// what the user can do about it. Returns the model directory the engine loads
+/// from — `worker.py` derives `model.int8.onnx`, `tokens.txt` and
+/// `silero_vad.onnx` from `modelDir`.
+pub(crate) fn ensure_installed(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = model_dir(app)?;
     for file in MODEL_FILES {
         let path = dir.join(file.name);
@@ -141,11 +136,7 @@ pub(crate) fn ensure_installed(app: &AppHandle) -> Result<ModelPaths, String> {
             ));
         }
     }
-    Ok(ModelPaths {
-        model: dir.join(MODEL_FILE_NAME),
-        tokens: dir.join("tokens.txt"),
-        vad: dir.join(VAD_FILE_NAME),
-    })
+    Ok(dir)
 }
 
 /// Size of the whole set in MiB, rounded up — the number the download button
@@ -196,13 +187,7 @@ pub(crate) fn model_status(app: &AppHandle) -> ModelStatus {
             ready,
         });
     }
-    let python_ready = app
-        .path()
-        .app_data_dir()
-        .ok()
-        .and_then(|base| crate::env::mounted_venv(&base))
-        .map(|venv| crate::env::venv_interpreter(&venv).is_file())
-        .unwrap_or(false);
+    let python_ready = crate::speech_env::venv_ready(app);
     ModelStatus {
         dir: dir
             .map(|path| path.to_string_lossy().into_owned())

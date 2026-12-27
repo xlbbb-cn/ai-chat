@@ -34,7 +34,7 @@ const zhCN: Messages = {
   },
   voiceInput: {
     entry: "语音输入",
-    entryTitle: "语音输入（新建对话并使用听写）",
+  entryTitle: "语音输入（当前对话中进行，首页自动新建）",
     placeholder: "正在听写…",
     listening: "聆听中 · 停顿自动发送",
     startingDictation: "正在启动听写…",
@@ -64,6 +64,7 @@ const zhCN: Messages = {
     stagePlan: "正在规划…",
     stageDeep: "正在深入思考…",
     speaking: "正在语音播报",
+    initializing: "初始化中",
     stopSpeaking: "停止播报并继续聆听",
     speakingPlaceholder: "正在播报回答，点右侧按钮可打断…",
     speakOn: "语音播报：开",
@@ -817,6 +818,9 @@ const zhCN: Messages = {
         "跟随拟人设置，开启时追加在系统提示词之后；每个工作区一份，存在 .data/soul.md，留空则一字不加。",
       enabled: "语音输入",
       enabledHint: "总开关：关闭后标题栏的麦克风入口隐藏，语音胶囊也不会打开。",
+      continuous: "连续对话",
+      continuousHint:
+        "回答结束后自动重新开始聆听；关闭后每轮结束语音胶囊会暂停，点声波或胶囊底部的「连续对话」继续。",
       engine: "引擎",
       engineLocal: "本地 · SenseVoice（离线）",
       engineSystem: "系统听写（Win+H / macOS）",

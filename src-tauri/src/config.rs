@@ -183,6 +183,10 @@ pub struct VoiceInputConfig {
     /// Inference threads for the recognizer, clamped to `1..=8` (2 default).
     #[serde(default = "default_voice_input_threads")]
     pub num_threads: u32,
+    /// Auto-listen again after each answer (continuous conversation loop),
+    /// true by default; the capsule's footer toggle writes back to it.
+    #[serde(default = "crate::update::default_true")]
+    pub continuous: bool,
 }
 
 fn default_voice_input_engine() -> String {
@@ -205,6 +209,7 @@ impl Default for VoiceInputConfig {
             language: default_voice_input_language(),
             use_itn: true,
             num_threads: default_voice_input_threads(),
+            continuous: true,
         }
     }
 }
@@ -1197,6 +1202,7 @@ mod tests {
         assert_eq!(legacy.voice_input.language, "auto");
         assert!(legacy.voice_input.use_itn);
         assert_eq!(legacy.voice_input.num_threads, 2);
+        assert!(legacy.voice_input.continuous);
 
         let mut input = VoiceInputConfig {
             enabled: false,
@@ -1204,11 +1210,14 @@ mod tests {
             language: " ZH ".into(),
             use_itn: false,
             num_threads: 0,
+            continuous: false,
         };
         input.normalize();
         assert_eq!(input.engine, "system");
         assert_eq!(input.language, "zh");
         assert_eq!(input.num_threads, 1);
+        // `normalize` leaves the continuous flag alone.
+        assert!(!input.continuous);
 
         input.engine = "whisper".into();
         input.language = "fr".into();

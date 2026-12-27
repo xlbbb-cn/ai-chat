@@ -1,6 +1,15 @@
 import type { Message, MessageContent, ToolCallEntry } from "../types";
 
 /**
+ * The empty conversation view (`messages.length === 0`) is the app's home
+ * screen: starting voice there creates a fresh session. Any conversation that
+ * already has messages keeps its current `sessionId` — voice must not fork it.
+ */
+export function shouldCreateNewSessionForVoice(messageCount: number): boolean {
+  return messageCount <= 0;
+}
+
+/**
  * Silence window after the last committed system-dictation update before the
  * capsule ends dictation and sends the turn on its own. Slightly wider than
  * 1.8s so a brief thinking breath inside a long sentence does not cut it.
@@ -11,6 +20,11 @@ export const VOICE_PAUSE_MS = 2000;
 export const VOICE_BARGE_IN_START_DELAY_MS = 950;
 /** Guard after (re)starting dictation before speech may interrupt the model. */
 export const VOICE_BARGE_IN_ARM_DELAY_MS = 650;
+/**
+ * Silence window after the last transcript update during model output before
+ * the spoken words count as new information and interrupt the turn.
+ */
+export const VOICE_BARGE_IN_SETTLE_MS = 2000;
 /** Pause between model completion and auto-listening for the next turn. */
 export const VOICE_CONTINUOUS_RESTART_DELAY_MS = 500;
 /** Extra tail silence after TTS playback finishes before reopening the mic. */
@@ -83,15 +97,27 @@ export function meaningfulCharCount(text: string): number {
 }
 
 /**
- * Whether a local-engine transcript is speech enough to cut the answer off.
- * Interim text is a re-decode of a buffer that is still growing and noise
- * blips can produce a character or two, so an interim barge-in needs at least
- * three speech characters; a finished VAD segment (`isFinal` — a real pause)
- * needs one.
+ * Whether the words heard during model output are new information: more than
+ * one speech token. The 2 s pause that turns them into an interruption
+ * (`VOICE_BARGE_IN_SETTLE_MS`) is measured by the `DictationPauseWatcher` in
+ * `VoiceInputBar`; a one-token blip never meets it.
  */
-export function isBargeInWorthy(text: string, isFinal: boolean): boolean {
-  const count = meaningfulCharCount(text);
-  return isFinal ? count >= 1 : count >= 3;
+export function isBargeInWorthy(text: string): boolean {
+  return meaningfulCharCount(text) > 1;
+}
+
+/**
+ * Whether the voice capsule's status line should read "initializing": the
+ * local dictation model is loading while the round listens (`asr-state`), or
+ * the speech-synthesis model is loading while the answer is due to be spoken
+ * (`tts-state`).
+ */
+export function isModelInitializing(
+  phase: VoicePhase,
+  asrInitializing: boolean,
+  ttsInitializing: boolean,
+): boolean {
+  return (phase === "listening" && asrInitializing) || (phase === "speaking" && ttsInitializing);
 }
 
 export function messagePlainText(content: MessageContent | undefined): string {
@@ -149,11 +175,11 @@ export interface VoiceLoopState {
 export type VoiceLoopEvent =
   | { type: "wave-click"; text: string }
   | { type: "enter-press"; text: string }
-  | { type: "barge-in-speech" }
   | { type: "stream-phase"; hasAnswer: boolean }
   | { type: "turn-finished"; hasSpeech?: boolean }
   | { type: "speech-finished" }
-  | { type: "set-continuous"; value: boolean };
+  | { type: "set-continuous"; value: boolean }
+  | { type: "sync-continuous"; value: boolean };
 
 export type VoiceEffect =
   | { type: "stop-dictation" }
@@ -161,7 +187,6 @@ export type VoiceEffect =
   | { type: "submit-text"; text: string }
   | { type: "schedule-barge-in"; delayMs: number }
   | { type: "interrupt-turn" }
-  | { type: "arm-after-barge-in" }
   | { type: "interrupt-and-submit"; text: string };
 
 export interface VoiceTransition {
@@ -220,17 +245,20 @@ export function transitionVoiceLoop(
       const text = event.text.trim();
       if (state.phase === "listening") {
         if (text) return submitTurn(state, text, false);
-        // No words yet: pause continuous listening instead of throwing the
-        // user out of voice mode.
+        // No words yet: pause the microphone instead of throwing the user out
+        // of voice mode. `continuous` is the Settings mode flag, so pausing
+        // does not flip it.
         return {
-          state: { ...state, phase: "paused", continuous: false, submittedText: "" },
+          state: { ...state, phase: "paused", submittedText: "" },
           effects: [{ type: "stop-dictation" }],
         };
       }
       if (state.phase === "paused") {
         if (text) return submitTurn(state, text, false);
+        // Resuming keeps `state.continuous`: a Settings-off capsule pauses
+        // again after this round.
         return {
-          state: { ...state, phase: "listening", roundId: state.roundId + 1, continuous: true, submittedText: "" },
+          state: { ...state, phase: "listening", roundId: state.roundId + 1, submittedText: "" },
           effects: [{ type: "restart-dictation", clearInput: true, delayMs: 0 }],
         };
       }
@@ -262,19 +290,6 @@ export function transitionVoiceLoop(
         return text ? submitTurn(state, text, false) : unchanged(state);
       }
       return transitionVoiceLoop(state, { type: "wave-click", text });
-    }
-
-    case "barge-in-speech": {
-      if (state.phase !== "thinking" && state.phase !== "responding") {
-        return unchanged(state);
-      }
-      // Keep the freshly spoken words inside the textarea: only move back to
-      // listening and cut off the model's answer. The pause timer (armed by
-      // the `arm-after-barge-in` effect) sends them once the user pauses.
-      return {
-        state: { ...state, phase: "listening", roundId: state.roundId + 1, submittedText: "" },
-        effects: [{ type: "interrupt-turn" }, { type: "arm-after-barge-in" }],
-      };
     }
 
     case "stream-phase": {
@@ -335,6 +350,13 @@ export function transitionVoiceLoop(
         };
       }
       return { state: { ...state, phase: "paused" }, effects: [{ type: "stop-dictation" }] };
+    }
+
+    // Config load: mirror the Settings default onto the loop without the
+    // pause/resume side effects of the footer toggle.
+    case "sync-continuous": {
+      if (state.continuous === event.value) return unchanged(state);
+      return { state: { ...state, continuous: event.value }, effects: [] };
     }
 
     case "set-continuous": {

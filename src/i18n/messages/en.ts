@@ -46,7 +46,7 @@ const en = {
   },
   voiceInput: {
     entry: "Voice input",
-    entryTitle: "Voice input (new chat with dictation)",
+  entryTitle: "Voice input (in current chat; new chat from home)",
     placeholder: "Listening…",
     listening: "Listening · sends after a pause",
     startingDictation: "Starting dictation…",
@@ -76,6 +76,7 @@ const en = {
     stagePlan: "Working out what to do…",
     stageDeep: "Reasoning through the answer…",
     speaking: "Speaking…",
+    initializing: "Initializing…",
     stopSpeaking: "Stop speaking and keep listening",
     speakingPlaceholder: "Speaking the answer — click the wave to interrupt…",
     speakOn: "Voice reply: on",
@@ -906,6 +907,9 @@ const en = {
       enabled: "Voice input",
       enabledHint:
         "The master switch: off hides the microphone entry in the titlebar and the capsule will not open.",
+      continuous: "Continuous conversation",
+      continuousHint:
+        "Listen again automatically after each reply; off pauses the capsule after every round — click the wave or the capsule's Continuous button to go on.",
       engine: "Engine",
       engineLocal: "Local · SenseVoice (offline)",
       engineSystem: "System dictation (Win+H / macOS)",

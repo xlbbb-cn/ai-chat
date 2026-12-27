@@ -1,6 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { SpeechEnvProgress, TtsModelProgress, TtsModelStatus, TtsVoiceInfo } from "../types";
+import type {
+  SpeechEnvProgress,
+  TtsModelProgress,
+  TtsModelStatus,
+  TtsStatePayload,
+  TtsVoiceInfo,
+} from "../types";
 
 /** MOSS-TTS-Nano model files and shared Python runtime readiness. */
 export function ttsStatus(): Promise<TtsModelStatus> {
@@ -33,6 +39,11 @@ export function ttsVoices(): Promise<TtsVoiceInfo[]> {
 
 export function onTtsModelProgress(cb: (payload: TtsModelProgress) => void): Promise<UnlistenFn> {
   return listen<TtsModelProgress>("tts-model-progress", (event) => cb(event.payload));
+}
+
+/** Model state of the TTS worker: `loading` while it loads ONNX sessions, then `ready`. */
+export function onTtsState(cb: (payload: TtsStatePayload) => void): Promise<UnlistenFn> {
+  return listen<TtsStatePayload>("tts-state", (event) => cb(event.payload));
 }
 
 export function onSpeechEnvProgress(cb: (payload: SpeechEnvProgress) => void): Promise<UnlistenFn> {

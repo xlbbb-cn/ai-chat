@@ -294,9 +294,11 @@ html[data-window="frame"][data-voice-bar="true"] #root {
   animation: voice-live-blink 1.2s var(--t-ease) infinite;
 }
 
+/* Two lines: 2 × line-height 19px. The scroll-to-bottom effect in
+   VoiceInputBar.tsx keeps the hidden overflow pinned to the newest lines. */
 .voice-bar-thinking-body {
-  max-height: 96px;
-  overflow-y: auto;
+  max-height: 38px;
+  overflow: hidden;
   color: var(--c-muted);
   font-size: 12px;
   line-height: 19px;

@@ -16,9 +16,6 @@ use tauri::{AppHandle, Manager};
 pub(crate) use download::download_model;
 pub(crate) use engine::{cancel, speak, voices, TtsVoiceInfo};
 
-pub(crate) const TTS_REPO: &str = "MOSS-TTS-Nano-100M-ONNX";
-pub(crate) const CODEC_REPO: &str = "MOSS-Audio-Tokenizer-Nano-ONNX";
-
 /// One file in the two-repo ONNX set: path relative to `tts-models/`, exact
 /// byte count (verified on download and before synthesis).
 pub(crate) struct ModelFile {
@@ -183,13 +180,7 @@ pub(crate) fn model_status(app: &AppHandle) -> TtsModelStatus {
             ready,
         });
     }
-    let python_ready = app
-        .path()
-        .app_data_dir()
-        .ok()
-        .and_then(|base| crate::env::mounted_venv(&base))
-        .map(|venv| crate::env::venv_interpreter(&venv).is_file())
-        .unwrap_or(false);
+    let python_ready = crate::speech_env::venv_ready(app);
     TtsModelStatus {
         dir: root
             .map(|path| path.to_string_lossy().into_owned())

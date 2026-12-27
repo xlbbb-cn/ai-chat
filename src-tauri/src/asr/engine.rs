@@ -19,7 +19,6 @@
 //! final text on pause/8 s cap, and while speech continues the utterance buffer
 //! is re-decoded every 200 ms for interim text.
 
-use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
@@ -31,7 +30,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
 use super::{ensure_installed, Options};
-use crate::events::{self, AsrError, AsrText};
+use crate::events::{self, AsrError, AsrState, AsrText};
 use crate::speech_ipc::{materialize_file, PythonWorker};
 
 /// SenseVoice and Silero VAD run at 16 kHz; VAD window is 512 samples (32 ms).
@@ -136,17 +135,12 @@ struct AsrBridge {
 
 impl AsrBridge {
     fn connect(app: &AppHandle, options: &Options) -> Result<Self, String> {
-        let paths = ensure_installed(app)?;
-        let dir_buf: PathBuf = paths
-            .model
-            .parent()
-            .map(|p| p.to_path_buf())
-            .ok_or_else(|| "模型目录路径无效".to_string())?;
-        let model_dir = dir_buf.to_string_lossy().into_owned();
+        let model_dir_path = ensure_installed(app)?;
+        let model_dir = model_dir_path.to_string_lossy().into_owned();
         let python = tauri::async_runtime::block_on(crate::speech_env::ensure_voice_python(
             app.clone(),
         ))?;
-        let script_dir = dir_buf.join("runtime");
+        let script_dir = model_dir_path.join("runtime");
         let script = materialize_file(&script_dir, "worker.py", include_str!("worker.py").as_bytes())?;
         let worker = PythonWorker::spawn(&python, &script, "本地语音识别")?;
         worker.send(
@@ -194,6 +188,13 @@ fn engine_thread(
     audio_tx: Sender<Vec<f32>>,
     audio_rx: Receiver<Vec<f32>>,
 ) {
+    events::emit(
+        &app,
+        events::ASR_STATE,
+        AsrState {
+            state: "initializing".to_string(),
+        },
+    );
     let bridge = match AsrBridge::connect(&app, &options) {
         Ok(b) => b,
         Err(message) => {
@@ -226,7 +227,16 @@ fn engine_thread(
                         events::emit(&app, events::ASR_ERROR, AsrError { message });
                     }
                     match Capture::open(&app, &audio_tx) {
-                        Ok(next) => capture = Some(next),
+                        Ok(next) => {
+                            capture = Some(next);
+                            events::emit(
+                                &app,
+                                events::ASR_STATE,
+                                AsrState {
+                                    state: "ready".to_string(),
+                                },
+                            );
+                        }
                         Err(message) => {
                             events::emit(&app, events::ASR_ERROR, AsrError { message });
                         }

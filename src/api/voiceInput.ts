@@ -4,6 +4,7 @@ import type {
   AsrErrorPayload,
   AsrModelProgress,
   AsrModelStatus,
+  AsrStatePayload,
   AsrTextPayload,
 } from "../types";
 
@@ -59,6 +60,11 @@ export function onAsrText(cb: (payload: AsrTextPayload) => void): Promise<Unlist
 /** The local engine failed (no microphone, model load failure, device lost). */
 export function onAsrError(cb: (payload: AsrErrorPayload) => void): Promise<UnlistenFn> {
   return listen<AsrErrorPayload>("asr-error", (event) => cb(event.payload));
+}
+
+/** Model state of the local dictation engine: `initializing` while it loads, then `ready`. */
+export function onAsrState(cb: (payload: AsrStatePayload) => void): Promise<UnlistenFn> {
+  return listen<AsrStatePayload>("asr-state", (event) => cb(event.payload));
 }
 
 /** Byte progress of the on-demand model download. */

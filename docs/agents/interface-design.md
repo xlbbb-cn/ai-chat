@@ -2490,10 +2490,24 @@ Windows and macOS only.
   also hides the titlebar microphone entry): the default `local` engine
   (`crate::asr`, SenseVoice-Small int8 + Silero VAD via the shared Python sherpa-onnx worker) writes
   its `asr-text` events into the field — only while the round is listening or
-  armed for barge-in, where a noise gate keeps blips out: the VAD hears silence
-  below the noise floor, punctuation-only decodes are dropped, and an interim
-  barge-in needs three speech characters (a finished VAD segment one) — and its
-  `asr-error` message into the inline error line;
+  armed for barge-in: the VAD hears silence below the noise floor and
+  punctuation-only decodes are dropped. During model output the transcript
+  (interim included) is written into the field and the same 2 s
+  `DictationPauseWatcher` runs (`VOICE_BARGE_IN_SETTLE_MS`): more than one
+  speech token (`isBargeInWorthy`, `meaningfulCharCount > 1`) followed by 2 s
+  with no newer text counts as new information and interrupts the turn as the
+  next prompt (`wave-click` → `interrupt-and-submit`); a one-token blip resets
+  the watcher, and a round that finishes while the user is still being
+  transcribed keeps the live dictation and its field text for the pause sender.
+  When 语音播报 (`auto_speak`) is on, the barge-in dictation is not reopened at
+  all — `schedule-barge-in` is skipped, the mic stays closed through
+  `thinking`/`responding`, and turning 语音播报 on mid-answer stops dictation —
+  so speaker output never reaches the recognizer; the stop square or typed text
+  interrupt instead. Its
+  `asr-error` message goes into the inline error line; a fresh local engine thread
+  emits `asr-state` (`initializing` while Python + SenseVoice load, then
+  `ready` once the microphone stream is open), and the status line shows
+  “初始化中” (with the spinner) for as long as that load runs;
   `system` leaves it to OS dictation (Windows `Win+H` voice typing, macOS AppKit
   `startDictation:`), which types into the field itself. Either way the field
   shows live text at 16px and a small `--c-muted` status line. After **1.8s**
@@ -2502,11 +2516,27 @@ Windows and macOS only.
   the field and sends via the ordinary `sendMessage(text)` path into that new
   session. Clicking the wave button with no text and failed dictation retries
   starting dictation; otherwise it exits voice mode.
+  **Continuous conversation.** `voice_input.continuous` (true by default;
+  Settings → Humanization & Voice checkbox right under the engine / language
+  grid) seeds the capsule's `continuous` flag on `getConfig` through a
+  `sync-continuous` transition — it only flips the flag, no pause and no
+  `stop-dictation`. On, `turn-finished` / `speech-finished` re-enters
+  `listening` after `VOICE_CONTINUOUS_RESTART_DELAY_MS`; off, it settles in
+  `paused` with the finished answer kept on screen. The footer's
+  「连续对话：开/关」 pill keeps `set-continuous` (pauses while listening,
+  resumes from paused) and writes the new value back to
+  `voice_input.continuous` via `patchConfigSave`, the same way 语音播报 does, so
+  the Settings checkbox and the pill never disagree. The wave button's pause /
+  resume (`wave-click` with no text) leaves `continuous` untouched, so an off
+  setting stays off for every resumed round until the pill or Settings flips
+  it.
 - **Output expansion.** On send the lower panel opens and the window grows
   downward only (`ResizeObserver` → `resize_voice_bar`, clamped to
   `min(540, 72% of work-area height)` while staying top-centred). It shows the
-  thinking tail (`reasoning_content`), tool-action rows (status dot + tool name
-  + summary), and the streaming answer text (`pre-wrap`), with the prompt kept
+  thinking tail (`reasoning_content`) folded into a two-line window (38px,
+  hidden overflow, pinned to the newest lines by the scroll effect), tool-action
+  rows (status dot + tool name + summary), and the streaming answer text
+  (`pre-wrap`), with the prompt kept
   at the top and a `max-height: 420px` internal scroll body. During output the
   right button stops generation; once settled the panel stays on screen — the
   result remains readable (`turn-finished` holds `submittedText`) — while the
@@ -2515,9 +2545,14 @@ Windows and macOS only.
   local ONNX voice reply; default `auto_speak` off, preset `Junhao`. When the
   answer has speakable sentences (cleaned by `utils/ttsText.ts` — code blocks,
   URLs and Markdown markers never read), `turn-finished` with `hasSpeech`
-  enters `speaking` (mic paused via `stop-dictation` so speaker output never
-  self-triggers barge-in; status reads “正在语音播报” and the right wave shows
-  the stop square). `utils/ttsPlayer.ts` synthesizes one sentence at a time
+  enters `speaking` (mic paused via `stop-dictation`; with `auto_speak` on the
+  barge-in dictation is skipped for the whole turn — `schedule-barge-in` does
+  not reopen the mic during `thinking`/`responding`, and turning 语音播报 on
+  mid-answer stops dictation — so speaker output never reaches the recognizer.
+  Status reads “正在语音播报” and the right wave shows the stop square). While
+  the TTS worker is still loading its ONNX sessions
+  (`tts-state` `loading` → `ready`), the `speaking` status line reads
+  “初始化中” instead. `utils/ttsPlayer.ts` synthesizes one sentence at a time
   while Web Audio schedules them gaplessly, without awaiting `AudioContext.resume()`.
   `speech-finished` returns to `listening` after
   `VOICE_CONTINUOUS_RESTART_DELAY_MS + VOICE_SPEECH_TAIL_DELAY_MS` (800 ms),

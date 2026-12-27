@@ -7,6 +7,7 @@ import type { SessionActivityView } from "./api";
 import { getReviewQueueCount } from "./api/evolution";
 import type { EmbeddedRole } from "./types";
 import { applyChatBackground, applyGlassEffect, applyTheme } from "./utils/theme";
+import { shouldCreateNewSessionForVoice } from "./utils/voiceDictation";
 import { isStartupMaintenanceBusy, useStartupVeil } from "./hooks/useStartupVeil";
 import { useMentionPopup } from "./hooks/useMentionPopup";
 import { useRabbitIdle } from "./hooks/useRabbitIdle";
@@ -6312,10 +6313,13 @@ export default function App() {
     voiceStartingRef.current = true;
     try {
       closeSidebar();
-      const beforeId = sessionIdRef.current;
-      await clearChat();
-      // Handoff can be refused; only enter voice mode on a real fresh session.
-      if (sessionIdRef.current === beforeId) return;
+      // Default to the current session; only the empty home screen starts a new one.
+      if (shouldCreateNewSessionForVoice(messages.length)) {
+        const beforeId = sessionIdRef.current;
+        await clearChat();
+        // Handoff can be refused; only enter voice mode on a real fresh session.
+        if (sessionIdRef.current === beforeId) return;
+      }
       setVoiceMode(true);
     } finally {
       voiceStartingRef.current = false;
@@ -7383,7 +7387,10 @@ export default function App() {
     return stopStreaming();
   }
 
-  function handleVoiceSendUser(text: string) {
+  async function handleVoiceSendUser(text: string) {
+    // Reusing a session that is still answering: stop that reply before the
+    // voice utterance goes in so `sendMessage`'s streaming guard never drops it.
+    if (streamingRef.current) await stopStreaming();
     sendMessageRef.current(text, { voiceUser: true });
   }
 

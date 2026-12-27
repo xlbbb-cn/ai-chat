@@ -1641,6 +1641,20 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                       />
                     </label>
                   </div>
+                  {/* Continuous conversation: the capsule re-listens after
+                      each answer; off pauses it after every round. The capsule
+                      footer toggle writes back to the same config field. */}
+                  <label className="settings-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={voiceInput.continuous ?? true}
+                      onChange={(e) => patchVoiceInput({ continuous: e.target.checked })}
+                    />
+                    <div className="settings-checkbox-copy">
+                      <span>{t("settings.voice.continuous")}</span>
+                      <small>{t("settings.voice.continuousHint")}</small>
+                    </div>
+                  </label>
                   {(voiceInput.engine ?? "local") === "local" && (
                     <>
                       <label className="settings-checkbox">

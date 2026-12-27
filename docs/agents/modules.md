@@ -27,6 +27,8 @@ src/                       # React 19 + TS frontend
   utils/theme.ts           # DOM-only theme / glass / vibrancy helpers used by App
   utils/voiceDictation.ts  # voice capsule loop reducer (listening / paused / thinking /
                            #   responding / speaking), silence watcher, barge-in helpers;
+                           #   `isModelInitializing` status-line gate for `asr-state` /
+                           #   `tts-state` model loading;
                            #   DOM-free, tested in `src/voiceDictation.test.ts` and `src/ttsText.test.ts`
   utils/ttsText.ts         # Markdown/code/URL stripping and streaming sentence splitter for
                            #   spoken replies (pure functions, tested in `src/ttsText.test.ts`)
@@ -139,14 +141,16 @@ src-tauri/
                            #   hello handshake, materialize script files, kill on Drop
   src/asr/                 # local voice dictation: Rust `cpal` mic capture + 16 kHz resampler
                            #   in `engine.rs` (round transcript merging, `reset-ok` handshake,
-                           #   `asr-text` / `asr-error` unchanged); `worker.py` runs VAD +
+                           #   `asr-text` / `asr-error` unchanged, `asr-state`
+                           #   `initializing` → `ready` around the model load); `worker.py` runs VAD +
                            #   SenseVoice via Python `sherpa_onnx` on `py313` (stdin reader
                            #   thread, generation-tagged window backlog drop); `download.rs`
                            #   ensures Python deps then downloads model files into `env/asr/`
   src/tts/                 # MOSS-TTS-Nano ONNX TTS: `mod.rs` = 16-file manifest (763 191 513 B,
                            #   sizes + dual mirror URLs), `download.rs` = mirror download with
                            #   size check; `engine.rs` = persistent warm worker loop (FIFO jobs,
-                           #   atomic epoch cancel, 10 min idle unload); `worker.py` drives
+                           #   atomic epoch cancel, 10 min idle unload, `tts-state` loading → ready
+                           #   around the ONNX load); `worker.py` drives
                            #   vendored `OrtCpuRuntime` + SentencePiece (18 preset voices)
   src/ipc/tts.rs           # thin Tauri command forwarders (`tts_status`, `tts_download_model`,
                            #   `tts_speak` returning `tauri::ipc::Response` WAV, `tts_cancel`,

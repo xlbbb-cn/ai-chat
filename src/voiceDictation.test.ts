@@ -1,14 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DictationPauseWatcher,
+  VOICE_BARGE_IN_SETTLE_MS,
   VOICE_BARGE_IN_START_DELAY_MS,
   VOICE_CONTINUOUS_RESTART_DELAY_MS,
   VOICE_PAUSE_MS,
   extractLatestTurnProcess,
   initialVoiceLoopState,
   isBargeInWorthy,
+  isModelInitializing,
   meaningfulCharCount,
   messagePlainText,
+  shouldCreateNewSessionForVoice,
   thinkingStageForElapsed,
   transitionVoiceLoop,
 } from "./utils/voiceDictation";
@@ -88,20 +91,10 @@ describe("voice loop reducer", () => {
     ]);
   });
 
-  it("supports voice barge-in during output without clearing the spoken interruption", () => {
-    const base = { ...initialVoiceLoopState(), phase: "thinking" as const, submittedText: "旧问题" };
-    const barge = transitionVoiceLoop(base, { type: "barge-in-speech" });
-    expect(barge.state.phase).toBe("listening");
-    expect(barge.state.roundId).toBe(base.roundId + 1);
-    expect(barge.effects).toEqual([
-      { type: "interrupt-turn" },
-      { type: "arm-after-barge-in" },
-    ]);
-
-    // A late turn-finished from the interrupted answer must not auto-restart
-    // over the in-progress listening round.
-    const lateDone = transitionVoiceLoop(barge.state, { type: "turn-finished" });
-    expect(lateDone.state).toBe(barge.state);
+  it("ignores a late turn-finished from an interrupted answer", () => {
+    const listening = { ...initialVoiceLoopState(), phase: "listening" as const, roundId: 3 };
+    const lateDone = transitionVoiceLoop(listening, { type: "turn-finished" });
+    expect(lateDone.state).toBe(listening);
     expect(lateDone.effects).toEqual([]);
   });
 
@@ -137,14 +130,14 @@ describe("voice loop reducer", () => {
     expect(pausedAfterDone.state.phase).toBe("paused");
     expect(pausedAfterDone.state.submittedText).toBe("问题");
 
-    // Re-enabling continuous from paused-after-answer stays paused until wave
-    // or resume (has a prompt on screen), while pause-from-listening resumes.
+    // Pausing by clicking the wave with no text keeps the continuous flag —
+    // `continuous` is the Settings mode, only `set-continuous` flips it.
     const listeningPaused = transitionVoiceLoop(initialVoiceLoopState(), {
       type: "wave-click",
       text: "",
     });
     expect(listeningPaused.state.phase).toBe("paused");
-    expect(listeningPaused.state.continuous).toBe(false);
+    expect(listeningPaused.state.continuous).toBe(true);
     expect(listeningPaused.effects).toEqual([{ type: "stop-dictation" }]);
 
     const resumed = transitionVoiceLoop(listeningPaused.state, {
@@ -154,6 +147,77 @@ describe("voice loop reducer", () => {
     expect(resumed.state.phase).toBe("listening");
     expect(resumed.state.continuous).toBe(true);
     expect(resumed.effects[0]?.type).toBe("restart-dictation");
+
+    // Re-enabling continuous from paused-after-answer stays paused until the
+    // wave resumes (a finished prompt is still on screen).
+    const reenabled = transitionVoiceLoop(pausedAfterDone.state, {
+      type: "set-continuous",
+      value: true,
+    });
+    expect(reenabled.state.phase).toBe("paused");
+    expect(reenabled.state.continuous).toBe(true);
+  });
+
+  it("keeps the continuous setting off across every resumed round", () => {
+    const off = transitionVoiceLoop(initialVoiceLoopState(), {
+      type: "sync-continuous",
+      value: false,
+    });
+    const first = transitionVoiceLoop(off.state, { type: "wave-click", text: "第一问" });
+    const answering = transitionVoiceLoop(first.state, { type: "stream-phase", hasAnswer: true });
+    const done = transitionVoiceLoop(answering.state, { type: "turn-finished" });
+    expect(done.state.phase).toBe("paused");
+    expect(done.state.continuous).toBe(false);
+
+    // Continuing the conversation with the wave keeps continuous off.
+    const resumed = transitionVoiceLoop(done.state, { type: "wave-click", text: "" });
+    expect(resumed.state.phase).toBe("listening");
+    expect(resumed.state.continuous).toBe(false);
+    expect(resumed.effects[0]?.type).toBe("restart-dictation");
+
+    const second = transitionVoiceLoop(resumed.state, { type: "wave-click", text: "第二问" });
+    expect(second.state.phase).toBe("thinking");
+    expect(second.state.continuous).toBe(false);
+
+    // TTS path: turn-finished(hasSpeech) → speaking → speech-finished falls
+    // back to paused as well instead of auto-listening.
+    const spoken = transitionVoiceLoop(second.state, { type: "turn-finished", hasSpeech: true });
+    expect(spoken.state.phase).toBe("speaking");
+    const afterSpeech = transitionVoiceLoop(spoken.state, { type: "speech-finished" });
+    expect(afterSpeech.state.phase).toBe("paused");
+    expect(afterSpeech.state.continuous).toBe(false);
+
+    const resumedAgain = transitionVoiceLoop(afterSpeech.state, { type: "wave-click", text: "" });
+    expect(resumedAgain.state.phase).toBe("listening");
+    expect(resumedAgain.state.continuous).toBe(false);
+  });
+
+  it("applies the configured continuous default without the set-continuous pause", () => {
+    const off = transitionVoiceLoop(initialVoiceLoopState(), {
+      type: "sync-continuous",
+      value: false,
+    });
+    expect(off.state.continuous).toBe(false);
+    expect(off.state.phase).toBe("listening");
+    expect(off.effects).toEqual([]);
+    // Already in sync: the same state object comes back.
+    expect(transitionVoiceLoop(off.state, { type: "sync-continuous", value: false }).state).toBe(
+      off.state,
+    );
+    // With continuous off the finished round pauses instead of re-listening.
+    const answered = transitionVoiceLoop(
+      { ...off.state, phase: "responding", submittedText: "问题" },
+      { type: "turn-finished" },
+    );
+    expect(answered.state.phase).toBe("paused");
+    expect(answered.effects).toEqual([{ type: "stop-dictation" }]);
+    // The footer `set-continuous` toggle keeps its pause-while-listening behaviour.
+    const toggledOff = transitionVoiceLoop(initialVoiceLoopState(), {
+      type: "set-continuous",
+      value: false,
+    });
+    expect(toggledOff.state.phase).toBe("paused");
+    expect(toggledOff.effects).toEqual([{ type: "stop-dictation" }]);
   });
 
   it("ignores Enter on empty listening input and handles enter-to-submit / barge-in", () => {
@@ -220,11 +284,37 @@ describe("barge-in noise gate", () => {
     expect(meaningfulCharCount("你好，world 123")).toBe(10);
   });
 
-  it("needs three speech characters for an interim barge-in, one for a finished segment", () => {
-    expect(isBargeInWorthy("嗯", false)).toBe(false);
-    expect(isBargeInWorthy("嗯。", false)).toBe(false);
-    expect(isBargeInWorthy("等一下", false)).toBe(true);
-    expect(isBargeInWorthy("停", true)).toBe(true);
-    expect(isBargeInWorthy("。。。", true)).toBe(false);
+  it("needs more than one speech token to count as new information", () => {
+    expect(isBargeInWorthy("")).toBe(false);
+    expect(isBargeInWorthy("嗯")).toBe(false);
+    expect(isBargeInWorthy("嗯。")).toBe(false);
+    expect(isBargeInWorthy("。。。")).toBe(false);
+    expect(isBargeInWorthy("停")).toBe(false);
+    expect(isBargeInWorthy("等一下")).toBe(true);
+    expect(isBargeInWorthy("好吧")).toBe(true);
+  });
+
+  it("settles on the same 2 s silence window as the pause sender", () => {
+    expect(VOICE_BARGE_IN_SETTLE_MS).toBe(2000);
+  });
+});
+
+describe("voice capsule initialization status", () => {
+  it("shows initializing only while the loading model belongs to the current phase", () => {
+    expect(isModelInitializing("listening", true, false)).toBe(true);
+    expect(isModelInitializing("speaking", false, true)).toBe(true);
+    expect(isModelInitializing("listening", false, false)).toBe(false);
+    expect(isModelInitializing("speaking", false, false)).toBe(false);
+    // A flag set by the other engine must not hide the phase label.
+    expect(isModelInitializing("thinking", false, true)).toBe(false);
+    expect(isModelInitializing("speaking", true, false)).toBe(false);
+  });
+});
+
+describe("voice entry session target", () => {
+  it("creates a new session on the empty home screen, otherwise reuses current session", () => {
+    expect(shouldCreateNewSessionForVoice(0)).toBe(true);
+    expect(shouldCreateNewSessionForVoice(1)).toBe(false);
+    expect(shouldCreateNewSessionForVoice(25)).toBe(false);
   });
 });
