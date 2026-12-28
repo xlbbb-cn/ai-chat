@@ -545,10 +545,14 @@ pub(crate) async fn fetch_models(
     api_base_url: Option<String>,
     api_key: Option<String>,
     custom_headers: Option<Vec<RequestHeader>>,
+    model_patterns: Option<Vec<String>>,
 ) -> Result<Vec<RemoteModel>, String> {
     // The settings panel must be able to list the models of an endpoint it has
     // not saved yet, so the caller may override the connection fields. `None`
     // keeps the saved configuration, and nothing here is ever written back.
+    // `model_patterns` carries a provider profile's patterns: with a usable one
+    // only the ids it matches come back (`ProviderProfile::matches`'s rules),
+    // so a provider fetch never pulls the endpoint's unrelated models.
     let mut config = crate::util::lock_recover(&state.config).clone();
     if let Some(base_url) = api_base_url {
         config.api_base_url = base_url;
@@ -601,10 +605,14 @@ pub(crate) async fn fetch_models(
         .and_then(|v| v.as_array())
         .ok_or_else(|| "Invalid models response: missing data array".to_string())?;
 
+    let patterns = model_patterns.unwrap_or_default();
     let mut models_out: Vec<RemoteModel> = models
         .iter()
         .filter_map(|m| {
             let id = m.get("id").and_then(|id| id.as_str())?.to_string();
+            if !crate::config::model_allowed_by_patterns(&patterns, &id) {
+                return None;
+            }
             Some(RemoteModel {
                 id,
                 context_length: provider.context_length(m),

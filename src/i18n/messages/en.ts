@@ -822,7 +822,7 @@ const en = {
       addModelTitle: "Add this model to the catalog",
       providers: "Providers (auto-switch by model name)",
       providersHint:
-        "Pick a provider by model name: the first profile whose pattern matches supplies its Base URL and API key; a model that matches nothing uses the default settings above. `*` wildcards are supported (kimi-*, deepseek-*).",
+        "Pick a provider by model name: the first profile whose pattern matches supplies its Base URL and API key; a model that matches nothing uses the default settings above. `*` wildcards are supported (kimi-*, deepseek-*). With patterns filled in, Fetch models keeps only the matching models.",
       providerName: "Name",
       providerBaseUrl: "Base URL",
       providerApiKey: "API key",
@@ -830,6 +830,7 @@ const en = {
       providerAdd: "Add provider",
       providerRemove: "Remove provider",
       providerFetchModels: "Fetch models",
+      providerNoMatch: "None of the fetched models match {patterns}",
       adapterOverride: "Adapter override (current model)",
       adapterAuto: "Auto (infer from model name / host)",
       adapterOverrideHint:

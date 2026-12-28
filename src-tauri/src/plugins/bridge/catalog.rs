@@ -289,7 +289,7 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "stop_chat_completion" => json_ok(crate::ipc::chat::stop_chat_completion(caller.app()?.clone(), args.req("session_id")?, caller.state()?)),
         // ── config ──
         "fetch_model_metadata" => json_try(crate::ipc::config::fetch_model_metadata(caller.app()?.clone(), args.opt("force")?).await),
-        "fetch_models" => json_try(crate::ipc::config::fetch_models(caller.state()?, args.opt("api_base_url")?, args.opt("api_key")?, args.opt("custom_headers")?).await),
+        "fetch_models" => json_try(crate::ipc::config::fetch_models(caller.state()?, args.opt("api_base_url")?, args.opt("api_key")?, args.opt("custom_headers")?, args.opt("model_patterns")?).await),
         "get_config" => json_ok(redact_config(crate::get_config(caller.state()?))),
         "provider_adapter_ids" => json_ok(crate::ipc::config::provider_adapter_ids()),
         "read_soul" => json_ok(crate::ipc::config::read_soul(caller.state()?)),

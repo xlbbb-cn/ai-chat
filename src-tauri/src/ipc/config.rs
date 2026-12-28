@@ -62,8 +62,9 @@ pub(crate) async fn fetch_models(
     api_base_url: Option<String>,
     api_key: Option<String>,
     custom_headers: Option<Vec<RequestHeader>>,
+    model_patterns: Option<Vec<String>>,
 ) -> Result<Vec<RemoteModel>, String> {
-    crate::fetch_models(state, api_base_url, api_key, custom_headers).await
+    crate::fetch_models(state, api_base_url, api_key, custom_headers, model_patterns).await
 }
 
 #[tauri::command]

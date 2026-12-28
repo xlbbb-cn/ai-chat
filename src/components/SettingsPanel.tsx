@@ -515,12 +515,20 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
     try {
       // Fetch with the profile's own fields, not the saved config: a provider
       // can be tried before "Save Changes".
+      // Its model patterns go along: the backend keeps only the ids they match
+      // and ignores the endpoint's other models (no pattern = the full list).
+      const patterns = profile.models.map((p) => p.trim()).filter(Boolean);
       const remote = await fetchModels({
         apiBaseUrl: profile.base_url,
         apiKey: profile.api_key,
         customHeaders: normalizeCustomHeaders(config.custom_headers),
+        modelPatterns: patterns.length > 0 ? patterns : undefined,
       });
       const ids = remote.map((m) => m.id);
+      if (patterns.length > 0 && ids.length === 0) {
+        setProviderError(t("settings.api.providerNoMatch", { patterns: patterns.join(", ") }));
+        return;
+      }
       // The fetched ids become this profile's exact-match patterns and join the
       // model list, so they can be picked in the chat toolbar right away.
       updateProvider(index, { models: mergeModels(profile.models, ids) });

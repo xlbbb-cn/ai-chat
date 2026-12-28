@@ -149,16 +149,23 @@ export interface RemoteModel {
  * The settings panel passes the values currently in its form, so an API key can
  * be tried before it is saved; omitting them falls back to the saved config.
  * Nothing is written back either way.
+ *
+ * `modelPatterns` carries a provider profile's routing patterns: with a usable
+ * one the backend returns only the ids they match (`*` wildcards, the same
+ * rules that route a request), so unrelated models never reach the provider
+ * card or the model list. Omit it (or pass blanks) to get the whole listing.
  */
 export async function fetchModels(endpoint?: {
   apiBaseUrl?: string;
   apiKey?: string;
   customHeaders?: RequestHeader[];
+  modelPatterns?: string[];
 }): Promise<RemoteModel[]> {
   return invoke("fetch_models", {
     apiBaseUrl: endpoint?.apiBaseUrl ?? null,
     apiKey: endpoint?.apiKey ?? null,
     customHeaders: endpoint?.customHeaders ?? null,
+    modelPatterns: endpoint?.modelPatterns ?? null,
   });
 }
 

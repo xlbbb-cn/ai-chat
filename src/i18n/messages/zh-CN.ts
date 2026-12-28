@@ -737,7 +737,7 @@ const zhCN: Messages = {
       addModelTitle: "将该模型加入列表",
       providers: "供应商（按模型名自动切换）",
       providersHint:
-        "按模型名称选择供应商：命中第一个匹配项的模型使用该供应商的 Base URL 与 API Key；未命中时使用上面的默认设置。支持 * 通配（如 kimi-*、deepseek-*）。",
+        "按模型名称选择供应商：命中第一个匹配项的模型使用该供应商的 Base URL 与 API Key；未命中时使用上面的默认设置。支持 * 通配（如 kimi-*、deepseek-*）。填了匹配规则时，「获取模型」只保留匹配到的模型。",
       providerName: "名称",
       providerBaseUrl: "Base URL",
       providerApiKey: "API Key",
@@ -745,6 +745,7 @@ const zhCN: Messages = {
       providerAdd: "添加供应商",
       providerRemove: "删除供应商",
       providerFetchModels: "获取模型",
+      providerNoMatch: "获取到的模型中没有匹配 {patterns} 的模型",
       adapterOverride: "适配器覆盖（当前模型）",
       adapterAuto: "自动（按模型名 / 主机推断）",
       adapterOverrideHint:

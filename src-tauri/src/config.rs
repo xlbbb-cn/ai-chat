@@ -526,6 +526,23 @@ pub(crate) fn model_pattern_matches(pattern: &str, model: &str) -> bool {
     }
 }
 
+/// Whether a fetched `/models` id passes a provider's model patterns: no
+/// usable pattern (an empty list, or only blanks) keeps every id — nothing
+/// asked to filter; otherwise at least one pattern has to match.
+pub(crate) fn model_allowed_by_patterns(patterns: &[String], model: &str) -> bool {
+    let mut has_pattern = false;
+    for pattern in patterns {
+        if pattern.trim().is_empty() {
+            continue;
+        }
+        has_pattern = true;
+        if model_pattern_matches(pattern, model) {
+            return true;
+        }
+    }
+    !has_pattern
+}
+
 /// The endpoint a request for one model goes to — the matched provider
 /// profile, or the default `api_base_url` / `api_key` when nothing matched.
 pub struct Endpoint<'a> {
@@ -1174,6 +1191,21 @@ mod tests {
         assert!(model_pattern_matches("*", "anything"));
         assert!(!model_pattern_matches("", "anything"));
         assert!(!model_pattern_matches("kimi-*", ""));
+    }
+
+    /// A provider fetch filters only when the profile has a usable pattern;
+    /// blank entries are ignored and a pattern list without one keeps every id.
+    #[test]
+    fn model_allowed_by_patterns_filters_only_with_a_usable_pattern() {
+        let none: Vec<String> = Vec::new();
+        assert!(model_allowed_by_patterns(&none, "gpt-4o"));
+        let blanks = vec!["".to_string(), "   ".to_string()];
+        assert!(model_allowed_by_patterns(&blanks, "gpt-4o"));
+
+        let patterns = vec!["kimi-*".to_string(), " deepseek-chat ".to_string()];
+        assert!(model_allowed_by_patterns(&patterns, "kimi-k2-0905-preview"));
+        assert!(model_allowed_by_patterns(&patterns, "DeepSeek-Chat"));
+        assert!(!model_allowed_by_patterns(&patterns, "gpt-4o"));
     }
 
     /// A request's endpoint comes from the first profile whose pattern matches
