@@ -17,6 +17,7 @@ pub(crate) mod mcp;
 pub(crate) mod notify;
 pub(crate) mod off_ui;
 pub(crate) mod open_target;
+pub(crate) mod plan;
 pub(crate) mod plugins;
 pub(crate) mod plugins_config;
 pub(crate) mod security;

@@ -177,6 +177,19 @@ fn build_prompt_bundle(
         system_content.push_str(&skills_sys_msg);
     }
 
+    // ── Plan mode (built-in skill `plan-mode`) ──────────────────────────────
+    // Appended only while the mode is on and never recorded in
+    // `loaded_skills`: turning the mode off must take the instructions away
+    // with the next turn. The bytes are stable for one conversation (the plan
+    // path plus fixed text), so the prefix cache is unaffected while the mode
+    // stays on.
+    if config.plan_mode {
+        if !system_content.is_empty() {
+            system_content.push_str("\n\n");
+        }
+        system_content.push_str(&crate::plan::prompt_block(&session_id));
+    }
+
     // ── Self-evolution guidance ─────────────────────────────────────────────
     // The tool description carries the mechanics; this states the *policy* so
     // the model actually creates/updates/deletes skills instead of only
@@ -1129,6 +1142,26 @@ pub(crate) async fn build_turn_tools(
     // turn.
     (u64, u64),
 ) {
+    // Plan mode: the fixed read-only set plus the `plan` tool — never the
+    // Tools-panel selection, so the mode does not go limp when the user never
+    // enabled `file_actions`. MCP tools, plugins, sub-agents, `agent_admin`
+    // and `background_task` are left out entirely (and `crate::plan::refusal`
+    // refuses them at dispatch as well).
+    if config.plan_mode {
+        let mut tools_list = crate::plan::plan_mode_tools(config.memory_hint);
+        if !active_skill_dirs.is_empty() {
+            tools_list.push(tools::get_skill_read_tool());
+        }
+        if has_skills || evolution_root.is_some() {
+            tools_list.push(tools::get_use_skill_tool());
+        }
+        return (
+            tools_list,
+            std::collections::HashMap::new(),
+            (state.mcp_revision(), state.plugins.revision()),
+        );
+    }
+
     let mut tools_list = tools::get_all_tools(
         &config.effective_tools(),
         config.self_evolution_mode,
@@ -1851,6 +1884,11 @@ fn record_turn_conclusion(
     final_answer: Option<String>,
     memory_tool_called: bool,
 ) {
+    // Plan mode never writes — including the silent writers: the automatic
+    // conclusion recorder stays off for a plan-mode turn.
+    if config.plan_mode {
+        return;
+    }
     // ── Automatic conclusion recording ──────────────────────────────────────
     // If the turn ended with a substantive final answer that reads like a
     // conclusion, and the LLM did not already persist it via the `memory`
@@ -3216,7 +3254,10 @@ pub(crate) async fn run_chat_turn(
 
     // The base's configuration: frozen at construction, never re-read live.
     let config = turn.config.clone();
-    let subagents_enabled = use_agents.unwrap_or(false);
+    // Plan mode never delegates: a sub-agent brings its own write tools, so
+    // the sub-agent system (and with it the automatic planning pass, which
+    // runs missions) stays off for a plan-mode turn.
+    let subagents_enabled = use_agents.unwrap_or(false) && !config.plan_mode;
     // Two separate switches: the sub-agent system gates `call_subagent`, the
     // planning switch gates the automatic selection + task plan that runs
     // before every answer. `OrchestrationMode` is the only place that combines

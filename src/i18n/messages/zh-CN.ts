@@ -366,6 +366,36 @@ const zhCN: Messages = {
     pdfFallback:
       "未找到 Edge 或 Chrome——已改为打开打印对话框，请在其中选择“另存为 PDF”。",
 
+    planMode: {
+      toggle: "计划",
+      toggleTitle:
+        "本会话的计划模式（只读）：只允许读取文件 / 记忆 / todos，并写出计划文件；你修改后反馈给助手修订，确认后才开始实施。切换只影响下一轮。",
+      strip: "计划 · 第 {revision} 版 · {lines} 行",
+      open: "打开计划",
+      modalAria: "计划审阅",
+      modalTitle: "计划 · 第 {revision} 版",
+      lines: "{lines} 行",
+      sourceColumn: "计划（Markdown）",
+      previewColumn: "预览",
+      placeholder: "在这里写计划（Markdown）…",
+      previewEmpty: "计划预览会显示在这里。",
+      close: "关闭",
+      submit: "提交修改并反馈",
+      submitTitle: "保存改过的计划文件，并把修改（unified diff）作为下一条消息发给助手。",
+      implement: "开始实施",
+      implementTitle:
+        "保存未提交的改动，退出计划模式并发出开始实施的提示：助手恢复全部工具，按计划实施。",
+      unchanged: "没有改动 —— 没有发送。",
+      discardHint: "有未提交的改动 —— 再按 Esc / 关闭一次放弃修改。",
+      saving: "保存中…",
+      modalHint: "改完计划后提交反馈；或者直接开始实施。",
+      streamingLock: "本会话仍在回答 —— 等这一轮结束。",
+      feedbackMessage:
+        "[计划修改反馈] 我直接改了计划文件 {path}（第 {revision} 版）。请把下面的 diff 当作需求变更，保留我没碰的部分，重新用 `plan` 工具输出修订后的完整计划 —— 先不要实施。\n\n```diff\n{diff}\n```",
+      implementPrompt:
+        "[开始实施] 计划已确认：{path}（第 {revision} 版）。计划模式已关闭，写工具已恢复 —— 先读一遍计划文件的最新内容，再按步骤实施。",
+    },
+
     confirm: {
       titleSudo: "特权操作（sudo）",
       titleElevation: "特权操作（管理员）",
@@ -876,6 +906,12 @@ const zhCN: Messages = {
       mcpDescriptionMaxChars: "MCP 工具描述截断到 N 字",
       mcpDescriptionMaxCharsHint:
         "把 MCP 工具 schema 里每个 description 截到 N 字（折叠空白、按词边界截断）。留空 = 原样发送（默认）；400 是个不错的起点。改动会让前缀缓存断一次。",
+      planDiffContextLines: "计划反馈 diff 的上下文行数",
+      planDiffContextLinesHint:
+        "你修改计划后发回给模型的 diff 里每处改动前后的上下文行数（1–12）。留空 = 3（默认）。",
+      planFeedbackMaxChars: "计划反馈 diff 截断到 N 字",
+      planFeedbackMaxCharsHint:
+        "发回给模型的修改 diff 超过 N 字即截断，末尾会提示模型去读计划文件。留空 = 12000（默认）；0 = 不限制。",
       enhancedFigures: "增强画图",
       enhancedFiguresHint:
         "让助手画图：Mermaid、SVG 和 HTML 图，保存到 figures/。",
@@ -1245,6 +1281,8 @@ const zhCN: Messages = {
     conversationTool: "工具调用",
     conversationEmpty: "等待输出…",
     conversationSettled: "未记录输出",
+    chat: "新对话",
+    chatHint: "以此智能体开启新对话",
     promptEditor: {
       aria: "编辑系统提示词",
       title: "系统提示词编辑器",
@@ -1340,6 +1378,7 @@ const zhCN: Messages = {
     messageCount: "{count} 条消息",
     archived: " · 已归档",
     loading: "加载中…",
+    agentRoles: "子智能体：{names}",
 
     addFavorite: "加入收藏",
     removeFavorite: "取消收藏",

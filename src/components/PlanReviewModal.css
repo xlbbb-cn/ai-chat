@@ -1,0 +1,205 @@
+/* The plan review overlay (`components/PlanReviewModal.tsx`).
+   Same dialog geometry as the plugin settings page / monitors: a scrim below
+   the titlebar, a capped sheet, a flat header band, a two-column Markdown
+   editor on `--c-surface`. Colours, radii and type come from the palette
+   tokens in `src/App.css` (`docs/agents/interface-design.md`); no literal hex. */
+
+.plan-review-overlay {
+    position: fixed;
+    /* The titlebar is fixed above every overlay, so start below it — otherwise
+       the sheet's top border and header hide behind the window chrome. */
+    inset: var(--titlebar-h) 0 0 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+    z-index: 1990;
+    /* Modal backdrop (docs/agents/interface-design.md → Overlays and popups). */
+    background: rgba(128, 128, 128, 0.65);
+    -webkit-backdrop-filter: var(--glass-scrim-filter);
+    backdrop-filter: var(--glass-scrim-filter);
+    animation: fade-in 200ms ease;
+}
+
+.plan-review-card {
+    display: flex;
+    flex-direction: column;
+    width: min(1080px, 100%);
+    height: min(78vh, 100%);
+    /* Flex items default to min-width/min-height: auto, which lets content push
+       the sheet past the viewport and clip its border. */
+    min-width: 0;
+    min-height: 0;
+    max-width: 100%;
+    max-height: 100%;
+    background: var(--c-surface);
+    border: 1px solid var(--c-border-i);
+    border-radius: var(--r-sm);
+    overflow: hidden;
+}
+
+.plan-review-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-shrink: 0;
+    padding: 9px 12px;
+    /* No backdrop-filter: this bar sits on the opaque sheet fill and nothing
+       scrolls under it. */
+    background: var(--c-panel);
+    border-bottom: 1px solid var(--c-border);
+}
+
+.plan-review-heading {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.plan-review-heading h3 {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    color: var(--c-text);
+    font-size: 15px;
+    font-weight: 500;
+    letter-spacing: normal;
+}
+
+.plan-review-meta {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+    color: var(--c-muted);
+    font-size: 12px;
+}
+
+.plan-review-path {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+}
+
+.plan-review-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+/* `开始实施` is a tinted action, not the primary one: submitting the edit is
+   the accent button of this dialog. */
+.plan-review-implement {
+    min-height: 30px;
+    padding: 4px 10px;
+    border: 1px solid var(--c-border-i);
+    border-radius: var(--r-sm);
+    background: var(--c-accent-soft);
+    color: var(--c-accent-text);
+    font-size: 13px;
+    cursor: pointer;
+    transition: border-color var(--t-dur) var(--t-ease), background var(--t-dur) var(--t-ease);
+}
+
+.plan-review-implement:hover:not(:disabled) {
+    border-color: var(--c-accent-text);
+}
+
+.plan-review-implement:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.plan-review-body {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px;
+    padding: 9px 12px 10px;
+}
+
+.plan-review-column {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    gap: 6px;
+}
+
+.plan-review-column > span {
+    font-size: 13px;
+    color: var(--c-muted);
+}
+
+.plan-review-textarea {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    resize: none;
+    border: 1px solid var(--c-border-i);
+    border-radius: var(--r-sm);
+    padding: 10px;
+    font-size: 14px;
+    line-height: 1.6;
+    font-family: var(--font-mono);
+    color: var(--c-text);
+    background: var(--c-surface);
+    outline: none;
+    transition: border-color var(--t-dur) var(--t-ease);
+}
+
+.plan-review-textarea:focus {
+    border-color: var(--c-accent-text);
+}
+
+.plan-review-preview {
+    flex: 1;
+    min-height: 0;
+    border: 1px solid var(--c-border-i);
+    border-radius: var(--r-sm);
+    overflow: auto;
+    padding: 10px;
+    background: var(--c-surface);
+}
+
+.plan-review-preview-empty {
+    margin: 0;
+    color: var(--c-placeholder);
+}
+
+.plan-review-footer {
+    flex-shrink: 0;
+    min-height: 26px;
+    padding: 4px 12px 8px;
+    font-size: 12.5px;
+    color: var(--c-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.plan-review-notice {
+    color: var(--c-text);
+}
+
+@media (max-width: 980px) {
+    .plan-review-header {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .plan-review-actions {
+        flex-wrap: wrap;
+        justify-content: flex-end;
+    }
+
+    .plan-review-body {
+        grid-template-columns: 1fr;
+    }
+}

@@ -351,6 +351,22 @@ pub const TODO_STATE: &str = "todo-state";
 pub const TODO_ASK: &str = "todo-ask";
 pub const TODO_ASK_CLOSED: &str = "todo-ask-closed";
 
+// ─── Plan mode ───────────────────────────────────────────────────────────────
+
+/// The session's plan file was written — by the `plan` tool or saved from the
+/// review overlay. The window refreshes its plan strip / plan view.
+pub const PLAN_UPDATED: &str = "plan-updated";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlanUpdated {
+    pub session_id: String,
+    /// Workspace-relative path (`.data/plans/<session_id>.md`).
+    pub path: String,
+    pub revision: u32,
+    pub lines: usize,
+    pub updated_at_ms: i64,
+}
+
 // ─── Background tasks / timers / sleep lock ──────────────────────────────────
 
 pub const BACKGROUND_TASK_STATE: &str = "background-task-state";

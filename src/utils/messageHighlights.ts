@@ -375,10 +375,10 @@ export function hydrateLocalImages(
  * Hide the composer's directive tokens in a user bubble.
  *
  * `#folder`, `+agent` and `/skill` are instructions to the model, not prose:
- * the bubble drops them and the reply states the same choices in the strip
- * above its thinking card (see `.message-turn-context`). They are wrapped, not
- * deleted, so the text a reader copies is still the message that was sent and
- * a later "show directives" toggle is one CSS rule.
+ * the bubble drops them (the composer's status bar states the choices the
+ * conversation runs with). They are wrapped, not deleted, so the text a reader
+ * copies is still the message that was sent and a later "show directives"
+ * toggle is one CSS rule.
  *
  * Mirrors the composer grammars (`subWorkspaceMention`, `agentMention`,
  * `slashMention`): a token must open a line or follow whitespace, and it only

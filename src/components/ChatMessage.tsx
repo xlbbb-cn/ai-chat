@@ -41,14 +41,11 @@ import {
   faCircleInfo,
   faCodeBranch,
   faFileArrowDown,
-  faFolderOpen,
   faChevronDown,
   faImages,
   faPenToSquare,
-  faRobot,
   faRotateRight,
   faTrash,
-  faWandMagicSparkles,
 } from "../icons";
 import "./ChatMessage.css";
 import {
@@ -267,20 +264,19 @@ interface Props {
    * sub-workspace it is pinned to and the `+agent` roles embedded into it.
    *
    * The user bubble hides their tokens — `#folder` and `+token` were typed for
-   * the model, not for the reader — and the reply states the same choices in
-   * the strip above its thinking card. Every user row gets the props so its
-   * bubble can hide them; only the newest assistant row prints the strip.
+   * the model, not for the reader — and the composer's status bar is where
+   * the same choices are stated now (the reply no longer prints them). Every
+   * user row gets the props so its bubble can hide them.
    */
   subWorkspace?: string;
   /**
    * The `+agent` roles embedded into this conversation — the snapshot its
-   * first send froze. One bullet per role, in the same strip.
+   * first send froze — as the user bubble must hide their `+token` spellings.
    */
   turnRoles?: EmbeddedRole[];
   /**
    * `/skill` names this turn invoked, read off the user message that asked for
-   * it. Hidden in that bubble like the other directives and listed in the
-   * reply's strip.
+   * it. Hidden in that bubble like the other directives.
    */
   turnSkills?: string[];
   /** Session this message belongs to — the todo panel fetches its active list. */
@@ -338,82 +334,6 @@ function InjectedNote({ injection }: { injection: ChatInjection }) {
           {t(open ? "chat.foldLess" : "chat.foldMore")}
         </button>
       )}
-    </div>
-  );
-}
-
-/** How many names a group prints before the rest fold into `+N`. */
-const TURN_CONTEXT_MAX_VALUES = 3;
-
-/**
- * What one turn runs with, as a single quiet line above its thinking card, in
- * the pickers' own glyphs and nothing else:
- *
- *     📁 project   🤖 代码审查员 · 架构师   ✨ code-plan
- *
- * The composer's `#folder` / `+agent` / `/skill` directives are hidden in the
- * user bubble, so the reply states the same choices once, in the pickers' own
- * glyphs and with no noun in front of the values: the glyph carries the group,
- * while the word behind it lives in the group's tooltip and in the visually
- * hidden label (`.message-turn-context-label`), so the line stays a run of the
- * turn's own choices. It used to stack a labelled row plus a bulleted `<ul>`
- * per group — up to six lines of list before every answer, repeated on every
- * reply even though `#` and `+` are frozen for the whole conversation. Past
- * `TURN_CONTEXT_MAX_VALUES` names a group folds into `+N` and the group's
- * tooltip carries the whole list.
- */
-function TurnContextStrip({
-  subWorkspace,
-  roles,
-  skills,
-}: {
-  subWorkspace?: string;
-  roles: string[];
-  skills: string[];
-}) {
-  const { t } = useI18n();
-  const groups = [
-    {
-      key: "workspace",
-      icon: faFolderOpen,
-      label: t("chat.turnSubWorkspace"),
-      values: subWorkspace ? [subWorkspace] : [],
-    },
-    { key: "roles", icon: faRobot, label: t("chat.turnRoles"), values: roles },
-    {
-      key: "skills",
-      icon: faWandMagicSparkles,
-      label: t("chat.turnSkills"),
-      values: skills,
-    },
-  ].filter((group) => group.values.length > 0);
-  if (groups.length === 0) return null;
-
-  return (
-    <div className="message-turn-context">
-      {groups.map((group) => {
-        const shown = group.values.slice(0, TURN_CONTEXT_MAX_VALUES);
-        const rest = group.values.length - shown.length;
-        const full = group.values.join(" · ");
-        return (
-          <span
-            key={group.key}
-            className="message-turn-context-group"
-            title={`${group.label} ${full}`}
-          >
-            <span className="message-turn-context-mark" aria-hidden="true">
-              <FontAwesomeIcon icon={group.icon} />
-            </span>
-            <span className="message-turn-context-label">{group.label}</span>
-            <span className="message-turn-context-values">
-              {shown.join(" · ")}
-            </span>
-            {rest > 0 && (
-              <span className="message-turn-context-more">+{rest}</span>
-            )}
-          </span>
-        );
-      })}
     </div>
   );
 }
@@ -887,11 +807,6 @@ function ChatMessageRow({
     if (trigger?.isConnected) trigger.focus();
   }, []);
 
-  // The `+agent` roles and `/skill` names this turn carries: the line above the
-  // thinking card prints them grouped inline, never as sentences of commas.
-  const turnRoleRows = turnRoles ?? [];
-  const turnSkillRows = turnSkills ?? [];
-
   return (
     <div
       className={`chat-message-shell ${isUser ? "user" : "assistant"}`}
@@ -900,19 +815,6 @@ function ChatMessageRow({
     >
       <div className={`chat-message ${isUser ? "user" : "assistant"}`}>
         {/* <div className="message-role">{isUser ? "You" : "Assistant"}</div> */}
-
-        {/* What this turn runs with: the `#` sub-workspace the conversation
-            is pinned to, the `+agent` roles embedded into it and the `/skill`
-            names the question invoked. One quiet line above the thinking card
-            — the tokens themselves are hidden in the user bubble — on the
-            card's own text axis, so its marks stack under the card's mark. */}
-        {isAssistant && (
-          <TurnContextStrip
-            subWorkspace={subWorkspace}
-            roles={turnRoleRows.map((role) => role.name || role.id)}
-            skills={turnSkillRows}
-          />
-        )}
 
         {isUser ? (
           <ReplyBody

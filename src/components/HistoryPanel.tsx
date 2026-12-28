@@ -1,7 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { listHistorySessions, loadSessionMessagePage, deleteHistory, listSessionMeta, updateSessionMeta } from "../api";
 import type { HistorySessionSummary, SessionActivityView, SessionMeta } from "../api";
-import { recordsToMessages, parseStoredContent } from "../historyRows";
+import { historyRoleBadge, recordsToMessages, parseStoredContent } from "../historyRows";
 import type { Message } from "../types";
 import { TRANSCRIPT_TAIL_ROWS } from "../utils/transcriptPage";
 import { useI18n, type Locale, type MessageKey } from "../i18n";
@@ -601,6 +601,8 @@ export function HistoryPanel({
             const createdAt = formatHistoryTimestamp(summary.created_at, locale);
             const isRenaming = renamingSessionId === sid;
             const title = getSessionTitle(summary);
+            // The `+agent` role(s) this conversation froze into its snapshot.
+            const roleBadge = historyRoleBadge(summary.roles);
             const runningEntry = runningSessions?.[sid];
             const waitingKind = waitingSessions?.[sid];
             const runningStartedAt = runningEntry?.started_at_ms;
@@ -634,6 +636,14 @@ export function HistoryPanel({
               (!isCurrent && recentFile && nowMs - recentFile.at_ms < PEER_FILE_WINDOW_MS
                 ? recentFile
                 : undefined);
+            // The left slot's text: the message count (or the loading state).
+            // Empty while the row is live or holding a file — then the role
+            // badge is the slot's only content and sits flush left.
+            const metaText = isLoading
+              ? t("history.loading")
+              : isLive || peerFile
+                ? ""
+                : t("history.messageCount", { count: summary.message_count });
             return (
               <div
                 key={sid}
@@ -724,12 +734,19 @@ export function HistoryPanel({
                         live row carries exactly one number: this turn's
                         elapsed time, so the size steps aside while it counts
                         and comes back the moment the turn is over. */}
-                    {isLoading
-                      ? t("history.loading")
-                      : isLive || peerFile
-                        ? ""
-                        : t("history.messageCount", { count: summary.message_count })}
+                    {metaText}
                     {isArchived ? t("history.archived") : ""}
+                    {/* The role a conversation embedded trails the count: it
+                        is identity, not a status, so it stays while a live
+                        turn counts. Bottom-aligned with the text beside it. */}
+                    {roleBadge && (
+                      <span
+                        className={`history-agent-badge${metaText || isArchived ? "" : " solo"}`}
+                        title={t("history.agentRoles", { names: roleBadge.names.join(" · ") })}
+                      >
+                        {roleBadge.label}
+                      </span>
+                    )}
                   </span>
                   {/* A live row shows the clock in this column, not the file:
                       two live facts do not fit a 320px footer, and while a

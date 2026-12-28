@@ -610,6 +610,13 @@ pub(crate) async fn chat_completion(
     // The configuration is frozen into the base here; the turn never re-reads
     // live config.
     let mut config = crate::util::lock_recover(&state.config).clone();
+    // Plan mode is per conversation (`session_meta.plan_mode`): fold it into
+    // this turn's frozen copy only. The live config never carries it, so a
+    // mid-turn toggle cannot change the tools of a turn that is already
+    // running — it applies from the next turn on.
+    if let Ok(db) = state.db.lock() {
+        config.plan_mode = crate::db::get_session_plan_mode(&db, &session_id);
+    }
     let from_voice = voice_input.unwrap_or(false);
     if from_voice {
         // A voice-originated turn applies the humanization layer by default:

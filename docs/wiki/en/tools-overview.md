@@ -81,6 +81,16 @@ One assistant round can carry several tool calls. **Tools sidebar → Parallel t
 
 Turning the mode off leaves the selection alone — the tools simply become optional again.
 
+## Plan mode — read-only planning
+
+**Plan** (the toggle left of the model picker in the composer) puts *this conversation* in plan mode: the assistant may only read, and writes one plan file.
+
+- **Only reading is advertised.** The tool list becomes a fixed read-only set — `file_actions` (read / list / search / diff), `memory` (get / list / search), `todos` (list / ask), `history_recall`, `session_activity` (list / check / recent), `calculator`, plus `skill_read` / `use_skill` when you have skills — and the `plan` tool. It does not depend on the Tools panel: `run_shell`, MCP tools, plugins, sub-agents, `agent_admin`, background tasks and timers are not offered, and a call to any of them is refused.
+- **`todos ask` is the way it clarifies.** The built-in `plan-mode` skill tells the model to read what the workspace answers first and ask about real ambiguity with the question form (1–8 questions with options) before writing the plan.
+- **One write: the plan file.** `plan` replaces `.data/plans/<session id>.md` with the whole plan (previous version kept as `.bak.N`). The plan is the plan, not the chat reply.
+- **Review and feedback.** A strip above the composer (`Plan · vN · L lines — Open plan`) opens a masked editor (Markdown on the left, preview on the right). Edit it and **Submit edit & feedback**: the app diffs your edit (a unified diff with line numbers) and sends it as the next message, and the model rewrites the whole plan. Repeat until it is what you want, then **Start implementation** — plan mode turns off, the write tools come back, and the model implements the plan file as it stands.
+- Step by step: the toggle affects the *next* turn (a running turn keeps its tools); the plan file belongs to the conversation (not part of the workspace backup; a fork copies it); the diff size settings live in Settings → Advanced.
+
 ## Auto-injected tools
 
 These are not controlled by the Tools panel; they depend on context:

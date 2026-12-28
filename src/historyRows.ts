@@ -8,7 +8,7 @@
  * from the same persisted rows), and importing the panel itself would drag
  * the whole lazy chunk into the boot graph.
  */
-import type { HistoryRecord } from "./api";
+import type { HistoryRecord, HistoryRole } from "./api";
 import type {
   Attachment,
   ChatInjection,
@@ -188,4 +188,23 @@ export function recordsToMessages(sessionRecords: HistoryRecord[]): Message[] {
     });
   }
   return messages;
+}
+
+/**
+ * The history row's sub-agent badge: the first role's name, then `+N` for the
+ * rest, plus every name for the tooltip. `null` when the conversation embedded
+ * no role.
+ *
+ * A snapshot taken before `name` existed carries only the `+token`; the token
+ * (then the id) is the fallback label so the badge never renders empty.
+ */
+export function historyRoleBadge(
+  roles: readonly HistoryRole[] | undefined,
+): { label: string; names: string[] } | null {
+  const names = (roles ?? [])
+    .map((role) => role.name.trim() || role.token.trim() || role.id)
+    .filter(Boolean);
+  if (names.length === 0) return null;
+  const label = names.length > 1 ? `${names[0]} +${names.length - 1}` : names[0];
+  return { label, names };
 }

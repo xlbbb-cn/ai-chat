@@ -64,8 +64,8 @@ export async function getSessionSubWorkspace(
 
 /**
  * The `+agent` roles embedded into a conversation (the snapshot its first send
- * froze), empty when it embedded none. The transcript states them above the
- * thinking card; a reopened conversation has no other way to learn them.
+ * froze), empty when it embedded none. The composer's status bar states them;
+ * a reopened conversation has no other way to learn them.
  */
 export async function getSessionEmbeddedRoles(
   sessionId: string,

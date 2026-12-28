@@ -42,6 +42,11 @@ describe("toolKind", () => {
     expect(toolKind("session_activity", "  send  ").kind).toBe("agent");
   });
 
+  it("draws plan mode's plan file as a plan row", () => {
+    expect(toolKind("plan").kind).toBe("plan");
+    expect(toolKind("plan", undefined).kind).toBe("plan");
+  });
+
   it("recognises an MCP tool by its hash segment", () => {
     expect(toolKind("f_1a2b3c4d_read_file").kind).toBe("external");
     expect(toolKind("mcp_1a2b_read_file").kind).toBe("external");

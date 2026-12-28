@@ -59,6 +59,7 @@ mod mention_cache;
 mod notify;
 mod open_target;
 mod pdf_mentions;
+mod plan;
 mod platform;
 mod plugins;
 mod process_guard;
@@ -297,6 +298,18 @@ fn ensure_workspace_data_layout(state: &AppState, workspace_dir: &PathBuf) {
             &format!(
                 "Failed to create workspace data directory '{}': {err}",
                 workspace::data_root(workspace_dir).display()
+            ),
+        );
+    }
+    // The built-in `plan-mode` skill: seeded once per workspace, an existing
+    // copy is never overwritten (the mode's own instructions are compiled in,
+    // so editing or deleting the seeded file does not change the mode).
+    if let Err(err) = plan::ensure_builtin_skill(workspace_dir) {
+        crate::util::lock_recover(&state.logger).log(
+            "WARN",
+            &format!(
+                "Failed to seed the built-in plan-mode skill in '{}': {err}",
+                workspace::skills_root(workspace_dir).display()
             ),
         );
     }
@@ -1737,6 +1750,11 @@ pub fn run() {
             // Chat turn: start/stop, injection, confirmations, todos, background.
             ipc::chat::chat_completion,
             ipc::chat::get_session_model,
+            // Plan mode (per-conversation read-only planning).
+            ipc::plan::get_session_plan_mode,
+            ipc::plan::set_session_plan_mode,
+            ipc::plan::get_plan,
+            ipc::plan::plan_save_edit,
             ipc::chat::get_session_sub_workspace,
 ipc::chat::get_session_embedded_roles,
             ipc::chat::stop_chat_completion,

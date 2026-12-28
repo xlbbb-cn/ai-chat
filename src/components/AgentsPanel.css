@@ -815,6 +815,27 @@
     white-space: nowrap;
 }
 
+/* The target line doubles as the card's action row: the model / command on the
+   left (it ellipsises), the "New chat" text action on the right. Only agents
+   the composer's `+agent` popup offers get the action, so the row collapses to
+   the plain target for every other card. */
+.agent-target-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.agent-target-row .agent-target {
+    flex: 1;
+    min-width: 0;
+}
+
+.agent-chat-btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
 .agent-field-hint {
     font-size: 11px;
     line-height: 1.4;

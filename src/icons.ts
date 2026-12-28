@@ -41,6 +41,7 @@ export {
     faClockRotateLeft,
     faClone,
     faCodeBranch,
+    faCommentDots,
     faEllipsis,
     faEye,
     faEyeSlash,

@@ -328,6 +328,15 @@ fn init_schema(db: &Connection) -> rusqlite::Result<()> {
         "ALTER TABLE session_meta ADD COLUMN model TEXT NOT NULL DEFAULT ''",
         [],
     );
+    // Plan mode of the conversation: when 1 every turn of this session runs
+    // with the read-only tool set and the built-in `plan-mode` skill
+    // (`crate::plan`). A session flag rather than a config field: the mode
+    // belongs to one conversation and survives a restart with it. Lazy ALTER
+    // so existing databases upgrade in place.
+    let _ = db.execute(
+        "ALTER TABLE session_meta ADD COLUMN plan_mode INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
 
     db.execute(
         "CREATE TABLE IF NOT EXISTS session_summaries (\
@@ -700,6 +709,21 @@ fn verify_schema(db: &Connection) -> rusqlite::Result<()> {
             &["prompt_base", "input_packed", "output_packed"],
         ),
         ("session_summaries", &["boundary_text"]),
+        // The session list reads `embedded_roles` through a subquery (the
+        // history sidebar names the sub-agent a conversation embeds), so a
+        // missing column must fail at open time like the history ones do.
+        (
+            "session_meta",
+            &[
+                "title",
+                "favorite",
+                "archived",
+                "embedded_roles",
+                "model",
+                "sub_workspace",
+                "plan_mode",
+            ],
+        ),
         ("agent_missions", &["help_notes", "bus_id"]),
         ("open_turns", &["turn_id", "session_id", "model", "owner", "started_at"]),
         (

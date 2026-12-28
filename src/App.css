@@ -2714,6 +2714,54 @@ body {
   font-size: 12.5px;
 }
 
+/* The plan strip: the conversation's plan file in plan mode — one hairline row
+   above the composer, the same recipe as the resume strip beside it: no fill,
+   no elevation, a caption and one word (`components/PlanReviewModal.tsx` owns
+   the overlay that opens from it). */
+.plan-strip {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--c-border);
+}
+
+.plan-strip-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--c-muted);
+}
+
+.plan-strip-actions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.plan-strip-btn {
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--c-body);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: color var(--t-dur) var(--t-ease),
+    background-color var(--t-dur) var(--t-ease);
+}
+
+.plan-strip-btn:hover {
+  background: var(--c-hover);
+  color: var(--c-text);
+}
+
 /* Messages — the gallery floor. Text sits directly on the surface and is
    separated by whitespace, not by containers. The fill is the one thing that
    changes between worlds: normally it is the palette canvas under
@@ -3625,6 +3673,53 @@ button.rabbit-hop-bunny:focus-visible {
   width: auto;
 }
 
+/* Plan mode's switch, left of the model picker: the same 34px line as the
+   pickers beside it. Quiet at rest; accent ink + soft fill while on — the
+   accent *fill* stays the send button's alone. */
+.composer-plan-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--c-muted);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--t-dur) var(--t-ease),
+    background-color var(--t-dur) var(--t-ease),
+    border-color var(--t-dur) var(--t-ease);
+}
+
+.composer-plan-toggle:hover {
+  background: var(--c-hover);
+  color: var(--c-text);
+}
+
+.composer-plan-toggle:focus-visible {
+  outline: 1px solid var(--c-accent-text);
+  outline-offset: 1px;
+}
+
+.composer-plan-toggle.active {
+  color: var(--c-accent-text);
+  background: var(--c-accent-soft);
+  border-color: var(--c-accent-text);
+}
+
+@media (max-width: 560px) {
+  .composer-plan-toggle span {
+    display: none;
+  }
+}
+
 /* Left end of the expanded composer's second line: the composer's own grammar
    as quiet buttons (`@` file, `/` skill, `+` agent). No frame and no fill at
    rest; the accent sits on the trigger character alone, so the row still holds
@@ -3721,15 +3816,38 @@ button.rabbit-hop-bunny:focus-visible {
   }
 }
 
-/* Injections waiting for the running turn's next request. They live above the
-   composer and are cleared by `chat-injected` once the model has actually
-   received them. */
+/* The composer's status bar: one quiet row above the field that states what
+   the composer is set to — the `#` folder the conversation works in, the
+   `+agent` roles and the `/skill` names the draft invokes, drawn by
+   `TurnContextStrip` in the pickers' own glyphs — and carries the mid-turn
+   injections waiting for the running turn's next request, cleared by
+   `chat-injected` once the model has actually received them. No fill, no
+   border and no reserved height: the row is only in the tree when it has
+   something to state, so a composer with no choices and nothing queued keeps
+   its old height. */
+.composer-statusbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 16px;
+  row-gap: 2px;
+  padding-bottom: 2px;
+}
+
+/* A flex child has to be allowed to shrink for the strip's own ellipsis to win
+   over the row's min-content width. */
+.composer-statusbar > .turn-context {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* The injection half of that row: its label plus one chip per queued item. */
 .injection-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  padding-bottom: 2px;
+  min-width: 0;
 }
 
 .injection-bar-title {

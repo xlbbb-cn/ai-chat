@@ -30,8 +30,9 @@ pub(crate) enum CallMode {
 
 /// `file_actions` actions that only read the workspace. Every other action of
 /// that tool (`write`, `patch`, `rename`, `move`, `mkdir`, `delete`) rewrites
-/// state a sibling call could be reading, so those are barriers.
-const READ_ONLY_FILE_ACTIONS: &[&str] = &["read", "list", "search", "diff"];
+/// state a sibling call could be reading, so those are barriers. Plan mode
+/// reuses the same list as its read-only allowlist (`crate::plan`).
+pub(crate) const READ_ONLY_FILE_ACTIONS: &[&str] = &["read", "list", "search", "diff"];
 
 /// Whether `name` may share its segment with a neighbouring call.
 ///

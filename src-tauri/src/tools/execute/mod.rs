@@ -348,6 +348,15 @@ pub async fn execute_tool(
         Ok(args) => args,
         Err(message) => return ToolResult::error(message),
     };
+    // Plan mode's second gate (the first is `run_tool_call`): a sub-agent,
+    // background task or plugin-bridge caller reaching the dispatcher directly
+    // is refused the same way. The one write plan mode allows — the session's
+    // plan file — is the `plan` arm below.
+    if config.plan_mode {
+        if let Some(notice) = crate::plan::refusal(name, &args) {
+            return ToolResult::error(notice);
+        }
+    }
     // The session's `#` sub-workspace, read once per `file_actions` call from
     // the session pin (`session_meta.sub_workspace`). Only the file tool is
     // confined: `run_shell`, memory, todos, skills and MCP keep working against
@@ -583,6 +592,18 @@ pub async fn execute_tool(
                 .await
         }
         "calculator" => calculator::handle(&args),
+        // Plan mode's one write: the conversation's plan file, written whole.
+        // Outside plan mode a replayed or hand-made call is refused instead of
+        // writing a stray file.
+        "plan" => {
+            if !config.plan_mode {
+                "Error: the `plan` tool is only available in plan mode — turn the plan mode \
+                 switch on for this conversation first."
+                    .to_string()
+            } else {
+                crate::plan::handle_plan_tool(app, &args, &workspace_dir, session_id)
+            }
+        }
         // The way back to this session's own compressed messages: the rows
         // stay in `history`, only the prompt replaced them with a summary.
         "history_recall" => history_recall::handle(app, &args, session_id),

@@ -135,6 +135,15 @@ pub fn todos_root(workspace_dir: &Path) -> PathBuf {
     data_root(workspace_dir).join("todos")
 }
 
+/// Workspace plan files root (`<workspace>/.data/plans`).
+///
+/// One Markdown file per conversation in plan mode (`<session_id>.md`, see
+/// `crate::plan`): session state like the todos, so it is not part of the
+/// workspace backup.
+pub fn plans_root(workspace_dir: &Path) -> PathBuf {
+    data_root(workspace_dir).join("plans")
+}
+
 /// Workspace skills root (`<workspace>/.data/skills`).
 pub fn skills_root(workspace_dir: &Path) -> PathBuf {
     data_root(workspace_dir).join("skills")
@@ -317,6 +326,7 @@ pub fn ensure_data_layout(workspace_dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(&root)?;
     std::fs::create_dir_all(scripts_root(workspace_dir))?;
     std::fs::create_dir_all(tmp_root(workspace_dir))?;
+    std::fs::create_dir_all(plans_root(workspace_dir))?;
     mark_hidden(&root);
     Ok(())
 }

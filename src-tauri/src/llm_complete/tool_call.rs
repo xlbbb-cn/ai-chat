@@ -55,6 +55,17 @@ pub(crate) async fn run_tool_call(
         parsed,
     } = call;
 
+    // ── Plan mode: read-only guard ──────────────────────────────────────────
+    // The advertised payload already carries only the read-only set (+ the
+    // `plan` tool); this is the second gate for a hand-crafted call, a call
+    // replayed from an older transcript, or an MCP / plugin name the model
+    // remembers from an earlier turn.
+    if config.plan_mode {
+        if let Some(notice) = crate::plan::refusal(name, parsed) {
+            return crate::tools::ToolResult::error(notice);
+        }
+    }
+
     // ── Background task control (`list` / `wait` / `get` / `cancel`) ────────
     if name == BACKGROUND_TOOL_NAME {
         return crate::tools::ToolResult::report(
@@ -71,6 +82,7 @@ pub(crate) async fn run_tool_call(
     let serve_ack = name == "run_shell"
         && parsed["run_type"].as_str().unwrap_or("direct") == "serve";
     if config.background_tools
+        && !config.plan_mode
         && background_requested(parsed)
         && name != "call_subagent"
         && !serve_ack

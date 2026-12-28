@@ -1909,18 +1909,22 @@ This is the one place with a deliberate asymmetry:
   separated by ` · `. 12px `--c-muted`, tabular numerals, no fill, no border,
   no badge: it is a figure, not a state. A turn whose endpoint reported no
   usage shows nothing at all rather than inventing a zero.
-- **What a turn runs with is stated once, above the thinking card.** The
-  composer's directives — `#folder` (sub-workspace), `+agent` (embedded roles)
-  and `/skill` (invoked skills) — are instructions to the model, not prose: the
-  user bubble **hides their tokens** (`.composer-directive`, `display: none`;
-  wrapped rather than deleted, so a copy still carries what was sent) and the
-  reply prints the same choices as **one quiet line** above the thinking card of
-  the current turn's answer (`.message-turn-context`). `#` and `+` are frozen
-  for the conversation by its first send; `/name` is per turn, read off the
-  message that asked for it. The line is three inline groups, `glyph + values`
+- **What a turn runs with is stated in the composer's status bar only
+  (`components/TurnContextStrip.tsx`).** The composer's directives — `#folder`
+  (sub-workspace), `+agent` (embedded roles) and `/skill` (invoked skills) —
+  are instructions to the model, not prose: the user bubble **hides their
+  tokens** (`.composer-directive`, `display: none`; wrapped rather than
+  deleted, so a copy still carries what was sent), and the composer's status
+  bar states the same choices as **one quiet line** (`.turn-context`) — the
+  draft's choices before the first reply, the frozen ones afterwards (see
+  *Composer status bar* under Layout and density). The reply no longer prints
+  the line; it was removed from `ChatMessage`. `#` and `+` are frozen for the
+  conversation by its first send; `/name` is per turn, read off the message
+  that asked for it. The line is three inline
+  groups, `glyph + values`
   with **no noun on screen**, values joined by ` · ` (the `.message-usage-meta`
   separator): `📁 project   🤖 代码审查员 · 架构师   ✨ code-plan` — groups
-  16px apart, wrapping only when the column is too narrow. Past three names a
+  16px apart, wrapping only when the row is too narrow. Past three names a
   group folds the rest into `+N`, and the group's tooltip carries the whole
   list; a long folder name cuts with an ellipsis (24em cap) rather than pushing
   the line. The noun (子工作区 / 角色 / 技能) is never printed: it is the group
@@ -1929,13 +1933,11 @@ This is the one place with a deliberate asymmetry:
   row-plus-bulleted-list per group: that cost up to six lines before every
   answer and read as prose to be read past.
   Recipe: no fill, no border, no radius — the `.message-usage-meta` idiom, not a
-  card — and the line starts on the thinking card's own text axis (the card's
-  1px hairline + its 10px padding = 11px, PATCH v2.12) with its 14px mark column
-  and 8px gap, so the mark sits over the card's mark. The marks are the pickers' own glyphs
-  (`faFolderOpen`, `faRobot`, `faWandMagicSparkles`, 11px, `--c-placeholder`);
-  the values (the folder name, each role and each skill) take `--c-text` at
-  500, and `+N` takes `--c-muted`. 22px line, no motion, no accent — nothing
-  here is an action.
+  card — with a 14px mark column and 8px gap. The marks are the pickers' own
+  glyphs (`faFolderOpen`, `faRobot`, `faWandMagicSparkles`, 11px,
+  `--c-placeholder`); the values (the folder name, each role and each skill)
+  take `--c-text` at 500, and `+N` takes `--c-muted`. No motion, no accent —
+  nothing here is an action.
   The same rule names the history list: a derived session title drops `+role`
   words at its head and the session's own `#folder`, never a `#123` in prose.
 - Streaming states may animate a gradient sweep across a label, but must respect
@@ -2151,6 +2153,24 @@ on the right.
   all. The transcript's export button takes the same route (`utils/pdfExport`),
   so a reply also leaves as a file — same dialog, same palette, same reveal.
 
+### Plan review overlay (plan mode)
+
+The masked modal that opens from the plan strip (`components/PlanReviewModal.tsx` + `PlanReviewModal.css`): the shared dialog recipe — scrim
+`rgba(128,128,128,.65)` + `--glass-scrim-filter` below the titlebar, a sheet of
+`min(1080px, 100%)` × `min(78vh, 100%)` on `--c-surface`, 1px `--c-border-i`,
+`--r-sm`, no shadow — with the Markdown editor's two-column body (textarea +
+`MarkdownPreview`, single column below 980px).
+
+- **Header actions**: `关闭` (a quiet `toolbar-btn` with the × glyph), `开始实施`
+  (the tinted action: `--c-accent-soft` fill, `--c-accent-text` ink), and
+  `提交修改并反馈` as the dialog's one accent (`send-btn`, disabled until the
+  draft differs from the file on disk).
+- **The footer line speaks, the modal does not.** Saving / no-change / errors are
+  one 12.5px line under the body (`role="status"`), plus "still answering — wait"
+  while the conversation's turn is streaming: submit and implement are disabled
+  then. Esc or a scrim click with unsaved edits arms the close first and says so
+  on the same line; the second press discards.
+
 ### Interaction monitor
 
 The log dialog opened from Settings → Debug. Chrome is the shared
@@ -2355,6 +2375,35 @@ read-through is invisible in the transcript apart from the stage word
 format for both roads: one reader, one writer, one set of tests, because the two
 are supposed to behave the same to the user.
 
+### Composer status bar
+
+One quiet row directly above `.input-row` (`.composer-statusbar` in `App.css`,
+drawn by `components/TurnContextStrip.tsx` + `App.tsx`), shared by the two
+things the composer has to say about the turn before it is sent:
+
+- **What the composer is set to** — the `#` folder the conversation works in,
+  the `+agent` roles and the `/skill` names the draft invokes, in the pickers'
+  own glyphs (`.turn-context`; the reply no longer prints this line). Before
+  the first reply the values come off the draft's still-present tokens (a
+  token the user deleted is no longer a choice); once the transcript has an
+  answer they are the frozen pair — the pinned folder and the session roles —
+  because `#` and `+` no longer travel, while `/name` is still read off the
+  draft. `src/composerStatus.ts` owns that rule (`composerContextValues` /
+  `hasComposerContext`) and is unit-tested in `composerStatus.test.ts`.
+- **The mid-turn 追加 queue** — injections waiting for the running turn's next
+  request (`.injection-bar`, `role="status"`): the label plus one chip per
+  queued item, unchanged. It is the second half of the same row, not a bar of
+  its own.
+
+The row is **hidden by default**: it is only in the tree when the context has
+something to state or an injection is queued, so a composer with no choices and
+nothing queued keeps its old height and no space is reserved for it. Recipe: no
+fill, no border, 12px, `column-gap: 16px` (the strip's own group gap),
+`row-gap: 2px`, `padding-bottom: 2px`, wrapping when the window is narrow;
+`.turn-context` is allowed to shrink (`min-width: 0`) so its 24em ellipsis wins
+over the row's min-content width. No motion, no accent, nothing announced —
+only the injection half is a live region.
+
 ### Resume strip — the unfinished plan
 
 The half of the voice layer that writes nothing into the transcript
@@ -2380,6 +2429,21 @@ turn is idle:
 - **Nothing animates and nothing is announced.** The row is not an alarm: the
   user asked for it by leaving work open, so it earns a hairline and two words,
   not a badge, a colour or a chime. It is drawn only while `voice.enabled`.
+
+### Plan strip — the plan file (plan mode)
+
+The plan mode counterpart of the resume strip, same recipe: one hairline row
+above the composer (`padding: 4px 12px`, `border-bottom: 1px --c-border`, no
+fill), 12.5px `--c-muted` text `计划 · 第 N 版 · L 行`, and one compact button
+`打开计划` (`.plan-strip-btn`, the `.resume-strip-btn` sizing) that opens the
+plan review overlay. It shows whenever the conversation has a plan file — also
+after plan mode was turned off, so the finished plan stays readable.
+
+The mode itself is the composer's `.composer-plan-toggle`, left of the model
+picker on the 34px line: an icon + one word, `--c-muted` at rest, and the accent
+**ink** (`--c-accent-text` on `--c-accent-soft`) while on — the accent fill
+stays the send button's. Below 560px the word drops and the glyph carries the
+button, like `.composer-tool`.
 
 ### The compact zone
 
@@ -3377,8 +3441,9 @@ open hairline span the whole card instead of floating inside a padding box. The
 thinking card is the exception the old code already had: its container carries
 the inset (so the collapsed peek and the open body share one axis) and the open
 summary gives it back with `margin: 0 -10px; padding: 0 10px 6px` to bleed the
-hairline to both edges. `.message-turn-context` follows the new axis: 1px
-hairline + 10px padding = **11px** (was 10.5px, sized for the dead 2.5px rule).
+hairline to both edges. The old `.message-turn-context` followed the new axis
+at **11px** (1px hairline + 10px padding) until it was removed from the
+transcript; the composer's status bar is the only glyph line left.
 
 | Tempting | Here, and why |
 |---|---|
@@ -3406,6 +3471,16 @@ line.
 | a fixed 400px panel | **superseded.** The width is a percentage of the transcript (the panel's containing block — `.transcript-region`) between **30 and 80**, default **32** (≈ the old 400px at a 1250px transcript), remembered in `localStorage` under `ai-chat.inspector-width` and clamped on both read and write (`src/utils/inspectorWidth.ts`). `App.tsx` passes it inline as a `width` percentage; `.right-panel`'s `32%` is the fallback |
 | drag the left edge | an 8px transparent strip along the panel's left edge (`role="separator"`, `aria-orientation="vertical"`, `aria-valuemin/max/now`, `tabIndex=0`). While dragging the width is written straight to the panel element (no React render per pointer move) and committed on release; ← / → nudge 2% (Shift 10%), Home / End jump to 30 / 80. It is furniture until grabbed: a 2px `--c-accent-text` line on hover / drag, the shared 1px focus outline on `:focus-visible` |
 | a patch shown as text | `patch` / `diff` content is a unified diff rendered line by line: `+` adds in `--c-success`, `-` removes in `--c-danger`; `--- `/`+++ ` file headers and `@@` hunk markers read as muted structure, everything else is body ink. Colour only — the code surface keeps its canvas and hairline. `diffLines()` in `utils/payloadFormat.ts` names the lines (the sign is the whole rule, nothing is validated) |
+
+## PATCH v2.13 — a sub-agent card opens a chat, the history names it
+
+The sub-agent card grew a "New chat" text action on its target line, and the
+history row names the sub-agent a conversation embedded.
+
+| Spec says | Here, and why |
+|---|---|
+| the card is a switch | **unchanged for the switch.** The card still toggles the agent on any click; the action is a `.text-btn` (accent label, `faCommentDots` glyph + "新对话" / "New chat") at the right end of the `.agent-target` line, so the card keeps its height and the action never competes with the title row (toggle, name, type badge, edit/delete). Only agents the composer's `+agent` popup offers (enabled `llm` agents with a system prompt) show it — that roster is what carries the `+token` the new draft is seeded with |
+| history rows are title + count + state column | the row's left slot reads count first, then the embedded role's name: a provenance chip in the file badge's language — 11px/400 `--c-muted` on the neutral `--c-surface-2` fill (it follows the theme and the palette: `#E8ECF1` in the light default, `#1B2638` in dark, cream and macaron take their own), 4px radius, `padding: 1px 5px 0`, line-height 14px (the box spans the same 15px the 12px text's line box does), no hairline and no state tone, `max-width: 120px` with ellipsis (a long name gives way before the message count), `margin-left: 6px`, and `vertical-align: -3px`: the label's baseline sits 3px above the box bottom (half-leading 0 + ascent 11 at 11px), so -3px drops it onto the 12px count's baseline — both glyph bottoms share one pixel row, probe-measured (the earlier `-1px`, which only aligned the box edge with the ink bottom, left the label 2.5px high). More than one role folds to `首个 +N`; the tooltip lists every name. Identity, not status: it stays while a live turn shows its elapsed time; with no count beside it (live row, file badge) it drops the margin and starts flush left (`.solo`) |
 
 ## Do's and Don'ts
 
@@ -3449,6 +3524,7 @@ line.
 |---|---|
 | `src/App.css` | **All tokens**, app shell, toolbar, **titlebar / window chrome**, transcript, **floating chat notices**, input row, dialogs, markdown editor, scrollbars, shared primitives (**incl. the dropdown primitive**) |
 | `src/components/ChatMessage.css` | Transcript turns, the assistant flow (`.message-flow`), reasoning, the writing pen, code blocks, tables (`--ts-*` are aliases of `--c-*`) |
+| `src/components/TurnContextStrip.css` | The turn's `#` / `+` / `/` choices as one quiet glyph line (`.turn-context`) in the composer's status bar — no fill, no border |
 | `src/components/ReplyBody.tsx` | One prose body of the assistant flow (and the user bubble): the imperative markdown writer, figure/diagram mounting, per-char reveal, reply window, and the inline writing pen at the end of the live body |
 | `src/utils/turnFlow.ts` | The assistant turn's ordered flow: `groupToolRounds` groups calls by their `text_at` anchor, `buildTurnFlow` cuts the prose at those anchors — pure, tested in `src/utils/turnFlow.test.ts` |
 | `src/utils/figures.ts` | Figure extraction (`svg` / `carve` / `html-fig` / `webbrowse` / `webfile` fences, raw tags) — slot tokens handed to the transcript |

@@ -277,6 +277,11 @@ pub(crate) fn call_label(name: &str, args: &Value) -> String {
             args["to"].as_str().unwrap_or("?"),
             first_line(args["message"].as_str().unwrap_or(""))
         ),
+        // Plan mode's plan file: the label says how big the document is.
+        ("plan", _) => format!(
+            "{} lines",
+            args["content"].as_str().map(|text| text.lines().count()).unwrap_or(0)
+        ),
         (_, "") => String::new(),
         _ => args_digest(args),
     };

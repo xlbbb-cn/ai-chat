@@ -61,6 +61,10 @@ src/                       # React 19 + TS frontend
   subWorkspaceMention.ts   # composer `#folder` token: detector, ranking, the
                            #   "new folder" validity rule, token strip/read;
                            #   pure, tested in `subWorkspaceMention.test.ts`
+  composerStatus.ts        # what the composer's status bar states: the draft's
+                           #   `#folder` / `+agent` / `/skill` choices before the
+                           #   first reply, the frozen folder and session roles
+                           #   after it; pure, tested in `composerStatus.test.ts`
   pacing.ts                # human typing rhythm for streamed reply tokens
                            # (the voice layer's transcript half)
   bubbles.ts               # `¶` → two or three message bubbles in one reply
@@ -85,6 +89,12 @@ src/                       # React 19 + TS frontend
                            # panels push: search, check, import),
                            # AgentMissionPanel, MonitorPanel, SecurityCheckCard,
                            # MarkdownPreview, ResumeStrip, TodoList,
+                           # TurnContextStrip (the turn's `#` / `+` / `/` choices
+                           # as one glyph line in the composer's status bar;
+                           # own .css),
+                           # PlanReviewModal (plan mode's masked review overlay:
+                           # textarea + preview, submit edit as diff feedback,
+                           # start implementation — its own .css),
                            # PluginManagerModal + PluginManagerPanel (the
                            # main-window manager dialog; PluginField, one
                            # settings control per schema kind),
@@ -213,6 +223,7 @@ src-tauri/
   src/events.rs            # event-name constants + payload structs (push IPC contract)
   src/ipc/                 # thin #[tauri::command] layer, one module per domain
     app.rs config.rs chat.rs evolution.rs history.rs skills.rs
+    plan.rs              #   plan mode: get/set_session_plan_mode, get_plan, plan_save_edit
     import.rs            #   the Skills / Sub Agents import page's two commands
     mcp.rs agents.rs tools.rs workspace.rs update.rs figures.rs notify.rs
     security.rs
@@ -267,6 +278,11 @@ src-tauri/
                            #   `xlbbb-cn/skill` → .data/skills/ (+ its scripts/ references/
                            #   assets/); <app_data>/import-cache/ for offline listings
   src/workspace.rs         # hidden `<workspace>/.data` layout (paths + hidden attr)
+  src/plan.rs              # plan mode (built-in `plan-mode` skill): the session's plan
+                           #   file (.data/plans/<sid>.md, .bak.N revisions, edit diff via
+                           #   diffy), the read-only refusal table, the fixed read-only tool
+                           #   payload + the `plan` tool, the compiled-in skill body and its
+                           #   one-time seed into .data/skills/plan-mode/skill.md
   src/git.rs               # git facts for the titlebar branch mark: `.git/HEAD` read
                            #   directly (worktrees via `gitdir:`), branch list + `git switch`
   src/figures.rs           # assistant figures: `<workspace>/figures/*.png`,

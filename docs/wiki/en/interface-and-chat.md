@@ -281,6 +281,14 @@ When the assistant creates a delayed task with `timer_set`, a timer bar appears 
 
 See [Memory, Todos and Timers](Memory-Todos-and-Timers).
 
+## Plan mode
+
+The **Plan** button left of the model picker turns this conversation into a read-only planner (see [Tools overview](Tools-Overview) for the tool rules):
+
+- **The toggle** stays lit (accent ink) while the mode is on; flipping it affects the next turn only.
+- **Plan strip**: once a plan file exists, a hairline row above the composer reads `Plan · vN · L lines` with **Open plan**. It stays after plan mode ends, so the finished plan can still be opened.
+- **Review overlay**: a masked modal — Markdown editor on the left, rendered preview on the right. `Submit edit & feedback` sends your edit (a unified diff with line numbers) to the assistant as the next message, which rewrites the whole plan; `Start implementation` saves any pending edit, turns plan mode off and sends the go-ahead, so the assistant implements the plan with all tools again. Esc (or the backdrop) with unsaved edits asks once before discarding, and the two buttons wait while the conversation is still answering.
+
 ## Prompt ownership
 
 Rabbit Chat Studio does not inject a default persona. `config.system_message` is your base prompt; the request only appends the minimum runtime guidance:

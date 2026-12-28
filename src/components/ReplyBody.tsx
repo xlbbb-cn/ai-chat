@@ -346,10 +346,10 @@ function ReplyBodyInner({
     }
 
     // The composer's directives are instructions to the model, not prose: the
-    // bubble hides `#folder`, `+token` and `/name`, and the reply states the
-    // same choices in the strip above its thinking card. The key guards the
-    // walk so it runs once per directive set — a restored history paints its
-    // bubbles before the session's folder and roles have been fetched.
+    // bubble hides `#folder`, `+token` and `/name` (the composer's status bar
+    // states the choices). The key guards the walk so it runs once per
+    // directive set — a restored history paints its bubbles before the
+    // session's folder and roles have been fetched.
     if (plain) {
       const key = [
         subWorkspace ?? "",

@@ -371,6 +371,46 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The `+agent` role a conversation embedded (its frozen snapshot's name).
+   Provenance, like the file badge: the neutral `--c-surface-2` fill — it
+   follows the theme and the palette — and muted ink, never a state tone. It
+   trails the message count; a long name gives way (ellipsis) instead of
+   pushing the count out of the row. */
+.history-agent-badge {
+  display: inline-block;
+  max-width: 120px;
+  margin-left: 6px;
+  padding: 1px 5px 0;
+  border-radius: 4px;
+  background: var(--c-surface-2);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 14px;
+  letter-spacing: normal;
+  color: var(--c-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* Bottom-aligned by baseline, not by box edge: 1px top padding over a 14px
+     line box puts the 11px label's baseline 3px above the box bottom
+     (half-leading 0 + ascent 11), so -3px drops it onto the 12px count's
+     baseline — the two glyph bottoms share one pixel row. (Measured: with
+     -1px the label's ink bottom sat 2.5px above the count's.) */
+  vertical-align: -3px;
+}
+
+/* The slot's only content — a live row, or one holding a file, where the
+   count steps aside: no text to sit beside, so it starts flush left like the
+   title above it. */
+.history-agent-badge.solo {
+  margin-left: 0;
+}
+
+/* Loading turns the meta into a flex row with its own gap. */
+.history-item.loading .history-meta .history-agent-badge {
+  margin-left: 0;
+}
+
 /* A conversation whose turn is still running (foreground or background).
    Status, not decoration: the success tone rides a soft wash (like the
    `.agent-status-badge.done` / `.mcp-test-result.ok` state chips of the other

@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 import type { HistoryRecord } from "./api";
 import {
+  historyRoleBadge,
   parseStoredAttachments,
   parseStoredContent,
   recordsToMessages,
@@ -167,5 +168,34 @@ describe("recordsToMessages", () => {
     ]);
     expect(messages.map((m) => m.content)).toEqual(["q", "a"]);
     expect(messages.map((m) => m.dbId)).toEqual([1, 2]);
+  });
+});
+
+describe("historyRoleBadge", () => {
+  it("names the role a conversation embedded", () => {
+    expect(
+      historyRoleBadge([{ id: "a", name: "代码审查员", token: "code-reviewer" }]),
+    ).toEqual({ label: "代码审查员", names: ["代码审查员"] });
+  });
+
+  it("folds extra roles into +N and keeps every name for the tooltip", () => {
+    const badge = historyRoleBadge([
+      { id: "a", name: "A", token: "a" },
+      { id: "b", name: "B", token: "b" },
+      { id: "c", name: "C", token: "c" },
+    ]);
+    expect(badge).toEqual({ label: "A +2", names: ["A", "B", "C"] });
+  });
+
+  it("falls back to the token, then the id, for an old snapshot", () => {
+    expect(historyRoleBadge([{ id: "a", name: "", token: "designer" }])?.label).toBe(
+      "designer",
+    );
+    expect(historyRoleBadge([{ id: "a", name: " ", token: "" }])?.label).toBe("a");
+  });
+
+  it("returns null when no role is embedded", () => {
+    expect(historyRoleBadge([])).toBeNull();
+    expect(historyRoleBadge(undefined)).toBeNull();
   });
 });

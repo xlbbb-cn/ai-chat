@@ -1,7 +1,7 @@
 /**
  * The composer's directives — `#folder`, `+agent`, `/skill` — are instructions
- * to the model, not prose. The bubble hides exactly those tokens and the reply
- * states the same choices in its context strip, so what matters here is the
+ * to the model, not prose. The bubble hides exactly those tokens (the
+ * composer's status bar states the choices), so what matters here is the
  * near-misses: `#123` in prose, `2 + 2`, `/usr/bin`, and a token that is only a
  * prefix of a longer word must all stay untouched.
  */

@@ -3,10 +3,10 @@
  * `+agent`, `/skill`.
  *
  * They are instructions to the model, not prose: the transcript hides them in
- * the user bubble and the reply states the same choices in the strip above its
- * thinking card. One grammar, shared with the composer: a token must open a
- * line or follow whitespace and must end at a boundary, so `#123` in prose,
- * `2 + 2` and `/usr/bin` are never touched.
+ * the user bubble (the composer's status bar states the choices). One grammar,
+ * shared with the composer: a token must open a line or follow whitespace and
+ * must end at a boundary, so `#123` in prose, `2 + 2` and `/usr/bin` are never
+ * touched.
  */
 
 /** What a turn runs with: the `#` folder, the `+` roles and the `/` skills. */

@@ -111,6 +111,8 @@ const TOOL_KINDS: Record<string, ToolKind> = {
   skill_read: { kind: "knowledge", icon: faBookOpen },
   skill_merge: { kind: "knowledge", icon: faScroll },
   todos: { kind: "plan", icon: faListCheck },
+  // Plan mode's plan file: reading/writing the plan is the plan family.
+  plan: { kind: "plan", icon: faListCheck },
   // The Tools panel still toggles the timer family under its umbrella id.
   timer: { kind: "plan", icon: faStopwatch },
   timer_set: { kind: "plan", icon: faStopwatch },

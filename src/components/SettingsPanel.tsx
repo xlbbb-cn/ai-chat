@@ -1854,6 +1854,53 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                   </label>
 
                   <label className="settings-field-row settings-field-row-stacked">
+                    <span className="settings-field-label">
+                      {t("settings.advanced.planDiffContextLines")}
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={12}
+                      step={1}
+                      value={config.plan_diff_context_lines ?? ""}
+                      onChange={(e) => {
+                        const parsed = parseLimitInput(e.target.value);
+                        setConfig((prev) => ({
+                          ...prev,
+                          plan_diff_context_lines:
+                            parsed === undefined ? null : Math.min(Math.max(parsed, 1), 12),
+                        }));
+                      }}
+                      placeholder="3"
+                    />
+                    <small className="settings-field-hint">
+                      {t("settings.advanced.planDiffContextLinesHint")}
+                    </small>
+                  </label>
+
+                  <label className="settings-field-row settings-field-row-stacked">
+                    <span className="settings-field-label">
+                      {t("settings.advanced.planFeedbackMaxChars")}
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      step={1}
+                      value={config.plan_feedback_max_chars ?? ""}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          plan_feedback_max_chars: parseLimitInput(e.target.value) ?? null,
+                        }))
+                      }
+                      placeholder="12000"
+                    />
+                    <small className="settings-field-hint">
+                      {t("settings.advanced.planFeedbackMaxCharsHint")}
+                    </small>
+                  </label>
+
+                  <label className="settings-field-row settings-field-row-stacked">
                     <span className="settings-field-label">{t("settings.advanced.reasoningReplay")}</span>
                     <input
                       type="number"

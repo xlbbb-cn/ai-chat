@@ -672,6 +672,24 @@ pub struct AppConfig {
     pub selected_tools: Vec<String>,
     #[serde(default)]
     pub self_evolution_mode: bool,
+    /// Plan mode (`crate::plan`) — a per-conversation, runtime-only switch:
+    /// `chat_completion` copies `session_meta.plan_mode` into this turn's
+    /// frozen config, `build_turn_tools` then advertises the read-only tool set
+    /// plus the `plan` tool, and `run_tool_call` / `execute_tool` refuse every
+    /// other write. Never serialized to `config.json` (the session table is
+    /// the source of truth), so a Settings save cannot flip it.
+    #[serde(default, skip_serializing)]
+    pub plan_mode: bool,
+    /// Character cap on the unified diff sent back to the model after the user
+    /// edits the plan file (Settings → Advanced). `None` = the built-in
+    /// default (12 000); `0` = uncapped. Read through
+    /// [`AppConfig::plan_feedback_cap`].
+    #[serde(default)]
+    pub plan_feedback_max_chars: Option<u32>,
+    /// Context lines in that diff (Settings → Advanced). `None` = 3. Read
+    /// through [`AppConfig::plan_diff_context`].
+    #[serde(default)]
+    pub plan_diff_context_lines: Option<u32>,
     /// Plugin system: the built-in `plugin` tool plus one `plugin_<id>_<tool>`
     /// function per manifest-declared plugin tool. Off by default — plugins are
     /// workspace code the user opted into (`.data/plugins/<id>/`). While it is
@@ -901,6 +919,9 @@ impl Default for AppConfig {
             voice_input: VoiceInputConfig::default(),
             selected_tools: vec![],
             self_evolution_mode: false,
+            plan_mode: false,
+            plan_feedback_max_chars: None,
+            plan_diff_context_lines: None,
             plugins_enabled: false,
             background_tools: true,
             image_compression_enabled: true,
@@ -1079,6 +1100,11 @@ impl AppConfig {
     /// hand-edited config or a stale in-memory selection can never take them
     /// away from the assistant.
     pub fn effective_tools(&self) -> Vec<String> {
+        // Plan mode advertises its own fixed read-only set (plus the `plan`
+        // tool), never the Tools-panel selection — see `crate::plan`.
+        if self.plan_mode {
+            return crate::plan::plan_tool_ids();
+        }
         let mut tools: Vec<String> = Vec::with_capacity(self.selected_tools.len() + 2);
         for tool in &self.selected_tools {
             // A moved id follows its new tool (`run_cmd` → `run_shell`).
@@ -1118,6 +1144,23 @@ impl AppConfig {
             tools.push("history_recall".to_string());
         }
         tools
+    }
+
+    /// Context lines of the plan-edit feedback diff (Settings → Advanced),
+    /// clamped to a readable range (1–12).
+    pub fn plan_diff_context(&self) -> usize {
+        self.plan_diff_context_lines
+            .map(|lines| lines as usize)
+            .unwrap_or(crate::plan::DEFAULT_DIFF_CONTEXT_LINES)
+            .clamp(1, 12)
+    }
+
+    /// Character cap of the plan-edit feedback diff (Settings → Advanced);
+    /// `0` = uncapped.
+    pub fn plan_feedback_cap(&self) -> usize {
+        self.plan_feedback_max_chars
+            .map(|chars| chars as usize)
+            .unwrap_or(crate::plan::DEFAULT_FEEDBACK_MAX_CHARS)
     }
 }
 

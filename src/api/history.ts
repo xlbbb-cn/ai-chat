@@ -52,6 +52,18 @@ export interface HistoryRecord {
   tool_calls_last?: string;
 }
 
+/**
+ * One `+agent` role a conversation carries, as the history sidebar names it:
+ * the frozen snapshot's display name and `+token` — never its prompt.
+ */
+export interface HistoryRole {
+  id: string;
+  /** Display name at snapshot time; empty on a snapshot older than the field. */
+  name: string;
+  /** The `+token` the composer inserted — the fallback label for an empty name. */
+  token: string;
+}
+
 /** One row of the history sidebar — no message bodies. */
 export interface HistorySessionSummary {
   session_id: string;
@@ -59,6 +71,11 @@ export interface HistorySessionSummary {
   created_at: string;
   /** First user message text (clamped), used as the default title. */
   first_user_content: string;
+  /**
+   * The `+agent` roles the session's first send froze into it, in snapshot
+   * order. Empty when the conversation embeds none.
+   */
+  roles: HistoryRole[];
 }
 
 export interface SessionMeta {

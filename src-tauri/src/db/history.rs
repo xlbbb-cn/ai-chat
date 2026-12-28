@@ -577,6 +577,16 @@ pub(crate) fn save_turn_transcript(
     Ok(Some(written))
 }
 
+/// One `+agent` role a conversation carries, as the history sidebar names it:
+/// the snapshot's display name and `+token` — never its prompt, the largest
+/// thing a snapshot holds and of no use to a list row.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct HistoryRole {
+    pub id: String,
+    pub name: String,
+    pub token: String,
+}
+
 /// One row of the history sidebar: everything the session list needs, without
 /// the (potentially huge) message bodies. Message content is fetched per
 /// session via [`load_session_messages`] when the user opens it.
@@ -589,6 +599,9 @@ pub struct HistorySessionSummary {
     /// Text of the session's first user message, clamped — used as the
     /// default session title when no custom title is set.
     pub first_user_content: String,
+    /// The `+agent` roles the session's first send froze into it, in snapshot
+    /// order. Empty when the conversation embeds none.
+    pub roles: Vec<HistoryRole>,
 }
 
 /// Longest title snippet stored per session. Only ever used to render a
@@ -643,6 +656,10 @@ pub(crate) fn query_history_sessions(
                     FROM history u \
                     WHERE u.session_id = h.session_id AND u.role = 'user' \
                     ORDER BY u.id ASC LIMIT 1 \
+                ), ''), \
+                COALESCE(( \
+                    SELECT m.embedded_roles FROM session_meta m \
+                    WHERE m.session_id = h.session_id \
                 ), '') \
          FROM history h \
          WHERE ?1 IS NULL \
@@ -659,11 +676,20 @@ pub(crate) fn query_history_sessions(
         .query_map(
             rusqlite::params![pattern, SESSION_TITLE_SNIPPET_CHARS as i64],
             |row| {
+                let roles: String = row.get(4)?;
                 Ok(HistorySessionSummary {
                     session_id: row.get(0)?,
                     message_count: row.get(1)?,
                     created_at: row.get(2)?,
                     first_user_content: row.get(3)?,
+                    roles: parse_embedded_roles(&roles)
+                        .into_iter()
+                        .map(|role| HistoryRole {
+                            id: role.id,
+                            name: role.name,
+                            token: role.token,
+                        })
+                        .collect(),
                 })
             },
         )?
@@ -1568,6 +1594,9 @@ pub(crate) fn fork_session(
     // continues on the model that transcript was built for — otherwise its next
     // turn looks like a mid-session switch and pays a cold re-prefill.
     copy_session_model(&tx, &source_session_id, &new_session_id)?;
+    // … and for plan mode: the branch continues the same planning
+    // conversation (the plan file is copied below, after the commit).
+    copy_plan_mode(&tx, &source_session_id, &new_session_id)?;
     // The copied rows carry new ids and therefore no projection; their archive
     // is built here so the fork's first page read does not fall back to the
     // full read for every row.
@@ -1575,6 +1604,12 @@ pub(crate) fn fork_session(
 
     // The whole copy lands or none of it does; see the function doc.
     tx.commit().map_err(|e| e.to_string())?;
+    // The plan file lives in the workspace, not the database: copy it outside
+    // the transaction, and after releasing the database lock so the two
+    // mutexes are never held in both orders.
+    drop(db);
+    let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
+    crate::plan::copy_plan(&workspace, &source_session_id, &new_session_id);
     Ok(count)
 }
 
@@ -1615,6 +1650,18 @@ pub struct EmbeddedRole {
     pub prompt: String,
 }
 
+/// Parse a `session_meta.embedded_roles` column value.
+///
+/// An empty column (the lazy `ALTER TABLE` default) and malformed JSON both
+/// read as "no roles": a broken snapshot must never fail a chat turn or the
+/// history list.
+pub(crate) fn parse_embedded_roles(raw: &str) -> Vec<EmbeddedRole> {
+    if raw.trim().is_empty() {
+        return Vec::new();
+    }
+    serde_json::from_str::<Vec<EmbeddedRole>>(raw).unwrap_or_default()
+}
+
 /// Read the embedded-role snapshot of a session.
 ///
 /// A missing meta row, an empty column (the lazy `ALTER TABLE` default) and
@@ -1628,9 +1675,7 @@ pub fn get_embedded_roles(db: &Connection, session_id: &str) -> Vec<EmbeddedRole
             |row| row.get(0),
         )
         .ok();
-    raw.filter(|s| !s.trim().is_empty())
-        .and_then(|s| serde_json::from_str::<Vec<EmbeddedRole>>(&s).ok())
-        .unwrap_or_default()
+    raw.map(|s| parse_embedded_roles(&s)).unwrap_or_default()
 }
 
 /// Replace the embedded-role snapshot of a session, creating its meta row when
@@ -1748,6 +1793,49 @@ pub fn copy_session_model(db: &Connection, from: &str, to: &str) -> Result<(), S
         Some(model) => set_session_model(db, to, &model),
         None => Ok(()),
     }
+}
+
+/// Whether this conversation is in plan mode (read-only planning): the
+/// `session_meta.plan_mode` column, `false` for a session that never set it
+/// (or whose row predates the column).
+pub fn get_session_plan_mode(db: &Connection, session_id: &str) -> bool {
+    db.query_row(
+        "SELECT plan_mode FROM session_meta WHERE session_id = ?1",
+        rusqlite::params![session_id],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|value| value != 0)
+    .unwrap_or(false)
+}
+
+/// Turn plan mode on or off for one conversation, creating its meta row when
+/// needed (like `set_embedded_roles`). Everything else in the row is left
+/// untouched. Returns the stored value.
+pub fn set_session_plan_mode(
+    db: &Connection,
+    session_id: &str,
+    enabled: bool,
+) -> Result<bool, String> {
+    db.execute(
+        "INSERT OR IGNORE INTO session_meta (session_id) VALUES (?1)",
+        rusqlite::params![session_id],
+    )
+    .map_err(|e| e.to_string())?;
+    db.execute(
+        "UPDATE session_meta SET plan_mode = ?2 WHERE session_id = ?1",
+        rusqlite::params![session_id, if enabled { 1i64 } else { 0i64 }],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(enabled)
+}
+
+/// Carry plan mode across when a session is forked: the branch continues the
+/// same planning conversation.
+pub fn copy_plan_mode(db: &Connection, from: &str, to: &str) -> Result<(), String> {
+    if get_session_plan_mode(db, from) {
+        set_session_plan_mode(db, to, true)?;
+    }
+    Ok(())
 }
 
 /// List all session meta rows. Sessions without a meta row are simply absent

@@ -1,0 +1,81 @@
+/* What the composer is set to — the `#` sub-workspace the conversation is
+   pinned to, the `+agent` roles embedded into it and the `/skill` names the
+   question invoked — as ONE quiet line above the input field, grouped inline:
+
+     📁 project   🤖 代码审查员 · 架构师   ✨ code-plan
+
+   The composer's status bar (`App.tsx`, `.composer-statusbar`) draws it; the
+   reply no longer prints the line (the transcript's instance is gone).
+
+   Not a card: 12px muted type with no fill, no border and no radius (see
+   `.message-usage-meta`). It used to stack a labelled row plus a bulleted list
+   per group — up to six lines of list before every answer, on every reply,
+   which read as prose the answer had to be read past. Groups wrap only when
+   the line is too narrow for them.
+
+   The ink is the global `--c-*` scale: the composer is not inside
+   `.chat-message-shell`, where the transcript's `--ts-*` aliases are
+   declared. */
+.turn-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 16px;
+  row-gap: 2px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--c-muted);
+}
+
+.turn-context-group {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* The 14px mark column and 8px gap are the pickers' own geometry. The glyphs
+   are the ones the `#`, `+` and `/` pickers use (`faFolderOpen`, `faRobot`,
+   `faWandMagicSparkles`), at the same ink: the line repeats the picker's mark
+   rather than inventing one of its own. */
+.turn-context-mark {
+  flex-shrink: 0;
+  width: 14px;
+  font-size: 11px;
+  line-height: 14px;
+  text-align: center;
+  color: var(--c-placeholder);
+}
+
+/* The noun behind the glyph — 子工作区 / 角色 / 技能 — is not on screen: the
+   line shows the picker's mark and then the value, so a group is a glyph and
+   the turn's own choices at the text ink and the 500 weight, nothing else. The
+   word stays in the DOM (visually hidden, 1px and clipped) as the screen
+   reader's name for the group, and as the prefix of the group's tooltip. */
+.turn-context-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A folder name can be long and a turn can embed several roles, so the values
+   keep one line and cut with an ellipsis; the values' tooltip carries the
+   whole list. */
+.turn-context-values {
+  min-width: 0;
+  max-width: 24em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--c-text);
+}
+
+.turn-context-more {
+  flex-shrink: 0;
+  color: var(--c-muted);
+}

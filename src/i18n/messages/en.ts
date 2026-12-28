@@ -407,6 +407,37 @@ const en = {
     pdfFallback:
       'No Edge or Chrome found — opened the print dialog instead. Choose "Save as PDF" there.',
 
+    planMode: {
+      toggle: "Plan",
+      toggleTitle:
+        "Plan mode for this conversation (read-only): the assistant may only read files, memory and todos, and writes the plan file. You review and edit it; it is implemented only after you confirm. A switch only affects the next turn.",
+      strip: "Plan · v{revision} · {lines} lines",
+      open: "Open plan",
+      modalAria: "Plan review",
+      modalTitle: "Plan · v{revision}",
+      lines: "{lines} lines",
+      sourceColumn: "Plan (Markdown)",
+      previewColumn: "Preview",
+      placeholder: "Write the plan in Markdown…",
+      previewEmpty: "The plan preview appears here.",
+      close: "Close",
+      submit: "Submit edit & feedback",
+      submitTitle:
+        "Save the edited plan file and send the change (a unified diff) to the assistant as your next message.",
+      implement: "Start implementation",
+      implementTitle:
+        "Save any pending edit, leave plan mode and send the go-ahead: the assistant gets all tools back and implements the plan.",
+      unchanged: "No changes — nothing was sent.",
+      discardHint: "Unsaved edits — press Esc / Close again to discard them.",
+      saving: "Saving…",
+      modalHint: "Edit the plan, then submit it as feedback — or start implementation.",
+      streamingLock: "This conversation is still answering — wait until the turn ends.",
+      feedbackMessage:
+        "[Plan edit feedback] I edited the plan file {path} (v{revision}) directly. Treat the diff below as a change of requirements, keep everything I did not touch, and call the `plan` tool again with the complete revised plan — do not implement yet.\n\n```diff\n{diff}\n```",
+      implementPrompt:
+        "[Start implementation] The plan is confirmed: {path} (v{revision}). Plan mode is off and the write tools are back — read the plan file as it stands and implement it step by step.",
+    },
+
     confirm: {
       titleSudo: "Privileged operation (sudo)",
       titleElevation: "Privileged operation (administrator)",
@@ -965,6 +996,12 @@ const en = {
       mcpDescriptionMaxChars: "Cap MCP tool descriptions at N characters",
       mcpDescriptionMaxCharsHint:
         "Cut every description in an MCP tool's schema to N characters (whitespace folded, cut at a word boundary). Empty = verbatim (default); 400 is a good start. Changing it breaks the prompt cache once.",
+      planDiffContextLines: "Plan feedback diff context (lines)",
+      planDiffContextLinesHint:
+        "Context lines around each change in the diff sent back to the model after you edit a plan (1–12). Empty = 3 (default).",
+      planFeedbackMaxChars: "Cap the plan feedback diff at N characters",
+      planFeedbackMaxCharsHint:
+        "Cut the edit diff sent back to the model at N characters; the tail tells it to read the plan file. Empty = 12000 (default); 0 = uncapped.",
       enhancedFigures: "Enhanced drawing",
       enhancedFiguresHint:
         "Let the assistant draw Mermaid, SVG and HTML figures, saved to figures/.",
@@ -1365,6 +1402,8 @@ const en = {
     conversationTool: "Tool call",
     conversationEmpty: "Waiting for output…",
     conversationSettled: "No output recorded",
+    chat: "New chat",
+    chatHint: "Start a new conversation with this agent",
     promptEditor: {
       aria: "Edit system prompt",
       title: "System Prompt Editor",
@@ -1468,6 +1507,7 @@ const en = {
     messageCount: { one: "{count} message", other: "{count} messages" },
     archived: " · archived",
     loading: "Loading…",
+    agentRoles: "Sub-agents: {names}",
 
     addFavorite: "Add to favorites",
     removeFavorite: "Remove from favorites",

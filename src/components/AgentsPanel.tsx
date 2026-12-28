@@ -1,11 +1,12 @@
 import { useMemo, useState, useEffect } from "react";
 import {
-  listSubAgents, saveSubAgent, deleteSubAgent,
+  listSubAgents, saveSubAgent, deleteSubAgent, listAgentMentions,
   getAgentOrchestration, saveAgentOrchestration,
   probeAgentCli, probeAgentCloud, openAgentsDir, refreshSubAgentIndex,
   getConfig, setModelContextLength,
 } from "../api";
 import type {
+  AgentMention,
   AgentType,
   AgentTranscriptTask,
   CliAgentSettings,
@@ -21,6 +22,7 @@ import {
   faCheck,
   faChevronDown,
   faChevronUp,
+  faCommentDots,
   faFolderOpen,
   faGear,
   faListCheck,
@@ -101,6 +103,14 @@ interface Props {
    * agent, so a re-run replaces the previous transcript instead of stacking.
    */
   agentTranscripts?: Record<string, AgentTranscriptTask>;
+
+  /**
+   * Open a fresh conversation addressed to one sub-agent — the card's "New
+   * chat" action. Only agents the composer's `+agent` popup would offer
+   * (enabled `llm` agents with a system prompt) get the button, because that
+   * roster is what carries the `+token` the new draft is seeded with.
+   */
+  onChatWithAgent: (mention: AgentMention) => void;
 
   /**
    * Chat the panel belongs to. The missions monitor is scoped to one session,
@@ -310,10 +320,18 @@ export function AgentsPanel({
   onToggleAutoPlan,
   agentStatuses,
   agentTranscripts,
+  onChatWithAgent,
   sessionId,
 }: Props) {
   const { t } = useI18n();
   const [agents, setAgents] = useState<SubAgent[]>([]);
+  /**
+   * The `+agent` roster keyed by agent id: the `+token` each card's "New chat"
+   * button seeds, and the proof the agent can be embedded at all (only enabled
+   * `llm` agents with a system prompt are on it). Reloaded whenever the roster
+   * changes, so enabling or editing an agent flips its button with it.
+   */
+  const [mentions, setMentions] = useState<Record<string, AgentMention>>({});
   const [orchestration, setOrchestration] = useState<AgentOrchestration>({
     use_agents: false,
     auto_plan: true,
@@ -390,6 +408,21 @@ export function AgentsPanel({
       .catch(console.error);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // The `+agent` roster follows the agent list: it decides whether a card gets
+  // a "New chat" button and which `+token` that button seeds.
+  useEffect(() => {
+    let cancelled = false;
+    listAgentMentions()
+      .then((list) => {
+        if (cancelled) return;
+        setMentions(Object.fromEntries(list.map((m) => [m.id, m])));
+      })
+      .catch(console.error);
+    return () => {
+      cancelled = true;
+    };
+  }, [agents]);
 
   async function handleRefresh() {
     setRefreshing(true);
@@ -1581,6 +1614,7 @@ export function AgentsPanel({
                 </div>
                 {group.agents.map((agent) => {
                   const st = agentStatuses[agent.id];
+                  const mention = mentions[agent.id];
                   return (
                     <div
                       key={agent.id}
@@ -1646,7 +1680,24 @@ export function AgentsPanel({
                             {t("agents.parseError", { error: agent.parse_error })}
                           </span>
                         )}
-                        <span className="agent-target">{agentTarget(agent)}</span>
+                        <div className="agent-target-row">
+                          <span className="agent-target">{agentTarget(agent)}</span>
+                          {mention && (
+                            <button
+                              type="button"
+                              className="text-btn agent-chat-btn"
+                              title={t("agents.chatHint")}
+                              onClick={(e) => {
+                                // The card toggles the agent on any click.
+                                e.stopPropagation();
+                                onChatWithAgent(mention);
+                              }}
+                            >
+                              <FontAwesomeIcon icon={faCommentDots} />
+                              {t("agents.chat")}
+                            </button>
+                          )}
+                        </div>
                         {st && st.status === "done" && st.summary && (
                           <span className="agent-summary">
                             <FontAwesomeIcon icon={faCheck} />

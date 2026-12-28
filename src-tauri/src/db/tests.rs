@@ -2111,6 +2111,48 @@ fn embedded_roles_copy_to_a_forked_session() {
     assert!(get_embedded_roles(&conn, "other").is_empty());
 }
 
+/// The history sidebar names the roles a conversation embedded, without their
+/// prompts: the list reads `session_meta.embedded_roles` and keeps only id /
+/// name / token. A session with no snapshot — or a malformed one — still
+/// lists, with no roles.
+#[test]
+fn session_list_carries_embedded_role_names() {
+    let conn = test_conn();
+    insert(&conn, "with-role", "user", "q");
+    insert(&conn, "with-role", "assistant", "a");
+    insert(&conn, "plain", "user", "hi");
+    insert(&conn, "broken", "user", "hey");
+
+    let roles = vec![role("a", "secret prompt"), role("b", "another prompt")];
+    set_embedded_roles(&conn, "with-role", &roles).unwrap();
+    conn.execute(
+        "INSERT INTO session_meta (session_id, embedded_roles) VALUES ('broken', 'not json')",
+        [],
+    )
+    .unwrap();
+
+    let sessions = query_history_sessions(&conn, None).unwrap();
+    let by_id = |sid: &str| {
+        sessions
+            .iter()
+            .find(|s| s.session_id == sid)
+            .unwrap_or_else(|| panic!("session {sid} missing from the list"))
+    };
+
+    let listed = by_id("with-role");
+    assert_eq!(
+        listed
+            .roles
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["role-a", "role-b"],
+    );
+    assert_eq!(listed.roles[0].token, "role-a");
+    assert!(by_id("plain").roles.is_empty());
+    assert!(by_id("broken").roles.is_empty());
+}
+
 #[test]
 fn conversation_model_freezes_and_survives_meta_updates() {
     let conn = test_conn();
@@ -2145,6 +2187,57 @@ fn conversation_model_freezes_and_survives_meta_updates() {
     assert_eq!(get_session_model(&conn, "fork").as_deref(), Some("model-b"));
     copy_session_model(&conn, "plain", "other").unwrap();
     assert_eq!(get_session_model(&conn, "other"), None);
+}
+
+/// Plan mode is a per-conversation flag in `session_meta.plan_mode`: off by
+/// default, written by the composer's switch, and untouched by everything else
+/// that updates the meta row.
+#[test]
+fn session_plan_mode_defaults_off_and_round_trips() {
+    // `open_memory_db` runs the real schema, lazy ALTER included — this is the
+    // upgrade path an existing database takes.
+    let conn = open_memory_db().unwrap();
+
+    // A session that never set it (or predates the column) reads as off.
+    assert!(!get_session_plan_mode(&conn, "s"));
+
+    assert!(set_session_plan_mode(&conn, "s", true).unwrap());
+    assert!(get_session_plan_mode(&conn, "s"));
+
+    // Switching must not disturb the rest of the meta row.
+    conn.execute(
+        "UPDATE session_meta SET title = 'kept', favorite = 1 WHERE session_id = 's'",
+        [],
+    )
+    .unwrap();
+    assert!(!set_session_plan_mode(&conn, "s", false).unwrap());
+    assert!(!get_session_plan_mode(&conn, "s"));
+    let (title, favorite): (String, i64) = conn
+        .query_row(
+            "SELECT title, favorite FROM session_meta WHERE session_id = 's'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(title, "kept");
+    assert_eq!(favorite, 1);
+
+    // Another session is untouched.
+    assert!(!get_session_plan_mode(&conn, "other"));
+}
+
+/// A fork continues the same planning conversation: it inherits the switch (and
+/// the plan file copy hangs off the same `fork_session` step, outside SQL).
+#[test]
+fn fork_copies_plan_mode() {
+    let conn = open_memory_db().unwrap();
+    set_session_plan_mode(&conn, "source", true).unwrap();
+    copy_plan_mode(&conn, "source", "fork").unwrap();
+    assert!(get_session_plan_mode(&conn, "fork"));
+
+    // Copying a session without the mode leaves the target off.
+    copy_plan_mode(&conn, "plain", "other").unwrap();
+    assert!(!get_session_plan_mode(&conn, "other"));
 }
 
 /// The composer `#` sub-workspace is written once and read back untouched by

@@ -108,6 +108,20 @@ export interface AppConfig {
    * `AppConfig::mcp_description_max_chars`.
    */
   mcp_description_max_chars?: number | null;
+  /**
+   * Context lines around each change in the unified diff sent back to the
+   * model after the user edits the plan file in plan mode (Settings →
+   * Advanced). Missing / `null` = 3 (the default); the backend clamps it to
+   * 1–12. Backend: `AppConfig::plan_diff_context_lines`.
+   */
+  plan_diff_context_lines?: number | null;
+  /**
+   * Character cap on that plan-edit diff; the tail tells the model to read
+   * the plan file when it bites (Settings → Advanced). Missing / `null` =
+   * 12000 (the default); `0` = uncapped. Backend:
+   * `AppConfig::plan_feedback_max_chars`.
+   */
+  plan_feedback_max_chars?: number | null;
   system_message?: string;
   /**
    * Human-tone layer ("voice"): a short block of style rules appended to the

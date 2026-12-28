@@ -2,10 +2,11 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, laz
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, onPluginUi, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, requestTurnStopSummary, loadSessionMessages, loadSessionMessagePage, getActiveTodoList, newTurnId, listWorkspaceDirs, createWorkspaceFolder, getSessionSubWorkspace, getSessionEmbeddedRoles, listPlugins, onPluginState, openWebTarget, openWorkspaceTarget } from "./api";
+import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, onPluginUi, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, requestTurnStopSummary, loadSessionMessages, loadSessionMessagePage, getActiveTodoList, newTurnId, listWorkspaceDirs, createWorkspaceFolder, getSessionSubWorkspace, getSessionEmbeddedRoles, listPlugins, onPluginState, openWebTarget, openWorkspaceTarget, getPlan, getSessionPlanMode, setSessionPlanMode, planSaveEdit } from "./api";
 import type { SessionActivityView } from "./api";
 import { getReviewQueueCount } from "./api/evolution";
-import type { EmbeddedRole } from "./types";
+import type { EmbeddedRole, PlanView, PlanUpdated } from "./types";
+import type { PlanSubmitResult } from "./components/PlanReviewModal";
 import { applyChatBackground, applyGlassEffect, applyTheme } from "./utils/theme";
 import { shouldCreateNewSessionForVoice } from "./utils/voiceDictation";
 import { isStartupMaintenanceBusy, useStartupVeil } from "./hooks/useStartupVeil";
@@ -47,6 +48,7 @@ import {
   type InitiativeState,
 } from "./initiative";
 import { ResumeStrip } from "./components/ResumeStrip";
+import { TurnContextStrip } from "./components/TurnContextStrip";
 import { ConfirmGate } from "./components/ConfirmGate";
 import { TodoAskPanel } from "./components/TodoAskPanel";
 import { Dropdown } from "./components/Dropdown";
@@ -154,6 +156,7 @@ import {
   subWorkspaceTokenInsertion,
 } from "./subWorkspaceMention";
 import type { SubWorkspaceOption } from "./subWorkspaceMention";
+import { composerContextValues, hasComposerContext } from "./composerStatus";
 import { isGenerationStopped, normalizeLocale, t, useI18n } from "./i18n";
 import { formatCountdown, formatFireAt } from "./utils/time";
 import { reasoningDepthSupport } from "./utils/modelMetadata";
@@ -169,6 +172,7 @@ import {
 import {
   FontAwesomeIcon,
   faBrain,
+  faListCheck,
   faPaperclip,
   faPenToSquare,
   faPrint,
@@ -319,6 +323,9 @@ const ChatMessage = lazy(() =>
 );
 const ToolCallGroup = lazy(() =>
   import("./components/ToolCallGroup").then((m) => ({ default: m.ToolCallGroup })),
+);
+const PlanReviewModal = lazy(() =>
+  import("./components/PlanReviewModal").then((m) => ({ default: m.PlanReviewModal })),
 );
 
 /**
@@ -807,9 +814,8 @@ export default function App() {
   const [pinnedSubWorkspace, setPinnedSubWorkspace] = useState("");
   /**
    * The `+agent` roles embedded into this conversation (the snapshot its first
-   * send froze). The transcript states them above the thinking card of the
-   * current turn's answer, so a reopened conversation reads them back instead
-   * of keeping the composer's `+token`s.
+   * send froze). The composer's status bar states them, so a reopened
+   * conversation reads them back instead of keeping the composer's `+token`s.
    */
   const [sessionRoles, setSessionRoles] = useState<EmbeddedRole[]>([]);
   const subWorkspaceListFailed = useCallback(
@@ -1363,6 +1369,13 @@ export default function App() {
    *  made in: the auto-send only fires inside that chat, so a prompt queued
    *  before a session switch can never be posted into another conversation. */
   const [pendingAutoPrompts, setPendingAutoPrompts] = useState<PendingAutoPrompt[]>([]);
+  // ── Plan mode (per-conversation, read-only planning) ─────────────────────
+  /** The visible conversation's switch (`session_meta.plan_mode`). */
+  const [planMode, setPlanMode] = useState(false);
+  /** The plan file summary behind the strip above the composer. */
+  const [planView, setPlanView] = useState<PlanView | null>(null);
+  /** The plan review overlay: the snapshot it opened with (`null` = closed). */
+  const [planReview, setPlanReview] = useState<PlanView | null>(null);
   /** Injections accepted by the running turn that have not reached a request
    *  yet, shown as queued chips above the input. */
   const [pendingInjections, setPendingInjections] = useState<ChatInjection[]>([]);
@@ -3231,6 +3244,184 @@ export default function App() {
     };
   }, [sessionId]);
 
+  // ── Plan mode: the conversation's switch and its plan file ───────────────
+  // Both are per-conversation state (`session_meta.plan_mode` +
+  // `.data/plans/<session>.md`), so a switch reads them afresh and leaves the
+  // overlay of the previous conversation behind.
+  useEffect(() => {
+    let cancelled = false;
+    // Drop the previous conversation's mode / strip at once: the fetch below
+    // answers for the new one, and until it does the old plan must not linger.
+    setPlanMode(false);
+    setPlanView(null);
+    setPlanReview(null);
+    void getSessionPlanMode(sessionId)
+      .then((on) => {
+        if (!cancelled) setPlanMode(on);
+      })
+      .catch(() => {
+        // A missing answer only means the conversation keeps the mode off.
+      });
+    void getPlan(sessionId)
+      .then((view) => {
+        if (!cancelled) setPlanView(view);
+      })
+      .catch(() => {
+        // A missing answer only means no plan strip.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId]);
+
+  // The plan file changes while a turn runs (the model calls `plan`) or when
+  // a background turn settles in this conversation: refetch on the same
+  // signals the transcript uses. The overlay keeps its own snapshot — a
+  // backend update never rewrites what the user is typing.
+  useEffect(() => {
+    if (streaming) return;
+    let cancelled = false;
+    void getPlan(sessionId)
+      .then((view) => {
+        if (!cancelled) setPlanView(view);
+      })
+      .catch(() => {
+        // Keep the last known summary.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, streaming, driversVersion]);
+
+  useEffect(() => {
+    const unlisten = listen<PlanUpdated>("plan-updated", (event) => {
+      const payload = event.payload;
+      if (!payload || payload.session_id !== sessionIdRef.current) return;
+      setPlanView((prev) =>
+        prev &&
+        prev.path === payload.path &&
+        prev.revision === payload.revision &&
+        prev.lines === payload.lines &&
+        prev.updated_at_ms === payload.updated_at_ms
+          ? prev
+          : {
+              path: payload.path,
+              // The summary refreshes on the next `getPlan`; until then keep
+              // the content this window already showed (never blank the editor).
+              content: prev?.path === payload.path ? prev.content : "",
+              revision: payload.revision,
+              lines: payload.lines,
+              updated_at_ms: payload.updated_at_ms,
+            },
+      );
+      void getPlan(payload.session_id)
+        .then((view) => {
+          if (view) setPlanView(view);
+        })
+        .catch(() => {
+          // The summary from the event is enough for the strip.
+        });
+    });
+    return () => {
+      void unlisten.then((fn) => fn());
+    };
+  }, []);
+
+  /**
+   * Flip plan mode for the visible conversation. The backend is the source of
+   * truth (it answers the stored value); the local flip is optimistic, so the
+   * button reacts on press, and reverts if the store refuses. A switch only
+   * affects the *next* turn — the running turn keeps its frozen config.
+   */
+  const handleTogglePlanMode = useCallback(async () => {
+    const next = !planMode;
+    setPlanMode(next);
+    try {
+      const stored = await setSessionPlanMode(sessionId, next);
+      setPlanMode(stored);
+    } catch (err) {
+      setPlanMode(!next);
+      setError(`Plan mode: ${String(err)}`);
+    }
+  }, [planMode, sessionId, setError]);
+
+  /** Open the review overlay on the freshest copy of the plan file. */
+  const handleOpenPlan = useCallback(async () => {
+    try {
+      const view = (await getPlan(sessionId)) ?? planView;
+      if (!view) return;
+      setPlanView(view);
+      setPlanReview(view);
+    } catch (err) {
+      setError(String(err));
+    }
+  }, [sessionId, planView, setError]);
+
+  /**
+   * The overlay's "submit edit & feedback": save the edited file, then send
+   * the unified diff back as the next user message (through the same
+   * auto-prompt queue a fired timer uses, so it waits for the turn to settle).
+   * Plan mode stays on — the model answers with a revised plan.
+   */
+  const handlePlanSubmit = useCallback(
+    async (content: string): Promise<PlanSubmitResult> => {
+      try {
+        const outcome = await planSaveEdit(sessionId, content);
+        const view = await getPlan(sessionId).catch(() => null);
+        if (view) setPlanView(view);
+        if (!outcome.changed || !outcome.diff) return { kind: "unchanged" };
+        setPlanReview(null);
+        setPendingAutoPrompts((prev) => [
+          ...prev,
+          {
+            text: t("app.planMode.feedbackMessage", {
+              path: outcome.path,
+              revision: outcome.revision,
+              diff: outcome.diff as string,
+            }),
+            session_id: sessionId,
+          },
+        ]);
+        return { kind: "sent" };
+      } catch (err) {
+        return { kind: "error", message: String(err) };
+      }
+    },
+    [sessionId, t],
+  );
+
+  /**
+   * The overlay's "start implementation": save any pending edit, leave plan
+   * mode (so the next turn's frozen config carries the full tool set again)
+   * and send the go-ahead prompt.
+   */
+  const handlePlanImplement = useCallback(
+    async (content: string): Promise<PlanSubmitResult> => {
+      try {
+        const outcome = await planSaveEdit(sessionId, content);
+        const view = await getPlan(sessionId).catch(() => null);
+        if (view) setPlanView(view);
+        await setSessionPlanMode(sessionId, false);
+        setPlanMode(false);
+        setPlanReview(null);
+        setPendingAutoPrompts((prev) => [
+          ...prev,
+          {
+            text: t("app.planMode.implementPrompt", {
+              path: outcome.path,
+              revision: outcome.revision,
+            }),
+            session_id: sessionId,
+          },
+        ]);
+        return { kind: "sent" };
+      } catch (err) {
+        return { kind: "error", message: String(err) };
+      }
+    },
+    [sessionId, t],
+  );
+
   /**
    * Answer the pending approval. The backend matches the request id to its one
    * blocked tool call and ignores a stale id, so a late answer cannot approve
@@ -4986,7 +5177,7 @@ export default function App() {
     if (subWorkspaceForSend) setPinnedSubWorkspace(subWorkspaceForSend);
     if (embeddedAgentIds && embeddedAgentIds.length > 0) {
       // The backend freezes the roles on this send; mirror them here so the
-      // strip above the answer is already right on the first turn — the
+      // status bar above the field is already right on the first turn — the
       // per-session fetch ran before the snapshot existed.
       setSessionRoles(
         embeddedAgents
@@ -6365,6 +6556,28 @@ export default function App() {
     }
     resetConversation();
   }
+  /**
+   * Start a fresh conversation addressed to one sub-agent: the composer's
+   * `+agent` popup, minus the typing. The `+token` is seeded in the new
+   * session's draft and the agent rides in `embeddedAgents`, so the first send
+   * freezes the role snapshot exactly like a typed mention would.
+   */
+  async function handleChatWithAgent(mention: AgentMentionOption) {
+    const beforeId = sessionIdRef.current;
+    await clearChat();
+    // Handoff can be refused (no turn id); the user was already told why and
+    // the current conversation stays as it is.
+    if (sessionIdRef.current === beforeId) return;
+    const text = `+${mention.token} `;
+    setInput(text);
+    setEmbeddedAgents([mention]);
+    closeSidebar();
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      el?.focus();
+      el?.setSelectionRange(text.length, text.length);
+    });
+  }
   async function handleStartVoice() {
     if (voiceMode || voiceStartingRef.current || !voiceInputEnabled) return;
     voiceStartingRef.current = true;
@@ -6892,24 +7105,40 @@ export default function App() {
   }, [slashSkills, skillStatus]);
 
   /**
-   * The `/skill` names each message invoked. A user message carries its own
-   * tokens; the reply that follows carries the same names so its turn-context
-   * strip can list them. Read once per transcript commit — parsing every body
-   * on every render would walk the whole conversation on each streamed token.
+   * The `/skill` names each user message invoked, so its bubble can hide them.
+   * Read once per transcript commit — parsing every body on every render would
+   * walk the whole conversation on each streamed token.
    */
   const turnSkillsByMessage = useMemo(() => {
     const skills = new Map<string, string[]>();
-    let pending: string[] = [];
     for (const m of messages) {
       if (m.role === "user") {
-        pending = skillTokensIn(contentToText(m.content), knownSkillNames);
-        skills.set(m.id, pending);
-      } else if (m.role === "assistant") {
-        skills.set(m.id, pending);
+        skills.set(m.id, skillTokensIn(contentToText(m.content), knownSkillNames));
       }
     }
     return skills;
   }, [messages, knownSkillNames]);
+
+  /**
+   * What the composer's status bar states: the `#` folder this conversation
+   * works in, the `+agent` roles and the `/skill` names the draft invokes, in
+   * the pickers' own glyphs. `composerStatus.ts` reads the same rules the send
+   * path does, so the bar never promises a choice the turn would not carry;
+   * the frozen values take over as soon as the first send clears the draft, so
+   * the bar never blinks empty between a send and the next draft.
+   */
+  const composerContext = useMemo(
+    () =>
+      composerContextValues({
+        draft: input,
+        pinnedSubWorkspace,
+        embeddedAgents,
+        sessionRoles,
+        hasReply: messages.some((m) => m.role === "assistant"),
+        knownSkills: knownSkillNames,
+      }),
+    [input, pinnedSubWorkspace, embeddedAgents, sessionRoles, messages, knownSkillNames],
+  );
 
   // ─── Composer `+agent` mentions ───────────────────────────────────────────
 
@@ -7560,6 +7789,20 @@ export default function App() {
           </div>
         </Portal>
       )}
+      {/* Plan review overlay: the plan file in a masked modal, editable, with
+          the feedback send and the implement go-ahead. Lazy like the other
+          panels — the Markdown preview only rides in when it opens. */}
+      {planReview && (
+        <Suspense fallback={null}>
+          <PlanReviewModal
+            view={planReview}
+            busy={composerBusy}
+            onSubmit={handlePlanSubmit}
+            onImplement={handlePlanImplement}
+            onClose={() => setPlanReview(null)}
+          />
+        </Suspense>
+      )}
       {/* Update dialog — layered above the chat so a sidebar can stay open */}
       {updatePanelOpen && (
         <Portal>
@@ -7761,6 +8004,7 @@ export default function App() {
                 onToggleAutoPlan={setAutoPlanEnabled}
                 agentStatuses={agentStatuses}
                 agentTranscripts={panelAgentTranscripts}
+                onChatWithAgent={handleChatWithAgent}
                 sessionId={sessionId}
               />
               </SidebarPanel>
@@ -8009,10 +8253,8 @@ export default function App() {
                 // every message gets its own boundary.
                 <ChatMessageBoundary key={m.id}>
                   {/* The composer's `#` folder, `+` roles and `/` skills are
-                      hidden in the user bubble and stated once, in the strip
-                      above the thinking card of the current turn's answer — the
-                      same "newest assistant row" rule the todo panel and the
-                      background group follow. */}
+                      hidden in the user bubble; the composer's status bar is
+                      where the conversation's choices are stated now. */}
                   <ChatMessage
                     message={m}
                     showRetry={retryable}
@@ -8036,19 +8278,13 @@ export default function App() {
                     todoActive={m.role === "assistant" && m.id === todoMessageId}
                     todosEnabled={todosToolEnabled}
                     subWorkspace={
-                      m.role === "user" || m.id === todoMessageId
+                      m.role === "user"
                         ? subWorkspaceScope || undefined
                         : undefined
                     }
-                    turnRoles={
-                      m.role === "user" || m.id === todoMessageId
-                        ? sessionRoles
-                        : undefined
-                    }
+                    turnRoles={m.role === "user" ? sessionRoles : undefined}
                     turnSkills={
-                      m.role === "user" || m.id === todoMessageId
-                        ? turnSkillsByMessage.get(m.id)
-                        : undefined
+                      m.role === "user" ? turnSkillsByMessage.get(m.id) : undefined
                     }
                   />
                 </ChatMessageBoundary>
@@ -8112,6 +8348,28 @@ export default function App() {
               onResume={handleResume}
               onDismiss={() => setResumeDismissed(resumeKey)}
             />
+          )}
+          {/* Plan mode's plan file: one hairline row above the composer, the
+              same recipe as the resume strip. It stays after plan mode ends so
+              the finished plan can still be reopened and read. */}
+          {planView && !planReview && (
+            <div className="plan-strip" role="status">
+              <span className="plan-strip-text" title={planView.path}>
+                {t("app.planMode.strip", {
+                  revision: planView.revision,
+                  lines: planView.lines,
+                })}
+              </span>
+              <div className="plan-strip-actions">
+                <button
+                  type="button"
+                  className="plan-strip-btn"
+                  onClick={() => void handleOpenPlan()}
+                >
+                  {t("app.planMode.open")}
+                </button>
+              </div>
+            </div>
           )}
           {timers.length > 0 && (
             <div className="timer-bar" role="status" aria-live="polite">
@@ -8183,18 +8441,36 @@ export default function App() {
               </span>
             </div>
           )}
-          {pendingInjections.length > 0 && (
-            <div className="injection-bar" role="status" aria-live="polite">
-              <span className="injection-bar-title">
-                <FontAwesomeIcon icon={faPenToSquare} />
-                {t("app.injections.title")}
-              </span>
-              {pendingInjections.map((item) => (
-                <span key={item.id} className="injection-chip" title={item.text}>
-                  <span className="injection-chip-text">{item.text}</span>
-                  <span className="injection-chip-state">{t("app.injections.queued")}</span>
-                </span>
-              ))}
+          {/* The composer's status bar: one quiet row above the field that
+              states what the composer is set to — the `#` folder the
+              conversation works in, the `+agent` roles and the `/skill` names
+              the draft invokes, in the pickers' own glyphs — and carries the
+              mid-turn injections waiting for the running turn's next request.
+              Nothing in the tree when it has nothing to state, so a composer
+              with no choices and nothing queued keeps its old height. */}
+          {(hasComposerContext(composerContext) || pendingInjections.length > 0) && (
+            <div className="composer-statusbar">
+              <TurnContextStrip
+                subWorkspace={composerContext.subWorkspace}
+                roles={composerContext.roles}
+                skills={composerContext.skills}
+              />
+              {pendingInjections.length > 0 && (
+                <div className="injection-bar" role="status" aria-live="polite">
+                  <span className="injection-bar-title">
+                    <FontAwesomeIcon icon={faPenToSquare} />
+                    {t("app.injections.title")}
+                  </span>
+                  {pendingInjections.map((item) => (
+                    <span key={item.id} className="injection-chip" title={item.text}>
+                      <span className="injection-chip-text">{item.text}</span>
+                      <span className="injection-chip-state">
+                        {t("app.injections.queued")}
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           )}
           {/* Dragging a file in from the OS: say what is about to happen. The
@@ -8361,6 +8637,19 @@ export default function App() {
               layout={!reducedMotion}
               transition={{ duration: 0.18, ease: [0.25, 1, 0.5, 1] }}
             >
+              {/* Plan mode: per-conversation, read-only planning. Toggling
+                  mid-turn is allowed — the running turn keeps its frozen
+                  config, the next one picks the new mode up. */}
+              <button
+                type="button"
+                className={`composer-plan-toggle${planMode ? " active" : ""}`}
+                aria-pressed={planMode}
+                title={t("app.planMode.toggleTitle")}
+                onClick={() => void handleTogglePlanMode()}
+              >
+                <FontAwesomeIcon icon={faListCheck} aria-hidden="true" />
+                <span>{t("app.planMode.toggle")}</span>
+              </button>
               <ModelSelect
                 // A restored model can be missing from the catalogue (Settings
                 // edited it away); offering it keeps the trigger labelled
