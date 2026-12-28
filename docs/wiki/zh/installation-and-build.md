@@ -55,8 +55,11 @@ Debian/Ubuntu：
 ```bash
 sudo apt update
 sudo apt install -y build-essential curl wget file libssl-dev \
-  libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+  libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+  libasound2-dev
 ```
+
+`libasound2-dev` 提供本地语音采集（`cpal`）所链接的 ALSA 头文件。
 
 ### 安装依赖
 

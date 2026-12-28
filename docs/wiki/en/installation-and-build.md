@@ -55,8 +55,11 @@ On Debian/Ubuntu:
 ```bash
 sudo apt update
 sudo apt install -y build-essential curl wget file libssl-dev \
-  libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+  libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+  libasound2-dev
 ```
+
+`libasound2-dev` supplies the ALSA headers the local voice capture (`cpal`) links against.
 
 ### Install dependencies
 
