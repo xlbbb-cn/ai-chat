@@ -2108,10 +2108,12 @@ body {
    edge. Rounded all round, hairline all round, shaded all round. The palette
    wash is laid out at viewport width from the window's right edge, so Cream's
    gradient runs continuously beside the transcript instead of restarting
-   inside a 400px box. */
+   inside the dock. The width is a percentage of the transcript (its containing
+   block), 30–80, dragged from the left edge; App.tsx passes the live value
+   inline, this is the fallback. */
 .right-panel {
   --dock-inset: 12px;
-  width: 400px;
+  width: 32%;
   position: absolute;
   top: var(--dock-inset);
   right: var(--dock-inset);

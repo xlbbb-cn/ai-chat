@@ -169,3 +169,30 @@ export function formatPayload(text: string): string {
 
   return layout(trimmed);
 }
+
+/** What one line of a unified diff is, so the inspector can colour it. */
+export type DiffLineKind = "file" | "hunk" | "add" | "del" | "context";
+
+export interface DiffLine {
+  kind: DiffLineKind;
+  text: string;
+}
+
+/**
+ * Split a unified diff into its lines and name each one.
+ *
+ * The leading sign is the whole rule: `--- `/`+++ ` name a file, `@@` opens a
+ * hunk, `+` adds and `-` removes, anything else is context. Nothing is
+ * validated — the text is whatever the model or the diff tool wrote, and a
+ * line that does not open like one of those is context rather than a guess.
+ */
+export function diffLines(text: string): DiffLine[] {
+  return text.split("\n").map((line) => {
+    let kind: DiffLineKind = "context";
+    if (line.startsWith("--- ") || line.startsWith("+++ ")) kind = "file";
+    else if (line.startsWith("@@")) kind = "hunk";
+    else if (line.startsWith("+")) kind = "add";
+    else if (line.startsWith("-")) kind = "del";
+    return { kind, text: line };
+  });
+}

@@ -55,6 +55,9 @@ src/                       # React 19 + TS frontend
                            # argument / result laid out one member per line with
                            # its `\n` escapes decoded, tolerant of the clip the
                            # backend marks with an ellipsis; pure, unit-tested
+  utils/inspectorWidth.ts  # the right dock's width, 30–80 % of the message area:
+                           # the localStorage key, the clamped read and write, the
+                           # default; pure, tested in inspectorWidth.test.ts
   subWorkspaceMention.ts   # composer `#folder` token: detector, ranking, the
                            #   "new folder" validity rule, token strip/read;
                            #   pure, tested in `subWorkspaceMention.test.ts`

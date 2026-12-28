@@ -162,6 +162,11 @@ import { exportHtmlAsPdf } from "./utils/pdfExport";
 import { preloadKatex } from "./utils/markdownMath";
 import { contentToText } from "./utils/messageMarkdown";
 import {
+  clampInspectorWidth,
+  readInspectorWidth,
+  saveInspectorWidth,
+} from "./utils/inspectorWidth";
+import {
   FontAwesomeIcon,
   faBrain,
   faPaperclip,
@@ -700,6 +705,12 @@ export default function App() {
     }
     return snapshot;
   }, [inspector, messages]);
+  /**
+   * The right dock's width as a percentage of the message area (30–80).
+   * Dragged from the dock's left edge and remembered in localStorage, so a
+   * panel reopened later comes back the width it was left at.
+   */
+  const [inspectorWidth, setInspectorWidth] = useState(readInspectorWidth);
   const [input, setInput] = useState("");
   /**
    * The composer switches to its expanded, framed layout once the text wraps
@@ -6289,6 +6300,13 @@ export default function App() {
 
   const closeInspector = useCallback(() => setInspector(null), []);
 
+  /** Commit a width dragged (or nudged) on the dock's left edge. */
+  const handleInspectorResize = useCallback((pct: number) => {
+    const next = clampInspectorWidth(pct);
+    setInspectorWidth(next);
+    saveInspectorWidth(next);
+  }, []);
+
   /**
    * One stable `onInspect` per message, cached by id.
    *
@@ -8048,6 +8066,7 @@ export default function App() {
                 key="inspector"
                 className="right-panel"
                 aria-label={t("inspector.title")}
+                style={{ width: `${inspectorWidth}%` }}
                 initial={reducedMotion ? false : RIGHT_PANEL_HIDDEN}
                 animate={SIDEBAR_SHOWN}
                 exit={RIGHT_PANEL_HIDDEN}
@@ -8056,7 +8075,12 @@ export default function App() {
                 // closes the left dock — the two docks are independent.
                 onClick={(event) => event.stopPropagation()}
               >
-              <InspectorPanel entry={inspectedEntry} onClose={closeInspector} />
+              <InspectorPanel
+                entry={inspectedEntry}
+                width={inspectorWidth}
+                onResize={handleInspectorResize}
+                onClose={closeInspector}
+              />
               </motion.aside>
             )}
           </AnimatePresence>

@@ -1,10 +1,19 @@
 import { memo, useEffect } from "react";
+import type {
+  KeyboardEvent as ReactKeyboardEvent,
+  PointerEvent as ReactPointerEvent,
+} from "react";
 import type { ToolCallEntry } from "../types";
 import { useI18n, type MessageKey } from "../i18n";
 import { FontAwesomeIcon, faAnglesRight } from "../icons";
 import { toolKind, toolKindLabelKey } from "../toolKinds";
 import { formatDuration } from "../utils/format";
-import { formatPayload } from "../utils/payloadFormat";
+import {
+  clampInspectorWidth,
+  INSPECTOR_WIDTH_MAX,
+  INSPECTOR_WIDTH_MIN,
+} from "../utils/inspectorWidth";
+import { diffLines, formatPayload } from "../utils/payloadFormat";
 import "./InspectorPanel.css";
 
 interface Props {
@@ -15,6 +24,13 @@ interface Props {
    */
   entry: ToolCallEntry;
   onClose: () => void;
+  /**
+   * The dock's width as a percentage of the message area (30–80). The caller
+   * owns it, so it outlives the panel being closed; the drag strip reports a
+   * value and the caller clamps, remembers and passes it back.
+   */
+  width: number;
+  onResize: (pct: number) => void;
 }
 
 /**
@@ -47,9 +63,15 @@ const CONTENT_LABELS: Record<string, MessageKey> = {
  * the diff a `diff` produced — shown under the action's own name, as the text
  * it is rather than as a JSON-escaped argument.
  *
+ * A patch / diff is a unified diff and is laid out line by line, the leading
+ * sign deciding the colour.
+ *
+ * The dock's left edge is the resize strip (`role="separator"`): dragging it
+ * moves the panel's width, and the keyboard walks it in steps.
+ *
  * No React outside this file: the panel is a plain reader of `ToolCallEntry`.
  */
-function InspectorPanelRow({ entry, onClose }: Props) {
+function InspectorPanelRow({ entry, onClose, width, onResize }: Props) {
   const { t } = useI18n();
 
   // Escape closes it, like every dialog in the app does. The row that opened
@@ -62,6 +84,79 @@ function InspectorPanelRow({ entry, onClose }: Props) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
+
+  /**
+   * Drag the dock's left edge. The move handler writes the width straight to
+   * the panel element: a React update per pointer move would re-render the
+   * transcript, which already re-renders on every streamed token. The value is
+   * committed once, on release.
+   */
+  function onResizePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    const handle = event.currentTarget;
+    const panel = handle.closest<HTMLElement>(".right-panel");
+    const region = handle.closest<HTMLElement>(".transcript-region");
+    if (!panel || !region) return;
+    // Bind the narrowing: the move / stop closures below run after this frame.
+    const dock = panel;
+    event.preventDefault();
+    const regionWidth = region.getBoundingClientRect().width;
+    // The panel's right edge is fixed (the dock's inset); the pointer moves
+    // its left edge, so the width is that edge's distance from the right one.
+    const rightEdge = dock.getBoundingClientRect().right;
+    let next = width;
+
+    function move(moveEvent: PointerEvent) {
+      next = clampInspectorWidth(((rightEdge - moveEvent.clientX) / regionWidth) * 100);
+      dock.style.width = `${next}%`;
+      handle.setAttribute("aria-valuenow", String(Math.round(next)));
+    }
+    function stop() {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+      handle.classList.remove("is-dragging");
+      // The edge travels under the pointer: keep the resize cursor and stop
+      // the transcript text being selected on the way.
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      onResize(next);
+    }
+
+    handle.classList.add("is-dragging");
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+  }
+
+  /**
+   * The same edge from the keyboard: ← widens (the edge moves left), → narrows,
+   * Home / End jump to the ends of the range, Shift takes bigger steps.
+   */
+  function onResizeKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const step = event.shiftKey ? 10 : 2;
+    let next: number;
+    switch (event.key) {
+      case "ArrowLeft":
+        next = width + step;
+        break;
+      case "ArrowRight":
+        next = width - step;
+        break;
+      case "Home":
+        next = INSPECTOR_WIDTH_MIN;
+        break;
+      case "End":
+        next = INSPECTOR_WIDTH_MAX;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    onResize(clampInspectorWidth(next));
+  }
 
   const { kind, icon } = toolKind(entry.tool, entry.action, entry.kind);
   const outcome = entry.outcome;
@@ -82,9 +177,29 @@ function InspectorPanelRow({ entry, onClose }: Props) {
   const contentLabel =
     entry.tool === "file_actions" ? CONTENT_LABELS[entry.action ?? ""] : undefined;
   const hasContent = content !== "" && contentLabel !== undefined;
+  // A patch — and a diff's result — is a unified diff: the lines are rendered
+  // one by one so the leading sign can colour the line. Other file text stays
+  // as the text it is.
+  const isDiff =
+    entry.tool === "file_actions" && (entry.action === "patch" || entry.action === "diff");
 
   return (
     <>
+      {/* The dock's left edge: a transparent strip that spans the height and
+          reports where the edge was dragged to. It only shows a hairline while
+          it is being used (hover, focus or the drag itself). */}
+      <div
+        className="inspector-resize"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={t("inspector.resize")}
+        aria-valuemin={INSPECTOR_WIDTH_MIN}
+        aria-valuemax={INSPECTOR_WIDTH_MAX}
+        aria-valuenow={Math.round(width)}
+        tabIndex={0}
+        onPointerDown={onResizePointerDown}
+        onKeyDown={onResizeKeyDown}
+      />
       <div className="panel-header">
         <h2>{t("inspector.title")}</h2>
         <button
@@ -114,7 +229,20 @@ function InspectorPanelRow({ entry, onClose }: Props) {
         {content && contentLabel && (
           <section className="inspector-section">
             <h3 className="inspector-section-title">{t(contentLabel)}</h3>
-            <pre className="inspector-pre">{content}</pre>
+            <pre className={isDiff ? "inspector-pre inspector-pre--diff" : "inspector-pre"}>
+              {isDiff ? (
+                diffLines(content).map((line, index) => (
+                  <span
+                    key={index}
+                    className={`inspector-diff-line inspector-diff-line--${line.kind}`}
+                  >
+                    {line.text === "" ? " " : line.text}
+                  </span>
+                ))
+              ) : (
+                content
+              )}
+            </pre>
             {content.endsWith("…") && (
               <p className="inspector-note">{t("inspector.truncated")}</p>
             )}

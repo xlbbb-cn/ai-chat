@@ -3197,7 +3197,7 @@ do and what came back.
 
 | Spec says | Here, and why |
 |---|---|
-| a panel to the right of the transcript | **a floating card inside it, not a second window edge**: the same 400px opaque sheet as `.sidebar`, but `position: absolute` with a 12px margin off the toolbar above, the window's right edge and the input area below (`--dock-inset`), so it reads as a panel laid over the transcript. Rounded all round (`--r-sm`), one `1px --c-border` hairline all round (no `::after` clip-path), `--shadow-dock` (`0 6px 24px var(--c-panel-shade)`) all round — the same hand as `--shadow-side`. The palette wash is pinned at viewport width from the window's right edge (`background-position: calc(100% + 12px) top`), so Cream's gradient stays continuous across the margin |
+| a panel to the right of the transcript | **a floating card inside it, not a second window edge**: the same opaque sheet as `.sidebar`, but `position: absolute` with a 12px margin off the toolbar above, the window's right edge and the input area below (`--dock-inset`), so it reads as a panel laid over the transcript. Rounded all round (`--r-sm`), one `1px --c-border` hairline all round (no `::after` clip-path), `--shadow-dock` (`0 6px 24px var(--c-panel-shade)`) all round — the same hand as `--shadow-side`. The palette wash is pinned at viewport width from the window's right edge (`background-position: calc(100% + 12px) top`), so Cream's gradient stays continuous across the margin |
 | the height of the window | **refused.** It lives inside `.transcript-region` — a `position: relative` wrapper around `.messages` alone — and is `position: absolute; top/right/bottom: 0`. Its height is the message area by construction: the toolbar above and the composer below are never covered, and no banner height has to be measured |
 | a second entrance animation | **refused.** The same `SIDEBAR_SPRING` and the same 20px glide, mirrored (`RIGHT_PANEL_HIDDEN` = `x: 20`); `prefers-reduced-motion` still swaps in 0ms |
 | click the row to inspect it | the expanded tool row becomes a target (`cursor: pointer`, `--c-hover`, focus ring `1px --c-accent-text`); its own controls — the output expander, the cancel button — stop the click. The inspected row carries `--c-accent-soft`, the fill a selected sidebar row uses, and **no** accent bar: the row is not a selection, it is what the panel beside the transcript is describing |
@@ -3394,6 +3394,18 @@ dark `--c-muted` 5.67–6.41, `--c-accent-text` 5.03–5.69, `--c-success` 5.50�
 `python scripts/kind-ink-check.py` re-reads `--c-card-tool` itself and still
 passes: light default tool card `#EEF3FA` (lowest kind ink 4.32, was 4.82 on
 the white surface), dark default `#162034` (lowest 6.77), every ΔE unchanged.
+
+## PATCH v2.7 — the dock resizes, the diff reads
+
+The dock's width is no longer a constant: it is a fraction of the message area,
+dragged from its own left edge, and a unified diff it shows is read line by
+line.
+
+| Spec says | Here, and why |
+|---|---|
+| a fixed 400px panel | **superseded.** The width is a percentage of the transcript (the panel's containing block — `.transcript-region`) between **30 and 80**, default **32** (≈ the old 400px at a 1250px transcript), remembered in `localStorage` under `ai-chat.inspector-width` and clamped on both read and write (`src/utils/inspectorWidth.ts`). `App.tsx` passes it inline as a `width` percentage; `.right-panel`'s `32%` is the fallback |
+| drag the left edge | an 8px transparent strip along the panel's left edge (`role="separator"`, `aria-orientation="vertical"`, `aria-valuemin/max/now`, `tabIndex=0`). While dragging the width is written straight to the panel element (no React render per pointer move) and committed on release; ← / → nudge 2% (Shift 10%), Home / End jump to 30 / 80. It is furniture until grabbed: a 2px `--c-accent-text` line on hover / drag, the shared 1px focus outline on `:focus-visible` |
+| a patch shown as text | `patch` / `diff` content is a unified diff rendered line by line: `+` adds in `--c-success`, `-` removes in `--c-danger`; `--- `/`+++ ` file headers and `@@` hunk markers read as muted structure, everything else is body ink. Colour only — the code surface keeps its canvas and hairline. `diffLines()` in `utils/payloadFormat.ts` names the lines (the sign is the whole rule, nothing is validated) |
 
 ## Do's and Don'ts
 

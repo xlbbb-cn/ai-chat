@@ -125,3 +125,63 @@
     line-height: 1.5;
     color: var(--c-muted);
 }
+
+/* One line of a unified diff: the leading sign is the whole rule — `+` adds
+   (green), `-` removes (red), `--- `/`+++ ` name the file and `@@` opens a
+   hunk (both read as muted structure), anything else is context. Colour only:
+   the line keeps the code surface's canvas and hairline. */
+.inspector-diff-line {
+    display: block;
+}
+
+.inspector-diff-line--add {
+    color: var(--c-success);
+}
+
+.inspector-diff-line--del {
+    color: var(--c-danger);
+}
+
+.inspector-diff-line--file,
+.inspector-diff-line--hunk {
+    color: var(--c-muted);
+}
+
+/* The dock's left edge is the resize strip: a transparent 8px band that spans
+   the panel's height (the panel is the containing block). It is furniture
+   until grabbed — hover, focus or the drag itself shows a 2px accent line,
+   and the focus ring is the shared 1px accent outline every target here
+   carries. */
+.inspector-resize {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 8px;
+    /* Above the sticky `.panel-header` (z-index 2): the edge is draggable in
+       the header band too, not only below it. */
+    z-index: 3;
+    cursor: col-resize;
+    touch-action: none;
+}
+
+.inspector-resize::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 2px;
+    background: transparent;
+    transition: background var(--t-dur) var(--t-ease);
+}
+
+.inspector-resize:hover::after,
+.inspector-resize.is-dragging::after {
+    background: var(--c-accent-text);
+}
+
+.inspector-resize:focus-visible {
+    outline: 1px solid var(--c-accent-text);
+    outline-offset: -1px;
+}

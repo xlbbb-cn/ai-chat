@@ -633,6 +633,7 @@ const en = {
   inspector: {
     title: "Call inspector",
     close: "Close the inspector",
+    resize: "Drag to resize the inspector",
     input: "Input",
     output: "Output",
     noInput: "No arguments recorded.",

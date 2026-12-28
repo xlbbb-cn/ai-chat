@@ -564,6 +564,7 @@ const zhCN: Messages = {
   inspector: {
     title: "调用检查",
     close: "关闭检查面板",
+    resize: "拖动调整检查面板宽度",
     input: "输入",
     output: "输出",
     noInput: "未记录调用参数。",

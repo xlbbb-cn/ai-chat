@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatPayload } from "./payloadFormat";
+import { diffLines, formatPayload } from "./payloadFormat";
 
 describe("formatPayload", () => {
   it("lays a JSON object out one member per line", () => {
@@ -76,5 +76,50 @@ describe("formatPayload", () => {
 
   it("passes an empty string through", () => {
     expect(formatPayload("")).toBe("");
+  });
+});
+
+describe("diffLines", () => {
+  it("names the file headers, the hunk marker, the additions, removals and context", () => {
+    const patch = [
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -1,3 +1,3 @@",
+      " one",
+      "-old",
+      "+new",
+      " last",
+    ].join("\n");
+    expect(diffLines(patch)).toEqual([
+      { kind: "file", text: "--- a/src/a.ts" },
+      { kind: "file", text: "+++ b/src/a.ts" },
+      { kind: "hunk", text: "@@ -1,3 +1,3 @@" },
+      { kind: "context", text: " one" },
+      { kind: "del", text: "-old" },
+      { kind: "add", text: "+new" },
+      { kind: "context", text: " last" },
+    ]);
+  });
+
+  it("does not read a `+++ b/…` file header as an addition", () => {
+    expect(diffLines("+++ b/x").map((line) => line.kind)).toEqual(["file"]);
+    expect(diffLines("--- a/x").map((line) => line.kind)).toEqual(["file"]);
+    expect(diffLines("+x").map((line) => line.kind)).toEqual(["add"]);
+    expect(diffLines("-x").map((line) => line.kind)).toEqual(["del"]);
+  });
+
+  it("keeps a multi-file patch line by line", () => {
+    const patch = ["--- a/x", "+++ b/x", "@@ -1 +1 @@", "-a", "+b", "--- a/y", "+++ b/y"].join(
+      "\n",
+    );
+    expect(diffLines(patch).map((line) => line.kind)).toEqual([
+      "file",
+      "file",
+      "hunk",
+      "del",
+      "add",
+      "file",
+      "file",
+    ]);
   });
 });
