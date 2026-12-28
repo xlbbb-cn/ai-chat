@@ -1328,6 +1328,15 @@ export default function App() {
   /** True while a retry is cleaning up before its request starts. */
   const retryingRef = useRef(false);
   const currentToolCallsRef = useRef<ToolCallEntry[]>([]);
+  /**
+   * Characters of body text the live foreground turn has accumulated.
+   *
+   * A tool row opened now is stamped with this anchor (its `text_at`), which
+   * is what lets the transcript put the row back between the prose that
+   * preceded its round and the prose that follows (`utils/turnFlow.ts`). Reset
+   * when a turn starts; rewound with `onRetry`.
+   */
+  const streamAnchorRef = useRef(0);
   /** Mission bus of the current turn; old bus events must not touch new rows. */
   const currentMbusIdRef = useRef<string | null>(null);
   /**
@@ -1586,12 +1595,22 @@ export default function App() {
 
   const updateActiveAssistantToolCalls = useCallback((toolCalls: ToolCallEntry[]) => {
     const assistantId = currentAssistantMessageIdRef.current;
+    // Every row opens at the turn's current body offset: that anchor is where
+    // the transcript's flow slots this round (`utils/turnFlow.ts`). A row that
+    // already carries one is never re-stamped — only its status changes.
+    const anchor = streamAnchorRef.current;
+    const stamped = toolCalls.some((entry) => entry.text_at === undefined)
+      ? toolCalls.map((entry) =>
+          entry.text_at === undefined ? { ...entry, text_at: anchor } : entry
+        )
+      : toolCalls;
+    if (stamped !== toolCalls) currentToolCallsRef.current = stamped;
     if (!assistantId) return;
 
     setMessages((prev) =>
       prev.map((message) =>
         message.id === assistantId
-          ? { ...message, tool_calls: toolCalls }
+          ? { ...message, tool_calls: stamped }
           : message
       )
     );
@@ -5003,6 +5022,7 @@ export default function App() {
     const assistantMsg: Message = { id: assistantId, role: "assistant", content: "", streaming: true };
     currentAssistantMessageIdRef.current = assistantId;
     currentToolCallsRef.current = [];
+    streamAnchorRef.current = 0;
     pendingAgentTokensRef.current.clear();
     currentMbusIdRef.current = null;
     currentInjectionsRef.current = [];
@@ -5097,6 +5117,8 @@ export default function App() {
         // writes, so trimming one the moment it completes keeps the live
         // bubble identical to the settled one.
         accumulatedContent = stripTrailingControlMarkers(accumulatedContent);
+        // The anchor a tool row opened from here on is stamped with.
+        streamAnchorRef.current = accumulatedContent.length;
         const shouldMarkDone = hasRunningToolCallRef.current;
         if (shouldMarkDone) hasRunningToolCallRef.current = false;
         setBackgroundWaiting(0);
@@ -5153,6 +5175,8 @@ export default function App() {
             accumulatedReasoning.length - reasoning.length
           );
         }
+        // The rewind moved the body back: rows opened next anchor there.
+        streamAnchorRef.current = accumulatedContent.length;
         setMessages((prev) =>
           prev.map((m) =>
             m.id === assistantId
@@ -5747,6 +5771,7 @@ export default function App() {
     const assistantMsg: Message = { id: assistantId, role: "assistant", content: "", streaming: true };
     currentAssistantMessageIdRef.current = assistantId;
     currentToolCallsRef.current = [];
+    streamAnchorRef.current = 0;
     pendingAgentTokensRef.current.clear();
     currentMbusIdRef.current = null;
     currentInjectionsRef.current = [];
@@ -5812,6 +5837,8 @@ export default function App() {
         // writes, so trimming one the moment it completes keeps the live
         // bubble identical to the settled one.
         accumulatedContent = stripTrailingControlMarkers(accumulatedContent);
+        // The anchor a tool row opened from here on is stamped with.
+        streamAnchorRef.current = accumulatedContent.length;
         const shouldMarkDone = hasRunningToolCallRef.current;
         if (shouldMarkDone) hasRunningToolCallRef.current = false;
         setBackgroundWaiting(0);
@@ -5868,6 +5895,8 @@ export default function App() {
             accumulatedReasoning.length - reasoning.length
           );
         }
+        // The rewind moved the body back: rows opened next anchor there.
+        streamAnchorRef.current = accumulatedContent.length;
         setMessages((prev) =>
           prev.map((m) =>
             m.id === assistantId

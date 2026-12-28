@@ -1,22 +1,15 @@
 /* Background work group: the one place serve processes and background tool
-   tasks are listed. Same card anatomy as `.tool-call-group` — a neutral block
-   with a clickable summary row — but its own success rule so the
-   transcript keeps one rhythm while the card kinds stay distinguishable. */
+   tasks are listed. It is a step of the message flow — no fill, no outline —
+   headed by a clickable row whose ripple lattice and title carry the success
+   hue, on the same text axis as the prose around it. */
 .background-group {
     align-self: flex-start;
     width: 100%;
     min-width: 200px;
-    border-radius: 4px;
-    /* Background work gets the success rule: it is live work, and this keeps it
-       distinct from the thinking / tool / plan cards. Rows below give back the
-       rule width in left padding so it shifts no text and no width. */
-    background: var(--c-card-bg-task);
-    /* Hairline box like every other card kind; the left edge is the rule, so the
-       1px border only lands on the other three sides and no row's padding
-       compensation moves. */
-    border: 1px solid var(--c-border);
-    border-left: 2.5px solid var(--c-card-bg-task-rule);
-    overflow: hidden;
+    background: none;
+    border: none;
+    border-radius: 0;
+    overflow: visible;
 }
 
 .background-group-header {
@@ -24,10 +17,10 @@
     align-items: center;
     gap: 6px;
     width: 100%;
-    /* Title row 22px + 6px above and below + the card's 1px hairline = the same
-       35px bar as the thinking, tool and plan cards. */
-    min-height: 34px;
-    padding: 6px 10px 6px 8px;
+    /* The same 22px header row the thinking and plan blocks use. */
+    min-height: 22px;
+    padding: 0;
+    border-radius: var(--r-sm);
     border: none;
     background: transparent;
     color: inherit;
@@ -43,6 +36,7 @@
 
 .background-group-header[aria-expanded="true"] {
     border-bottom: 1px solid var(--ts-cloud, var(--c-border));
+    padding-bottom: 6px;
 }
 
 /* Status light — the group is only ever mounted while something runs, so the
@@ -108,7 +102,7 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 6px 10px 8px 8px;
+    padding: 6px 0 0;
 }
 
 .background-group-section-title {

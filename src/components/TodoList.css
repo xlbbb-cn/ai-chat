@@ -2,17 +2,13 @@
   align-self: flex-start;
   width: 100%;
   min-width: 200px;
-  border-radius: 4px;
-  /* The plan/todo card is a neutral surface; the accent's legible twin is the
-     leading rule (a label use, per the split rule). Row padding below is
-     smaller on the left so the rule costs no text shift and no width. */
-  background: var(--c-card-plan);
-  /* Hairline box like every other card kind; the left edge is the rule, so the
-     1px border only lands on the other three sides and no row's padding
-     compensation moves. */
-  border: 1px solid var(--c-border);
-  border-left: 2.5px solid var(--c-card-plan-rule);
-  overflow: hidden;
+  /* The plan is a step of the message flow: no box, no fill — the list glyph,
+     the title and the progress bar in the plan hue carry it, on the same text
+     axis as the thinking block and the prose around it. */
+  background: none;
+  border: none;
+  border-radius: 0;
+  overflow: visible;
 }
 
 .todo-list-details {
@@ -26,10 +22,11 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 6px 10px 6px 8px;
+  padding: 0;
   cursor: pointer;
   user-select: none;
   list-style: none;
+  border-radius: var(--r-sm);
 }
 
 .todo-list-summary:hover {
@@ -42,6 +39,7 @@
 
 .todo-list-details[open] .todo-list-summary {
   border-bottom: 1px solid var(--ts-cloud, var(--c-border));
+  padding-bottom: 6px;
 }
 
 /* Row 1 — title row. Fixed height to avoid metric-driven jitter. */
@@ -171,7 +169,7 @@
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  padding: 4px 10px 4px 8px;
+  padding: 4px 4px 4px 0;
   font-size: 12px;
   line-height: 1.4;
   transition: background-color 0.15s;

@@ -149,6 +149,30 @@
   padding: 0;
 }
 
+/* The assistant turn as one column of steps: the thinking block, the plan,
+   each tool round and each stretch of prose, in the order they happened
+   (`utils/turnFlow.ts`). Nothing in the flow draws a box — a hairline or
+   whitespace separates the steps, and the whole column sits directly on the
+   transcript's canvas like the reply text always did. */
+.message-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
+/* The pen's own line while the flow has no live prose body to hold it: it
+   waits below the newest tool rows, at the end of the body, where the next
+   stretch of text will start. One prose line tall so the flow keeps its
+   rhythm when the text takes the pen back (`FlowWritingTail`). */
+.message-flow-tail {
+  display: flex;
+  align-items: center;
+  min-height: 20px;
+  padding-left: 1px;
+}
+
 .message-role {
   font-size: 12px;
   color: var(--c-muted);
@@ -162,21 +186,14 @@
 }
 
 .message-reasoning {
-  /* The thinking card is a neutral surface with a hairline outline: the only
-     thing that says "this is reasoning" is the 2.5px leading rule, in the
-     reasoning hue. padding-left drops by the rule width, so the summary text
-     keeps its exact position (border-box: the outer width does not move
-     either). Chrome floors a fractional border-width to whole device pixels
-     when it paints, so at 100% scaling the rule is 2px and from 150% up it is
-     the full 2.5px. */
-  background-color: var(--c-card-think);
-  background-image: var(--c-reason-image);
-  border: 1px solid var(--c-border);
-  border-left: 2.5px solid var(--c-card-think-rule);
-  /* 22px title row + 6px above and below + the 1px hairline = the same 35px bar
-     the tool, plan and background cards use. */
-  padding: 6px 10px 6px 8px;
-  border-radius: 4px;
+  /* The thinking block opens the flow: no fill, no outline, no radius. The
+     kind lattice and the title wear the theme accent (`--c-card-think-rule`
+     aliases `--c-accent-text`, PATCH v2.10); it starts on the same text axis
+     as the prose below it. */
+  background: none;
+  border: none;
+  padding: 0;
+  border-radius: 0;
 }
 
 .message-reasoning summary {
@@ -213,9 +230,9 @@
   width: 100%;
 }
 
-/* The kind mark of the card, before the title. Its ink is the rule colour of
-   the card, so the lattice says "this is the thinking card" rather than naming
-   a state; only its motion says whether the card is live. */
+/* The kind mark, before the title: the accent dot lattice (the `thinking`
+   pattern) names the thinking block among the flow's steps; only its motion
+   says whether the block is live. */
 .message-reasoning-mark {
   flex-shrink: 0;
   --c-dot-lit: var(--c-card-think-rule);
@@ -355,8 +372,7 @@
 
 .message-reasoning[open] .message-reasoning-summary {
   border-bottom: 1px solid var(--c-border);
-  margin: 0 -10px 0 -8px;
-  padding: 0 10px 6px 8px;
+  padding-bottom: 6px;
 }
 
 .message-reasoning-content p {

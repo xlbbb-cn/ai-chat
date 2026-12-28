@@ -578,18 +578,27 @@ export class BackgroundTurnDriver {
   }
 
   private setToolCalls(next: ToolCallEntry[]): void {
-    this.toolCalls = next;
+    // A row opened now is anchored at the body text this turn has accumulated
+    // so far: that is where the transcript's flow slots its round
+    // (`utils/turnFlow.ts`). Rows that already carry an anchor keep it.
+    const anchor = this.content.length;
+    const stamped = next.some((tc) => tc.text_at === undefined)
+      ? next.map((tc) =>
+          tc.text_at === undefined ? { ...tc, text_at: anchor } : tc
+        )
+      : next;
+    this.toolCalls = stamped;
     // A background task is not the step the model is blocked on — it runs on
     // its own and reports back through an injection — so it must never make
     // the next token close its row.
-    this.hasRunningTool = next.some(
+    this.hasRunningTool = stamped.some(
       (tc) =>
         isActiveStatus(tc.status) &&
         tc.kind !== "agent" &&
         tc.kind !== "planner" &&
         !tc.background
     );
-    this.patchAssistant({ tool_calls: next });
+    this.patchAssistant({ tool_calls: stamped });
   }
 
   /**

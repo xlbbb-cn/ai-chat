@@ -44,6 +44,10 @@ src/                       # React 19 + TS frontend
                            # `data-hydrated` mark the viewer gates on; DOM-free rules
   utils/messageStream.ts   # streamed-text reveal (`useStreamedText`) and the
                            # writing indicator; DOM-free timing rules
+  utils/turnFlow.ts        # the assistant turn as an ordered flow: tool rounds
+                           # grouped by their `text_at` anchor, the prose cut at
+                           # those anchors (`groupToolRounds` / `buildTurnFlow`);
+                           # pure, tested in `src/utils/turnFlow.test.ts`
   utils/settingsTheme.ts   # palette / glass / voice option tables for SettingsPanel
   utils/settingsModels.ts  # model-list merge, header and limit-input normalisers
                            # for SettingsPanel; pure functions, unit-tested
@@ -69,7 +73,10 @@ src/                       # React 19 + TS frontend
                            # fold into the "more" panel (plugin menus → Tools →
                            # MCP → Skills → Agents), DOM-free, tested in
                            # `toolbarLayout.test.ts`
-  components/              # ChatMessage, HistoryPanel, SettingsPanel,
+  components/              # ChatMessage (the turn shell: renders the flow),
+                           # ReplyBody (one prose body of that flow: the DOM
+                           # writer, figures, reveal, reply window, writing pen),
+                           # HistoryPanel, SettingsPanel,
                            # SkillsPanel, ToolsPanel, McpPanel, AgentsPanel,
                            # ImportPage (the second-level import page both
                            # panels push: search, check, import),

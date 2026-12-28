@@ -1,23 +1,12 @@
 .tool-call-group {
     align-self: flex-start;
     width: 100%;
-    min-width: 200px;
-    border-radius: 4px;
-    /* The tool card is a neutral surface; its kind is carried by the 2.5px
-       leading rule alone (--c-card-tool-rule). The rule is compensated by a
-       smaller left padding on every row below, so no text shifts and the outer
-       width stays identical (border-box). */
-    background: var(--c-card-tool);
-    /* Hairline box on the three sides the rule does not paint — same anatomy as
-       the thinking card, so a white card on the slate canvas has an edge. The
-       declaration after it keeps the left inset at 2.5px, exactly as before. */
-    border: 1px solid var(--c-border);
-    border-left: 2.5px solid var(--c-card-tool-rule);
-    overflow: hidden;
-}
-
-.tool-call-group--running {
-    background: var(--c-card-tool);
+    min-width: 0;
+    /* One tool round of the message flow: no fill, no outline, no radius.
+       The kind lattice and the title wear the theme accent
+       (`--c-card-tool-rule` aliases `--c-accent-text`, PATCH v2.10), the
+       summary stands on the transcript's text axis, and opening it draws one
+       hairline above the rows. */
 }
 
 .tool-call-group-details {
@@ -31,14 +20,12 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
-    /* No gutter is reserved for the expander — it is the last cell of the title
-       row. The 10px right padding is what puts every card kind's chevron the
-       same distance from the card edge. */
-    padding: 6px 10px 6px 8px;
+    padding: 0;
     position: relative;
     cursor: pointer;
     user-select: none;
     list-style: none;
+    border-radius: var(--r-sm);
 }
 
 .tool-call-group-summary:hover {
@@ -51,6 +38,7 @@
 
 .tool-call-group-details[open] .tool-call-group-summary {
     border-bottom: 1px solid var(--ts-cloud, var(--c-border));
+    padding-bottom: 6px;
 }
 
 /* Row 1 — title row. Pinned to 22px in every card kind, so four cards stacked in
@@ -63,11 +51,10 @@
     height: 22px;
 }
 
-/* The card's kind mark, before the title: the wrench. Ink is the card's own
-   rule colour, so the mark reads as this card kind; it breathes (0.4→1.0) while
-   the group is live and stays fully lit once it is a record (`static`). 16px
-   still sits inside the 22px head without moving it — the extra dot pitch is
-   what keeps the jaw legible. */
+/* The kind mark, before the title: the wrench over the accent dot lattice. It
+   breathes (0.4→1.0) while the group is live and stays fully lit once it is a
+   record (`static`). 16px still sits inside the 22px head without moving it —
+   the extra dot pitch is what keeps the jaw legible. */
 .tool-call-group-mark {
     flex-shrink: 0;
     --c-dot-lit: var(--c-card-tool-rule);
@@ -317,6 +304,16 @@
     opacity: 0.55;
 }
 
+/* The detail line is metadata and owes the --c-muted 4.5:1 floor; on the night
+   canvas the light theme's quiet tint (`--c-placeholder` at 0.55) falls to ~2:1.
+   Dark raises it to --c-muted at 0.85 — 5.6:1 on default dark, 5.4 / 5.2 on
+   the cream / macaron nights — still a step quieter than the 7.3:1 main
+   preview line above it. */
+[data-theme="dark"] .tool-call-preview-sub {
+    color: var(--c-muted);
+    opacity: 0.85;
+}
+
 /* Row 3 exists only while the entry has a result: while it is empty the row
    is taken out of flow, so the card keeps a 2-row height and the flex gap
    does not reserve space either. */
@@ -327,7 +324,7 @@
 .tool-call-group-list {
     list-style: none;
     margin: 0;
-    padding: 4px 0;
+    padding: 6px 0 0;
 }
 
 .tool-call-entry {
@@ -339,9 +336,10 @@
     column-gap: 6px;
     row-gap: 1px;
     align-items: start;
-    /* The same right gutter as the summary, so an expanded row's light lands
-       on the same vertical line as the collapsed preview's light above it. */
-    padding: 4px 20px 4px 8px;
+    /* No card padding: the row starts on the transcript's text axis (the same
+       left edge the prose beside it uses) and ends at the right edge, so an
+       expanded row's light lands on the same line as the preview's above it. */
+    padding: 4px 0;
     font-size: 12px;
     line-height: 1.4;
 }
@@ -352,6 +350,7 @@
    way a history row is. */
 .tool-call-entry--inspectable {
     cursor: pointer;
+    border-radius: var(--r-sm);
 }
 
 .tool-call-entry--inspectable:hover {

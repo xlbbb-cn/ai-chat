@@ -1,3 +1,15 @@
+/**
+ * One tool round of the assistant flow: its calls behind a frameless
+ * disclosure, collapsed by default.
+ *
+ * The turn reads as a flow now (`utils/turnFlow.ts`) — the round sits between
+ * the prose that preceded it and the prose that follows — and the chrome that
+ * used to box it (fill, outline, radius) is gone: the collapsed state is one
+ * quiet summary line on the transcript's text axis with the newest call as a
+ * two-line preview, and opening it shows the round's rows under a hairline.
+ * The rows themselves are unchanged — kind glyph in its own hue, status lamp,
+ * description, detail line, measured outcome, one click to the inspector.
+ */
 import type { ToolCallEntry, ToolCallStatus } from "../types";
 import { memo, useEffect, useState } from "react";
 import { useI18n, type MessageKey, type TranslateVars } from "../i18n";
@@ -15,20 +27,13 @@ interface Props {
    *
    * A streaming reply rewrites its message object on every flush. Handing that
    * object down made this card re-render with text it never reads, and defeated
-   * the `memo` at the bottom of this file. This is the only field used here.
+   * the `memo` at the bottom of this file. This is the only field used here:
+   * `groupToolRounds` memoises the round's array, so the row skips a
+   * streamed-token render as long as the calls themselves did not change.
    */
   toolCalls?: ToolCallEntry[];
   /** Stop a running background tool task (`run_in_background`). */
   onCancelBackground?: (taskId: string) => void;
-  /**
-   * Called the first time the group is opened.
-   *
-   * A transcript page sends only what the *closed* card draws (see
-   * `tool_calls_digest` in `api/history.ts`): the calls themselves are one open
-   * away, and this is the ask. Fires on every open; the caller decides whether
-   * it still needs the list.
-   */
-  onOpen?: () => void;
   /**
    * Open one call in the inspector panel. Absent where the panel cannot be
    * reached (a card without an inspector), and then the rows stay plain text.
@@ -219,7 +224,6 @@ function resultLine(entry: ToolCallEntry): string {
 function ToolCallGroupRow({
   toolCalls,
   onCancelBackground,
-  onOpen,
   onInspect,
   inspectedCallId,
 }: Props) {
@@ -371,7 +375,6 @@ function ToolCallGroupRow({
         onToggle={(e) => {
           const nowOpen = (e.target as HTMLDetailsElement).open;
           setOpen(nowOpen);
-          if (nowOpen) onOpen?.();
         }}
       >
         <summary className="tool-call-group-summary">

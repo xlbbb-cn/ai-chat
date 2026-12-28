@@ -1206,24 +1206,26 @@ no light for success. Five states share one 12px column, so each has to be a
 dot of the same size; a lattice in that column would read as a second status
 system instead of the same one in another state.
 
-**2. The card's kind mark, at the head of its title.** The reasoning card and
-the tool card each open with a lattice in the card's own rule colour, so it
-names the card kind the way the 2px leading rule does. It only *moves* while
-the card is live; a settled card paints one frame and starts no loop, so a
-transcript stays still when nothing is happening. The box is always there —
-a mark that came and went would shift the title sideways at the exact moment a
-turn ends.
+**2. The interaction block's kind mark, at the head of its title.** The
+thinking block and the tool round each open with a lattice in the theme
+accent (`--c-card-think-rule` / `--c-card-tool-rule` are aliases of
+`--c-accent-text`, PATCH v2.10), so title and mark name "a step of this turn";
+the pattern — and the wrench picture on the tool round — still says which
+block it is. It only *moves* while the block is live; a settled block paints
+one frame and starts no loop, so a transcript stays still when nothing is
+happening. The box is always there — a mark that came and went would shift the
+title sideways at the exact moment a turn ends.
 
-| Card | Size | Pattern | Lit ink | Moves while |
+| Block | Size | Pattern | Lit ink | Moves while |
 |---|---|---|---|---|
-| `ChatMessage` reasoning card, `.message-reasoning-head` | 14px, inside the fixed 22px title row | `thinking` | `--c-card-think-rule` | `message.streaming` |
-| `ToolCallGroup` title, `.tool-call-group-head` | 16px, inside the fixed 22px title row | `breathe` over the `wrench` picture, `static` once settled | `--c-card-tool-rule` | the group has a running row |
+| `ChatMessage` thinking block, `.message-reasoning-head` | 14px, inside the fixed 22px title row | `thinking` | `--c-card-think-rule` (accent) | `message.streaming` |
+| `ToolCallGroup` title, `.tool-call-group-head` | 16px, inside the fixed 22px title row | `breathe` over the `wrench` picture, `static` once settled | `--c-card-tool-rule` (accent) | the group has a running row |
 
 Both were measured A/B with the mark hidden: card, title row and summary row
 keep their exact height either way, so the mark costs no layout.
 
 **A kind mark names a pattern, and only the tool card also names a picture.**
-At 14px the bleed fills the square — it reads as a lit field in the card's hue,
+At 14px the bleed fills the square — it reads as a lit field in the accent hue,
 not as 81 separable dots — so the reasoning card stays a pattern-only field.
 The tool card carries the `wrench` drawing (the tool glyph's own shape, as in
 the kind strip's `faScrewdriverWrench`) at 16px, the smallest edge at which the
@@ -1874,8 +1876,10 @@ This is the one place with a deliberate asymmetry:
   on its tab stop) away in the viewer above. An image attachment in a user turn
   is a `button` with the same behaviour, never a link: `target="_blank"` on a
   `data:` URL is not a picture, it is a stray window.
-- Reasoning, tool-call groups, code blocks and tables use `--c-surface-2` with
-  4px radius and `--c-border-s` internals.
+- Code blocks and tables use `--c-surface-2` with 4px radius and `--c-border-s`
+  internals. The interaction blocks — thinking, plan/todos, tool rounds and the
+  background panel — draw no fill and no outline since PATCH v2.9: they are
+  steps of the assistant flow, on the transcript canvas.
 - **Mid-turn injections fold at three lines.** What the user pushed into a
   running turn renders under the reply (`.message-injection`); anything past
   three lines is clamped with a `Show more` / `Show less` action built from the
@@ -3248,6 +3252,96 @@ Verified with a probe page at 1280 and 528 wide: the chip is the last child of
 (6px) from the `⋯` button, no text node inside it, and the left cluster's
 measured centres are unchanged.
 
+## PATCH v2.9 — the assistant turn is a flow, and no step draws a box
+
+The assistant reply used to be a stack: a boxed thinking card, a boxed tool
+group carrying *every* call of the turn, a boxed background panel, a boxed
+plan, then one body with the whole prose — pre-tool and post-tool text
+concatenated. The user asked for the interaction area to become one reading
+flow — 思维内容 → todos → 工具调用 → 正文 → 后台服务 → 工具调用 → 正文 … — with the
+tool-group box gone and **工具默认折叠**. So the turn is one column
+(`.message-flow`) whose items are the steps in the order they happened, and
+none of them draws a fill, an outline or a radius: the kind lattice and the
+title in the kind's hue head each step, whitespace and at most one hairline
+separate steps, and every step starts on the reply's text axis (the 2.5px
+leading rule and the 8px padding compensation are gone with the box).
+
+**How the order is known.** While a turn streams, each new tool row is stamped
+with `text_at` — the body-text characters accumulated when the round's calls
+opened (`App.tsx` → `updateActiveAssistantToolCalls`, `backgroundTurns.ts` →
+`setToolCalls`). `groupToolRounds` / `buildTurnFlow` (`src/utils/turnFlow.ts`)
+group calls by that anchor and cut the prose there: [round's prose, its calls,
+next round's prose, …]. A reloaded turn rebuilds the same interleave from the
+stored `content`, `reasoning_content` and `tool_calls` JSON — the anchors ride
+along inside that JSON, the backend never strips them. A row persisted before
+v2.9 has no anchor: its calls draw as one round at the head of the reply, the
+way they were ordered before. The thinking block stays one block at the top
+(all rounds' traces, as before); the plan follows it and sits only on the
+newest assistant row; the background panel closes the flow at the live edge so
+it never jumps up into prose the reader has passed.
+
+| Tempting | Here, and why |
+|---|---|
+| keep the tool group a card and only drop its border | **not enough.** A wash, a 2.5px rule and a header row still say "a box holding all the calls". A round is a disclosure (summary + preview rows) on the canvas, its calls drawn only while open; default **closed**, per the user's rule |
+| show every call expanded, no disclosure at all | **refused** the same way: 工具默认折叠. One click opens the round; the summary line still carries count, state, kind strip and the newest row's preview |
+| unbox only the tools, keep thinking / plan / background as cards | **refused.** A flow with three boxed cards between its text steps reads as a stack again. All four kinds lose their fill and outline together |
+| order every round `[calls, prose]` whatever the model wrote | **no.** A round that wrote "我先看一下文件" before calling a tool said it *before* the call; the prose is cut where the anchor was stamped, so round prose precedes its calls and the next round's prose follows them |
+| let the pen follow "whichever text segment last received tokens" | **refused.** That handed the live flag — reveal spans and the pen — to the settled prose *above* the tool rows whenever the new round's tail was still empty. Only the flow's last item, and only a prose item, is live |
+| place a digest's calls only after the disclosure is opened | **changed.** The flow draws each round's summary unconditionally and a digest stub has neither description nor anchor, so a transcript page fetches the full call list on mount (`loadRowToolCalls`) instead of on expand |
+
+**The writing pen always ends the body, below the newest tool rows.**
+`ReplyBody` keeps the pen inline at the end of the live prose
+(`writingTailHost`, the typewriter's tail). When the flow's last item is a tool
+round — or the tail prose is still empty — `FlowWritingTail` holds the same pen
+(`createWritingIndicator`) on its own line at the flow's live edge
+(`.message-flow-tail`, one prose line tall). So the pen never vanishes between
+rounds, never appears on settled prose, and is always the last thing the
+assistant turn shows while it streams.
+
+**Still one message-content write per body.** Each prose stretch is its own
+`.message-content` (`ReplyBody`), so PDF export and "save all figures" walk
+every body of `flowRef` (concatenated HTML / canvases and diagrams inlined per
+body); the system-notes card, injections and the action/usage footer still
+close the turn. `ChatMessage.css`, `TodoList.css`, `BackgroundTaskGroup.css`
+and `ToolCallGroup.css` drop their card backgrounds, borders, radii and padding
+compensation; `ToolCallGroup`'s row hover keeps the shared 4px radius.
+
+## PATCH v2.10 — thinking and tool blocks wear the theme accent
+
+User: 「思考过程卡片和工具卡片 使用主题强调色，简约专业」. Both block headers used a
+hue of their own (violet for thinking, slate for tools, tuned per theme ×
+palette). They now point at the theme accent: `--c-card-think-rule` and
+`--c-card-tool-rule` are `var(--c-accent-text)` in all six blocks of
+`src/App.css` — which is what `.message-reasoning summary` /
+`.message-reasoning-mark` and `.tool-call-group-label` / `.tool-call-group-mark`
+already consume, so not one component selector changes. `--c-card-plan-rule`
+was `var(--c-accent-text)` all along: thinking, tool and plan now read as one
+accent family, and only background work keeps a hue of its own (`--c-success`).
+The tool-kind glyphs (`.tool-kind--*`) stay in their functional hues — they
+are icon ink, not block chrome.
+
+| Tempting | Here, and why |
+|---|---|
+| paint the title with `--c-accent` itself | **refused.** An accent-coloured label is `--c-accent-text`'s job (see Don't below); the fill token is for fills and washes |
+| hard-code the accent in the two component stylesheets | **refused.** Re-aliasing the two tokens in `App.css` keeps one place that knows the accent for every theme × palette, and `kind-ink-check.py` — which reads `--c-card-tool-rule` as a semantic ink — now measures kind glyphs against the accent as well |
+| recolour the kind glyph strip to the accent too | **refused.** Kind glyphs are functional colour: the accent names the block, the glyph names the tool |
+
+## PATCH v2.11 — the tool round's detail line keeps its contrast on dark
+
+User (dark screenshot): 「深色工具详情对比稍弱」. The collapsed tool round's detail
+line (`.tool-call-preview-sub`, e.g. `4 行 · 4.4s` under the newest row) was
+`--c-placeholder` at 0.55 opacity — the light theme's quiet tint. On the night
+canvas that measures ~2.0:1 (cream-night 2.15, macaron-night 2.06), under the
+4.5:1 floor the palette promises for metadata (`--c-muted`). Dark now paints it
+`--c-muted` at 0.85: 5.6:1 on default dark, 5.4 / 5.2 on cream / macaron — a
+step quieter than the 7.3:1 main preview line above it. Light is untouched.
+
+| Tempting | Here, and why |
+|---|---|
+| use `--c-muted` at full opacity in both themes | **refused.** On the light canvas it would read as loud as the main preview line; the quiet line is intended there and only the dark contrast was reported |
+| raise the opacity on `--c-placeholder` instead | **refused.** `--c-placeholder` is placeholder ink, not the metadata token; at 0.85 on dark it measures 3.17:1 — still under the 4.5:1 floor |
+| add a new `--c-detail` token | **refused.** `--c-muted` already is the metadata token with a documented 4.5:1 floor; the one rule lives in `ToolCallGroup.css` under `[data-theme="dark"]` |
+
 ## Do's and Don'ts
 
 ### Do
@@ -3289,7 +3383,9 @@ measured centres are unchanged.
 | File | Owns |
 |---|---|
 | `src/App.css` | **All tokens**, app shell, toolbar, **titlebar / window chrome**, transcript, **floating chat notices**, input row, dialogs, markdown editor, scrollbars, shared primitives (**incl. the dropdown primitive**) |
-| `src/components/ChatMessage.css` | Transcript turns, reasoning, code blocks, tables (`--ts-*` are aliases of `--c-*`) |
+| `src/components/ChatMessage.css` | Transcript turns, the assistant flow (`.message-flow`), reasoning, the writing pen, code blocks, tables (`--ts-*` are aliases of `--c-*`) |
+| `src/components/ReplyBody.tsx` | One prose body of the assistant flow (and the user bubble): the imperative markdown writer, figure/diagram mounting, per-char reveal, reply window, and the inline writing pen at the end of the live body |
+| `src/utils/turnFlow.ts` | The assistant turn's ordered flow: `groupToolRounds` groups calls by their `text_at` anchor, `buildTurnFlow` cuts the prose at those anchors — pure, tested in `src/utils/turnFlow.test.ts` |
 | `src/utils/figures.ts` | Figure extraction (`svg` / `carve` / `html-fig` / `webbrowse` / `webfile` fences, raw tags) — slot tokens handed to the transcript |
 | `src/utils/figureCard.ts` | The `.chat-figure` card: sanitised SVG, three.js canvas, sandboxed frame, link card, save action, per-source cache |
 | `src/utils/linkTarget.ts` | Where a `webbrowse` / `webfile` card may send the user: `http(s)` scheme, host, credentials, workspace-relative path |
@@ -3297,7 +3393,7 @@ measured centres are unchanged.
 | `src/utils/carve3d.ts` | `<carve>` scene parsing and the shared off-screen `WebGLRenderer` |
 | `src/utils/figurePng.ts` | SVG / canvas → base64 PNG (computed styles inlined, 2× backing store) |
 | `src/utils/svgSanitize.ts` | Element allowlist and attribute blocklist for model-authored SVG |
-| `src/components/ToolCallGroup.css` | Tool-call cards and streaming states |
+| `src/components/ToolCallGroup.css` | Tool rounds in the flow: the frameless disclosure (collapsed by default), its preview rows and per-row status states |
 | `src/components/TodoList.css` | Todo rows, plus the plan card's title-row progress track (the counter chip beside it is the shared `.card-count`) |
 | `src/components/FileMentionPopup.css` | Composer mention popup — one surface shared by the `@file`, `/skill` and `+agent` pickers (`FileMentionPopup.tsx` also owns the per-row `text` / `path` outcome badge); `SlashMentionPopup.css` / `AgentMentionPopup.css` only add the glyph colour and the left-to-right description |
 | `src/components/{Skills,Mcp,Tools,Agents,History}Panel.css` | Panel-specific layout only — chrome comes from the shared primitives |

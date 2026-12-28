@@ -209,14 +209,15 @@
   --c-traffic-edge: inset 0 0 0 0.5px rgba(0, 0, 0, 0.14);
   --c-traffic-glyph: rgba(0, 0, 0, 0.55);
 
-  /* Transcript card tints — one soft surface + one leading rule per card kind.
-     The tints stay low-saturation and the rules are legible ink, so thinking /
-     tool / plan / background cards read apart without becoming a second
-     accent. Semantic kinds reuse the accent / success tokens below. */
+  /* Interaction-block rules — thinking, tool and plan all wear the theme
+     accent (`--c-accent-text`); only background work keeps a hue of its own
+     (`--c-success`). The `--c-card-tool` surface alias stays for
+     `kind-ink-check.py`, which composites it; no block fills its surface any
+     more (PATCH v2.9). */
   --c-card-think: var(--c-surface);
-  --c-card-think-rule: #6A5CAE;
+  --c-card-think-rule: var(--c-accent-text);
   --c-card-tool: var(--c-surface);
-  --c-card-tool-rule: #4E6689;
+  --c-card-tool-rule: var(--c-accent-text);
   --c-card-plan: var(--c-surface);
   --c-card-plan-rule: var(--c-accent-text);
   --c-card-bg-task: var(--c-surface);
@@ -548,12 +549,12 @@
   --c-kind-plan: #78DCA9;
   --c-kind-agent: #86A8F7;
 
-  /* Transcript card tints — dark: low-alpha washes over the canvas, with the
-     rules lifted so a title still reads on the tinted surface. */
+  /* Interaction-block rules — dark: the same accent / success mapping as the
+     light block, on this palette's lifted accent. */
   --c-card-think: var(--c-surface);
-  --c-card-think-rule: #B9ACEA;
+  --c-card-think-rule: var(--c-accent-text);
   --c-card-tool: var(--c-surface);
-  --c-card-tool-rule: #9DB6D6;
+  --c-card-tool-rule: var(--c-accent-text);
   --c-card-plan: var(--c-surface);
   --c-card-plan-rule: var(--c-accent-text);
   --c-card-bg-task: var(--c-surface);
@@ -698,12 +699,12 @@
   --c-warning-soft: rgba(176, 117, 0, 0.10);
   --c-warning-text: #7A5000;
 
-  /* Transcript card tints — warm neutral washes, accent / success stay the
-     same hue as the rest of this palette. */
+  /* Interaction-block rules — thinking, tool and plan take this palette's
+     accent; background work keeps success. */
   --c-card-think: #F6EFF3;
-  --c-card-think-rule: #8A627F;
+  --c-card-think-rule: var(--c-accent-text);
   --c-card-tool: #F1EEDF;
-  --c-card-tool-rule: #6E6847;
+  --c-card-tool-rule: var(--c-accent-text);
   --c-card-plan: var(--c-accent-soft);
   --c-card-plan-rule: var(--c-accent-text);
   --c-card-bg-task: var(--c-success-soft);
@@ -763,11 +764,12 @@
   --c-warning-soft: rgba(224, 163, 60, 0.14);
   --c-warning-text: var(--c-warning);
 
-  /* Transcript card tints — warm, low-alpha washes on the umber canvas. */
+  /* Interaction-block rules — warm dark: accent and success stay the same
+     hues as the rest of this palette. */
   --c-card-think: rgba(222, 196, 214, 0.10);
-  --c-card-think-rule: #D9B8D0;
+  --c-card-think-rule: var(--c-accent-text);
   --c-card-tool: rgba(222, 210, 170, 0.10);
-  --c-card-tool-rule: #CFC3A0;
+  --c-card-tool-rule: var(--c-accent-text);
   --c-card-plan: var(--c-accent-soft);
   --c-card-plan-rule: var(--c-accent-text);
   --c-card-bg-task: var(--c-success-soft);
@@ -844,12 +846,12 @@
   --c-warning-soft: rgba(176, 117, 0, 0.10);
   --c-warning-text: #7A5000;
 
-  /* Transcript card tints — paper washes, one step off the panel, with warm
-     muted rules; the accent and success tokens carry plan / background tasks. */
+  /* Interaction-block rules — thinking, tool and plan take the accent;
+     background work keeps success. */
   --c-card-think: #F1EDE4;
-  --c-card-think-rule: #6E6152;
+  --c-card-think-rule: var(--c-accent-text);
   --c-card-tool: #F7F4EC;
-  --c-card-tool-rule: #4F6355;
+  --c-card-tool-rule: var(--c-accent-text);
   --c-card-plan: var(--c-accent-soft);
   --c-card-plan-rule: var(--c-accent-text);
   --c-card-bg-task: var(--c-success-soft);
@@ -907,11 +909,11 @@
   --c-warning-soft: rgba(224, 163, 60, 0.14);
   --c-warning-text: var(--c-warning);
 
-  /* Transcript card tints — paper washes over the sumi ground. */
+  /* Interaction-block rules — dark: accent and success carry all three. */
   --c-card-think: rgba(248, 246, 241, 0.05);
-  --c-card-think-rule: #D6CCB8;
+  --c-card-think-rule: var(--c-accent-text);
   --c-card-tool: rgba(248, 246, 241, 0.04);
-  --c-card-tool-rule: #B9AE99;
+  --c-card-tool-rule: var(--c-accent-text);
   --c-card-plan: var(--c-accent-soft);
   --c-card-plan-rule: var(--c-accent-text);
   --c-card-bg-task: var(--c-success-soft);

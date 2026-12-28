@@ -90,6 +90,15 @@ export interface ToolCallEntry {
    * rendering exactly as they did.
    */
   outcome?: ToolCallOutcome;
+  /**
+   * Characters of the turn's body text that had already streamed when this
+   * call was opened — the anchor the transcript's inline flow orders the call
+   * by. Stamped live by the webview (`App.tsx`, `backgroundTurns.ts`), rides
+   * along in the persisted `tool_calls` JSON. Absent on rows written before
+   * the flow existed (and on a transcript page's digest stubs until the full
+   * list is fetched), which render as the legacy "all calls, then the body".
+   */
+  text_at?: number;
 }
 
 /**
