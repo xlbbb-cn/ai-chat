@@ -11,6 +11,101 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.17.3](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.17.3) — 2026-12-28
+
+### 新增
+
+- **ui**: resize the call inspector from its left edge and colour diffs ([`ea0eb94`](https://github.com/xlbbb-cn/ai-chat/commit/ea0eb9413899432c32c8fe1d36c5381d2ce4652b))
+  - 宽度可拖：新增 src/utils/inspectorWidth.ts（30–80% of `.transcript-region`，默认 32%，localStorage key `ai-chat.inspector-width`，读/写都 clamp）。App.tsx 持 inspectorWidth state + handleInspectorResize，motion.aside inline `width: pct%`； InspectorPanel 收 width / onResize props。
+  - InspectorPanel 左缘 8px 拖拽条（role="separator"、aria-orientation/valuemin/ valuemax/valuenow、tabIndex=0、i18n inspector.resize）：pointerdown 记 region 宽度 与面板右缘（含 12px 留边），pointermove 直接写面板 DOM `style.width`（不触发 App 重渲染），松手 onResize 提交；键盘 ←/→ 2%（Shift 10%）、Home/End 到 30/80。hover 或拖动显示 2px `--c-accent-text` 线、`:focus-visible` 1px outline，z-index 3 压在 sticky 的 panel-header（2）之上。
+  - payloadFormat.ts 新增 diffLines(text) → {kind,text}[]（`--- `/`+++ ` file、@@ hunk、+ add、- del、其余 context）。InspectorPanel 对 patch / diff 的 content 逐行渲染 `<span class="inspector-diff-line inspector-diff-line--kind">`（空行以空格 保行高）；InspectorPanel.css：add 用 `--c-success`、del 用 `--c-danger`、file/hunk 用 `--c-muted`、context 继承 `--c-text`，只染文字不铺底色。read / write 保持原文 <pre>。
+  - App.css `.right-panel` 默认宽度 `400px` → `32%`（inline style 覆盖）。
+  - i18n en/zh 新增 inspector.resize；docs/agents/interface-design.md 新增 PATCH v2.7 并去掉 v2.6 行的 "400px" 说法；modules.md 加 utils/inspectorWidth.ts； change-log.md 新一行。
+- **ui**: float the call inspector with margins and show file content directly ([`f5cdb66`](https://github.com/xlbbb-cn/ai-chat/commit/f5cdb660bbb95e1df57ab095c67e90029395a129))
+  - `src/App.css`：`.right-panel` 由贴边（`top/right/bottom: 0`、仅左圆角、 `::after` hairline）改为 `--dock-inset: 12px` 四边留白（距 toolbar 下沿、 窗口右边缘、输入区上沿），四角 `--r-sm`、整圈 `1px --c-border`，新增 `--shadow-dock` 并删 `--shadow-side-left`，奶油晕染 `background-position: calc(100% + var(--dock-inset)) top`（`.panel-header` 同步）。
+  - `src-tauri/src/tools/outcome.rs`：`ToolOutcome` 新增 `content` （`CONTENT_CHARS = 8000`）；`measure` 按 action 填：read / diff 取结果原文并把 `output` 置空，write 取 `args.content`，patch 取 `patch_text(args)`； write / patch 的 `input` 经 `without()` 去掉 payload 键（不再被 2000 截断打碎）； 失败时不把错误文本当 content。
+  - `src/components/InspectorPanel.tsx`：`CONTENT_LABELS` 按 action 命名小节 （读取内容 / 写入内容 / Patch 内容 / 差异内容），顺序 内容 → 输入 → 输出， 内容以 `…` 结尾时显示 `inspector.truncated`，read / diff 无输出时隐藏输出节。 `InspectorPanel.css`：body padding 16 / gap 16，小节标题 11px muted， 新增 `.inspector-note`。
+  - `src/types/chat.ts` 加 `content?: string`；i18n en/zh 新增 `inspector.{contentRead,contentWrite,contentPatch,contentDiff,truncated}`。
+  - 文档：`docs/agents/interface-design.md` PATCH v2.6 两行改写； `docs/agents/change-log.md`。
+- **settings**: fetch models filtered by the provider's model patterns ([`82d27b0`](https://github.com/xlbbb-cn/ai-chat/commit/82d27b01d24ad78bcacc1e39778fbd12ba5943bf))
+  - `src-tauri/src/config.rs` 新增 `model_allowed_by_patterns(patterns, model)` （无可用规则 = 全部保留，空白项忽略，否则任一 `model_pattern_matches` 命中即保留）；`lib.rs::fetch_models` 增 `model_patterns: Option<Vec<String>>` 并在收集 `/models` 时按它过滤（语义与 `ProviderProfile::matches` 一致）； `ipc/config.rs` 与 `plugins/bridge/catalog.rs`（`gen-plugin-catalog.py --emit` 重生）转发新参数。
+  - `src/api/config.ts::fetchModels` 增 `modelPatterns`； `SettingsPanel.tsx::handleFetchProviderModels` 传该供应商的匹配规则 （无规则不传 = 全量，主区域「从 API 获取模型」不变），0 命中时不写入 `models` / `model_catalog` 并用现有 `providerError` 显示 `settings.api.providerNoMatch`；i18n en/zh 新增 `providerNoMatch`， `providersHint` 补一句「填了匹配规则时只保留匹配到的模型」。
+  - 文档：`docs/agents/change-log.md`。
+- **memory**: deterministic recall checkpoint and normative framing pointer ([`32db8e7`](https://github.com/xlbbb-cn/ai-chat/commit/32db8e71e9c626d72e1d8005be50e5cef906b583))
+  - `llm_complete.rs` / `llm_complete/context.rs` / `llm_complete/engine.rs`： 压缩后的召回引导从两条条件句改成确定性检查点 （`CONTEXT_COMPRESSION_CHECKPOINT_MARKER` / `..._REQUESTS = 2`， `render_compression_checkpoint(outcome)` 写明存档键 `session-archive-<covered>` 与覆盖数；predictive / reactive / post-response / model-switch 四条路径统一 入队，请求构建时在 step note 之后追加；模型回复带 `history_recall` / `memory` 调用即清除，否则扣预算，耗尽记 `compression checkpoint lapsed`）。 摘要正文后的指针换成一条规范句 `CONTEXT_SUMMARY_VERIFY_NOTE`（lossy → verify， 点名 `history_recall` 的 `recent` / `read` / `grep`）， `render_summary_message_body` 改为 marker + continuation + body + verify， 旧的两条条件句保留为 `extract_summary_body` 的剥离目标。
+  - `tools/history_recall.rs` 新增 `recent` 动作（最新 N 条 `#id [role] timestamp` + 一行预览，`before` 向后翻页）；`tools/schema.rs` 同步 `history_recall` / `memory` 的描述与枚举；`tools/memory/handler.rs` 新增 `render_session_list` （session 作用域列出归档的覆盖数、标签与首行预览）； `tools/memory/trace.rs` 新增 `TraceCompression` 与 `TurnTrace.compressions`、 `note_compression*`、`seal_compression_checkpoints`，每次压缩进回合轨迹并记 obey / lapsed，`.data/scripts/compression-checkpoint-stats.cjs` 计算 `obeyed / (obeyed + lapsed)`。
+  - 文档：`docs/agents/{architecture.md,turn-policy.md,modules.md,change-log.md}`、 `docs/wiki/{zh,en}/{prompts-and-context.md,memory-todos-and-timers.md,tools-overview.md}`。
+- **mcp**: cache MCP tools/list across turns with one startup validation ([`0319e49`](https://github.com/xlbbb-cn/ai-chat/commit/0319e49dfae6e07a2b78bbdca2da89b916c5101b))
+  - `src-tauri/src/mcp/cache.rs`（新）+ `state.rs` / `lib.rs` / `mcp/mod.rs`： 新增 `McpToolCache` 与 `AppState.mcp_tool_cache`，按 server id 缓存转换后的 工具清单，用「工作区 + 服务器条目指纹 + `AppState::mcp_revision`」判定有效； 失败结果只复用 `FAILURE_RETRY=10s`。启动预热块在拉起 stdio 之后调用 `warm_tool_cache`，对所有启用 server 并发做一次 live `tools/list` （initialize 握手）校验并回填缓存。
+  - `src-tauri/src/mcp/http.rs`：`get_server_tools_in` 先查缓存——命中直接返回， 不握手也不 spawn stdio 进程（stdio 改由首次 `tools/call` 的 `McpSession::ensure` 惰性拉起）；miss 才 live 拉取并回填。 `get_server_tools`（面板 / `mcp_self` 的显式校验路径）保持每次 live 并回填缓存。
+  - `src-tauri/src/llm_complete/engine.rs`、`src-tauri/src/agents/helper.rs`： `build_turn_tools` 与 `load_enabled_mcp_tools` 改成 `futures_util::future::join_all` 并发询问所有启用 server，冷 miss 取最慢者 的时间而不是相加。原因：原先每回合请求发出前串行拉 MCP `tools/list` （实测 firecrawl stream-http 3.25–3.77s + playwright stdio npx 冷启动 2.15–3.81s ≈ 5.4–7.6s，DB 里「用户行→首个请求开始」中位 10–12s），是 「首字输出等很久、铅笔动画 4-7s」的主要开销之一；缓存命中后这段等待消失。
+  - 文档：`docs/agents/{architecture.md,modules.md,change-log.md}`、 `docs/wiki/{zh,en}/mcp-servers.md` 记录工具清单缓存与启动一次校验的行为。
+- **ui**: restore fills and hairlines on the four interaction cards ([`78ec853`](https://github.com/xlbbb-cn/ai-chat/commit/78ec853cc1ff0ec4de901e555d32849906246fd9))
+  - 助手流四张交互卡片（思考 / 工作计划 / 工具轮 / 后台工作）加回各自底色、1px 细线 与 4px 圆角（`docs/agents/interface-design.md` PATCH v2.12，反转 v2.9 的 「一步不画框」与 v2.1 的「卡片不用底色」两条）：流仍是一列、顺序不变，正文仍 裸排在画布上，不加 2.5px 左侧色条。
+  - `src/App.css` 六组主题×配色块：default 浅色 `--c-card-think` `#F3F1FB`、 `--c-card-tool` `#EEF3FA`，default 深色 `rgba(147,138,246,.10)` / `rgba(120,160,230,.10)`，`--c-card-plan` / `--c-card-bg-task` 各处统一为 `var(--c-accent-soft)` / `var(--c-success-soft)`；cream 与 macaron 保留自身洗色。 四张卡因此彼此可辨、也与画布分开（浅 1.08–1.16:1、深 1.14–1.29:1）。
+  - `ChatMessage.css`：`.message-reasoning` 容器加 `--c-card-think` + `--c-reason-image`、 1px `--c-border`、`padding: 6px 10px`、`--r-sm`；`[open] .message-reasoning-summary` 用 `margin: 0 -10px; padding: 0 10px 6px` 把分隔线铺满卡片。 `.message-turn-context` 的 `padding-left` 由 10.5px 改为 11px（1px 边框 + 10px 内边距），让上行标记列与卡片标题列对齐。
+  - `TodoList.css` / `ToolCallGroup.css` / `BackgroundTaskGroup.css`：容器加底色 + 1px `--c-border` + `--r-sm` + `overflow: hidden`，10px 内边距放在行上（summary `6px 10px`、计划列表 `4px 10px`、工具列表 `6px 10px 4px`、后台 body `6px 10px 8px`、后台 header `min-height: 34px`），hover 带与展开细线铺满卡片。 `.todo-list-progress` 轨道由 `--c-border`（在着色的计划卡上只有 1.001:1，等于 看不见）改 `color-mix(in srgb, var(--c-card-plan-rule) 20%, transparent)` （浅 1.40 / 深 1.38:1）；`.todo-item` 去掉多余的右侧 4px，hover 带与 summary 同边。
+  - 文档：`interface-design.md` 新增 PATCH v2.12 并订正「draw no fill and no outline」 与 turn-context 轴径两处；`change-log.md` 加一行；`docs/wiki/{zh,en}/interface-and-chat.md` 同步卡片描述。
+- **ui**: assistant turn as an interleaved flow with accent-tinted interaction headers ([`7d21f26`](https://github.com/xlbbb-cn/ai-chat/commit/7d21f26c19f807d8e7600a126db00d81e5addeef))
+  - 助手信息交互区改为按发生顺序排列的一列流（新增 `src/utils/turnFlow.ts`）： 思考过程 → todos → 每轮工具调用（默认折叠、无框）→ 正文 → … → 后台服务； 去掉 toolgroup 框与思考/待办/后台卡片的底色、描边与圆角，四类交互块都对齐 正文文本轴。工具行在开启时打上 `text_at` 锚点（`src/App.tsx` 的 `streamAnchorRef` + `updateActiveAssistantToolCalls`、`src/backgroundTurns.ts` 的 `setToolCalls`，随 `tool_calls` JSON 落库），`groupToolRounds`/`buildTurnFlow` 按锚点切分正文复现交错；无锚点的旧行回退为工具在前、正文在后。
+  - 抽出 `src/components/ReplyBody.tsx`：原 `ChatMessage.tsx` 里的命令式正文渲染 （逐块写入、图表/公式挂载、逐字淡入、reply window、写作铅笔）改为每段正文 一个实例，只有 flow 末尾的正文是 live（`liveTextKey` 只认 flow 最后一项且 必须是正文）。写作铅笔恒在流末尾、最新工具轮下方正文的末尾——有 live 正文 时行内挂在正文末，两轮之间由 `FlowWritingTail`（`.message-flow-tail`）兜底。 摘要历史页（`tool_calls_digest`）改为挂载时 `loadRowToolCalls` 拉取真实列表； PDF 导出与「保存全部图」遍历 `flowRef` 里全部 `.message-content`。
+  - 思考块与工具调用轮的标题、点阵标记改用主题强调色：`src/App.css` 六组 主题×配色块里 `--c-card-think-rule`、`--c-card-tool-rule` 由各自的字面色改为 `var(--c-accent-text)`（与 `--c-card-plan-rule` 一致，只有后台工作保留 `--c-success`）；`ChatMessage.css` / `ToolCallGroup.css` 仅更新注释，工具种类 glyph 的 `.tool-kind--*` 功能色不变。
+  - 修复抽取 `ReplyBody` 时 `rendered` memo 的 plain 分支条件取反 （`if (!plain)` → `if (plain)`）：助手回合曾走 `renderPlainText`（`blocks: null`） 导致模型正文无 markdown / 无图表抽取 / 无逐块写入。
+  - 深色下工具轮折叠预览的详情行 `.tool-call-preview-sub`（如 `4 行 · 4.4s`）由 `--c-placeholder` @0.55（≈2.0:1）提升为 `[data-theme="dark"]` 下 `--c-muted` @0.85（默认深色 5.57:1、cream 夜 5.44、macaron 夜 5.16），仍比主预览行 （`--c-muted` 全亮 7.30:1）低一档；浅色保持原样。
+  - 测试与文档：新增 `src/utils/turnFlow.test.ts`；`docs/agents/interface-design.md` 新增 PATCH v2.9 / v2.10 / v2.11 并更新 kind mark 与 file map，`docs/agents/modules.md` 补新文件，`docs/wiki/{zh,en}/interface-and-chat.md` 与 `docs/agents/change-log.md` 同步。
+- **voice**: six-row tool window and configurable mic toggle ([`a22f537`](https://github.com/xlbbb-cn/ai-chat/commit/a22f537e0ab3fae6a2be840dac14ae6afabeff46))
+  - Cap capsule tool/action rows at six (MAX_VOICE_TOOL_ROWS): fixed-height window with smooth scroll pinned to the newest row, top fade mask and per-row fade-in, reduced-motion off; point the row summary at the existing .voice-bar-tool-summary rule (the old detail class had no CSS, so long text wrapped and overlapped the next row) and add stub keys.
+  - Add VoiceLoopState.micOff + mic-toggle across every phase: closing stops dictation (local asr::stop drops capture and keeps the worker loaded, system dictation off) and drops asr-text; closing with composer text sends it as the turn from listening or appends it via inject-text during output; paused keeps the field text and resumes with the local prefix; start/stop calls share one promise queue.
+  - Add voice_input.toggle_shortcut (default Ctrl+M, empty = disabled, normalised in Rust config): utils/shortcut.ts parse/format/match, a ShortcutRecorder in Settings -> Humanization & Voice, capsule capture-phase keydown handling, i18n hints/badges/placeholders.
+  - Tests for the mic-toggle matrix and shortcuts; docs updated (interface design capsule rules, modules map, wiki zh/en, change-log row).
+- **voice**: speech barge-in appends input to the running turn ([`1ec90c1`](https://github.com/xlbbb-cn/ai-chat/commit/1ec90c1baad9752c0c1b1afc5f0e4135694c10b3))
+  - src/utils/voiceDictation.ts：新增 `inject-input`（thinking/responding 且非空 → state 同引用 + `inject-text` effect，不改 roundId/phase/submittedText）与 `external-turn`（listening/paused → thinking、roundId+1、submittedText 取最新 user 消息 + `schedule-barge-in`）事件；输出期 `wave-click` 无论有无文字都只停止（`interrupt-turn` + `restart-dictation`），`enter-press` 输出期有文字走 `inject-input`、空文本 no-op；`submitTurn` 去掉 `interruptAndSend` 参数，`VoiceEffect` 删 `interrupt-and-submit` 增 `inject-text`；`VoiceTurnProcess` 增 `injections`（取 assistant 消息 `injections`，过滤 `background_result`）。
+  - src/components/{VoiceInputBar.tsx,VoiceInputBar.css}：watcher 结算回调改派 `inject-input`；props `onInterruptAndSend` → `onInject`，新增 `pendingInjections`；`inject-text` effect 清空输入框、`watcher.reset()`、本地引擎重发 `start_voice_dictation` 重置 worker round（避免已说的话被重复转写）、`focusDictationField()`、调 `onInject`，不停听写不 disarm；`streaming` 变 true 且 listening/paused 时 `external-turn` adopt（`watcher.lock()`）；`waveAction` 输出期固定 `stopGenerating`、badge 改 `speakToAdd`；过程区顶部渲染 `.voice-bar-injections`（已送达 + `app.injections.queued` 未送达），加对应 CSS。
+  - src/App.tsx：`appendInjection` 抽出 `injectText(text)` 共用，新增 `handleVoiceInject(text)`（`driverVisible` 走 `visibleDriver.inject`，否则 `injectText`），删 `handleVoiceInterruptAndSend`，向 `VoiceInputBar` 传 `onInject` / `pendingInjections`。
+  - src/i18n/messages/{zh-CN,en}.ts：删 `interruptSend`/`interruptListen`，`bargeInPlaceholder` 改追加文案，`speakToInterrupt` → `speakToAdd`。
+  - src/voiceDictation.test.ts、docs/agents/{interface-design,modules,change-log}.md：同步行为与文档。
+- **voice**: continuous conversation setting, model-loading status and settled barge-in ([`9841a7f`](https://github.com/xlbbb-cn/ai-chat/commit/9841a7fc2ed17bb1b263961da27999efb620faeb))
+  - src-tauri/src/{asr/mod.rs,asr/engine.rs,tts/mod.rs,tts/engine.rs,events.rs}：消除 4 条 dead_code 警告（删 `ModelPaths`，`ensure_installed` 直接返回模型目录；`asr`/`tts` 的 `model_status` 改用 `speech_env::venv_ready`；删除未用的 `TTS_REPO`/`CODEC_REPO`）；新增 `asr-state`（initializing→ready）与 `tts-state`（loading→ready）事件（事件表 58→60），供胶囊在模型加载期显示「初始化中」。
+  - src/components/{VoiceInputBar.tsx,VoiceInputBar.css,SettingsPanel.tsx}、src/utils/voiceDictation.ts、src/{types,api,i18n}：设置→拟人化和语音新增「连续对话」复选框（`voice_input.continuous`，默认开，胶囊底部药丸经 `patchConfigSave` 回写同一字段）；`wave-click` 空文本暂停/恢复保留 `state.continuous`，修复关闭后继续对话又自动连听；`.voice-bar-thinking-body` 折叠为 2 行（`max-height: 38px; overflow: hidden`，仍钉在最新思考尾行）；打断改为「>1 speech token 且 2s 无新文字 → 视为新信息 → `wave-click`+`interrupt-and-submit`」，删除 `barge-in-speech`/`arm-after-barge-in`；`auto_speak` 开启时输出阶段不再开麦做 barge-in（`schedule-barge-in` 跳过、输出期提前返回、中途打开播报先关麦），避免 TTS 外放进入 ASR；回答收尾时保留正在听写的 live 轮交给停顿发送器。
+  - src/App.tsx：语音模式默认沿用当前会话（仅空首页新建会话）；`handleVoiceSendUser` 在复用会话仍在回答时先 `stopStreaming` 再发送，避免被流式守卫丢弃。
+  - .gitignore：忽略 `**/__pycache__/**`。
+  - docs/{agents/{change-log,interface-design,modules}.md,wiki/{zh,en}/interface-and-chat.md}：同步上述行为与事件（语音胶囊初始化状态、连续对话设置、思考正文 2 行、打断结算规则、TTS 与 ASR 隔离）。
+- **voice**: local MOSS-TTS-Nano replies and Python-env SenseVoice ASR ([`c4672e6`](https://github.com/xlbbb-cn/ai-chat/commit/c4672e6db72ae62e449ce39352a03f276daf147d))
+  - 本地语音听写 ASR 从进程内 sherpa-onnx Rust crate 改为共享 APP_RUN_ENV（py313）上的 Python sherpa-onnx==2.0.4 worker，保留 Rust cpal 麦克风采集与 16kHz 重采样，新增 reset-ok 重置握手与代次丢弃防积压。
+  - 新增 speech_env 自动部署共享 Python 环境（按需创建 py313 venv、uv pip 安装依赖并合并写 ready.json）与 speech_ipc 二进制帧子进程通信；Cargo 移除 sherpa-onnx 静态库依赖。
+  - 接入 MOSS-TTS-Nano ONNX CPU（官方 OrtCpuRuntime，不依赖 PyTorch）：18 个内置音色、模型按需下载到 env/tts-models、常驻 worker 与快速取消；WAV 原始字节经 IPC 返回前端。
+  - 顶部语音胶囊新增 speaking 阶段与按句流式播报流水线（播报期间暂停收音、播完恢复连续聆听），页脚新增语音播报开关与重播按钮；设置页新增语音播报卡片（自动播报默认关、默认音色 Junhao）。
+  - 5 个 tts_* 命令加入桥接 HARD_DENY，补齐中英文案与文档、变更日志。
+- **voice**: 语音发起回合默认拟人+短回复；拟人并入「拟人化和语音」；高级与运行合并 ([`988641c`](https://github.com/xlbbb-cn/ai-chat/commit/988641c90ca5f19539b5b337362b7afca85c5a49))
+  - `chat_completion` 新参数 `voice_input`（wire `voiceInput`）读成 `from_voice`：冻结的 config 上置 `voice.enabled = true`，`build_initial_messages` 把 `prompt::voice_turn_note` 推进每轮提示词尾部（不进系统提示，前缀缓存不变）；bridge `chat.rs` 补 `None`，`catalog.rs` 由 `gen-plugin-catalog.py --emit` 重生
+  - 前端 `chatCompletion(..., voiceInput)`；`App.tsx` 的 `sendMessage` 传 `isVoiceUser`
+  - 设置：拟人块从系统消息搬到「拟人化和语音」分区（键 `settings.system.voice*` / `soul*` → `settings.voice.*`），分区更名为「拟人化和语音」/ “Humanization & Voice”
+  - 设置：「运行」整节并入折叠的「高级与运行」/ “Advanced & Run”（`SETTINGS_SECTIONS` 去掉 `run`）
+  - 文档：`turn-policy.md` 补 voice-turn 默认规则，全站分区名统一
+- **voice**: 语音胶囊改用进程内 SenseVoice（sherpa-onnx），模型按需下载到 env/asr ([`1d586b1`](https://github.com/xlbbb-cn/ai-chat/commit/1d586b18b94e3ba0c27db22e1b936e1e24bbbda0))
+  - 新增 src-tauri/src/asr/（mod.rs 模型表与 <app_data>/env/asr 路径、download.rs 官方地址流式下载 + .part 校验、engine.rs 单线程 cpal + Silero VAD + SenseVoice 伪流式）；事件 asr-text / asr-error / asr-model-progress；ipc/asr.rs（asr_model_status / asr_download_model）
+  - AppConfig.voice_input（enabled / engine local|system / language / use_itn / num_threads）；voice_input.rs 按引擎派发 start_voice_dictation / stop_voice_dictation，exit 时 asr::shutdown
+  - 噪声过滤：NOISE_FLOOR_RMS 静音门 + VAD 阈值 0.6 + meaningful_chars 丢纯标点解码；前端 isBargeInWorthy（interim ≥3 语音字符、VAD 终段 ≥1）才允许打断
+  - 回答完成后保留思考/工具/正文面板直到下次提交（turn-finished 不清空 submittedText）
+  - Settings 新增独立「语音」分区 + 语音总开关：关闭隐藏标题栏麦克风入口（App 不再传 onStartVoice，enter_voice_bar / start_dictation 拒绝）
+  - plugin bridge catalog：7 个语音命令进 DENY 并 --emit 重新生成；修复上一提交遗留的 tsc 错误（重复 streamingRef、未使用 thinkingEnter）
+  - 文档：change-log / interface-design / modules / architecture / tech-stack / wiki en+zh
+- **ui**: 标题栏语音输入——主窗口缩为顶部听写胶囊并调用系统听写 ([`015501e`](https://github.com/xlbbb-cn/ai-chat/commit/015501e01e51fa8a9b4689dfad7d3f77be0bd5ae))
+- **tool**: 增加mbus 在会话之间 ([`1feac98`](https://github.com/xlbbb-cn/ai-chat/commit/1feac985b8edae571637ef970c6b95c8b7ac5716))
+
+### 重构
+
+- **voice**: remove MOSS-TTS-Nano speech playback ([`3509ead`](https://github.com/xlbbb-cn/ai-chat/commit/3509ead098d2c65892434b520a3690170ffd1d85))
+  - Rust：删除 `src-tauri/src/tts/` 整模块（`mod.rs`/`engine.rs`/`download.rs`/`worker.py`/`ort_cpu_runtime.py`/`tts_robust_normalizer_single_script.py`/`NOTICE.md`）与 `src-tauri/src/ipc/tts.rs`；`lib.rs` 去掉 `mod tts;` 和 5 个 `ipc::tts::*` handler 注册；`config.rs` 删 `VoiceTtsConfig`、`voice_tts` 字段与默认值（旧 config.json 的 `voice_tts` 由 serde 忽略）；`events.rs` 删 `TTS_MODEL_PROGRESS`/`TTS_STATE`/`TtsModelProgress`/`TtsState`，名称表 60→58（`SPEECH_ENV_PROGRESS` 留给 ASR）；`speech_env.rs` 的 `VOICE_PACKAGES` 去掉 TTS 专用的 `onnxruntime`/`sentencepiece`，import 自检与 ready 行改为 `sherpa-onnx 2.0.4, numpy`；`speech_ipc.rs` 删 TTS 专用的 `stdin_handle`/`send_shared` 并清掉 TTS 注释；`plugins/bridge/catalog.rs` 由 `scripts/gen-plugin-catalog.py --emit` 重新生成（正好少 5 个 `tts_*`）；`Cargo.toml` 注释同步。
+  - 前端：删 `src/api/tts.ts`、`src/utils/ttsPlayer.ts`、`src/utils/ttsText.ts`、`src/ttsText.test.ts`；`api.ts` 去掉 tts 导出，`api/voiceInput.ts` 承接 `onSpeechEnvProgress`（ASR 依赖安装进度仍用）；`types/config.ts`、`types/voice.ts` 删 TTS 类型与 `voice_tts`；`voiceDictation.ts` 删 `speaking` 阶段/`speech-finished`/`turn-finished.hasSpeech`/`VOICE_SPEECH_TAIL_DELAY_MS`，`isModelInitializing` 改 `(phase, asrInitializing)`；`VoiceInputBar.tsx` 删整条 TTS 流水线与「语音播报」「重播回答」按钮，并撤掉为 TTS 加的 barge-in 守卫（输出期始终按 >1 token + 2 s 结算打断）；`SettingsPanel.tsx` 删「语音播报（MOSS-TTS-Nano）」设置块与 TTS 订阅（保留 `envStage` 给 ASR 下载）；`VoiceInputBar.css` 删 `.voice-bar-tts-setup`；i18n 中英删 TTS 文案；`voiceDictation.test.ts` 同步。
+  - 文档：`docs/agents/interface-design.md` 删 Spoken replies 整条并更新 Listening / Continuous 段；`modules.md`、`tech-stack.md`、`architecture.md` 删 TTS 条目/段落并注明 Python 环境改为 ASR 专用；`change-log.md` 顶部加一行。已下载的 `env/tts-models/` 不自动删（可手删）。
+
+### 杂项
+
+- bump version to 3.17.3 ([`f0567a4`](https://github.com/xlbbb-cn/ai-chat/commit/f0567a4438990e29f375cfed3d886d9eb7027084))
+
+**完整对比**：[v3.17.2...v3.17.3](https://github.com/xlbbb-cn/ai-chat/compare/v3.17.2...v3.17.3)
+
 ## [v3.17.2](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.17.2) — 2026-12-26
 
 ### 修复
@@ -780,53 +875,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 - bump version to 3.15.4 ([`bd34f78`](https://github.com/xlbbb-cn/ai-chat/commit/bd34f78f5764e450eb6ff69ecb88ab8332087bf3))
 
 **完整对比**：[v3.15.3...v3.15.4](https://github.com/xlbbb-cn/ai-chat/compare/v3.15.3...v3.15.4)
-
-## [v3.15.3](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.15.3) — 2026-12-15
-
-### 新增
-
-- **tools**: parse the script before scoring it ([`7f44b79`](https://github.com/xlbbb-cn/ai-chat/commit/7f44b79ed5415732a33bbae39e56aad4ec306c10))
-  - `src-tauri/src/tools/risk/` 取代单文件 `risk.rs`：语法门禁改为按 shell 完整解析（bash 手写词法+递归下降解析器，zsh 复用；PowerShell 经子进程 `pwsh` 调 `Parser::ParseInput`），解析失败直接拒绝、不评分，并一次报出全部错误（行、列、期望 token、修复建议）。旧门禁只找未闭合引号，残缺的 `if`/`for` 会交给 shell 在运行时才报错。
-  - `ast.rs`：两种 shell 的解析结果映射为同一棵归一化树 `Node { kind, name, args, position, raw }`，规则只针对节点编写，与具体语言无关。
-  - `rules.rs`：黑名单改为数据表（编号/严重度/适用语言/匹配方式/贡献），按命令名和参数匹配，不再对整段脚本做子串匹配。修正了由此产生的误判：`Format-Table` 被当成 `format`、注释或字符串里的 `mkfs` 命中 L0、`git push origin main` 被判为下载并执行；补上了 PowerShell 命令规则和 `/`、`\` 两种路径写法，`Remove-Item -Recurse -Force ~`、`Get-Content ~\.aws\credentials`、写入 rc 文件此前都会被自动放行。
-  - `mod.rs`：四个维度和惩罚项的公式、权重不变，改为在树上计算；报告里的覆盖率、各维度得分取自实际计算结果。
-  - `execute/run_shell.rs`：评分达到 `REJECT_THRESHOLD`（90）时直接拒绝，不再弹出确认。此前该阈值只影响报告文字。
-  - `tests.rs`：风险用例按 bash 和 pwsh 各跑一遍，新增上述误判的回归用例和语法错误报告用例。未闭合的 `if`/`for` 现在会被拒绝，相应的旧断言已改。
-  - `docs/agents/modules.md`、`docs/agents/turn-policy.md`、`AGENTS.md`：记录风险门禁的结构和拒绝规则。
-
-### 修复
-
-- **tools**: keep pwsh path operands visible to the risk rules ([`5e53b95`](https://github.com/xlbbb-cn/ai-chat/commit/5e53b95e3a5042e5d9459abf61dc7c26e4b278b7))
-- **tools**: close the risk-score bypasses in the shell gate ([`8e47561`](https://github.com/xlbbb-cn/ai-chat/commit/8e475610d435263b1d7edbc0cb8b8d2870528258))
-  - 支持裸 `name() { … }` 与 `function name { … }`（无括号）两种函数定义， 此前函数体被 parse_simple 当作关键字丢弃，得分 25。
-  - `time` 前缀进入 parse_timed_pipeline；`read_word` 在 `(` / `)` 处断词， `( … )` 子 shell 与 `case` 模式现在正确解析。
-  - 包装器提升：sudo / doas / env / command / nohup / timeout N / nice / xargs / exec 之后的真实命令成为命令名，各规则与白名单统计看到的都是真实命令。
-  - `$(…)` 参数标记为 Subst 并重新解析拼接其命令；带重入上限 MAX_REPARSE_DEPTH=8 —— 反引号参数不再重解析，此前会无限递归导致栈溢出。
-  - 路径匹配改为分段感知并去掉尾部斜杠：`rm -rf /etc` 此前 52 分， 比 `rm -rf /etc/nginx`（97）还低。
-  - 新增 is_forced_recursive 统一判定 rm 的强制递归：-rf / -fr / -Rf / -r -f / --recursive --force 五种写法此前只有部分被识别。
-  - path_flags 改为方向敏感的读写模型：读操作数始终做敏感检查， 写入检查只作用于写命令的目标与重定向目标。`tee ~/.ssh/id_rsa` 此前未标记；`cp /etc/hosts /tmp/x` 不再误报。
-  - R007 权限规则只在世界可写模式、系统路径目标或递归时触发， `chmod 644 f` / `chown $USER f` 此前均为 52 分。
-  - high_risk_command 及四个重复的惩罚块改为调用上述 helper， 此前各自维护的路径与标志逻辑已相互分叉。
-  - 写入系统路径单独计为严重度：`>> /etc/hosts` 此前 21 分 L5 自动批准。
-  - 未评分（语法门失败）的脚本返回 u32::MAX 而非 0，任何调用方都不可能 把它当作可批准的分数。
-  - 门控失败时清空 SCORE_PARTS，报告不再带着上一次的维度分。
-  - DimensionScores.whitelist_coverage 重命名为 whitelist_risk（它存的是 风险值，与同级字段一致），JSON key 不变。
-  - base64 单独使用不再计为混淆，只保留解码后执行的组合。
-  - pwsh 不存在时失败关闭：报告 parser_unavailable，状态 failed， 绝不自动批准。此前静默回退到 bash 解析器评判 PowerShell 脚本。
-  - 去掉 Box::leak，错误类型映射到固定词表；删除脚本中的死代码 （未调用的 Get-ArgKind、重复的 elseif 分支、空的 $arguments 循环）。
-  - 新增 gate_closes_the_score_bypasses_found_in_review：22 个拒绝用例 逐条标注关闭的绕过，外加 5 个必须保持不标记的日常命令。
-  - 新增 powershell_without_pwsh_fails_closed。缺少 pwsh 的开发机上， PowerShell 断言明确跳过并打印原因，而不是静默通过。
-- **buidl**: remove CREATE_NO_WINDOW in not windows ([`c234b89`](https://github.com/xlbbb-cn/ai-chat/commit/c234b89341d940b2079fdbdc4927064fc71e88c0))
-- **tools**: start the pwsh parser child without a console window ([`a1e327a`](https://github.com/xlbbb-cn/ai-chat/commit/a1e327a6c204409f5c604c08f5fd4c00289eb1ff))
-  - `src-tauri/src/tools/risk/pwsh_parser.rs`：语法门禁调 `pwsh` 解析脚本时加 `CREATE_NO_WINDOW`（`creation_flags(0x0800_0000)`）。应用是窗口进程、没有控制台，此前每次评分都会在屏幕上闪出一个控制台窗口；stdin/stdout/stderr 的管道设置不变，解析行为没有改动。
-  - 非 Windows 构建保留空实现 `no_window`，调用处无需 cfg 分支。
-
-### 杂项
-
-- bump version to 3.15.3 ([`9b291f3`](https://github.com/xlbbb-cn/ai-chat/commit/9b291f37780c1651684e1819300bd6bdc2281ace))
-
-### 其它
-
-- feat(scripts/gen-architecture.py) move to scripts folder ([`99ae900`](https://github.com/xlbbb-cn/ai-chat/commit/99ae900e4ce6503c0de8f09363d1c7b7cd88cf8e))
-
-**完整对比**：[v3.15.2...v3.15.3](https://github.com/xlbbb-cn/ai-chat/compare/v3.15.2...v3.15.3)
