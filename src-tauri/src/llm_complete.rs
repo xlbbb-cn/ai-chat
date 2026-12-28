@@ -251,23 +251,34 @@ const CONTEXT_SUMMARY_MARKER: &str = "INTERNAL CONTEXT - SESSION SUMMARY";
 /// The marker stays the FIRST line so `extract_summary_body` keeps parsing
 /// both new and legacy rows.
 const CONTEXT_SUMMARY_CONTINUATION_PREFIX: &str = "[This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.]";
-/// Recall pointer rendered under the framing line of every summary message.
-/// The compressed portion is archived in the session memory scope (one entry
-/// per pass, keys `session-archive-<covered>`), and that archive is what makes
-/// a deep pass safe: a detail the summary dropped — an exact path, an earlier
-/// instruction, the reason for a decision — is one `memory search` away
-/// instead of being guessed or re-derived. It lives INSIDE the framing so
-/// `extract_summary_body` strips it and never re-feeds it to the next
-/// summarizer as summary content.
+/// Legacy archive pointer (framing generation 3), no longer rendered: the
+/// current generation's pointer is `CONTEXT_SUMMARY_VERIFY_NOTE`, which
+/// names the archive keys and the transcript tool in one normative line.
+/// This constant stays because `extract_summary_body` peels it from rows
+/// written before that generation — the compressed portion was archived in
+/// the session memory scope (one entry per pass, keys
+/// `session-archive-<covered>`), and a detail the summary dropped — an exact
+/// path, an earlier instruction, the reason for a decision — was one
+/// `memory search` away instead of guessed or re-derived.
 const CONTEXT_SUMMARY_ARCHIVE_NOTE: &str = "[The compressed portion is also archived in this session's memory: action `list` or `search` with scope `session`, keys starting `session-archive-`. When the summary is missing a detail you need, look it up there instead of guessing or re-deriving it.]";
-/// Second recall pointer: the messages the summary replaced are still stored
-/// verbatim for this session, and the `history_recall` tool reads them back
-/// (`grep` by text or regex, `read` by id). It is a line of its own rather
-/// than part of the archive note for two reasons: the archive holds the
-/// summaries of earlier passes while this is the raw transcript behind them,
-/// and a new line keeps every row written before it parseable —
-/// `extract_summary_body` peels one prefix per generation.
+/// Legacy transcript-recall pointer (framing generation 4), no longer
+/// rendered: `CONTEXT_SUMMARY_VERIFY_NOTE` carries the same pointer
+/// normatively after the summary body. Kept because a new line generation
+/// keeps every row written before it parseable — `extract_summary_body`
+/// peels one prefix per generation and still strips this note from rows
+/// written before the verify note existed.
 const CONTEXT_SUMMARY_RECALL_NOTE: &str = "[The messages this summary replaced are still stored verbatim for this session: call the `history_recall` tool — action `grep` with a query, or action `read` with an id — when a detail is missing here or in the archive.]";
+/// Current framing generation's recall pointer, rendered AFTER the summary
+/// body (the last line of the summary message, closest to the kept window).
+///
+/// The two notes above are conditional ("when a detail is missing"), which a
+/// model that sees only the summary cannot evaluate — after a cut it has no
+/// way to tell what the summary dropped. This one is normative and names a
+/// first move (`history_recall` action `recent`) beside the archive keys.
+/// `extract_summary_body` peels it as a suffix so it is never re-fed to the
+/// next summarizer; the two older notes stay in that peel list only so rows
+/// written before this generation still parse.
+const CONTEXT_SUMMARY_VERIFY_NOTE: &str = "[The summary above is a lossy record of earlier messages in this session. Before you rely on an earlier instruction, path, command, number or decision, verify it from the stored transcript instead of trusting the summary: call the `history_recall` tool — action `recent` lists this session's stored messages and their ids, `read` returns an id or a `start`/`end` range verbatim, `grep` searches by text or a regular expression — or read the `session-archive-*` entries in `memory` scope `session`.]";
 /// Marks the backend continuation nudge pushed after a mid-turn compression.
 /// A user-role message (strict gateways reject mid-conversation `system`
 /// turns), but never part of the UI history — `is_frontend_user_message`
@@ -285,6 +296,22 @@ const CONTEXT_TURN_MARKER: &str = "INTERNAL CONTEXT - THIS TURN";
 /// accumulates — and because it rides at the very tail of the request, the
 /// cached prefix is untouched.
 const CONTEXT_MEMORY_STEP_MARKER: &str = "INTERNAL CONTEXT - THIS STEP'S MEMORY";
+/// The compression checkpoint: a request-only `system` note appended at the
+/// tail of the requests that follow a compression pass (see
+/// `context::render_compression_checkpoint`). It carries the imperative the
+/// two pointer lines inside the summary framing cannot — after a cut the model
+/// sees only the summary, so "when a detail is missing" never fires — and it
+/// names a first move it can execute without guessing: `history_recall` action
+/// `recent`, `read` or `grep`, plus the archive key the pass wrote. Never
+/// added to `all_messages` (no stored history, no growth) and trimmed from
+/// `prompt_shape` like the step note, so it cannot report a prefix break.
+const CONTEXT_COMPRESSION_CHECKPOINT_MARKER: &str =
+    "INTERNAL CONTEXT - CONTEXT COMPRESSION CHECKPOINT";
+/// How many requests after a compression still carry the checkpoint note. Two
+/// covers a model that ignores the first reminder; the note is dropped earlier
+/// as soon as the model answers with a recall call (`history_recall` /
+/// `memory`), so a compliant turn pays it once.
+const CONTEXT_COMPRESSION_CHECKPOINT_REQUESTS: u8 = 2;
 const CONTEXT_MISSION_MARKER: &str = "INTERNAL CONTEXT - MULTI-AGENT MISSION RESULTS";
 /// Marks the system message that turns the last budgeted request into a
 /// wrap-up request (no tools) once the turn's round / tool-call budget is

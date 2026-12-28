@@ -45,22 +45,25 @@ pub(crate) fn is_pinned_context_message(msg: &Value) -> bool {
 
 /// Body of a session-summary message: the marker stays on the first line
 /// (stable parse target), followed by the continuation framing, then the
-/// summary itself.
+/// summary itself, then the normative verify note (`CONTEXT_SUMMARY_VERIFY_NOTE`)
+/// — the last line of the message, nearest the kept window, where the two
+/// conditional pointers it replaced used to sit above the body.
 pub(crate) fn render_summary_message_body(body: &str) -> String {
     format!(
-        "{CONTEXT_SUMMARY_MARKER}\n{CONTEXT_SUMMARY_CONTINUATION_PREFIX}\n\
-         {CONTEXT_SUMMARY_ARCHIVE_NOTE}\n{CONTEXT_SUMMARY_RECALL_NOTE}\n\n{body}"
+        "{CONTEXT_SUMMARY_MARKER}\n{CONTEXT_SUMMARY_CONTINUATION_PREFIX}\n\n{body}\n\n\
+         {CONTEXT_SUMMARY_VERIFY_NOTE}"
     )
 }
 
 pub(crate) fn extract_summary_body(content: &str) -> Option<String> {
     let rest = content.strip_prefix(CONTEXT_SUMMARY_MARKER)?;
-    // Skip the framing when present. Four generations exist: legacy rows go
+    // Skip the framing when present. Five generations exist: legacy rows go
     // straight from the marker to the body, rows written before the recall
     // pointer carry only the continuation line, later ones add the archive
-    // note, and current rows add the transcript-recall note as well. Peeling
-    // them one at a time keeps any leftover framing text out of the body —
-    // otherwise it would be re-summarized as if it were content.
+    // note, the fourth adds the transcript-recall note, and current rows drop
+    // both conditional notes and end the message with the normative verify
+    // note instead. Peeling one at a time keeps any leftover framing text out
+    // of the body — otherwise it would be re-summarized as if it were content.
     let rest = rest.trim_start_matches('\n');
     let rest = rest
         .strip_prefix(CONTEXT_SUMMARY_CONTINUATION_PREFIX)
@@ -74,12 +77,42 @@ pub(crate) fn extract_summary_body(content: &str) -> Option<String> {
         .strip_prefix(CONTEXT_SUMMARY_RECALL_NOTE)
         .map(|tail| tail.trim_start_matches('\n'))
         .unwrap_or(rest);
+    let rest = rest
+        .strip_suffix(CONTEXT_SUMMARY_VERIFY_NOTE)
+        .unwrap_or(rest);
     let body = rest.trim();
     if body.is_empty() {
         None
     } else {
         Some(body.to_string())
     }
+}
+
+/// Body of the request-only compression checkpoint note, rendered under
+/// `CONTEXT_COMPRESSION_CHECKPOINT_MARKER` at the tail of the requests that
+/// follow a compression pass.
+///
+/// This is the imperative issued at the moment of the cut: the pointer the
+/// summary framing now carries (`CONTEXT_SUMMARY_VERIFY_NOTE`) says to verify
+/// at all; this note lands at the tail of the very next requests, names a
+/// first move that needs no invented query (`history_recall` action
+/// `recent`), and carries the archive key the pass wrote, so a review of the
+/// session's earlier memory is one call away on every compression path
+/// (predictive, reactive, post-response, model switch).
+pub(crate) fn render_compression_checkpoint(outcome: &CompressionOutcome) -> String {
+    format!(
+        "The context was just compressed: the older messages were replaced by the session \
+summary, and a summary is a lossy record. Before you continue the task, review the session's \
+earlier memory instead of trusting the summary alone — start with `history_recall` action \
+`recent` (this session's stored messages, each `#id [role] timestamp` plus a preview), then \
+`read` an id or a `start`/`end` range verbatim, or `grep` for a detail (text or regular \
+expression). This pass wrote `{key}` in `memory` scope `session` ({covered} message(s) covered \
+in total); earlier passes keep their own `session-archive-*` keys. Verify the user's \
+earlier instructions and every path, command or number you rely on against those sources \
+rather than the summary.",
+        covered = outcome.covered_messages,
+        key = session_archive_key(outcome.covered_messages),
+    )
 }
 
 /// Does this text carry a backend-generated notice prefix? Those user-role
@@ -1036,6 +1069,14 @@ pub(crate) struct CompressionOutcome {
     pub(crate) summary_usage: SummaryUsage,
 }
 
+/// Key one compression pass is archived under in the session memory scope.
+/// The covered-message count keeps repeated passes over the same messages
+/// replacing instead of duplicating, and keeps every earlier pass under its
+/// own key.
+pub(crate) fn session_archive_key(covered_messages: usize) -> String {
+    format!("session-archive-{covered_messages}")
+}
+
 /// One compression pass as a session-memory entry.
 ///
 /// `session_summaries` keeps ONE row per session, so a second pass overwrites
@@ -1048,7 +1089,7 @@ pub(crate) struct CompressionOutcome {
 /// of duplicate.
 pub(crate) fn session_archive_entry(outcome: &CompressionOutcome) -> Value {
     json!({
-        "key": format!("session-archive-{}", outcome.covered_messages),
+        "key": session_archive_key(outcome.covered_messages),
         "content": outcome.summary,
         "tags": ["compression", "session-archive"],
         "scope": "session",
@@ -1501,13 +1542,15 @@ pub(crate) fn prompt_shape(snapshot: &Value) -> PromptShape {
         .get("messages")
         .and_then(Value::as_array)
         .map(|messages| {
-            // The per-step memory note rides at the very tail of the request
-            // and is gone by the next round (the messages that follow it
-            // occupy its slot). It is appended after everything, so no cache
-            // can ever hold it and it costs the prefix nothing — but left in
-            // the shape it would report a prefix break on every tool round.
+            // The request-only tail notes (the per-step memory pointer and
+            // the compression checkpoint) ride at the very tail of the
+            // request and are gone by the next round (the messages that
+            // follow occupy their slots). They are appended after everything,
+            // so no cache can ever hold them and they cost the prefix nothing
+            // — but left in the shape they would report a prefix break on
+            // every tool round.
             let mut shown = messages.len();
-            while shown > 0 && is_step_memory_note(&messages[shown - 1]) {
+            while shown > 0 && is_request_only_note(&messages[shown - 1]) {
                 shown -= 1;
             }
             messages[..shown]
@@ -1519,11 +1562,14 @@ pub(crate) fn prompt_shape(snapshot: &Value) -> PromptShape {
     PromptShape { tools, blocks }
 }
 
-/// Is this the request-only per-step memory pointer?
-fn is_step_memory_note(message: &Value) -> bool {
-    message.get("role").and_then(Value::as_str) == Some("system")
-        && content_to_text(message.get("content").unwrap_or(&Value::Null))
-            .starts_with(CONTEXT_MEMORY_STEP_MARKER)
+/// Is this one of the request-only tail notes — the per-step memory pointer
+/// or the compression checkpoint?
+fn is_request_only_note(message: &Value) -> bool {
+    message.get("role").and_then(Value::as_str) == Some("system") && {
+        let content = content_to_text(message.get("content").unwrap_or(&Value::Null));
+        content.starts_with(CONTEXT_MEMORY_STEP_MARKER)
+            || content.starts_with(CONTEXT_COMPRESSION_CHECKPOINT_MARKER)
+    }
 }
 
 /// Name of the block at `index` of the prompt, for the `prefix_break` note.

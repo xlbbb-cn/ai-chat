@@ -276,10 +276,10 @@ src-tauri/
   src/tools/               # tool executor, split by feature:
     mod.rs                 #   dispatch/schemas/shared helpers (+ tests)
     execute/               #   execute_tool dispatcher + mission/skill_read/run_shell
-    history_recall.rs      #   `history_recall` tool: grep / read this session's own stored
+    history_recall.rs      #   `history_recall` tool: recent / grep / read this session's own stored
                            #     messages — the verbatim record behind a compressed summary
     memory/                #   memory tool: mod.rs, entry, load, hint, write, consolidate,
-                           #     sweep, gate (admission gate), trace (per-turn structured trace),
+                           #     sweep, gate (admission gate), trace (per-turn structured trace incl. compression passes + checkpoint fate),
                            #     handler, panel (session/user/repo + "all" fan-out)
     file_actions.rs        #   file_actions handler, backups, diff compare, and the
                            #     session's `#` sub-workspace sandbox

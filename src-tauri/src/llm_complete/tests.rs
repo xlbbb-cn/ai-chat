@@ -527,17 +527,54 @@ fn summary_body_round_trips_the_marker_and_framing() {
     let body = "1. Primary Request and Intent: do X";
     let content = render_summary_message_body(body);
     assert!(content.starts_with(CONTEXT_SUMMARY_MARKER));
+    assert!(content.ends_with(CONTEXT_SUMMARY_VERIFY_NOTE));
     assert_eq!(extract_summary_body(&content).as_deref(), Some(body));
 
     // Legacy rows: marker + body, no continuation framing.
     let legacy = format!("{CONTEXT_SUMMARY_MARKER}\n{body}");
     assert_eq!(extract_summary_body(&legacy).as_deref(), Some(body));
 
+    // Generations 2-4 still peel: continuation only, then the archive note,
+    // then the conditional transcript pointer.
+    let gen2 = format!("{CONTEXT_SUMMARY_MARKER}\n{CONTEXT_SUMMARY_CONTINUATION_PREFIX}\n{body}");
+    assert_eq!(extract_summary_body(&gen2).as_deref(), Some(body));
+    let gen3 = format!(
+        "{CONTEXT_SUMMARY_MARKER}\n{CONTEXT_SUMMARY_CONTINUATION_PREFIX}\n{CONTEXT_SUMMARY_ARCHIVE_NOTE}\n{body}"
+    );
+    assert_eq!(extract_summary_body(&gen3).as_deref(), Some(body));
+    let gen4 = format!(
+        "{CONTEXT_SUMMARY_MARKER}\n{CONTEXT_SUMMARY_CONTINUATION_PREFIX}\n{CONTEXT_SUMMARY_ARCHIVE_NOTE}\n{CONTEXT_SUMMARY_RECALL_NOTE}\n\n{body}"
+    );
+    assert_eq!(extract_summary_body(&gen4).as_deref(), Some(body));
+
     // A marker with no body is not a summary.
     assert_eq!(extract_summary_body(CONTEXT_SUMMARY_MARKER), None);
     assert_eq!(extract_summary_body("not a summary"), None);
 }
 
+/// The current framing pointer is normative and trails the body — the last
+/// line of the summary message, nearest the kept window — instead of the two
+/// conditional clauses it replaced above the summary, which a model that
+/// sees only the summary cannot evaluate.
+#[test]
+fn the_framing_pointer_is_normative_and_trails_the_body() {
+    let content = render_summary_message_body("1. Completed Work: x");
+    assert!(content.ends_with(CONTEXT_SUMMARY_VERIFY_NOTE));
+    let pointer_at = content.find(CONTEXT_SUMMARY_VERIFY_NOTE).unwrap();
+    let body_at = content.find("1. Completed Work").unwrap();
+    assert!(
+        pointer_at > body_at,
+        "the pointer must follow the summary body"
+    );
+    assert!(CONTEXT_SUMMARY_VERIFY_NOTE.contains("lossy record"));
+    assert!(CONTEXT_SUMMARY_VERIFY_NOTE.contains("`history_recall`"));
+    assert!(CONTEXT_SUMMARY_VERIFY_NOTE.contains("action `recent`"));
+    assert!(CONTEXT_SUMMARY_VERIFY_NOTE.contains("session-archive-*"));
+    // The retired conditional lines are parse targets only, never rendered.
+    assert!(!content.contains(CONTEXT_SUMMARY_ARCHIVE_NOTE));
+    assert!(!content.contains(CONTEXT_SUMMARY_RECALL_NOTE));
+    assert!(!content.contains("when a detail is missing"));
+}
 #[test]
 fn frontend_user_messages_exclude_backend_notices() {
     assert!(is_frontend_user_message(
@@ -1085,6 +1122,77 @@ fn a_compression_pass_is_archived_in_session_memory() {
         ..outcome
     });
     assert_ne!(later["key"], "session-archive-42");
+}
+
+/// The checkpoint note is the imperative the framing pointers are not: it
+/// names the archive key the pass wrote and a discovery action that needs no
+/// invented query, so every compression path can hand the model a first move.
+#[test]
+fn a_compression_pass_queues_an_executable_checkpoint_note() {
+    let outcome = CompressionOutcome {
+        summary: "1. Completed Work: shipped the per-round tool budget".to_string(),
+        covered_messages: 42,
+        boundary_text: "anchor".to_string(),
+        summary_usage: SummaryUsage::default(),
+    };
+    let note = render_compression_checkpoint(&outcome);
+    assert!(note.contains("`history_recall` action `recent`"), "{note}");
+    assert!(note.contains("`read`"), "{note}");
+    assert!(note.contains("`grep`"), "{note}");
+    assert!(note.contains("session-archive-42"), "{note}");
+    assert!(note.contains("42 message(s)"), "{note}");
+    assert!(note.contains("lossy"), "{note}");
+    // A later pass names its own key, not the earlier one.
+    let later = render_compression_checkpoint(&CompressionOutcome {
+        covered_messages: 60,
+        ..outcome
+    });
+    assert!(later.contains("session-archive-60"), "{later}");
+    assert!(!later.contains("session-archive-42"), "{later}");
+}
+
+/// The compression checkpoint rides the same request-only tail slot as the
+/// per-step memory note: it must not count as a block of the shape either, or
+/// the first request after a compression would report a prefix break the
+/// provider never saw.
+#[test]
+fn the_compression_checkpoint_note_is_not_part_of_the_prompt_shape() {
+    let system = json!({ "role": "system", "content": "sys" });
+    let summary = json!({
+        "role": "user",
+        "content": render_summary_message_body("1. Completed Work: x")
+    });
+    let user = json!({ "role": "user", "content": "hi" });
+    let checkpoint = json!({
+        "role": "system",
+        "content": format!("{CONTEXT_COMPRESSION_CHECKPOINT_MARKER}\ncheckpoint")
+    });
+    let step = json!({
+        "role": "system",
+        "content": format!("{CONTEXT_MEMORY_STEP_MARKER}\nMEMORY (matched, verify before relying): t")
+    });
+    let snapshot = |messages: Vec<Value>| json!({ "messages": messages });
+
+    let with_notes = snapshot(vec![
+        system.clone(),
+        summary.clone(),
+        user.clone(),
+        checkpoint,
+        step,
+    ]);
+    let plain = snapshot(vec![system, summary, user]);
+    assert_eq!(prompt_shape(&with_notes).blocks.len(), 3);
+    assert_eq!(
+        first_prefix_break(
+            &prompt_shape(&with_notes),
+            "model-a",
+            &prompt_shape(&plain),
+            "model-a",
+            plain["messages"].as_array().unwrap(),
+        ),
+        None,
+        "request-only tail notes must not report a prefix break"
+    );
 }
 
 #[test]

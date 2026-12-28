@@ -3,9 +3,12 @@
 //! Compression replaces older messages in the prompt with a summary; the rows
 //! themselves stay in `history` untouched (`db/archive.rs`), so a detail the
 //! summary lost — an exact path, a command, a number, the user's own wording —
-//! is still there verbatim. This tool is the way back to it: `grep` finds
-//! message ids by literal text or a regular expression, `read` returns the
-//! messages of an id range in full.
+//! is still there verbatim. This tool is the way back to it: `recent` lists the
+//! newest stored messages of the session (id, role, timestamp and a one-line
+//! preview) — the discovery move when there is no id and no query yet, which
+//! is exactly the state a compression leaves behind; `grep` finds message ids
+//! by literal text or a regular expression; `read` returns the messages of an
+//! id range in full.
 //!
 //! The tool is read-only and pinned to the calling session by construction:
 //! every statement filters on `session_id = ?1`, so it can never reach another
@@ -36,6 +39,8 @@ const SCAN_ROWS: i64 = 2_000;
 const SNIPPET_CHARS: usize = 160;
 /// Messages one `read` range may cover at most.
 const MAX_RANGE: i64 = 40;
+/// Characters of the one-line preview `recent` prints per message.
+const PREVIEW_CHARS: usize = 120;
 
 pub(crate) fn handle(app: &AppHandle, args: &Value, session_id: Option<&str>) -> String {
     let Some(session_id) = session_id else {
@@ -45,10 +50,11 @@ pub(crate) fn handle(app: &AppHandle, args: &Value, session_id: Option<&str>) ->
     let state = app.state::<AppState>();
     let db = crate::db::lock_db(&state);
     match args["action"].as_str().unwrap_or("") {
+        "recent" => recent(&db, session_id, args),
         "grep" => grep(&db, session_id, args),
         "read" => read(&db, session_id, args),
         other => format!(
-            "Error: unknown action `{other}` for history_recall — use \"grep\" (query) or \"read\" (id, or start/end)."
+            "Error: unknown action `{other}` for history_recall — use \"recent\" (list the newest ids), \"grep\" (query) or \"read\" (id, or start/end)."
         ),
     }
 }
@@ -63,6 +69,83 @@ fn flatten(content: &str) -> String {
         }
     }
     content.to_string()
+}
+
+/// One stored row as `(id, role, content, timestamp)`.
+fn history_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(i64, String, String, String)> {
+    Ok((
+        row.get::<_, i64>(0)?,
+        row.get::<_, String>(1)?,
+        row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+        row.get::<_, String>(3)?,
+    ))
+}
+
+/// The newest stored messages of this session, oldest first, each as
+/// `#id [role] timestamp` plus a one-line preview: the discovery move after a
+/// compression, when there is neither an id nor a query to start from. Pass
+/// `before` with the oldest id shown to walk further back.
+fn recent(db: &Connection, session_id: &str, args: &Value) -> String {
+    let limit = args["limit"].as_u64().unwrap_or(12).clamp(1, MAX_MATCHES as u64) as usize;
+    let before = args["before"].as_i64();
+    let sql = if before.is_some() {
+        "SELECT id, role, content, COALESCE(timestamp, '') FROM history \
+         WHERE session_id = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3"
+    } else {
+        "SELECT id, role, content, COALESCE(timestamp, '') FROM history \
+         WHERE session_id = ?1 ORDER BY id DESC LIMIT ?2"
+    };
+    let mut stmt = match db.prepare(sql) {
+        Ok(stmt) => stmt,
+        Err(err) => return format!("Error: {err}"),
+    };
+    let rows = if let Some(before_id) = before {
+        stmt.query_map(
+            rusqlite::params![session_id, before_id, limit as i64],
+            history_row,
+        )
+    } else {
+        stmt.query_map(rusqlite::params![session_id, limit as i64], history_row)
+    };
+    let mut rows = match rows {
+        Ok(rows) => rows.filter_map(Result::ok).collect::<Vec<_>>(),
+        Err(err) => return format!("Error: {err}"),
+    };
+    if rows.is_empty() {
+        return match before {
+            Some(before_id) => format!(
+                "No stored message of this session has an id below #{before_id} (this tool only sees this session's own history)."
+            ),
+            None => "This session has no stored message yet.".to_string(),
+        };
+    }
+    rows.reverse();
+    let mut out = format!(
+        "{} newest stored message(s) of this session, oldest first — read one back with action \"read\" and its id:\n",
+        rows.len()
+    );
+    for (id, role, content, timestamp) in rows {
+        let preview = preview_line(&flatten(&content), PREVIEW_CHARS);
+        let block = format!("#{id} [{role}] {timestamp}\n{preview}\n\n");
+        if out.chars().count() + block.chars().count() > OUTPUT_CHARS {
+            out.push_str(
+                "[… output budget reached — pass `before` with the oldest id shown to go further back …]\n",
+            );
+            break;
+        }
+        out.push_str(&block);
+    }
+    out.trim_end().to_string()
+}
+
+/// One-line head of a stored message: whitespace collapsed, cut at `max_chars`.
+fn preview_line(text: &str, max_chars: usize) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= max_chars {
+        return flat;
+    }
+    let head: String = flat.chars().take(max_chars).collect();
+    format!("{head}…")
 }
 
 fn grep(db: &Connection, session_id: &str, args: &Value) -> String {
@@ -168,7 +251,7 @@ fn read(db: &Connection, session_id: &str, args: &Value) -> String {
             (Some(start), None) => (start, start + MAX_RANGE - 1),
             (None, Some(end)) => (end - MAX_RANGE + 1, end),
             _ => {
-                return "Error: history_recall action \"read\" needs `id`, or `start` and `end` (the ids `grep` prints)."
+                return "Error: history_recall action \"read\" needs `id`, or `start` and `end` (the ids `recent` or `grep` print)."
                     .to_string();
             }
         },
@@ -204,12 +287,12 @@ fn read(db: &Connection, session_id: &str, args: &Value) -> String {
     };
     if rows.is_empty() {
         return format!(
-            "No stored message of this session has an id in #{start}–#{end}. Ids are the ones `grep` prints; this tool only sees this session's own history."
+            "No stored message of this session has an id in #{start}–#{end}. Ids are the ones `recent` or `grep` print; this tool only sees this session's own history."
         );
     }
 
     let mut out = format!(
-        "{} stored message(s) of this session, verbatim (#{start}–#{end}, ids printed by \"grep\"):\n",
+        "{} stored message(s) of this session, verbatim (#{start}–#{end}, ids printed by \"recent\" or \"grep\"):\n",
         rows.len()
     );
     for (id, role, content, timestamp) in rows {
@@ -274,6 +357,71 @@ mod tests {
         // A broken pattern is reported, not silently matched as a literal.
         let bad = grep(&db, "s1", &serde_json::json!({ "action": "grep", "query": "(" }));
         assert!(bad.starts_with("Error: invalid regular expression"), "{bad}");
+    }
+
+    #[test]
+    fn recent_lists_the_newest_messages_and_pages_back() {
+        let db = test_db();
+        let out = recent(&db, "s1", &serde_json::json!({ "action": "recent" }));
+        // Only this session's rows; oldest first; ids and a preview line.
+        assert!(out.contains("#1 [user]"), "{out}");
+        assert!(out.contains("#2 [assistant]"), "{out}");
+        assert!(!out.contains("#3 [user]"), "{out}");
+        assert!(out.contains("rename src/retry.rs"), "{out}");
+        assert!(
+            out.find("#1 [user]").unwrap() < out.find("#2 [assistant]").unwrap(),
+            "{out}"
+        );
+
+        // `limit` keeps the newest rows, still printed oldest first.
+        let one = recent(
+            &db,
+            "s1",
+            &serde_json::json!({ "action": "recent", "limit": 1 }),
+        );
+        assert!(one.contains("#2 [assistant]"), "{one}");
+        assert!(!one.contains("#1 [user]"), "{one}");
+
+        // `before` walks further back: strictly older than the given id.
+        let older = recent(
+            &db,
+            "s1",
+            &serde_json::json!({ "action": "recent", "before": 2 }),
+        );
+        assert!(older.contains("#1 [user]"), "{older}");
+        assert!(!older.contains("#2 [assistant]"), "{older}");
+
+        // Nothing older is a sentence, not an error.
+        let none = recent(
+            &db,
+            "s1",
+            &serde_json::json!({ "action": "recent", "before": 1 }),
+        );
+        assert!(none.starts_with("No stored message"), "{none}");
+    }
+
+    #[test]
+    fn recent_previews_are_one_line_and_bounded() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE history (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, \
+             content TEXT, timestamp DATETIME DEFAULT CURRENT_TIMESTAMP);",
+        )
+        .unwrap();
+        let long = format!("first line\n\n{}\ntail", "x".repeat(400));
+        db.execute(
+            "INSERT INTO history (id, session_id, role, content) VALUES (1, 's1', 'assistant', ?1)",
+            rusqlite::params![long],
+        )
+        .unwrap();
+        let out = recent(&db, "s1", &serde_json::json!({ "action": "recent" }));
+        let preview = out.lines().nth(2).unwrap_or("");
+        assert!(preview.chars().count() <= PREVIEW_CHARS + 1, "{preview}");
+        assert!(preview.ends_with('…'), "{preview}");
+        assert!(
+            !out.contains("tail"),
+            "the far end of the message is not in the preview: {out}"
+        );
     }
 
     #[test]

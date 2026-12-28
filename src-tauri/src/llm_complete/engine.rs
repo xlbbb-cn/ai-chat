@@ -1927,14 +1927,80 @@ The plan resumes on the next turn."
     })
 }
 
+/// A compression pass's request-only checkpoint note plus how many requests
+/// still carry it (see `CONTEXT_COMPRESSION_CHECKPOINT_MARKER`). Kept beside
+/// `CoverageState` rather than inside it: coverage is persisted bookkeeping,
+/// this is a live reminder that never outlives the turn.
+struct CompressionCheckpoint {
+    note: String,
+    requests_left: u8,
+    /// Requests that actually carried the note so far (the log lines and the
+    /// trace report it, so "obeyed after 1 request" stays distinguishable
+    /// from "lapsed after 2").
+    shown: u8,
+    /// Index of this pass's `TraceCompression` entry (see
+    /// `tools::memory::TurnTrace::note_compression`), so the outcome the
+    /// engine already knows — shown / obeyed / lapsed — lands in the turn
+    /// trace and the ratio can be measured instead of argued about.
+    trace_index: usize,
+}
+
+/// The `tool:action` label of the first recall call in a response: a
+/// `history_recall` call (any action), or a `memory` call whose scope reaches
+/// the session scope (explicit `session` / `all`, or the default). An
+/// unrelated repo or evolution memory call is not a review of the compressed
+/// transcript and does not obey the checkpoint.
+fn recall_call_label(tool_calls: &[(String, String, String)]) -> Option<String> {
+    for (_, name, args) in tool_calls {
+        let parsed = serde_json::from_str::<Value>(args).ok();
+        let is_recall = if name == "history_recall" {
+            true
+        } else if name == "memory" {
+            parsed
+                .as_ref()
+                .map(|args| {
+                    matches!(
+                        args["scope"].as_str(),
+                        None | Some("session") | Some("all")
+                    )
+                })
+                .unwrap_or(false)
+        } else {
+            false
+        };
+        if !is_recall {
+            continue;
+        }
+        let action = parsed
+            .as_ref()
+            .and_then(|args| args["action"].as_str())
+            .unwrap_or("");
+        return Some(if action.is_empty() {
+            name.clone()
+        } else {
+            format!("{name}:{action}")
+        });
+    }
+    None
+}
+
 /// Persist a compression pass, charge its summary request to the turn and
-/// advance the coverage bookkeeping.
+/// advance the coverage bookkeeping. Also queues the checkpoint note for the
+/// next requests — every compression path (predictive, reactive, post-response
+/// and model switch) goes through here, so none of them can cut the prompt
+/// without telling the model where the cut was and how to look behind it —
+/// and records the pass in the turn trace (`TraceCompression`), where the
+/// checkpoint's fate (`obeyed` / `lapsed`) is kept as the acceptance metric.
+#[allow(clippy::too_many_arguments)]
 fn apply_compression_outcome(
     state: &State<'_, AppState>,
     session_id: &str,
     turn: &crate::turn::LlmTurn,
     coverage: &mut CoverageState,
     outcome: &CompressionOutcome,
+    checkpoint: &mut Option<CompressionCheckpoint>,
+    trace: &mut TurnTraceGuard,
+    trigger: &str,
 ) {
     persist_session_summary(state, session_id, outcome);
     // Archive the pass in the session memory scope as well. `session_summaries`
@@ -1967,6 +2033,14 @@ fn apply_compression_outcome(
     }
     coverage.offset = outcome.covered_messages;
     coverage.boundary = outcome.boundary_text.clone();
+    let archive_key = session_archive_key(outcome.covered_messages);
+    let trace_index = trace.note_compression(trigger, outcome.covered_messages, &archive_key);
+    *checkpoint = Some(CompressionCheckpoint {
+        note: render_compression_checkpoint(outcome),
+        requests_left: CONTEXT_COMPRESSION_CHECKPOINT_REQUESTS,
+        shown: 0,
+        trace_index,
+    });
 }
 
 /// Everything the tool round needs, bundled so the round reads as one unit
@@ -2004,6 +2078,9 @@ impl TurnTraceGuard {
             return;
         }
         self.trace.outcome = outcome.to_string();
+        // A checkpoint still pending here never got its answer: file it as
+        // `unresolved`, not `pending`, so the trace stats count it.
+        self.trace.seal_compression_checkpoints();
         self.written = true;
         // Best-effort: a trace that cannot be written must never fail a turn.
         let _ = crate::tools::memory::write_turn_trace(&self.workspace_dir, &self.trace);
@@ -3302,6 +3379,32 @@ pub(crate) async fn run_chat_turn(
     // is dominated by the static payload cannot summarize once per round; the
     // model-switch pass below spends the first one.
     let mut compressions_this_turn: u32 = 0;
+    // Request-only checkpoint note queued by the last compression pass of this
+    // turn (`CONTEXT_COMPRESSION_CHECKPOINT_MARKER`); declared before the
+    // model-switch pass because that is one of its four producers.
+    let mut compression_checkpoint: Option<CompressionCheckpoint> = None;
+
+    // ── Structured turn trace ───────────────────────────────────────────────
+    // What the memory layer pointed at, which tools ran, how the turn ended
+    // and every compression pass with its checkpoint's fate
+    // (`tools::memory::trace`). Created before the model-switch pass below so
+    // that compression is traced like the other three. This is the evidence
+    // the maintenance pass diagnoses from — without it a pass can tidy the
+    // corpus but can never ask "which memory was in front of the model when
+    // this turn failed". Only self-evolution keeps one: that is the only mode
+    // that reads it.
+    let memory_hint_enabled = config.memory_hint
+        && config
+            .effective_tools()
+            .iter()
+            .any(|tool| tool == "memory");
+    let trace_workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
+    let mut trace = TurnTraceGuard::new(
+        trace_workspace_dir.clone(),
+        crate::tools::memory::TurnTrace::new(&session_id, &turn_id, &last_user_text(&messages)),
+        config.self_evolution_mode && memory_hint_enabled,
+    );
+    trace.note_keys(&initial_hint_keys);
 
     // ── Mid-session model switch ────────────────────────────────────────────
     // The provider prefix cache is keyed by model, so the first request after a
@@ -3357,6 +3460,9 @@ pub(crate) async fn run_chat_turn(
                 &turn,
                 &mut summary_coverage,
                 &outcome,
+                &mut compression_checkpoint,
+                &mut trace,
+                "model-switch",
             );
             log_event(
                 &state,
@@ -3429,24 +3535,6 @@ pub(crate) async fn run_chat_turn(
     // queued for the next maintenance pass like a failed turn.
     let mut goal_done_marker = false;
 
-    // ── Structured turn trace ───────────────────────────────────────────────
-    // What the memory layer pointed at, which tools ran and how the turn ended
-    // (`tools::memory::trace`). This is the evidence the maintenance pass
-    // diagnoses from — without it a pass can tidy the corpus but can never ask
-    // "which memory was in front of the model when this turn failed". Only
-    // self-evolution keeps one: that is the only mode that reads it.
-    let memory_hint_enabled = config.memory_hint
-        && config
-            .effective_tools()
-            .iter()
-            .any(|tool| tool == "memory");
-    let trace_workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
-    let mut trace = TurnTraceGuard::new(
-        trace_workspace_dir.clone(),
-        crate::tools::memory::TurnTrace::new(&session_id, &turn_id, &last_user_text(&messages)),
-        config.self_evolution_mode && memory_hint_enabled,
-    );
-    trace.note_keys(&initial_hint_keys);
     // The per-step pointer for the next request (rebuilt after every tool
     // round, request-only — see `CONTEXT_MEMORY_STEP_MARKER`).
     let mut step_memory_note: Option<String> = None;
@@ -3703,6 +3791,9 @@ pub(crate) async fn run_chat_turn(
                         &turn,
                         &mut summary_coverage,
                         &outcome,
+                        &mut compression_checkpoint,
+                        &mut trace,
+                        "predictive",
                     );
                     log_event(
                         &state,
@@ -3757,6 +3848,28 @@ pub(crate) async fn run_chat_turn(
                     "content": format!("{CONTEXT_MEMORY_STEP_MARKER}\n{note}")
                 }));
             }
+        }
+        // The compression checkpoint: also request-only, also at the very
+        // tail. Unlike the pointer inside the summary framing it is issued at
+        // the moment of the cut, and it names a first move (`history_recall`
+        // action `recent`) next to the archive key. It rides the next
+        // `CONTEXT_COMPRESSION_CHECKPOINT_REQUESTS` requests and is dropped
+        // earlier as soon as the model answers with a recall call (below).
+        // `requests_left` is spent when a response comes back without one —
+        // not here: the last request carrying the note still gets its answer
+        // checked before the note is declared lapsed.
+        if let Some(checkpoint) = compression_checkpoint.as_mut() {
+            if let Some(messages) = req_body["messages"].as_array_mut() {
+                messages.push(json!({
+                    "role": "system",
+                    "content": format!(
+                        "{CONTEXT_COMPRESSION_CHECKPOINT_MARKER}\n{}",
+                        checkpoint.note
+                    )
+                }));
+            }
+            checkpoint.shown = checkpoint.shown.saturating_add(1);
+            trace.note_compression_shown(checkpoint.trace_index);
         }
         // Never strip `tools` from a request. The array is rendered in front of
         // the messages, so removing it would move every following token and
@@ -3881,6 +3994,9 @@ pub(crate) async fn run_chat_turn(
                             &turn,
                             &mut summary_coverage,
                             &outcome,
+                            &mut compression_checkpoint,
+                            &mut trace,
+                            "reactive",
                         );
                         continue;
                     }
@@ -3929,6 +4045,42 @@ pub(crate) async fn run_chat_turn(
             }
         };
 
+        // A recall tool call in this response is the checkpoint being obeyed:
+        // stop repeating the note. Without one, this response spent a request
+        // of the note's budget; once the last one went unanswered the note
+        // lapses. Both outcomes are logged and recorded in the turn trace —
+        // that ratio (`obeyed` against `lapsed`/`unresolved`) is the
+        // acceptance metric for the recall guidance.
+        if let Some(checkpoint) = compression_checkpoint.take() {
+            if let Some(by) = recall_call_label(&sr.tool_calls) {
+                log_event(
+                    &state,
+                    "INFO",
+                    format!(
+                        "compression checkpoint obeyed: session_id={session_id}, shown={} request(s), by={by}",
+                        checkpoint.shown
+                    ),
+                );
+                trace.note_compression_obeyed(checkpoint.trace_index, &by);
+            } else {
+                let mut checkpoint = checkpoint;
+                checkpoint.requests_left = checkpoint.requests_left.saturating_sub(1);
+                if checkpoint.requests_left == 0 {
+                    log_event(
+                        &state,
+                        "INFO",
+                        format!(
+                            "compression checkpoint lapsed without a recall call: session_id={session_id}, shown={} request(s)",
+                            checkpoint.shown
+                        ),
+                    );
+                    trace.note_compression_lapsed(checkpoint.trace_index);
+                } else {
+                    compression_checkpoint = Some(checkpoint);
+                }
+            }
+        }
+
         // Turn-scoped usage totals for the live snapshot (the footer the
         // frontend sums from `chat-usage`); a re-attaching webview seeds the
         // same figures instead of restarting from zero.
@@ -3964,6 +4116,9 @@ pub(crate) async fn run_chat_turn(
                     &turn,
                     &mut summary_coverage,
                     &outcome,
+                    &mut compression_checkpoint,
+                    &mut trace,
+                    "post-response",
                 );
                 log_event(
                     &state,
@@ -4101,7 +4256,7 @@ unfinished={unfinished}"
             all_messages.push(json!({
                 "role": "user",
                 "content": format!(
-                    "{CONTEXT_CONTINUE_MARKER}\nContext was just compressed to free up space. Review the session summary and your previous response, then continue the task if it is not yet complete; otherwise provide your final answer."
+                    "{CONTEXT_CONTINUE_MARKER}\nContext was just compressed to free up space. The session summary is a lossy record: before you continue, review the session's earlier memory instead of trusting it alone — call the `history_recall` tool (`recent` lists this session's stored messages; `read`/`grep` fetch a detail) or read the `session-archive-*` entries in `memory` scope `session` — and verify any earlier instruction, path, command or number you rely on. Then continue the task if it is not yet complete; otherwise provide your final answer."
                 ),
             }));
             log_event(

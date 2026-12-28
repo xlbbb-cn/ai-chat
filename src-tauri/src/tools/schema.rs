@@ -228,7 +228,7 @@ pub fn get_all_tools(
             "type": "function",
             "function": {
                 "name": "memory",
-                "description": format!("Manage persistent memory:\n- `session`: in-memory, cleared at app restart — task context and in-progress notes.\n- `user`: file-backed, cross-session — preferences, patterns, insights.\n- `repo`: file-backed, repository-scoped — conventions, build commands, project facts.{evolution_scope}\n\n`scope: \"all\"` reads every scope at once. `user`/`repo` are app-managed files in `.data/memory` — never edit them with file tools.{hint_clause} Keep each entry to one dense fact. `consolidate` archives an evolution cluster into a skill: `plan` first, then `apply` with the full `skill_md` and the same `keys`.\n\nTRUST CALIBRATION (evolution): a retrieved fact is a claim, not the truth. When the real result disagrees, `add` the same key with `conflict: true` — the contradicted record is deleted, together with every copy of the same fact, and is never kept at low trust; pass the corrected `content` in the same call to store it as a fresh entry (confidence 2). A plain re-add raises confidence by one. Re-verify anything at confidence 2 or below before relying on it."),
+                "description": format!("Manage persistent memory:\n- `session`: persisted per session (survives an app restart) — task context, in-progress notes, and the archive of compressed passes (keys `session-archive-<covered messages>`).\n- `user`: file-backed, cross-session — preferences, patterns, insights.\n- `repo`: file-backed, repository-scoped — conventions, build commands, project facts.{evolution_scope}\n\n`scope: \"all\"` reads every scope at once. `user`/`repo` are app-managed files in `.data/memory` — never edit them with file tools.{hint_clause} Keep each entry to one dense fact. `consolidate` archives an evolution cluster into a skill: `plan` first, then `apply` with the full `skill_md` and the same `keys`.\n\nTRUST CALIBRATION (evolution): a retrieved fact is a claim, not the truth. When the real result disagrees, `add` the same key with `conflict: true` — the contradicted record is deleted, together with every copy of the same fact, and is never kept at low trust; pass the corrected `content` in the same call to store it as a fresh entry (confidence 2). A plain re-add raises confidence by one. Re-verify anything at confidence 2 or below before relying on it."),
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -249,9 +249,9 @@ pub fn get_all_tools(
                                 json!(["session", "user", "repo", "all"])
                             },
                             "description": if self_evolution {
-                                "Memory scope: 'session' is in-memory only (cleared on restart); 'user', 'repo' and 'evolution' are file-backed and persist — 'evolution' holds verified reusable facts; 'all' runs get/list/search over every scope (read-only). Defaults to 'session'."
+                                "Memory scope: 'session' is persisted per session (survives a restart) and also holds the compression archives (`session-archive-<covered messages>`); 'user', 'repo' and 'evolution' are file-backed and persist — 'evolution' holds verified reusable facts; 'all' runs get/list/search over every scope (read-only). Defaults to 'session'."
                             } else {
-                                "Memory scope: 'session' is in-memory only (cleared on restart); 'user' and 'repo' are file-backed and persist; 'all' runs get/list/search over every scope (read-only). Defaults to 'session'."
+                                "Memory scope: 'session' is persisted per session (survives a restart) and also holds the compression archives (`session-archive-<covered messages>`); 'user' and 'repo' are file-backed and persist; 'all' runs get/list/search over every scope (read-only). Defaults to 'session'."
                             }
                         },
                         "key": {
@@ -436,14 +436,14 @@ pub fn get_all_tools(
             "type": "function",
             "function": {
                 "name": "history_recall",
-                "description": "Read back THIS conversation's own earlier messages verbatim. When the context is compressed, older messages leave the prompt and a summary stands in for them — the messages themselves remain stored, and this is the way back: when a detail the summary dropped matters (an exact path, command, number, error text or the user's own wording), recall it instead of guessing or re-deriving. 'grep' searches this session's stored messages (plain text or a regular expression, case-insensitive) and prints each match as `#id [role] timestamp` plus one line of context; 'read' returns the messages of an id range (or one id) in full. Read-only; only this session's history is reachable, never another conversation's. Output is capped, and a result is appended to the next prompt as uncached input — ask narrow questions and read narrow ranges.",
+                "description": "Read back THIS conversation's own earlier messages verbatim. Compression replaces older messages in the prompt with a summary — a lossy record — while the messages themselves stay stored; this is the way back, so after a compression review the session's earlier memory instead of trusting the summary alone (an exact path, command, number, error text or the user's own wording is still here). 'recent' lists this session's newest stored messages (each `#id [role] timestamp` plus a one-line preview; pass `before` with the oldest id shown to walk further back) — the first move when you have no id and no query yet. 'grep' searches this session's stored messages (plain text or a regular expression, case-insensitive) and prints each match as `#id [role] timestamp` plus one line of context; 'read' returns the messages of an id range (or one id) in full. Read-only; only this session's history is reachable, never another conversation's. Output is capped, and a result is appended to the next prompt as uncached input — ask narrow questions and read narrow ranges.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "action": {
                             "type": "string",
-                            "enum": ["grep", "read"],
-                            "description": "grep to search the stored messages, read to fetch messages by id."
+                            "enum": ["grep", "read", "recent"],
+                            "description": "recent to list the newest stored message ids, grep to search the stored messages, read to fetch messages by id."
                         },
                         "query": {
                             "type": "string",
@@ -453,11 +453,11 @@ pub fn get_all_tools(
                             "type": "integer",
                             "minimum": 1,
                             "maximum": 20,
-                            "description": "How many matches 'grep' reports (default 8)."
+                            "description": "How many matches 'grep' reports (default 8), or messages 'recent' lists (default 12)."
                         },
                         "id": {
                             "type": "integer",
-                            "description": "One message id, as 'grep' printed it ('read')."
+                            "description": "One message id, as 'recent' or 'grep' printed it ('read')."
                         },
                         "start": {
                             "type": "integer",
@@ -466,6 +466,10 @@ pub fn get_all_tools(
                         "end": {
                             "type": "integer",
                             "description": "Last message id of the range ('read')."
+                        },
+                        "before": {
+                            "type": "integer",
+                            "description": "Return messages with an id below this one ('recent') — pass the oldest id shown to walk further back."
                         }
                     },
                     "required": ["action"]

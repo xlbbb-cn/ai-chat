@@ -8,12 +8,14 @@ These three tools let the agent continue beyond a single turn: remember conclusi
 
 | Scope | Storage | Lifetime | Good for |
 | --- | --- | --- | --- |
-| `session` | `<workspace>/.data/memory/session/<session>.json` | Current session; persisted per workspace, survives an app restart | Task context, in-progress notes |
+| `session` | `<workspace>/.data/memory/session/<session>.json` | Current session; persisted per workspace, survives an app restart | Task context, in-progress notes, the compression archives (`session-archive-*`) |
 | `user` | `<workspace>/.data/memory/user/<key>.md` | Across sessions, per workspace | User preferences, general insights |
 | `repo` | `<workspace>/.data/memory/repo/<key>.md` | Across sessions, per workspace | Codebase conventions, build commands, project facts |
 | `evolution` | `<workspace>/.data/memory/evolution/<key>.md` | Across sessions, per workspace | Verified, reusable facts — see below |
 
 > `user` is "user-level" but still stored inside the current workspace's `.data`. It does **not** cross workspaces. Switching workspaces switches memory.
+
+> `memory list` renders each `session` entry on one line: its key, the archive's coverage (`session-archive-<n>` → `covers N message(s)`), tags and a one-line preview of the content (at most 140 characters); archives come first ordered by coverage, the rest by key — no longer a bare key list.
 
 ### The `evolution` scope (self-evolution mode)
 
@@ -90,7 +92,7 @@ The turn-start hint frozen into the user message never changes during the turn �
 
 #### The write gate and the per-turn trace
 
-An automatic `evolution` write passes a gate first (`tools/memory/gate.rs`): up to 8 curated anchors (non-auto, `confidence ≥ 4`) hold the rendered block in the same ranking order, and a candidate that would push any of them out of the budget is refused and the anchor is named — low-trust writes, confirmations that change nothing, and the anchors themselves are exempt. Every turn also leaves a trace in `<workspace>/.data/evolution/trace/` (the newest 100 are kept): which keys were placed, what each step ran, which step failed (the failing line as it was), and how the turn ended; summaries only, never tool output. A turn that failed somewhere, or that closed by declaring `[goal:DONE]`, is also queued in `<workspace>/.data/evolution/review-queue.jsonl`; the maintenance inventory reads that queue first and a completed pass clears it (the empty-state face shows the pending count). Each turn also adds one to `trace_hits` (and `trace_failed_hits` when the turn failed somewhere) on the entries it was shown — cumulative front-matter counters, so the signal outlives the 100-trace window; the memory panel shows them.
+An automatic `evolution` write passes a gate first (`tools/memory/gate.rs`): up to 8 curated anchors (non-auto, `confidence ≥ 4`) hold the rendered block in the same ranking order, and a candidate that would push any of them out of the budget is refused and the anchor is named — low-trust writes, confirmations that change nothing, and the anchors themselves are exempt. Every turn also leaves a trace in `<workspace>/.data/evolution/trace/` (the newest 100 are kept): which keys were placed, what each step ran, which step failed (the failing line as it was), how the turn ended, and every compression pass in `compressions` (trigger, covered count, archive key, checkpoint `shown` and its fate `obeyed` / `lapsed` / `superseded` / `unresolved` — `.data/scripts/compression-checkpoint-stats.cjs` reports the obey ratio from these); summaries only, never tool output. A turn that failed somewhere, or that closed by declaring `[goal:DONE]`, is also queued in `<workspace>/.data/evolution/review-queue.jsonl`; the maintenance inventory reads that queue first and a completed pass clears it (the empty-state face shows the pending count). Each turn also adds one to `trace_hits` (and `trace_failed_hits` when the turn failed somewhere) on the entries it was shown — cumulative front-matter counters, so the signal outlives the 100-trace window; the memory panel shows them.
 
 ### Trust calibration (`evolution`)
 

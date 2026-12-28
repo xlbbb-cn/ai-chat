@@ -4,6 +4,13 @@
 //! pointed at, which tools ran and which of them failed, and how the turn
 //! ended. One JSON file per turn under `<workspace>/.data/evolution/trace/`.
 //!
+//! It also records every context-compression pass with the request-only
+//! checkpoint note that followed it (`TraceCompression`): `obeyed` when the
+//! model answered with a recall call, `lapsed` when the note ran out of
+//! requests, `superseded` / `unresolved` otherwise. That is the measurement
+//! the compression-recall guidance exists for — without it the guidance can
+//! only be argued about, never checked.
+//!
 //! Why it exists. Memory could already be *written* and *maintained*, but not
 //! *diagnosed*: the maintenance pass saw the corpus, never the turns it was
 //! supposed to serve, so it could tidy a duplicate but never answer "which
@@ -46,6 +53,34 @@ pub struct TraceStep {
     pub summary: String,
 }
 
+/// One context-compression pass of a turn and the request-only checkpoint
+/// note that followed it.
+///
+/// The checkpoint is the harness's imperative after a cut: verify what you
+/// rely on against the stored transcript (`history_recall`) or the session
+/// archive, starting with `recent`. Whether the model answered with such a
+/// call is what the guidance is for — a turn that compressed and never looked
+/// back leaves this entry `lapsed` or `unresolved` instead of `obeyed`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TraceCompression {
+    /// `predictive` | `reactive` | `post-response` | `model-switch`.
+    pub trigger: String,
+    /// Total frontend messages the summary now stands in for.
+    pub covered_messages: usize,
+    /// The session-memory archive key the pass wrote (`session-archive-<n>`).
+    pub archive_key: String,
+    /// How many requests carried the checkpoint note.
+    #[serde(default)]
+    pub shown: u8,
+    /// `pending` while in flight; then `obeyed` (the model answered with a
+    /// recall call), `lapsed` (the note ran out of requests), `superseded`
+    /// (a newer pass replaced it) or `unresolved` (the turn ended first).
+    pub checkpoint: String,
+    /// The call that obeyed it — `history_recall:recent`, `memory:search`, …
+    #[serde(default)]
+    pub recalled_by: Option<String>,
+}
+
 /// One turn's record (see the module docs).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TurnTrace {
@@ -59,6 +94,11 @@ pub struct TurnTrace {
     /// *shown*, and `uses` keeps meaning "explicitly retrieved".
     pub injected: Vec<String>,
     pub steps: Vec<TraceStep>,
+    /// Compression passes of this turn, in order (see `TraceCompression`).
+    /// `#[serde(default)]` so traces written before compression was traced
+    /// still parse.
+    #[serde(default)]
+    pub compressions: Vec<TraceCompression>,
     /// `completed` | `error` | `incomplete` (the turn never reached an end).
     pub outcome: String,
 }
@@ -72,6 +112,7 @@ impl TurnTrace {
             user_text: one_line(user_text, TRACE_USER_TEXT_CHARS),
             injected: Vec::new(),
             steps: Vec::new(),
+            compressions: Vec::new(),
             outcome: "incomplete".to_string(),
         }
     }
@@ -96,10 +137,68 @@ impl TurnTrace {
         });
     }
 
+    /// Record one compression pass and return its index for the checkpoint
+    /// updates that follow (`shown` / `obeyed` / `lapsed`). A pass supersedes
+    /// a checkpoint that was still pending: its note was replaced by the new
+    /// one before the model ever answered it.
+    pub fn note_compression(
+        &mut self,
+        trigger: &str,
+        covered_messages: usize,
+        archive_key: &str,
+    ) -> usize {
+        for entry in self.compressions.iter_mut() {
+            if entry.checkpoint == "pending" {
+                entry.checkpoint = "superseded".to_string();
+            }
+        }
+        self.compressions.push(TraceCompression {
+            trigger: trigger.to_string(),
+            covered_messages,
+            archive_key: archive_key.to_string(),
+            shown: 0,
+            checkpoint: "pending".to_string(),
+            recalled_by: None,
+        });
+        self.compressions.len() - 1
+    }
+
+    /// One more request carried the checkpoint note.
+    pub fn note_compression_shown(&mut self, index: usize) {
+        if let Some(entry) = self.compressions.get_mut(index) {
+            entry.shown = entry.shown.saturating_add(1);
+        }
+    }
+
+    /// The model answered with a recall call (`by` = `tool:action`).
+    pub fn note_compression_obeyed(&mut self, index: usize, by: &str) {
+        if let Some(entry) = self.compressions.get_mut(index) {
+            entry.checkpoint = "obeyed".to_string();
+            entry.recalled_by = Some(by.to_string());
+        }
+    }
+
+    /// The checkpoint ran out of requests without a recall call.
+    pub fn note_compression_lapsed(&mut self, index: usize) {
+        if let Some(entry) = self.compressions.get_mut(index) {
+            entry.checkpoint = "lapsed".to_string();
+        }
+    }
+
+    /// Called before a trace is written: a checkpoint still pending when the
+    /// turn ended is `unresolved` — the model never got to answer it.
+    pub fn seal_compression_checkpoints(&mut self) {
+        for entry in self.compressions.iter_mut() {
+            if entry.checkpoint == "pending" {
+                entry.checkpoint = "unresolved".to_string();
+            }
+        }
+    }
+
     /// Whether there is anything worth writing: a turn that neither looked a
     /// memory up nor ran a tool says nothing about the memory.
     pub fn has_evidence(&self) -> bool {
-        !self.injected.is_empty() || !self.steps.is_empty()
+        !self.injected.is_empty() || !self.steps.is_empty() || !self.compressions.is_empty()
     }
 
     /// A turn that failed somewhere: it ended in an error, or one of its tool

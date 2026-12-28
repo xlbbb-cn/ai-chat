@@ -1011,6 +1011,68 @@ mod tests {
         assert!(load_session_memories(&workspace.dir).is_empty());
     }
 
+    /// `memory list` for the session scope renders what each entry holds:
+    /// archives first with their coverage, tags and a one-line preview — not
+    /// the bare key list that told the model nothing about what
+    /// `session-archive-57` contained.
+    #[test]
+    fn session_list_renders_archives_with_coverage_tags_and_preview() {
+        let mut entries: HashMap<String, serde_json::Value> = HashMap::new();
+        entries.insert(
+            "note-b".to_string(),
+            serde_json::json!({
+                "key": "note-b",
+                "content": "first note",
+                "tags": ["todo"],
+                "scope": "session",
+            }),
+        );
+        entries.insert(
+            "session-archive-120".to_string(),
+            serde_json::json!({
+                "key": "session-archive-120",
+                "content": "1. Completed Work:\nshipped the per-round budget",
+                "tags": ["compression", "session-archive"],
+                "scope": "session",
+            }),
+        );
+        entries.insert(
+            "session-archive-57".to_string(),
+            serde_json::json!({
+                "key": "session-archive-57",
+                "content": format!("1. Completed Work: {}", "x".repeat(300)),
+                "tags": ["compression", "session-archive"],
+                "scope": "session",
+            }),
+        );
+        let out = handler::render_session_list(&entries);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 4, "{out}");
+        assert!(lines[0].starts_with("scope: session — 3 entries"), "{out}");
+        // Archives first, ordered by coverage (numeric, not lexical).
+        assert!(
+            lines[1].starts_with("- session-archive-57 — covers 57 message(s)"),
+            "{out}"
+        );
+        assert!(lines[1].contains("[compression, session-archive]"), "{out}");
+        assert!(lines[1].contains("1. Completed Work:"), "{out}");
+        assert!(lines[1].ends_with('…'), "{out}");
+        assert!(
+            lines[1].chars().count() < 240,
+            "the preview is one bounded line: {out}"
+        );
+        assert!(
+            lines[2].starts_with("- session-archive-120 — covers 120 message(s)"),
+            "{out}"
+        );
+        assert!(lines[2].contains("shipped the per-round budget"), "{out}");
+        assert_eq!(lines[3], "- note-b [todo]: first note");
+        assert_eq!(
+            handler::render_session_list(&HashMap::new()),
+            "(no session memories)"
+        );
+    }
+
     /// The review queue dedupes by turn, skips a corrupt line, caps the file
     /// and is removed by `clear_review_queue`.
     #[test]
@@ -3088,6 +3150,62 @@ mod tests {
         assert_eq!(usage["build-tag"].hits, 1);
         assert_eq!(usage["build-tag"].failed_hits, 1);
         assert_eq!(usage["python-default"].hits, 1);
+    }
+
+    /// A compression pass is traced with the archive key it wrote, and its
+    /// checkpoint's fate moves `pending` → `obeyed` / `lapsed` / `superseded`
+    /// / `unresolved` — a compression alone is evidence, so a turn that
+    /// compressed and ignored the note still lands in the ratio.
+    #[test]
+    fn a_trace_records_compression_passes_and_their_checkpoint_fate() {
+        let workspace = TempWorkspace::new("trace-compression");
+        let mut trace = TurnTrace::new("sess-1", "turn-1", "keep going");
+        assert!(!trace.has_evidence());
+        let first = trace.note_compression("predictive", 42, "session-archive-42");
+        assert!(trace.has_evidence(), "a compression alone is evidence");
+        trace.note_compression_shown(first);
+        assert_eq!(trace.compressions[first].shown, 1);
+        assert_eq!(trace.compressions[first].checkpoint, "pending");
+
+        // A second pass supersedes the still-pending checkpoint of the first.
+        let second = trace.note_compression("reactive", 60, "session-archive-60");
+        assert_eq!(trace.compressions[first].checkpoint, "superseded");
+        trace.note_compression_obeyed(second, "history_recall:recent");
+        assert_eq!(trace.compressions[second].checkpoint, "obeyed");
+        assert_eq!(
+            trace.compressions[second].recalled_by.as_deref(),
+            Some("history_recall:recent")
+        );
+        trace.outcome = "completed".to_string();
+        let path = write_turn_trace(&workspace.dir, &trace).expect("lands");
+        assert!(path.exists());
+        let read = recent_traces(&workspace.dir, TRACE_KEEP_FILES);
+        assert_eq!(read[0].compressions.len(), 2);
+        assert_eq!(read[0].compressions[0].trigger, "predictive");
+        assert_eq!(read[0].compressions[1].archive_key, "session-archive-60");
+        assert_eq!(read[0].compressions[1].checkpoint, "obeyed");
+
+        // Lapsed stays lapsed; a pending entry is sealed as unresolved.
+        let mut third = TurnTrace::new("sess-1", "turn-2", "go on");
+        let lapsed = third.note_compression("post-response", 12, "session-archive-12");
+        third.note_compression_lapsed(lapsed);
+        assert_eq!(third.compressions[lapsed].checkpoint, "lapsed");
+        let pending = third.note_compression("model-switch", 90, "session-archive-90");
+        third.seal_compression_checkpoints();
+        assert_eq!(third.compressions[pending].checkpoint, "unresolved");
+        assert_eq!(third.compressions[lapsed].checkpoint, "lapsed");
+    }
+
+    /// Traces written before compression was traced still deserialize: the
+    /// new field carries `#[serde(default)]`.
+    #[test]
+    fn a_legacy_trace_without_compressions_still_parses() {
+        let legacy = r#"{
+            "session_id": "s", "turn_id": "t", "started_at": "2026-12-27T00:00:00+00:00",
+            "user_text": "hi", "injected": ["k"], "steps": [], "outcome": "completed"
+        }"#;
+        let trace: TurnTrace = serde_json::from_str(legacy).expect("legacy trace parses");
+        assert!(trace.compressions.is_empty());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! `handler` part of the memory tool (see `mod.rs`).
 use crate::db;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
@@ -182,20 +183,15 @@ pub(in crate::tools) async fn handle_memory_tool(
                 if session_mem.is_empty() {
                     return "(no session memories)".to_string();
                 }
-                let keys: Vec<&String> = session_mem.keys().collect();
+                let out = render_session_list(session_mem);
                 let _ = emit_tool_progress(
                     app,
                     mission_id,
                     session_id,
                     call_id,
-                    format!("*Listing {} session memories*\n", keys.len()),
+                    format!("*Listing {} session memories*\n", session_mem.len()),
                 );
-                serde_json::to_string_pretty(&json!({
-                    "scope": "session",
-                    "keys": keys,
-                    "count": keys.len(),
-                }))
-                .unwrap_or_else(|_| "[]".to_string())
+                out
             }
             "search" => {
                 if query.is_empty() {
@@ -890,6 +886,82 @@ pub(in crate::tools::memory) fn handle_evolution_scope(
             action
         ),
     }
+}
+
+/// Coverage encoded in a compression archive key (`session-archive-<n>`).
+fn archive_coverage(key: &str) -> Option<usize> {
+    key.strip_prefix("session-archive-")
+        .and_then(|rest| rest.parse::<usize>().ok())
+}
+
+/// Cap of the one-line preview `memory list` prints per session entry.
+const SESSION_LIST_PREVIEW_CHARS: usize = 140;
+
+/// One-line head of a session entry for `memory list`: whitespace collapsed,
+/// cut at `SESSION_LIST_PREVIEW_CHARS`.
+fn session_list_preview(content: &str) -> String {
+    let flat = content.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= SESSION_LIST_PREVIEW_CHARS {
+        return flat;
+    }
+    let head: String = flat.chars().take(SESSION_LIST_PREVIEW_CHARS).collect();
+    format!("{head}…")
+}
+
+/// Render `memory list` for the session scope: one line per entry — the key,
+/// what a compression archive covers, its tags and the first line of its
+/// content. The bare key list it replaces told the model nothing about what
+/// `session-archive-57` held, so listing was not a discovery path after a
+/// compression; here an archive reads as `covers 57 message(s): 1. Primary
+/// Request and Intent: …` and the model can pick the key to `get`.
+///
+/// Archives come first, ordered by the coverage they carry; the model's own
+/// notes follow, by key — deterministic, so repeated listings read the same.
+pub(super) fn render_session_list(entries: &HashMap<String, Value>) -> String {
+    if entries.is_empty() {
+        return "(no session memories)".to_string();
+    }
+    let mut sorted: Vec<(&str, &Value)> =
+        entries.iter().map(|(key, value)| (key.as_str(), value)).collect();
+    sorted.sort_by(|(left, _), (right, _)| {
+        let left_covered = archive_coverage(left);
+        let right_covered = archive_coverage(right);
+        (left_covered.is_none(), left_covered.unwrap_or(0), *left).cmp(&(
+            right_covered.is_none(),
+            right_covered.unwrap_or(0),
+            *right,
+        ))
+    });
+    let mut out = format!(
+        "scope: session — {} entries (one line each; `memory get` with a key reads one in full)\n",
+        sorted.len()
+    );
+    for (key, entry) in sorted {
+        out.push_str("- ");
+        out.push_str(key);
+        if let Some(covered) = archive_coverage(key) {
+            out.push_str(&format!(" — covers {covered} message(s)"));
+        }
+        let tags = entry["tags"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|value| value.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+        if !tags.is_empty() {
+            out.push_str(&format!(" [{tags}]"));
+        }
+        out.push_str(": ");
+        out.push_str(&session_list_preview(
+            entry["content"].as_str().unwrap_or(""),
+        ));
+        out.push('\n');
+    }
+    truncate_tool_output(out.trim_end().to_string())
 }
 
 // ─── Panel commands ──────────────────────────────────────────────────────────

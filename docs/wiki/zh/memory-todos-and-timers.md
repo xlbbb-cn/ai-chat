@@ -8,12 +8,14 @@
 
 | 作用域 | 存储 | 生命周期 | 适合 |
 | --- | --- | --- | --- |
-| `session` | `<工作区>/.data/memory/session/<session>.json` | 本次会话；按工作区落盘，重启仍在 | 任务上下文、进行中的笔记 |
+| `session` | `<工作区>/.data/memory/session/<session>.json` | 本次会话；按工作区落盘，重启仍在 | 任务上下文、进行中的笔记、压缩存档（`session-archive-*`） |
 | `user` | `<工作区>/.data/memory/user/<key>.md` | 跨会话、按工作区 | 用户偏好、通用经验 |
 | `repo` | `<工作区>/.data/memory/repo/<key>.md` | 跨会话、按工作区 | 代码约定、构建命令、项目事实 |
 | `evolution` | `<工作区>/.data/memory/evolution/<key>.md` | 跨会话、按工作区 | 已验证的可复用事实（见下） |
 
 > `user` 虽然叫"用户级"，实际仍存在当前工作区的 `.data` 里，**不跨工作区**。换工作区就换记忆。
+
+> `memory list` 对 `session` 作用域逐条渲染：key、压缩存档的覆盖数（`session-archive-<n>` → `covers N message(s)`）、tags 与内容首行预览（≤140 字符）；归档按覆盖数升序排在最前，其余笔记按 key 排序——不再只是一串裸 key。
 
 ### `evolution` 作用域（自我进化模式）
 
@@ -90,7 +92,7 @@ MEMORY (matched, verify before relying): build-tag-first · python-default
 
 #### 写入门与每回合轨迹
 
-`evolution` 的自动写入先过一道闸（`tools/memory/gate.rs`）：最多 8 条 curated anchor（非自动、`confidence ≥ 4`）按同一套排序占着渲染块，一个候选若把其中任何一条挤出预算就被拒收，并点名是哪一条——低信任写入、没有变化的确认，以及 anchor 自己不受这道闸约束。每个回合还会落一份轨迹到 `<工作区>/.data/evolution/trace/`（只保留最新 100 份）：注入了哪些 key、每一步用了什么工具、哪一步失败（失败行的原文）、这一轮怎么结束的；只存摘要，不存工具输出。以失败结束、或写了 `[goal:DONE]` 收尾的回合还会排进 `<工作区>/.data/evolution/review-queue.jsonl`；维护 inventory 先读这个队列，完成的 pass 会清空它（空态的小脸下方显示待复盘数）。每个回合还会给它注入过的条目各加一次 `trace_hits`（这一轮有失败再加 `trace_failed_hits`）——front matter 里的累计计数，超出 100 条轨迹窗口也还在；记忆面板会显示。
+`evolution` 的自动写入先过一道闸（`tools/memory/gate.rs`）：最多 8 条 curated anchor（非自动、`confidence ≥ 4`）按同一套排序占着渲染块，一个候选若把其中任何一条挤出预算就被拒收，并点名是哪一条——低信任写入、没有变化的确认，以及 anchor 自己不受这道闸约束。每个回合还会落一份轨迹到 `<工作区>/.data/evolution/trace/`（只保留最新 100 份）：注入了哪些 key、每一步用了什么工具、哪一步失败（失败行的原文）、这一轮怎么结束的，以及每次压缩的 `compressions`（触发路径、覆盖数、存档键、检查点展示次数与结局 `obeyed` / `lapsed` / `superseded` / `unresolved`，`.data/scripts/compression-checkpoint-stats.cjs` 据此报召回引导的 obey 比例）；只存摘要，不存工具输出。以失败结束、或写了 `[goal:DONE]` 收尾的回合还会排进 `<工作区>/.data/evolution/review-queue.jsonl`；维护 inventory 先读这个队列，完成的 pass 会清空它（空态的小脸下方显示待复盘数）。每个回合还会给它注入过的条目各加一次 `trace_hits`（这一轮有失败再加 `trace_failed_hits`）——front matter 里的累计计数，超出 100 条轨迹窗口也还在；记忆面板会显示。
 
 ### 信任校准（`evolution`）
 

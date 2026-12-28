@@ -147,14 +147,14 @@ Rabbit Chat Studio 不注入默认人设，也不悄悄改写你的系统消息�
 3. 更早的内容由摘要替代——不划算的那一次 pass 会让提示原样不动（不做任何重建，所以被拒的 pass 不会带来重新预填）；
 4. 摘要**持久化**，下一轮直接复用而不重算——新的压缩会**重写**那一行，而不是叠第二份摘要；
 5. 聊天流里出现 `[System] Context compressed (older messages summarized) and persisted for next turns.`；
-6. 若压缩发生在轮次中途，后端会推一条内部续跑提示，让模型继续干而不是停下；
+6. 压缩之后的下一次请求尾部会带一条仅请求内的**压缩检查点**（`INTERNAL CONTEXT - CONTEXT COMPRESSION CHECKPOINT`，默认跟随 2 次请求；模型一回复 `history_recall` 或落到 session 作用域的 `memory` 调用就撤掉，否则每有一次未回应的响应就用掉一次预算、用完记 `lapsed`）：它要求模型先调 `history_recall` 的 `recent` 看回本会话已存的消息，再 `read` / `grep` 核对，并写明本次存档键 `session-archive-<覆盖数>`；预检 / 溢出恢复 / 响应后 / 换模型四条压缩路径都会下发；若压缩发生在轮次中途且该响应没有工具调用，后端还会推一条内部续跑提示，让模型继续干而不是停下；每次压缩还会记进回合轨迹（`TraceCompression`：触发路径、覆盖数、存档键、展示次数，结局 `obeyed` / `lapsed` / `superseded` / `unresolved`），日志另记 `compression checkpoint obeyed` / `lapsed`——`.data/scripts/compression-checkpoint-stats.cjs` 读轨迹报 obey 比例；
 7. 若光是静态负载就占满窗口，预检会报告*饱和*并停止重试——此时压缩帮不上忙，日志会写明；
 8. 摘要调用本身会记一行自己的 `api_requests`（`prefix_break = summary`），所以监控里能看到一次压缩的完整花费——这一行不计入"当前上下文用量"。
 
 限制：
 
 - 摘要就是摘要，七段之外的细节仍可能丢失；
-- 被替代的消息**没有删除**——它们仍在本会话存储的历史里，只读工具 `history_recall` 可以把它们读回来（`grep` 按文本或正则找消息 id，`read` 按 id 或 id 区间取原文）。摘要消息自己就写明了这一点，模型会去查而不是猜；输出是刻意限长的（取回结果是下一次提示尾部的不缓存输入）；
+- 被替代的消息**没有删除**——它们仍在本会话存储的历史里，只读工具 `history_recall` 可以把它们读回来（`recent` 先列出本会话最新的消息 id 与单行预览、`before` 往前翻，`grep` 按文本或正则找消息 id，`read` 按 id 或 id 区间取原文）。摘要消息**末尾**写着一条规范句 `CONTEXT_SUMMARY_VERIFY_NOTE`（摘要是有损记录：依赖早先的指令 / 路径 / 命令 / 数字之前先用 `history_recall` 或 `memory` 的 `session-archive-*` 核对），每次压缩后的压缩检查点还会要求模型先 `recent` 回看再继续——是去查而不是猜；`memory list` 的 session 作用域也逐条显示存档的覆盖数、tags 与内容首行预览，不再只是裸 key；输出是刻意限长的（取回结果是下一次提示尾部的不缓存输入）；
 - 必须存活的结论请写进 `memory`（repo 作用域），它不属于对话记录；
 - 需要完整审计时看 SQLite 历史或导出的 `chat.db`，不要依赖上下文。
 
