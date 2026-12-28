@@ -1429,6 +1429,7 @@ pub fn run() {
                 mcp_cancelled_tests: std::sync::Arc::new(Mutex::new(Default::default())),
                 mcp_schema_costs: std::sync::Arc::new(Mutex::new(Default::default())),
                 mcp_children: std::sync::Arc::new(tokio::sync::Mutex::new(Default::default())),
+                mcp_tool_cache: Default::default(),
                 mcp_revision: AtomicU64::new(1),
                 serve_processes: Default::default(),
                 // The host keeps an `AppHandle` for its `plugin-*` events; the
@@ -1512,7 +1513,10 @@ pub fn run() {
             // the other desktops.
             platform::setup_status_bar(app.handle());
 
-            // Warmup: auto-start all enabled stdio MCP servers
+            // Warmup: auto-start all enabled stdio MCP servers, then validate
+            // every enabled server's `tools/list` once to fill the cross-turn
+            // tool cache (see `mcp/cache.rs`) — later turns read the cache
+            // instead of paying the handshake before their first request.
             {
                 // Servers the assistant built live in the workspace roster
                 // (`.data/mcp.conf`); fold any leftover ones out of the
@@ -1537,18 +1541,18 @@ pub fn run() {
                     Some(state) => mcp::load_effective_servers(state),
                     None => mcp::load_servers(&mcp_servers_path),
                 };
-                let enabled_stdio: Vec<_> = servers
-                    .iter()
-                    .filter(|s| s.enabled && matches!(s.transport, mcp::McpTransport::Stdio))
-                    .cloned()
-                    .collect();
-                if !enabled_stdio.is_empty() {
+                let enabled: Vec<_> = servers.iter().filter(|s| s.enabled).cloned().collect();
+                if !enabled.is_empty() {
                     let app_handle = app.handle().clone();
                     tauri::async_runtime::spawn(async move {
                         if let Some(state) = app_handle.try_state::<AppState>() {
-                            for server in enabled_stdio {
-                                let _ = mcp::start_stdio_process(&state, &server).await;
+                            for server in enabled
+                                .iter()
+                                .filter(|s| matches!(s.transport, mcp::McpTransport::Stdio))
+                            {
+                                let _ = mcp::start_stdio_process(&state, server).await;
                             }
+                            mcp::warm_tool_cache(&state).await;
                         }
                     });
                 }

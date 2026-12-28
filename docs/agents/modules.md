@@ -220,7 +220,7 @@ src-tauri/
                            #     pool (a sync command runs on the main thread and
                            #     would freeze the window while it waits for the lock)
   src/mcp/                 # MCP client: mod.rs (panel service + commands), types.rs,
-                           #   config.rs (both rosters), stdio.rs (process pool, JSON-RPC),
+                           #   config.rs (both rosters), cache.rs (cross-turn tools/list cache), stdio.rs (process pool, JSON-RPC),
                            #   http.rs (SSE / streamable HTTP), tools.rs (invoke, result, schema_cost,
                            #   cap_description)
   src/llm_client.rs        # streaming transport (SSE, retries, headers, ChatMessage,

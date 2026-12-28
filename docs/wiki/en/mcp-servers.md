@@ -141,6 +141,7 @@ Notes:
 - The description keeps the server's own text, prefixed with `[MCP: <server name>]`.
 - The app routes calls to the right server and executes `tools/call`.
 - Every call writes an MCP diagnostic log entry and an interaction log entry.
+- The tool list (`tools/list`) is validated once per enabled server at app startup and cached (`mcp/cache.rs`): every later round reuses it without a handshake or a stdio spawn (the process starts on the first `tools/call`). Editing a server, enabling/disabling one, an `mcp_self` mutation or a backup restore invalidates the cache for the next round; a failed list is reused for 10 seconds before retrying.
 
 ### Schema cost and description trimming
 

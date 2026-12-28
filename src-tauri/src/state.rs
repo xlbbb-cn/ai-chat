@@ -139,6 +139,12 @@ pub struct AppState {
     pub mcp_schema_costs: std::sync::Arc<
         Mutex<std::collections::HashMap<String, crate::mcp::McpSchemaCost>>,
     >,
+    /// Cross-turn cache of each MCP server's converted `tools/list`
+    /// (server id → converted tools). Validated live once — at app startup by
+    /// `mcp::warm_tool_cache`, or on the first use after the entry's
+    /// fingerprint or `mcp_revision` changed — and read by every later turn
+    /// without a network handshake or a stdio spawn. See `mcp/cache.rs`.
+    pub mcp_tool_cache: crate::mcp::McpToolCache,
     /// Live stdio MCP child processes, keyed by server id. Held as a Tokio
     /// mutex so async tasks can lock across await points.
     ///

@@ -69,12 +69,20 @@ pub(crate) async fn load_enabled_mcp_tools(
     // entries of the batch, so the names are resolved once every server has
     // answered (`mcp::resolve_fn_names`).
     let mut adapted: Vec<(mcp::McpServer, String, Value)> = Vec::new();
-    for server in enabled_servers {
-        match mcp::get_server_tools_in(&state, session, &server, owner).await {
+    // Batch every enabled server together: a cache hit returns at once and a
+    // miss costs the slowest server, not the sum (matches `build_turn_tools`).
+    let listings = futures_util::future::join_all(
+        enabled_servers
+            .iter()
+            .map(|server| mcp::get_server_tools_in(&state, session, server, owner)),
+    )
+    .await;
+    for (server, listed) in enabled_servers.iter().zip(listings) {
+        match listed {
             Ok(server_tools) => {
                 for tool in server_tools {
                     if let Some((_default_name, actual_name, openai_tool)) =
-                        mcp::adapt_tool_for_llm(&server, &tool, false, description_max_chars)
+                        mcp::adapt_tool_for_llm(server, &tool, false, description_max_chars)
                     {
                         adapted.push((server.clone(), actual_name, openai_tool));
                     }

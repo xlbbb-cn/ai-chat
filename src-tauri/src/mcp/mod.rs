@@ -12,12 +12,15 @@ use tauri::State;
 
 use crate::AppState;
 
+mod cache;
 mod config;
 mod http;
 mod stdio;
 mod tools;
 mod types;
 
+#[allow(unused_imports)]
+pub use cache::*;
 #[allow(unused_imports)]
 pub use config::*;
 #[allow(unused_imports)]

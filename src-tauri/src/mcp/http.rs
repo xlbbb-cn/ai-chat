@@ -475,6 +475,10 @@ impl StreamHttpSession {
 // ── Public functions used by llm_complete ───────────────────────────────────
 
 /// Get the list of tools from an MCP server, in OpenAI /chat/completions tool format.
+///
+/// This is the live path — the panel's and `mcp_self`'s validation always asks
+/// the server itself — and every live result refreshes the cross-turn cache
+/// (`mcp/cache.rs`) so the next turn does not have to handshake again.
 pub async fn get_server_tools(
     state: &AppState,
     server: &McpServer,
@@ -494,6 +498,7 @@ pub async fn get_server_tools(
         McpTransport::Http => get_tools_http(server).await,
         McpTransport::StreamHttp => get_tools_stream_http(server).await,
     };
+    super::cache::store_server_tools(state, server, &result);
     log_tools_list_result(state, server, &result, None);
     result
 }
@@ -508,6 +513,28 @@ pub async fn get_server_tools_in(
     owner: &str,
 ) -> Result<Vec<serde_json::Value>, String> {
     let prefix = format!("[{owner}] ");
+    // A server is validated live once (the startup warmup, or the first use
+    // after its config fingerprint / `mcp_revision` changed); every later
+    // turn reuses the cached list and opens no connection or stdio process
+    // just to advertise tools. The stdio process is spawned lazily by the
+    // first `tools/call` that actually needs it (`McpSession::ensure`).
+    if let Some(cached) = super::cache::cached_server_tools(state, server) {
+        match &cached {
+            Ok(tools) => append_mcp_log(
+                state,
+                &server.id,
+                McpLogLevel::Info,
+                format!("{prefix}tools/list cache hit: {} tools", tools.len()),
+            ),
+            Err(err) => append_mcp_log(
+                state,
+                &server.id,
+                McpLogLevel::Error,
+                format!("{prefix}tools/list cached failure: {err}"),
+            ),
+        }
+        return cached;
+    }
     append_mcp_log(
         state,
         &server.id,
@@ -522,6 +549,7 @@ pub async fn get_server_tools_in(
         McpTransport::Http => get_tools_http(server).await,
         McpTransport::StreamHttp => get_tools_stream_http(server).await,
     };
+    super::cache::store_server_tools(state, server, &result);
     log_tools_list_result(state, server, &result, Some(owner));
     result
 }

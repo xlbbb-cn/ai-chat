@@ -1161,8 +1161,18 @@ pub(crate) async fn build_turn_tools(
         // entries of the batch (two servers sharing their 8-hex id hash), so
         // the names are resolved once every server has answered.
         let mut adapted: Vec<(mcp::McpServer, String, serde_json::Value)> = Vec::new();
-        for server in enabled_servers.iter() {
-            let listed = mcp::get_server_tools_in(state, mcp_pool, server, mcp_owner).await;
+        // Ask every enabled server in one batch: a cache hit answers
+        // immediately and a miss (startup race, registry change) costs the
+        // slowest server instead of the sum — a stdio server's cold `npx`
+        // start and a remote HTTP handshake no longer add up before the
+        // first request goes out.
+        let listings = futures_util::future::join_all(
+            enabled_servers
+                .iter()
+                .map(|server| mcp::get_server_tools_in(state, mcp_pool, server, mcp_owner)),
+        )
+        .await;
+        for (server, listed) in enabled_servers.iter().zip(listings) {
             match listed {
                 Ok(server_tools) => {
                     for tool in server_tools {
