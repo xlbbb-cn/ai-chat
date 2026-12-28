@@ -65,7 +65,9 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--ts-carbon, var(--c-text));
+  /* Neutral body ink, shared by all four flow-card titles (PATCH v2.14);
+     the icon, progress bar and live shimmer carry the accent instead. */
+  color: var(--c-body);
   font-size: 13px;
   font-weight: 500;
 }

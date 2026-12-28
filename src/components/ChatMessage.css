@@ -112,8 +112,9 @@
   /* The thinking card that opens the flow: its own violet-white fill, the
      standard 1px hairline and 4px radius (PATCH v2.12), the container carrying
      the 6px / 10px inset so the peek, the title and the open body share one
-     text axis. The kind lattice and the title wear the theme accent
-     (`--c-card-think-rule` aliases `--c-accent-text`, PATCH v2.10). */
+     text axis. The kind lattice wears the theme accent
+     (`--c-card-think-rule` aliases `--c-accent-text`); the title uses neutral
+     `--c-body` like the other three flow cards (PATCH v2.14). */
   background-color: var(--c-card-think);
   background-image: var(--c-reason-image);
   border: 1px solid var(--c-border);
@@ -123,7 +124,7 @@
 
 .message-reasoning summary {
   cursor: pointer;
-  color: var(--c-card-think-rule);
+  color: var(--c-body);
   user-select: none;
   font-size: 14px;
   font-weight: 500;

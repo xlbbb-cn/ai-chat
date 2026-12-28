@@ -3504,6 +3504,35 @@ history row names the sub-agent a conversation embedded.
 | the card is a switch | **unchanged for the switch.** The card still toggles the agent on any click; the action is a `.text-btn` (accent label, `faCommentDots` glyph + "新对话" / "New chat") at the right end of the `.agent-target` line, so the card keeps its height and the action never competes with the title row (toggle, name, type badge, edit/delete). Only agents the composer's `+agent` popup offers (enabled `llm` agents with a system prompt) show it — that roster is what carries the `+token` the new draft is seeded with |
 | history rows are title + count + state column | the row's left slot reads count first, then the embedded role's name: a provenance chip in the file badge's language — 11px/400 `--c-muted` on the neutral `--c-surface-2` fill (it follows the theme and the palette: `#E8ECF1` in the light default, `#1B2638` in dark, cream and macaron take their own), 4px radius, `padding: 1px 5px 0`, line-height 14px (the box spans the same 15px the 12px text's line box does), no hairline and no state tone, `max-width: 120px` with ellipsis (a long name gives way before the message count), `margin-left: 6px`, and `vertical-align: -3px`: the label's baseline sits 3px above the box bottom (half-leading 0 + ascent 11 at 11px), so -3px drops it onto the 12px count's baseline — both glyph bottoms share one pixel row, probe-measured (the earlier `-1px`, which only aligned the box edge with the ink bottom, left the label 2.5px high). More than one role folds to `首个 +N`; the tooltip lists every name. Identity, not status: it stays while a live turn shows its elapsed time; with no count beside it (live row, file badge) it drops the margin and starts flush left (`.solo`) |
 
+## PATCH v2.14 — the four card titles speak in neutral body ink
+
+Supersedes the title-ink half of PATCH v2.10 and v2.12 (and v2.12's `--c-success`
+title on background work). User: 「toolgroup/思考过程/todos/background 卡片标题配色在
+每个主题模式下都很突兀，对比度很高，优化一下」. The four cards keep their v2.12 fills,
+hairlines and geometry, but their 13px/500 titles no longer paint the accent or
+the success hue: all four read in **`--c-body`**.
+
+| Title selector | Before | Now |
+|---|---|---|
+| `.message-reasoning summary` (inherited by `.message-reasoning-title`) | `var(--c-card-think-rule)` = `--c-accent-text` | `var(--c-body)` |
+| `.tool-call-group-label` | `var(--c-card-tool-rule)` = `--c-accent-text` | `var(--c-body)` |
+| `.todo-list-title` | `var(--ts-carbon, var(--c-text))` | `var(--c-body)` |
+| `.background-group-title` | `var(--c-card-bg-task-rule)` = `--c-success` | `var(--c-body)` |
+
+`--c-card-*-rule` itself is unchanged: the thinking and tool `DotMatrix` marks,
+the todo icon, the todo progress track/fill and the background status lattice
+still wear their accent / success ink, and `kind-ink-check.py` keeps measuring
+`--c-card-tool-rule` against `--c-card-tool`. The todo's live title shimmer also
+keeps its accent sweep as a transient live cue. `--c-body` is softer than the
+primary `--c-text` and chroma-free, and clears the 4.5:1 metadata floor on every
+card wash. This also brings the background title back inside non-negotiable #2
+(semantic state hues mark state, never paint a label).
+
+| Tempting | Here, and why |
+|---|---|
+| also mute the lattice / icon / progress to `--c-muted` | **refused.** The ask was the title labels; kind and progress marks are the functional carriers that stay in the card's hue |
+| re-alias `--c-card-*-rule` to `--c-body` in `App.css` | **refused.** Those tokens also feed the marks and progress; muting them there would silently drain the icons and tracks too |
+
 ## Do's and Don'ts
 
 ### Do

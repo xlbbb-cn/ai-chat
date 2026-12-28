@@ -5,8 +5,9 @@
     /* One tool round of the message flow: the tool card's own blue-white fill,
        the standard 1px hairline and 4px radius (PATCH v2.12), with the rows
        below carrying the 10px inset so a hover band and the open hairline span
-       the whole card. The kind lattice and the title wear the theme accent
-       (`--c-card-tool-rule` aliases `--c-accent-text`, PATCH v2.10). */
+       the whole card. The kind lattice wears the theme accent
+       (`--c-card-tool-rule` aliases `--c-accent-text`); the title uses neutral
+       `--c-body` like the other three flow cards (PATCH v2.14). */
     background: var(--c-card-tool);
     border: 1px solid var(--c-border);
     border-radius: var(--r-sm);
@@ -72,7 +73,7 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    color: var(--c-card-tool-rule);
+    color: var(--c-body);
     letter-spacing: 0;
 }
 

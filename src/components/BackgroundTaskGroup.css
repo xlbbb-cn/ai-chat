@@ -1,7 +1,8 @@
 /* Background work group: the one place serve processes and background tool
    tasks are listed. It is the fourth card of the message flow — the success
    wash, the standard 1px hairline and 4px radius (PATCH v2.12) — headed by a
-   clickable row whose ripple lattice and title carry the success hue, its rows
+   clickable row whose ripple lattice carries the success hue while its title
+   uses neutral `--c-body` like the other three cards (PATCH v2.14), its rows
    carrying the 10px inset so a hover band and the open hairline span the card. */
 .background-group {
     align-self: flex-start;
@@ -60,7 +61,7 @@
     min-width: 0;
     font-size: 13px;
     font-weight: 500;
-    color: var(--c-card-bg-task-rule);
+    color: var(--c-body);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
