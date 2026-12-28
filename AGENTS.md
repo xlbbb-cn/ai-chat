@@ -18,7 +18,7 @@ not by importance.
 | [`docs/agents/architecture.md`](docs/agents/architecture.md) | need the shape of the system | the frontend ↔ Rust split and the message path, the plugin bus (LLM → tool → bus → instance × N), services and the manager window, every runtime file (`%APPDATA%`, `.data`, sqlite), the sub-agent prompt files (`llm/`), and the Tauri 2 specifics of this repo |
 | [`docs/agents/domain_extern_instruction.md`](docs/agents/domain_extern_instruction.md) | add a module for a specific industry (a viewer for its files, a flow that reads and edits them) | the decision table (plugin / skill / script / generic figure / domain module), why the code goes in `src/domains/<name>/` with a same-named `api` / `types` / `ipc` trio rather than an `app/{ui,backend}` split, the dependency rules, the four shared edit points, the run-directory layout with `manifest.json`, and the select → reference → propose → confirm edit loop |
 | [`docs/agents/modules.md`](docs/agents/modules.md) | touch a feature and need its files | `src/` and `src-tauri/src/` file by file: which file owns which concern, plus pointers to the policy pages |
-| [`docs/agents/turn-policy.md`](docs/agents/turn-policy.md) | change the tools, the turn loop, the composer attachments or voice | the skills path-isolation rule, the tool family and dangerous commands, plan mode (per-conversation read-only tool set, `plan` tool, `todos ask` clarification, the refusal table, the plan review loop), turn guards (rounds / tool calls / repeated failures), parallel tool calls, turn identity (Stop, superseded turns, resumed plans), composer attachments (`@` files, paste / drop, PDF mentions), the voice humanization switch |
+| [`docs/agents/turn-policy.md`](docs/agents/turn-policy.md) | change the tools, the turn loop, the composer attachments or voice | the skills path-isolation rule, the tool family and dangerous commands, plan mode (per-conversation read-only tool set, `plan` tool, `todos ask` clarification, the refusal table, the scratch-script exception, the plan review loop), turn guards (rounds / tool calls / repeated failures), parallel tool calls, turn identity (Stop, superseded turns, resumed plans), composer attachments (`@` files, paste / drop, PDF mentions), the voice humanization switch |
 | [`docs/agents/workflow.md`](docs/agents/workflow.md) | ship, publish or debug a trap | the release pipeline and its git-tag rule, Microsoft Store (MSIX), the GitHub Pages site (including `docs/site/assets/site.css`, which mirrors the tokens), and the gotcha list |
 | [`docs/agents/interface-design.md`](docs/agents/interface-design.md) | make any visual decision | colours, typography, spacing, components, motion, both themes — the single source of truth |
 | [`docs/agents/change-log.md`](docs/agents/change-log.md) | record a move between modules, or ask why one happened | the append-only log — newest first, one row per change that crossed a module boundary or changed a layering rule (date · change · modules · why) |
@@ -51,10 +51,14 @@ might not open.
   absolute path. Do not add code that lets a skill escape that root.
 - **Plan mode is read-only by contract.** While `config.plan_mode` is on
   (per-conversation, `session_meta.plan_mode`) the payload is the fixed
-  read-only set plus the `plan` tool (`plan::plan_mode_tools`) and every
-  dispatched call passes `plan::refusal` (`run_tool_call` + `execute_tool`).
-  A new tool is a write unless it is explicitly on that allowlist, and the one
-  write plan mode allows is the session's plan file through `plan`. Details:
+  read-only set plus the `plan` tool (`plan::plan_mode_tools`, plus a narrowed
+  `run_shell` and a `file_actions` `write` confined to the session's script
+  folder) and every dispatched call passes `plan::refusal` (`run_tool_call` +
+  `execute_tool`). A new tool is a write unless it is explicitly on that
+  allowlist, and the only writes plan mode allows are the session's plan file
+  through `plan` and scratch scripts inside `.data/tmp/plan/<session_id>/`
+  (written with `file_actions write`, run by one direct `run_shell` call of a
+  script in that folder). Details:
   [`docs/agents/turn-policy.md`](docs/agents/turn-policy.md) → Plan mode.
 - **`CHANGELOG.md` is generated, not written.** `scripts/gen-changelog.cjs`
   renders the commits between two tags; put the information in the commit

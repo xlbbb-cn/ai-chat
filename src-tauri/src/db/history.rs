@@ -1291,10 +1291,11 @@ pub(crate) fn delete_history(
     );
 
     // Workspace state owned by the session goes with it: the sub-agent exchange
-    // batches it produced (`<ws>/.data/tmp/agents/<session-id>/`) and the todo
-    // lists are the plan it wrote (`<ws>/.data/todos/<session-id>/`). Both are
-    // plain directories, so a failure is logged and never blocks deleting the
-    // conversation.
+    // batches it produced (`<ws>/.data/tmp/agents/<session-id>/`), the todo
+    // lists are the plan it wrote (`<ws>/.data/todos/<session-id>/`) and the
+    // plan-mode scratch scripts it ran (`<ws>/.data/tmp/plan/<session-id>/`).
+    // All are plain directories, so a failure is logged and never blocks
+    // deleting the conversation.
     let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
     for (label, dir) in [
         (
@@ -1304,6 +1305,10 @@ pub(crate) fn delete_history(
         (
             "todo lists",
             crate::workspace::session_todos_root(&workspace_dir, &session_id),
+        ),
+        (
+            "plan scripts",
+            crate::workspace::session_plan_scripts_root(&workspace_dir, &session_id),
         ),
     ] {
         // An invalid session id never created a directory, and its rows are

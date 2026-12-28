@@ -57,11 +57,13 @@ pub(crate) async fn run_tool_call(
 
     // ── Plan mode: read-only guard ──────────────────────────────────────────
     // The advertised payload already carries only the read-only set (+ the
-    // `plan` tool); this is the second gate for a hand-crafted call, a call
-    // replayed from an older transcript, or an MCP / plugin name the model
-    // remembers from an earlier turn.
+    // `plan` tool, plus the scratch script exception); this is the second gate
+    // for a hand-crafted call, a call replayed from an older transcript, or an
+    // MCP / plugin name the model remembers from an earlier turn. The
+    // workspace and the session travel along: `file_actions write` and
+    // `run_shell` are allowed only inside this session's script folder.
     if config.plan_mode {
-        if let Some(notice) = crate::plan::refusal(name, parsed) {
+        if let Some(notice) = crate::plan::refusal(name, parsed, workspace_dir, Some(session_id)) {
             return crate::tools::ToolResult::error(notice);
         }
     }

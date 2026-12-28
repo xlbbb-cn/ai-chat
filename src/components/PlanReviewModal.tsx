@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { PlanView } from "../types";
 import { useI18n } from "../i18n";
 import { FontAwesomeIcon, faListCheck, faXmark } from "../icons";
-import { MarkdownPreview } from "./MarkdownPreview";
+import { PlanRichEditor } from "./PlanRichEditor";
+import type { PlanRichEditorHandle } from "./PlanRichEditor";
 import { Portal } from "./Portal";
 import "./PlanReviewModal.css";
 
@@ -27,25 +28,35 @@ interface Props {
 }
 
 /**
- * The plan review overlay: the conversation's plan file in a masked modal —
- * a Markdown editor on the left, the rendered preview on the right, the three
- * actions (close / start implementation / submit the edit as feedback) in the
- * header.
+ * The plan review overlay: the conversation's plan file in a masked modal — a
+ * rich-text editor (`PlanRichEditor`) over the three actions (close / start
+ * implementation / submit the edit as feedback) in the header.
  *
- * The modal owns only the draft; the IPC and the message send stay in
- * `App.tsx` (`onSubmit` / `onImplement`), and it never writes the view while
- * the user is typing (the owner hands a snapshot in `view`).
+ * The editor shows the plan as formatted text and edits it in place; on submit
+ * the modal asks it for the document as Markdown (`getMarkdown`) — untouched
+ * blocks come back byte for byte, so the unified diff the model receives
+ * carries only what the user changed.
+ *
+ * The modal owns the dialog state (dirty / discard confirmation / notice); the
+ * IPC and the message send stay in `App.tsx` (`onSubmit` / `onImplement`), and
+ * it never writes `view` while the user is typing.
  */
 export function PlanReviewModal({ view, busy, onSubmit, onImplement, onClose }: Props) {
   const { t } = useI18n();
-  const [draft, setDraft] = useState(view.content);
+  const editorRef = useRef<PlanRichEditorHandle>(null);
+  const [dirty, setDirty] = useState(false);
   const [notice, setNotice] = useState("");
   const [working, setWorking] = useState<"submit" | "implement" | null>(null);
   // A masked overlay is easy to dismiss by accident: a click on the scrim or
   // Esc with unsaved edits arms the close first and says so.
   const [discardArmed, setDiscardArmed] = useState(false);
-  const dirty = draft !== view.content;
   const locked = busy || working !== null;
+
+  const handleEdit = useCallback(() => {
+    setDirty(true);
+    setDiscardArmed(false);
+    setNotice("");
+  }, []);
 
   const requestClose = useCallback(() => {
     if (working !== null) return;
@@ -72,7 +83,8 @@ export function PlanReviewModal({ view, busy, onSubmit, onImplement, onClose }: 
     setWorking(kind);
     setNotice("");
     try {
-      const result = kind === "submit" ? await onSubmit(draft) : await onImplement(draft);
+      const content = editorRef.current?.getMarkdown() ?? view.content;
+      const result = kind === "submit" ? await onSubmit(content) : await onImplement(content);
       if (result.kind === "unchanged") {
         setNotice(t("app.planMode.unchanged"));
       } else if (result.kind === "error") {
@@ -147,36 +159,12 @@ export function PlanReviewModal({ view, busy, onSubmit, onImplement, onClose }: 
               </button>
             </div>
           </div>
-          <div className="plan-review-body">
-            <div className="plan-review-column">
-              <span>{t("app.planMode.sourceColumn")}</span>
-              <textarea
-                className="plan-review-textarea"
-                value={draft}
-                spellCheck={false}
-                onChange={(event) => {
-                  setDraft(event.target.value);
-                  if (discardArmed) {
-                    setDiscardArmed(false);
-                    setNotice("");
-                  }
-                }}
-                placeholder={t("app.planMode.placeholder")}
-              />
-            </div>
-            <div className="plan-review-column">
-              <span>{t("app.planMode.previewColumn")}</span>
-              <div className="plan-review-preview">
-                {draft.trim() ? (
-                  <MarkdownPreview content={draft} />
-                ) : (
-                  <p className="plan-review-preview-empty">
-                    {t("app.planMode.previewEmpty")}
-                  </p>
-                )}
-              </div>
-            </div>
-          </div>
+          <PlanRichEditor
+            ref={editorRef}
+            content={view.content}
+            ariaLabel={t("app.planMode.editorAria")}
+            onEdit={handleEdit}
+          />
           <div className="plan-review-footer" role="status" aria-live="polite">
             {notice ? (
               <span className="plan-review-notice">{notice}</span>

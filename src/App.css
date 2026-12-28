@@ -3673,8 +3673,11 @@ button.rabbit-hop-bunny:focus-visible {
   width: auto;
 }
 
-/* Plan mode's switch, left of the model picker: the same 34px line as the
-   pickers beside it. Quiet at rest; accent ink + soft fill while on — the
+/* Plan mode's switch. Leads the input row: ahead of the field on the resting
+   single line (the row's own 6px gap to the field, and the field's 6px to the
+   controls group). Once the composer expands, `order` below moves it to the
+   head of the second line, ahead of `.composer-tools`. The same 34px line as
+   the pickers beside it. Quiet at rest; accent ink + soft fill while on — the
    accent *fill* stays the send button's alone. */
 .composer-plan-toggle {
   display: inline-flex;
@@ -3720,11 +3723,11 @@ button.rabbit-hop-bunny:focus-visible {
   }
 }
 
-/* Left end of the expanded composer's second line: the composer's own grammar
-   as quiet buttons (`@` file, `/` skill, `+` agent). No frame and no fill at
-   rest; the accent sits on the trigger character alone, so the row still holds
-   exactly one accent *control* — the send button. Below 560px the words drop
-   and the glyphs carry the row. */
+/* The expanded composer's second line, after the plan switch: the composer's
+   own grammar as quiet buttons (`@` file, `/` skill, `+` agent). No frame and
+   no fill at rest; the accent sits on the trigger character alone, so the row
+   still holds exactly one accent *control* — the send button. Below 560px the
+   words drop and the glyphs carry the row. */
 .composer-tools {
   display: flex;
   align-items: center;
@@ -3796,6 +3799,16 @@ button.rabbit-hop-bunny:focus-visible {
   border: 0;
   background: transparent;
   border-radius: 0;
+}
+
+/* The plan switch is the row's first DOM child (it leads the resting single
+   line, ahead of the field). In the expanded layout `order` sends it, the
+   tools strip and the controls group behind the full-width textarea, so the
+   second line still reads plan switch → `.composer-tools` → controls. */
+.input-row.composer-multiline .composer-plan-toggle,
+.input-row.composer-multiline .composer-tools,
+.input-row.composer-multiline .composer-controls {
+  order: 1;
 }
 
 /* Keep the group at its content width in both states so its trip from the

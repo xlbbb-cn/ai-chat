@@ -24,9 +24,7 @@ import type Token from "markdown-it/lib/token.mjs";
  * KaTeX), so rendering a token group on its own produces exactly the markup the
  * whole-document pass would have produced in that position.
  */
-export function renderMarkdownBlocks(instance: MarkdownIt, source: string): string[] {
-  const env: Record<string, unknown> = {};
-  const tokens = instance.parse(source, env);
+function groupTopLevelTokens(tokens: Token[]): Token[][] {
   const groups: Token[][] = [];
   let current: Token[] | null = null;
   for (const token of tokens) {
@@ -42,5 +40,41 @@ export function renderMarkdownBlocks(instance: MarkdownIt, source: string): stri
       groups.push(current);
     }
   }
-  return groups.map((group) => instance.renderer.render(group, instance.options, env));
+  return groups;
+}
+
+export function renderMarkdownBlocks(instance: MarkdownIt, source: string): string[] {
+  const env: Record<string, unknown> = {};
+  const tokens = instance.parse(source, env);
+  return groupTopLevelTokens(tokens).map((group) =>
+    instance.renderer.render(group, instance.options, env),
+  );
+}
+
+/**
+ * Split a Markdown source into the original text of its top-level blocks —
+ * the exact lines each block occupies, cut at `markdown-it`'s own token `map`
+ * (the same grouping [`renderMarkdownBlocks`] renders).
+ *
+ * The plan editor (`components/PlanRichEditor.tsx`) renders a document once
+ * and remembers these slices: a block the user did not touch is written back
+ * from here byte for byte, so the feedback diff only carries what changed.
+ * `blocks.length` always equals the number of top-level elements
+ * `instance.render(source)` produces (both walk the same token stream); each
+ * slice is the block's own lines, without the blank lines between blocks.
+ */
+export function splitMarkdownBlocks(instance: MarkdownIt, source: string): string[] {
+  const env: Record<string, unknown> = {};
+  const tokens = instance.parse(source, env);
+  const lines = source.split("\n");
+  return groupTopLevelTokens(tokens).map((group) => {
+    const map = group[0]?.map;
+    if (!map) return "";
+    const slice = lines.slice(map[0], map[1]);
+    // A list's token map runs to the blank line after it (markdown-it counts
+    // the separator as part of the block); those empty lines belong to the
+    // gap between blocks, not to the block's own source.
+    while (slice.length > 0 && slice[slice.length - 1].trim() === "") slice.pop();
+    return slice.join("\n");
+  });
 }

@@ -954,8 +954,9 @@ keep anchoring above the row in both states.
 
 #### Composer trigger strip (`.composer-tool`)
 
-The expanded composer's second line starts with `@` file, `/` skill,
-`+` agent and `#` folder. Each is a quiet text button: 12px `--c-muted` label, the character
+The expanded composer's second line starts with the plan switch
+(`.composer-plan-toggle` — see Plan strip), then `@` file, `/` skill,
+`+` agent and `#` folder. Each tool is a quiet text button: 12px `--c-muted` label, the character
 itself as `--c-accent-text` ink at 13px/600, `min-height: 34px`,
 `padding: 4px 8px`, 4px radius, transparent at rest. Hover → `--c-hover` fill and
 a `--c-text` label; focus → a 1px `--c-accent-text` outline at a 1px offset.
@@ -970,10 +971,15 @@ follow their popups' own gate and are absent once a turn exists (`#` also
 disappears once the conversation carries a frozen sub-workspace).
 
 **The strip exists only in the expanded state.** The single-line layout has a
-measured reference width (`row width − controls width − 6`); an extra inline
-element there would narrow the live field while the twin still measures the
-old width, and the composer could never return to one line. The resting field
-stays exactly as it was, and the placeholder teaches the same four
+measured reference width (`row width − (plan switch + controls group) − 6`);
+an extra inline element there would narrow the live field while the twin still
+measures the old width, and the composer could never return to one line. The
+plan switch is the row's first DOM child (a sibling of the field, not a member
+of either group) and `composerControlsWidth` counts it for exactly that
+reason; in the expanded layout CSS `order` pulls the full-width textarea to
+the first line and sends the switch, the strip and the controls group to the
+second. The resting field stays exactly as it was, and the placeholder teaches
+the same four
 characters — in a new conversation only. `#` and `+` are frozen by the first
 send, so a continuing conversation reads the shorter hint
 (`app.inputPlaceholder`, without them) and the fresh composer reads
@@ -2158,13 +2164,27 @@ on the right.
 The masked modal that opens from the plan strip (`components/PlanReviewModal.tsx` + `PlanReviewModal.css`): the shared dialog recipe — scrim
 `rgba(128,128,128,.65)` + `--glass-scrim-filter` below the titlebar, a sheet of
 `min(1080px, 100%)` × `min(78vh, 100%)` on `--c-surface`, 1px `--c-border-i`,
-`--r-sm`, no shadow — with the Markdown editor's two-column body (textarea +
-`MarkdownPreview`, single column below 980px).
+`--r-sm`, no shadow — with a single pane: a one-line formatting toolbar over
+the editable document (`components/PlanRichEditor.tsx`). No Markdown source
+column and no preview: the plan is edited in place as rich text.
+
+- **The editor is the rendered plan.** `.plan-rt-doc` carries the `.md-preview`
+  prose rules from `MarkdownPreview.css` (only the left padding is overridden —
+  `.plan-rt-doc.md-preview`, 14px); it is a `contentEditable` document rendered
+  once by the editor's own markdown-it (`utils/planEditorMarkdown.ts` — no
+  highlight.js, no KaTeX, links and images stay literal markdown). Its focus
+  ring is a 2px `--c-accent-text` inset rule on the left edge.
+- **Toolbar**: `.plan-rt-toolbar` (hairline bottom border, groups split by a
+  1px `--c-border` rule). `.plan-rt-btn` is a 26px quiet button (`--c-muted`
+  ink, hover `--c-hover`); a pressed toggle (`aria-pressed="true"` — bold,
+  italic, strikethrough, the two lists) tints ink with `--c-accent-text` on
+  `--c-accent-soft`, never the accent fill. 正文 / H1 / H2 / H3 and the code
+  block's ` ``` ` button are `.plan-rt-btn-text`; the rest are icons.
 
 - **Header actions**: `关闭` (a quiet `toolbar-btn` with the × glyph), `开始实施`
   (the tinted action: `--c-accent-soft` fill, `--c-accent-text` ink), and
   `提交修改并反馈` as the dialog's one accent (`send-btn`, disabled until the
-  draft differs from the file on disk).
+  user edited the document).
 - **The footer line speaks, the modal does not.** Saving / no-change / errors are
   one 12.5px line under the body (`role="status"`), plus "still answering — wait"
   while the conversation's turn is streaming: submit and implement are disabled
@@ -2439,11 +2459,13 @@ fill), 12.5px `--c-muted` text `计划 · 第 N 版 · L 行`, and one compact b
 plan review overlay. It shows whenever the conversation has a plan file — also
 after plan mode was turned off, so the finished plan stays readable.
 
-The mode itself is the composer's `.composer-plan-toggle`, left of the model
-picker on the 34px line: an icon + one word, `--c-muted` at rest, and the accent
-**ink** (`--c-accent-text` on `--c-accent-soft`) while on — the accent fill
-stays the send button's. Below 560px the word drops and the glyph carries the
-button, like `.composer-tool`.
+The mode itself is the composer's `.composer-plan-toggle`, ahead of the field
+on the resting 34px line (the row's first element); once the composer expands,
+CSS `order` moves it to the head of the second line, ahead of
+`.composer-tools`. It is an icon + one word, `--c-muted` at rest, and the
+accent **ink** (`--c-accent-text` on `--c-accent-soft`) while on — the accent
+fill stays the send button's. Below 560px the word drops and the glyph carries
+the button, like `.composer-tool`.
 
 ### The compact zone
 

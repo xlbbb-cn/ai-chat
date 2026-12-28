@@ -39,6 +39,13 @@ src/                       # React 19 + TS frontend
                            # reply (plain text, system notes, attachments) — the
                            # React-free half of ChatMessage.tsx; its image rule
                            # is where a picture becomes a focusable open target
+  utils/planEditorMarkdown.ts # the plan editor's markdown-it instance: no
+                           # highlight.js / KaTeX, links & images stay literal
+                           # markdown text, breaks: false (source-faithful)
+  utils/htmlToMarkdown.ts  # plan editor DOM -> Markdown: the `MdNode` mirror
+                           # + pure `renderMdBlock` / `serializePlanBlocks`
+                           # (untouched blocks keep their source bytes) + the
+                           # DOM adapter; tests in planRichText.test.ts
   utils/messageHighlights.ts # `@file`, path, skill and agent mention highlighting
                            # plus local-image hydration (Tauri stat) and the
                            # `data-hydrated` mark the viewer gates on; DOM-free rules
@@ -93,8 +100,11 @@ src/                       # React 19 + TS frontend
                            # as one glyph line in the composer's status bar;
                            # own .css),
                            # PlanReviewModal (plan mode's masked review overlay:
-                           # textarea + preview, submit edit as diff feedback,
+                           # PlanRichEditor, submit edit as diff feedback,
                            # start implementation — its own .css),
+                           # PlanRichEditor (the rich-text editor: markdown-it
+                           # render, execCommand toolbar, serialize back to
+                           # Markdown through utils/htmlToMarkdown.ts),
                            # PluginManagerModal + PluginManagerPanel (the
                            # main-window manager dialog; PluginField, one
                            # settings control per schema kind),
@@ -280,9 +290,12 @@ src-tauri/
   src/workspace.rs         # hidden `<workspace>/.data` layout (paths + hidden attr)
   src/plan.rs              # plan mode (built-in `plan-mode` skill): the session's plan
                            #   file (.data/plans/<sid>.md, .bak.N revisions, edit diff via
-                           #   diffy), the read-only refusal table, the fixed read-only tool
-                           #   payload + the `plan` tool, the compiled-in skill body and its
-                           #   one-time seed into .data/skills/plan-mode/skill.md
+                           #   diffy), the read-only refusal table (workspace + session
+                           #   aware), the scratch-script exception (file_actions write
+                           #   and one direct run_shell call inside .data/tmp/plan/<sid>/,
+                           #   body risk line), the fixed tool payload + the `plan` tool,
+                           #   the compiled-in skill body and its one-time seed into
+                           #   .data/skills/plan-mode/skill.md
   src/git.rs               # git facts for the titlebar branch mark: `.git/HEAD` read
                            #   directly (worktrees via `gitdir:`), branch list + `git switch`
   src/figures.rs           # assistant figures: `<workspace>/figures/*.png`,

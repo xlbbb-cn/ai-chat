@@ -267,6 +267,28 @@ pub fn session_exchange_root(workspace_dir: &Path, session_id: &str) -> Result<P
     Ok(exchange_root(workspace_dir).join(validate_session_id(session_id)?))
 }
 
+/// Root of the plan-mode analysis scripts (`<workspace>/.data/tmp/plan`).
+///
+/// One sub-directory per chat session ([`session_plan_scripts_root`]) — the
+/// one place plan mode lets `file_actions write` and a scratch `run_shell`
+/// call touch. Scratch, not user output: it sits inside `.data/tmp` (outside
+/// the workspace backup) and goes with the conversation on delete.
+pub fn plan_scripts_root(workspace_dir: &Path) -> PathBuf {
+    tmp_root(workspace_dir).join("plan")
+}
+
+/// Plan-mode analysis scripts of one chat session
+/// (`<workspace>/.data/tmp/plan/<session-id>`).
+///
+/// The session id becomes a path component, so it is validated instead of
+/// sanitized (see [`validate_session_id`]).
+pub fn session_plan_scripts_root(
+    workspace_dir: &Path,
+    session_id: &str,
+) -> Result<PathBuf, String> {
+    Ok(plan_scripts_root(workspace_dir).join(validate_session_id(session_id)?))
+}
+
 /// Todo list directory of one chat session
 /// (`<workspace>/.data/todos/<session-id>`).
 ///

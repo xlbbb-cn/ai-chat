@@ -351,9 +351,11 @@ pub async fn execute_tool(
     // Plan mode's second gate (the first is `run_tool_call`): a sub-agent,
     // background task or plugin-bridge caller reaching the dispatcher directly
     // is refused the same way. The one write plan mode allows — the session's
-    // plan file — is the `plan` arm below.
+    // plan file — is the `plan` arm below; its scratch-script exception
+    // (`file_actions` write + a single `run_shell` script call inside
+    // `.data/tmp/plan/<session_id>/`) needs the workspace and the session id.
     if config.plan_mode {
-        if let Some(notice) = crate::plan::refusal(name, &args) {
+        if let Some(notice) = crate::plan::refusal(name, &args, &workspace_dir, session_id) {
             return ToolResult::error(notice);
         }
     }

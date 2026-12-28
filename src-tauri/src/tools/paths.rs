@@ -191,7 +191,7 @@ fn canonicalize_lenient(path: &Path) -> Option<PathBuf> {
 }
 
 /// Containment check that also holds for paths that do not exist yet.
-pub(super) fn path_is_within_lenient(path: &Path, root: &Path) -> bool {
+pub(crate) fn path_is_within_lenient(path: &Path, root: &Path) -> bool {
     match (canonicalize_lenient(path), canonicalize_lenient(root)) {
         (Some(path), Some(root)) => path.starts_with(&root),
         _ => false,

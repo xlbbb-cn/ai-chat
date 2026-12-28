@@ -1277,6 +1277,9 @@ export default function App() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const inputRowRef = useRef<HTMLDivElement>(null);
   const composerControlsRef = useRef<HTMLDivElement>(null);
+  /** The plan switch: a direct child of `.input-row`, not of the controls
+   *  group — the single-line reference width has to subtract it too. */
+  const planToggleRef = useRef<HTMLButtonElement>(null);
   /** Offscreen twin of the textarea, used only to measure wrapped line count
    *  at a fixed width without disturbing the live field (which keeps its CSS
    *  height transition intact). */
@@ -2112,19 +2115,24 @@ export default function App() {
   }, [syncScrollEdges]);
 
   /**
-   * Content width of the picker / thinking-depth / send group. This must be
+   * Content width of everything that shares the resting single line with the
+   * field: the plan switch (the row's first child, ahead of the field; CSS
+   * `order` moves it to the second line's left end once the composer
+   * expands) plus the picker / thinking-depth / send group. This must be
    * the sum of the children, NOT `controls.offsetWidth`: in the expanded
-   * layout the wrapper is `flex: 1 1 100%` and spans the whole row, so reading
-   * its own width would make the reference width collapse to a few pixels and
-   * the composer could never return to one line.
+   * layout the wrapper spans the whole row, so reading its own width would
+   * make the reference width collapse to a few pixels and the composer
+   * could never return to one line.
    */
   const composerControlsWidth = useCallback(() => {
     const controls = composerControlsRef.current;
     if (!controls) return 0;
-    const children = Array.from(controls.children) as HTMLElement[];
+    const items = Array.from(controls.children) as HTMLElement[];
+    const plan = planToggleRef.current;
+    if (plan) items.unshift(plan);
     return (
-      children.reduce((sum, child) => sum + child.getBoundingClientRect().width, 0) +
-      Math.max(0, children.length - 1) * 6
+      items.reduce((sum, item) => sum + item.getBoundingClientRect().width, 0) +
+      Math.max(0, items.length - 1) * 6
     );
   }, []);
 
@@ -2132,7 +2140,8 @@ export default function App() {
    * Grow the composer and decide whether it has outgrown the single-line
    * layout. Measurement happens on a hidden mirror textarea at a FIXED
    * reference width — the width the live textarea has in the single-line
-   * layout (row width minus the controls group minus the gap) — regardless of
+   * layout (row width minus the plan switch and the controls group minus the
+   * gaps) — regardless of
    * which layout is currently painted. That keeps the decision stable (no
    * oscillation) and, because the live textarea is never reset to `height:
    * auto`, lets CSS animate its height smoothly between states.
@@ -2195,6 +2204,7 @@ export default function App() {
     });
     observer.observe(row);
     Array.from(controls.children).forEach((child) => observer.observe(child));
+    if (planToggleRef.current) observer.observe(planToggleRef.current);
     return () => observer.disconnect();
   }, [measureComposer, composerControlsWidth]);
 
@@ -8542,6 +8552,25 @@ export default function App() {
               onGraceful={() => void stopWithSummary()}
               onDismiss={() => setStopConfirmOpen(false)}
             />
+            {/* Plan mode: per-conversation, read-only planning. Toggling
+                mid-turn is allowed — the running turn keeps its frozen
+                config, the next one picks the new mode up. The switch leads
+                the input row — ahead of the field on the resting single
+                line; once the composer expands, `order` in App.css keeps it
+                at the head of the second line, ahead of `.composer-tools`.
+                `composerControlsWidth` counts it, because the single-line
+                reference width has to subtract it. */}
+            <button
+              ref={planToggleRef}
+              type="button"
+              className={`composer-plan-toggle${planMode ? " active" : ""}`}
+              aria-pressed={planMode}
+              title={t("app.planMode.toggleTitle")}
+              onClick={() => void handleTogglePlanMode()}
+            >
+              <FontAwesomeIcon icon={faListCheck} aria-hidden="true" />
+              <span>{t("app.planMode.toggle")}</span>
+            </button>
             <textarea
               ref={textareaRef}
               className="chat-input"
@@ -8637,19 +8666,6 @@ export default function App() {
               layout={!reducedMotion}
               transition={{ duration: 0.18, ease: [0.25, 1, 0.5, 1] }}
             >
-              {/* Plan mode: per-conversation, read-only planning. Toggling
-                  mid-turn is allowed — the running turn keeps its frozen
-                  config, the next one picks the new mode up. */}
-              <button
-                type="button"
-                className={`composer-plan-toggle${planMode ? " active" : ""}`}
-                aria-pressed={planMode}
-                title={t("app.planMode.toggleTitle")}
-                onClick={() => void handleTogglePlanMode()}
-              >
-                <FontAwesomeIcon icon={faListCheck} aria-hidden="true" />
-                <span>{t("app.planMode.toggle")}</span>
-              </button>
               <ModelSelect
                 // A restored model can be missing from the catalogue (Settings
                 // edited it away); offering it keeps the trigger labelled

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
 use self::paths::build_workspace_scoped_shell_code;
-use self::risk::{generate_risk_report, score_to_risk_level};
+use self::risk::score_to_risk_level;
 use self::search::{run_integrated_search, SearchOptions, SEARCH_MAX_MATCHES};
 
 pub(crate) mod agent_admin;
@@ -56,7 +56,7 @@ pub(crate) use self::execute::{
     execute_tool, machine_label, request_tool_confirmation, truncate_tool_output,
     RUN_SHELL_LANGUAGE, RUN_SHELL_TYPE,
 };
-pub(crate) use self::risk::REJECT_THRESHOLD;
+pub(crate) use self::risk::{generate_risk_report, REJECT_THRESHOLD};
 pub(crate) use self::schema::{
     get_agent_task_tools, get_all_tools, get_skill_read_tool, get_use_skill_tool,
     prune_unreachable_background_control,

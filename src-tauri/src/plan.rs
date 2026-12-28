@@ -9,11 +9,14 @@
 //!    never depends on what the user happened to enable;
 //! 2. every dispatched call passes [`refusal`] — a hand-crafted call, a
 //!    replayed one, or a sub-agent's call is refused the same way the missing
-//!    tool would be;
+//!    tool would be. Besides the plan file the mode opens two narrow scratch
+//!    paths so a plan can be *measured* rather than guessed: `file_actions
+//!    write` inside `<workspace>/.data/tmp/plan/<session_id>/` and one direct
+//!    `run_shell` call running a script from that folder ([`plan_shell_error`]);
 //! 3. the built-in skill instructions ([`prompt_block`]) are appended to the
 //!    system prompt by `build_prompt_bundle`, only while the mode is on;
-//! 4. the one write allowed is the session's plan file
-//!    (`<workspace>/.data/plans/<session_id>.md`), written whole by the `plan`
+//! 4. the plan file (`<workspace>/.data/plans/<session_id>.md`) is written
+//!    whole by the `plan`
 //!    tool and read back / edited by the user in the plan review overlay
 //!    (`ipc::plan` + `components/PlanReviewModal`).
 //!
@@ -44,10 +47,6 @@ pub const DEFAULT_FEEDBACK_MAX_CHARS: usize = 12_000;
 /// Default context lines of the feedback diff (`plan_diff_context_lines` unset).
 pub const DEFAULT_DIFF_CONTEXT_LINES: usize = 3;
 
-/// The placeholder the compiled-in skill body uses for the session's plan
-/// path; [`prompt_block`] substitutes the real `.data/plans/<sid>.md`.
-const PLAN_PATH_PLACEHOLDER: &str = ".data/plans/<session_id>.md";
-
 /// Tool ids the fixed read-only set is built from (`tools::get_all_tools`
 /// takes these ids; the action enums are narrowed right after).
 const READ_ONLY_TOOL_IDS: &[&str] = &[
@@ -58,6 +57,37 @@ const READ_ONLY_TOOL_IDS: &[&str] = &[
     "session_activity",
     "calculator",
 ];
+
+/// The `file_actions` actions plan mode advertises: the read-only four plus
+/// `write`, which [`is_allowed`] confines to the session's script folder.
+const PLAN_FILE_ACTIONS: &[&str] = &["read", "list", "search", "diff", "write"];
+
+/// Interpreter → script extensions accepted for plan mode's shell exception
+/// (one direct call of a script inside the session's script folder).
+const SHELL_INTERPRETERS: &[(&str, &[&str])] = &[
+    ("python", &["py"]),
+    ("python3", &["py"]),
+    ("py", &["py"]),
+    ("node", &["js", "mjs", "cjs"]),
+    ("pwsh", &["ps1"]),
+    ("powershell", &["ps1"]),
+    ("bash", &["sh"]),
+    ("sh", &["sh"]),
+];
+
+/// Characters that make a command more than one plain script invocation.
+/// `&` is checked separately: it is allowed only as the leading pwsh call
+/// operator (`& ./.data/tmp/plan/<sid>/x.ps1`).
+const SHELL_METACHARS: &[char] = &[
+    ';', '|', '>', '<', '$', '`', '(', ')', '{', '}', '#', '\n', '\r',
+];
+
+/// Script bodies larger than this skip the plan-mode risk scan.
+const PLAN_SCRIPT_RISK_SCAN_MAX_BYTES: u64 = 512 * 1024;
+
+/// The token the compiled-in skill body uses for the session id; the seeded
+/// copy keeps it, [`prompt_block`] substitutes the real id everywhere.
+const SESSION_ID_TOKEN: &str = "<session_id>";
 
 /// The `memory` actions that only read.
 const MEMORY_READ_ACTIONS: &[&str] = &["get", "list", "search"];
@@ -349,19 +379,260 @@ pub fn edit_feedback(
     })
 }
 
+// ─── Scratch scripts (the plan-mode write / run exception) ───────────────────
+
+/// Workspace-relative spelling of a session's plan-script folder
+/// (`.data/tmp/plan/<session_id>`).
+pub fn session_scripts_rel_root(session_id: &str) -> Result<String, String> {
+    let id = crate::workspace::validate_session_id(session_id)?;
+    Ok(format!(".data/tmp/plan/{id}"))
+}
+
+/// Absolute script folder of a session (`<workspace>/.data/tmp/plan/<sid>`).
+pub fn session_script_root(workspace: &Path, session_id: &str) -> Result<PathBuf, String> {
+    crate::workspace::session_plan_scripts_root(workspace, session_id)
+}
+
+/// Whether a `file_actions write` target stays inside the session's script
+/// folder — the one plain write plan mode opens besides the `plan` tool.
+/// `..` escapes, project files and another session's folder all fail the
+/// containment check.
+fn scratch_write_allowed(workspace: &Path, session_id: Option<&str>, input_path: &str) -> bool {
+    let Some(session_id) = session_id else {
+        return false;
+    };
+    let Ok(root) = session_script_root(workspace, session_id) else {
+        return false;
+    };
+    let Ok((absolute, _relative)) = crate::tools::paths::resolve_input_path(workspace, input_path)
+    else {
+        return false;
+    };
+    crate::tools::paths::path_is_within_lenient(&absolute, &root)
+}
+
+/// Split a single-line command into tokens, honouring single and double
+/// quotes. `None` when a quote is left open (the shell would wait for it).
+fn shell_tokens(code: &str) -> Option<Vec<String>> {
+    let mut tokens: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut has_token = false;
+    for ch in code.chars() {
+        match quote {
+            Some(open) => {
+                if ch == open {
+                    quote = None;
+                } else {
+                    current.push(ch);
+                }
+            }
+            None if ch == '\'' || ch == '"' => {
+                quote = Some(ch);
+                has_token = true;
+            }
+            None if ch.is_whitespace() => {
+                if has_token {
+                    tokens.push(std::mem::take(&mut current));
+                    has_token = false;
+                }
+            }
+            None => {
+                current.push(ch);
+                has_token = true;
+            }
+        }
+    }
+    if quote.is_some() {
+        return None;
+    }
+    if has_token {
+        tokens.push(current);
+    }
+    Some(tokens)
+}
+
+/// Plan mode's one shell exception: a single direct invocation of a script
+/// that already sits in the session's script folder —
+/// `python ./.data/tmp/plan/<sid>/x.py`, `node …/x.mjs`, `& …/x.ps1` (or
+/// `pwsh -File …`). Everything else is refused, and the returned notice is
+/// what [`refusal`] hands back so the model learns the allowed shape.
+///
+/// The script body of the build shell's own language (`.ps1` on the pwsh
+/// build, `.sh` on bash) also goes through the shell risk rules: a body at or
+/// past [`crate::tools::REJECT_THRESHOLD`] is refused before the invocation
+/// reaches the shell. Python / Node bodies are not scored — the rules engine
+/// reads PowerShell/bash syntax trees, and a script its parser cannot read
+/// scores `u32::MAX` ("refuse", not a number).
+pub fn plan_shell_error(args: &Value, workspace: &Path, session_id: Option<&str>) -> Option<String> {
+    let spelling = session_id
+        .and_then(|id| session_scripts_rel_root(id).ok())
+        .unwrap_or_else(|| ".data/tmp/plan/<session_id>".to_string());
+    let refuse = |why: &str| {
+        Some(format!(
+            "Error: plan mode's `run_shell` runs ONE script from `{spelling}/` — {why}. Write the \
+             script there first with `file_actions` write, then call `run_shell` with \
+             `python ./{spelling}/x.py`, `node ./{spelling}/x.mjs` or `& ./{spelling}/x.ps1` (plus \
+             `timeout_seconds`). No pipes, redirection, `;` chaining, inline `-c` code, serve, or \
+             background."
+        ))
+    };
+
+    if args["run_type"].as_str().unwrap_or("direct").trim() != "direct" {
+        return refuse("`run_type` must be `direct`");
+    }
+    let action = args["action"].as_str().unwrap_or("").trim();
+    if !action.is_empty() && action != "start" {
+        return refuse("`action` is for serve only");
+    }
+    if args["run_in_background"].as_bool() == Some(true) {
+        return refuse("background tasks are not available");
+    }
+    let Some(session_id) = session_id else {
+        return refuse("this call has no chat session");
+    };
+    let Ok(scratch_root) = session_script_root(workspace, session_id) else {
+        return refuse("the session id is not valid");
+    };
+    let code = args["code"].as_str().unwrap_or("").trim();
+    if code.is_empty() {
+        return refuse("`code` is empty");
+    }
+    if code.contains(SHELL_METACHARS) {
+        return refuse("shell operators, pipes, redirection and chaining are not allowed");
+    }
+    let Some(mut tokens) = shell_tokens(code) else {
+        return refuse("unbalanced quotes");
+    };
+    if tokens.is_empty() {
+        return refuse("`code` is empty");
+    }
+    // `&` is the pwsh call operator — and only that: a leading token on the
+    // pwsh build. Everywhere else it is a shell operator.
+    let direct = tokens[0] == "&";
+    if direct {
+        tokens.remove(0);
+        if tokens.is_empty() {
+            return refuse("missing script path after `&`");
+        }
+        if crate::tools::RUN_SHELL_TYPE != "pwsh" {
+            return refuse("`& script` is a pwsh form; start with `bash script.sh` or `python script.py`");
+        }
+    }
+    if tokens.iter().any(|token| token.contains('&')) {
+        return refuse("`&` is only the leading pwsh call operator");
+    }
+
+    let (script, extensions): (&str, &[&str]) = if direct {
+        (tokens[0].as_str(), &["ps1"])
+    } else {
+        let interpreter = tokens[0].as_str();
+        let Some((_, extensions)) = SHELL_INTERPRETERS
+            .iter()
+            .find(|(name, _)| *name == interpreter)
+        else {
+            return refuse("start with `python`, `node`, `pwsh -File <script>` (or `& script.ps1`)");
+        };
+        if interpreter == "pwsh" || interpreter == "powershell" {
+            if tokens.get(1).map(String::as_str) != Some("-File") {
+                return refuse("`pwsh` must be called as `-File <script>`");
+            }
+            let Some(script) = tokens.get(2) else {
+                return refuse("missing script path after `-File`");
+            };
+            (script.as_str(), *extensions)
+        } else {
+            let Some(script) = tokens.get(1) else {
+                return refuse("missing script path");
+            };
+            (script.as_str(), *extensions)
+        }
+    };
+    let extension = Path::new(script)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if !extensions.contains(&extension.as_str()) {
+        return refuse(&format!(
+            "`{script}` is not a {} script",
+            extensions.join("/")
+        ));
+    }
+    let Ok((absolute, _relative)) = crate::tools::paths::resolve_input_path(workspace, script)
+    else {
+        return refuse("the script path is not inside the workspace");
+    };
+    if !crate::tools::paths::path_is_within_lenient(&absolute, &scratch_root) {
+        return refuse(&format!("`{script}` is outside `{spelling}/`"));
+    }
+    if !absolute.is_file() {
+        return refuse(&format!(
+            "`{script}` does not exist — write it there first with `file_actions` write"
+        ));
+    }
+
+    let build_extension = if crate::tools::RUN_SHELL_TYPE == "pwsh" {
+        "ps1"
+    } else {
+        "sh"
+    };
+    if extension == build_extension {
+        if let Ok(meta) = std::fs::metadata(&absolute) {
+            if meta.len() <= PLAN_SCRIPT_RISK_SCAN_MAX_BYTES {
+                if let Ok(body) = std::fs::read_to_string(&absolute) {
+                    let report = crate::tools::generate_risk_report(
+                        crate::tools::RUN_SHELL_TYPE,
+                        &body,
+                        "plan-script",
+                    );
+                    if report.risk_score >= crate::tools::REJECT_THRESHOLD {
+                        let hits = report
+                            .blacklist_hits
+                            .iter()
+                            .map(|hit| {
+                                format!("[{}] {}: {}", hit.rule_id, hit.severity, hit.matched)
+                            })
+                            .collect::<Vec<_>>()
+                            .join("; ");
+                        return Some(format!(
+                            "Error: plan mode refused `{script}`: its body scored {} on the risk \
+                             scale (reject threshold {}). Rewrite the script without that \
+                             behaviour and run it again. Matched rules: {}",
+                            report.risk_score,
+                            crate::tools::REJECT_THRESHOLD,
+                            if hits.is_empty() { "(none listed)".to_string() } else { hits },
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 // ─── Read-only refusal table ─────────────────────────────────────────────────
 
 /// Whether one tool call is allowed while plan mode is on.
 ///
-/// An allowlist by `(name, action)`: everything not listed — `run_shell`,
-/// `file_actions` writes, `memory add`, `todos add`, `session_activity send`,
-/// timers, sub-agents, MCP, plugins, `agent_admin`, `background_task`, … — is
-/// refused. `use_skill` never reaches [`refusal`] (the engine handles it
-/// before the dispatcher) and is listed anyway so the table is the whole rule.
-pub fn is_allowed(name: &str, args: &Value) -> bool {
+/// An allowlist by `(name, action)`: everything not listed — `file_actions`
+/// writes outside the session's script folder, `run_shell` beyond one scratch
+/// script call, `memory add`, `todos add`, `session_activity send`, timers,
+/// sub-agents, MCP, plugins, `agent_admin`, `background_task`, … — is refused.
+/// `use_skill` never reaches [`refusal`] (the engine handles it before the
+/// dispatcher) and is listed anyway so the table is the whole rule.
+pub fn is_allowed(name: &str, args: &Value, workspace: &Path, session_id: Option<&str>) -> bool {
     let action = args["action"].as_str().unwrap_or("").trim();
     match name {
-        "file_actions" => crate::tools::batch::READ_ONLY_FILE_ACTIONS.contains(&action),
+        "file_actions" => match action {
+            "write" => scratch_write_allowed(
+                workspace,
+                session_id,
+                args["path"].as_str().unwrap_or(""),
+            ),
+            other => crate::tools::batch::READ_ONLY_FILE_ACTIONS.contains(&other),
+        },
+        "run_shell" => plan_shell_error(args, workspace, session_id).is_none(),
         "memory" => MEMORY_READ_ACTIONS.contains(&action),
         "todos" => TODOS_PLAN_ACTIONS.contains(&action),
         // A legacy per-action name replayed from an older transcript: the one
@@ -376,8 +647,18 @@ pub fn is_allowed(name: &str, args: &Value) -> bool {
 
 /// The refusal notice for a call plan mode does not allow, or `None` when the
 /// call is permitted (or the mode is off — callers check `config.plan_mode`).
-pub fn refusal(name: &str, args: &Value) -> Option<String> {
-    if is_allowed(name, args) {
+pub fn refusal(
+    name: &str,
+    args: &Value,
+    workspace: &Path,
+    session_id: Option<&str>,
+) -> Option<String> {
+    // `run_shell` carries its own, more specific notice (which shape is
+    // allowed, a missing script, a body over the risk threshold, …).
+    if name == "run_shell" {
+        return plan_shell_error(args, workspace, session_id);
+    }
+    if is_allowed(name, args, workspace, session_id) {
         return None;
     }
     let action = args["action"].as_str().unwrap_or("").trim();
@@ -390,8 +671,10 @@ pub fn refusal(name: &str, args: &Value) -> Option<String> {
         "Error: plan mode is read-only — {called} is not available. In plan mode you may only \
          read (`file_actions` read/list/search/diff, `memory` get/list/search, `todos` list/ask, \
          `history_recall`, `session_activity` list/check/recent, `skill_read`, `use_skill`, \
-         `calculator`) and write the plan file with the `plan` tool. Finish the plan and wait for \
-         the user to confirm it before implementing."
+         `calculator`), write the plan file with the `plan` tool, write scratch scripts under \
+         `.data/tmp/plan/<session_id>/` with `file_actions` write, and run one of those scripts \
+         with `run_shell` (a single direct call — `python` / `node` / `& script.ps1`). Finish the \
+         plan and wait for the user to confirm it before implementing."
     ))
 }
 
@@ -427,7 +710,7 @@ pub fn plan_tool_definition() -> Value {
     })
 }
 
-fn narrow_action(tool: &mut Value, allowed: &[&str]) {
+fn narrow_action(tool: &mut Value, allowed: &[&str], note: &str) {
     let Some(function) = tool.get_mut("function") else {
         return;
     };
@@ -435,30 +718,83 @@ fn narrow_action(tool: &mut Value, allowed: &[&str]) {
         action["enum"] = json!(allowed);
     }
     if let Some(description) = function["description"].as_str().map(str::to_string) {
-        function["description"] = json!(format!(
-            "{description}\n\nPlan mode: read-only actions only ({}); write the plan with the `{PLAN_TOOL_NAME}` tool.",
-            allowed.join(" / ")
-        ));
+        function["description"] = json!(format!("{description}\n\nPlan mode: {note}"));
+    }
+}
+
+/// Rewrite the `run_shell` schema for plan mode: the description becomes the
+/// scratch-script contract and the serve / background properties disappear, so
+/// the model is never offered a mode the guard would refuse.
+fn narrow_plan_run_shell(tool: &mut Value) {
+    let Some(function) = tool.get_mut("function") else {
+        return;
+    };
+    function["description"] = json!(
+        "Plan mode: run ONE script you already wrote into this conversation's plan folder \
+         (`.data/tmp/plan/<session_id>/` — the `PLAN MODE` block in your instructions gives the \
+         exact path). Write the script there first with `file_actions` `write`, then call \
+         `run_shell` with one direct invocation and `timeout_seconds`:\n\
+         - `python ./.data/tmp/plan/<session_id>/stats.py [args]`\n\
+         - `node ./.data/tmp/plan/<session_id>/stats.mjs [args]`\n\
+         - `& ./.data/tmp/plan/<session_id>/stats.ps1 [args]` (or `pwsh -File ...`)\n\
+         Single line; no pipes, redirection, `;` chaining, inline `-c` code, serve or background. \
+         The printed output comes back as the tool result; the folder is scratch, not project \
+         content. Anything else is refused in plan mode."
+    );
+    if let Some(properties) = function
+        .get_mut("parameters")
+        .and_then(|parameters| parameters.get_mut("properties"))
+        .and_then(|properties| properties.as_object_mut())
+    {
+        properties.remove("action");
+        properties.remove("serve_id");
+        properties.remove("run_in_background");
+        if let Some(run_type) = properties.get_mut("run_type") {
+            run_type["enum"] = json!(["direct"]);
+            run_type["description"] = json!("Always `direct` in plan mode.");
+        }
     }
 }
 
 /// The fixed tool payload of plan mode: the read-only set with every write
-/// action cut out of its schema, plus the `plan` tool.
+/// action cut out of its schema (plus the two scratch-script entries:
+/// `file_actions` `write` confined to the script folder and a narrowed
+/// `run_shell`), and the `plan` tool.
 ///
 /// Built from [`READ_ONLY_TOOL_IDS`] regardless of the Tools-panel selection:
 /// a conversation whose user never enabled `file_actions` still needs to read
 /// files to plan. MCP tools, plugin tools, sub-agents, `agent_admin`,
-/// `background_task`, `run_shell` and the timers are never part of it.
+/// `background_task` and the timers are never part of it — and the plain
+/// `plan_tool_ids()` (`AppConfig::effective_tools`) stays without `run_shell`,
+/// so the workspace script library prompt block does not appear either.
 pub fn plan_mode_tools(memory_hint: bool) -> Vec<Value> {
-    let selected: Vec<String> = plan_tool_ids();
+    let mut selected: Vec<String> = plan_tool_ids();
+    selected.push("run_shell".to_string());
     let mut tools = crate::tools::get_all_tools(&selected, false, false, memory_hint);
     for tool in tools.iter_mut() {
         let name = tool["function"]["name"].as_str().unwrap_or("").to_string();
         match name.as_str() {
-            "file_actions" => narrow_action(tool, crate::tools::batch::READ_ONLY_FILE_ACTIONS),
-            "memory" => narrow_action(tool, MEMORY_READ_ACTIONS),
-            "todos" => narrow_action(tool, TODOS_PLAN_ACTIONS),
-            "session_activity" => narrow_action(tool, SESSION_ACTIVITY_READ_ACTIONS),
+            "file_actions" => narrow_action(
+                tool,
+                PLAN_FILE_ACTIONS,
+                "read/list/search/diff, plus `write` confined to `.data/tmp/plan/<session_id>/` \
+                 (the scratch script folder) — a write anywhere else is refused; the plan file \
+                 is written with the `plan` tool.",
+            ),
+            "memory" => narrow_action(
+                tool,
+                MEMORY_READ_ACTIONS,
+                "read-only actions only (get / list / search); write the plan with the `plan` tool.",
+            ),
+            "todos" => narrow_action(
+                tool,
+                TODOS_PLAN_ACTIONS,
+                "list / ask only (`ask` is the requirement-clarification form).",
+            ),
+            "session_activity" => {
+                narrow_action(tool, SESSION_ACTIVITY_READ_ACTIONS, "read-only actions only.")
+            }
+            "run_shell" => narrow_plan_run_shell(tool),
             _ => {}
         }
     }
@@ -518,19 +854,35 @@ pub fn handle_plan_tool(
 
 // ─── Built-in skill: prompt block + seeded copy ──────────────────────────────
 
-/// The compiled-in skill body (the model-facing instructions). The plan path
-/// appears as [`PLAN_PATH_PLACEHOLDER`].
+/// The compiled-in skill body (the model-facing instructions). Every place
+/// the session id belongs is written as [`SESSION_ID_TOKEN`]; [`prompt_block`]
+/// substitutes the real id, [`skill_markdown`] leaves the token in place.
 const SKILL_BODY: &str = "\
 PLAN MODE (built-in skill `plan-mode`): read-only planning. Every write path is disabled this \
-turn — no file writes/patches/deletes, no `run_shell`, no `memory add/delete`, no `todos \
+turn — no project file writes/patches/deletes, no `memory add/delete`, no `todos \
 add/update_status/archive`, no timers, no MCP tools, no plugins, no sub-agents, no background \
-tasks. Attempts are refused. General guidance above that tells you to persist memory or maintain \
-todos does not apply while plan mode is on.
+tasks. Two scratch-script paths are the only exceptions: `file_actions` `write` inside this \
+conversation's script folder `.data/tmp/plan/<session_id>/`, and `run_shell` running ONE script \
+from that folder. Attempts anywhere else are refused. General guidance above that tells you to \
+persist memory or maintain todos does not apply while plan mode is on.
 
-What you CAN call: `file_actions` read/list/search/diff, `memory` get/list/search, `todos` \
-list/ask, `history_recall`, `session_activity` list/check/recent, `skill_read`, `use_skill`, \
-`calculator` — and the `plan` tool, the only write, which writes only this conversation's plan \
-file: `.data/plans/<session_id>.md`.
+What you CAN call: `file_actions` read/list/search/diff (plus `write`, only under \
+`.data/tmp/plan/<session_id>/`), `memory` get/list/search, `todos` list/ask, `history_recall`, \
+`session_activity` list/check/recent, `skill_read`, `use_skill`, `calculator`, `run_shell` (ONE \
+direct call of a script in that folder — see Analysis scripts) — and the `plan` tool, which \
+writes only this conversation's plan file: `.data/plans/<session_id>.md`.
+
+Analysis scripts: when a question needs counting, scanning or statistics over more files than \
+you can read one by one (or a file too large to read directly), write a small script into \
+`.data/tmp/plan/<session_id>/` with `file_actions` `write` — `.py`, `.js`/`.mjs`, or `.ps1` — \
+then run it with ONE `run_shell` call and `timeout_seconds`: \
+`python ./.data/tmp/plan/<session_id>/stats.py` (or \
+`node ./.data/tmp/plan/<session_id>/stats.mjs`, `& ./.data/tmp/plan/<session_id>/stats.ps1`, \
+`pwsh -File ...`). Single line, no pipes / `;` / `>` / `<` / `$(...)` / inline `-c`, no serve, no \
+background: put the logic in the script, print the numbers you need, read the tool output, and \
+iterate if the numbers look wrong. Quote the facts you got — with the script path, so \
+implementation can re-run it — in the plan. The folder is scratch, not project content: leave \
+everything else untouched, and `read` a script before overwriting it (file_actions' own rule).
 
 Workflow:
 1. Clarify before planning. Read what the workspace already answers (files, memory, todos, \
@@ -552,8 +904,9 @@ complete revised document (never a diff). Say briefly what changed.
 telling you to go ahead) turns plan mode off and sends the next message; the write tools are \
 back then — read the plan file as it stands and execute it step by step.
 
-Do not attempt anything outside the read-only set — it is refused and wastes a round. Never \
-implement, and never put the plan in the chat instead of the file.";
+Do not attempt anything outside the read-only set and the two scratch-script paths — it is \
+refused and wastes a round. Never implement, and never put the plan in the chat instead of the \
+file.";
 
 /// The compiled-in skill document (YAML frontmatter + [`SKILL_BODY`]) — the
 /// copy seeded into `<workspace>/.data/skills/plan-mode/skill.md`.
@@ -570,9 +923,8 @@ pub fn skill_markdown() -> String {
 /// The system-prompt block appended while plan mode is on (never recorded in
 /// `loaded_skills`, so turning the mode off takes it away with the turn).
 pub fn prompt_block(session_id: &str) -> String {
-    let rel = session_plan_rel_path(session_id)
-        .unwrap_or_else(|_| PLAN_PATH_PLACEHOLDER.to_string());
-    SKILL_BODY.replacen(PLAN_PATH_PLACEHOLDER, &rel, 1)
+    let id = crate::workspace::validate_session_id(session_id).unwrap_or(SESSION_ID_TOKEN);
+    SKILL_BODY.replace(SESSION_ID_TOKEN, id)
 }
 
 /// Seed the built-in skill into a workspace's skill folder the first time the
@@ -747,12 +1099,14 @@ mod tests {
 
     #[test]
     fn plan_mode_refusal_table() {
+        let ws = temp_workspace("refusal");
+        let sid = "session-r";
         let allow = |name: &str, action: Option<&str>| {
             let args = match action {
                 Some(action) => json!({ "action": action }),
                 None => json!({}),
             };
-            refusal(name, &args).is_none()
+            refusal(name, &args, &ws, Some(sid)).is_none()
         };
 
         // The read-only set (and the plan tool) passes.
@@ -806,14 +1160,21 @@ mod tests {
         }
 
         // The notice names the call and points at the plan tool.
-        let notice = refusal("file_actions", &json!({ "action": "write" })).unwrap();
+        let notice = refusal(
+            "file_actions",
+            &json!({ "action": "write", "path": "src/main.ts" }),
+            &ws,
+            Some(sid),
+        )
+        .unwrap();
         assert!(notice.contains("plan mode is read-only"));
         assert!(notice.contains("`file_actions` action `write`"));
         assert!(notice.contains("`plan` tool"));
+        let _ = std::fs::remove_dir_all(&ws);
     }
 
     #[test]
-    fn plan_mode_payload_is_read_only_and_has_the_plan_tool() {
+    fn plan_mode_payload_opens_only_scratch_scripting() {
         let tools = plan_mode_tools(false);
         let names: Vec<&str> = tools
             .iter()
@@ -822,6 +1183,7 @@ mod tests {
         assert_eq!(
             names,
             vec![
+                "run_shell",
                 "file_actions",
                 "memory",
                 "todos",
@@ -839,10 +1201,18 @@ mod tests {
                 .unwrap_or_else(|| panic!("{name} missing"))
         };
 
-        // Every write action is cut out of the schema the model sees.
+        // `write` is back in the enum, but only the scratch folder is allowed
+        // and the description says so; every other write action is gone.
         assert_eq!(
             by_name("file_actions")["function"]["parameters"]["properties"]["action"]["enum"],
-            json!(["read", "list", "search", "diff"])
+            json!(["read", "list", "search", "diff", "write"])
+        );
+        assert!(
+            by_name("file_actions")["function"]["description"]
+                .as_str()
+                .unwrap()
+                .contains(".data/tmp/plan/<session_id>/"),
+            "the plan-mode file_actions description must name the scratch folder"
         );
         assert_eq!(
             by_name("memory")["function"]["parameters"]["properties"]["action"]["enum"],
@@ -856,16 +1226,37 @@ mod tests {
             by_name("session_activity")["function"]["parameters"]["properties"]["action"]["enum"],
             json!(["list", "check", "recent"])
         );
+        // `run_shell` is the plan-mode shape: direct only, no serve fields, and
+        // a description that spells the one allowed invocation form.
+        let run_shell = &by_name("run_shell")["function"];
+        assert_eq!(
+            run_shell["parameters"]["properties"]["run_type"]["enum"],
+            json!(["direct"])
+        );
+        assert!(run_shell["parameters"]["properties"].get("action").is_none());
+        assert!(run_shell["parameters"]["properties"].get("serve_id").is_none());
+        assert!(
+            run_shell["parameters"]["properties"]
+                .get("run_in_background")
+                .is_none()
+        );
+        let run_shell_description = run_shell["description"].as_str().unwrap();
+        assert!(run_shell_description.contains("Plan mode"), "{run_shell_description}");
+        assert!(run_shell_description.contains("python"), "{run_shell_description}");
         // The plan tool takes the whole markdown document.
         assert_eq!(
             by_name("plan")["function"]["parameters"]["required"],
             json!(["content"])
         );
 
-        // Nothing that writes, runs a process or reaches outside the
-        // workspace is advertised.
+        // The tool ids that gate the prompt blocks (`AppConfig::effective_tools`)
+        // stay without `run_shell`: the workspace script library is not part of
+        // plan mode (its scripts live outside the scratch folder).
+        assert!(!plan_tool_ids().iter().any(|id| id == "run_shell"));
+
+        // Nothing that reaches outside the workspace or runs unattended is
+        // advertised.
         for forbidden in [
-            "run_shell",
             "background_task",
             "call_subagent",
             "agent_admin",
@@ -886,17 +1277,152 @@ mod tests {
     }
 
     #[test]
+    fn plan_scratch_write_is_confined() {
+        let ws = temp_workspace("scratch-write");
+        let sid = "session-w";
+        let write = |workspace: &Path, session: Option<&str>, path: &str| {
+            let args = json!({ "action": "write", "path": path });
+            refusal("file_actions", &args, workspace, session).is_none()
+        };
+
+        // Inside this session's script folder: allowed.
+        assert!(write(&ws, Some(sid), ".data/tmp/plan/session-w/stats.py"));
+        assert!(write(&ws, Some(sid), ".data/tmp/plan/session-w/sub/out.csv"));
+        // Anywhere else: refused.
+        assert!(!write(&ws, Some(sid), "src/main.ts"));
+        assert!(!write(&ws, Some(sid), ".data/plans/session-w.md"));
+        assert!(!write(&ws, Some(sid), ".data/tmp/plan/other-session/stats.py"));
+        assert!(!write(&ws, Some(sid), ".data/tmp/plan/session-w/../session-x/stats.py"));
+        assert!(!write(&ws, Some(sid), ".data/tmp/plan/session-w/../../escape.py"));
+        // No session → no scratch folder to allow.
+        assert!(!write(&ws, None, ".data/tmp/plan/session-w/stats.py"));
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn plan_shell_allows_only_scratch_script_invocations() {
+        let ws = temp_workspace("script-run");
+        let sid = "session-s";
+        let scratch = session_script_root(&ws, sid).unwrap();
+        std::fs::create_dir_all(&scratch).unwrap();
+        for (name, body) in [
+            ("stats.py", "print(1)\n"),
+            ("stats.mjs", "console.log(1)\n"),
+            ("stats.ps1", "Get-Date\n"),
+            ("stats.sh", "echo hi\n"),
+        ] {
+            std::fs::write(scratch.join(name), body).unwrap();
+        }
+        // A script outside the scratch folder, for the refusal cases.
+        std::fs::write(ws.join("outside.py"), "print(1)\n").unwrap();
+        let check = |code: &str| {
+            plan_shell_error(
+                &json!({ "code": code, "timeout_seconds": 60 }),
+                &ws,
+                Some(sid),
+            )
+        };
+
+        // Allowed shapes: one direct call of a script inside the folder.
+        assert!(check("python ./.data/tmp/plan/session-s/stats.py").is_none());
+        assert!(check("python3 .data/tmp/plan/session-s/stats.py --limit 10").is_none());
+        assert!(check("node ./.data/tmp/plan/session-s/stats.mjs").is_none());
+        assert!(check("python \"./.data/tmp/plan/session-s/stats.py\"").is_none());
+        assert!(check("pwsh -File ./.data/tmp/plan/session-s/stats.ps1").is_none());
+        assert!(check("bash ./.data/tmp/plan/session-s/stats.sh").is_none());
+        if crate::tools::RUN_SHELL_TYPE == "pwsh" {
+            assert!(check("& ./.data/tmp/plan/session-s/stats.ps1").is_none());
+        }
+
+        // Anything that is not one plain invocation is refused.
+        for code in [
+            "python -c \"print(1)\"",
+            "python ./.data/tmp/plan/session-s/stats.py; Remove-Item x",
+            "python ./.data/tmp/plan/session-s/stats.py | Out-File out.txt",
+            "python ./.data/tmp/plan/session-s/stats.py > out.txt",
+            "python ./outside.py",
+            "python ./.data/tmp/plan/session-s/stats.py\nGet-ChildItem",
+            "python ./.data/tmp/plan/session-s/missing.py",
+            "& ./.data/tmp/plan/session-s/stats.py",
+            "Get-ChildItem -Recurse",
+            "python ./.data/tmp/plan/session-s/./../session-s/stats.py && whoami",
+            "python",
+        ] {
+            assert!(check(code).is_some(), "{code:?} must be refused");
+        }
+        // Serve and background are refused even with a valid script.
+        let serve = json!({
+            "code": "python ./.data/tmp/plan/session-s/stats.py",
+            "run_type": "serve"
+        });
+        assert!(plan_shell_error(&serve, &ws, Some(sid)).is_some());
+        let background = json!({
+            "code": "python ./.data/tmp/plan/session-s/stats.py",
+            "run_in_background": true
+        });
+        assert!(plan_shell_error(&background, &ws, Some(sid)).is_some());
+        // Without a session there is no folder to allow.
+        assert!(plan_shell_error(
+            &json!({ "code": "python ./.data/tmp/plan/session-s/stats.py" }),
+            &ws,
+            None
+        )
+        .is_some());
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn plan_script_body_over_the_reject_threshold_is_refused() {
+        let ws = temp_workspace("script-risk");
+        let sid = "session-k";
+        let scratch = session_script_root(&ws, sid).unwrap();
+        std::fs::create_dir_all(&scratch).unwrap();
+        let (name, body, code) = if crate::tools::RUN_SHELL_TYPE == "pwsh" {
+            (
+                "danger.ps1",
+                "Remove-Item -Recurse -Force C:\\Windows\\System32",
+                format!("& ./.data/tmp/plan/{sid}/danger.ps1"),
+            )
+        } else {
+            (
+                "danger.sh",
+                "rm -rf /etc/nginx",
+                format!("bash ./.data/tmp/plan/{sid}/danger.sh"),
+            )
+        };
+        std::fs::write(scratch.join(name), body).unwrap();
+        // Guard precondition: the sample body really is over the threshold, so
+        // a pass below can only mean the guard missed it.
+        let report =
+            crate::tools::generate_risk_report(crate::tools::RUN_SHELL_TYPE, body, "plan-test");
+        assert!(
+            report.risk_score >= crate::tools::REJECT_THRESHOLD,
+            "sample body scores {} (< {})",
+            report.risk_score,
+            crate::tools::REJECT_THRESHOLD
+        );
+        let args = json!({ "code": code, "timeout_seconds": 60 });
+        let err = plan_shell_error(&args, &ws, Some(sid)).expect("over-threshold body refused");
+        assert!(err.contains("refused"), "{err}");
+        assert!(err.contains("risk"), "{err}");
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
     fn prompt_block_names_the_session_plan_path() {
         let block = prompt_block("session-c");
         assert!(block.contains(".data/plans/session-c.md"), "{block}");
-        assert!(!block.contains(PLAN_PATH_PLACEHOLDER));
+        assert!(block.contains(".data/tmp/plan/session-c/stats.py"), "{block}");
+        assert!(!block.contains(".data/plans/<session_id>.md"));
+        assert!(!block.contains(SESSION_ID_TOKEN));
         assert!(block.contains("PLAN MODE"));
         assert!(block.contains("todos` tool, action `ask`"));
         // The skill document carries the frontmatter the Skills panel parses.
         let skill = skill_markdown();
         assert!(skill.starts_with("---\nname: plan-mode\n"));
         assert!(skill.contains("description:"));
-        assert!(skill.contains(PLAN_PATH_PLACEHOLDER));
+        assert!(skill.contains(".data/plans/<session_id>.md"));
+        assert!(skill.contains(".data/tmp/plan/<session_id>/"));
     }
 
     #[test]

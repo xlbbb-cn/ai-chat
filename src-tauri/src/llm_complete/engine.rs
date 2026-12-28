@@ -1142,11 +1142,13 @@ pub(crate) async fn build_turn_tools(
     // turn.
     (u64, u64),
 ) {
-    // Plan mode: the fixed read-only set plus the `plan` tool — never the
-    // Tools-panel selection, so the mode does not go limp when the user never
-    // enabled `file_actions`. MCP tools, plugins, sub-agents, `agent_admin`
-    // and `background_task` are left out entirely (and `crate::plan::refusal`
-    // refuses them at dispatch as well).
+    // Plan mode: the fixed read-only set plus the `plan` tool, and the two
+    // scratch-script exceptions (a `file_actions` `write` confined to the
+    // session's script folder, a narrowed `run_shell` that runs one script
+    // from there) — never the Tools-panel selection, so the mode does not go
+    // limp when the user never enabled `file_actions`. MCP tools, plugins,
+    // sub-agents, `agent_admin` and `background_task` are left out entirely
+    // (and `crate::plan::refusal` refuses them at dispatch as well).
     if config.plan_mode {
         let mut tools_list = crate::plan::plan_mode_tools(config.memory_hint);
         if !active_skill_dirs.is_empty() {

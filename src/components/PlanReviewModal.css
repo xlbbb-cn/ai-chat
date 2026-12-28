@@ -1,8 +1,9 @@
 /* The plan review overlay (`components/PlanReviewModal.tsx`).
    Same dialog geometry as the plugin settings page / monitors: a scrim below
-   the titlebar, a capped sheet, a flat header band, a two-column Markdown
-   editor on `--c-surface`. Colours, radii and type come from the palette
-   tokens in `src/App.css` (`docs/agents/interface-design.md`); no literal hex. */
+   the titlebar, a capped sheet, a flat header band, a rich-text editor
+   (`components/PlanRichEditor.tsx`) on `--c-surface`. Colours, radii and type
+   come from the palette tokens in `src/App.css`
+   (`docs/agents/interface-design.md`); no literal hex. */
 
 .plan-review-overlay {
     position: fixed;
@@ -116,61 +117,105 @@
     cursor: default;
 }
 
-.plan-review-body {
+/* ── The rich-text editor (`components/PlanRichEditor.tsx`) ─────────────────
+   A one-line toolbar over the editable document. The document carries the
+   `.md-preview` prose rules from MarkdownPreview.css; the toolbar is quiet
+   text/icon buttons — a pressed toggle only tints the ink, the accent fill
+   stays the send button's. */
+
+.plan-rt {
     flex: 1;
     min-height: 0;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 10px;
-    padding: 9px 12px 10px;
-}
-
-.plan-review-column {
     display: flex;
     flex-direction: column;
-    min-height: 0;
-    gap: 6px;
 }
 
-.plan-review-column > span {
-    font-size: 13px;
-    color: var(--c-muted);
+.plan-rt-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 2px;
+    flex-shrink: 0;
+    padding: 4px 10px;
+    border-bottom: 1px solid var(--c-border);
 }
 
-.plan-review-textarea {
-    width: 100%;
-    height: 100%;
-    min-height: 0;
-    resize: none;
-    border: 1px solid var(--c-border-i);
+.plan-rt-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.plan-rt-sep {
+    width: 1px;
+    height: 16px;
+    margin: 0 5px;
+    background: var(--c-border);
+}
+
+.plan-rt-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 26px;
+    height: 26px;
+    padding: 0 5px;
+    border: 0;
     border-radius: var(--r-sm);
-    padding: 10px;
-    font-size: 14px;
-    line-height: 1.6;
-    font-family: var(--font-mono);
+    background: transparent;
+    color: var(--c-muted);
+    font-family: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+    transition: color var(--t-dur) var(--t-ease), background var(--t-dur) var(--t-ease);
+}
+
+.plan-rt-btn:hover {
+    background: var(--c-hover);
     color: var(--c-text);
-    background: var(--c-surface);
-    outline: none;
-    transition: border-color var(--t-dur) var(--t-ease);
 }
 
-.plan-review-textarea:focus {
-    border-color: var(--c-accent-text);
+.plan-rt-btn:focus-visible {
+    outline: 1px solid var(--c-accent-text);
+    outline-offset: 1px;
 }
 
-.plan-review-preview {
+.plan-rt-btn[aria-pressed="true"] {
+    color: var(--c-accent-text);
+    background: var(--c-accent-soft);
+}
+
+.plan-rt-btn-text {
+    padding: 0 7px;
+    font-weight: 500;
+    letter-spacing: normal;
+}
+
+.plan-rt-doc {
     flex: 1;
     min-height: 0;
-    border: 1px solid var(--c-border-i);
-    border-radius: var(--r-sm);
     overflow: auto;
-    padding: 10px;
-    background: var(--c-surface);
+    padding: 12px 14px;
+    outline: none;
+    cursor: text;
 }
 
-.plan-review-preview-empty {
-    margin: 0;
-    color: var(--c-placeholder);
+/* `.md-preview` pads itself for the chat bubble (10px); the editor owns its
+   left padding — two classes, so the stylesheet load order does not decide. */
+.plan-rt-doc.md-preview {
+    padding-left: 14px;
+}
+
+.plan-rt-doc:focus {
+    box-shadow: inset 2px 0 0 var(--c-accent-text);
+}
+
+.plan-rt-doc > :first-child {
+    margin-top: 0;
+}
+
+.plan-rt-doc > :last-child {
+    margin-bottom: 0;
 }
 
 .plan-review-footer {
@@ -197,9 +242,5 @@
     .plan-review-actions {
         flex-wrap: wrap;
         justify-content: flex-end;
-    }
-
-    .plan-review-body {
-        grid-template-columns: 1fr;
     }
 }
