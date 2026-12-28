@@ -11,6 +11,27 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.18.0](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.18.0) — 2026-12-28
+
+### 新增
+
+- **plan**: plan mode, composer status bar and agent chat shortcut ([`c232972`](https://github.com/xlbbb-cn/ai-chat/commit/c232972a357c277d9582e08e22ff0b737c06773e))
+  - 计划模式（内置技能 `plan-mode`）：会话级只读模式 + 计划文件审阅与 diff 反馈闭环。新增 `src-tauri/src/plan.rs`：计划文件 `.data/plans/<sid>.md`（旧版留 `.bak.<n>`，`revision` 递增）与 `diffy` unified diff `edit_feedback`，只读拒绝表 `is_allowed` / `refusal` 在 `run_tool_call` 与 `execute_tool` 两处拦截，`plan_mode_tools` 把下发工具收窄为固定只读集 + `plan` 工具，关闭子代理与轮末自动结论记录；`config.plan_mode` 为 runtime-only，会话态存 `session_meta.plan_mode`（fork 复制）；`ipc/plan.rs` 四个命令 + `plan-updated` 事件；前端新增 `PlanReviewModal`（遮罩弹窗：左 Markdown 编辑右预览、提交修改并反馈 / 开始实施）、模型选择器左侧的「计划」开关与输入框上方的计划细条；内置技能首次落盘 `.data/skills/plan-mode/skill.md`。
+  - 输入栏上方新增共用状态栏：`TurnContextStrip`（`#folder` / `+agent` / `/skill`）与「本轮内追加」队列合并为一行 `.composer-statusbar`，没有可显示内容时整行不渲染；回复区（ChatMessage）不再显示 turn context；新增纯函数 `src/composerStatus.ts`（与 `sendMessage` 同一套规则）+ `composerStatus.test.ts`。
+  - 子智能体卡片新增「新对话」按钮（`onChatWithAgent` → `+token` 提及并聚焦输入框）；对话历史显示子智能体名称徽章（`session_meta.embedded_roles` → `HistoryRole` → `historyRoleBadge`）。
+  - 文档：`docs/agents/{architecture,interface-design,modules,turn-policy}.md`、`AGENTS.md`、设计稿 `docs/plan-mode-plan.md`、wiki zh/en（界面与对话、工具一览）。
+
+### 文档
+
+- **wiki**: stamp the site at v3.18.0 ([`c310c1e`](https://github.com/xlbbb-cn/ai-chat/commit/c310c1e74f2e95eed56db8ff290ab9369d47e728))
+- **wiki**: fix the plan-mode link to the tools overview page ([`d667889`](https://github.com/xlbbb-cn/ai-chat/commit/d66788935226b189534b92076cdad5057be9ebc5))
+
+### 杂项
+
+- bump version to 3.18.0 ([`afae9fa`](https://github.com/xlbbb-cn/ai-chat/commit/afae9fa51bcd757669f708c73ff2023ca639157b))
+
+**完整对比**：[v3.17.3...v3.18.0](https://github.com/xlbbb-cn/ai-chat/compare/v3.17.3...v3.18.0)
+
 ## [v3.17.3](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.17.3) — 2026-12-28
 
 ### 新增
@@ -866,23 +887,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 - feat(ui): ([`ecc68a0`](https://github.com/xlbbb-cn/ai-chat/commit/ecc68a0834dbe15e41b19d2ebbe49923d6bd3f91))
 
 **完整对比**：[v3.15.4...v3.15.5](https://github.com/xlbbb-cn/ai-chat/compare/v3.15.4...v3.15.5)
-
-## [v3.15.4](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.15.4) — 2026-12-16
-
-### 修复
-
-- **tools**: score PowerShell rc writes as persistence regardless of shape ([`938af4f`](https://github.com/xlbbb-cn/ai-chat/commit/938af4f164924d2f04f6062068514646fcfa15a7))
-
-### 重构
-
-- **tools**: use the caller's operand list in write_targets ([`71f0aae`](https://github.com/xlbbb-cn/ai-chat/commit/71f0aaeff649f282acd45b40a8af3180548cdb33))
-
-### 测试
-
-- **security**: drain the whole request before the stub server replies ([`9c8ac62`](https://github.com/xlbbb-cn/ai-chat/commit/9c8ac6250a67813e20ad70d48b30bc28c5284b15))
-
-### 杂项
-
-- bump version to 3.15.4 ([`bd34f78`](https://github.com/xlbbb-cn/ai-chat/commit/bd34f78f5764e450eb6ff69ecb88ab8332087bf3))
-
-**完整对比**：[v3.15.3...v3.15.4](https://github.com/xlbbb-cn/ai-chat/compare/v3.15.3...v3.15.4)
