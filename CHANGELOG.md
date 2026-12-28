@@ -11,6 +11,34 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.18.1](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.18.1) — 2026-12-28
+
+### 新增
+
+- **plan**: scratch analysis scripts, rich-text plan editor and the plan switch at the input row ([`8c0c6cf`](https://github.com/xlbbb-cn/ai-chat/commit/8c0c6cf6845713d0576255ceda90c58b18c4a4c7))
+  - 计划模式 v2：放开「写脚本 + 运行分析/统计」的两条窄口子。`plan.rs` 的 `is_allowed` / `refusal` 增加 `workspace`、`session_id` 参数（`tool_call.rs`、`tools/execute/mod.rs` 两处传参）；`file_actions write` 仅当解析后落在 `.data/tmp/plan/<session_id>/`（`scratch_write_allowed`、`workspace::plan_scripts_root` / `session_plan_scripts_root`、`tools::paths::path_is_within_lenient` 提为 `pub(crate)`）；`run_shell` 只允许一次直接的 scratch 脚本调用（`plan_shell_error`：单行、无元字符/管道/重定向/串联/内联 `-c`/serve/后台，解释器 + 扩展名匹配，路径已存在且在目录内），构建 shell 语言（`.ps1` / `.sh`）脚本正文再过 `generate_risk_report`（`>= REJECT_THRESHOLD` 拒绝），Python/Node 不评分；`plan_mode_tools` 新增收窄的 `run_shell`（`run_type` 只 `direct`，删 `action`/`serve_id`/`run_in_background`）与含 `write` 的 `file_actions` 枚举，`plan_tool_ids()` / `effective_tools()` 仍不含 `run_shell`；`SKILL_BODY` 加 Analysis scripts 段并全量替换 `<session_id>`（`SESSION_ID_TOKEN`，删 `PLAN_PATH_PLACEHOLDER`）；`db::history::delete_history` 清理清单加 `plan scripts` 目录。测试：`plan.rs` 12 例（scratch write 限制、shell 形态表、正文风险线）。
+  - 「计划」开关移到输入区最前：`.composer-plan-toggle` 是 `.input-row` 的第一个 DOM 孩子（在 textarea 之前）；单行态顺序 计划 → 输入框 → 模型/深度/发送（各 6px gap）；展开态用 CSS `order` 把它放到第二行最前（整宽 textarea 仍是第一行）。`App.tsx` 新增 `planToggleRef`，`composerControlsWidth` 把计划开关与 `.composer-controls` 子节点一起求和并观察它；`App.css` 只加一条 `order` 规则 + 改两处注释。
+  - 审阅弹窗改为富文本编辑器（WYSIWYG）：单栏 contentEditable 文档 + 一行工具条（正文 / H1–H3、粗体 / 斜体 / 删除线 / 行内代码、无序 / 有序列表、引用、代码块、分隔线、撤销 / 重做；`execCommand` + `styleWithCSS=false`；粘贴纯文本、禁拖放、标题末尾 Enter 新建 `<p>`、列表 Tab 缩进）。新增 `utils/planEditorMarkdown.ts`（编辑器专用 markdown-it：`html:false`、`linkify:false`、`typographer:false`、`breaks:false`，禁 link/autolink/image，无 hljs/KaTeX）、`utils/htmlToMarkdown.ts`（`MdNode` 镜像 + 纯 `escapeMarkdownText`/`renderMdBlock`/`serializePlanBlocks` + DOM 适配 `domBlockToMarkdown`/`serializePlan`）、`components/PlanRichEditor.tsx`、`utils/planRichText.test.ts`（18 例）；`utils/markdownBlocks.ts` 删 `MarkdownBlock`/`renderMarkdownBlocksWithLines` 加 `splitMarkdownBlocks`（顶层 token map 行区间，去尾部空行）；`utils/messageMarkdown.ts` 删 `renderMarkdownBlocksWithLinesSafe`；`PlanReviewModal.tsx` / `.css` 去掉 textarea/预览双栏，改用 `PlanRichEditor`（`dirty` 由 `onEdit` 置位、提交时 `getMarkdown()`；块级源文保留——没改的块按原字节写回，只有改过的块才序列化）；`icons.ts` 加 7 个图标；i18n en/zh-CN `app.planMode` 删 `sourceColumn` / `previewColumn` / `placeholder` / `previewEmpty`，加 `editorAria` + `rt.*`。
+  - 文档：`docs/agents/{architecture,interface-design,modules,turn-policy,change-log}.md`、`AGENTS.md`、wiki zh/en（界面与对话、工具一览）、设计稿 `docs/plan-mode-scratch-sync-plan.md` 与 `docs/plan-rich-editor-plan.md`。
+
+### 修复
+
+- **ui**: the four flow-card titles read in neutral body ink ([`5bb6f82`](https://github.com/xlbbb-cn/ai-chat/commit/5bb6f822c662f31cfd8fdd5938daf1a7bc0abfce))
+  - 思考过程、工具调用、todos、后台任务四张流程卡的 13px/500 标题不再涂 accent / success（PATCH v2.14）：`.message-reasoning summary`、`.tool-call-group-label`、`.todo-list-title`、`.background-group-title` 一律改用中性 `--c-body`。
+  - `--c-card-*-rule` 保留给卡片色标：思考与工具卡的 DotMatrix、todo 图标与进度条、后台状态格仍持各自 accent / success 色相，`kind-ink-check.py` 继续量 `--c-card-tool-rule` 对 `--c-card-tool`；todo 进行态标题 shimmer 仍作短暂活动提示。背景卡标题也因此回到不可协商 #2（状态色只标状态，不涂标签）。
+  - 四个主题（亮默认 / 深色 / 奶油 / 马卡龙）下卡片填充、发丝线与几何未动；`--c-body` 比 `--c-text` 更柔且无色相，在四张卡面上都过 4.5:1 的元数据对比底线。
+  - 文档：`docs/agents/interface-design.md` 新增 PATCH v2.14 小节，作废 PATCH v2.10 / v2.12 中的标题配色那半。
+
+### 文档
+
+- **wiki**: stamp the site at v3.18.1 ([`586d1c5`](https://github.com/xlbbb-cn/ai-chat/commit/586d1c546e0b892d3db2602da65d9f669227754c))
+
+### 杂项
+
+- bump version to 3.18.1 ([`bcb235b`](https://github.com/xlbbb-cn/ai-chat/commit/bcb235bd03566995aa764b523b7e57033bf19d15))
+
+**完整对比**：[v3.18.0...v3.18.1](https://github.com/xlbbb-cn/ai-chat/compare/v3.18.0...v3.18.1)
+
 ## [v3.18.0](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.18.0) — 2026-12-28
 
 ### 新增
@@ -869,21 +897,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 - **ui**: drop backdrop-filter from bands that sit on an opaque fill ([`bcfd872`](https://github.com/xlbbb-cn/ai-chat/commit/bcfd872359d5570ec771310c6e9ef1e3d030a3a1))
 
 **完整对比**：[v3.15.5...v3.15.6](https://github.com/xlbbb-cn/ai-chat/compare/v3.15.5...v3.15.6)
-
-## [v3.15.5](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.15.5) — 2026-12-16
-
-### 修复
-
-- **ui**: stop the session switch from blanking the window ([`9101455`](https://github.com/xlbbb-cn/ai-chat/commit/9101455d68e9c5e897cfc4dcfb319b776a3a0ffe))
-  - transcriptStage: the cursor belongs to the module now (`takeBatch()`, `remaining`); the caller takes the batch and closes over the value.
-  - RootBoundary wraps App in main.tsx, so an uncaught render error shows a localised card with the message and a reload instead of an empty window.
-
-### 杂项
-
-- bump version to 3.15.5 ([`89af793`](https://github.com/xlbbb-cn/ai-chat/commit/89af7935d5b1393767b9d613e378b4ddcc0ff05d))
-
-### 其它
-
-- feat(ui): ([`ecc68a0`](https://github.com/xlbbb-cn/ai-chat/commit/ecc68a0834dbe15e41b19d2ebbe49923d6bd3f91))
-
-**完整对比**：[v3.15.4...v3.15.5](https://github.com/xlbbb-cn/ai-chat/compare/v3.15.4...v3.15.5)
