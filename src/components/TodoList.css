@@ -2,13 +2,13 @@
   align-self: flex-start;
   width: 100%;
   min-width: 200px;
-  /* The plan is a step of the message flow: no box, no fill — the list glyph,
-     the title and the progress bar in the plan hue carry it, on the same text
-     axis as the thinking block and the prose around it. */
-  background: none;
-  border: none;
-  border-radius: 0;
-  overflow: visible;
+  /* The plan card: the accent's soft wash, the standard 1px hairline and 4px
+     radius (PATCH v2.12). The rows below carry their own 10px insets, so a
+     hover band and the open hairline span the whole card width. */
+  background: var(--c-card-plan);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  overflow: hidden;
 }
 
 .todo-list-details {
@@ -22,7 +22,7 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 0;
+  padding: 6px 10px;
   cursor: pointer;
   user-select: none;
   list-style: none;
@@ -83,7 +83,10 @@
   height: 2px;
   border-radius: 2px;
   overflow: hidden;
-  background: var(--c-border);
+  /* The track rides the card's own hue: on the tinted plan card (PATCH v2.12)
+     the neutral `--c-border` hairline sits within a hair of the fill and the bar
+     loses its length. */
+  background: color-mix(in srgb, var(--c-card-plan-rule) 20%, transparent);
 }
 
 .todo-list-progress-fill {
@@ -160,7 +163,7 @@
 .todo-list-items {
   list-style: none;
   margin: 0;
-  padding: 4px 0;
+  padding: 4px 10px;
   max-height: 300px;
   overflow-y: auto;
 }
@@ -169,7 +172,9 @@
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  padding: 4px 4px 4px 0;
+  /* The list above carries the card's 10px inset, so the row adds none of its
+     own: its hover band ends on the same line as the summary's band. */
+  padding: 4px 0;
   font-size: 12px;
   line-height: 1.4;
   transition: background-color 0.15s;

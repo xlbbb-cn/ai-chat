@@ -51,9 +51,9 @@
    fill, no border and no radius (see `.message-usage-meta`); the boxed things
    in a turn are the four cards below. This line is a header of that family and
    borrows the thinking card's own geometry so the two stack as one column: the
-   same text axis (2.5px leading rule + 8px padding = 10.5px), the same 14px
-   mark column and 8px gap, the same 22px row — its marks sit over the card's
-   mark. It used to stack a labelled row plus a bulleted list per group: up to
+   same text axis (the card's 1px hairline + its 10px padding = 11px), the same
+   14px mark column and 8px gap, the same 22px row — its marks sit over the
+   card's mark. It used to stack a labelled row plus a bulleted list per group: up to
    six lines of list before every answer, on every reply, which read as prose
    the answer had to be read past. Groups wrap only when the line is too
    narrow for them. */
@@ -63,7 +63,7 @@
   align-items: center;
   column-gap: 16px;
   row-gap: 2px;
-  padding-left: 10.5px;
+  padding-left: 11px;
   min-height: 22px;
   font-size: 12px;
   line-height: 17px;
@@ -151,9 +151,10 @@
 
 /* The assistant turn as one column of steps: the thinking block, the plan,
    each tool round and each stretch of prose, in the order they happened
-   (`utils/turnFlow.ts`). Nothing in the flow draws a box — a hairline or
-   whitespace separates the steps, and the whole column sits directly on the
-   transcript's canvas like the reply text always did. */
+   (`utils/turnFlow.ts`). The four interaction block kinds draw a card — their
+   own fill, a 1px hairline and a 4px radius (PATCH v2.12) — while the prose
+   stays bare on the transcript's canvas, so the answer reads as text and the
+   working material as cards. */
 .message-flow {
   display: flex;
   flex-direction: column;
@@ -186,14 +187,16 @@
 }
 
 .message-reasoning {
-  /* The thinking block opens the flow: no fill, no outline, no radius. The
-     kind lattice and the title wear the theme accent (`--c-card-think-rule`
-     aliases `--c-accent-text`, PATCH v2.10); it starts on the same text axis
-     as the prose below it. */
-  background: none;
-  border: none;
-  padding: 0;
-  border-radius: 0;
+  /* The thinking card that opens the flow: its own violet-white fill, the
+     standard 1px hairline and 4px radius (PATCH v2.12), the container carrying
+     the 6px / 10px inset so the peek, the title and the open body share one
+     text axis. The kind lattice and the title wear the theme accent
+     (`--c-card-think-rule` aliases `--c-accent-text`, PATCH v2.10). */
+  background-color: var(--c-card-think);
+  background-image: var(--c-reason-image);
+  border: 1px solid var(--c-border);
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
 }
 
 .message-reasoning summary {
@@ -372,7 +375,10 @@
 
 .message-reasoning[open] .message-reasoning-summary {
   border-bottom: 1px solid var(--c-border);
-  padding-bottom: 6px;
+  /* The hairline bleeds to both card edges the way the tool card's does: the
+     container owns the 10px inset, so the open summary gives it back. */
+  margin: 0 -10px;
+  padding: 0 10px 6px;
 }
 
 .message-reasoning-content p {

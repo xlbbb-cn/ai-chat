@@ -2,11 +2,15 @@
     align-self: flex-start;
     width: 100%;
     min-width: 0;
-    /* One tool round of the message flow: no fill, no outline, no radius.
-       The kind lattice and the title wear the theme accent
-       (`--c-card-tool-rule` aliases `--c-accent-text`, PATCH v2.10), the
-       summary stands on the transcript's text axis, and opening it draws one
-       hairline above the rows. */
+    /* One tool round of the message flow: the tool card's own blue-white fill,
+       the standard 1px hairline and 4px radius (PATCH v2.12), with the rows
+       below carrying the 10px inset so a hover band and the open hairline span
+       the whole card. The kind lattice and the title wear the theme accent
+       (`--c-card-tool-rule` aliases `--c-accent-text`, PATCH v2.10). */
+    background: var(--c-card-tool);
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-sm);
+    overflow: hidden;
 }
 
 .tool-call-group-details {
@@ -20,7 +24,7 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
-    padding: 0;
+    padding: 6px 10px;
     position: relative;
     cursor: pointer;
     user-select: none;
@@ -324,7 +328,7 @@
 .tool-call-group-list {
     list-style: none;
     margin: 0;
-    padding: 6px 0 0;
+    padding: 6px 10px 4px;
 }
 
 .tool-call-entry {
@@ -336,9 +340,9 @@
     column-gap: 6px;
     row-gap: 1px;
     align-items: start;
-    /* No card padding: the row starts on the transcript's text axis (the same
-       left edge the prose beside it uses) and ends at the right edge, so an
-       expanded row's light lands on the same line as the preview's above it. */
+    /* The list above carries the card's 10px inset, so the row itself adds no
+       horizontal padding: its kind glyph starts on the card's text axis and its
+       trailing cell ends on the same line as the chevron in the summary. */
     padding: 4px 0;
     font-size: 12px;
     line-height: 1.4;

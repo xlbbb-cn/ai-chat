@@ -1,15 +1,16 @@
 /* Background work group: the one place serve processes and background tool
-   tasks are listed. It is a step of the message flow — no fill, no outline —
-   headed by a clickable row whose ripple lattice and title carry the success
-   hue, on the same text axis as the prose around it. */
+   tasks are listed. It is the fourth card of the message flow — the success
+   wash, the standard 1px hairline and 4px radius (PATCH v2.12) — headed by a
+   clickable row whose ripple lattice and title carry the success hue, its rows
+   carrying the 10px inset so a hover band and the open hairline span the card. */
 .background-group {
     align-self: flex-start;
     width: 100%;
     min-width: 200px;
-    background: none;
-    border: none;
-    border-radius: 0;
-    overflow: visible;
+    background: var(--c-card-bg-task);
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-sm);
+    overflow: hidden;
 }
 
 .background-group-header {
@@ -17,9 +18,10 @@
     align-items: center;
     gap: 6px;
     width: 100%;
-    /* The same 22px header row the thinking and plan blocks use. */
-    min-height: 22px;
-    padding: 0;
+    /* Title row 22px + 6px above and below = the same 34px bar the thinking,
+       plan and tool cards use. */
+    min-height: 34px;
+    padding: 6px 10px;
     border-radius: var(--r-sm);
     border: none;
     background: transparent;
@@ -102,7 +104,7 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 6px 0 0;
+    padding: 6px 10px 8px;
 }
 
 .background-group-section-title {

@@ -209,18 +209,22 @@
   --c-traffic-edge: inset 0 0 0 0.5px rgba(0, 0, 0, 0.14);
   --c-traffic-glyph: rgba(0, 0, 0, 0.55);
 
-  /* Interaction-block rules — thinking, tool and plan all wear the theme
-     accent (`--c-accent-text`); only background work keeps a hue of its own
-     (`--c-success`). The `--c-card-tool` surface alias stays for
-     `kind-ink-check.py`, which composites it; no block fills its surface any
-     more (PATCH v2.9). */
-  --c-card-think: var(--c-surface);
+  /* Interaction-block cards — the four steps of the assistant flow (thinking,
+     plan, tool round, background work) each carry a fill of their own, so a
+     reader can tell a card from the prose and one card kind from another
+     (PATCH v2.12; v2.9 had taken every fill away). The kind's ink is still the
+     accent (`-rule`); the fill only separates the surfaces, so the three accent
+     cards take three different washes — a violet-white for thinking, a cool
+     blue-white for a tool round, the accent's soft wash for the plan — and
+     background work keeps its success wash. `kind-ink-check.py` composites
+     `--c-card-tool` to measure the tool-kind inks against this fill. */
+  --c-card-think: #F3F1FB;
   --c-card-think-rule: var(--c-accent-text);
-  --c-card-tool: var(--c-surface);
+  --c-card-tool: #EEF3FA;
   --c-card-tool-rule: var(--c-accent-text);
-  --c-card-plan: var(--c-surface);
+  --c-card-plan: var(--c-accent-soft);
   --c-card-plan-rule: var(--c-accent-text);
-  --c-card-bg-task: var(--c-surface);
+  --c-card-bg-task: var(--c-success-soft);
   --c-card-bg-task-rule: var(--c-success);
 
   /* Elevation — deliberately none. Layering is z-index + opacity only,
@@ -549,15 +553,16 @@
   --c-kind-plan: #78DCA9;
   --c-kind-agent: #86A8F7;
 
-  /* Interaction-block rules — dark: the same accent / success mapping as the
-     light block, on this palette's lifted accent. */
-  --c-card-think: var(--c-surface);
+  /* Interaction-block cards — dark: the same four washes as the light block,
+     thinned to rgba so they step off the night canvas without lifting it. The
+     accent ink is this block's lifted `--c-accent-text`. */
+  --c-card-think: rgba(147, 138, 246, 0.10);
   --c-card-think-rule: var(--c-accent-text);
-  --c-card-tool: var(--c-surface);
+  --c-card-tool: rgba(120, 160, 230, 0.10);
   --c-card-tool-rule: var(--c-accent-text);
-  --c-card-plan: var(--c-surface);
+  --c-card-plan: var(--c-accent-soft);
   --c-card-plan-rule: var(--c-accent-text);
-  --c-card-bg-task: var(--c-surface);
+  --c-card-bg-task: var(--c-success-soft);
   --c-card-bg-task-rule: var(--c-success);
 
   --shadow-sm: none;
@@ -699,8 +704,9 @@
   --c-warning-soft: rgba(176, 117, 0, 0.10);
   --c-warning-text: #7A5000;
 
-  /* Interaction-block rules — thinking, tool and plan take this palette's
-     accent; background work keeps success. */
+  /* Interaction-block cards — this palette's own two neutral washes for the
+     thinking and tool cards, the accent's soft wash for the plan and the success
+     wash for background work (see `:root`). */
   --c-card-think: #F6EFF3;
   --c-card-think-rule: var(--c-accent-text);
   --c-card-tool: #F1EEDF;
@@ -764,8 +770,8 @@
   --c-warning-soft: rgba(224, 163, 60, 0.14);
   --c-warning-text: var(--c-warning);
 
-  /* Interaction-block rules — warm dark: accent and success stay the same
-     hues as the rest of this palette. */
+  /* Interaction-block cards — warm dark: the palette's own two washes, thinned,
+     and the accent / success softs every palette shares. */
   --c-card-think: rgba(222, 196, 214, 0.10);
   --c-card-think-rule: var(--c-accent-text);
   --c-card-tool: rgba(222, 210, 170, 0.10);
@@ -846,8 +852,8 @@
   --c-warning-soft: rgba(176, 117, 0, 0.10);
   --c-warning-text: #7A5000;
 
-  /* Interaction-block rules — thinking, tool and plan take the accent;
-     background work keeps success. */
+  /* Interaction-block cards — this palette's two neutral washes, the accent's
+     soft for the plan and the success wash for background work. */
   --c-card-think: #F1EDE4;
   --c-card-think-rule: var(--c-accent-text);
   --c-card-tool: #F7F4EC;
@@ -909,7 +915,7 @@
   --c-warning-soft: rgba(224, 163, 60, 0.14);
   --c-warning-text: var(--c-warning);
 
-  /* Interaction-block rules — dark: accent and success carry all three. */
+  /* Interaction-block cards — warm dark: the palette's two washes, thinned. */
   --c-card-think: rgba(248, 246, 241, 0.05);
   --c-card-think-rule: var(--c-accent-text);
   --c-card-tool: rgba(248, 246, 241, 0.04);

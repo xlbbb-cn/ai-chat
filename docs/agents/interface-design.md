@@ -1878,8 +1878,10 @@ This is the one place with a deliberate asymmetry:
   `data:` URL is not a picture, it is a stray window.
 - Code blocks and tables use `--c-surface-2` with 4px radius and `--c-border-s`
   internals. The interaction blocks — thinking, plan/todos, tool rounds and the
-  background panel — draw no fill and no outline since PATCH v2.9: they are
-  steps of the assistant flow, on the transcript canvas.
+  background panel — are the four cards of the assistant flow: each carries its
+  own fill (`--c-card-think|tool|plan|bg-task`), the 1px `--c-border` hairline
+  and the 4px radius, and each row owns the 10px inset so a hover band and the
+  open hairline span the card (PATCH v2.12; v2.9 had left them bare).
 - **Mid-turn injections fold at three lines.** What the user pushed into a
   running turn renders under the reply (`.message-injection`); anything past
   three lines is clamped with a `Show more` / `Show less` action built from the
@@ -1927,9 +1929,9 @@ This is the one place with a deliberate asymmetry:
   row-plus-bulleted-list per group: that cost up to six lines before every
   answer and read as prose to be read past.
   Recipe: no fill, no border, no radius — the `.message-usage-meta` idiom, not a
-  card — and the line starts on the thinking card's own text axis (2.5px
-  leading rule + 8px padding) with its 14px mark column and 8px gap, so the mark
-  sits over the card's mark. The marks are the pickers' own glyphs
+  card — and the line starts on the thinking card's own text axis (the card's
+  1px hairline + its 10px padding = 11px, PATCH v2.12) with its 14px mark column
+  and 8px gap, so the mark sits over the card's mark. The marks are the pickers' own glyphs
   (`faFolderOpen`, `faRobot`, `faWandMagicSparkles`, 11px, `--c-placeholder`);
   the values (the folder name, each role and each skill) take `--c-text` at
   500, and `+N` takes `--c-muted`. 22px line, no motion, no accent — nothing
@@ -3341,6 +3343,57 @@ step quieter than the 7.3:1 main preview line above it. Light is untouched.
 | use `--c-muted` at full opacity in both themes | **refused.** On the light canvas it would read as loud as the main preview line; the quiet line is intended there and only the dark contrast was reported |
 | raise the opacity on `--c-placeholder` instead | **refused.** `--c-placeholder` is placeholder ink, not the metadata token; at 0.85 on dark it measures 3.17:1 — still under the 4.5:1 floor |
 | add a new `--c-detail` token | **refused.** `--c-muted` already is the metadata token with a documented 4.5:1 floor; the one rule lives in `ToolCallGroup.css` under `[data-theme="dark"]` |
+
+## PATCH v2.12 — the four cards get their fills back
+
+Supersedes PATCH v2.9's *"no step draws a box"* and PATCH v2.1's *"no card kind
+fills its surface"* for the assistant flow. User: 「todos / 思维内容 / toolgroup
+样式多一些底色可以让 card 区分开」. The flow keeps its order and its one column —
+what comes back is the card: the four interaction block kinds (thinking, plan /
+todos, tool round, background work) draw **their own fill** again, inside the
+standard 1px `--c-border` hairline and the 4px `--r-sm` radius. Prose stays bare
+on the transcript canvas, so the answer still reads as text and the working
+material as cards.
+
+| Token | default light | default dark | cream / macaron |
+|---|---|---|---|
+| `--c-card-think` | `#F3F1FB` (violet-white) | `rgba(147, 138, 246, 0.10)` | own wash (`#F6EFF3` / `#F1EDE4` light; `rgba(222,196,214,.10)` / `rgba(248,246,241,.05)` dark) |
+| `--c-card-tool` | `#EEF3FA` (blue-white) | `rgba(120, 160, 230, 0.10)` | own wash (`#F1EEDF` / `#F7F4EC` light; `rgba(222,210,170,.10)` / `rgba(248,246,241,.04)` dark) |
+| `--c-card-plan` | `var(--c-accent-soft)` | `var(--c-accent-soft)` | `var(--c-accent-soft)` |
+| `--c-card-bg-task` | `var(--c-success-soft)` | `var(--c-success-soft)` | `var(--c-success-soft)` |
+
+The two default washes are the pre-v2.1 values, restored; the three accent cards
+therefore take **three different washes of one hue family** (violet-white / cool
+blue-white / the accent's soft) and background work keeps the success wash it
+always had. `cream` and `macaron` already differ per kind and keep their own
+blocks. The kind's ink is unchanged: the lattice and the title still wear
+`--c-card-*-rule` (PATCH v2.10) — the fill only separates the surfaces.
+
+**Anatomy.** The container draws the fill, the hairline, the radius and
+`overflow: hidden`; the **rows carry the 10px inset** (`padding: 6px 10px` on
+each summary, `4px 10px` on the plan list, `6px 10px 4px` on the tool list,
+`6px 10px 8px` on the background body), which is what makes a hover band and an
+open hairline span the whole card instead of floating inside a padding box. The
+thinking card is the exception the old code already had: its container carries
+the inset (so the collapsed peek and the open body share one axis) and the open
+summary gives it back with `margin: 0 -10px; padding: 0 10px 6px` to bleed the
+hairline to both edges. `.message-turn-context` follows the new axis: 1px
+hairline + 10px padding = **11px** (was 10.5px, sized for the dead 2.5px rule).
+
+| Tempting | Here, and why |
+|---|---|
+| keep them bare and only strengthen the title | **refused — that was the ask.** The point is a surface a reader can tell from the prose while scrolling, not a louder label |
+| default light gets `--c-surface` white cards on the snow canvas | **refused (the plan's option B).** A white card on `#FAFBFC` is one hairline and no colour: the four kinds would not tell each other apart. Measured fill-vs-canvas separation is 1.08–1.16:1 on light and 1.14–1.29:1 on dark, and the four fills are distinct from each other on both themes |
+| restore the 2.5px leading kind rule with the fill | **refused.** The kind mark is the lattice + title (v2.10); a rule beside it would say the same thing twice and eat 2.5px of the 10px inset |
+| a semantic or tool-kind hue fills a card | **refused.** Only background work carries a state hue, through `--c-success-soft`, as before; the accent cards stay washes, never the state hues (non-negotiable #2) |
+| leave the plan card's progress track on `--c-border` | **refused.** On the tinted plan fill that track measured **1.001:1** — it vanished and the bar lost its length. It now rides the card's own ink: `color-mix(in srgb, var(--c-card-plan-rule) 20%, transparent)`, 1.40:1 on light / 1.38:1 on dark |
+
+**Measured.** Every ink the cards use clears the 4.5:1 floor on its own fill:
+light `--c-muted` 5.18–5.56, `--c-accent-text` 8.06–8.57, `--c-success` 5.18–5.54;
+dark `--c-muted` 5.67–6.41, `--c-accent-text` 5.03–5.69, `--c-success` 5.50–6.15.
+`python scripts/kind-ink-check.py` re-reads `--c-card-tool` itself and still
+passes: light default tool card `#EEF3FA` (lowest kind ink 4.32, was 4.82 on
+the white surface), dark default `#162034` (lowest 6.77), every ΔE unchanged.
 
 ## Do's and Don'ts
 
