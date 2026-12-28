@@ -93,12 +93,23 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 - **ui**: 标题栏语音输入——主窗口缩为顶部听写胶囊并调用系统听写 ([`015501e`](https://github.com/xlbbb-cn/ai-chat/commit/015501e01e51fa8a9b4689dfad7d3f77be0bd5ae))
 - **tool**: 增加mbus 在会话之间 ([`1feac98`](https://github.com/xlbbb-cn/ai-chat/commit/1feac985b8edae571637ef970c6b95c8b7ac5716))
 
+### 修复
+
+- **ci**: install libasound2-dev for the cpal microphone on Linux ([`b96cb0d`](https://github.com/xlbbb-cn/ai-chat/commit/b96cb0d5834460ddd705d15b26ed9fe94fa6e603))
+  - release.yml / ci.yml 的 apt 依赖表补 libasound2-dev：本地语音采集的 cpal 走 alsa-sys，缺 ALSA 头文件时 Linux 在 Build installers 早期编译失败。
+
 ### 重构
 
 - **voice**: remove MOSS-TTS-Nano speech playback ([`3509ead`](https://github.com/xlbbb-cn/ai-chat/commit/3509ead098d2c65892434b520a3690170ffd1d85))
   - Rust：删除 `src-tauri/src/tts/` 整模块（`mod.rs`/`engine.rs`/`download.rs`/`worker.py`/`ort_cpu_runtime.py`/`tts_robust_normalizer_single_script.py`/`NOTICE.md`）与 `src-tauri/src/ipc/tts.rs`；`lib.rs` 去掉 `mod tts;` 和 5 个 `ipc::tts::*` handler 注册；`config.rs` 删 `VoiceTtsConfig`、`voice_tts` 字段与默认值（旧 config.json 的 `voice_tts` 由 serde 忽略）；`events.rs` 删 `TTS_MODEL_PROGRESS`/`TTS_STATE`/`TtsModelProgress`/`TtsState`，名称表 60→58（`SPEECH_ENV_PROGRESS` 留给 ASR）；`speech_env.rs` 的 `VOICE_PACKAGES` 去掉 TTS 专用的 `onnxruntime`/`sentencepiece`，import 自检与 ready 行改为 `sherpa-onnx 2.0.4, numpy`；`speech_ipc.rs` 删 TTS 专用的 `stdin_handle`/`send_shared` 并清掉 TTS 注释；`plugins/bridge/catalog.rs` 由 `scripts/gen-plugin-catalog.py --emit` 重新生成（正好少 5 个 `tts_*`）；`Cargo.toml` 注释同步。
   - 前端：删 `src/api/tts.ts`、`src/utils/ttsPlayer.ts`、`src/utils/ttsText.ts`、`src/ttsText.test.ts`；`api.ts` 去掉 tts 导出，`api/voiceInput.ts` 承接 `onSpeechEnvProgress`（ASR 依赖安装进度仍用）；`types/config.ts`、`types/voice.ts` 删 TTS 类型与 `voice_tts`；`voiceDictation.ts` 删 `speaking` 阶段/`speech-finished`/`turn-finished.hasSpeech`/`VOICE_SPEECH_TAIL_DELAY_MS`，`isModelInitializing` 改 `(phase, asrInitializing)`；`VoiceInputBar.tsx` 删整条 TTS 流水线与「语音播报」「重播回答」按钮，并撤掉为 TTS 加的 barge-in 守卫（输出期始终按 >1 token + 2 s 结算打断）；`SettingsPanel.tsx` 删「语音播报（MOSS-TTS-Nano）」设置块与 TTS 订阅（保留 `envStage` 给 ASR 下载）；`VoiceInputBar.css` 删 `.voice-bar-tts-setup`；i18n 中英删 TTS 文案；`voiceDictation.test.ts` 同步。
   - 文档：`docs/agents/interface-design.md` 删 Spoken replies 整条并更新 Listening / Continuous 段；`modules.md`、`tech-stack.md`、`architecture.md` 删 TTS 条目/段落并注明 Python 环境改为 ASR 专用；`change-log.md` 顶部加一行。已下载的 `env/tts-models/` 不自动删（可手删）。
+
+### 文档
+
+- **wiki**: list libasound2-dev in the Linux build prerequisites ([`6fa8b5c`](https://github.com/xlbbb-cn/ai-chat/commit/6fa8b5c40f620ccaf0bc2e6a4cdb983685842836))
+  - en/zh 的 installation-and-build 补上 libasound2-dev 及一句说明（cpal 需要的 ALSA 头文件）。
+- **wiki**: stamp the site at v3.17.3 ([`503955b`](https://github.com/xlbbb-cn/ai-chat/commit/503955b4d0a9cc090aaf25d310943fff3d70480e))
 
 ### 杂项
 
