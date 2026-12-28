@@ -637,6 +637,11 @@ const en = {
     output: "Output",
     noInput: "No arguments recorded.",
     noOutput: "No output recorded.",
+    contentRead: "Content read",
+    contentWrite: "Content written",
+    contentPatch: "Patch",
+    contentDiff: "Diff",
+    truncated: "Clipped — the rest is not stored.",
   },
 
   backgroundGroup: {

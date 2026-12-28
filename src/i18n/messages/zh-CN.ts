@@ -568,6 +568,11 @@ const zhCN: Messages = {
     output: "输出",
     noInput: "未记录调用参数。",
     noOutput: "未记录输出。",
+    contentRead: "读取内容",
+    contentWrite: "写入内容",
+    contentPatch: "Patch 内容",
+    contentDiff: "差异内容",
+    truncated: "内容已截断，只保留前面的部分。",
   },
 
   backgroundGroup: {

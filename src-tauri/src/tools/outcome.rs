@@ -29,6 +29,12 @@ const PREVIEW_CHARS: usize = 800;
 const INPUT_CHARS: usize = 2000;
 const OUTPUT_CHARS: usize = 4000;
 
+/// Ceiling for the file text the inspector shows as the call's content — what
+/// a `read` returned, what a `write` wrote, the patch a `patch` applied, the
+/// diff a `diff` produced. The same 8000-character budget `truncate_tool_output`
+/// gives the model, so the panel shows as much of the file as the turn could.
+const CONTENT_CHARS: usize = 8000;
+
 /// The failure line is one row of the transcript, cut with an ellipsis; the
 /// full text is in the preview behind the expander.
 const ERROR_CHARS: usize = 200;
@@ -98,6 +104,13 @@ pub(crate) struct ToolOutcome {
     /// longer than `preview`, still never the whole result.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
+    /// The file text a `file_actions` call carried — the text a `read`
+    /// returned, what a `write` wrote, the patch a `patch` applied, the diff
+    /// a `diff` produced — clipped to [`CONTENT_CHARS`]. The inspector shows
+    /// it directly as the call's content, not as a JSON-escaped argument;
+    /// every other tool leaves it absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -117,6 +130,7 @@ pub(crate) fn measure(
     result: &ToolResult,
     duration_ms: u64,
 ) -> ToolOutcome {
+    let action = args["action"].as_str().unwrap_or("");
     let mut outcome = ToolOutcome {
         tool: tool.to_string(),
         lines: Some(result.text.lines().count() as u64),
@@ -125,7 +139,7 @@ pub(crate) fn measure(
         duration_ms,
         preview: preview_of(&result.text),
         last_line: last_line_of(&result.text),
-        input: input_of(args),
+        input: input_of(tool, action, args),
         output: output_of(&result.text),
         ..ToolOutcome::default()
     };
@@ -139,7 +153,6 @@ pub(crate) fn measure(
     }
 
     // Per-tool fields the generic rules cannot read off the text.
-    let action = args["action"].as_str().unwrap_or("");
     match (tool, action) {
         ("file_actions", "read") => {
             // A ranged read returns exactly the lines it read, joined without a
@@ -148,6 +161,12 @@ pub(crate) fn measure(
             let from = args["start_line"].as_u64().unwrap_or(1);
             outcome.line_from = Some(from);
             outcome.line_to = Some(from + outcome.lines.unwrap_or(1).saturating_sub(1));
+            // The result *is* the file text: the inspector shows it as the
+            // call's content, and `output` would only repeat its head.
+            if outcome.error.is_none() {
+                outcome.content = content_of(&result.text);
+                outcome.output = None;
+            }
         }
         ("file_actions", "search") => {
             let (matches, files) = count_search_rows(&result.text);
@@ -159,18 +178,25 @@ pub(crate) fn measure(
             // "Successfully wrote to …" that came back.
             outcome.bytes = args["content"].as_str().map(|text| text.len() as u64);
             outcome.lines = None;
+            outcome.content = args["content"].as_str().and_then(content_of);
         }
         ("file_actions", "patch") => {
             // A patch defines its own size; counting the result ("Successfully
             // patched …") would say one line.
-            let (added, removed) = count_patch_lines(&patch_text(args));
+            let patch = patch_text(args);
+            let (added, removed) = count_patch_lines(&patch);
             outcome.added = Some(added);
             outcome.removed = Some(removed);
+            outcome.content = content_of(&patch);
         }
         ("file_actions", "diff") => {
             let (added, removed) = count_patch_lines(&result.text);
             outcome.added = Some(added);
             outcome.removed = Some(removed);
+            if outcome.error.is_none() {
+                outcome.content = content_of(&result.text);
+                outcome.output = None;
+            }
         }
         _ => {}
     }
@@ -194,11 +220,11 @@ pub(crate) fn measure(
 /// The preview is the head of the *result*, and a transcript row is written to
 /// `history` — so with interaction recording off the row keeps its numbers, its
 /// duration and the line that explains a failure, but no excerpt of what came
-/// back. The inspector's `input` / `output` are **not** behind that switch: they
-/// are the panel's only data, capped at [`INPUT_CHARS`] / [`OUTPUT_CHARS`], and
-/// the switch is off by default, so gating them would ship a panel that always
-/// says "not recorded". `measure` itself stays pure; only this hand-off consults
-/// the switch.
+/// back. The inspector's `input` / `output` / `content` are **not** behind that
+/// switch: they are the panel's only data, capped at [`INPUT_CHARS`] /
+/// [`OUTPUT_CHARS`] / [`CONTENT_CHARS`], and the switch is off by default, so
+/// gating them would ship a panel that always says "not recorded". `measure`
+/// itself stays pure; only this hand-off consults the switch.
 pub(crate) fn for_transcript(mut outcome: ToolOutcome) -> ToolOutcome {
     if !crate::db::log_interactions() {
         outcome.preview = None;
@@ -319,12 +345,44 @@ fn preview_of(result: &str) -> Option<String> {
 ///
 /// An argument-less call (`timer_list` is called with `{}`) has nothing to
 /// inspect, so the field stays absent instead of printing an empty object.
-fn input_of(args: &Value) -> Option<String> {
-    let text = args.to_string();
+///
+/// The payload a file call carries (`content` on a `write`, `patch` on a
+/// `patch`) is left out: it is `content` now, shown as the text it is, and a
+/// JSON-escaped copy here would both repeat it and push the rest of the
+/// arguments past the clip.
+fn input_of(tool: &str, action: &str, args: &Value) -> Option<String> {
+    let text = match (tool, action) {
+        ("file_actions", "write") => without(args, "content"),
+        ("file_actions", "patch") => without(args, "patch"),
+        _ => args.to_string(),
+    };
     if text.is_empty() || text == "{}" || text == "null" {
         return None;
     }
     Some(clip(&text, INPUT_CHARS))
+}
+
+/// `args` with one key removed, serialized — the rest of a call whose payload
+/// is kept as `content` instead.
+fn without(args: &Value, key: &str) -> String {
+    match args.as_object() {
+        Some(object) => {
+            let mut rest = object.clone();
+            rest.remove(key);
+            Value::Object(rest).to_string()
+        }
+        None => args.to_string(),
+    }
+}
+
+/// File text for the inspector, clipped to [`CONTENT_CHARS`]. Empty text (a
+/// `patch` call with no patch, a `read` that returned nothing) stays absent.
+fn content_of(text: &str) -> Option<String> {
+    let text = text.trim_end();
+    if text.is_empty() {
+        return None;
+    }
+    Some(clip(text, CONTENT_CHARS))
 }
 
 /// Head of the result for the inspector panel: a longer head than the row's
@@ -520,13 +578,13 @@ mod tests {
     fn the_inspector_keeps_the_input_and_a_longer_output() {
         let long = "x".repeat(OUTPUT_CHARS * 2);
         let outcome = measure(
-            "file_actions",
-            &json!({ "action": "read", "path": "src/a.ts" }),
+            "run_shell",
+            &json!({ "code": "cat" }),
             &ok(&long),
             4,
         );
         let input = outcome.input.unwrap();
-        assert!(input.contains("\"action\":\"read\""), "{input}");
+        assert!(input.contains("\"code\":\"cat\""), "{input}");
         assert!(input.chars().count() <= INPUT_CHARS + 1);
         let output = outcome.output.unwrap();
         assert_eq!(output.chars().count(), OUTPUT_CHARS + 1);
@@ -537,6 +595,80 @@ mod tests {
         let bare = measure("timer_list", &json!({}), &ok("  \n"), 2);
         assert!(bare.input.is_none());
         assert!(bare.output.is_none());
+    }
+
+    /// A file call's text is kept as `content` — the text itself, not a
+    /// JSON-escaped argument — and what `content` replaces is not stored
+    /// twice: a `read` / `diff` result *is* the content, a `write` / `patch`
+    /// payload is dropped from `input`.
+    #[test]
+    fn file_calls_carry_their_text_as_content() {
+        let read = measure(
+            "file_actions",
+            &json!({ "action": "read", "path": "src/a.ts", "start_line": 1, "end_line": 2 }),
+            &ok("line one\nline two\n"),
+            3,
+        );
+        assert_eq!(read.content.as_deref(), Some("line one\nline two"));
+        assert_eq!(read.output, None);
+        assert!(read.input.as_deref().unwrap().contains("\"action\":\"read\""));
+
+        let written = measure(
+            "file_actions",
+            &json!({ "action": "write", "path": "a.ts", "content": "one\ntwo" }),
+            &ok("Successfully wrote to a.ts"),
+            1,
+        );
+        assert_eq!(written.content.as_deref(), Some("one\ntwo"));
+        let input = written.input.unwrap();
+        assert!(!input.contains("content"), "{input}");
+        assert!(input.contains("\"path\":\"a.ts\""), "{input}");
+        assert_eq!(written.output.as_deref(), Some("Successfully wrote to a.ts"));
+
+        let patch = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n";
+        let patched = measure(
+            "file_actions",
+            &json!({ "action": "patch", "path": "x", "patch": patch }),
+            &ok("Successfully patched x"),
+            2,
+        );
+        assert_eq!(patched.content.as_deref(), Some(patch.trim_end()));
+        let input = patched.input.unwrap();
+        assert!(!input.contains("\"patch\":"), "{input}");
+        assert!(input.contains("\"action\":\"patch\""), "{input}");
+        assert_eq!(patched.output.as_deref(), Some("Successfully patched x"));
+
+        let diffed = measure(
+            "file_actions",
+            &json!({ "action": "diff", "path": "a.ts", "new_path": "b.ts" }),
+            &ok("--- a.ts\n+++ b.ts\n@@ -1 +1 @@\n-old\n+new\n"),
+            2,
+        );
+        assert!(diffed.content.as_deref().unwrap().starts_with("--- a.ts"));
+        assert_eq!(diffed.output, None);
+
+        // The text is capped, and another tool has no file text at all.
+        let long = "y".repeat(CONTENT_CHARS * 2);
+        let big = measure(
+            "file_actions",
+            &json!({ "action": "write", "path": "a", "content": long }),
+            &ok("ok"),
+            1,
+        );
+        assert_eq!(big.content.unwrap().chars().count(), CONTENT_CHARS + 1);
+        assert!(measure("run_shell", &json!({ "code": "ls" }), &ok("a"), 1)
+            .content
+            .is_none());
+
+        // A failed read keeps the error, not the error message as "content".
+        let failed = measure(
+            "file_actions",
+            &json!({ "action": "read", "path": "missing.ts" }),
+            &ToolResult::error("Error: no such file"),
+            1,
+        );
+        assert!(failed.content.is_none());
+        assert_eq!(failed.output.as_deref(), Some("Error: no such file"));
     }
 
     /// The row shows one line of output: the last one. A failure's trailer is

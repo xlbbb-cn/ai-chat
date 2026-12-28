@@ -244,14 +244,14 @@
   --shadow-scroll-top: 0 12px 18px -12px var(--c-scroll-shade);
   --shadow-scroll-bottom: 0 -12px 18px -12px var(--c-scroll-shade);
 
-  /* Side-panel edge — the layout has exactly one surface that floats over
-     another, and it gets a shade rather than depth: enough to read as a layer
-     above the transcript, never enough to look lifted off the window. */
+  /* Side-panel edge — the docks are the one kind of surface that floats over
+     the transcript, and they get a shade rather than depth: enough to read as
+     a layer above it, never enough to look lifted off the window. */
   --c-panel-shade: rgba(0, 0, 0, 0.05);
   --shadow-side: 10px 0 30px var(--c-panel-shade);
-  /* The right dock is the same surface on the other edge, so it shades the
-     other edge — same hand, mirrored geometry, never a lift. */
-  --shadow-side-left: -10px 0 30px var(--c-panel-shade);
+  /* The right dock sits inside the transcript with a margin on every side, so
+     it shades all around — the same hand as `--shadow-side`, never a lift. */
+  --shadow-dock: 0 6px 24px var(--c-panel-shade);
 
   /* Menu edge — the titlebar popups hang off the frosted bar and end in mid
      air over the transcript with no frame below them, so they draw their own
@@ -2101,17 +2101,21 @@ body {
   overflow: hidden;
 }
 
-/* One panel on the other edge: the same opaque sheet and the same silhouette
-   as `.sidebar`, mirrored — the inner edge rounded, the window's own edge
-   square. The palette wash is laid out at viewport width from the window's
-   right edge, so Cream's gradient runs continuously beside the transcript
-   instead of restarting inside a 400px box. */
+/* One panel on the other edge: the same opaque sheet as `.sidebar`, but
+   floating inside the transcript with a margin on every side — 12px off the
+   toolbar above, the window's right edge and the input area below — so the
+   card reads as a panel laid over the transcript rather than a second window
+   edge. Rounded all round, hairline all round, shaded all round. The palette
+   wash is laid out at viewport width from the window's right edge, so Cream's
+   gradient runs continuously beside the transcript instead of restarting
+   inside a 400px box. */
 .right-panel {
+  --dock-inset: 12px;
   width: 400px;
   position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
+  top: var(--dock-inset);
+  right: var(--dock-inset);
+  bottom: var(--dock-inset);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2119,31 +2123,19 @@ body {
   background-image: var(--c-bg-image);
   background-size: 100vw 100%;
   background-repeat: no-repeat;
-  background-position: right top;
-  --r-side: var(--r-sm);
-  border-radius: var(--r-side) 0 0 var(--r-side);
+  background-position: calc(100% + var(--dock-inset)) top;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
   /* Same GPU hint as `.sidebar`: the entrance spring animates `transform`. */
   will-change: transform;
   backface-visibility: hidden;
   z-index: 900;
 }
 
-/* The panel's header band paints the same wash, pinned the same way. */
+/* The panel's header band paints the same wash, pinned the same way — its
+   right edge is the panel's own, one 12px margin inside the window. */
 .right-panel .panel-header {
-  background-position: right top;
-}
-
-/* The hairline on the panel's inner edge, starting below the header band —
-   the mirror of `.sidebar::after`, which keeps the band free of a vertical
-   rule cutting through it. It follows the rounded edge via `border-radius`. */
-.right-panel::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-left: 1px solid var(--c-border);
-  border-radius: inherit;
-  clip-path: inset(var(--panel-header-h) 0 0 0);
-  pointer-events: none;
+  background-position: calc(100% + var(--dock-inset)) top;
 }
 
 /* Enter/exit is a spring, not a CSS animation — `SIDEBAR_SPRING` in App.tsx.
@@ -4466,10 +4458,11 @@ button.rabbit-hop-bunny:focus-visible {
   box-shadow: var(--shadow-side);
 }
 
-/* The right dock shades its other edge with the same hand. Only the two docks
-   carry a shade at all. */
+/* The right dock floats inside the transcript with a margin on every side, so
+   its shade goes all round instead of off one edge. Only the two docks carry a
+   shade at all. */
 .right-panel {
-  box-shadow: var(--shadow-side-left);
+  box-shadow: var(--shadow-dock);
 }
 
 .panel-header h2 {

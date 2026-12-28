@@ -152,6 +152,14 @@ export interface ToolCallOutcome {
    * off or on rows persisted before the field existed.
    */
   output?: string;
+  /**
+   * The file text a `file_actions` call carried (≤ 8000 chars): what a `read`
+   * returned, what a `write` wrote, the patch a `patch` applied, the diff a
+   * `diff` produced. The inspector shows it directly, as the text it is.
+   * Absent for every other tool, and on rows persisted before the field
+   * existed.
+   */
+  content?: string;
 }
 
 /** One sub-agent ↔ planner / peer message summary shown on a task row. */

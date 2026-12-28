@@ -1,6 +1,6 @@
 import { memo, useEffect } from "react";
 import type { ToolCallEntry } from "../types";
-import { useI18n } from "../i18n";
+import { useI18n, type MessageKey } from "../i18n";
 import { FontAwesomeIcon, faAnglesRight } from "../icons";
 import { toolKind, toolKindLabelKey } from "../toolKinds";
 import { formatDuration } from "../utils/format";
@@ -18,6 +18,19 @@ interface Props {
 }
 
 /**
+ * The `file_actions` actions whose text the panel shows directly, and the
+ * section each one puts it under: the text read, written, patched or diffed.
+ * Every other file action (a list, a search, a delete) carries no text of its
+ * own and keeps the generic input / output pair.
+ */
+const CONTENT_LABELS: Record<string, MessageKey> = {
+  read: "inspector.contentRead",
+  write: "inspector.contentWrite",
+  patch: "inspector.contentPatch",
+  diff: "inspector.contentDiff",
+};
+
+/**
  * What one tool call was asked to do and what came back.
  *
  * The transcript row carries a single line and a clipped head; the panel is
@@ -28,6 +41,11 @@ interface Props {
  * interaction-recording switch does not gate them — and a call that has
  * neither (an argument-less call, an empty result, a row written before the
  * inspector existed) says so instead of showing an empty box.
+ *
+ * A `file_actions` call is read as the file text it carried (`content`): the
+ * text a `read` returned, what a `write` wrote, the patch a `patch` applied,
+ * the diff a `diff` produced — shown under the action's own name, as the text
+ * it is rather than as a JSON-escaped argument.
  *
  * No React outside this file: the panel is a plain reader of `ToolCallEntry`.
  */
@@ -58,6 +76,12 @@ function InspectorPanelRow({ entry, onClose }: Props) {
   // output would say the same words twice.
   const showOutput = outputText !== "" && outputText !== failure.trim();
   const duration = outcome?.duration_ms ?? 0;
+  // The file text a `file_actions` call carried. Not passed through
+  // `formatPayload`: a file is read as the text it is, not as a payload.
+  const content = outcome?.content ?? "";
+  const contentLabel =
+    entry.tool === "file_actions" ? CONTENT_LABELS[entry.action ?? ""] : undefined;
+  const hasContent = content !== "" && contentLabel !== undefined;
 
   return (
     <>
@@ -87,6 +111,16 @@ function InspectorPanelRow({ entry, onClose }: Props) {
         </div>
         <p className="inspector-desc">{entry.description}</p>
 
+        {content && contentLabel && (
+          <section className="inspector-section">
+            <h3 className="inspector-section-title">{t(contentLabel)}</h3>
+            <pre className="inspector-pre">{content}</pre>
+            {content.endsWith("…") && (
+              <p className="inspector-note">{t("inspector.truncated")}</p>
+            )}
+          </section>
+        )}
+
         <section className="inspector-section">
           <h3 className="inspector-section-title">{t("inspector.input")}</h3>
           {input ? (
@@ -96,15 +130,19 @@ function InspectorPanelRow({ entry, onClose }: Props) {
           )}
         </section>
 
-        <section className="inspector-section">
-          <h3 className="inspector-section-title">{t("inspector.output")}</h3>
-          {failure && <p className="inspector-error">{failure}</p>}
-          {showOutput ? (
-            <pre className="inspector-pre">{formatPayload(output)}</pre>
-          ) : (
-            !failure && <p className="inspector-empty">{t("inspector.noOutput")}</p>
-          )}
-        </section>
+        {/* With the content already on the panel, a `read` / `diff` has no
+            result line left to show — the result *was* the content. */}
+        {(failure || showOutput || !hasContent) && (
+          <section className="inspector-section">
+            <h3 className="inspector-section-title">{t("inspector.output")}</h3>
+            {failure && <p className="inspector-error">{failure}</p>}
+            {showOutput ? (
+              <pre className="inspector-pre">{formatPayload(output)}</pre>
+            ) : (
+              !failure && <p className="inspector-empty">{t("inspector.noOutput")}</p>
+            )}
+          </section>
+        )}
       </div>
     </>
   );
