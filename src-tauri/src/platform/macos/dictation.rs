@@ -54,7 +54,7 @@ extern "C" {
     fn CFRelease(cf: *mut c_void);
     fn CFRetain(cf: *const c_void) -> *mut c_void;
     fn CFStringCreateWithCString(
-        alloc: *mut c_void,
+        allocator: *const c_void,
         c_str: *const c_char,
         encoding: u32,
     ) -> *mut c_void;
@@ -79,7 +79,7 @@ fn parked_slot() -> &'static Mutex<Vec<ParkedAxWindow>> {
 
 fn cf_str(slot: &OnceLock<usize>, text: &[u8]) -> *const c_void {
     let ptr = *slot.get_or_init(|| unsafe {
-        CFStringCreateWithCString(std::ptr::null_mut(), text.as_ptr() as *const c_char, 0x0800_0100)
+        CFStringCreateWithCString(std::ptr::null(), text.as_ptr() as *const c_char, 0x0800_0100)
             as usize
     });
     ptr as *const c_void
