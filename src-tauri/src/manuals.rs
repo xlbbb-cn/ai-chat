@@ -289,14 +289,23 @@ mod tests {
         // The rules that fail silently live in the manual now, so the one thing
         // the inline block must still do is send the model there.
         assert!(contract.contains("read the drawing manual"));
+        // And it names the other thing a reply can do with a picture: show it
+        // inline through markdown image syntax (`messageMarkdown.ts` hydrates a
+        // workspace path or an http(s) URL).
+        assert!(
+            contract.contains("markdown image syntax")
+                && contract.contains("![caption](figures/chart.png)"),
+            "contract must say images render through markdown image syntax"
+        );
         // A deliberate budget: the old inline block was ~3,700 characters, and
         // that volume is what the manual exists to avoid paying per request.
-        // Measured 287 characters / ~72 tokens after the default-and-pointer
-        // pass (it was 1,248, then 1,094 while it still carried the rules). The
+        // Measured 286 characters / ~72 tokens after the default-and-pointer
+        // pass (it was 1,248, then 1,094 while it still carried the rules); the
+        // markdown-image line (asked for on purpose) brings it to 412. The
         // ceiling leaves ~10% of room, so a reworded line fits and a rule list
         // creeping back is a build failure — that is the point.
         assert!(
-            contract.chars().count() < 320,
+            contract.chars().count() < 450,
             "the inline contract grew past its budget: {} chars",
             contract.chars().count()
         );

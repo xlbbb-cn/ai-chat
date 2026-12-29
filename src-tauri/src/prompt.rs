@@ -63,10 +63,11 @@ pub fn enhanced_figures_manual() -> String {
 }
 
 /// The always-inline half of the drawing guidance: which fence to reach for,
-/// and the one fact that keeps the rest out of the prompt — everything except
-/// `mermaid` has a format that fails silently when it is wrong, so it has to be
-/// read before it is used. Measured, not estimated: `manuals::tests` pins the
-/// ceiling and the comment there records what this actually renders to.
+/// that images show inline through markdown image syntax, and the one fact
+/// that keeps the rest out of the prompt — everything except `mermaid` has a
+/// format that fails silently when it is wrong, so it has to be read before it
+/// is used. Measured, not estimated: `manuals::tests` pins the ceiling and the
+/// comment there records what this actually renders to.
 ///
 /// This block used to carry the rules too: UI tokens and the stripped elements
 /// for `svg`, "one JSON object, not prose" for `flow` / `carve`, "never `100vh`"
@@ -80,7 +81,9 @@ pub fn figures_contract_block() -> String {
     "FIGURES: you can draw — the transcript renders these fenced blocks.\n\
      - `mermaid` is the default for any diagram.\n\
      - `svg`, `flow`, `carve` (3D) and `html-fig` (interactive) are available too, but each format \
-     fails silently when it is wrong: read the drawing manual below before using one."
+     fails silently when it is wrong: read the drawing manual below before using one.\n\
+     - Images render inline: markdown image syntax `![caption](figures/chart.png)` takes a \
+     workspace image path or an http(s) URL."
         .to_string()
 }
 
