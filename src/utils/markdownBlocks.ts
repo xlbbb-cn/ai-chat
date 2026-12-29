@@ -56,7 +56,7 @@ export function renderMarkdownBlocks(instance: MarkdownIt, source: string): stri
  * the exact lines each block occupies, cut at `markdown-it`'s own token `map`
  * (the same grouping [`renderMarkdownBlocks`] renders).
  *
- * The plan editor (`components/PlanRichEditor.tsx`) renders a document once
+ * The rich-text editor (`components/RichMarkdownEditor.tsx`) renders a document once
  * and remembers these slices: a block the user did not touch is written back
  * from here byte for byte, so the feedback diff only carries what changed.
  * `blocks.length` always equals the number of top-level elements

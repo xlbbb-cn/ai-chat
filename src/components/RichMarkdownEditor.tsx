@@ -27,29 +27,33 @@ import { splitMarkdownBlocks } from "../utils/markdownBlocks";
 import { planBlockOps } from "../utils/planDiff";
 import { applyDiffMarks, clearDiffMarks } from "../utils/planDiffMarks";
 import { planMd } from "../utils/planEditorMarkdown";
-import "./PlanReviewModal.css";
+import "./MarkdownPreview.css";
+import "./RichMarkdownEditor.css";
 
-/** What the modal needs from the editor: the document as Markdown, right now. */
-export interface PlanRichEditorHandle {
+/** What a caller needs from the editor: the document as Markdown or HTML, right now. */
+export interface RichMarkdownEditorHandle {
   getMarkdown(): string;
+  /** The live document as HTML — what the editor shows (diff paint included). */
+  getHtml(): string;
 }
 
 interface Props {
-  /** The plan file's Markdown as opened — rendered once on mount. */
+  /** The Markdown as opened — rendered once on mount. */
   content: string;
   /**
-   * The previous revision's Markdown (the newest `.bak.<n>`), when there is
-   * one. On mount the editor paints the difference between the two —
-   * additions green, deletions red — and the paint clears on the first input.
+   * The previous revision's Markdown, when there is one (the plan review
+   * overlay passes the newest `.bak.<n>`). On mount the editor paints the
+   * difference between the two — additions green, deletions red — and the
+   * paint clears on the first input.
    */
   previous?: string | null;
   /** The user edited the document (typing, paste, undo or a toolbar action). */
-  onEdit: () => void;
+  onEdit?: () => void;
   /** Whether the diff marks are on screen right now (the footer legend). */
   onDiffChange?: (visible: boolean) => void;
   /** Accessible name of the editable document. */
   ariaLabel: string;
-  ref?: Ref<PlanRichEditorHandle>;
+  ref?: Ref<RichMarkdownEditorHandle>;
 }
 
 /** Commands whose pressed state the toolbar reflects. */
@@ -62,17 +66,18 @@ const STATE_COMMANDS = [
 ];
 
 /**
- * The plan review's rich-text editor: the plan rendered by the editor's own
- * markdown-it (`utils/planEditorMarkdown.ts`) into one contentEditable
- * document, edited in place, serialized back to Markdown on save.
+ * The shared rich-text Markdown editor: a Markdown document rendered by the
+ * editor's own markdown-it (`utils/planEditorMarkdown.ts`) into one
+ * contentEditable document, edited in place, serialized back to Markdown on
+ * save. The plan review overlay mounts it (with `previous`, for the diff
+ * paint) and so does the titlebar `⋯` Markdown editor.
  *
  * Saving is where the care sits (`utils/htmlToMarkdown.ts`): every top-level
  * block remembers the Markdown source it was rendered from and the markup it
  * had on load, so an untouched block is written back byte for byte and only
- * the blocks the user changed are serialized from the DOM — the unified diff
- * the model receives carries the edit, not a reformat.
+ * the blocks the user changed are serialized from the DOM.
  */
-export function PlanRichEditor({
+export function RichMarkdownEditor({
   content,
   previous,
   onEdit,
@@ -135,6 +140,7 @@ export function PlanRichEditor({
         const { blocks, initialHtml } = sourceRef.current;
         return serializePlan(root, blocks, initialHtml, content);
       },
+      getHtml: () => docRef.current?.innerHTML ?? "",
     }),
     [content],
   );
@@ -148,7 +154,7 @@ export function PlanRichEditor({
       clearDiffMarks(root);
       onDiffChangeRef.current?.(false);
     }
-    onEdit();
+    onEdit?.();
   }, [onEdit]);
 
   const refreshPressed = useCallback(() => {

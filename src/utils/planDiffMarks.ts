@@ -28,7 +28,7 @@ import type { BlockOp, DiffSegment } from "./planDiff";
  *     (used by `serializePlan`) strips them — a block that only carries paint
  *     still compares equal to its snapshot and is written back byte for byte.
  *
- * The marks are a review aid for the opened snapshot: `PlanRichEditor` clears
+ * The marks are a review aid for the opened snapshot: `RichMarkdownEditor` clears
  * them on the first input (`clearDiffMarks`), and the serializer ignores any
  * that are still there.
  */

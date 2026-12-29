@@ -7,6 +7,7 @@ import type { SessionActivityView } from "./api";
 import { getReviewQueueCount } from "./api/evolution";
 import type { EmbeddedRole, PlanView, PlanUpdated } from "./types";
 import type { PlanSubmitResult } from "./components/PlanReviewModal";
+import type { RichMarkdownEditorHandle } from "./components/RichMarkdownEditor";
 import { applyChatBackground, applyGlassEffect, applyTheme } from "./utils/theme";
 import { shouldCreateNewSessionForVoice } from "./utils/voiceDictation";
 import { isStartupMaintenanceBusy, useStartupVeil } from "./hooks/useStartupVeil";
@@ -286,10 +287,11 @@ function reportStartupTiming(): void {
  * with it; `ChatMessageBoundary` cannot (it has to be mounted before the chunk
  * arrives), so it is its own module with two shared rules in `App.css`.
  *
- * `MarkdownPreview` is only the Markdown editor's preview column (titlebar
- * `⋯` menu). The mention popups stay eager: they must open inside a
- * keystroke. The fallback is `null` — each container paints its own shell, so
- * no invented loading UI (docs/agents/interface-design.md).
+ * `RichMarkdownEditor` is the Markdown editor's body (titlebar `⋯` menu) —
+ * the same single-pane editor the plan review overlay mounts. The mention
+ * popups stay eager: they must open inside a keystroke. The fallback is
+ * `null` — each container paints its own shell, so no invented loading UI
+ * (docs/agents/interface-design.md).
  */
 const SettingsPanel = lazy(() =>
   import("./components/SettingsPanel").then((m) => ({ default: m.SettingsPanel })),
@@ -315,8 +317,8 @@ const UpdatePanel = lazy(() =>
 const PluginManagerModal = lazy(() =>
   import("./components/PluginManagerModal").then((m) => ({ default: m.PluginManagerModal })),
 );
-const MarkdownPreview = lazy(() =>
-  import("./components/MarkdownPreview").then((m) => ({ default: m.MarkdownPreview })),
+const RichMarkdownEditor = lazy(() =>
+  import("./components/RichMarkdownEditor").then((m) => ({ default: m.RichMarkdownEditor })),
 );
 const ChatMessage = lazy(() =>
   import("./components/ChatMessage").then((m) => ({ default: m.ChatMessage })),
@@ -1185,12 +1187,17 @@ export default function App() {
   const [pendingRetryMessageId, setPendingRetryMessageId] = useState<string | null>(null);
   const [markdownEditorOpen, setMarkdownEditorOpen] = useState(false);
   const [markdownPath, setMarkdownPath] = useState("");
+  /** The snapshot the editor was opened with (read once, on mount). */
   const [markdownDraft, setMarkdownDraft] = useState("");
+  /** Bumped on every `markdown-edit-open` so the editor remounts on a new file. */
+  const [markdownEditorKey, setMarkdownEditorKey] = useState(0);
+  /** Whether the opened document has any text — the Export-PDF gate. */
+  const [markdownHasContent, setMarkdownHasContent] = useState(false);
   const [markdownSaving, setMarkdownSaving] = useState(false);
   /** The PDF engine runs outside the app; a second click must not start another. */
   const [markdownPdfBusy, setMarkdownPdfBusy] = useState(false);
-  /** The preview is the document source: what is printed is what is shown. */
-  const markdownPreviewRef = useRef<HTMLDivElement>(null);
+  /** The editor is the document source: what is printed is what it shows. */
+  const markdownEditorRef = useRef<RichMarkdownEditorHandle>(null);
   /** Pending delay timers created by the `timer_set` tool (soonest first). */
   const [timers, setTimers] = useState<TimerEntry[]>([]);
   /** Cross-platform "system awake" lock, shown as a badge above the input. */
@@ -2959,8 +2966,11 @@ export default function App() {
     const unlisteners: Promise<() => void>[] = [];
     unlisteners.push(
       listen<MarkdownEditPayload>("markdown-edit-open", (event) => {
+        const opened = event.payload.content ?? "";
         setMarkdownPath(event.payload.path);
-        setMarkdownDraft(event.payload.content ?? "");
+        setMarkdownDraft(opened);
+        setMarkdownHasContent(Boolean(opened.trim()));
+        setMarkdownEditorKey((n) => n + 1);
         setMarkdownEditorOpen(true);
       }),
       listen<string>("markdown-edit-error", (event) => {
@@ -6885,6 +6895,11 @@ export default function App() {
     setStreaming(false);
   }
 
+  /** Keep the Export-PDF gate in step with what the editor holds. */
+  const handleMarkdownEditorEdit = useCallback(() => {
+    setMarkdownHasContent(Boolean(markdownEditorRef.current?.getMarkdown().trim()));
+  }, []);
+
   async function handleSaveMarkdownEditor() {
     if (!markdownPath.trim()) {
       setError(t("app.markdownPathEmpty"));
@@ -6893,7 +6908,10 @@ export default function App() {
 
     setMarkdownSaving(true);
     try {
-      await saveMarkdownFile(markdownPath, markdownDraft);
+      await saveMarkdownFile(
+        markdownPath,
+        markdownEditorRef.current?.getMarkdown() ?? markdownDraft,
+      );
       setMarkdownEditorOpen(false);
     } catch (err) {
       setError(t("app.markdownSaveFailed", { error: String(err) }));
@@ -6905,13 +6923,13 @@ export default function App() {
   /**
    * Write the draft's preview to a PDF file.
    *
-   * The preview DOM is cloned instead of the markdown being rendered again:
-   * what leaves the app is exactly what the right-hand column shows. Building a
+   * The editor document is cloned instead of the markdown being rendered again:
+   * what leaves the app is exactly what the editor shows. Building a
   * self-contained document (KaTeX inlined, system fonts) is what lets another
   * process print it; `exportHtmlAsPdf` owns the save dialog and the fallback.
    */
   async function handleExportMarkdownPdf() {
-    if (!markdownDraft.trim() || markdownPdfBusy) return;
+    if (!markdownHasContent || markdownPdfBusy) return;
     const suggested = markdownPath.trim()
       ? `${markdownPath.replace(/\.[^./\\]+$/, "")}.pdf`
       : "markdown.pdf";
@@ -6923,7 +6941,7 @@ export default function App() {
       const { MARKDOWN_PRINT_CSS } = await import("./utils/printDocument");
       const result = await exportHtmlAsPdf({
         title: suggested.replace(/^.*[\\/]/, ""),
-        bodyHtml: markdownPreviewRef.current?.innerHTML ?? "",
+        bodyHtml: markdownEditorRef.current?.getHtml() ?? "",
         extraCss: MARKDOWN_PRINT_CSS,
         defaultPath: suggested,
       });
@@ -7741,7 +7759,7 @@ export default function App() {
                     type="button"
                     className="toolbar-btn"
                     onClick={handleExportMarkdownPdf}
-                    disabled={markdownPdfBusy || !markdownDraft.trim()}
+                    disabled={markdownPdfBusy || !markdownHasContent}
                     title={t("app.markdownPdfTip")}
                   >
                     <FontAwesomeIcon
@@ -7770,25 +7788,15 @@ export default function App() {
                 </div>
               </div>
               <div className="markdown-editor-body">
-                <div className="markdown-editor-column">
-                  <span>{t("app.markdownColumn")}</span>
-                  <textarea
-                    className="markdown-editor-textarea"
-                    value={markdownDraft}
-                    onChange={(e) => setMarkdownDraft(e.target.value)}
-                    placeholder={t("app.markdownPlaceholder")}
+                <Suspense fallback={null}>
+                  <RichMarkdownEditor
+                    key={markdownEditorKey}
+                    ref={markdownEditorRef}
+                    content={markdownDraft}
+                    onEdit={handleMarkdownEditorEdit}
+                    ariaLabel={t("app.markdownEditorAria")}
                   />
-                </div>
-                <div className="markdown-editor-column">
-                  <span>{t("app.previewColumn")}</span>
-                  <div className="markdown-editor-preview" ref={markdownPreviewRef}>
-                    <Suspense fallback={null}>
-                      {markdownDraft.trim()
-                        ? <MarkdownPreview content={markdownDraft} />
-                        : <p className="markdown-editor-preview-empty">{t("app.markdownPreviewEmpty")}</p>}
-                    </Suspense>
-                  </div>
-                </div>
+                </Suspense>
               </div>
             </div>
           </div>

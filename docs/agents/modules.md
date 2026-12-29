@@ -105,11 +105,14 @@ src/                       # React 19 + TS frontend
                            # as one glyph line in the composer's status bar;
                            # own .css),
                            # PlanReviewModal (plan mode's masked review overlay:
-                           # PlanRichEditor, submit edit as diff feedback,
-                           # start implementation — its own .css),
-                           # PlanRichEditor (the rich-text editor: markdown-it
-                           # render, execCommand toolbar, serialize back to
-                           # Markdown through utils/htmlToMarkdown.ts),
+                           # RichMarkdownEditor with the previous-revision diff
+                           # paint, submit edit as diff feedback, start
+                           # implementation — its own .css),
+                           # RichMarkdownEditor (the shared rich-text editor for
+                           # the plan review and the titlebar Markdown editor:
+                           # markdown-it render, execCommand toolbar, serialize
+                           # back to Markdown through utils/htmlToMarkdown.ts —
+                           # its own .css),
                            # PluginManagerModal + PluginManagerPanel (the
                            # main-window manager dialog; PluginField, one
                            # settings control per schema kind),

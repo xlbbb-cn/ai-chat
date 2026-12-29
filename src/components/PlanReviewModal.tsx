@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { PlanView } from "../types";
 import { useI18n } from "../i18n";
 import { FontAwesomeIcon, faListCheck, faXmark } from "../icons";
-import { PlanRichEditor } from "./PlanRichEditor";
-import type { PlanRichEditorHandle } from "./PlanRichEditor";
+import { RichMarkdownEditor } from "./RichMarkdownEditor";
+import type { RichMarkdownEditorHandle } from "./RichMarkdownEditor";
 import { Portal } from "./Portal";
 import "./PlanReviewModal.css";
 
@@ -29,7 +29,7 @@ interface Props {
 
 /**
  * The plan review overlay: the conversation's plan file in a masked modal — a
- * rich-text editor (`PlanRichEditor`) over the three actions (close / start
+ * rich-text editor (`RichMarkdownEditor`) over the three actions (close / start
  * implementation / submit the edit as feedback) in the header.
  *
  * The editor shows the plan as formatted text and edits it in place; on submit
@@ -43,7 +43,7 @@ interface Props {
  */
 export function PlanReviewModal({ view, busy, onSubmit, onImplement, onClose }: Props) {
   const { t } = useI18n();
-  const editorRef = useRef<PlanRichEditorHandle>(null);
+  const editorRef = useRef<RichMarkdownEditorHandle>(null);
   const [dirty, setDirty] = useState(false);
   const [notice, setNotice] = useState("");
   const [working, setWorking] = useState<"submit" | "implement" | null>(null);
@@ -164,7 +164,7 @@ export function PlanReviewModal({ view, busy, onSubmit, onImplement, onClose }: 
               </button>
             </div>
           </div>
-          <PlanRichEditor
+          <RichMarkdownEditor
             ref={editorRef}
             content={view.content}
             previous={view.previous ?? null}

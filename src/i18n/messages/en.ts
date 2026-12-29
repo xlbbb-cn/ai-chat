@@ -399,7 +399,6 @@ const en = {
     markdownEditorTitle: "Markdown Edit",
     markdownColumn: "Markdown",
     previewColumn: "Preview",
-    markdownPlaceholder: "Write markdown here...",
     markdownPreviewEmpty: "Markdown preview will appear here.",
     markdownPdf: "Export PDF",
     markdownPdfTip: "Write the preview to a PDF file (A4, light theme).",

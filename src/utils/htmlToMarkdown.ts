@@ -2,7 +2,7 @@
  * The plan editor's DOM → Markdown serializer, and the block-level source
  * preservation that keeps the feedback diff honest.
  *
- * The editor (`components/PlanRichEditor.tsx`) is a contentEditable document
+ * The editor (`components/RichMarkdownEditor.tsx`) is a contentEditable document
  * rendered from Markdown. Re-serializing the whole document naively would
  * rewrite untouched blocks too (`*` vs `_`, table padding, folded lines) and
  * the unified diff `plan_save_edit` sends back to the model would drown the

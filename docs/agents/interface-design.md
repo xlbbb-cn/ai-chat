@@ -2140,18 +2140,20 @@ still becomes the same card.
 
 ### Markdown editor
 
-Titlebar `⋯` → "Markdown edit…" opens a two-column overlay over the chat:
-the source on the left, the rendered preview (`react-markdown` + KaTeX + GFM)
-on the right.
+Titlebar `⋯` → "Markdown edit…" opens a full-screen overlay over the chat with
+the shared single-pane rich-text editor (`components/RichMarkdownEditor.tsx`,
+the same one the plan review overlay mounts): the document is rendered and
+edited in place, the formatting toolbar on top. `.markdown-editor-body` frames
+the editor as a `--c-surface` card (1px `--c-border-i`, 4px radius).
 
 - **Header actions are secondary.** `toolbar-btn`, right-aligned before
   Cancel; the accent stays on "Save" (`send-btn`) alone. "Export PDF" leads
   the group and carries an icon — it is a different kind of action from the two
   text buttons beside it.
-- **A PDF leaves the app as a file, and it is always light.** The preview is
-  cloned and printed in the print palette (`--c-text` on `#ffffff`, hairlines,
+- **A PDF leaves the app as a file, and it is always light.** The editor document
+  is cloned and printed in the print palette (`--c-text` on `#ffffff`, hairlines,
   A4 with 16 mm margins), never in the screen's colours — a dark transcript
-  must not become a dark sheet. Bars and scrollbars the preview shows on screen
+  must not become a dark sheet. Bars and scrollbars the editor shows on screen
   (the table's horizontal scroll, for one) become plain page flow.
 - **The file manager is the confirmation.** A finished export reveals the file
   in Explorer/Finder; floating notices stay reserved for warnings and errors, so
@@ -2165,7 +2167,7 @@ The masked modal that opens from the plan strip (`components/PlanReviewModal.tsx
 `rgba(128,128,128,.65)` + `--glass-scrim-filter` below the titlebar, a sheet of
 `min(1080px, 100%)` × `min(78vh, 100%)` on `--c-surface`, 1px `--c-border-i`,
 `--r-sm`, no shadow — with a single pane: a one-line formatting toolbar over
-the editable document (`components/PlanRichEditor.tsx`). No Markdown source
+the editable document (`components/RichMarkdownEditor.tsx`). No Markdown source
 column and no preview: the plan is edited in place as rich text.
 
 - **The editor is the rendered plan.** `.plan-rt-doc` carries the `.md-preview`
