@@ -11,6 +11,36 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.18.2](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.18.2) — 2026-12-29
+
+### 新增
+
+- **ui**: 1. 共享提示词模态框（一处代码，四处调用） ([`33a0060`](https://github.com/xlbbb-cn/ai-chat/commit/33a0060baa21bab8ea4f4633c982d80c83062481))
+- **llm**: remind the model that images render through markdown image syntax ([`1532486`](https://github.com/xlbbb-cn/ai-chat/commit/153248678b5ae6a00af1cc214db2764cfc5b81f4))
+  - 增强画图（`config.enhanced_figures`）打开时注入的 FIGURES 契约块（`prompt::figures_contract_block()`）末尾加一行：「- Images render inline: markdown image syntax `![caption](figures/chart.png)` takes a workspace image path or an http(s) URL.」—— 与前端真实能力对齐（`messageMarkdown.ts` 的 image 规则 + `read_workspace_image` 认工作区内的 png/jpg/gif/webp/bmp/svg/ico/avif ≤8 MiB 与 http(s) URL）；`engine.rs` 本来就只在 `enhanced_figures` 为真时注入这段，关掉仍一字不注入。
+  - `src-tauri/src/manuals.rs`：`figures_guidance_is_split_between_inline_contract_and_manual` 加断言锁住这行（`markdown image syntax` + `![caption](figures/chart.png)`），并把字符预算 320 → 450（实测 286 → 412 字符）。
+  - 文档：`docs/agents/workflow.md` 的 drawing-toggle 条目补一句提醒内容；`docs/agents/change-log.md` 顶部新行。
+- **plan**: share the single-pane rich-text editor with the titlebar Markdown editor ([`fee9197`](https://github.com/xlbbb-cn/ai-chat/commit/fee919754a2cd7217919eb68edeabc5a56fef748))
+  - 标题栏「Markdown 编辑器」改用与计划审阅同一套单栏富文本编辑器。组件泛化：`components/PlanRichEditor.tsx` 改名 `components/RichMarkdownEditor.tsx`（`RichMarkdownEditor` / `RichMarkdownEditorHandle`；句柄新增 `getHtml()`，`onEdit` 变可选）；`.plan-rt*` 与 diff 上色样式从 `PlanReviewModal.css` 抽出为 `components/RichMarkdownEditor.css`，并 import `MarkdownPreview.css` 取 `.md-preview` 排版；`PlanReviewModal.tsx` / `PlanReviewModal.css` 改引用；`utils/{htmlToMarkdown,markdownBlocks,planDiffMarks}.ts` 注释里的旧名改掉。
+  - `App.tsx`：懒加载的 `MarkdownPreview` 换成 `RichMarkdownEditor`（`MarkdownPreview` 组件保留：AgentsPanel / SettingsPanel / SkillsPanel / UpdatePanel 的 prompt 预览仍在用）；新增 `markdownEditorKey`（每次 `markdown-edit-open` 自增，强制重挂载 —— 编辑器只在挂载时读一次 `content`）、`markdownHasContent`（Export PDF 的闸门，`onEdit` 时用 `getMarkdown()` 更新）、`markdownEditorRef`；保存走 `markdownEditorRef.current.getMarkdown()`（块级源文保留）；PDF 导出的 `bodyHtml` 改用 `getHtml()`（编辑器文档即打印源）；双栏 textarea + 预览移除。
+  - `App.css`：`.markdown-editor-body` 由两列 grid 改单列 flex，删 `.markdown-editor-column/-textarea/-preview*`，给内嵌 `.plan-rt` 加 `--c-surface` 卡片外框；i18n en / zh-CN 删 `markdownPlaceholder`。
+  - 文档：`interface-design.md`（Markdown editor 段改单栏富文本、PDF 说明；Plan review overlay 段引用改名）、`modules.md`、`turn-policy.md`、`architecture.md`（boot bundle 懒加载名）、`change-log.md` 新行、设计稿 `docs/markdown-editor-rich-plan.md`。
+- **plan**: inline diff paint in the plan editor and diff-only edit feedback ([`7aadcb5`](https://github.com/xlbbb-cn/ai-chat/commit/7aadcb519521eea1baf5675cefb2b2f38c207c6e))
+  - 计划审阅弹窗的富文本编辑器：打开时把当前计划与上一版（`.bak.<n>`）对比并就地标出 —— 新增绿色、删除红色带删除线、改写逐字红绿并存；开始输入即清除高亮。后端：`plan.rs` 的 `PlanView` 加 `previous: Option<String>`（`skip_serializing_if`，首版为 `None`）—— `previous_backup_content` 读 `.bak.<n>` 里 n 最大的一份，`read_plan` 填上；测试 `read_plan_previous_is_the_last_written_bytes`（`plan::*` 13 例）。前端：`utils/planDiff.ts`（纯：块级 LCS 对齐 + 间隙按 ≥0.45 相似度配对成 `changed`，否则 `removed`/`added`；token 级 `inlineDiff`：CJK 单字 / 英文词 / 空白串 / 其他字符，先剥公共前后缀，>1e6 DP cell 退化整段替换；`blockPlainText` 与浏览器 textContent 对齐，含 hardbreak 的 `\n`；`planDiff.test.ts` 13 例）、`utils/planDiffMarks.ts`（`applyDiffMarks`：`plan-rt-block-add`、逐文本节点 `<span class="plan-rt-add" data-plan-diff="add">`、边界 `<del class="plan-rt-del" data-plan-diff="del" contenteditable="false">`、`plan-rt-block-changed`、ghost `.plan-rt-del-block`；`clearDiffMarks`；`normalizeBlockHtml`）、`htmlToMarkdown.ts` 按 `data-plan-diff="del"` 属性跳过（用户自己的 `<del>` 仍是 `~~…~~`）、`serializePlan` 过滤 ghost 并按 `normalizeBlockHtml` 净化比较（带高亮但没改的块仍按原字节写回）；`PlanRichEditor.tsx` 加 `previous` / `onDiffChange`，`markEdited` 首次编辑 `clearDiffMarks`；`PlanReviewModal.tsx` 传 `view.previous` 并在 footer 显示 `app.planMode.diffLegend`；`PlanReviewModal.css` 用 `--c-success-*` / `--c-danger*` token 上色；`types/plan.ts` `PlanView.previous?`；`planRichText.test.ts` +1 例。
+  - 提交修改反馈只发 diff：`App.tsx` 的 `handlePlanSubmit` 排队文本直接是 `outcome.diff`（去掉 `app.planMode.feedbackMessage` 模板，en/zh-CN 删该 key）。
+  - 文档：`docs/agents/{turn-policy,architecture,interface-design,modules,change-log}.md`、wiki `tools-overview` en/zh、设计稿 `docs/plan-diff-highlight-plan.md`。
+
+### 杂项
+
+- bump version to 3.18.2 ([`1b0b99f`](https://github.com/xlbbb-cn/ai-chat/commit/1b0b99f924489266265e36de8b756b1d06a55d60))
+
+### 其它
+
+- **ui**: 1. 共享提示词模态框（一处代码，四处调用） ([`30a3474`](https://github.com/xlbbb-cn/ai-chat/commit/30a3474832c46da198df93344fd8e02fb5b1ade5))
+- **ui**: voiceinput bar ([`804e15f`](https://github.com/xlbbb-cn/ai-chat/commit/804e15f028e2875b12af6ad02bbe2302de923c85))
+
+**完整对比**：[v3.18.1...v3.18.2](https://github.com/xlbbb-cn/ai-chat/compare/v3.18.1...v3.18.2)
+
 ## [v3.18.1](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.18.1) — 2026-12-28
 
 ### 新增
@@ -881,19 +911,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 - bump version to 3.15.7 ([`6179a5a`](https://github.com/xlbbb-cn/ai-chat/commit/6179a5a9ec052e08839bc7f41df375f263678317))
 
 **完整对比**：[v3.15.6...v3.15.7](https://github.com/xlbbb-cn/ai-chat/compare/v3.15.6...v3.15.7)
-
-## [v3.15.6](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.15.6) — 2026-12-16
-
-### 重构
-
-- **turn**: one end-of-turn state, one usage type, one publish argument ([`d82bd27`](https://github.com/xlbbb-cn/ai-chat/commit/d82bd278dc50fb2e3328178bd8d4e889eaf03b2d))
-
-### 杂项
-
-- bump version to 3.15.6 ([`04dfe55`](https://github.com/xlbbb-cn/ai-chat/commit/04dfe5594664551270fe7c6769416ae6cdbdc5ef))
-
-### 其它
-
-- **ui**: drop backdrop-filter from bands that sit on an opaque fill ([`bcfd872`](https://github.com/xlbbb-cn/ai-chat/commit/bcfd872359d5570ec771310c6e9ef1e3d030a3a1))
-
-**完整对比**：[v3.15.5...v3.15.6](https://github.com/xlbbb-cn/ai-chat/compare/v3.15.5...v3.15.6)
