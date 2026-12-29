@@ -1,6 +1,6 @@
 /* The shared single-pane rich-text Markdown editor
-   (`components/RichMarkdownEditor.tsx`) — mounted by the plan review overlay
-   and by the titlebar `⋯` → Markdown editor alike.
+   (`components/RichMarkdownEditor.tsx`) — mounted by the plan review overlay,
+   the prompt editor modal and the titlebar `⋯` → Markdown editor alike.
 
    A one-line toolbar over the editable document. The document carries the
    `.md-preview` prose rules from MarkdownPreview.css; the toolbar is quiet
@@ -12,6 +12,26 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+}
+
+/* The editor card: a 10px mat that frames the editor as a `--c-surface` panel
+   with its own hairline inside a Halo sheet — the plan review overlay and the
+   prompt editor modal both use it. The base `.plan-rt` rules stay untouched. */
+.plan-rt-mat {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 10px;
+}
+
+.plan-rt-mat > .plan-rt {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    background: var(--c-surface);
+    border: 1px solid var(--c-border-i);
+    border-radius: var(--r-sm);
+    overflow: hidden;
 }
 
 .plan-rt-toolbar {
@@ -92,6 +112,14 @@
 
 .plan-rt-doc:focus {
     box-shadow: inset 2px 0 0 var(--c-accent-text);
+}
+
+/* An empty document shows the caller's placeholder: the renderer writes
+   nothing for an empty Markdown string, so `:empty` matches on open. */
+.plan-rt-doc:empty::before {
+    content: attr(data-placeholder);
+    color: var(--c-placeholder);
+    pointer-events: none;
 }
 
 .plan-rt-doc > :first-child {

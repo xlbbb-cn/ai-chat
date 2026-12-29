@@ -1,8 +1,9 @@
 /* A plugin's own settings page (`config_page`) in a modal.
-   Same dialog geometry as the Memory Monitor / Interaction monitor: a scrim
-   below the titlebar, a capped sheet, a flat header band, and the document
-   filling the body. Colours and radii are the palette tokens from
-   `src/App.css` (`docs/agents/interface-design.md`); no literal hex. */
+   A Halo card sheet (docs/agents/interface-design.md → The Halo card): a scrim
+   below the titlebar, a sheet of 88% of the viewport on both axes wearing the
+   1px `--halo-rim-card` gradient ring, a flat header band, and the document in
+   a `--c-surface` card inset inside the `--c-bg` shell. Colours and radii are
+   the palette tokens from `src/App.css`; no literal hex. */
 
 .plugin-page-overlay {
     position: fixed;
@@ -22,21 +23,28 @@
 }
 
 .plugin-page-modal {
+    position: relative;
     display: flex;
     flex-direction: column;
-    /* The monitor dialog cap: big enough for a settings page, still a dialog on
-       a large window. */
-    width: min(1180px, 100%);
-    height: min(860px, 100%);
+    /* 88% of the viewport on both axes — see PlanReviewModal.css for why the
+       overlay box (100vh − 32px titlebar − 24px padding) always holds it from
+       the 500px minimum window height up. */
+    width: min(88vw, 100%);
+    height: min(88vh, 100%);
     /* Flex items default to min-width/min-height: auto, which lets content push
        the sheet past the viewport and clip its border. */
     min-width: 0;
     min-height: 0;
     max-width: 100%;
     max-height: 100%;
-    background: var(--c-bg);
-    border: 1px solid var(--c-border-i);
+    /* Halo card: the 1px rim is the `--halo-rim-card` gradient clipped to
+       border-box, the `--c-bg` shell fill sits above it clipped to padding-box
+       (a dual background is not clipped by `overflow: hidden`). */
+    border: 1px solid transparent;
     border-radius: var(--r-sm);
+    background:
+        linear-gradient(var(--c-bg), var(--c-bg)) padding-box,
+        var(--halo-rim-card) border-box;
     overflow: hidden;
 }
 
@@ -81,10 +89,25 @@
     display: flex;
     flex: 1 1 auto;
     min-height: 0;
-    background: var(--c-surface);
+    /* The body is a 10px mat on the shell; the fill moved to the card below. */
+    padding: 10px;
 }
 
-/* The page owns its whole document; the frame is the sheet's body. */
+/* The page is a document in a card, the framing the plan sheet gives the
+   inline editor: a `--c-surface` panel with its own 1px hairline and 4px
+   corners. */
+.plugin-page-frame-card {
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    background: var(--c-surface);
+    border: 1px solid var(--c-border-i);
+    border-radius: var(--r-sm);
+    overflow: hidden;
+}
+
+/* The page owns its whole document; the frame fills the card. */
 .plugin-page-frame {
     flex: 1 1 auto;
     width: 100%;

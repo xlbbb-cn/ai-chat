@@ -31,7 +31,7 @@ import {
   faTriangleExclamation,
   faXmark,
 } from "../icons";
-import { MarkdownPreview } from "./MarkdownPreview";
+import { PromptEditorModal } from "./PromptEditorModal";
 import { Portal } from "./Portal";
 import { Dropdown } from "./Dropdown";
 import { AgentMissionPanel } from "./AgentMissionPanel";
@@ -595,8 +595,8 @@ export function AgentsPanel({
     setIsPromptEditorOpen(true);
   }
 
-  function applyPromptEditor() {
-    updateAgent({ system_prompt: promptDraft });
+  function applyPromptEditor(markdown: string) {
+    updateAgent({ system_prompt: markdown });
     setIsPromptEditorOpen(false);
   }
 
@@ -1328,46 +1328,14 @@ export function AgentsPanel({
           </div>
 
           {isPromptEditorOpen && (
-            <Portal>
-              <div className="prompt-editor-overlay" role="dialog" aria-modal="true" aria-label={t("agents.promptEditor.aria")}>
-                <div className="prompt-editor-shell">
-                  <div className="prompt-editor-header">
-                    <h3>{t("agents.promptEditor.title")}</h3>
-                    <div className="prompt-editor-actions">
-                      <button type="button" className="btn-secondary" onClick={() => setIsPromptEditorOpen(false)}>
-                        {t("common.cancel")}
-                      </button>
-                      <button type="button" className="btn-primary" onClick={applyPromptEditor}>
-                        {t("common.done")}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="prompt-editor-body">
-                    <div className="prompt-column">
-                      <span>{t("app.markdownColumn")}</span>
-                      <textarea
-                        className="prompt-editor-textarea"
-                        value={promptDraft}
-                        onChange={(e) => setPromptDraft(e.target.value)}
-                        placeholder={t("agents.promptEditor.placeholder")}
-                      />
-                    </div>
-
-                    <div className="prompt-column">
-                      <span>{t("app.previewColumn")}</span>
-                      <div className="prompt-preview">
-                        {promptDraft.trim() ? (
-                          <MarkdownPreview content={promptDraft} />
-                        ) : (
-                          <p className="prompt-preview-empty">{t("app.markdownPreviewEmpty")}</p>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </Portal>
+            <PromptEditorModal
+              title={t("agents.promptEditor.title")}
+              ariaLabel={t("agents.promptEditor.aria")}
+              content={promptDraft}
+              placeholder={t("agents.promptEditor.placeholder")}
+              onCancel={() => setIsPromptEditorOpen(false)}
+              onDone={applyPromptEditor}
+            />
           )}
         </div>
       ) : (

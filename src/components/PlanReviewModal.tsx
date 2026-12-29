@@ -116,7 +116,7 @@ export function PlanReviewModal({ view, busy, onSubmit, onImplement, onClose }: 
           if (event.target === event.currentTarget) requestClose();
         }}
       >
-        <div className="plan-review-card">
+        <div className={working !== null ? "plan-review-card is-busy" : "plan-review-card"}>
           <div className="plan-review-header">
             <div className="plan-review-heading">
               <h3>
@@ -164,14 +164,16 @@ export function PlanReviewModal({ view, busy, onSubmit, onImplement, onClose }: 
               </button>
             </div>
           </div>
-          <RichMarkdownEditor
-            ref={editorRef}
-            content={view.content}
-            previous={view.previous ?? null}
-            ariaLabel={t("app.planMode.editorAria")}
-            onEdit={handleEdit}
-            onDiffChange={setDiffVisible}
-          />
+          <div className="plan-rt-mat">
+            <RichMarkdownEditor
+              ref={editorRef}
+              content={view.content}
+              previous={view.previous ?? null}
+              ariaLabel={t("app.planMode.editorAria")}
+              onEdit={handleEdit}
+              onDiffChange={setDiffVisible}
+            />
+          </div>
           <div className="plan-review-footer" role="status" aria-live="polite">
             {notice ? (
               <span className="plan-review-notice">{notice}</span>

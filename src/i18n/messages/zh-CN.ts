@@ -356,9 +356,6 @@ const zhCN: Messages = {
 
     markdownEditorAria: "Markdown 编辑器",
     markdownEditorTitle: "Markdown 编辑",
-    markdownColumn: "Markdown",
-    previewColumn: "预览",
-    markdownPreviewEmpty: "Markdown 预览将显示在这里。",
     markdownPdf: "导出 PDF",
     markdownPdfTip: "把预览写成一个 PDF 文件（A4，浅色主题）。",
     pdfFailed: "导出 PDF 失败：{error}",

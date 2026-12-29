@@ -1,9 +1,11 @@
 /* The plan review overlay (`components/PlanReviewModal.tsx`).
-   Same dialog geometry as the plugin settings page / monitors: a scrim below
-   the titlebar, a capped sheet, a flat header band, a rich-text editor
-   (`components/RichMarkdownEditor.tsx`) on `--c-surface`. Colours, radii and type
-   come from the palette tokens in `src/App.css`
-   (`docs/agents/interface-design.md`); no literal hex. */
+   A Halo card sheet (docs/agents/interface-design.md → The Halo card): a scrim
+   below the titlebar, a sheet of 88% of the viewport on both axes wearing the
+   1px `--halo-rim-card` gradient ring, a flat header band, and the rich-text
+   editor (`components/RichMarkdownEditor.tsx`) as a `--c-surface` card inset
+   inside the `--c-bg` shell by the shared `.plan-rt-mat` (RichMarkdownEditor.css).
+   Colours, radii and type come from the palette tokens in `src/App.css`; no
+   literal hex. */
 
 .plan-review-overlay {
     position: fixed;
@@ -23,20 +25,59 @@
 }
 
 .plan-review-card {
+    position: relative;
     display: flex;
     flex-direction: column;
-    width: min(1080px, 100%);
-    height: min(78vh, 100%);
+    /* 88% of the viewport on both axes. The overlay box is the viewport minus
+       the 32px titlebar and the 12px scrim padding (100vh − 56px), and
+       88vh ≤ that from the 500px minimum window height up, so the sheet is
+       exactly 88% at every size a window can take; max-* caps it if not. */
+    width: min(88vw, 100%);
+    height: min(88vh, 100%);
     /* Flex items default to min-width/min-height: auto, which lets content push
        the sheet past the viewport and clip its border. */
     min-width: 0;
     min-height: 0;
     max-width: 100%;
     max-height: 100%;
-    background: var(--c-surface);
-    border: 1px solid var(--c-border-i);
+    /* Halo card: the 1px rim is the `--halo-rim-card` gradient clipped to
+       border-box, the `--c-bg` shell fill sits above it clipped to padding-box.
+       A transparent border keeps the ring on the card's own edge, and a dual
+       background is painted by the element itself, so `overflow: hidden` does
+       not clip it. */
+    border: 1px solid transparent;
     border-radius: var(--r-sm);
+    background:
+        linear-gradient(var(--c-bg), var(--c-bg)) padding-box,
+        var(--halo-rim-card) border-box;
     overflow: hidden;
+}
+
+/* While a save is in flight the card's bottom edge carries the Halo beam: the
+   1px `--halo-line` band scanning at `--t-halo-scan`, the same running-turn
+   line the composer and a running tool round wear. Rest: rim only. The pseudo
+   sits at `bottom: 0`, inside the padding box, because `overflow: hidden`
+   would clip anything on the border row itself. */
+.plan-review-card.is-busy::after {
+    content: "";
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 0;
+    height: 1px;
+    pointer-events: none;
+    background-image: var(--halo-line);
+    background-size: 46% 100%;
+    background-repeat: no-repeat;
+    animation: halo-line-scan var(--t-halo-scan) linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    /* The beam parks mid-card instead of scanning. */
+    .plan-review-card.is-busy::after {
+        animation: none;
+        background-position: 40% 0;
+    }
 }
 
 .plan-review-header {

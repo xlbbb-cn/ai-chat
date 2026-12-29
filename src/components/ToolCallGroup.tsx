@@ -16,7 +16,9 @@ import { useI18n, type MessageKey, type TranslateVars } from "../i18n";
 import { FontAwesomeIcon, faBan, faChevronDown, faTriangleExclamation } from "../icons";
 import { isActiveStatus, toolKind, toolKindLabelKey, type ToolKind } from "../toolKinds";
 import { formatBytes, formatDuration } from "../utils/format";
+import { stripAnsi } from "../utils/ansi";
 import { DotMatrix } from "./DotMatrix";
+import { AnsiText } from "./AnsiText";
 import "./ToolCallGroup.css";
 
 type Translate = (key: MessageKey, vars?: TranslateVars) => string;
@@ -215,9 +217,12 @@ function lastLineOf(text: string): string {
  * as well — an old transcript then reads exactly like a new one.
  */
 function resultLine(entry: ToolCallEntry): string {
-  const measured = (entry.outcome?.last_line ?? "").trim();
+  // The line arrives with the terminal's own colour codes in it (`[33;1m…`);
+  // a one-line preview has no room for a fill, so they are dropped here rather
+  // than printed as text.
+  const measured = stripAnsi(entry.outcome?.last_line ?? "").trim();
   if (measured) return measured;
-  const summary = (entry.summary ?? "").trim();
+  const summary = stripAnsi(entry.summary ?? "").trim();
   return summary ? lastLineOf(summary) : "";
 }
 
@@ -280,26 +285,26 @@ function ToolCallGroupRow({
           seconds: Math.max(0, Math.round((now - entry.thinking.started_at) / 1000)),
         });
       }
-      const activity = (entry.activity ?? "").trim();
+      const activity = stripAnsi(entry.activity ?? "").trim();
       if (activity) return activity;
     }
     // A finished failure states its reason first: what it attempted is already
     // on row 1, and the reason it broke is what a reader needs.
-    const failure = (entry.error ?? "").trim();
+    const failure = stripAnsi(entry.error ?? "").trim();
     if (failure) return failure;
     // An ordinary tool row shows the last line of what the call returned — the
     // result is the model's context, and its head was never the point. A
     // sub-agent row keeps its accumulated output: that is its narration, not
     // a tool result.
     const text =
-      entry.kind === "agent" ? (entry.summary ?? "").trim() : resultLine(entry);
+      entry.kind === "agent" ? stripAnsi(entry.summary ?? "").trim() : resultLine(entry);
     if (text) return text;
     if (entry.status === "running" && entry.started_at) {
       return t("toolGroup.waitingOutput", {
         seconds: Math.max(0, Math.round((now - entry.started_at) / 1000)),
       });
     }
-    return (entry.activity ?? "").trim();
+    return stripAnsi(entry.activity ?? "").trim();
   };
 
   // Rows 2–3 preview the running tool call; once nothing is running the last
@@ -511,8 +516,8 @@ function ToolCallGroupRow({
                       doing. Both at once would fight for the same grid cell, and
                       the failure text is the one a reader came for. */}
                   {entry.error ? (
-                    <span className="tool-call-entry-error" title={entry.error}>
-                      {entry.error}
+                    <span className="tool-call-entry-error" title={stripAnsi(entry.error)}>
+                      {stripAnsi(entry.error)}
                     </span>
                   ) : (
                     (() => {
@@ -566,7 +571,9 @@ function ToolCallGroupRow({
                               : "toolGroup.output.show",
                           )}
                         </summary>
-                        <pre>{output}</pre>
+                        <pre>
+                          <AnsiText text={output} />
+                        </pre>
                       </details>
                     );
                   })()}

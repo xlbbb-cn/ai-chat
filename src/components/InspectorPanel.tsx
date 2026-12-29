@@ -14,6 +14,8 @@ import {
   INSPECTOR_WIDTH_MIN,
 } from "../utils/inspectorWidth";
 import { diffLines, formatPayload } from "../utils/payloadFormat";
+import { stripAnsi } from "../utils/ansi";
+import { AnsiText } from "./AnsiText";
 import "./InspectorPanel.css";
 
 interface Props {
@@ -53,7 +55,9 @@ const CONTENT_LABELS: Record<string, MessageKey> = {
  * where the call itself is readable: the arguments the model wrote and the
  * head of the result the tool returned, laid out as the JSON they are
  * (`formatPayload`: it also turns a `\n` inside a script or a file body into
- * the line break it stands for). They are recorded on every call — the
+ * the line break it stands for). Shell colour is read too: `AnsiText` paints
+ * the SGR sequences a result carries instead of printing them, and the failure
+ * line drops them (`utils/ansi.ts`). They are recorded on every call — the
  * interaction-recording switch does not gate them — and a call that has
  * neither (an argument-less call, an empty result, a row written before the
  * inspector existed) says so instead of showing an empty box.
@@ -263,9 +267,11 @@ function InspectorPanelRow({ entry, onClose, width, onResize }: Props) {
         {(failure || showOutput || !hasContent) && (
           <section className="inspector-section">
             <h3 className="inspector-section-title">{t("inspector.output")}</h3>
-            {failure && <p className="inspector-error">{failure}</p>}
+            {failure && <p className="inspector-error">{stripAnsi(failure)}</p>}
             {showOutput ? (
-              <pre className="inspector-pre">{formatPayload(output)}</pre>
+              <pre className="inspector-pre">
+                <AnsiText text={formatPayload(output)} />
+              </pre>
             ) : (
               !failure && <p className="inspector-empty">{t("inspector.noOutput")}</p>
             )}

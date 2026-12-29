@@ -419,7 +419,25 @@ export function serializePlan(
   original: string,
 ): string {
   const children: PlanBlockSnapshot[] = [];
-  for (const child of Array.from(root.children)) {
+  for (const node of Array.from(root.childNodes)) {
+    if (node.nodeType === 3) {
+      // Text typed straight into an empty document: the browser leaves a bare
+      // text node in the editable root, not a block element. Treat it as a
+      // paragraph so a prompt opened on "" and written from scratch is not
+      // dropped on save (an untouched "\n" between rendered blocks is skipped).
+      const text = node.nodeValue ?? "";
+      if (!text.trim()) continue;
+      const paragraph = root.ownerDocument.createElement("p");
+      paragraph.textContent = text;
+      children.push({
+        html: paragraph.outerHTML,
+        markdown: domBlockToMarkdown(paragraph),
+        mdIndex: null,
+      });
+      continue;
+    }
+    if (node.nodeType !== 1) continue;
+    const child = node as Element;
     // A deleted-block ghost is review paint, not content.
     if (child.getAttribute("data-plan-diff") === "del") continue;
     const attr = child.getAttribute("data-md-idx");

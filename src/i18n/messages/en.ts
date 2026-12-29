@@ -397,9 +397,6 @@ const en = {
 
     markdownEditorAria: "Markdown editor",
     markdownEditorTitle: "Markdown Edit",
-    markdownColumn: "Markdown",
-    previewColumn: "Preview",
-    markdownPreviewEmpty: "Markdown preview will appear here.",
     markdownPdf: "Export PDF",
     markdownPdfTip: "Write the preview to a PDF file (A4, light theme).",
     pdfFailed: "PDF export failed: {error}",

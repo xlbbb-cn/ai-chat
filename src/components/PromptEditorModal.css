@@ -1,0 +1,101 @@
+/* The shared prompt editor modal (`components/PromptEditorModal.tsx`) — the one
+   dialog behind the skill prompt, the agent prompt and the Settings system
+   message / personality editors.
+   A Halo card sheet (docs/agents/interface-design.md → The Halo card): a scrim
+   below the titlebar, a sheet of 88% of the viewport on both axes wearing the
+   1px `--halo-rim-card` gradient ring, a flat `--c-panel` header band, and the
+   shared rich-text editor (`components/RichMarkdownEditor.tsx`) as a
+   `--c-surface` card inset by `.plan-rt-mat` inside the `--c-bg` shell — the
+   same framing as the plan review overlay. Colours, radii and type come from
+   the palette tokens in `src/App.css`; no literal hex. */
+
+.prompt-editor-overlay {
+    position: fixed;
+    /* The titlebar is fixed above every overlay, so start below it — otherwise
+       the sheet's top border and header hide behind the window chrome. */
+    inset: var(--titlebar-h) 0 0 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+    z-index: 1990;
+    /* Modal backdrop (docs/agents/interface-design.md → Overlays and popups). */
+    background: rgba(128, 128, 128, 0.65);
+    -webkit-backdrop-filter: var(--glass-scrim-filter);
+    backdrop-filter: var(--glass-scrim-filter);
+    animation: fade-in 200ms ease;
+}
+
+.prompt-editor-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    /* 88% of the viewport on both axes. The overlay box is the viewport minus
+       the 32px titlebar and the 12px scrim padding (100vh − 56px), and
+       88vh ≤ that from the 500px minimum window height up, so the sheet is
+       exactly 88% at every size a window can take; max-* caps it if not. */
+    width: min(88vw, 100%);
+    height: min(88vh, 100%);
+    /* Flex items default to min-width/min-height: auto, which lets content push
+       the sheet past the viewport and clip its border. */
+    min-width: 0;
+    min-height: 0;
+    max-width: 100%;
+    max-height: 100%;
+    /* Halo card: the 1px rim is the `--halo-rim-card` gradient clipped to
+       border-box, the `--c-bg` shell fill sits above it clipped to padding-box.
+       A transparent border keeps the ring on the card's own edge, and a dual
+       background is painted by the element itself, so `overflow: hidden` does
+       not clip it. */
+    border: 1px solid transparent;
+    border-radius: var(--r-sm);
+    background:
+        linear-gradient(var(--c-bg), var(--c-bg)) padding-box,
+        var(--halo-rim-card) border-box;
+    overflow: hidden;
+}
+
+.prompt-editor-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-shrink: 0;
+    padding: 9px 12px;
+    /* No backdrop-filter: this bar sits on the opaque sheet fill and nothing
+       scrolls under it. */
+    background: var(--c-panel);
+    border-bottom: 1px solid var(--c-border);
+}
+
+.prompt-editor-header h3 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--c-text);
+    letter-spacing: normal;
+}
+
+.prompt-editor-actions {
+    display: flex;
+    gap: 8px;
+    min-width: 0;
+}
+
+.prompt-editor-actions .btn-primary,
+.prompt-editor-actions .btn-secondary {
+    min-height: 32px;
+    font-size: 13px;
+}
+
+@media (max-width: 900px) {
+    .prompt-editor-header {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .prompt-editor-actions {
+        width: 100%;
+        min-width: 0;
+    }
+}

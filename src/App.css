@@ -207,6 +207,35 @@
      landed on `write` at ΔE 0.021). */
   --c-kind-agent: #2F62D8;
 
+  /* Terminal palette — the sixteen ANSI colours a shell result can carry as
+     SGR codes (`ESC [ 31 m`, `ESC [ 91 m`, …), read by `src/utils/ansi.ts` and
+     painted by `src/components/AnsiText.css` (PATCH v2.16). A terminal's
+     palette is a family of its own, the way syntax highlighting is: it does
+     not mean "error" or "exec" and must not be read as an app state. The
+     values borrow the ink each hue already wears here (text, danger,
+     success-text, warning-text, accent-text, the kind hues, body, muted)
+     because those were measured on these canvases; black and white are the
+     ink ramp, not a literal black and white, which on a light sheet would not
+     read. Declared in `:root` and `[data-theme="dark"]` only — a palette never
+     re-hues a terminal colour. Measured on all three light canvases: worst
+     4.82:1 (`--c-ansi-bright-cyan` on Cream's #F9F1DB). */
+  --c-ansi-black: #0F172A;
+  --c-ansi-red: #B3311F;
+  --c-ansi-green: #14682B;
+  --c-ansi-yellow: #7A5000;
+  --c-ansi-blue: #173E9B;
+  --c-ansi-magenta: #931A77;
+  --c-ansi-cyan: #0B7373;
+  --c-ansi-white: #334155;
+  --c-ansi-bright-black: #52627A;
+  --c-ansi-bright-red: #BF3823;
+  --c-ansi-bright-green: #1A7A33;
+  --c-ansi-bright-yellow: #8F6100;
+  --c-ansi-bright-blue: #254CBA;
+  --c-ansi-bright-magenta: #A82487;
+  --c-ansi-bright-cyan: #0A7676;
+  --c-ansi-bright-white: #0F172A;
+
   /* Window controls — the traffic lights are the one chrome element that is
      not neutral: the three dots *are* the affordance, so their hues come from
      the macOS platform instead of the palette, and no theme / palette / glass
@@ -497,26 +526,42 @@
      light / dark resolve on their own without a palette block. Still one
      accent, no shadow, no glow. The rotating accent rim is composed in
      VoiceInputBar.css on `.voice-bar` itself, where `--voice-rim-angle`
-     animates, so its conic angle tracks the spin each frame. */
+     animates, so its conic angle tracks the spin each frame. Its rim gradient,
+     scan line and timings alias the shared `--halo-*` tokens below. */
   --voice-fill: linear-gradient(
     180deg,
     color-mix(in srgb, var(--c-surface) 94%, var(--c-accent)) 0%,
     var(--c-bg) 54%,
     color-mix(in srgb, var(--c-bg) 96%, var(--c-accent)) 100%
   );
-  --voice-rim-idle: linear-gradient(
+  /* ── Halo material — shared (Cult UI rim / beam) ─────────────────────
+     The one card material (docs/agents/interface-design.md → The Halo
+     card): every stop is mixed from the active palette's own tokens, so
+     default / Cream / Macaron and light / dark resolve on their own. The
+     rim is a 1px gradient ring; the beam and the line are 1px left-to-right
+     bands. Still one accent, no shadow, no glow. */
+  --halo-rim-idle: linear-gradient(
     135deg,
     var(--c-border) 0%,
     var(--c-border-i) 50%,
     var(--c-border) 100%
   );
-  --voice-rim-card: linear-gradient(
+  --halo-rim-card: linear-gradient(
     135deg,
     color-mix(in srgb, var(--c-accent) 32%, var(--c-border)) 0%,
     var(--c-border) 44%,
     var(--c-border-i) 100%
   );
-  --voice-line: linear-gradient(
+  --halo-rim-quiet: color-mix(in srgb, var(--c-accent) 42%, var(--c-border));
+  --halo-beam: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--c-accent) 20%, transparent) 32%,
+    color-mix(in srgb, var(--c-accent) 46%, transparent) 50%,
+    color-mix(in srgb, var(--c-accent) 20%, transparent) 68%,
+    transparent 100%
+  );
+  --halo-line: linear-gradient(
     90deg,
     transparent 0%,
     color-mix(in srgb, var(--c-accent) 38%, transparent) 32%,
@@ -524,8 +569,18 @@
     color-mix(in srgb, var(--c-accent) 38%, transparent) 68%,
     transparent 100%
   );
-  --t-voice-rim: 7s;
-  --t-voice-scan: 1.8s;
+  --t-halo-rim: 7s;
+  --t-halo-beam: 5s;
+  --t-halo-scan: 1.8s;
+
+  /* Voice capsule aliases: the rim gradient, the scan line and the two
+     timings are the shared Halo tokens; only `--voice-fill` above is a
+     surface of its own. */
+  --voice-rim-idle: var(--halo-rim-idle);
+  --voice-rim-card: var(--halo-rim-card);
+  --voice-line: var(--halo-line);
+  --t-voice-rim: var(--t-halo-rim);
+  --t-voice-scan: var(--t-halo-scan);
 }
 
 [data-theme="dark"] {
@@ -599,6 +654,27 @@
   --c-kind-knowledge: #B699EB;
   --c-kind-plan: #78DCA9;
   --c-kind-agent: #86A8F7;
+
+  /* Terminal palette, dark: the same sixteen hues lifted so they read on the
+     navy ground — the light block's reasoning holds, only the values move.
+     Measured on all three dark canvases: worst 5.00:1 (`--c-ansi-black` on
+     Cream dark's #1E1A14). */
+  --c-ansi-black: #7C8BA1;
+  --c-ansi-red: #E5655C;
+  --c-ansi-green: #3BB55C;
+  --c-ansi-yellow: #E0A33C;
+  --c-ansi-blue: #4F9BEF;
+  --c-ansi-magenta: #F8A5DD;
+  --c-ansi-cyan: #25C2C2;
+  --c-ansi-white: #C7D2E0;
+  --c-ansi-bright-black: #94A3B8;
+  --c-ansi-bright-red: #FF8A82;
+  --c-ansi-bright-green: #5FD37C;
+  --c-ansi-bright-yellow: #F2C56A;
+  --c-ansi-bright-blue: #7FB8FF;
+  --c-ansi-bright-magenta: #FFC2EC;
+  --c-ansi-bright-cyan: #5EDBDB;
+  --c-ansi-bright-white: #E8ECF1;
 
   /* Interaction-block cards — dark: the same four washes as the light block,
      thinned to rgba so they step off the night canvas without lifting it. The
@@ -4297,6 +4373,21 @@ button.rabbit-hop-bunny:focus-visible {
 
   to {
     opacity: 1;
+  }
+}
+
+/* The Halo scan band: a 46%-wide strip of `--halo-line` (see ToolCallGroup.css
+   and the plan sheet's busy beam) travels a 1px edge. With
+   `background-size: 46% 100%` the percentages map -85% to just off the left
+   edge and 185% to just off the right one (−85% × 54% = −45.9%,
+   185% × 54% = 99.9%). */
+@keyframes halo-line-scan {
+  from {
+    background-position: -85% 0;
+  }
+
+  to {
+    background-position: 185% 0;
   }
 }
 

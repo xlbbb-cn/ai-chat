@@ -9,12 +9,13 @@ interface Props {
 }
 
 /**
- * The plugin manager as a main-window modal: the Memory Monitor dialog
- * geometry (below the titlebar, capped sheet, scrim). `PluginPageModal.css`
- * declares the same `.plugin-page-overlay` / `.plugin-page-modal` pair; the
- * `.mission-monitor-*` classes carry it too, but their stylesheet ships with
- * the lazily loaded AgentsPanel chunk, so the overlay lives in
- * `PluginManagerPanel.css` instead.
+ * The plugin manager as a main-window modal: the Halo card sheet of the plugin
+ * page modal (below the titlebar, 88% of the viewport on both axes, the 1px
+ * `--halo-rim-card` gradient ring, scrim). `PluginPageModal.css` declares the
+ * same `.plugin-page-overlay` / `.plugin-page-modal` pair; the
+ * `.mission-monitor-*` classes carry the sheet's overlay too, but their
+ * stylesheet ships with the lazily loaded AgentsPanel chunk, so the overlay
+ * lives in `PluginManagerPanel.css` instead.
  *
  * The panel is rendered directly, not in an iframe: it is app code, so it uses
  * this window's i18n, theme and Tauri IPC (the main window's default

@@ -3,8 +3,7 @@ import { listSkills, saveSkill, deleteSkill, listSkillUsage } from "../api";
 import type { Skill, SkillUsageEntry } from "../types";
 import { useI18n } from "../i18n";
 import { FontAwesomeIcon, faAnglesLeft, faPen, faXmark } from "../icons";
-import { MarkdownPreview } from "./MarkdownPreview";
-import { Portal } from "./Portal";
+import { PromptEditorModal } from "./PromptEditorModal";
 import { ImportPage } from "./ImportPage";
 import "./SkillsPanel.css";
 
@@ -79,9 +78,9 @@ export function SkillsPanel({ activeSkillIds, onToggle, onClose }: Props) {
     setIsPromptEditorOpen(false);
   }
 
-  async function applyPromptEditor() {
+  async function applyPromptEditor(markdown: string) {
     if (!editing) return;
-    const updatedSkill: Skill = { ...editing, system_prompt: promptDraft };
+    const updatedSkill: Skill = { ...editing, system_prompt: markdown };
     setEditing(updatedSkill);
 
     // Persist immediately for prompt-only editing when no rename operation is pending.
@@ -186,46 +185,14 @@ export function SkillsPanel({ activeSkillIds, onToggle, onClose }: Props) {
           </div>
 
           {isPromptEditorOpen && (
-            <Portal>
-              <div className="prompt-editor-overlay" role="dialog" aria-modal="true" aria-label={t("skills.promptEditor.aria")}>
-                <div className="prompt-editor-shell">
-                  <div className="prompt-editor-header">
-                    <h3>{t("skills.promptEditor.title")}</h3>
-                    <div className="prompt-editor-actions">
-                      <button type="button" className="btn-secondary" onClick={closePromptEditor}>
-                        {t("common.cancel")}
-                      </button>
-                      <button type="button" className="btn-primary" onClick={applyPromptEditor}>
-                        {t("common.done")}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="prompt-editor-body">
-                    <div className="prompt-column">
-                      <span>{t("app.markdownColumn")}</span>
-                      <textarea
-                        className="prompt-editor-textarea"
-                        value={promptDraft}
-                        onChange={(e) => setPromptDraft(e.target.value)}
-                        placeholder={t("skills.promptEditor.placeholder")}
-                      />
-                    </div>
-
-                    <div className="prompt-column">
-                      <span>{t("app.previewColumn")}</span>
-                      <div className="prompt-preview">
-                        {promptDraft.trim() ? (
-                          <MarkdownPreview content={promptDraft} />
-                        ) : (
-                          <p className="prompt-preview-empty">{t("app.markdownPreviewEmpty")}</p>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </Portal>
+            <PromptEditorModal
+              title={t("skills.promptEditor.title")}
+              ariaLabel={t("skills.promptEditor.aria")}
+              content={promptDraft}
+              placeholder={t("skills.promptEditor.placeholder")}
+              onCancel={closePromptEditor}
+              onDone={(markdown) => void applyPromptEditor(markdown)}
+            />
           )}
         </div>
       ) : (

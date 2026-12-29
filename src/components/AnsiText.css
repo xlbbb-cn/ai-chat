@@ -1,0 +1,75 @@
+/* Shell colour: the SGR sequences a result carries (`src/utils/ansi.ts`) drawn
+   the way the terminal would have drawn them. The sixteen hues are the
+   `--c-ansi-*` tokens in App.css (PATCH v2.16) — the terminal's own palette,
+   the way syntax highlighting has its own, never an app state. Nothing here
+   names a literal colour. */
+
+/* `dim` (SGR 2) has no look of its own: it is the muted ink, and only when the
+   run named no colour. Declared before `.ansi-fg-*` on purpose — a colour the
+   run did name is what it keeps, since dimming it would drop it under the
+   4.5:1 floor. */
+.ansi-dim {
+    color: var(--c-muted);
+}
+
+.ansi-bold {
+    font-weight: 600;
+}
+
+.ansi-italic {
+    font-style: italic;
+}
+
+.ansi-underline {
+    text-decoration: underline;
+}
+
+.ansi-fg-black { color: var(--c-ansi-black); }
+.ansi-fg-red { color: var(--c-ansi-red); }
+.ansi-fg-green { color: var(--c-ansi-green); }
+.ansi-fg-yellow { color: var(--c-ansi-yellow); }
+.ansi-fg-blue { color: var(--c-ansi-blue); }
+.ansi-fg-magenta { color: var(--c-ansi-magenta); }
+.ansi-fg-cyan { color: var(--c-ansi-cyan); }
+.ansi-fg-white { color: var(--c-ansi-white); }
+.ansi-fg-bright-black { color: var(--c-ansi-bright-black); }
+.ansi-fg-bright-red { color: var(--c-ansi-bright-red); }
+.ansi-fg-bright-green { color: var(--c-ansi-bright-green); }
+.ansi-fg-bright-yellow { color: var(--c-ansi-bright-yellow); }
+.ansi-fg-bright-blue { color: var(--c-ansi-bright-blue); }
+.ansi-fg-bright-magenta { color: var(--c-ansi-bright-magenta); }
+.ansi-fg-bright-cyan { color: var(--c-ansi-bright-cyan); }
+.ansi-fg-bright-white { color: var(--c-ansi-bright-white); }
+
+/* Reverse video puts the ink where the fill was: `ink` is `--c-text`, `canvas`
+   is `--c-bg` — so a lone `ESC [ 7 m` reads as a bar of ink carrying the
+   canvas colour as its text. */
+.ansi-fg-ink { color: var(--c-text); }
+.ansi-fg-canvas { color: var(--c-bg); }
+
+.ansi-bg-black { background: var(--c-ansi-black); }
+.ansi-bg-red { background: var(--c-ansi-red); }
+.ansi-bg-green { background: var(--c-ansi-green); }
+.ansi-bg-yellow { background: var(--c-ansi-yellow); }
+.ansi-bg-blue { background: var(--c-ansi-blue); }
+.ansi-bg-magenta { background: var(--c-ansi-magenta); }
+.ansi-bg-cyan { background: var(--c-ansi-cyan); }
+.ansi-bg-white { background: var(--c-ansi-white); }
+.ansi-bg-bright-black { background: var(--c-ansi-bright-black); }
+.ansi-bg-bright-red { background: var(--c-ansi-bright-red); }
+.ansi-bg-bright-green { background: var(--c-ansi-bright-green); }
+.ansi-bg-bright-yellow { background: var(--c-ansi-bright-yellow); }
+.ansi-bg-bright-blue { background: var(--c-ansi-bright-blue); }
+.ansi-bg-bright-magenta { background: var(--c-ansi-bright-magenta); }
+.ansi-bg-bright-cyan { background: var(--c-ansi-bright-cyan); }
+.ansi-bg-bright-white { background: var(--c-ansi-bright-white); }
+.ansi-bg-ink { background: var(--c-text); }
+.ansi-bg-canvas { background: var(--c-bg); }
+
+/* A fill the run named no text colour for (SGR 41 … with no 31): the text goes
+   to the canvas colour — on the light theme the palette's hues are dark fills,
+   and the body ink on them would not read. Declared last so it beats both
+   `dim` and any stray colour rule. */
+.ansi-on-fill {
+    color: var(--c-bg);
+}

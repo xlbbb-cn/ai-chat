@@ -10,7 +10,7 @@ import { mergeConfigSave } from "../configSave";
 import { FontAwesomeIcon, faCaretDown, faCheck, faImages, faSpinner, faXmark } from "../icons";
 import { confirm as confirmDialog, open as openDialog } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
-import { MarkdownPreview } from "./MarkdownPreview";
+import { PromptEditorModal } from "./PromptEditorModal";
 import { MonitorPanel } from "./MonitorPanel";
 import { SecurityCheckCard } from "./SecurityCheckCard";
 import { MemoryPanel } from "./MemoryPanel";
@@ -826,13 +826,13 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
    * and the personality definition is a workspace file rather than a form
    * field, so neither can be left staged behind a discarded form.
    */
-  async function applyPromptEditor() {
+  async function applyPromptEditor(markdown: string) {
     setPromptSaving(true);
     try {
       if (promptEditor === "soul") {
-        await saveSoul(promptDraft);
-        setSoul(promptDraft);
-        soulSaved.current = promptDraft;
+        await saveSoul(markdown);
+        setSoul(markdown);
+        soulSaved.current = markdown;
         setSaved(true);
         setTimeout(() => setSaved(false), 2000);
       } else {
@@ -842,7 +842,7 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
             ...config,
             conversation_id_header: normalizeConversationHeader(config.conversation_id_header),
             custom_headers: normalizeCustomHeaders(config.custom_headers),
-            system_message: promptDraft,
+            system_message: markdown,
             model_catalog: modelCatalog,
           },
           persisted
@@ -2585,55 +2585,19 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
       </div>
 
       {promptEditor && (
-        <Portal>
-          <div
-            className="prompt-editor-overlay"
-            role="dialog"
-            aria-modal="true"
-            aria-label={t(promptEditor === "soul" ? "settings.soulEditor.aria" : "settings.messageEditor.aria")}
-          >
-            <div className="prompt-editor-shell">
-              <div className="prompt-editor-header">
-                <h3>{t(promptEditor === "soul" ? "settings.soulEditor.title" : "settings.messageEditor.title")}</h3>
-                <div className="prompt-editor-actions">
-                  <button type="button" className="settings-btn" onClick={closePromptEditor} disabled={promptSaving}>
-                    {t("common.cancel")}
-                  </button>
-                  <button type="button" className="settings-btn settings-btn-primary" onClick={applyPromptEditor} disabled={promptSaving}>
-                    {promptSaving ? t("common.saving") : t("common.done")}
-                  </button>
-                </div>
-              </div>
-
-              <div className="prompt-editor-body">
-                <div className="prompt-column">
-                  <span>{t("app.markdownColumn")}</span>
-                  <textarea
-                    className="prompt-editor-textarea"
-                    value={promptDraft}
-                    onChange={(e) => setPromptDraft(e.target.value)}
-                    placeholder={t(
-                      promptEditor === "soul"
-                        ? "settings.soulEditor.placeholder"
-                        : "settings.messageEditor.placeholder"
-                    )}
-                  />
-                </div>
-
-                <div className="prompt-column">
-                  <span>{t("app.previewColumn")}</span>
-                  <div className="prompt-preview">
-                    {promptDraft.trim() ? (
-                      <MarkdownPreview content={promptDraft} />
-                    ) : (
-                      <p className="prompt-preview-empty">{t("app.markdownPreviewEmpty")}</p>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </Portal>
+        <PromptEditorModal
+          title={t(promptEditor === "soul" ? "settings.soulEditor.title" : "settings.messageEditor.title")}
+          ariaLabel={t(promptEditor === "soul" ? "settings.soulEditor.aria" : "settings.messageEditor.aria")}
+          content={promptDraft}
+          placeholder={t(
+            promptEditor === "soul"
+              ? "settings.soulEditor.placeholder"
+              : "settings.messageEditor.placeholder"
+          )}
+          saving={promptSaving}
+          onCancel={closePromptEditor}
+          onDone={(markdown) => void applyPromptEditor(markdown)}
+        />
       )}
 
       {showMonitor && (

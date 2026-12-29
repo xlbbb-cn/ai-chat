@@ -5,6 +5,7 @@ import type { BackgroundTaskState, ServeProcessInfo } from "../types";
 import { useI18n } from "../i18n";
 import { toolKind, toolKindLabelKey } from "../toolKinds";
 import { formatUptime } from "../utils/time";
+import { stripAnsi } from "../utils/ansi";
 import { DotMatrix } from "./DotMatrix";
 import "./BackgroundTaskGroup.css";
 
@@ -231,8 +232,8 @@ function BackgroundTaskGroupCard({ tasks, waiting, sessionId, onCancelTask }: Pr
                                                 </button>
                                             )}
                                         </div>
-                                        {task.preview && task.preview.trim() !== "" && (
-                                            <div className="background-entry-preview">{task.preview}</div>
+                                        {task.preview && stripAnsi(task.preview).trim() !== "" && (
+                                            <div className="background-entry-preview">{stripAnsi(task.preview)}</div>
                                         )}
                                     </li>
                                     );

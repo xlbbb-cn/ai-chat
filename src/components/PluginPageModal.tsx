@@ -230,14 +230,16 @@ export function PluginPageModal({ pluginId, onClose }: Props) {
             <p className="plugin-page-note">{t("plugins.pageLoading")}</p>
           )}
           {page && (
-            <iframe
-              ref={frameRef}
-              className="plugin-page-frame"
-              src={page.url}
-              title={title}
-              sandbox="allow-scripts"
-              onLoad={handleLoad}
-            />
+            <div className="plugin-page-frame-card">
+              <iframe
+                ref={frameRef}
+                className="plugin-page-frame"
+                src={page.url}
+                title={title}
+                sandbox="allow-scripts"
+                onLoad={handleLoad}
+              />
+            </div>
           )}
         </div>
       </div>

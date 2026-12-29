@@ -109,10 +109,14 @@ src/                       # React 19 + TS frontend
                            # paint, submit edit as diff feedback, start
                            # implementation — its own .css),
                            # RichMarkdownEditor (the shared rich-text editor for
-                           # the plan review and the titlebar Markdown editor:
-                           # markdown-it render, execCommand toolbar, serialize
-                           # back to Markdown through utils/htmlToMarkdown.ts —
-                           # its own .css),
+                           # the plan review, the prompt editor modal and the
+                           # titlebar Markdown editor: markdown-it render,
+                           # execCommand toolbar, serialize back to Markdown
+                           # through utils/htmlToMarkdown.ts — its own .css),
+                           # PromptEditorModal (the one prompt editor dialog —
+                           # skill prompt, agent prompt, Settings system message
+                           # / personality: a Halo card sheet around
+                           # RichMarkdownEditor — its own .css),
                            # PluginManagerModal + PluginManagerPanel (the
                            # main-window manager dialog; PluginField, one
                            # settings control per schema kind),

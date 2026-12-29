@@ -53,6 +53,8 @@ interface Props {
   onDiffChange?: (visible: boolean) => void;
   /** Accessible name of the editable document. */
   ariaLabel: string;
+  /** Shown while the document is still empty (the prompt editors open on ""). */
+  placeholder?: string;
   ref?: Ref<RichMarkdownEditorHandle>;
 }
 
@@ -70,7 +72,8 @@ const STATE_COMMANDS = [
  * editor's own markdown-it (`utils/planEditorMarkdown.ts`) into one
  * contentEditable document, edited in place, serialized back to Markdown on
  * save. The plan review overlay mounts it (with `previous`, for the diff
- * paint) and so does the titlebar `⋯` Markdown editor.
+ * paint), the prompt editor modal (`PromptEditorModal.tsx`) mounts it on an
+ * empty or filled prompt, and so does the titlebar `⋯` Markdown editor.
  *
  * Saving is where the care sits (`utils/htmlToMarkdown.ts`): every top-level
  * block remembers the Markdown source it was rendered from and the markup it
@@ -83,6 +86,7 @@ export function RichMarkdownEditor({
   onEdit,
   onDiffChange,
   ariaLabel,
+  placeholder,
   ref,
 }: Props) {
   const { t } = useI18n();
@@ -382,6 +386,7 @@ export function RichMarkdownEditor({
         role="textbox"
         aria-multiline="true"
         aria-label={ariaLabel}
+        data-placeholder={placeholder}
         spellCheck={false}
         onFocus={onFocus}
         onInput={onInput}

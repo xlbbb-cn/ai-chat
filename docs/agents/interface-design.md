@@ -32,9 +32,10 @@ motion curve. Everything below is written against this codebase — the tokens i
    the **Halo rim / beam** (*The Halo card*, PATCH v2.15) — a 1px gradient rim,
    a 1px bottom-travel beam and a running card's accent hairline, all mixed
    from the accent. The rim and the beam are the composer's frosted polish
-   (Cult UI HaloInput / BorderBeamInput); the turning rim and the full-strength
-   beam are worn only while something is *running*. None of them may fill a
-   surface, tint a row or paint a label.
+   (Cult UI HaloInput / BorderBeamInput), and the rest rim (`--halo-rim-card`)
+   is also the edge of the two Halo dialog sheets (plan review, plugin page);
+   the turning rim and the full-strength beam are worn only while something is
+   *running*. None of them may fill a surface, tint a row or paint a label.
 3. **No elevation.** `--shadow-*` resolve to `none`. Layering is z-index, opacity
    and the frosted `--glass-backdrop` surface — nothing else. There are exactly **four** exceptions and none of them lifts a surface:
    the functional scroll-edge shade (`--shadow-scroll-top` /
@@ -366,7 +367,7 @@ platform without a backdrop keeps the opaque look:
 |---|---|---|---|
 | `--c-field` | `var(--c-surface)` | `var(--c-window)` | inputs, textareas, selects, segmented and palette options, timer / injection chips |
 | `--c-btn` | `var(--c-surface-2)` | `color-mix(in srgb, var(--c-surface) 55%, transparent)` | tonal buttons, list rows, nav items, inner confirmation cards |
-| `--c-sheet` | `var(--c-surface)` | `var(--c-surface)` | page canvas that replaces the transcript (Settings, prompt editor) — opaque at every level |
+| `--c-sheet` | `var(--c-surface)` | `var(--c-surface)` | page canvas that replaces the transcript (Settings) — opaque at every level |
 | `--c-panel` | `var(--c-bg)` | `var(--c-bg)` | the side panel shell, its headers and the bands mounted inside it — opaque at every level |
 | `--c-popup` | `var(--c-surface)` | `var(--c-surface)` | floating cards over readable text (model picker, `@` popup, confirmation panel) — opaque at every level |
 
@@ -403,9 +404,11 @@ shell. In Cream both surfaces paint `--c-bg-image` as well, laid out at viewport
 width, so the palette's wash runs continuously out of the titlebar beside them.
 
 Opaque also means no `backdrop-filter`: a blur behind an opaque fill is paint
-that cannot show. `.sidebar`, `.panel-header`, `.settings-page` and
-`.prompt-editor-overlay` therefore carry none at any level, and the panel's old
-`--glass-blur-panel` / `--glass-saturate-panel` pair is gone with them.
+that cannot show. `.sidebar`, `.panel-header` and `.settings-page` therefore
+carry none at any level, and the panel's old `--glass-blur-panel` /
+`--glass-saturate-panel` pair is gone with them. (The prompt editor is no
+longer a full-screen page: it is a masked Halo card sheet with the same scrim
+filter as the plan review overlay.)
 
 Never write a blur radius, a `saturate()` or a `--c-toolbar` fill at a call site.
 The whole material is these four declarations and nothing else:
@@ -492,10 +495,10 @@ Rules that follow:
   5.1–7:1 on the transcript; `--c-text` 10.2–15.5:1 and `--c-muted` 4.7–6.2:1 on
   a `--c-window` band. The `--c-muted` floor (4.5:1) holds everywhere, so the
   fallback never weakens a palette's guarantee.
-- The page sheets (`--c-sheet`: Settings, the prompt editor) and the pickers
-  (`--c-popup`: `.file-mention-popup`, `.dropdown-popup`) are opaque at every
-  level, so none of them takes a `backdrop-filter` — a blur behind an opaque
-  fill is paint that cannot show.
+- The page sheet (`--c-sheet`: Settings) and the pickers (`--c-popup`:
+  `.file-mention-popup`, `.dropdown-popup`) are opaque at every level, so none
+  of them takes a `backdrop-filter` — a blur behind an opaque fill is paint
+  that cannot show.
 - **The blur stays honest.** The bands blur the wash, never text: the transcript
   scrolls inside `.messages`, not under the toolbar, so the frame's glass is
 
@@ -613,6 +616,54 @@ the body never uses it; `--c-body` holds ≥ 4.66:1 and the title ≥ 5.55:1 acr
 all three palettes, both themes and all four glass levels, over a deliberately
 dark desktop) — and size plus weight still separate title and body. No other
 surface may reuse these kind classes.
+
+### Terminal palette — `--c-ansi-*`
+
+A `run_shell` result carries the colouring the terminal would have shown: SGR
+escape sequences (`ESC [ 7 m`, `ESC [ 32;1 m` …). `src/utils/ansi.ts` reads them
+and `AnsiText` paints them (PATCH v2.16), so the inspector's output section and
+the transcript row's expanded head read as the console read — never as `[7m`
+standing in the words. A terminal's sixteen colours are a family of their own,
+the way syntax highlighting is: they do not mean "error" or "exec", are confined
+to the spans they colour, and must never be read as an app state.
+
+| Token | Light | Dark | SGR |
+|---|---|---|---|
+| `--c-ansi-black` | `#0F172A` | `#7C8BA1` | `30` |
+| `--c-ansi-red` | `#B3311F` | `#E5655C` | `31` |
+| `--c-ansi-green` | `#14682B` | `#3BB55C` | `32` |
+| `--c-ansi-yellow` | `#7A5000` | `#E0A33C` | `33` |
+| `--c-ansi-blue` | `#173E9B` | `#4F9BEF` | `34` |
+| `--c-ansi-magenta` | `#931A77` | `#F8A5DD` | `35` |
+| `--c-ansi-cyan` | `#0B7373` | `#25C2C2` | `36` |
+| `--c-ansi-white` | `#334155` | `#C7D2E0` | `37` |
+| `--c-ansi-bright-black` | `#52627A` | `#94A3B8` | `90` |
+| `--c-ansi-bright-red` | `#BF3823` | `#FF8A82` | `91` |
+| `--c-ansi-bright-green` | `#1A7A33` | `#5FD37C` | `92` |
+| `--c-ansi-bright-yellow` | `#8F6100` | `#F2C56A` | `93` |
+| `--c-ansi-bright-blue` | `#254CBA` | `#7FB8FF` | `94` |
+| `--c-ansi-bright-magenta` | `#A82487` | `#FFC2EC` | `95` |
+| `--c-ansi-bright-cyan` | `#0A7676` | `#5EDBDB` | `96` |
+| `--c-ansi-bright-white` | `#0F172A` | `#E8ECF1` | `97` |
+
+The values borrow the ink each hue already wears in this palette (text, danger,
+success-text, warning-text, accent-text, the kind hues, body, muted) because
+those were measured on these canvases; black and white are the ink ramp, not a
+literal black and white, which would not read on a light sheet. Declared in
+`:root` and `[data-theme="dark"]` **only** — a palette never re-hues a terminal
+colour. Measured on all six theme × palette canvases: light worst 4.82:1
+(`--c-ansi-bright-cyan` on Cream's `#F9F1DB`), dark worst 5.00:1
+(`--c-ansi-black` on Cream dark's `#1E1A14`).
+
+The classes live in `src/components/AnsiText.css`: `.ansi-fg-{name}` /
+`.ansi-fg-bright-{name}` and `.ansi-bg-{name}` / `.ansi-bg-bright-{name}` name a
+token; `.ansi-fg-ink` / `.ansi-fg-canvas` and `.ansi-bg-ink` / `.ansi-bg-canvas`
+are `--c-text` / `--c-bg` and serve reverse video — SGR 7 swaps ink and fill, so
+a lone `ESC [ 7 m` is `--c-text` behind the word with `--c-bg` as its text (the
+`Select-String` match highlight). `.ansi-on-fill` puts the text on `--c-bg` when
+a fill was named with no colour of its own. `.ansi-dim` is `--c-muted` and only
+wins when the run named no colour (dimming a colour would drop it under the
+4.5:1 floor). `.ansi-bold` is 600, `.ansi-italic`, `.ansi-underline`.
 
 ### Surface washes
 
@@ -2256,12 +2307,27 @@ the editor as a `--c-surface` card (1px `--c-border-i`, 4px radius).
 
 ### Plan review overlay (plan mode)
 
-The masked modal that opens from the plan strip (`components/PlanReviewModal.tsx` + `PlanReviewModal.css`): the shared dialog recipe — scrim
+The masked modal that opens from the plan strip (`components/PlanReviewModal.tsx` + `PlanReviewModal.css`): a **Halo card sheet** — scrim
 `rgba(128,128,128,.65)` + `--glass-scrim-filter` below the titlebar, a sheet of
-`min(1080px, 100%)` × `min(78vh, 100%)` on `--c-surface`, 1px `--c-border-i`,
-`--r-sm`, no shadow — with a single pane: a one-line formatting toolbar over
-the editable document (`components/RichMarkdownEditor.tsx`). No Markdown source
-column and no preview: the plan is edited in place as rich text.
+`88vw` × `88vh` (capped by the overlay box; 88vh ≤ that box from the 500px
+minimum window height up, so it is exactly 88% at every legal window size), a
+`--c-bg` shell with the 1px `--halo-rim-card` gradient ring (cut into the
+border box: a transparent 1px border + a dual background, the fill above the
+rim clipped to padding-box), `--r-sm`, no shadow — with a single pane: a
+one-line formatting toolbar over the editable document
+(`components/RichMarkdownEditor.tsx`). No Markdown source column and no
+preview: the plan is edited in place as rich text.
+
+- **The editor is a card inside the sheet.** `.plan-review-body` is a 10px mat
+  around `.plan-rt`, which becomes a `--c-surface` panel with its own 1px
+  `--c-border-i` hairline and `--r-sm` corners — the framing the titlebar
+  Markdown editor gives the same editor (`.markdown-editor-body > .plan-rt`).
+  The base `.plan-rt` rules are untouched.
+- **The busy beam.** While a save is in flight (`working` — submit or
+  implement) the sheet carries `.is-busy`: a 1px `--halo-line` band scans the
+  bottom edge through the padding box (`left/right: 10px; bottom: 0`) at
+  `--t-halo-scan`, parked at `background-position: 40% 0` under reduced
+  motion. At rest: rim only.
 
 - **The editor is the rendered plan.** `.plan-rt-doc` carries the `.md-preview`
   prose rules from `MarkdownPreview.css` (only the left padding is overridden —
@@ -2297,6 +2363,58 @@ column and no preview: the plan is edited in place as rich text.
   while the conversation's turn is streaming: submit and implement are disabled
   then. Esc or a scrim click with unsaved edits arms the close first and says so
   on the same line; the second press discards.
+
+### Plugin page modal
+
+A plugin's own settings page (`config_page`) opens in a masked modal
+(`components/PluginPageModal.tsx` + `PluginPageModal.css`): the same Halo card
+sheet as the plan review overlay — scrim `rgba(128,128,128,.65)` +
+`--glass-scrim-filter` below the titlebar, a sheet of `88vw` × `88vh` (capped
+by the overlay box), a `--c-bg` shell with the 1px `--halo-rim-card` gradient
+ring, `--r-sm`, no shadow — and a flat `--c-panel` header band (plugin name,
+page path, close).
+
+- **The page is a card inside the sheet.** `.plugin-page-body` is a 10px mat
+  and `.plugin-page-frame-card` is the `--c-surface` panel (1px `--c-border-i`,
+  `--r-sm`, `overflow: hidden`) that holds the `iframe.plugin-page-frame`. The
+  loading / failure note (`.plugin-page-note`) sits centred in the mat.
+- No beam: the page loads once and then just sits there. Sandbox, theme
+  resolution and postMessage stay the component's own (`utils/pluginPage`).
+- **The plugin manager wears the same sheet.** `PluginManagerModal` /
+  `PluginManagerPanel.css` (`.plugin-manager-overlay` /
+  `.plugin-manager-modal`) is the same 88% Halo card; the list + detail split
+  (`.pm-body`) sits in a `--c-surface` card with a 10px mat, and the sticky
+  `.pm-save-bar` paints `--c-surface` to match the card it sits on.
+
+### Prompt editor modal
+
+One shared dialog (`components/PromptEditorModal.tsx` + `PromptEditorModal.css`)
+is every prompt editor in the app: the skill's system prompt, the agent's
+system prompt, and Settings' system message + personality definition (one
+component, four call sites). It is the same Halo card sheet as the plan review
+overlay — scrim `rgba(128,128,128,.65)` + `--glass-scrim-filter` below the
+titlebar, a sheet of `88vw` × `88vh` (capped by the overlay box), a `--c-bg`
+shell with the 1px `--halo-rim-card` gradient ring, `--r-sm`, no shadow — with
+a flat `--c-panel` header band (the target's title, Cancel / Done) and the
+shared rich-text editor (`components/RichMarkdownEditor.tsx`) as a
+`--c-surface` card inset by the shared `.plan-rt-mat` (10px).
+
+- **One editor, no two-column textarea + preview.** The old
+  `.prompt-editor-overlay` / `.prompt-editor-shell` / `.prompt-column` /
+  `.prompt-editor-textarea` / `.prompt-preview` page is gone from
+  `SkillsPanel.css`, `AgentsPanel.css` and `SettingsPanel.css`; the dialog
+  opens on the Markdown snapshot the caller held, and `Done` reads
+  `getMarkdown()` (`utils/htmlToMarkdown.ts`).
+- **Empty document.** `RichMarkdownEditor` takes `placeholder`; an empty
+  document (`:empty`) shows it through `::before` in `--c-placeholder`. Text
+  typed straight into an empty editor arrives as a bare text node, and
+  `serializePlan` now reads those as paragraphs so a prompt written from
+  scratch is not dropped on save.
+- **Saving.** Settings' Save is async: `saving` disables both buttons and the
+  primary reads `common.saving`; the skill and agent editors apply in place
+  (the skill editor persists immediately when no rename is pending).
+- No beam and no diff paint: nothing runs while a prompt is being written and
+  `previous` is not passed.
 
 ### Interaction monitor
 
@@ -3065,7 +3183,7 @@ page.
 | keep `--c-sheet` translucent so the chat behind Settings stays faintly visible | **refused, same rule.** The page replaces the transcript outright; a ghost of the conversation under a wall of settings labels is noise, not orientation. It also made the header band two-tone — the chat toolbar ended inside it, so its fill cut the title background in half |
 | give the opaque panel `--c-surface` so it reads a shade above the canvas | **refused.** Cards inside the panel are `--c-surface`; the shell has to stay `--c-bg` or every row would dissolve into its own container. The panel is the second page of the window, so it keeps the canvas the transcript already painted |
 | drop the wash with the transparency and let Cream go flat inside the panel | **refused.** The panel and `.panel-header` paint `--c-bg` + `--c-bg-image` at viewport width, the same pair `.chat-area` paints, so the palette's gradient runs continuously out of the titlebar beside it instead of restarting inside a 400px box |
-| keep `backdrop-filter` on the opaque surfaces "in case" | **removed.** A blur behind an opaque fill is paint that cannot show, and the panel animates its transform, so it would be paid for on every frame of the entrance. `.sidebar`, `.panel-header`, `.settings-page`, `.prompt-editor-overlay` and every band that sits directly on one of them — `.monitor-header`, `.mission-monitor-header`, `.prompt-editor-header` (Agents / Skills / Settings), `.markdown-editor-header`, `.backup-export-progress` — carry no filter at any level. `--glass-blur` stays reserved for the frame bands and popups, which do have a live backdrop to sample |
+| keep `backdrop-filter` on the opaque surfaces "in case" | **removed.** A blur behind an opaque fill is paint that cannot show, and the panel animates its transform, so it would be paid for on every frame of the entrance. `.sidebar`, `.panel-header`, `.settings-page` and every band that sits directly on one of them — `.monitor-header`, `.mission-monitor-header`, `.markdown-editor-header`, `.backup-export-progress` — carry no filter at any level; so does `.prompt-editor-header` (the prompt editor modal's band sits on its opaque `--c-panel`). `--glass-blur` stays reserved for the frame bands and popups, which do have a live backdrop to sample |
 | keep the `data-glass` ladder reaching the panel so `off` still changes something | **refused.** The ladder now scales the frame bands only; a panel that followed it would flicker between two materials on a setting that is about the bars |
 | keep the `body:has()` fade of the chat under Settings | **kept, only for the pointer.** The sheet hides the chat on its own; the rule survives because a click beside the page must not reach an app that is not on screen, and the page's own 0.2s fade-in still shows the chat for a frame |
 
@@ -3661,6 +3779,34 @@ card wash. This also brings the background title back inside non-negotiable #2
 | also mute the lattice / icon / progress to `--c-muted` | **refused.** The ask was the title labels; kind and progress marks are the functional carriers that stay in the card's hue |
 | re-alias `--c-card-*-rule` to `--c-body` in `App.css` | **refused.** Those tokens also feed the marks and progress; muting them there would silently drain the icons and tracks too |
 
+## PATCH v2.16 — the shell's colours are read, not printed
+
+`ipconfig | Select-String -Pattern 'adapter|IPv4'` on pwsh 7.7.1 wraps each
+match in `ESC [ 7 m … ESC [ 0 m` (reverse video), `Write-Warning` writes
+`ESC [ 33;1 m`, `Format-Hex` paints its header `ESC [ 32;1;3 m`. The result text
+carries those sequences; the inspector's output section used to print them —
+the ESC vanished and `[7m` stood in the words. User: 「调用检查 页面输出，格式化
+解析 shell 颜色」.
+
+| Spec says | Here, and why |
+|---|---|
+| the output is plain text in a `<pre>` | **superseded for the output section.** `formatPayload` still lays the JSON out; then `<AnsiText text={…} />` (`components/AnsiText.tsx`) reads the SGR sequences with `ansiRuns` (`utils/ansi.ts`) and draws each run with the terminal-palette classes (`AnsiText.css`) |
+| all escape sequences are colour | **no.** Only SGR (`… m`) is a style: 0 reset, 1 bold, 2 dim, 3 italic, 4 underline, 7 reverse, 21–24 / 27 off, 30–37 / 90–97 foreground, 40–47 / 100–107 background, 39 / 49 clear, `38;5;n` / `48;5;n` for n < 16. Cursor moves, erase-line, OSC titles, `ESC ( B` and the half sequence a clip cut are dropped — furniture, not text |
+| truecolour / the whole 256-palette | **refused.** An RGB literal has no token; codes past the named sixteen leave the ink they found rather than invent one. A colon-separated parameter list (`38:2::r:g:b`) is not read |
+| a one-line preview | **stripped, not painted.** `stripAnsi` drops the sequences in `resultLine` / `detailFor` / the row's error line (`ToolCallGroup`) and in `BackgroundTaskGroup`'s `task.preview`: a single line has no room for a fill |
+| the failure line | `stripAnsi(failure)` in the inspector too — the error text arrives with the same codes |
+| the transcript row's expanded head | `<AnsiText text={output} />` — the same text, the same read |
+
+| Tempting | Here, and why |
+|---|---|
+| paint the ANSI hues from `--c-danger` / `--c-kind-*` directly | **refused.** Kind hues are confined to their glyph and semantic states mean a state; a terminal colour is neither. `--c-ansi-*` is its own family, declared in `:root` and `[data-theme="dark"]` only (a palette never re-hues it), measured on all six canvases (worst 4.82:1 light, 5.00:1 dark) |
+| dim by opacity | **refused.** Opacity would drop a measured ink under the 4.5:1 floor; `--c-muted` is the muted ink and only applies when the run named no colour |
+| keep the raw text and let the browser hide the ESC | **refused.** That is what printed `[7m` |
+
+**Not in this patch:** the `̫` in the same sample — pwsh 7 decoding `ipconfig`'s
+GBK bytes as UTF-8 (the wrapper forces `[Console]::OutputEncoding = UTF8`) — is
+an encoding question, not a colour one, and is left as it was.
+
 ## Do's and Don'ts
 
 ### Do
@@ -3722,6 +3868,7 @@ card wash. This also brings the background title back inside non-negotiable #2
 | `src/components/ModelSelect.css` | Model picker: the trigger's width cap and the capability badges, on the shared dropdown primitive |
 | `src/components/TitleBar.tsx` | Custom window chrome: drag region, the window mark, window controls, `⋯` app menu and the workspace switcher (styles in `App.css`) |
 | `src/components/DotMatrix.tsx` | The particle icon's React seat (props, mask identity, reduced-motion subscription) — masks, patterns and the light bleed live in `src/utils/dotMatrixPainter.ts`; `DotMatrix.css` only sets the box |
+| `src/components/AnsiText.tsx` / `AnsiText.css` | Shell colour: the terminal-palette classes (`.ansi-fg-*` / `.ansi-bg-*` / `.ansi-on-fill` / `.ansi-bold` …) that `src/utils/ansi.ts` names — one reader for the inspector's output section and the transcript row's expanded head |
 | `src/utils/dotMatrixPainter.ts` | The 9×9 lattice itself: `mountDotMatrix(canvas, frame) → stop`, patterns, ink, halo bleed, rAF loop — shared by the status lights and the undrawn-figure placeholder |
 | `src/components/StartScreen.tsx` | The boot veil: the glass band, the app's mark at 48px, the one status line, the removal of `index.html`'s pre-bundle frame (styles in `StartScreen.css`, which also owns `.boot-veil`) |
 | `src/components/{Update,Monitor,AgentMission}Panel.css` | Feature surfaces, self-contained — `MonitorPanel.css` also owns the two log panes and the session-report strip |
