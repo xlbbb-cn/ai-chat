@@ -50,20 +50,96 @@ html[data-window="frame"][data-voice-bar="true"] #root {
   box-sizing: border-box;
   position: relative;
   width: 100%;
-  background: var(--c-bg);
-  border: 1px solid var(--c-border);
+  /* Cult UI "Halo" material (docs/agents/interface-design.md → Voice input
+     capsule): a 1px gradient rim over a frosted fill, painted as two
+     background layers — the fill on top clipped to the padding box, the rim
+     beneath clipped to the border box (CSS paints the first layer on top, so
+     the fill must come first or it hides under the rim) — over a transparent
+     1px border, so it follows --r-voice-pill without a mask and keeps the old
+     border geometry. The accent rim is composed here, not in App.css: its
+     conic angle reads the animated --voice-rim-angle registered on this same
+     element. */
+  --voice-rim: var(--voice-rim-idle);
+  --voice-rim-accent: conic-gradient(
+    from var(--voice-rim-angle),
+    color-mix(in srgb, var(--c-accent) 86%, transparent) 0deg,
+    color-mix(in srgb, var(--c-accent) 22%, transparent) 74deg,
+    var(--c-border-i) 132deg,
+    color-mix(in srgb, var(--c-accent) 30%, transparent) 206deg,
+    color-mix(in srgb, var(--c-accent) 60%, transparent) 286deg,
+    color-mix(in srgb, var(--c-accent) 86%, transparent) 360deg
+  );
+  border: 1px solid transparent;
+  background-image: var(--voice-fill), var(--voice-rim);
+  background-origin: padding-box, border-box;
+  background-clip: padding-box, border-box;
+  background-repeat: no-repeat;
   border-radius: var(--r-voice-pill);
   color: var(--c-text);
   overflow: hidden;
 }
 
+.voice-bar.is-listening,
+.voice-bar.is-working {
+  --voice-rim: var(--voice-rim-accent);
+}
+
+/* The listening rim turns slowly (Halo border beam); output keeps the accent
+   rim still. State changes stay on --t-dur + --t-ease — this is a loop. */
+.voice-bar.is-listening {
+  animation: voice-rim-spin var(--t-voice-rim) linear infinite;
+}
+
+@keyframes voice-rim-spin {
+  from { --voice-rim-angle: 0deg; }
+  to { --voice-rim-angle: 360deg; }
+}
+
 .voice-bar-row {
   box-sizing: border-box;
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
   min-height: 70px;
   padding: 10px 16px 10px 14px;
+}
+
+/* Prompt Composer-style loading line: a soft accent band scans the row's
+   bottom edge while the capsule listens or a turn runs; hidden when paused. */
+.voice-bar-loading-line {
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  bottom: 0;
+  height: 1px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--t-dur) var(--t-ease);
+}
+
+.voice-bar-loading-line::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--voice-line);
+}
+
+.voice-bar.is-listening .voice-bar-loading-line,
+.voice-bar.is-working .voice-bar-loading-line {
+  opacity: 1;
+}
+
+.voice-bar.is-listening .voice-bar-loading-line::before,
+.voice-bar.is-working .voice-bar-loading-line::before {
+  animation: voice-loading-scan var(--t-voice-scan) linear infinite;
+  transform: translateX(-100%);
+}
+
+@keyframes voice-loading-scan {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
 }
 
 .voice-bar-face.rabbit-hop {
@@ -163,17 +239,24 @@ html[data-window="frame"][data-voice-bar="true"] #root {
   flex: 0 0 44px;
   width: 44px;
   height: 44px;
-  padding: 2px;
-  border: none;
+  padding: 1px;
+  /* Halo Button: same 1px gradient rim as the capsule — inherited
+     --voice-rim follows idle / accent and the listening spin — over the
+     frosted fill. CSS draws the ring; the SVG circle is gone. */
+  border: 1px solid transparent;
   border-radius: var(--r-voice-pill);
-  background: transparent;
+  background-image: var(--voice-fill), var(--voice-rim);
+  background-origin: padding-box, border-box;
+  background-clip: padding-box, border-box;
+  background-repeat: no-repeat;
   color: var(--c-text);
   cursor: pointer;
-  transition: color var(--t-dur) var(--t-ease), background-color var(--t-dur) var(--t-ease);
+  transition: color var(--t-dur) var(--t-ease);
 }
 
-.voice-bar-wave:hover {
-  background: var(--c-hover);
+.voice-bar-wave:hover,
+.voice-bar-wave:focus-visible {
+  --voice-rim: var(--voice-rim-accent);
   color: var(--c-accent-text);
 }
 
@@ -181,12 +264,6 @@ html[data-window="frame"][data-voice-bar="true"] #root {
   width: 100%;
   height: 100%;
   display: block;
-}
-
-.voice-wave-ring {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2.4;
 }
 
 .voice-wave-line {
@@ -311,9 +388,14 @@ html[data-window="frame"][data-voice-bar="true"] #root {
 }
 
 .voice-bar-thinking {
-  border: 1px solid var(--c-border);
+  /* Halo Card: the capsule's rim/fill pair at card weight; 4px radius stays
+     (the pill radius belongs to the capsule only). */
+  border: 1px solid transparent;
   border-radius: var(--r-sm);
-  background: var(--c-surface);
+  background-image: var(--voice-fill), var(--voice-rim-card);
+  background-origin: padding-box, border-box;
+  background-clip: padding-box, border-box;
+  background-repeat: no-repeat;
   padding: 8px 10px;
 }
 
@@ -501,18 +583,26 @@ html[data-window="frame"][data-voice-bar="true"] #root {
 }
 
 .voice-bar-footer button {
-  padding: 2px 10px;
-  border: none;
+  /* Halo-lite pill: gradient rim over the frosted fill, 4px radius kept. */
+  padding: 1px 9px;
+  border: 1px solid transparent;
   border-radius: var(--r-sm);
-  background: var(--c-accent-soft);
+  --voice-rim: var(--voice-rim-card);
+  background-image: var(--voice-fill), var(--voice-rim);
+  background-origin: padding-box, border-box;
+  background-clip: padding-box, border-box;
+  background-repeat: no-repeat;
   color: var(--c-accent-text);
   font: inherit;
   font-weight: 500;
   cursor: pointer;
+  transition: color var(--t-dur) var(--t-ease);
 }
 
-.voice-bar-footer button:hover {
-  background: var(--c-hover);
+.voice-bar-footer button:hover,
+.voice-bar-footer button:focus-visible {
+  --voice-rim: var(--voice-rim-accent);
+  color: var(--c-accent);
 }
 
 .voice-bar-inline-error {
@@ -523,6 +613,15 @@ html[data-window="frame"][data-voice-bar="true"] #root {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .voice-bar {
+    animation: none;
+  }
+
+  .voice-bar-loading-line::before {
+    animation: none;
+    transform: none;
+  }
+
   .voice-bar-wave.is-listening .voice-wave-line {
     animation: none;
   }

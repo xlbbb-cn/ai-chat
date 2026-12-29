@@ -2568,15 +2568,36 @@ Windows and macOS only.
   overrides the frame's `clip-path` to `inset(0 round var(--r-voice-pill))`
   (`28px`), unpins `body` / `#root` / `.app-layout` from `100vh` so the window
   height follows natural content, and hides every sibling of `.voice-bar`
-  inside `.app-layout`. The capsule paints one flat `var(--c-bg)` surface with
-  a 1px `var(--c-border)` hairline — **no shadow** and no extra accent.
+  inside `.app-layout`. **Cult UI “Halo” material (2026-12-28):** the capsule
+  is the one sanctioned gradient surface — a 1px gradient rim over a two-stop
+  frosted-style fill. Tokens (mixed from the active palette, so every palette
+  and both themes resolve without their own block): `--voice-fill`,
+  `--voice-rim-idle`, `--voice-rim-card`, `--voice-line`, durations
+  `--t-voice-rim: 7s` / `--t-voice-scan: 1.8s`, plus the registered
+  `@property --voice-rim-angle` (`inherits: true`) that the accent rim's conic
+  gradient reads on `.voice-bar` itself. The rim paints as two background
+  layers — the fill on top clipped to `padding-box`, the rim beneath clipped to
+  `border-box` (CSS paints the first layer on top, so the fill must come
+  first) — over a transparent 1px border, so it follows `--r-voice-pill`
+  without a mask. Text tokens keep their contrast on the fill (light: content
+  16.4:1, muted 5.7:1; dark: 13.7:1 / 6.3:1). Still
+  **no shadow, no glow**, one accent only (gradients use the accent and
+  neutral tokens). The same material dresses the round wave control (Halo
+  Button; the SVG ring circle is gone and CSS draws the rim from the inherited
+  `--voice-rim`), the thinking card (Halo Card, `--voice-rim-card`) and the
+  footer pills (`--r-sm` unchanged). A 1px Prompt Composer-style loading line
+  (`.voice-bar-loading-line`, scanning `--voice-line`) runs along the row's
+  bottom edge while `is-listening` or `is-working` and hides when paused.
 - **Exception to rule #4 (radii).** `--r-voice-pill: 28px` and the right round
   wave icon come from the user's mock; they belong to this capsule and its
   controls only. The left button is the shared `RabbitFace` (`viewBox`
   `11 11 42 42`, `sculpted`, `--rabbit-face-size: 46px`, `color: var(--c-accent)`)
-  over the `--c-bg` surface. Transitions use `--t-dur` + `--t-ease`; the only
-  motion is the wave line's listening breathe (`transform: scaleY`), removed
-  under `prefers-reduced-motion`.
+  over the capsule fill. Transitions use `--t-dur` + `--t-ease`. Continuous
+  capsule-scoped motion: the wave line's listening breathe (`transform:
+  scaleY`), the listening rim spin (`voice-rim-spin` on `--voice-rim-angle`)
+  and the loading-line scan (`voice-loading-scan`); all three are removed
+  under `prefers-reduced-motion` (the accent rim and loading line stay
+  static).
 - **Listening.** Whichever engine `voice_input.engine` names feeds the focused
   `<textarea>` (Settings → Humanization & Voice, whose master switch `voice_input.enabled`
   also hides the titlebar microphone entry): the default `local` engine

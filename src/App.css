@@ -42,6 +42,16 @@
    partition the CJK/fullwidth/symbol blocks, so each character can only pull
    one file; regenerate, never hand-edit, that sheet. */
 
+/* Voice capsule "Halo" rim angle (Cult UI gradient rim, 2026-12-28). A
+   registered angle so the accent conic gradient can rotate; `inherits: true`
+   hands the animated angle down to the round wave button, which paints the
+   same rim from its own inherited gradient. */
+@property --voice-rim-angle {
+  syntax: "<angle>";
+  inherits: true;
+  initial-value: 0deg;
+}
+
 :root {
   font-family: var(--font-sans);
   font-size: 14px;
@@ -479,6 +489,43 @@
   --c-knob: #FFFFFF;
   /* Favourite star in the history list. */
   --c-favorite: #EAB308;
+
+  /* ── Voice capsule "Halo" material (Cult UI rim / frosted fill) ──────
+     Scoped to `.voice-bar` only (docs/agents/interface-design.md → Voice
+     input capsule): the one sanctioned gradient surface. Every stop is mixed
+     from the active palette's own tokens, so default / Cream / Macaron and
+     light / dark resolve on their own without a palette block. Still one
+     accent, no shadow, no glow. The rotating accent rim is composed in
+     VoiceInputBar.css on `.voice-bar` itself, where `--voice-rim-angle`
+     animates, so its conic angle tracks the spin each frame. */
+  --voice-fill: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--c-surface) 94%, var(--c-accent)) 0%,
+    var(--c-bg) 54%,
+    color-mix(in srgb, var(--c-bg) 96%, var(--c-accent)) 100%
+  );
+  --voice-rim-idle: linear-gradient(
+    135deg,
+    var(--c-border) 0%,
+    var(--c-border-i) 50%,
+    var(--c-border) 100%
+  );
+  --voice-rim-card: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--c-accent) 32%, var(--c-border)) 0%,
+    var(--c-border) 44%,
+    var(--c-border-i) 100%
+  );
+  --voice-line: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--c-accent) 38%, transparent) 32%,
+    color-mix(in srgb, var(--c-accent) 86%, transparent) 50%,
+    color-mix(in srgb, var(--c-accent) 38%, transparent) 68%,
+    transparent 100%
+  );
+  --t-voice-rim: 7s;
+  --t-voice-scan: 1.8s;
 }
 
 [data-theme="dark"] {

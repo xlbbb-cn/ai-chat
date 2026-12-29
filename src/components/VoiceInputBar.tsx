@@ -797,7 +797,7 @@ export function VoiceInputBar({
   return (
     <section
       ref={barRef}
-      className={`voice-bar${showExpanded ? " is-expanded" : ""}`}
+      className={`voice-bar${showExpanded ? " is-expanded" : ""}${loop.phase === "listening" ? " is-listening" : ""}${isOutputPhase ? " is-working" : ""}`}
       aria-label={t("voiceInput.entry")}
     >
       <div className="voice-bar-row" data-tauri-drag-region>
@@ -875,7 +875,6 @@ export function VoiceInputBar({
           aria-label={waveAction}
         >
           <svg viewBox="0 0 32 32" aria-hidden="true">
-            <circle className="voice-wave-ring" cx="16" cy="16" r="13.5" />
             {isOutputPhase ? (
               <rect className="voice-wave-stop" x="11.5" y="11.5" width="9" height="9" rx="1.5" />
             ) : (
@@ -886,6 +885,7 @@ export function VoiceInputBar({
             )}
           </svg>
         </button>
+        <span className="voice-bar-loading-line" aria-hidden="true" />
       </div>
 
       {showExpanded && (
