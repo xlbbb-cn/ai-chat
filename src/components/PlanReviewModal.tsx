@@ -50,6 +50,11 @@ export function PlanReviewModal({ view, busy, onSubmit, onImplement, onClose }: 
   // A masked overlay is easy to dismiss by accident: a click on the scrim or
   // Esc with unsaved edits arms the close first and says so.
   const [discardArmed, setDiscardArmed] = useState(false);
+  // The editor paints the diff against the previous revision on mount; the
+  // legend stays in the footer until the first edit clears the paint.
+  const [diffVisible, setDiffVisible] = useState(
+    Boolean(view.previous && view.previous !== view.content),
+  );
   const locked = busy || working !== null;
 
   const handleEdit = useCallback(() => {
@@ -162,14 +167,18 @@ export function PlanReviewModal({ view, busy, onSubmit, onImplement, onClose }: 
           <PlanRichEditor
             ref={editorRef}
             content={view.content}
+            previous={view.previous ?? null}
             ariaLabel={t("app.planMode.editorAria")}
             onEdit={handleEdit}
+            onDiffChange={setDiffVisible}
           />
           <div className="plan-review-footer" role="status" aria-live="polite">
             {notice ? (
               <span className="plan-review-notice">{notice}</span>
             ) : busy ? (
               <span className="plan-review-notice">{t("app.planMode.streamingLock")}</span>
+            ) : diffVisible ? (
+              <span className="plan-review-hint">{t("app.planMode.diffLegend")}</span>
             ) : (
               <span className="plan-review-hint">{t("app.planMode.modalHint")}</span>
             )}

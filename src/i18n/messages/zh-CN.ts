@@ -404,9 +404,8 @@ const zhCN: Messages = {
       discardHint: "有未提交的改动 —— 再按 Esc / 关闭一次放弃修改。",
       saving: "保存中…",
       modalHint: "改完计划后提交反馈；或者直接开始实施。",
+      diffLegend: "绿色 = 新增 · 红色 = 删除（相对上一版）—— 开始编辑后高亮消失。",
       streamingLock: "本会话仍在回答 —— 等这一轮结束。",
-      feedbackMessage:
-        "[计划修改反馈] 我直接改了计划文件 {path}（第 {revision} 版）。请把下面的 diff 当作需求变更，保留我没碰的部分，重新用 `plan` 工具输出修订后的完整计划 —— 先不要实施。\n\n```diff\n{diff}\n```",
       implementPrompt:
         "[开始实施] 计划已确认：{path}（第 {revision} 版）。计划模式已关闭，写工具已恢复 —— 先读一遍计划文件的最新内容，再按步骤实施。",
     },

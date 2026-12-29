@@ -18,6 +18,8 @@
  *  - `domBlockToMarkdown` / `serializePlan` — the thin DOM adapter.
  */
 
+import { normalizeBlockHtml } from "./planDiffMarks";
+
 /** A text node of an edited block. */
 export interface MdText {
   kind: "text";
@@ -131,6 +133,10 @@ function renderInline(nodes: MdNode[]): string {
       out += escapeMarkdownText(node.text);
       continue;
     }
+    // Diff paint (the review overlay's red strike) is not document content:
+    // skip it by attribute, never by tag — a user's own ~~strike~~ is a `del`
+    // too and must survive the round trip.
+    if (node.attrs["data-plan-diff"] === "del") continue;
     const inner = renderInline(node.children);
     switch (node.tag) {
       case "strong":
@@ -314,6 +320,7 @@ function renderFlow(nodes: MdNode[]): string {
     if (text) parts.push(text);
   };
   for (const node of nodes) {
+    if (node.kind === "element" && node.attrs["data-plan-diff"] === "del") continue;
     if (node.kind === "element" && BLOCK_TAGS.has(node.tag)) {
       flush();
       const block = renderBlock(node).trim();
@@ -411,10 +418,20 @@ export function serializePlan(
   initialHtml: readonly string[],
   original: string,
 ): string {
-  const children: PlanBlockSnapshot[] = Array.from(root.children).map((child) => {
+  const children: PlanBlockSnapshot[] = [];
+  for (const child of Array.from(root.children)) {
+    // A deleted-block ghost is review paint, not content.
+    if (child.getAttribute("data-plan-diff") === "del") continue;
     const attr = child.getAttribute("data-md-idx");
     const mdIndex = attr !== null && /^\d+$/.test(attr) ? Number(attr) : null;
-    return { html: child.outerHTML, markdown: domBlockToMarkdown(child), mdIndex };
-  });
+    children.push({
+      // Paint is stripped before the comparison: a block that merely carries a
+      // highlight still matches its load-time snapshot and is written back
+      // from its original Markdown bytes.
+      html: normalizeBlockHtml(child),
+      markdown: domBlockToMarkdown(child),
+      mdIndex,
+    });
+  }
   return serializePlanBlocks(blocks, initialHtml, original, children);
 }

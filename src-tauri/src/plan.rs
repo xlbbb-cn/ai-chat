@@ -136,6 +136,11 @@ pub struct PlanView {
     pub lines: usize,
     /// File mtime in epoch milliseconds.
     pub updated_at_ms: i64,
+    /// The plan text before the latest write — the newest `.bak.<n>` beside
+    /// the file (`None` on a first revision). The review overlay diffs against
+    /// it to highlight what this revision added or removed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous: Option<String>,
 }
 
 /// Result of the user's edit submitted from the review overlay.
@@ -221,6 +226,29 @@ fn next_backup_path(path: &Path) -> Result<PathBuf, String> {
     Err(format!("Cannot create backup for '{}'", path.display()))
 }
 
+/// The text of the newest `<file>.bak.<n>` (the highest `n`), when there is
+/// one — the revision the current plan file replaced.
+fn previous_backup_content(path: &Path) -> Option<String> {
+    let parent = path.parent()?;
+    let name = path.file_name().and_then(|name| name.to_str())?;
+    let prefix = format!("{name}.bak.");
+    let mut newest: Option<(u32, PathBuf)> = None;
+    for entry in std::fs::read_dir(parent).ok()?.flatten() {
+        let file_name = entry.file_name();
+        let Some(rest) = file_name.to_str().and_then(|name| name.strip_prefix(&prefix)) else {
+            continue;
+        };
+        let Ok(index) = rest.parse::<u32>() else {
+            continue;
+        };
+        if newest.as_ref().map_or(true, |(best, _)| index > *best) {
+            newest = Some((index, entry.path()));
+        }
+    }
+    let (_, newest_path) = newest?;
+    std::fs::read_to_string(newest_path).ok()
+}
+
 /// Read a session's plan file, or `None` when it has none yet.
 pub fn read_plan(workspace: &Path, session_id: &str) -> Option<PlanView> {
     let file = session_plan_path(workspace, session_id).ok()?;
@@ -230,6 +258,7 @@ pub fn read_plan(workspace: &Path, session_id: &str) -> Option<PlanView> {
         revision: backup_count(&file) + 1,
         lines: content.lines().count(),
         updated_at_ms: file_updated_at_ms(&file),
+        previous: previous_backup_content(&file),
         content,
     })
 }
@@ -1011,6 +1040,30 @@ mod tests {
         let third = write_plan(&ws, sid, "v3").unwrap();
         assert_eq!(third.revision, 3);
         assert!(ws.join(".data/plans/session-a.md.bak.2").is_file());
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn read_plan_previous_is_the_last_written_bytes() {
+        let ws = temp_workspace("previous");
+        let sid = "session-p";
+
+        let first = write_plan(&ws, sid, "# Plan v1\n").unwrap();
+        assert_eq!(first.previous, None, "a first revision has nothing before it");
+
+        let second = write_plan(&ws, sid, "# Plan v2\n").unwrap();
+        assert_eq!(second.previous.as_deref(), Some("# Plan v1\n"));
+
+        // The user's own edit goes through the same backup path…
+        save_edit(&ws, sid, "# Plan v2 (edited)\n", 3, 0).unwrap();
+        let read = read_plan(&ws, sid).unwrap();
+        assert_eq!(read.previous.as_deref(), Some("# Plan v2\n"));
+
+        // … and a revision the model writes after it sees the user's text.
+        let upgraded = write_plan(&ws, sid, "# Plan v3\n").unwrap();
+        assert_eq!(upgraded.previous.as_deref(), Some("# Plan v2 (edited)\n"));
+        assert_eq!(backup_count(&ws.join(".data/plans/session-p.md")), 3);
+
         let _ = std::fs::remove_dir_all(&ws);
     }
 

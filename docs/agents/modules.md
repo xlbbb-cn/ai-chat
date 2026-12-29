@@ -46,6 +46,11 @@ src/                       # React 19 + TS frontend
                            # + pure `renderMdBlock` / `serializePlanBlocks`
                            # (untouched blocks keep their source bytes) + the
                            # DOM adapter; tests in planRichText.test.ts
+  utils/planDiff.ts        # plan review diff vs the previous revision: block LCS
+                           # + token-level `inlineDiff` (pure, planDiff.test.ts)
+  utils/planDiffMarks.ts   # paint the diff on the editor DOM (`plan-rt-add` /
+                           # `plan-rt-del` / ghost blocks), clear it, and
+                           # `normalizeBlockHtml` for the serializer's compare
   utils/messageHighlights.ts # `@file`, path, skill and agent mention highlighting
                            # plus local-image hydration (Tauri stat) and the
                            # `data-hydrated` mark the viewer gates on; DOM-free rules

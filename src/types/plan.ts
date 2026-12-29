@@ -13,6 +13,12 @@ export interface PlanView {
   lines: number;
   /** File mtime in epoch milliseconds. */
   updated_at_ms: number;
+  /**
+   * The plan text before the latest write (the newest `.bak.<n>`); absent on
+   * a first revision. The review overlay diffs the opened content against it
+   * to mark additions green and deletions red.
+   */
+  previous?: string;
 }
 
 /** Outcome of `plan_save_edit`. */

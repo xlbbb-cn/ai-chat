@@ -446,9 +446,9 @@ const en = {
       discardHint: "Unsaved edits — press Esc / Close again to discard them.",
       saving: "Saving…",
       modalHint: "Edit the plan, then submit it as feedback — or start implementation.",
+      diffLegend:
+        "Green = added · Red = removed, against the previous revision — the marks clear once you edit.",
       streamingLock: "This conversation is still answering — wait until the turn ends.",
-      feedbackMessage:
-        "[Plan edit feedback] I edited the plan file {path} (v{revision}) directly. Treat the diff below as a change of requirements, keep everything I did not touch, and call the `plan` tool again with the complete revised plan — do not implement yet.\n\n```diff\n{diff}\n```",
       implementPrompt:
         "[Start implementation] The plan is confirmed: {path} (v{revision}). Plan mode is off and the write tools are back — read the plan file as it stands and implement it step by step.",
     },

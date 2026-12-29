@@ -2180,6 +2180,18 @@ column and no preview: the plan is edited in place as rich text.
   italic, strikethrough, the two lists) tints ink with `--c-accent-text` on
   `--c-accent-soft`, never the accent fill. 正文 / H1 / H2 / H3 and the code
   block's ` ``` ` button are `.plan-rt-btn-text`; the rest are icons.
+- **Diff paint** (`utils/planDiffMarks.ts`): the opened plan is compared with its
+  previous revision and painted in place — added text `.plan-rt-add`
+  (`--c-success-soft` fill, `--c-success-text` ink); deleted text `.plan-rt-del`
+  (`--c-danger` ink + `line-through`, `--c-danger-soft` fill,
+  `contenteditable="false"`); a whole added block `.plan-rt-block-add`
+  (`--c-success-soft` wash + 3px `--c-success` inset rule, negative margin like
+  `.plan-md-block` so no text reflows); a deleted block an uneditable ghost
+  `.plan-rt-del-block` (red wash, 3px left rule, struck through, 85% opacity);
+  a markup-only change `.plan-rt-block-changed` (rule only). Every mark is keyed
+  by `data-plan-diff` — the serializer strips it, so paint never reaches the
+  Markdown — and the first input clears them; the footer legend
+  (`app.planMode.diffLegend`) says so while they are on screen.
 
 - **Header actions**: `关闭` (a quiet `toolbar-btn` with the × glyph), `开始实施`
   (the tinted action: `--c-accent-soft` fill, `--c-accent-text` ink), and

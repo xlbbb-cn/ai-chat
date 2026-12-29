@@ -3369,8 +3369,10 @@ export default function App() {
 
   /**
    * The overlay's "submit edit & feedback": save the edited file, then send
-   * the unified diff back as the next user message (through the same
-   * auto-prompt queue a fired timer uses, so it waits for the turn to settle).
+   * the unified diff back as the next user message — the message is the diff
+   * and nothing else (its `---`/`+++` header names the plan file, and the plan
+   * mode prompt tells the model how to read it). It goes through the same
+   * auto-prompt queue a fired timer uses, so it waits for the turn to settle.
    * Plan mode stays on — the model answers with a revised plan.
    */
   const handlePlanSubmit = useCallback(
@@ -3383,21 +3385,14 @@ export default function App() {
         setPlanReview(null);
         setPendingAutoPrompts((prev) => [
           ...prev,
-          {
-            text: t("app.planMode.feedbackMessage", {
-              path: outcome.path,
-              revision: outcome.revision,
-              diff: outcome.diff as string,
-            }),
-            session_id: sessionId,
-          },
+          { text: outcome.diff as string, session_id: sessionId },
         ]);
         return { kind: "sent" };
       } catch (err) {
         return { kind: "error", message: String(err) };
       }
     },
-    [sessionId, t],
+    [sessionId],
   );
 
   /**

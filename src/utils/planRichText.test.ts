@@ -110,6 +110,46 @@ describe("renderMdBlock", () => {
       renderMdBlock(mdElement("p", [mdText("one"), mdElement("br"), mdText("two")])),
     ).toBe("one  \ntwo");
   });
+
+  it("skips diff paint by attribute but keeps the user's own strikethrough", () => {
+    // A red strike from the review overlay carries data-plan-diff — not content.
+    expect(
+      renderMdBlock(
+        mdElement("p", [
+          mdText("keep"),
+          mdElement("del", [mdText(" gone")], { "data-plan-diff": "del" }),
+          mdText(" this"),
+        ]),
+      ),
+    ).toBe("keep this");
+    // A strike the user typed is a plain <del> and must round-trip.
+    expect(renderMdBlock(mdElement("p", [mdElement("del", [mdText("struck")])]))).toBe(
+      "~~struck~~",
+    );
+    // A green highlight wraps content in a span — the content stays.
+    expect(
+      renderMdBlock(
+        mdElement("p", [
+          mdText("a "),
+          mdElement("span", [mdText("new")], { "data-plan-diff": "add", class: "plan-rt-add" }),
+          mdText(" b"),
+        ]),
+      ),
+    ).toBe("a new b");
+    // A deleted-block ghost at block level is skipped whole.
+    expect(
+      renderMdBlock(
+        mdElement("p", [
+          mdText("now"),
+          mdElement("div", [mdElement("p", [mdText("was")])], {
+            "data-plan-diff": "del",
+            class: "plan-rt-del-block",
+          }),
+          mdText("after"),
+        ]),
+      ),
+    ).toBe("nowafter");
+  });
 });
 
 describe("serializePlanBlocks", () => {

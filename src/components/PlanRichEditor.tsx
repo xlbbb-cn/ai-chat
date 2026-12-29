@@ -24,6 +24,8 @@ import type { IconDefinition } from "../icons";
 import { escapeHtml } from "../utils/format";
 import { serializePlan } from "../utils/htmlToMarkdown";
 import { splitMarkdownBlocks } from "../utils/markdownBlocks";
+import { planBlockOps } from "../utils/planDiff";
+import { applyDiffMarks, clearDiffMarks } from "../utils/planDiffMarks";
 import { planMd } from "../utils/planEditorMarkdown";
 import "./PlanReviewModal.css";
 
@@ -35,8 +37,16 @@ export interface PlanRichEditorHandle {
 interface Props {
   /** The plan file's Markdown as opened — rendered once on mount. */
   content: string;
+  /**
+   * The previous revision's Markdown (the newest `.bak.<n>`), when there is
+   * one. On mount the editor paints the difference between the two —
+   * additions green, deletions red — and the paint clears on the first input.
+   */
+  previous?: string | null;
   /** The user edited the document (typing, paste, undo or a toolbar action). */
   onEdit: () => void;
+  /** Whether the diff marks are on screen right now (the footer legend). */
+  onDiffChange?: (visible: boolean) => void;
   /** Accessible name of the editable document. */
   ariaLabel: string;
   ref?: Ref<PlanRichEditorHandle>;
@@ -62,7 +72,14 @@ const STATE_COMMANDS = [
  * the blocks the user changed are serialized from the DOM — the unified diff
  * the model receives carries the edit, not a reformat.
  */
-export function PlanRichEditor({ content, onEdit, ariaLabel, ref }: Props) {
+export function PlanRichEditor({
+  content,
+  previous,
+  onEdit,
+  onDiffChange,
+  ariaLabel,
+  ref,
+}: Props) {
   const { t } = useI18n();
   const docRef = useRef<HTMLDivElement>(null);
   /** Block provenance captured at load: original Markdown + original outerHTML. */
@@ -70,6 +87,10 @@ export function PlanRichEditor({ content, onEdit, ariaLabel, ref }: Props) {
     blocks: [],
     initialHtml: [],
   });
+  /** True while the diff paint is still on screen (until the first input). */
+  const diffShownRef = useRef(false);
+  const onDiffChangeRef = useRef(onDiffChange);
+  onDiffChangeRef.current = onDiffChange;
   const [pressed, setPressed] = useState<Record<string, boolean>>({});
 
   // The document is rendered imperatively, once per mount: `content` is the
@@ -94,6 +115,14 @@ export function PlanRichEditor({ content, onEdit, ariaLabel, ref }: Props) {
       initialHtml.push(child.outerHTML);
     });
     sourceRef.current = { blocks, initialHtml };
+    // The review aid: mark what changed against the previous revision. The
+    // snapshot above is taken *before* the paint, so the serializer can still
+    // recognise an untouched block underneath it.
+    if (previous && previous !== content) {
+      const applied = applyDiffMarks(root, planBlockOps(previous, content, planMd));
+      diffShownRef.current = applied;
+      onDiffChangeRef.current?.(applied);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -111,6 +140,14 @@ export function PlanRichEditor({ content, onEdit, ariaLabel, ref }: Props) {
   );
 
   const markEdited = useCallback(() => {
+    const root = docRef.current;
+    if (root && diffShownRef.current) {
+      // The paint is a review aid for the opened snapshot; the first edit
+      // takes it off (a `del` ghost next to a caret is a trap).
+      diffShownRef.current = false;
+      clearDiffMarks(root);
+      onDiffChangeRef.current?.(false);
+    }
     onEdit();
   }, [onEdit]);
 

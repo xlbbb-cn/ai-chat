@@ -218,6 +218,57 @@
     margin-bottom: 0;
 }
 
+/* ── Diff paint (`utils/planDiffMarks.ts`) ──────────────────────────────────
+   What the opened revision changed against the previous one: additions green,
+   deletions red. Paint, not content — the serializer strips `[data-plan-diff]`
+   before comparing or writing, and the first edit takes the marks off.
+   Colours are the palette's success / danger tokens (both themes). */
+
+.plan-rt-add {
+    background: var(--c-success-soft);
+    color: var(--c-success-text);
+    border-radius: 2px;
+}
+
+.plan-rt-del {
+    color: var(--c-danger);
+    background: var(--c-danger-soft);
+    text-decoration: line-through;
+    border-radius: 2px;
+}
+
+.plan-rt-del-block {
+    margin: 8px -8px;
+    padding: 2px 8px;
+    border-left: 3px solid var(--c-danger);
+    color: var(--c-danger);
+    background: var(--c-danger-soft);
+    text-decoration: line-through;
+    opacity: 0.85;
+}
+
+.plan-rt-del-block > :first-child {
+    margin-top: 0;
+}
+
+.plan-rt-del-block > :last-child {
+    margin-bottom: 0;
+}
+
+.plan-rt-block-add {
+    background: var(--c-success-soft);
+    box-shadow: inset 3px 0 0 var(--c-success);
+    border-radius: 2px;
+    padding-left: 8px;
+    margin-left: -8px;
+}
+
+.plan-rt-block-changed {
+    box-shadow: inset 3px 0 0 var(--c-success);
+    padding-left: 8px;
+    margin-left: -8px;
+}
+
 .plan-review-footer {
     flex-shrink: 0;
     min-height: 26px;
