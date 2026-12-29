@@ -485,6 +485,7 @@ const zhCN: Messages = {
     tokenUsage: "Token 用量",
     retryTitle: "重试这条未完成的用户消息",
     exportTitle: "将本条回复导出为 PDF",
+    copyTitle: "复制这条回复",
     deleteTitle: "删除这条消息",
     forkTitle: "从这条消息创建分支会话",
     injected: "本轮内追加",

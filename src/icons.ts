@@ -19,6 +19,7 @@ export type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
 export {
     faAnglesLeft,
     faAnglesRight,
+    faArrowUp,
     faArrowUpRightFromSquare,
     faBan,
     faBell,
@@ -79,6 +80,7 @@ export {
     faScroll,
     faSpinner,
     faStar,
+    faStop,
     faStopwatch,
     faStrikethrough,
     faTerminal,

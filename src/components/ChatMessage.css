@@ -96,18 +96,6 @@
   padding-left: 1px;
 }
 
-.message-role {
-  font-size: 12px;
-  color: var(--c-muted);
-  text-transform: none;
-  letter-spacing: 0.02em;
-  margin-bottom: 2px;
-}
-
-.chat-message.user .message-role {
-  color: rgba(255, 255, 255, 0.85);
-}
-
 .message-reasoning {
   /* The thinking card that opens the flow: its own violet-white fill, the
      standard 1px hairline and 4px radius (PATCH v2.12), the container carrying
@@ -933,10 +921,6 @@
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
-  transition:
-    color 0.33s var(--ts-ease),
-    border-color 0.33s var(--ts-ease),
-    background-color 0.33s var(--ts-ease);
 }
 
 .message-action-btn:hover {

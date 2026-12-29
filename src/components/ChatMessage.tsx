@@ -39,6 +39,7 @@ import type { ChatNoticeTone } from "./ChatNotice";
 import {
   FontAwesomeIcon,
   faCircleInfo,
+  faClone,
   faCodeBranch,
   faFileArrowDown,
   faChevronDown,
@@ -47,6 +48,7 @@ import {
   faRotateRight,
   faTrash,
 } from "../icons";
+import { writeText as tauriWriteText } from "@tauri-apps/plugin-clipboard-manager";
 import "./ChatMessage.css";
 import {
   md,
@@ -207,6 +209,39 @@ async function printableMessageHtml(
     parts.push(clone.innerHTML);
   }
   return parts.join("");
+}
+
+/**
+ * The reply's prose as plain text: what the reader sees, one stretch per
+ * block, in reading order — the same `.message-content` bodies the PDF export
+ * walks. Toolbars (a code block's own Copy source button, the figure chrome)
+ * are chrome, not prose, so they leave the clone; `innerText` needs layout, so
+ * the clone is measured in an offscreen host that is removed again.
+ */
+function replyPlainText(flow: HTMLElement | null): string {
+  if (!flow) return "";
+  const roots = Array.from(flow.querySelectorAll<HTMLElement>(".message-content"));
+  if (roots.length === 0) return "";
+  const host = document.createElement("div");
+  host.setAttribute("aria-hidden", "true");
+  host.style.cssText =
+    "position:fixed;left:-10000px;top:0;width:720px;visibility:hidden;pointer-events:none;";
+  document.body.appendChild(host);
+  const parts: string[] = [];
+  try {
+    for (const root of roots) {
+      const clone = root.cloneNode(true) as HTMLElement;
+      clone
+        .querySelectorAll(".code-block-toolbar, .chat-figure-link, .chat-figure-status")
+        .forEach((node) => node.remove());
+      host.replaceChildren(clone);
+      const text = (clone.innerText || clone.textContent || "").trim();
+      if (text) parts.push(text);
+    }
+  } finally {
+    host.remove();
+  }
+  return parts.join("\n\n");
 }
 
 /**
@@ -584,8 +619,6 @@ function ChatMessageRow({
   const directiveAgentTokens = (turnRoles ?? [])
     .map((role) => role.token || role.name)
     .filter((token) => token.length > 0);
-  const [showActions, setShowActions] = useState(true);
-
   // Display text: collapse multimodal parts to their textual portion.
   const textContent = contentToText(message.content);
   // A user turn is literal: no markdown, and the inlined attachment bodies are
@@ -807,15 +840,22 @@ function ChatMessageRow({
     if (trigger?.isConnected) trigger.focus();
   }, []);
 
-  return (
-    <div
-      className={`chat-message-shell ${isUser ? "user" : "assistant"}`}
-      onMouseEnter={() => setShowActions(true)}
-      // onMouseLeave={() => setShowActions(false)}
-    >
-      <div className={`chat-message ${isUser ? "user" : "assistant"}`}>
-        {/* <div className="message-role">{isUser ? "You" : "Assistant"}</div> */}
+  // Copy the reply's visible prose (the `.message-content` bodies, in reading
+  // order). Code blocks keep their own Copy source button for the Markdown.
+  const copyReply = useCallback(async () => {
+    const text = replyPlainText(flowRef.current);
+    if (!text) return;
+    try {
+      await tauriWriteText(text);
+    } catch {
+      await navigator.clipboard?.writeText(text).catch(() => {});
+    }
+    onNotice?.(t("common.copied"), "info");
+  }, [onNotice, t]);
 
+  return (
+    <div className={`chat-message-shell ${isUser ? "user" : "assistant"}`}>
+      <div className={`chat-message ${isUser ? "user" : "assistant"}`}>
         {isUser ? (
           <ReplyBody
             scope={String(message.id)}
@@ -960,8 +1000,20 @@ function ChatMessageRow({
           offers no export: there is no finished reply to hand out, and with
           the failure row gone that icon would be all that is left at the
           bottom of the bubble. */}
-      {isAssistant && showActions && !message.streaming && (
+      {isAssistant && !message.streaming && (
         <div className="message-action-buttons">
+          {isAssistant && !message.error && (
+            <button
+              type="button"
+              className="message-action-btn copy"
+              onClick={() => void copyReply()}
+              disabled={!hasReplyBody}
+              title={t("chat.copyTitle")}
+              aria-label={t("chat.copyTitle")}
+            >
+              <FontAwesomeIcon icon={faClone} />
+            </button>
+          )}
           {isAssistant && !message.error && (
             <button
               type="button"

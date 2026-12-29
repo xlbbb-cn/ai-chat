@@ -26,10 +26,15 @@ motion curve. Everything below is written against this codebase — the tokens i
    default palette, sumi ink in Muji Bone) marks the primary action of a view. Never use it
    decoratively and never add a second chromatic accent. A palette may re-hue
    it, but it stays the only accent of that view.
-   There are exactly two sanctioned exceptions, both **functional** and both
-   confined to a mark: the semantic state hues (`--c-danger` / `--c-success` /
-   `--c-warning`) and the tool-kind hues (`--c-kind-*`, see *Tool-kind hues*).
-   Neither may fill a surface, tint a row or paint a label.
+   There are three sanctioned exceptions, all **functional** and all confined
+   to a mark: the semantic state hues (`--c-danger` / `--c-success` /
+   `--c-warning`), the tool-kind hues (`--c-kind-*`, see *Tool-kind hues*), and
+   the **Halo rim / beam** (*The Halo card*, PATCH v2.15) — a 1px gradient rim,
+   a 1px bottom-travel beam and a running card's accent hairline, all mixed
+   from the accent. The rim and the beam are the composer's frosted polish
+   (Cult UI HaloInput / BorderBeamInput); the turning rim and the full-strength
+   beam are worn only while something is *running*. None of them may fill a
+   surface, tint a row or paint a label.
 3. **No elevation.** `--shadow-*` resolve to `none`. Layering is z-index, opacity
    and the frosted `--glass-backdrop` surface — nothing else. There are exactly **four** exceptions and none of them lifts a surface:
    the functional scroll-edge shade (`--shadow-scroll-top` /
@@ -921,7 +926,7 @@ far right end. The folded body renders below the row.
 ### Inputs, textareas, selects
 
 ```css
-height: 34px;                    /* textarea: 5.5px 11px padding, 34px exactly */
+height: 34px;                    /* textarea: 6.5px 11px padding, 34px exactly */
 border: 1px solid var(--c-border-i);
 border-radius: 4px;
 background: var(--c-surface);
@@ -929,27 +934,46 @@ font-size: 14px;                 /* 13px in the compact Settings zone */
 transition: border-color var(--t-dur) var(--t-ease);
 ```
 
+The composer field is the exception: it is **borderless and transparent** — the
+frame is `.composer-frame`'s Halo card (*The Halo card*), so the textarea
+carries no border, no fill and no radius of its own, and the focus ring is the
+card's.
+
 Focus is a **border-colour change to `--c-accent-text`** — no glow, no ring, no shadow.
 Placeholder uses `--c-placeholder`; the composer's own hint is a step lighter
 (`color-mix(in srgb, var(--c-placeholder) 78%, transparent)`) because it is a
 long line of policy text ("@ file, / skill, Enter") that would otherwise weigh
 as much as the empty field's border.
 
-The composer field's padding is `5.5px 11px`, not 6px: 1px border + 5.5 + the
-21px line (14px × 1.5) + 5.5 + 1 is exactly the field's 34px minimum, so the
-resting composer is as tall as the model picker, the depth selector and the
-send button beside it, and its placeholder shares their centre line. At 6px the
-field measured 35px and its text sat 1.5px high in the row.
+The composer field's padding is `6.5px 11px`, not 6px: with the field
+borderless, 6.5 + the 21px line (14px × 1.5) + 6.5 is exactly the 34px compact
+line the plan switch, the pickers and the send button sit on, so the
+placeholder shares their centre line. (While the field still carried its own
+1px border the same 34px came from 5.5 + border + line + 5.5 + border.)
 
-The composer (`.chat-input`) has two layouts decided by its visual line count.
-One line: a 34px field inline with the model picker, optional thinking-depth
-selector and primary `send-btn`. More than one line: `.input-row` becomes a
-framed container — `--c-field` fill, 1px `--c-border-i`, 4px radius, 6px inner
-padding — the textarea loses its own border and fills the first line, and the
-controls drop into a right-aligned strip at the bottom, with the composer's own
-grammar as a strip at that row's left end. Focus tint moves from the textarea
-to the frame (`:focus-within`). No new tokens, no elevation; the mention popups
-keep anchoring above the row in both states.
+The composer is **one Halo card beside the plan switch** (Cult UI Prompt
+Composer / HaloInput / BorderBeamInput, PATCH v2.15). The row (`.input-row`)
+holds exactly two things: the plan switch and the card (`.composer-frame`).
+Collapsed, the switch sits to the **left of the input box**, outside the frame
+— the leading control, 6px beside the card and bottom-aligned with its inner
+34px line. The card is `--c-field` fill, 1px `--c-border-i`, 4px radius,
+`0 5px` side inset at rest and 6px padding when expanded; the composer band
+takes the transcript's 980px measure, so the row lines up with the reading
+column above it. The textarea is borderless and transparent inside the card,
+and its line count decides only how tall the card is. One line: a single 34px
+row — field, model picker, optional thinking-depth selector, primary
+`send-btn`. More than one line: the **row itself becomes the card** — border,
+radius, fill and 6px padding move to `.input-row.composer-multiline` and
+`.composer-frame` steps out of the box tree with `display: contents`, so the
+plan switch comes back INSIDE the card and CSS `order` puts it, the composer's
+own grammar strip and the controls group on the second line, controls
+right-aligned. Focus is a border-colour change plus the rim
+(`:focus-within`) — one ring for the whole card, not one per control. Inside
+the card the pickers drop their own field box
+(`.composer-controls .dropdown-trigger`: transparent border and fill,
+`--c-hover` on hover, accent border on focus/open), because the card is the
+only frame the row should draw. No elevation; the mention popups keep anchoring
+above the row in both states.
 
 
 #### Composer trigger strip (`.composer-tool`)
@@ -971,7 +995,12 @@ follow their popups' own gate and are absent once a turn exists (`#` also
 disappears once the conversation carries a frozen sub-workspace).
 
 **The strip exists only in the expanded state.** The single-line layout has a
-measured reference width (`row width − (plan switch + controls group) − 6`);
+measured reference width (`row.offsetWidth − 12 − (plan switch + controls
+group) − 6`; the 12 is the card's chrome at rest — 1px frame + 5px inset a
+side — carried in `measureComposer` as a constant, and the width is the row's
+border box, which the band fixes in both layouts; `clientWidth` or the row's
+computed padding would let the frame, and the expanded state's 6px padding,
+into the measurement and the wrap decision would oscillate);
 an extra inline element there would narrow the live field while the twin still
 measures the old width, and the composer could never return to one line. The
 plan switch is the row's first DOM child (a sibling of the field, not a member
@@ -987,14 +1016,21 @@ send, so a continuing conversation reads the shorter hint
 
 #### Primary button while a turn runs (`send-btn`)
 
-The button has three states; a busy turn picks between the last two by what the
-composer holds:
+The composer's send is the shared primary CTA reduced to its glyph
+(`.send-btn--icon`, PATCH v2.15): a 34×34 accent square at the card's right
+end, `padding: 0`, an inline Font Awesome icon, and the label it used to print
+carried as `aria-label` and `title` — an icon-only button still needs a name.
+The plain `.send-btn` keeps its text layout for the Markdown editor's Save and
+the plan review's Submit.
 
-| Composer | Label | Action |
-| --- | --- | --- |
-| idle | `app.send` | start a new turn |
-| busy, box empty | `app.stop` | stop the running turn |
-| busy, box has text | `app.append` | join the running turn |
+The glyph has three states (and `faSpinner` while a stop-with-summary runs); a
+busy turn picks between the last two by what the composer holds:
+
+| Composer | Glyph | Accessible name | Action |
+| --- | --- | --- | --- |
+| idle | `faArrowUp` | `app.send` | start a new turn |
+| busy, box empty | `faStop` | `app.stop` | stop the running turn |
+| busy, box has text | `faArrowUp` | `app.append` | join the running turn |
 
 Appending is `appendComposer()` in `App.tsx` — the same function Enter calls, so
 the button and the keyboard cannot drift apart, including the background-driver
@@ -1002,16 +1038,55 @@ case that injects straight into its own stream. The `title` spells out the one
 asymmetry: stopping while the box holds text has no button (clear it first),
 because a button that says it will add the message must never discard it.
 
-The single-line frame is a transparent 1px border with zero padding, so the
-switch is a **repaint of that frame** (padding, `--c-field` fill, border colour)
-plus the textarea's height, all on `--t-dur` / `--t-ease` — the one place a size
-change animates, and `prefers-reduced-motion` keeps only the colour transition.
+The resting row's 1px frame is the *same* border the expanded state draws — it
+was reserved as a transparent border before PATCH v2.15, so painting it changed
+no layout — and the switch to two lines only re-insets it: padding, the
+textarea's height and the controls' travel, all on `--t-dur` / `--t-ease` — the
+one place a size change animates, and `prefers-reduced-motion` keeps only the
+colour transition.
 The line count is measured on a hidden twin of the textarea at a fixed width,
 so the live field never resets to `height: auto` mid-measurement and the
 transition stays continuous. The controls group keeps its content width in
 both states and slides between rows with framer-motion's `layout` (same
 `--t-dur` / `--t-ease` values, disabled under reduced motion), so the switch
 reads as one continuous movement rather than a reflow snap.
+
+#### The Halo card — rim and beam (PATCH v2.15)
+
+Cult UI's Halo kit, as far as this app allows it: **one 1px rim, one 1px beam,
+one pace**, all mixed from the active palette's own tokens (`--halo-rim-idle`,
+`--halo-rim-card`, `--halo-rim-quiet`, `--halo-beam`, `--halo-line`,
+`--t-halo-rim: 7s`, `--t-halo-beam: 5s`, `--t-halo-scan: 1.8s`; `--voice-*`
+alias them, so the voice capsule's CSS did not change).
+
+- **The composer, always** (`.composer-frame` collapsed,
+  `.input-row.composer-multiline` expanded): two 1px layers.
+  - the **rim** (`::before`, Cult UI HaloInput) — a gradient ring cut out with
+    `mask-composite` at `inset: -1px` + `padding: 1px`, so it sits on the
+    card's own border and never bleeds through a translucent `--c-field`
+    (glass). Rest: `--halo-rim-card` (palette borders + a touch of the accent
+    at the light corner). Focus: the same gradient with the accent mixed to
+    58%. A running turn (`.is-busy`): a conic accent rim that turns at
+    `--t-halo-rim`, composed on the ring itself because `--halo-rim-angle` is
+    a registered `@property` and only the animating element sees it turn (the
+    same trick `VoiceInputBar.css` uses).
+  - the **beam** (`::after`, Cult UI BorderBeamInput, `beamSize="line"`) — a
+    1px accent band travelling the card's own bottom edge (`bottom: -1px`, the
+    border row, not the floor inside it). Rest: `--halo-beam` at
+    `--t-halo-beam` (half strength, slow). A running turn: `--halo-line` at
+    `--t-halo-scan`.
+  - In the expanded layout the card is the row, so the ring and the beam are
+    the row's `::before` / `::after` and `.composer-frame`'s own pseudos are
+    switched off — `display: contents` gives it no box to cut a ring out of.
+- **A running tool round** (`.tool-call-group--running`): its 1px hairline
+  takes `--halo-rim-quiet` (the accent mixed into `--c-border`), and the same
+  1px band scans the card's bottom edge. Static border, moving line.
+- **A hairline, never a surface**: the rim and the beam are 1px marks — never a
+  fill, never a glow, never a second accent. A new consumer takes the
+  `--halo-*` tokens rather than re-deriving the gradients, and `--voice-fill`
+  stays capsule-only.
+- `prefers-reduced-motion: reduce` stops every animation: the turning rim
+  stays where it is and the beam parks mid-card (`background-position: 40% 0`).
 
 A `<select>` is never a native one. The list it opens is drawn by the platform —
 GTK on Linux, a menu on macOS, its own popup on Windows — so the OS, not this
@@ -1194,7 +1269,6 @@ wear one; everything settled or blocked stays a dot or a glyph:
 | `BackgroundTaskGroup` header | 14px | `ripple` | `--c-success` |
 | `BackgroundTaskGroup` serve row | 12px | `breathe` — a long-lived process is steady work, not a burst | `--c-success` |
 | Empty state, evolution maintenance | 22px | `thinking` | `--c-accent` (no state of its own) |
-| Composer lead, `.composer-status` | 14px | `breathe` | `--c-accent` |
 | Start screen, `.start-face` | 48px | `breathe` while the shell arrives, `thinking` while the launch-time database pass works | `--c-accent` (no state of its own) |
 
 The start screen is the one place a lattice is large enough to be a *picture*
@@ -1859,6 +1933,16 @@ This is the one place with a deliberate asymmetry:
   inheriting it from `.chat-area`, which is what keeps the column solid where
   that one drops its canvas. A configured photo replaces the wash with its own
   stack (see "Chat background").
+- **One reading column.** `.messages` takes
+  `padding-inline: max(16px, calc((100% - var(--chat-measure)) / 2))` — 980px of
+  measure centred in the transcript, the 16px gutter below that. A percentage in
+  padding resolves against the region's width, so the column re-centres on
+  resize with no script. While the right dock is open the column re-centres in
+  the width left of it (`.transcript-region:has(> .right-panel) .messages`
+  reads `--dock-w`, which `App.tsx` writes inline on the region); a browser
+  without `:has()` keeps the plain centred column. The composer band takes the
+  same measure (`.input-area > …`, *Layout and density*), so the plan switch
+  and the card line up with the reading column above them.
 - **Assistant turn is transparent.** Its text sits directly on the canvas and is
   separated by whitespace — not boxed. This is the closest analogue to the
   product-copy-on-white discipline of the source language.
@@ -1875,6 +1959,15 @@ This is the one place with a deliberate asymmetry:
   them: the assistant stays transparent, and that stays true per bubble.
 - **User turn is the only card**: `--c-surface-2` fill, 4px radius,
   `padding: 10px 12px`, right-aligned, `max-width: 80%`.
+- **A reply's action row waits to be asked for.** The assistant's
+  `.message-action-btn` buttons are `opacity: 0; pointer-events: none` at rest
+  and come back on `.chat-message-shell.assistant:hover` or `:focus-within`
+  (keyboard) — the transcript reads as prose until the message is pointed at.
+  The usage figure (`.message-usage-meta`) is not a control and never fades.
+  The row starts with **Copy reply** (`faClone`, `chat.copyTitle`): it copies
+  the visible prose (`replyPlainText` clones each `.message-content`, strips
+  the code-block toolbar and figure chrome, and reads `innerText` in an
+  offscreen host) and reports via `common.copied`.
 - **A picture in a reply is capped before it is opened.** `.message-image` is
   `max-width: 100%` + `max-height: 420px` — the figure card's own ceiling — so a
   long screenshot shrinks by its aspect ratio instead of pushing its turn out of
@@ -3668,6 +3761,19 @@ and the three states — *booting*, *maintenance*, *leaving* — which is the on
 way to see the maintenance face without a database big enough to earn a rewrite.
 Check all six theme/palette combinations at `off` and `strong` glass, and
 `prefers-reduced-motion` (the carriers must be still, the lattice one frame).
+
+### Verifying the UI refresh
+
+`ui-refresh.html` (served by `vite dev`, not a build input) shows the three
+surfaces of PATCH v2.15 at once: the composer in its four states (*rest*,
+*expanded*, *busy*, *disabled*), a real message pair in the reading column
+(hover a reply for its action row), and a running tool round. Switches cover
+theme × palette × glass × locale. Check that the plan switch sits to the left
+of the card at rest and back inside it when expanded, that the card lines up
+with the reading column, that the rim is painted and the beam runs at rest and
+that the busy card turns the rim and speeds the beam up, that the action row
+appears only on hover / focus with the usage figure still visible, and that
+`prefers-reduced-motion` freezes both Halo animations.
 
 Undefined-token audit (should print nothing):
 

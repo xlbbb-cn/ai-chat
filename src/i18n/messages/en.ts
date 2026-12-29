@@ -536,6 +536,7 @@ const en = {
     tokenUsage: "Token usage",
     retryTitle: "Retry this unfinished user message",
     exportTitle: "Export this reply to PDF",
+    copyTitle: "Copy this reply",
     deleteTitle: "Delete this message",
     forkTitle: "Fork conversation from this message",
     injected: "Added mid-turn",
