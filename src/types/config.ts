@@ -124,6 +124,13 @@ export interface AppConfig {
   plan_feedback_max_chars?: number | null;
   system_message?: string;
   /**
+   * "Accuracy rules" (Settings → System, off by default): the backend appends
+   * a fixed accuracy prompt block right after `system_message` on every
+   * request. The wording lives in Rust and follows the interface language;
+   * this only switches it on.
+   */
+  accuracy_guidelines?: boolean;
+  /**
    * Human-tone layer ("voice"): a short block of style rules appended to the
    * END of the system prompt (so the cached prefix survives), plus the
    * transcript-side typing cadence. Missing = the backend's own default, which

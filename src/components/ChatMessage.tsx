@@ -37,6 +37,11 @@ import { openWorkspaceTarget } from "../api";
 import { takeGenerationStopped, useI18n } from "../i18n";
 import type { ChatNoticeTone } from "./ChatNotice";
 import {
+  messageLinkFailedKey,
+  messageLinkFrom,
+  openMessageLink,
+} from "../utils/messageLink";
+import {
   FontAwesomeIcon,
   faCircleInfo,
   faClone,
@@ -393,6 +398,7 @@ function ThinkingBlock({
   hasAnswer,
   measuredMs,
   onRequestText,
+  onNotice,
 }: {
   /** The trace text; "" while a transcript page has only its sidecar. */
   text: string;
@@ -408,6 +414,8 @@ function ThinkingBlock({
   measuredMs: number | null;
   /** First open of a sidecar-only row: fetch the trace text. */
   onRequestText: () => void;
+  /** A refused reply link inside the trace reports here, like the body. */
+  onNotice?: (message: string, tone?: ChatNoticeTone) => void;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -551,6 +559,29 @@ function ThinkingBlock({
             {open && (
               <div
                 className="message-reasoning-content"
+                onClick={(e) => {
+                  const link = messageLinkFrom(e.target);
+                  if (!link) return;
+                  e.preventDefault();
+                  openMessageLink(link).catch((error) => {
+                    onNotice?.(
+                      t(messageLinkFailedKey(link), { error: String(error) }),
+                      "warning",
+                    );
+                  });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter" && e.key !== " ") return;
+                  const link = messageLinkFrom(e.target);
+                  if (!link) return;
+                  e.preventDefault();
+                  openMessageLink(link).catch((error) => {
+                    onNotice?.(
+                      t(messageLinkFailedKey(link), { error: String(error) }),
+                      "warning",
+                    );
+                  });
+                }}
                 dangerouslySetInnerHTML={{ __html: renderedReasoningContent }}
               />
             )}
@@ -883,6 +914,7 @@ function ChatMessageRow({
                 hasAnswer={hasAnswer}
                 measuredMs={measuredReasoningMs}
                 onRequestText={requestReasoningText}
+                onNotice={onNotice}
               />
             )}
             {/* The plan sits after the thinking and before the first step;

@@ -39,6 +39,12 @@ src/                       # React 19 + TS frontend
                            # reply (plain text, system notes, attachments) — the
                            # React-free half of ChatMessage.tsx; its image rule
                            # is where a picture becomes a focusable open target
+                           # and its link rule renders only the destinations
+                           # `messageLink.ts` accepts (no `href`, `data-link-*`)
+  utils/messageLink.ts     # a reply's markdown link (`[text](http(s)…)` /
+                           # `file:…`): accepted destinations, the open /
+                           # reveal fallback, and the DOM -> link readback;
+                           # pure rules, tested in messageLink.test.ts
   utils/planEditorMarkdown.ts # the plan editor's markdown-it instance: no
                            # highlight.js / KaTeX, links & images stay literal
                            # markdown text, breaks: false (source-faithful)

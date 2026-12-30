@@ -81,6 +81,20 @@ fn build_prompt_bundle(
     crate::tools::memory::note_last_user_message(session_id, &last_user_text(&messages));
 
     let mut system_content = config.system_message.clone(); //top-level system instructions from config
+    // "Accuracy rules" (Settings → System, off by default): a fixed block that
+    // follows the interface language. Sits right after the user's own system
+    // message and before every other app block; renders from config only, so
+    // the byte-identical prefix the provider cache needs survives.
+    let accuracy = crate::prompt::accuracy_guidelines_block(
+        config.accuracy_guidelines,
+        config.language.as_deref(),
+    );
+    if !accuracy.is_empty() {
+        if !system_content.is_empty() {
+            system_content.push_str("\n\n");
+        }
+        system_content.push_str(&accuracy);
+    }
     let mut loaded_skills_content = String::new();
     let mut available_skills_info = String::new();
     // Track active skill name→directory pairs for skill_read tool injection.

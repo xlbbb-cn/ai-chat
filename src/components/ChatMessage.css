@@ -726,6 +726,31 @@
   text-decoration: underline;
 }
 
+/* A link inside a reply: `[text](https://…)` or `[text](file:…)`. It wears
+   the same accent as a path token but is underlined at rest, because prose
+   that carries its destination in words reads as a link only when it looks
+   like one. The markdown rule gives it `role="link"` and a tab stop without an
+   `href`, so it takes the same focus ring every control wears. */
+.message-content .message-link,
+.message-reasoning-content .message-link {
+  color: var(--c-accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.message-content .message-link:hover,
+.message-reasoning-content .message-link:hover {
+  text-decoration-thickness: 2px;
+}
+
+.message-content .message-link:focus-visible,
+.message-reasoning-content .message-link:focus-visible {
+  outline: 1px solid var(--c-accent-text);
+  outline-offset: 1px;
+  border-radius: var(--r-sm);
+}
+
 /* An image is the one attachment that is content rather than a reference: it
    stays visible as a thumbnail, while every other file is named by its
    `@name` token in the body. */

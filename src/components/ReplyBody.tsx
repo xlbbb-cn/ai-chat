@@ -38,6 +38,12 @@ import {
   hideComposerDirectives,
 } from "../utils/messageHighlights";
 import {
+  messageLinkFailedKey,
+  messageLinkFrom,
+  openMessageLink,
+  type MessageLink,
+} from "../utils/messageLink";
+import {
   renderMarkdownBlocksSafe,
   renderPlainText,
   useKatexReady,
@@ -118,6 +124,16 @@ function ReplyBodyInner({
   onDrawings,
 }: ReplyBodyProps) {
   const { t } = useI18n();
+
+  /** Open a reply link; a refused destination is reported, never silent. */
+  function followLink(link: MessageLink) {
+    openMessageLink(link).catch((error) => {
+      onNotice?.(
+        t(messageLinkFailedKey(link), { error: String(error) }),
+        "warning",
+      );
+    });
+  }
   // The composer's directive tokens the plain body hides (see below).
   const directiveAgents = directiveAgentsProp ?? [];
 
@@ -723,21 +739,35 @@ function ReplyBodyInner({
               onOpenImage(image);
               return;
             }
-            const link = target.closest("a");
+            // A link in the reply: http(s) opens the browser, `file:` opens
+            // the file (or reveals it when its type is not displayable).
+            const link = messageLinkFrom(target);
             if (link) {
               e.preventDefault();
+              followLink(link);
+              return;
             }
           }}
           onKeyDown={(e) => {
             // The image rule gives every picture a tab stop, so it has to
             // answer the keyboard the way the mouse already does.
             if (e.key !== "Enter" && e.key !== " ") return;
-            const image = (e.target as HTMLElement).closest(
+            const target = e.target as HTMLElement;
+            const image = target.closest(
               "img.message-image",
             ) as HTMLImageElement | null;
-            if (!image) return;
-            e.preventDefault();
-            onOpenImage(image);
+            if (image) {
+              e.preventDefault();
+              onOpenImage(image);
+              return;
+            }
+            // A link anchor carries `role="link"` and a tab stop but no
+            // `href`, so Enter/Space are ours to answer too.
+            const link = messageLinkFrom(target);
+            if (link) {
+              e.preventDefault();
+              followLink(link);
+            }
           }}
         />
   );

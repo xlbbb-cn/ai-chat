@@ -1404,6 +1404,26 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                   placeholder={t("settings.system.placeholder")}
                 />
               </div>
+              {/* Opt-in fixed prompt block (prompt.rs): appended right after
+                  the system message on every request, wording follows the
+                  interface language. Part of the form, so "Save Changes" owns
+                  it. */}
+              <label className="settings-checkbox">
+                <input
+                  type="checkbox"
+                  checked={config.accuracy_guidelines ?? false}
+                  onChange={(e) =>
+                    setConfig((prev) => ({
+                      ...prev,
+                      accuracy_guidelines: e.target.checked,
+                    }))
+                  }
+                />
+                <div className="settings-checkbox-copy">
+                  <span>{t("settings.system.accuracyGuidelines")}</span>
+                  <small>{t("settings.system.accuracyGuidelinesHint")}</small>
+                </div>
+              </label>
             </div>
           </section>
 

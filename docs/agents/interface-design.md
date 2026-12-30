@@ -2026,6 +2026,19 @@ This is the one place with a deliberate asymmetry:
   on its tab stop) away in the viewer above. An image attachment in a user turn
   is a `button` with the same behaviour, never a link: `target="_blank"` on a
   `data:` URL is not a picture, it is a stray window.
+- **A link in a reply is an anchor without `href`.** `[text](http(s)…)` and
+  `[text](file:…)` render as `.message-link`: `--c-accent-text` ink, a 1px
+  underline at a 2px offset, `cursor: pointer`, and the standard 1px
+  `--c-accent-text` focus ring. Any other destination (`javascript:`, `mailto:`,
+  a relative path, a bare URL) stays the literal text the model wrote. The
+  anchor carries `role="link"` + `tabindex="0"` and its destination in
+  `data-link-kind` / `data-link-url|path`, never an `href` — the webview cannot
+  navigate on its own (middle click, drag), and the delegated click (or
+  `Enter`/`Space`) asks the Rust opener: http(s) to the browser, `file:`
+  through `open_workspace_target("open")` with a fallback to `"reveal"` for a
+  type outside the displayable list, and a failure as a warning notice
+  (`chat.linkOpenFailed` / `chat.fileLinkOpenFailed`). Both the reply body and
+  the open thinking trace (`ThinkingBlock`) answer it.
 - Code blocks and tables use `--c-surface-2` with 4px radius and `--c-border-s`
   internals. The interaction blocks — thinking, plan/todos, tool rounds and the
   background panel — are the four cards of the assistant flow: each carries its

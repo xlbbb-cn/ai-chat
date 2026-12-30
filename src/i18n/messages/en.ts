@@ -544,6 +544,9 @@ const en = {
     // A file path inside a reply: accent like a mention, click reveals.
     filePathRevealTitle: "Click to reveal this file in the file manager",
     filePathRevealFailed: "Could not reveal this file: {error}",
+    // A markdown link inside a reply: http(s) opens the browser, file: the file.
+    linkOpenFailed: "Could not open this link: {error}",
+    fileLinkOpenFailed: "Could not open this file: {error}",
     // The full-window view of one picture from a reply (ImageLightbox).
     imagePreview: {
       title: "Image",
@@ -921,6 +924,9 @@ const en = {
       subtitle: "Instructions sent at the start of every conversation.",
       content: "Content",
       placeholder: "You are a helpful assistant…",
+      accuracyGuidelines: "Accuracy rules",
+      accuracyGuidelinesHint:
+        "Inject the fixed accuracy-rules prompt right after the system message (follows the interface language). Every request then carries it and spends that context.",
     },
 
     voice: {

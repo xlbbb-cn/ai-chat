@@ -7,6 +7,7 @@ import "katex/dist/katex.min.css";
 import { katexMathPlugin, isKatexReady, onKatexReady } from "./markdownMath";
 import hljs from "./highlight";
 import { escapeHtml } from "./format";
+import { parseMessageLink } from "./messageLink";
 import { useEffect, useState } from "react";
 import { t as text } from "../i18n";
 
@@ -65,7 +66,8 @@ export const TRANSPARENT_PIXEL =
  * Build the reply renderer.
  *
  * Only a reply is markdown: it may draw (fenced code, KaTeX, a remote image
- * inside the safe source list). What the user typed is not markdown at all —
+ * inside the safe source list, a link from `messageLink.ts`). What the user
+ * typed is not markdown at all —
  * see `renderPlainText` — so `**bold**`, `# heading` or `![a](b)` stay exactly
  * those characters in the user's own bubble. Raw HTML is off in both cases.
  */
@@ -100,11 +102,31 @@ export function createMarkdown(): MarkdownIt {
     `;
   };
 
-  // Remove markdown link parsing entirely ([text](url), autolink) and strip any
-  // fallback anchor tokens.
-  instance.disable(["link", "autolink"]);
-  instance.renderer.rules.link_open = () => "<span>";
-  instance.renderer.rules.link_close = () => "</span>";
+  // Links are only the two destinations `messageLink.ts` accepts: an http(s)
+  // address or a `file:` path. `validateLink` is markdown-it's own gate — a
+  // destination it refuses never becomes a link token, so `[x](javascript:…)`
+  // or a relative `[x](./a)` stays the literal text the model wrote. The
+  // anchor carries no `href`: the webview must never navigate on its own
+  // (middle click, drag), and a click is answered by the delegated handler
+  // that asks the Rust opener, which re-checks the destination.
+  // Autolinking stays off: only `[text](url)` is a link, never a bare URL.
+  instance.validateLink = (url) => parseMessageLink(url) !== null;
+  instance.renderer.rules.link_open = (tokens, idx, options, _env, self) => {
+    const token = tokens[idx];
+    const link = parseMessageLink(token.attrGet("href") ?? "");
+    if (!link) return "<a>";
+    token.attrs = [
+      ["class", "message-link"],
+      ["role", "link"],
+      ["tabindex", "0"],
+      ["data-link-kind", link.kind],
+      link.kind === "web"
+        ? ["data-link-url", link.url]
+        : ["data-link-path", link.path],
+    ];
+    return self.renderToken(tokens, idx, options);
+  };
+  instance.renderer.rules.link_close = () => "</a>";
 
   // `image` is the one markdown rule that emits a live element from text, so
   // its source is vetted here instead of relying on link validation. A source

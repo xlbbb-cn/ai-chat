@@ -659,6 +659,13 @@ pub struct AppConfig {
     pub providers: Vec<ProviderProfile>,
     #[serde(default)]
     pub system_message: String,
+    /// "Accuracy rules" (Settings → System, off by default): the fixed prompt
+    /// block about evidence, data, citations and open items, appended right
+    /// after `system_message` on every request. The wording lives in
+    /// `prompt.rs::accuracy_guidelines_block` and follows the interface
+    /// language; this flag only lets it in, so off pushes zero bytes.
+    #[serde(default)]
+    pub accuracy_guidelines: bool,
     /// Human-tone layer ("voice", Settings → System). Appended to the END of
     /// the system prompt: it renders from config only, so the byte-identical
     /// prefix every turn needs survives, and instructions closest to the
@@ -915,6 +922,7 @@ impl Default for AppConfig {
             model_providers: HashMap::new(),
             providers: Vec::new(),
             system_message: String::new(),
+            accuracy_guidelines: false,
             voice: VoiceConfig::default(),
             voice_input: VoiceInputConfig::default(),
             selected_tools: vec![],
@@ -1339,6 +1347,9 @@ mod tests {
         )
         .expect("a config without `voice_input` still parses");
         assert!(legacy.voice_input.enabled);
+        // "Accuracy rules" is opt-in: an old config.json without the field
+        // parses as off, so no block rides in the request.
+        assert!(!legacy.accuracy_guidelines);
         assert_eq!(legacy.voice_input.engine, "local");
         assert_eq!(legacy.voice_input.language, "auto");
         assert!(legacy.voice_input.use_itn);

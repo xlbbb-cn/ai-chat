@@ -493,6 +493,9 @@ const zhCN: Messages = {
     // 回复正文中的文件路径：与 @mention 同色强调，点击在文件管理器中定位。
     filePathRevealTitle: "点击在文件管理器中定位此文件",
     filePathRevealFailed: "无法定位此文件：{error}",
+    // 回复正文里的 markdown 链接：http(s) 开浏览器，file: 打开文件。
+    linkOpenFailed: "无法打开此链接：{error}",
+    fileLinkOpenFailed: "无法打开此文件：{error}",
     // 回复中图片的全窗查看（ImageLightbox）。
     imagePreview: {
       title: "图片",
@@ -832,6 +835,9 @@ const zhCN: Messages = {
       subtitle: "每次对话开始时发给模型的说明。",
       content: "内容",
       placeholder: "你是一个乐于助人的助手…",
+      accuracyGuidelines: "准确性准则",
+      accuracyGuidelinesHint:
+        "在系统消息之后注入固定的「准确性准则」提示词（随界面语言切换中英文）。开启后每条请求都会带上，占用相应上下文。",
     },
 
     voice: {
