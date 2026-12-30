@@ -1367,20 +1367,22 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
                   </button>
                 </div>
               </div>
-            </div>
-          </section>
 
-          <section id="settings-section-security" className="settings-section">
-            <div className="settings-section-head">
-              <h3>{t("settings.security.title")}</h3>
-              <p>{t("settings.security.subtitle")}</p>
-            </div>
-            <div className="settings-section-body">
-              <SecurityCheckCard
-                config={config}
-                onChange={setConfig}
-                sessionId={sessionId}
-              />
+              <div className="settings-divider" />
+
+              <div className="settings-subsection">
+                <div className="settings-subsection-head">
+                  <h4>{t("settings.security.title")}</h4>
+                  <p>{t("settings.security.subtitle")}</p>
+                </div>
+                <div className="settings-subsection-body">
+                  <SecurityCheckCard
+                    config={config}
+                    onChange={setConfig}
+                    sessionId={sessionId}
+                  />
+                </div>
+              </div>
             </div>
           </section>
 
@@ -1694,8 +1696,8 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
               }}
             >
               <div>
-                <h3>{t("settings.advanced.title")}</h3>
-                <p>{t("settings.advanced.subtitle")}</p>
+                <h3>{t("settings.advanced.groupTitle")}</h3>
+                <p>{t("settings.advanced.groupSubtitle")}</p>
               </div>
               <span className={`settings-toggle-icon ${advancedOpen ? "open" : ""}`}>
                 <FontAwesomeIcon icon={faCaretDown} />
@@ -1704,825 +1706,858 @@ export function SettingsPanel({ onClose, onConfigSaved, onThemePreview, onPalett
 
             {advancedOpen && (
               <div className="settings-section-body">
-                <div className="settings-field-grid settings-field-grid-3">
-                  <label className="settings-field-row settings-field-row-stacked">
-                    <span className="settings-field-label">{t("settings.advanced.temperature")}</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={2}
-                      step={0.05}
-                      value={config.model_settings?.temperature ?? ""}
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        setConfig((prev) => ({
-                          ...prev,
-                          model_settings: updateModelSettings(prev.model_settings, {
-                            temperature: v === "" ? undefined : parseFloat(v),
-                          }),
-                        }));
-                      }}
-                      placeholder={t("settings.advanced.placeholderDefault")}
-                    />
-                  </label>
-
-                  <label className="settings-field-row settings-field-row-stacked">
-                    <span className="settings-field-label">{t("settings.advanced.topP")}</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={config.model_settings?.top_p ?? ""}
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        setConfig((prev) => ({
-                          ...prev,
-                          model_settings: updateModelSettings(prev.model_settings, {
-                            top_p: v === "" ? undefined : parseFloat(v),
-                          }),
-                        }));
-                      }}
-                      placeholder={t("settings.advanced.placeholderDefault")}
-                    />
-                  </label>
-
-                  <label className="settings-field-row settings-field-row-stacked">
-                    <span className="settings-field-label">{t("settings.advanced.maxCompletionTokens")}</span>
-                    <input
-                      type="number"
-                      min={1}
-                      step={1}
-                      value={config.model_settings?.max_complete_tokens ?? ""}
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        setConfig((prev) => ({
-                          ...prev,
-                          model_settings: updateModelSettings(prev.model_settings, {
-                            max_complete_tokens: v === "" ? undefined : Math.max(1, Math.floor(Number(v))),
-                          }),
-                        }));
-                      }}
-                      placeholder={t("settings.advanced.placeholderDefaultLimit")}
-                    />
-                  </label>
-                </div>
-
-                <div className="settings-divider" />
-
-                <div className="settings-field-grid settings-field-grid-3">
-                  <label className="settings-field-row settings-field-row-stacked">
-                    <span className="settings-field-label">{t("settings.advanced.maxRounds")}</span>
-                    <input
-                      type="number"
-                      min={0}
-                      step={1}
-                      value={config.main_agent_max_rounds ?? ""}
-                      onChange={(e) =>
-                        setConfig((prev) => ({
-                          ...prev,
-                          main_agent_max_rounds: parseLimitInput(e.target.value),
-                        }))
-                      }
-                      placeholder="0"
-                    />
-                    <small className="settings-field-hint">
-                      {t("settings.advanced.maxRoundsHint")}
-                    </small>
-                  </label>
-
-                  <label className="settings-field-row settings-field-row-stacked">
-                    <span className="settings-field-label">{t("settings.advanced.maxToolCalls")}</span>
-                    <input
-                      type="number"
-                      min={0}
-                      step={1}
-                      value={config.main_agent_max_tool_calls ?? ""}
-                      onChange={(e) =>
-                        setConfig((prev) => ({
-                          ...prev,
-                          main_agent_max_tool_calls: parseLimitInput(e.target.value),
-                        }))
-                      }
-                      placeholder="0"
-                    />
-                    <small className="settings-field-hint">
-                      {t("settings.advanced.maxToolCallsHint")}
-                    </small>
-                  </label>
-
-                  <label className="settings-field-row settings-field-row-stacked">
-                    <span className="settings-field-label">{t("settings.advanced.maxConcurrentTurns")}</span>
-                    <input
-                      type="number"
-                      min={0}
-                      step={1}
-                      value={config.max_concurrent_turns ?? ""}
-                      onChange={(e) =>
-                        setConfig((prev) => ({
-                          ...prev,
-                          max_concurrent_turns: parseLimitInput(e.target.value),
-                        }))
-                      }
-                      placeholder="0"
-                    />
-                    <small className="settings-field-hint">
-                      {t("settings.advanced.maxConcurrentTurnsHint")}
-                    </small>
-                  </label>
-                </div>
-
-                <div className="settings-field-grid settings-field-grid-3">
-                  <label className="settings-field-row settings-field-row-stacked">
-                    <span className="settings-field-label">{t("settings.advanced.toolFailureLimit")}</span>
-                    <input
-                      type="number"
-                      min={0}
-                      step={1}
-                      value={config.tool_failure_limit ?? ""}
-                      onChange={(e) =>
-                        setConfig((prev) => ({
-                          ...prev,
-                          tool_failure_limit: parseLimitInput(e.target.value),
-                        }))
-                      }
-                      placeholder="0"
-                    />
-                    <small className="settings-field-hint">
-                      {t("settings.advanced.toolFailureLimitHint")}
-                    </small>
-                  </label>
-
-                  <label className="settings-field-row settings-field-row-stacked">
-                    <span className="settings-field-label">{t("settings.advanced.mcpDescriptionMaxChars")}</span>
-                    <input
-                      type="number"
-                      min={0}
-                      step={1}
-                      value={config.mcp_description_max_chars ?? ""}
-                      onChange={(e) =>
-                        setConfig((prev) => ({
-                          ...prev,
-                          mcp_description_max_chars: parseLimitInput(e.target.value) ?? null,
-                        }))
-                      }
-                      placeholder="400"
-                    />
-                    <small className="settings-field-hint">
-                      {t("settings.advanced.mcpDescriptionMaxCharsHint")}
-                    </small>
-                  </label>
-
-                  <label className="settings-field-row settings-field-row-stacked">
-                    <span className="settings-field-label">
-                      {t("settings.advanced.planDiffContextLines")}
-                    </span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={12}
-                      step={1}
-                      value={config.plan_diff_context_lines ?? ""}
-                      onChange={(e) => {
-                        const parsed = parseLimitInput(e.target.value);
-                        setConfig((prev) => ({
-                          ...prev,
-                          plan_diff_context_lines:
-                            parsed === undefined ? null : Math.min(Math.max(parsed, 1), 12),
-                        }));
-                      }}
-                      placeholder="3"
-                    />
-                    <small className="settings-field-hint">
-                      {t("settings.advanced.planDiffContextLinesHint")}
-                    </small>
-                  </label>
-
-                  <label className="settings-field-row settings-field-row-stacked">
-                    <span className="settings-field-label">
-                      {t("settings.advanced.planFeedbackMaxChars")}
-                    </span>
-                    <input
-                      type="number"
-                      min={0}
-                      step={1}
-                      value={config.plan_feedback_max_chars ?? ""}
-                      onChange={(e) =>
-                        setConfig((prev) => ({
-                          ...prev,
-                          plan_feedback_max_chars: parseLimitInput(e.target.value) ?? null,
-                        }))
-                      }
-                      placeholder="12000"
-                    />
-                    <small className="settings-field-hint">
-                      {t("settings.advanced.planFeedbackMaxCharsHint")}
-                    </small>
-                  </label>
-
-                  <label className="settings-field-row settings-field-row-stacked">
-                    <span className="settings-field-label">{t("settings.advanced.reasoningReplay")}</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={20}
-                      step={1}
-                      value={config.reasoning_replay_keep_rounds ?? ""}
-                      onChange={(e) => {
-                        const parsed = parseLimitInput(e.target.value);
-                        setConfig((prev) => ({
-                          ...prev,
-                          reasoning_replay_keep_rounds:
-                            parsed && parsed > 0 ? Math.min(parsed, 20) : null,
-                        }));
-                      }}
-                      placeholder={t("settings.advanced.reasoningReplayPlaceholder")}
-                    />
-                    <small className="settings-field-hint">
-                      {t("settings.advanced.reasoningReplayHint")}
-                    </small>
-                  </label>
-                </div>
-
-                <label className="settings-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={config.enhanced_figures ?? true}
-                    onChange={(e) =>
-                      setConfig((prev) => ({
-                        ...prev,
-                        enhanced_figures: e.target.checked,
-                      }))
-                    }
-                  />
-                  <div className="settings-checkbox-copy">
-                    <span>{t("settings.advanced.enhancedFigures")}</span>
-                    <small>{t("settings.advanced.enhancedFiguresHint")}</small>
+                <div className="settings-subsection">
+                  <div className="settings-subsection-head">
+                    <h4>{t("settings.advanced.title")}</h4>
+                    <p>{t("settings.advanced.subtitle")}</p>
                   </div>
-                </label>
+                  <div className="settings-subsection-body">
+                    <div className="settings-field-grid settings-field-grid-3">
+                      <label className="settings-field-row settings-field-row-stacked">
+                        <span className="settings-field-label">{t("settings.advanced.temperature")}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={2}
+                          step={0.05}
+                          value={config.model_settings?.temperature ?? ""}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setConfig((prev) => ({
+                              ...prev,
+                              model_settings: updateModelSettings(prev.model_settings, {
+                                temperature: v === "" ? undefined : parseFloat(v),
+                              }),
+                            }));
+                          }}
+                          placeholder={t("settings.advanced.placeholderDefault")}
+                        />
+                      </label>
 
-                <label className="settings-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={config.image_compression_enabled ?? true}
-                    onChange={(e) =>
-                      setConfig((prev) => ({
-                        ...prev,
-                        image_compression_enabled: e.target.checked,
-                      }))
-                    }
-                  />
-                  <div className="settings-checkbox-copy">
-                    <span>{t("settings.advanced.imageCompression")}</span>
-                    <small>{t("settings.advanced.imageCompressionHint")}</small>
-                  </div>
-                </label>
+                      <label className="settings-field-row settings-field-row-stacked">
+                        <span className="settings-field-label">{t("settings.advanced.topP")}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={config.model_settings?.top_p ?? ""}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setConfig((prev) => ({
+                              ...prev,
+                              model_settings: updateModelSettings(prev.model_settings, {
+                                top_p: v === "" ? undefined : parseFloat(v),
+                              }),
+                            }));
+                          }}
+                          placeholder={t("settings.advanced.placeholderDefault")}
+                        />
+                      </label>
 
-                <div className="settings-field-grid">
-                  <label className="settings-field-row settings-field-row-stacked">
-                    <span className="settings-field-label">{t("settings.advanced.imageQuality")}</span>
-                    <input
-                      type="number"
-                      min={40}
-                      max={95}
-                      step={1}
-                      disabled={config.image_compression_enabled === false}
-                      value={config.image_compression_quality ?? 88}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        setConfig((prev) => ({
-                          ...prev,
-                          image_compression_quality:
-                            raw === "" ? undefined : Number(raw),
-                        }));
-                      }}
-                    />
-                    <small className="settings-field-hint">
-                      {t("settings.advanced.imageQualityHint")}
-                    </small>
-                  </label>
-                  <label className="settings-field-row settings-field-row-stacked">
-                    <span className="settings-field-label">
-                      {t("settings.advanced.imageMaxDimension")}
-                    </span>
-                    <input
-                      type="number"
-                      min={320}
-                      max={4096}
-                      step={1}
-                      disabled={config.image_compression_enabled === false}
-                      value={config.image_compression_max_dimension ?? 1600}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        setConfig((prev) => ({
-                          ...prev,
-                          image_compression_max_dimension:
-                            raw === "" ? undefined : Number(raw),
-                        }));
-                      }}
-                    />
-                    <small className="settings-field-hint">
-                      {t("settings.advanced.imageMaxDimensionHint")}
-                    </small>
-                  </label>
-                </div>
-
-                <label className="settings-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={config.pin_model ?? false}
-                    onChange={(e) =>
-                      setConfig((prev) => ({
-                        ...prev,
-                        pin_model: e.target.checked,
-                      }))
-                    }
-                  />
-                  <div className="settings-checkbox-copy">
-                    <span>{t("settings.advanced.pinModel")}</span>
-                    <small>{t("settings.advanced.pinModelHint")}</small>
-                  </div>
-                </label>
-
-                <label className="settings-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={config.memory_hint ?? true}
-                    onChange={(e) =>
-                      setConfig((prev) => ({
-                        ...prev,
-                        memory_hint: e.target.checked,
-                      }))
-                    }
-                  />
-                  <div className="settings-checkbox-copy">
-                    <span>{t("settings.advanced.memoryHint")}</span>
-                    <small>{t("settings.advanced.memoryHintHint")}</small>
-                  </div>
-                </label>
-                <div className="settings-divider" />
-                {/* Run settings (merged in from their old section):
-                    background tools, notifications, window behavior,
-                    self evolution. */}
-                <label className="settings-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={config.background_tools ?? true}
-                    onChange={(e) =>
-                      setConfig((prev) => ({
-                        ...prev,
-                        background_tools: e.target.checked,
-                      }))
-                    }
-                  />
-                  <div className="settings-checkbox-copy">
-                    <span>{t("settings.run.backgroundTools")}</span>
-                    <small>{t("settings.run.backgroundToolsHint")}</small>
-                  </div>
-                </label>
-                <label className="settings-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={config.notify_when_hidden ?? true}
-                    onChange={(e) =>
-                      setConfig((prev) => ({
-                        ...prev,
-                        notify_when_hidden: e.target.checked,
-                      }))
-                    }
-                  />
-                  <div className="settings-checkbox-copy">
-                    <span>{t("settings.run.allowNotifications")}</span>
-                    <small>{t("settings.run.allowNotificationsHint")}</small>
-                  </div>
-                </label>
-                <label className="settings-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={config.single_instance ?? true}
-                    onChange={(e) =>
-                      setConfig((prev) => ({
-                        ...prev,
-                        single_instance: e.target.checked,
-                      }))
-                    }
-                  />
-                  <div className="settings-checkbox-copy">
-                    <span>{t("settings.run.singleInstance")}</span>
-                    <small>{t("settings.run.singleInstanceHint")}</small>
-                  </div>
-                </label>
-
-                <div className="settings-divider" />
-
-                <label className="settings-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={config.self_evolution_mode ?? false}
-                    onChange={(e) =>
-                      setConfig((prev) => {
-                        const enabled = e.target.checked;
-                        return {
-                          ...prev,
-                          self_evolution_mode: enabled,
-                          selected_tools: withSelfEvolutionTools(
-                            prev.selected_tools,
-                            enabled
-                          ),
-                        };
-                      })
-                    }
-                  />
-                  <div className="settings-checkbox-copy">
-                    <span>{t("settings.run.selfEvolution")}</span>
-                    <small>{t("settings.run.selfEvolutionHint")}</small>
-                  </div>
-                </label>
-
-                <div className="settings-divider" />
-
-                {/* The plugin system is a tool layer, so its switch and its
-                    manager live in the Tools side panel. This line only keeps the
-                    setting findable where it used to sit. */}
-                <small className="settings-field-hint">{t("settings.run.pluginsMoved")}</small>
-              </div>
-            )}
-          </section>
-
-          <section id="settings-section-backup" className="settings-section">
-            <div className="settings-section-head">
-              <h3>{t("settings.backup.title")}</h3>
-              <p>{t("settings.backup.subtitle")}</p>
-            </div>
-            <div className="settings-section-body">
-              <div className="settings-field-grid">
-                <div className="settings-field-row settings-field-row-stacked">
-                  <span className="settings-field-label">{t("settings.backup.target")}</span>
-                  <Dropdown
-                    label={t("settings.backup.target")}
-                    compact
-                    value={backup.target}
-                    onChange={(target) => updateBackup({ target })}
-                    options={[
-                      { value: "local", label: t("settings.backup.targetLocal") },
-                      { value: "webdav", label: t("settings.backup.targetWebDav") },
-                    ]}
-                  />
-                </div>
-                <label className="settings-field-row settings-field-row-stacked">
-                  <span className="settings-field-label">{t("settings.backup.keep")}</span>
-                  <input
-                    type="number"
-                    min={1}
-                    value={backup.keep ?? ""}
-                    onChange={(e) => {
-                      const raw = e.target.value.trim();
-                      const parsed = raw === "" ? null : Math.floor(Number(raw));
-                      updateBackup({
-                        keep: parsed !== null && Number.isFinite(parsed) && parsed > 0 ? parsed : null,
-                      });
-                    }}
-                    placeholder={t("settings.backup.keepHint")}
-                  />
-                </label>
-              </div>
-
-              <label className="settings-field-row settings-field-row-stacked">
-                <span className="settings-field-label">{t("settings.backup.autoHours")}</span>
-                <input
-                  type="number"
-                  min={1}
-                  value={backup.auto_hours ?? ""}
-                  onChange={(e) => {
-                    const raw = e.target.value.trim();
-                    const parsed = raw === "" ? null : Math.floor(Number(raw));
-                    updateBackup({
-                      auto_hours:
-                        parsed !== null && Number.isFinite(parsed) && parsed > 0 ? parsed : null,
-                    });
-                  }}
-                  placeholder={t("settings.backup.autoHoursHint")}
-                />
-                <small className="settings-field-hint">{t("settings.backup.autoHoursHint")}</small>
-                <small className="settings-field-hint">
-                  {autoStatus?.last_attempt_unix
-                    ? autoStatus.last_ok
-                      ? t("settings.backup.autoLast", {
-                          time: new Date(autoStatus.last_attempt_unix * 1000).toLocaleString(),
-                        })
-                      : t("settings.backup.autoLastFailed", {
-                          time: new Date(autoStatus.last_attempt_unix * 1000).toLocaleString(),
-                          error: autoStatus.last_error ?? "",
-                        })
-                    : t("settings.backup.autoNever")}
-                </small>
-              </label>
-
-              {backup.target === "webdav" ? (
-                <>
-                  <label className="settings-field-row settings-field-row-stacked">
-                    <span className="settings-field-label">{t("settings.backup.webdavUrl")}</span>
-                    <input
-                      type="text"
-                      value={webdav.url}
-                      onChange={(e) => updateWebDav({ url: e.target.value })}
-                      placeholder={t("settings.backup.webdavUrlHint")}
-                    />
-                  </label>
-                  <div className="settings-field-grid">
-                    <label className="settings-field-row settings-field-row-stacked">
-                      <span className="settings-field-label">{t("settings.backup.webdavUser")}</span>
-                      <input
-                        type="text"
-                        value={webdav.username}
-                        onChange={(e) => updateWebDav({ username: e.target.value })}
-                      />
-                    </label>
-                    <label className="settings-field-row settings-field-row-stacked">
-                      <span className="settings-field-label">{t("settings.backup.webdavPassword")}</span>
-                      <input
-                        type="password"
-                        value={webdav.password}
-                        onChange={(e) => updateWebDav({ password: e.target.value })}
-                      />
-                    </label>
-                  </div>
-                  <label className="settings-field-row settings-field-row-stacked">
-                    <span className="settings-field-label">{t("settings.backup.webdavDir")}</span>
-                    <input
-                      type="text"
-                      value={webdav.remote_dir}
-                      onChange={(e) => updateWebDav({ remote_dir: e.target.value })}
-                    />
-                  </label>
-                  <label className="settings-checkbox">
-                    <input
-                      type="checkbox"
-                      checked={webdav.allow_insecure_http}
-                      onChange={(e) => updateWebDav({ allow_insecure_http: e.target.checked })}
-                    />
-                    <div className="settings-checkbox-copy">
-                      <span>{t("settings.backup.webdavInsecure")}</span>
-                      <small>{t("settings.backup.webdavInsecureHint")}</small>
+                      <label className="settings-field-row settings-field-row-stacked">
+                        <span className="settings-field-label">{t("settings.advanced.maxCompletionTokens")}</span>
+                        <input
+                          type="number"
+                          min={1}
+                          step={1}
+                          value={config.model_settings?.max_complete_tokens ?? ""}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setConfig((prev) => ({
+                              ...prev,
+                              model_settings: updateModelSettings(prev.model_settings, {
+                                max_complete_tokens: v === "" ? undefined : Math.max(1, Math.floor(Number(v))),
+                              }),
+                            }));
+                          }}
+                          placeholder={t("settings.advanced.placeholderDefaultLimit")}
+                        />
+                      </label>
                     </div>
-                  </label>
-                </>
-              ) : (
-                <>
-                  <label className="settings-field-row settings-field-row-stacked">
-                    <span className="settings-field-label">{t("settings.backup.localDir")}</span>
-                    <input
-                      type="text"
-                      value={backup.local_dir}
-                      onChange={(e) => updateBackup({ local_dir: e.target.value })}
-                      placeholder="<app-data>/backups"
-                    />
-                  </label>
-                  <small className="settings-field-hint">{t("settings.backup.localDirHint")}</small>
-                </>
-              )}
 
-              <div className="settings-backup-actions">
-                <button
-                  type="button"
-                  className="settings-btn"
-                  onClick={() => void handleBackupTest()}
-                  disabled={backupBusy !== ""}
-                >
-                  {backupBusy === "test" ? t("settings.backup.busy") : t("settings.backup.test")}
-                </button>
-                <button
-                  type="button"
-                  className="settings-btn settings-btn-tinted"
-                  onClick={() => void handleBackupNow()}
-                  disabled={backupBusy !== ""}
-                >
-                  {backupBusy === "run" ? t("settings.backup.busy") : t("settings.backup.runNow")}
-                </button>
-                <button
-                  type="button"
-                  className="settings-btn"
-                  onClick={() => void refreshBackupList()}
-                  disabled={backupBusy !== ""}
-                >
-                  {backupBusy === "list" ? t("settings.backup.busy") : t("settings.backup.refresh")}
-                </button>
-              </div>
-              <small className="settings-field-hint">{t("settings.backup.savedHint")}</small>
-              {backupNote && <div className="settings-field-hint">{backupNote}</div>}
-              {backupError && <div className="settings-error">{backupError}</div>}
+                    <div className="settings-divider" />
 
-              <div className="settings-field-row settings-field-row-stacked">
-                <span className="settings-field-label">{t("settings.backup.files")}</span>
-                {backupFiles.length === 0 ? (
-                  <small className="settings-field-hint">{t("settings.backup.noFiles")}</small>
-                ) : (
-                  <ul className="settings-backup-list">
-                    {backupFiles.map((file) => (
-                      <li key={file.key} className="settings-backup-item">
-                        <span className="settings-backup-name">{file.key}</span>
-                        <span className="settings-backup-meta">{formatBytes(file.size)}</span>
+                    <div className="settings-field-grid settings-field-grid-3">
+                      <label className="settings-field-row settings-field-row-stacked">
+                        <span className="settings-field-label">{t("settings.advanced.maxRounds")}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          value={config.main_agent_max_rounds ?? ""}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              main_agent_max_rounds: parseLimitInput(e.target.value),
+                            }))
+                          }
+                          placeholder="0"
+                        />
+                        <small className="settings-field-hint">
+                          {t("settings.advanced.maxRoundsHint")}
+                        </small>
+                      </label>
+
+                      <label className="settings-field-row settings-field-row-stacked">
+                        <span className="settings-field-label">{t("settings.advanced.maxToolCalls")}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          value={config.main_agent_max_tool_calls ?? ""}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              main_agent_max_tool_calls: parseLimitInput(e.target.value),
+                            }))
+                          }
+                          placeholder="0"
+                        />
+                        <small className="settings-field-hint">
+                          {t("settings.advanced.maxToolCallsHint")}
+                        </small>
+                      </label>
+
+                      <label className="settings-field-row settings-field-row-stacked">
+                        <span className="settings-field-label">{t("settings.advanced.maxConcurrentTurns")}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          value={config.max_concurrent_turns ?? ""}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              max_concurrent_turns: parseLimitInput(e.target.value),
+                            }))
+                          }
+                          placeholder="0"
+                        />
+                        <small className="settings-field-hint">
+                          {t("settings.advanced.maxConcurrentTurnsHint")}
+                        </small>
+                      </label>
+                    </div>
+
+                    <div className="settings-field-grid settings-field-grid-3">
+                      <label className="settings-field-row settings-field-row-stacked">
+                        <span className="settings-field-label">{t("settings.advanced.toolFailureLimit")}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          value={config.tool_failure_limit ?? ""}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              tool_failure_limit: parseLimitInput(e.target.value),
+                            }))
+                          }
+                          placeholder="0"
+                        />
+                        <small className="settings-field-hint">
+                          {t("settings.advanced.toolFailureLimitHint")}
+                        </small>
+                      </label>
+
+                      <label className="settings-field-row settings-field-row-stacked">
+                        <span className="settings-field-label">{t("settings.advanced.mcpRequestTimeout")}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={3600}
+                          step={1}
+                          value={config.mcp_request_timeout_secs ?? ""}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              mcp_request_timeout_secs: parseLimitInput(e.target.value) ?? 0,
+                            }))
+                          }
+                          placeholder="120"
+                        />
+                        <small className="settings-field-hint">
+                          {t("settings.advanced.mcpRequestTimeoutHint")}
+                        </small>
+                      </label>
+
+                      <label className="settings-field-row settings-field-row-stacked">
+                        <span className="settings-field-label">{t("settings.advanced.mcpDescriptionMaxChars")}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          value={config.mcp_description_max_chars ?? ""}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              mcp_description_max_chars: parseLimitInput(e.target.value) ?? null,
+                            }))
+                          }
+                          placeholder="400"
+                        />
+                        <small className="settings-field-hint">
+                          {t("settings.advanced.mcpDescriptionMaxCharsHint")}
+                        </small>
+                      </label>
+
+                      <label className="settings-field-row settings-field-row-stacked">
+                        <span className="settings-field-label">
+                          {t("settings.advanced.planDiffContextLines")}
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={12}
+                          step={1}
+                          value={config.plan_diff_context_lines ?? ""}
+                          onChange={(e) => {
+                            const parsed = parseLimitInput(e.target.value);
+                            setConfig((prev) => ({
+                              ...prev,
+                              plan_diff_context_lines:
+                                parsed === undefined ? null : Math.min(Math.max(parsed, 1), 12),
+                            }));
+                          }}
+                          placeholder="3"
+                        />
+                        <small className="settings-field-hint">
+                          {t("settings.advanced.planDiffContextLinesHint")}
+                        </small>
+                      </label>
+
+                      <label className="settings-field-row settings-field-row-stacked">
+                        <span className="settings-field-label">
+                          {t("settings.advanced.planFeedbackMaxChars")}
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          value={config.plan_feedback_max_chars ?? ""}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              plan_feedback_max_chars: parseLimitInput(e.target.value) ?? null,
+                            }))
+                          }
+                          placeholder="12000"
+                        />
+                        <small className="settings-field-hint">
+                          {t("settings.advanced.planFeedbackMaxCharsHint")}
+                        </small>
+                      </label>
+
+                      <label className="settings-field-row settings-field-row-stacked">
+                        <span className="settings-field-label">{t("settings.advanced.reasoningReplay")}</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={20}
+                          step={1}
+                          value={config.reasoning_replay_keep_rounds ?? ""}
+                          onChange={(e) => {
+                            const parsed = parseLimitInput(e.target.value);
+                            setConfig((prev) => ({
+                              ...prev,
+                              reasoning_replay_keep_rounds:
+                                parsed && parsed > 0 ? Math.min(parsed, 20) : null,
+                            }));
+                          }}
+                          placeholder={t("settings.advanced.reasoningReplayPlaceholder")}
+                        />
+                        <small className="settings-field-hint">
+                          {t("settings.advanced.reasoningReplayHint")}
+                        </small>
+                      </label>
+                    </div>
+
+                    <label className="settings-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={config.enhanced_figures ?? true}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            enhanced_figures: e.target.checked,
+                          }))
+                        }
+                      />
+                      <div className="settings-checkbox-copy">
+                        <span>{t("settings.advanced.enhancedFigures")}</span>
+                        <small>{t("settings.advanced.enhancedFiguresHint")}</small>
+                      </div>
+                    </label>
+
+                    <label className="settings-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={config.image_compression_enabled ?? true}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            image_compression_enabled: e.target.checked,
+                          }))
+                        }
+                      />
+                      <div className="settings-checkbox-copy">
+                        <span>{t("settings.advanced.imageCompression")}</span>
+                        <small>{t("settings.advanced.imageCompressionHint")}</small>
+                      </div>
+                    </label>
+
+                    <div className="settings-field-grid">
+                      <label className="settings-field-row settings-field-row-stacked">
+                        <span className="settings-field-label">{t("settings.advanced.imageQuality")}</span>
+                        <input
+                          type="number"
+                          min={40}
+                          max={95}
+                          step={1}
+                          disabled={config.image_compression_enabled === false}
+                          value={config.image_compression_quality ?? 88}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setConfig((prev) => ({
+                              ...prev,
+                              image_compression_quality:
+                                raw === "" ? undefined : Number(raw),
+                            }));
+                          }}
+                        />
+                        <small className="settings-field-hint">
+                          {t("settings.advanced.imageQualityHint")}
+                        </small>
+                      </label>
+                      <label className="settings-field-row settings-field-row-stacked">
+                        <span className="settings-field-label">
+                          {t("settings.advanced.imageMaxDimension")}
+                        </span>
+                        <input
+                          type="number"
+                          min={320}
+                          max={4096}
+                          step={1}
+                          disabled={config.image_compression_enabled === false}
+                          value={config.image_compression_max_dimension ?? 1600}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setConfig((prev) => ({
+                              ...prev,
+                              image_compression_max_dimension:
+                                raw === "" ? undefined : Number(raw),
+                            }));
+                          }}
+                        />
+                        <small className="settings-field-hint">
+                          {t("settings.advanced.imageMaxDimensionHint")}
+                        </small>
+                      </label>
+                    </div>
+
+                    <label className="settings-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={config.pin_model ?? false}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            pin_model: e.target.checked,
+                          }))
+                        }
+                      />
+                      <div className="settings-checkbox-copy">
+                        <span>{t("settings.advanced.pinModel")}</span>
+                        <small>{t("settings.advanced.pinModelHint")}</small>
+                      </div>
+                    </label>
+
+                    <label className="settings-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={config.memory_hint ?? true}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            memory_hint: e.target.checked,
+                          }))
+                        }
+                      />
+                      <div className="settings-checkbox-copy">
+                        <span>{t("settings.advanced.memoryHint")}</span>
+                        <small>{t("settings.advanced.memoryHintHint")}</small>
+                      </div>
+                    </label>
+                    <div className="settings-divider" />
+                    {/* Run settings (merged in from their old section):
+                        background tools, notifications, window behavior,
+                        self evolution. */}
+                    <label className="settings-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={config.background_tools ?? true}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            background_tools: e.target.checked,
+                          }))
+                        }
+                      />
+                      <div className="settings-checkbox-copy">
+                        <span>{t("settings.run.backgroundTools")}</span>
+                        <small>{t("settings.run.backgroundToolsHint")}</small>
+                      </div>
+                    </label>
+                    <label className="settings-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={config.notify_when_hidden ?? true}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            notify_when_hidden: e.target.checked,
+                          }))
+                        }
+                      />
+                      <div className="settings-checkbox-copy">
+                        <span>{t("settings.run.allowNotifications")}</span>
+                        <small>{t("settings.run.allowNotificationsHint")}</small>
+                      </div>
+                    </label>
+                    <label className="settings-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={config.single_instance ?? true}
+                        onChange={(e) =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            single_instance: e.target.checked,
+                          }))
+                        }
+                      />
+                      <div className="settings-checkbox-copy">
+                        <span>{t("settings.run.singleInstance")}</span>
+                        <small>{t("settings.run.singleInstanceHint")}</small>
+                      </div>
+                    </label>
+
+                    <div className="settings-divider" />
+
+                    <label className="settings-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={config.self_evolution_mode ?? false}
+                        onChange={(e) =>
+                          setConfig((prev) => {
+                            const enabled = e.target.checked;
+                            return {
+                              ...prev,
+                              self_evolution_mode: enabled,
+                              selected_tools: withSelfEvolutionTools(
+                                prev.selected_tools,
+                                enabled
+                              ),
+                            };
+                          })
+                        }
+                      />
+                      <div className="settings-checkbox-copy">
+                        <span>{t("settings.run.selfEvolution")}</span>
+                        <small>{t("settings.run.selfEvolutionHint")}</small>
+                      </div>
+                    </label>
+
+                    <div className="settings-divider" />
+
+                    {/* The plugin system is a tool layer, so its switch and its
+                        manager live in the Tools side panel. This line only keeps the
+                        setting findable where it used to sit. */}
+                    <small className="settings-field-hint">{t("settings.run.pluginsMoved")}</small>
+                  </div>
+                </div>
+
+                <div className="settings-divider" />
+
+                <div className="settings-subsection">
+                  <div className="settings-subsection-head">
+                    <h4>{t("settings.backup.title")}</h4>
+                    <p>{t("settings.backup.subtitle")}</p>
+                  </div>
+                  <div className="settings-subsection-body">
+                    <div className="settings-field-grid">
+                      <div className="settings-field-row settings-field-row-stacked">
+                        <span className="settings-field-label">{t("settings.backup.target")}</span>
+                        <Dropdown
+                          label={t("settings.backup.target")}
+                          compact
+                          value={backup.target}
+                          onChange={(target) => updateBackup({ target })}
+                          options={[
+                            { value: "local", label: t("settings.backup.targetLocal") },
+                            { value: "webdav", label: t("settings.backup.targetWebDav") },
+                          ]}
+                        />
+                      </div>
+                      <label className="settings-field-row settings-field-row-stacked">
+                        <span className="settings-field-label">{t("settings.backup.keep")}</span>
+                        <input
+                          type="number"
+                          min={1}
+                          value={backup.keep ?? ""}
+                          onChange={(e) => {
+                            const raw = e.target.value.trim();
+                            const parsed = raw === "" ? null : Math.floor(Number(raw));
+                            updateBackup({
+                              keep: parsed !== null && Number.isFinite(parsed) && parsed > 0 ? parsed : null,
+                            });
+                          }}
+                          placeholder={t("settings.backup.keepHint")}
+                        />
+                      </label>
+                    </div>
+
+                    <label className="settings-field-row settings-field-row-stacked">
+                      <span className="settings-field-label">{t("settings.backup.autoHours")}</span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={backup.auto_hours ?? ""}
+                        onChange={(e) => {
+                          const raw = e.target.value.trim();
+                          const parsed = raw === "" ? null : Math.floor(Number(raw));
+                          updateBackup({
+                            auto_hours:
+                              parsed !== null && Number.isFinite(parsed) && parsed > 0 ? parsed : null,
+                          });
+                        }}
+                        placeholder={t("settings.backup.autoHoursHint")}
+                      />
+                      <small className="settings-field-hint">{t("settings.backup.autoHoursHint")}</small>
+                      <small className="settings-field-hint">
+                        {autoStatus?.last_attempt_unix
+                          ? autoStatus.last_ok
+                            ? t("settings.backup.autoLast", {
+                                time: new Date(autoStatus.last_attempt_unix * 1000).toLocaleString(),
+                              })
+                            : t("settings.backup.autoLastFailed", {
+                                time: new Date(autoStatus.last_attempt_unix * 1000).toLocaleString(),
+                                error: autoStatus.last_error ?? "",
+                              })
+                          : t("settings.backup.autoNever")}
+                      </small>
+                    </label>
+
+                    {backup.target === "webdav" ? (
+                      <>
+                        <label className="settings-field-row settings-field-row-stacked">
+                          <span className="settings-field-label">{t("settings.backup.webdavUrl")}</span>
+                          <input
+                            type="text"
+                            value={webdav.url}
+                            onChange={(e) => updateWebDav({ url: e.target.value })}
+                            placeholder={t("settings.backup.webdavUrlHint")}
+                          />
+                        </label>
+                        <div className="settings-field-grid">
+                          <label className="settings-field-row settings-field-row-stacked">
+                            <span className="settings-field-label">{t("settings.backup.webdavUser")}</span>
+                            <input
+                              type="text"
+                              value={webdav.username}
+                              onChange={(e) => updateWebDav({ username: e.target.value })}
+                            />
+                          </label>
+                          <label className="settings-field-row settings-field-row-stacked">
+                            <span className="settings-field-label">{t("settings.backup.webdavPassword")}</span>
+                            <input
+                              type="password"
+                              value={webdav.password}
+                              onChange={(e) => updateWebDav({ password: e.target.value })}
+                            />
+                          </label>
+                        </div>
+                        <label className="settings-field-row settings-field-row-stacked">
+                          <span className="settings-field-label">{t("settings.backup.webdavDir")}</span>
+                          <input
+                            type="text"
+                            value={webdav.remote_dir}
+                            onChange={(e) => updateWebDav({ remote_dir: e.target.value })}
+                          />
+                        </label>
+                        <label className="settings-checkbox">
+                          <input
+                            type="checkbox"
+                            checked={webdav.allow_insecure_http}
+                            onChange={(e) => updateWebDav({ allow_insecure_http: e.target.checked })}
+                          />
+                          <div className="settings-checkbox-copy">
+                            <span>{t("settings.backup.webdavInsecure")}</span>
+                            <small>{t("settings.backup.webdavInsecureHint")}</small>
+                          </div>
+                        </label>
+                      </>
+                    ) : (
+                      <>
+                        <label className="settings-field-row settings-field-row-stacked">
+                          <span className="settings-field-label">{t("settings.backup.localDir")}</span>
+                          <input
+                            type="text"
+                            value={backup.local_dir}
+                            onChange={(e) => updateBackup({ local_dir: e.target.value })}
+                            placeholder="<app-data>/backups"
+                          />
+                        </label>
+                        <small className="settings-field-hint">{t("settings.backup.localDirHint")}</small>
+                      </>
+                    )}
+
+                    <div className="settings-backup-actions">
+                      <button
+                        type="button"
+                        className="settings-btn"
+                        onClick={() => void handleBackupTest()}
+                        disabled={backupBusy !== ""}
+                      >
+                        {backupBusy === "test" ? t("settings.backup.busy") : t("settings.backup.test")}
+                      </button>
+                      <button
+                        type="button"
+                        className="settings-btn settings-btn-tinted"
+                        onClick={() => void handleBackupNow()}
+                        disabled={backupBusy !== ""}
+                      >
+                        {backupBusy === "run" ? t("settings.backup.busy") : t("settings.backup.runNow")}
+                      </button>
+                      <button
+                        type="button"
+                        className="settings-btn"
+                        onClick={() => void refreshBackupList()}
+                        disabled={backupBusy !== ""}
+                      >
+                        {backupBusy === "list" ? t("settings.backup.busy") : t("settings.backup.refresh")}
+                      </button>
+                    </div>
+                    <small className="settings-field-hint">{t("settings.backup.savedHint")}</small>
+                    {backupNote && <div className="settings-field-hint">{backupNote}</div>}
+                    {backupError && <div className="settings-error">{backupError}</div>}
+
+                    <div className="settings-field-row settings-field-row-stacked">
+                      <span className="settings-field-label">{t("settings.backup.files")}</span>
+                      {backupFiles.length === 0 ? (
+                        <small className="settings-field-hint">{t("settings.backup.noFiles")}</small>
+                      ) : (
+                        <ul className="settings-backup-list">
+                          {backupFiles.map((file) => (
+                            <li key={file.key} className="settings-backup-item">
+                              <span className="settings-backup-name">{file.key}</span>
+                              <span className="settings-backup-meta">{formatBytes(file.size)}</span>
+                              <button
+                                type="button"
+                                className="settings-btn"
+                                onClick={() => void handleBackupRestore(file.key)}
+                                disabled={backupBusy !== ""}
+                              >
+                                {t("settings.backup.restore")}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="settings-divider" />
+
+                <div className="settings-subsection">
+                  <div className="settings-subsection-head">
+                    <h4>{t("settings.debug.title")}</h4>
+                    <p>{t("settings.debug.subtitle")}</p>
+                  </div>
+                  <div className="settings-subsection-body">
+                    {/* A release build writes no log lines at all (logger.rs), so
+                        the switch only exists where it can do something. */}
+                    {debugBuild && (
+                      <label className="settings-field-row settings-field-row-stacked">
+                        <span className="settings-field-label">{t("settings.debug.loggerOutput")}</span>
+                        <Dropdown
+                          label={t("settings.debug.loggerOutput")}
+                          compact
+                          value={config.logger_output ?? "file"}
+                          onChange={(logger_output) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              logger_output: logger_output as "file" | "println",
+                            }))
+                          }
+                          options={[
+                            { value: "file", label: t("settings.debug.loggerFile") },
+                            { value: "println", label: t("settings.debug.loggerPrintln") },
+                          ]}
+                        />
+                        <small className="settings-field-hint">
+                          {t("settings.debug.loggerOutputHint")}
+                        </small>
+                      </label>
+                    )}
+                    <label className="settings-field-row settings-field-row-stacked">
+                      <span className="settings-field-label">{t("settings.debug.retention")}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={3650}
+                        step={1}
+                        value={config.log_retention_days ?? 90}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setConfig((prev) => ({
+                            ...prev,
+                            log_retention_days: v === "" ? 90 : Math.max(0, Math.floor(Number(v)) || 0),
+                          }));
+                        }}
+                      />
+                      <small className="settings-field-hint">
+                        {t("settings.debug.retentionHint")}
+                      </small>
+                    </label>
+
+                    <label className="settings-field-row settings-field-row-stacked">
+                      <span className="settings-field-label">
+                        {t("settings.debug.payloadRetention")}
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={3650}
+                        step={1}
+                        value={config.log_payload_retention_days ?? 14}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setConfig((prev) => ({
+                            ...prev,
+                            log_payload_retention_days:
+                              v === "" ? 14 : Math.max(0, Math.floor(Number(v)) || 0),
+                          }));
+                        }}
+                      />
+                      <small className="settings-field-hint">
+                        {t("settings.debug.payloadRetentionHint")}
+                      </small>
+                    </label>
+
+                    <div className="settings-divider" />
+
+                    {/* Sits with the other "what gets written" knobs: the switch
+                        decides whether the Monitor has anything to show at all, and
+                        the maintenance buttons share its row. They must stay outside
+                        the <label>: a click inside it would toggle the checkbox. */}
+                    <div className="settings-field-row settings-maintenance-row">
+                      <label className="settings-checkbox settings-maintenance-toggle">
+                        <input
+                          type="checkbox"
+                          checked={!!config.log_interactions}
+                          onChange={(event) => void handleLogInteractionsChange(event.target.checked)}
+                        />
+                        <div className="settings-checkbox-copy">
+                          <span>{t("settings.debug.logInteractions")}</span>
+                          <small>{t("settings.debug.logInteractionsHint")}</small>
+                        </div>
+                      </label>
+                      <div className="settings-action-group">
                         <button
                           type="button"
                           className="settings-btn"
-                          onClick={() => void handleBackupRestore(file.key)}
-                          disabled={backupBusy !== ""}
+                          onClick={() => void handleClearLogs()}
+                          disabled={dbMaintenance !== "idle" || turnActive}
+                          aria-busy={dbMaintenance === "clearing"}
+                          title={
+                            turnActive
+                              ? t("settings.debug.clearTurnActive")
+                              : t("monitor.clearTitle")
+                          }
                         >
-                          {t("settings.backup.restore")}
+                          {t("monitor.clearLogs")}
+                          {dbMaintenance === "clearing" && (
+                            <span className="settings-btn-veil" aria-hidden="true">
+                              <FontAwesomeIcon icon={faSpinner} spin />
+                            </span>
+                          )}
                         </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </div>
-          </section>
+                        <button
+                          type="button"
+                          className="settings-btn"
+                          onClick={() => void handleCompactDatabase()}
+                          disabled={dbMaintenance !== "idle" || turnActive}
+                          aria-busy={dbMaintenance === "compacting"}
+                          title={
+                            turnActive
+                              ? t("settings.debug.compactTurnActive")
+                              : t("monitor.compactTitle")
+                          }
+                        >
+                          {t("monitor.compact")}
+                          {dbMaintenance === "compacting" && (
+                            <span className="settings-btn-veil" aria-hidden="true">
+                              <FontAwesomeIcon icon={faSpinner} spin />
+                            </span>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                    {dbMaintenanceError ? (
+                      <div className="settings-error" role="alert">
+                        {dbMaintenanceError}
+                      </div>
+                    ) : (
+                      dbMaintenanceStatus && (
+                        <small className="settings-field-hint" role="status">
+                          {dbMaintenanceStatus}
+                        </small>
+                      )
+                    )}
+                    <small className="settings-field-hint">
+                      {t("settings.debug.maintenanceHint")}
+                    </small>
 
-          <section id="settings-section-debug" className="settings-section">
-            <div className="settings-section-head">
-              <h3>{t("settings.debug.title")}</h3>
-              <p>{t("settings.debug.subtitle")}</p>
-            </div>
-            <div className="settings-section-body">
-              {/* A release build writes no log lines at all (logger.rs), so
-                  the switch only exists where it can do something. */}
-              {debugBuild && (
-                <label className="settings-field-row settings-field-row-stacked">
-                  <span className="settings-field-label">{t("settings.debug.loggerOutput")}</span>
-                  <Dropdown
-                    label={t("settings.debug.loggerOutput")}
-                    compact
-                    value={config.logger_output ?? "file"}
-                    onChange={(logger_output) =>
-                      setConfig((prev) => ({
-                        ...prev,
-                        logger_output: logger_output as "file" | "println",
-                      }))
-                    }
-                    options={[
-                      { value: "file", label: t("settings.debug.loggerFile") },
-                      { value: "println", label: t("settings.debug.loggerPrintln") },
-                    ]}
-                  />
-                  <small className="settings-field-hint">
-                    {t("settings.debug.loggerOutputHint")}
-                  </small>
-                </label>
-              )}
-              <label className="settings-field-row settings-field-row-stacked">
-                <span className="settings-field-label">{t("settings.debug.retention")}</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={3650}
-                  step={1}
-                  value={config.log_retention_days ?? 90}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    setConfig((prev) => ({
-                      ...prev,
-                      log_retention_days: v === "" ? 90 : Math.max(0, Math.floor(Number(v)) || 0),
-                    }));
-                  }}
-                />
-                <small className="settings-field-hint">
-                  {t("settings.debug.retentionHint")}
-                </small>
-              </label>
+                    <div className="settings-divider" />
 
-              <label className="settings-field-row settings-field-row-stacked">
-                <span className="settings-field-label">
-                  {t("settings.debug.payloadRetention")}
-                </span>
-                <input
-                  type="number"
-                  min={0}
-                  max={3650}
-                  step={1}
-                  value={config.log_payload_retention_days ?? 14}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    setConfig((prev) => ({
-                      ...prev,
-                      log_payload_retention_days:
-                        v === "" ? 14 : Math.max(0, Math.floor(Number(v)) || 0),
-                    }));
-                  }}
-                />
-                <small className="settings-field-hint">
-                  {t("settings.debug.payloadRetentionHint")}
-                </small>
-              </label>
+                    <div className="settings-field-row settings-field-row-stacked">
+                      <span className="settings-field-label">{t("settings.debug.monitors")}</span>
+                      <small className="settings-field-hint">{t("settings.debug.monitorsHint")}</small>
+                    </div>
 
-              <div className="settings-divider" />
-
-              {/* Sits with the other "what gets written" knobs: the switch
-                  decides whether the Monitor has anything to show at all, and
-                  the maintenance buttons share its row. They must stay outside
-                  the <label>: a click inside it would toggle the checkbox. */}
-              <div className="settings-field-row settings-maintenance-row">
-                <label className="settings-checkbox settings-maintenance-toggle">
-                  <input
-                    type="checkbox"
-                    checked={!!config.log_interactions}
-                    onChange={(event) => void handleLogInteractionsChange(event.target.checked)}
-                  />
-                  <div className="settings-checkbox-copy">
-                    <span>{t("settings.debug.logInteractions")}</span>
-                    <small>{t("settings.debug.logInteractionsHint")}</small>
+                    {/* With recording off the monitor has nothing to read, so its row
+                        is not offered; the hint below says why instead of leaving a
+                        button that opens an empty table. */}
+                    {sessionId && config.log_interactions && (
+                      <div className="settings-field-row">
+                        <span className="settings-field-label">{t("settings.debug.interactionMonitor")}</span>
+                        <button type="button" className="settings-btn" onClick={() => setShowMonitor(true)}>
+                          {t("settings.debug.launchMonitor")}
+                        </button>
+                      </div>
+                    )}
+                    {sessionId && !config.log_interactions && (
+                      <small className="settings-field-hint">
+                        {t("settings.debug.interactionMonitorOff")}
+                      </small>
+                    )}
+                    {config.self_evolution_mode && (
+                      <div className="settings-field-row">
+                        <span className="settings-field-label">{t("settings.debug.evolutionMemory")}</span>
+                        <button type="button" className="settings-btn" onClick={() => setShowMemoryMonitor(true)}>
+                          {t("settings.debug.launchMonitor")}
+                        </button>
+                      </div>
+                    )}
+                    {!sessionId && !config.self_evolution_mode && (
+                      <small className="settings-field-hint">{t("settings.debug.monitorsEmpty")}</small>
+                    )}
                   </div>
-                </label>
-                <div className="settings-action-group">
-                  <button
-                    type="button"
-                    className="settings-btn"
-                    onClick={() => void handleClearLogs()}
-                    disabled={dbMaintenance !== "idle" || turnActive}
-                    aria-busy={dbMaintenance === "clearing"}
-                    title={
-                      turnActive
-                        ? t("settings.debug.clearTurnActive")
-                        : t("monitor.clearTitle")
-                    }
-                  >
-                    {t("monitor.clearLogs")}
-                    {dbMaintenance === "clearing" && (
-                      <span className="settings-btn-veil" aria-hidden="true">
-                        <FontAwesomeIcon icon={faSpinner} spin />
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    className="settings-btn"
-                    onClick={() => void handleCompactDatabase()}
-                    disabled={dbMaintenance !== "idle" || turnActive}
-                    aria-busy={dbMaintenance === "compacting"}
-                    title={
-                      turnActive
-                        ? t("settings.debug.compactTurnActive")
-                        : t("monitor.compactTitle")
-                    }
-                  >
-                    {t("monitor.compact")}
-                    {dbMaintenance === "compacting" && (
-                      <span className="settings-btn-veil" aria-hidden="true">
-                        <FontAwesomeIcon icon={faSpinner} spin />
-                      </span>
-                    )}
-                  </button>
                 </div>
               </div>
-              {dbMaintenanceError ? (
-                <div className="settings-error" role="alert">
-                  {dbMaintenanceError}
-                </div>
-              ) : (
-                dbMaintenanceStatus && (
-                  <small className="settings-field-hint" role="status">
-                    {dbMaintenanceStatus}
-                  </small>
-                )
-              )}
-              <small className="settings-field-hint">
-                {t("settings.debug.maintenanceHint")}
-              </small>
-
-              <div className="settings-divider" />
-
-              <div className="settings-field-row settings-field-row-stacked">
-                <span className="settings-field-label">{t("settings.debug.monitors")}</span>
-                <small className="settings-field-hint">{t("settings.debug.monitorsHint")}</small>
-              </div>
-
-              {/* With recording off the monitor has nothing to read, so its row
-                  is not offered; the hint below says why instead of leaving a
-                  button that opens an empty table. */}
-              {sessionId && config.log_interactions && (
-                <div className="settings-field-row">
-                  <span className="settings-field-label">{t("settings.debug.interactionMonitor")}</span>
-                  <button type="button" className="settings-btn" onClick={() => setShowMonitor(true)}>
-                    {t("settings.debug.launchMonitor")}
-                  </button>
-                </div>
-              )}
-              {sessionId && !config.log_interactions && (
-                <small className="settings-field-hint">
-                  {t("settings.debug.interactionMonitorOff")}
-                </small>
-              )}
-              {config.self_evolution_mode && (
-                <div className="settings-field-row">
-                  <span className="settings-field-label">{t("settings.debug.evolutionMemory")}</span>
-                  <button type="button" className="settings-btn" onClick={() => setShowMemoryMonitor(true)}>
-                    {t("settings.debug.launchMonitor")}
-                  </button>
-                </div>
-              )}
-              {!sessionId && !config.self_evolution_mode && (
-                <small className="settings-field-hint">{t("settings.debug.monitorsEmpty")}</small>
-              )}
-            </div>
+            )}
           </section>
 
           <section id="settings-section-about" className="settings-section">

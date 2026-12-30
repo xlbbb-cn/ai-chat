@@ -588,6 +588,7 @@ fn frontend_user_messages_exclude_backend_notices() {
         format!("{CONTEXT_CONTINUE_MARKER}\ncontinue"),
         format!("{CONTEXT_LENGTH_MARKER}\ncontinue"),
         format!("{CONTEXT_GOAL_MARKER}\ncontinue"),
+        format!("{CONTEXT_FAILURE_MARKER}\ncontinue"),
     ] {
         assert!(
             !is_frontend_user_message(&json!({ "role": "user", "content": notice })),

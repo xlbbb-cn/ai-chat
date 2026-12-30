@@ -1,9 +1,9 @@
-// Child-process execution and output decoding: `run_command`, and the
+// Child-process execution and output decoding: `run_command_timed`, and the
 // Windows code-page aware decoding of child stdout/stderr.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::result::ToolResult;
@@ -204,28 +204,21 @@ fn finish_command(
     cmd.kill_on_drop(true);
 }
 
-pub async fn run_command(
-    cmd_type: String,
-    code: String,
-    cwd: Option<PathBuf>,
-    mounts: Mounts<'_>,
-) -> Result<ToolResult, String> {
-    let decode_hint = decode_hint_for_shell(&cmd_type);
-    let mut cmd = build_command_with_path(&cmd_type, &code, cwd, mounts)?;
-    let output = cmd.output().await.map_err(|e| e.to_string())?;
-    Ok(format_process_output(output, decode_hint))
-}
-
 /// Run a command with a timeout, optionally in a cancellable background-task
 /// mode.
 ///
-/// The foreground path keeps the historical `tokio::time::timeout` wrapper
-/// (dropping the future + `kill_on_drop`). The background path must actually
-/// kill the whole process tree: a `powershell` script routinely spawns
-/// grandchildren, and dropping the future only terminates the direct child on
-/// Windows. It therefore polls the task's cancel flag and calls
-/// `process_guard::kill_process_tree`, which is also what the Stop button and
-/// app exit use.
+/// One runner serves both modes. The child goes into its own process group and
+/// its two pipes are drained by reader tasks, so a timeout (or a background
+/// task's cancel flag) kills the whole process tree through
+/// `process_guard::kill_process_tree` — the same kill the Stop button and app
+/// exit use — and still reports what the command had already printed. A
+/// `bash` / `pwsh` script routinely spawns grandchildren, and dropping a future
+/// only reaches it through `kill_on_drop`, which terminates the direct child
+/// alone.
+///
+/// A timeout result carries the tail of that partial output plus the caller's
+/// `timeout_advice` (what to do next): a bare "timed out" leaves the model
+/// with no data and no way forward, so it tends to wrap the turn up there.
 ///
 /// `mounts` is what `run_shell` passes: the workspace script library plus the
 /// host environment (its `bin/` and the 3.13 venv).
@@ -236,58 +229,45 @@ pub(crate) async fn run_command_timed(
     timeout_secs: u64,
     cancel: Option<Arc<AtomicBool>>,
     mounts: Mounts<'_>,
-) -> ToolResult {
-    match cancel {
-        Some(flag) => {
-            run_command_cancellable(cmd_type, code, cwd, timeout_secs, flag, mounts).await
-        }
-        None => tokio::time::timeout(
-            Duration::from_secs(timeout_secs),
-            run_command(cmd_type, code, cwd, mounts),
-        )
-        .await
-        .unwrap_or_else(|_| {
-            Ok(ToolResult::error(format!(
-                "Command timed out after {} seconds.",
-                timeout_secs
-            )))
-        })
-        .unwrap_or_else(|e| ToolResult::error(format!("Error: {}", e))),
-    }
-}
-
-/// Cancellable, tree-killing variant used by background tasks.
-async fn run_command_cancellable(
-    cmd_type: String,
-    code: String,
-    cwd: Option<PathBuf>,
-    timeout_secs: u64,
-    cancel: Arc<AtomicBool>,
-    mounts: Mounts<'_>,
+    timeout_advice: &str,
 ) -> ToolResult {
     let decode_hint = decode_hint_for_shell(&cmd_type);
     let cmd = match build_command_with_path(&cmd_type, &code, cwd, mounts) {
         Ok(cmd) => cmd,
         Err(err) => return ToolResult::error(format!("Error: {err}")),
     };
-    let label = format!("background {cmd_type} tool");
-    run_prepared_cancellable(cmd, timeout_secs, cancel, decode_hint, label).await
+    let label = format!("{cmd_type} shell command");
+    run_prepared_raced(
+        cmd,
+        timeout_secs,
+        cancel,
+        decode_hint,
+        label,
+        timeout_advice,
+    )
+    .await
 }
 
-/// Shared cancellable runner: spawn the prepared command, then race its output
-/// against the timeout and the task's cancel flag.
-async fn run_prepared_cancellable(
+/// How much of one stream a timed-out command keeps in its result.
+const TIMEOUT_OUTPUT_TAIL_BYTES: usize = 4096;
+
+/// Spawn the prepared command, then race its exit against the timeout and the
+/// optional cancel flag. Both pipes are drained by their own tasks while the
+/// child runs: a full pipe buffer cannot hold it up, and the bytes already
+/// printed are still in the buffers when a kill ends the run.
+async fn run_prepared_raced(
     mut cmd: tokio::process::Command,
     timeout_secs: u64,
-    cancel: Arc<AtomicBool>,
+    cancel: Option<Arc<AtomicBool>>,
     decode_hint: OutputDecodeHint,
     label: String,
+    timeout_advice: &str,
 ) -> ToolResult {
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
 
-    let child = match cmd.spawn() {
+    let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(err) => return ToolResult::error(format!("Error: failed to start command: {err}")),
     };
@@ -296,43 +276,189 @@ async fn run_prepared_cancellable(
     // a crash must not leave the child running.
     let tracked = crate::process_guard::track_child(&child, label);
 
-    // `wait_with_output` drains both pipes concurrently and reaps the child.
-    // The select below only decides whether to kill it first; the inner task
-    // stays responsible for the actual wait, so a kill cannot deadlock on a
-    // full pipe buffer.
+    let stdout_buf: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+    let stderr_buf: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+    let stdout_reader = child
+        .stdout
+        .take()
+        .map(|pipe| tokio::spawn(pump_output(pipe, stdout_buf.clone())));
+    let stderr_reader = child
+        .stderr
+        .take()
+        .map(|pipe| tokio::spawn(pump_output(pipe, stderr_buf.clone())));
+
+    // Reaping stays in its own task; the select below only decides whether to
+    // kill the tree first.
     let (tx, rx) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
-        let outcome = child.wait_with_output().await;
-        let _ = tx.send(outcome);
+        let _ = tx.send(child.wait().await);
     });
 
-    let outcome = tokio::select! {
-        received = rx => Some(received.ok().and_then(|res| res.ok())),
-        _ = tokio::time::sleep(Duration::from_secs(timeout_secs)) => {
-            crate::process_guard::kill_process_tree(pid);
-            None
-        }
-        _ = wait_cancelled(&cancel) => {
-            crate::process_guard::kill_process_tree(pid);
-            None
+    enum End {
+        Exited(std::io::Result<std::process::ExitStatus>),
+        /// The wait task went away without an answer.
+        Lost,
+        TimedOut,
+        Cancelled,
+    }
+    let interrupted = async {
+        match cancel.as_ref() {
+            Some(flag) => wait_cancelled(flag).await,
+            None => std::future::pending::<()>().await,
         }
     };
-    drop(tracked);
+    tokio::pin!(interrupted);
+    let end = tokio::select! {
+        received = rx => match received {
+            Ok(status) => End::Exited(status),
+            Err(_) => End::Lost,
+        },
+        _ = tokio::time::sleep(Duration::from_secs(timeout_secs)) => End::TimedOut,
+        _ = &mut interrupted => End::Cancelled,
+    };
 
-    match outcome {
-        Some(Some(output)) => format_process_output(output, decode_hint),
-        Some(None) => ToolResult::error(
-            "Error: the command could not be awaited (process handle lost).".to_string(),
-        ),
-        None if cancel.load(Ordering::SeqCst) => {
+    match end {
+        End::Exited(Ok(status)) => {
+            // The child is reaped, so both pipes reach EOF and the readers
+            // finish: joining them collects everything it ever printed.
+            drain_output((stdout_reader, stderr_reader)).await;
+            drop(tracked);
+            format_process_output(
+                std::process::Output {
+                    status,
+                    stdout: buffer_bytes(&stdout_buf),
+                    stderr: buffer_bytes(&stderr_buf),
+                },
+                decode_hint,
+            )
+        }
+        End::Exited(Err(_)) | End::Lost => {
+            drop(tracked);
+            ToolResult::error(
+                "Error: the command could not be awaited (process handle lost).".to_string(),
+            )
+        }
+        End::TimedOut => {
+            crate::process_guard::kill_process_tree(pid);
+            drain_output_within((stdout_reader, stderr_reader)).await;
+            drop(tracked);
+            timed_out_result(
+                timeout_secs,
+                &tail_bytes(&stdout_buf, TIMEOUT_OUTPUT_TAIL_BYTES),
+                &tail_bytes(&stderr_buf, TIMEOUT_OUTPUT_TAIL_BYTES),
+                decode_hint,
+                timeout_advice,
+            )
+        }
+        End::Cancelled => {
+            crate::process_guard::kill_process_tree(pid);
+            drain_output_within((stdout_reader, stderr_reader)).await;
+            drop(tracked);
             ToolResult::error(
                 "Error: Background task cancelled — the process tree was terminated.".to_string(),
             )
         }
-        None => ToolResult::error(format!(
-            "Command timed out after {timeout_secs} seconds."
-        )),
     }
+}
+
+/// Read a child pipe to EOF, appending every chunk to `sink`.
+async fn pump_output<R>(mut pipe: R, sink: Arc<Mutex<Vec<u8>>>)
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    use tokio::io::AsyncReadExt;
+    let mut chunk = [0u8; 8192];
+    loop {
+        match pipe.read(&mut chunk).await {
+            Ok(0) | Err(_) => return,
+            Ok(read) => {
+                if let Ok(mut buf) = sink.lock() {
+                    buf.extend_from_slice(&chunk[..read]);
+                }
+            }
+        }
+    }
+}
+
+type OutputReaders = (
+    Option<tokio::task::JoinHandle<()>>,
+    Option<tokio::task::JoinHandle<()>>,
+);
+
+/// Wait for both pipe readers to reach EOF.
+async fn drain_output(readers: OutputReaders) {
+    if let Some(reader) = readers.0 {
+        let _ = reader.await;
+    }
+    if let Some(reader) = readers.1 {
+        let _ = reader.await;
+    }
+}
+
+/// After a kill, give the readers a moment to reach EOF so what was printed
+/// just before the kill lands in the buffers — but never hold the result on a
+/// pipe a killed process left open.
+async fn drain_output_within(readers: OutputReaders) {
+    let _ = tokio::time::timeout(Duration::from_millis(500), drain_output(readers)).await;
+}
+
+fn buffer_bytes(buf: &Arc<Mutex<Vec<u8>>>) -> Vec<u8> {
+    buf.lock().map(|buf| buf.clone()).unwrap_or_default()
+}
+
+/// The last `max` bytes of a buffer, and whether the head was cut off (a cut
+/// can land mid-character; the lossy decode turns that into one replacement
+/// character, which `tail_text` trims).
+fn tail_bytes(buf: &Arc<Mutex<Vec<u8>>>, max: usize) -> (Vec<u8>, bool) {
+    let Ok(buf) = buf.lock() else {
+        return (Vec::new(), false);
+    };
+    let start = buf.len().saturating_sub(max);
+    (buf[start..].to_vec(), start > 0)
+}
+
+fn tail_text(tail: &(Vec<u8>, bool), hint: OutputDecodeHint) -> String {
+    let text = decode_process_bytes(&tail.0, hint);
+    if tail.1 {
+        text.trim_start_matches('\u{FFFD}').to_string()
+    } else {
+        text
+    }
+}
+
+/// The result of a run whose tree was killed at the deadline. The first
+/// sentence keeps the wording the background-task status check looks for
+/// (`llm_complete::background` matches "timed out after").
+fn timed_out_result(
+    timeout_secs: u64,
+    stdout: &(Vec<u8>, bool),
+    stderr: &(Vec<u8>, bool),
+    decode_hint: OutputDecodeHint,
+    advice: &str,
+) -> ToolResult {
+    let mut text = format!(
+        "Command timed out after {timeout_secs} seconds — the process tree was terminated."
+    );
+    if !advice.is_empty() {
+        text.push('\n');
+        text.push_str(advice);
+    }
+    let stdout = tail_text(stdout, decode_hint);
+    let stderr = tail_text(stderr, decode_hint);
+    if stdout.is_empty() && stderr.is_empty() {
+        text.push_str("\nIt printed nothing before the timeout.");
+    } else {
+        text.push_str("\nOutput printed before the timeout (tail):");
+        if !stdout.is_empty() {
+            text.push('\n');
+            text.push_str(&stdout);
+        }
+        if !stderr.is_empty() {
+            text.push_str("\nSTDERR:\n");
+            text.push_str(&stderr);
+        }
+    }
+    ToolResult::error(text)
 }
 
 /// Resolve once `flag` is set. Never completes otherwise, so `select!` uses it
@@ -367,13 +493,14 @@ mod tests {
         });
 
         let started = std::time::Instant::now();
-        let output = super::run_command_cancellable(
+        let output = super::run_command_timed(
             "powershell".to_string(),
             "Start-Sleep -Seconds 30".to_string(),
             None,
             60,
-            flag,
+            Some(flag),
             super::Mounts::default(),
+            "",
         )
         .await;
 
@@ -388,5 +515,91 @@ mod tests {
         );
     }
 
+    /// Whether `pid` still answers signals. A zombie still does — the outer
+    /// shell was killed with the tree and the grandchild is reaped by init.
+    #[cfg(unix)]
+    fn process_alive(pid: i32) -> bool {
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    /// A timed-out command returns what it had already printed plus the
+    /// caller's advice: a bare "timed out" leaves the model with no data and
+    /// no way forward, so it wraps the turn up there.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_timed_out_command_reports_its_partial_output_and_advice() {
+        let started = std::time::Instant::now();
+        let output = super::run_command_timed(
+            "bash".to_string(),
+            "printf 'partial-line\\n'; printf 'oops-line\\n' >&2; sleep 30".to_string(),
+            None,
+            6,
+            None,
+            super::Mounts::default(),
+            "ADVICE-MARKER",
+        )
+        .await;
+
+        assert!(output.is_error, "a timeout is an error result");
+        assert!(
+            output.text.contains("Command timed out after 6 seconds"),
+            "unexpected output: {}",
+            output.text
+        );
+        assert!(
+            output.text.contains("partial-line"),
+            "partial stdout missing: {}",
+            output.text
+        );
+        assert!(
+            output.text.contains("oops-line"),
+            "partial stderr missing: {}",
+            output.text
+        );
+        assert!(
+            output.text.contains("ADVICE-MARKER"),
+            "advice missing: {}",
+            output.text
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(20),
+            "the timeout did not interrupt the command"
+        );
+    }
+
+    /// The timeout kills the whole tree, not just the shell. Killing only the
+    /// direct child leaves a grandchild writing to the workspace while the
+    /// model has already been told the command failed.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_timeout_kills_the_whole_process_tree() {
+        let output = super::run_command_timed(
+            "bash".to_string(),
+            "sleep 300 & printf 'grandchild-pid=%s\\n' $!; wait".to_string(),
+            None,
+            4,
+            None,
+            super::Mounts::default(),
+            "",
+        )
+        .await;
+
+        let pid: i32 = output
+            .text
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("grandchild-pid="))
+            .and_then(|raw| raw.trim().parse().ok())
+            .unwrap_or_else(|| panic!("no grandchild pid in output: {}", output.text));
+
+        let mut alive = true;
+        for _ in 0..20 {
+            if !process_alive(pid) {
+                alive = false;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert!(!alive, "the grandchild {pid} survived the timeout");
+    }
 }
 

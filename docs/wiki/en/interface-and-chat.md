@@ -25,7 +25,7 @@ Top toolbar:
 | MCP | MCP server management |
 | Tools | Built-in tool toggles, auto-accept |
 | History | Search, favorite, archive, rename, delete sessions |
-| Settings | Appearance, API & Model, Security, System Message, Humanization & Voice, Advanced & Run, Backup, Debug, About & Updates |
+| Settings | Appearance, API & Model (incl. Security check), System Message, Humanization & Voice, Advanced settings (Advanced & Run, Backup, Debug), About & Updates |
 | More tools (`⋯`) | Appears only while something is folded; the folded card lists exactly what was folded (folded built-in tools / plugin menus) — no repeat of the row, and no History or Settings |
 
 The small number next to a button is the number of enabled items (skills, MCP servers, tools, agents). The side-panel lists share one row language: transparent rows, inset hairlines, a hover fill, relative timestamps, and the orchestration rows folded behind a single disclosure — only **Enable mode** stays visible.

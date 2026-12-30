@@ -713,13 +713,10 @@ const en = {
     sections: {
       appearance: "Appearance",
       api: "API & Model",
-      security: "Security",
       system: "System Message",
       voice: "Humanization & Voice",
-      advanced: "Advanced",
-      debug: "Debug",
+      advanced: "Advanced settings",
       about: "About & Updates",
-      backup: "Backup",
     },
 
     backup: {
@@ -989,6 +986,10 @@ const en = {
     },
 
     advanced: {
+      // The merged group (advanced & run + backup + debug): one heading and
+      // the three sub-blocks under it.
+      groupTitle: "Advanced settings",
+      groupSubtitle: "Run settings, backup and debug.",
       title: "Advanced & Run",
       subtitle:
         "Model sampling and limits, plus how turns run: background tools, notifications, window behavior.",
@@ -1011,6 +1012,9 @@ const en = {
       reasoningReplayHint:
         "In a long turn, blank reasoning_content older than the newest N assistant rounds (the field stays, empty). Empty = keep every round (default). Cuts the replayed context at the cost of one prompt-cache break.",
       reasoningReplayPlaceholder: "off",
+      mcpRequestTimeout: "MCP request timeout (seconds)",
+      mcpRequestTimeoutHint:
+        "Wall-clock budget for one foreground MCP request (tools/call, tools/list), the same on stdio and HTTP/SSE. 0 = the default 120; max 3600. A timeout does not count against the tool-failure guard; a background MCP task has its own 600 s budget.",
       mcpDescriptionMaxChars: "Cap MCP tool descriptions at N characters",
       mcpDescriptionMaxCharsHint:
         "Cut every description in an MCP tool's schema to N characters (whitespace folded, cut at a word boundary). Empty = verbatim (default); 400 is a good start. Changing it breaks the prompt cache once.",

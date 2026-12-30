@@ -17,9 +17,9 @@ use crate::AppState;
 //   4. Responses (and server notifications) come back as `message` events
 //      on the SSE stream opened in step 1.
 
-/// Timeouts for the SSE handshake / request-response round trips (seconds).
+/// Timeout for the SSE handshake (seconds). The request-response round trip
+/// itself uses the configured budget (`super::request_timeout`).
 pub(super) const SSE_CONNECT_TIMEOUT_SECS: u64 = 30;
-pub(super) const SSE_RESPONSE_TIMEOUT_SECS: u64 = 60;
 
 pub(super) struct SseFrame {
     pub(super) event: String,
@@ -147,16 +147,18 @@ impl SseSession {
     /// Read `message` events from the stream until the JSON-RPC response
     /// with `expected_id` arrives. Server notifications are skipped.
     pub(super) async fn read_response(&mut self, expected_id: u64) -> Result<serde_json::Value, String> {
-        use tokio::time::{timeout, Duration};
+        use tokio::time::timeout;
 
+        let budget = super::request_timeout();
         timeout(
-            Duration::from_secs(SSE_RESPONSE_TIMEOUT_SECS),
+            budget,
             read_jsonrpc_from_sse_stream(&mut self.response, &mut self.buf, expected_id),
         )
         .await
         .map_err(|_| {
             format!(
-                "Timed out after {SSE_RESPONSE_TIMEOUT_SECS}s waiting for the JSON-RPC response"
+                "Timed out after {}s waiting for the JSON-RPC response",
+                budget.as_secs()
             )
         })?
     }
@@ -231,9 +233,6 @@ pub(super) fn resolve_endpoint(base_url: &str, endpoint: &str) -> String {
 }
 
 // ── HTTP transports (plain JSON-RPC + Streamable HTTP) ──────────────────────
-
-/// Overall timeout for one HTTP JSON-RPC round trip (seconds).
-pub(super) const HTTP_RESPONSE_TIMEOUT_SECS: u64 = 60;
 
 /// Canonical `initialize` request used by every transport handshake.
 pub(super) fn init_request_json() -> serde_json::Value {
@@ -329,7 +328,7 @@ pub(super) async fn http_post_jsonrpc(
     server: &McpServer,
     body: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    use tokio::time::{timeout, Duration};
+    use tokio::time::timeout;
 
     let client = crate::http::build_mcp_client()?;
     let mut req = client
@@ -339,7 +338,7 @@ pub(super) async fn http_post_jsonrpc(
     if !server.auth_token.is_empty() {
         req = req.header("Authorization", format!("Bearer {}", server.auth_token));
     }
-    let resp = timeout(Duration::from_secs(HTTP_RESPONSE_TIMEOUT_SECS), req.send())
+    let resp = timeout(super::request_timeout(), req.send())
         .await
         .map_err(|_| "HTTP request timed out".to_string())?
         .map_err(|e| format!("HTTP error: {e}"))?;
@@ -402,10 +401,10 @@ impl StreamHttpSession {
         body: &serde_json::Value,
         expected_id: u64,
     ) -> Result<serde_json::Value, String> {
-        use tokio::time::{timeout, Duration};
+        use tokio::time::timeout;
 
         let resp = timeout(
-            Duration::from_secs(HTTP_RESPONSE_TIMEOUT_SECS),
+            super::request_timeout(),
             self.post_builder(body).send(),
         )
         .await
@@ -430,7 +429,7 @@ impl StreamHttpSession {
             }
         }
         timeout(
-            Duration::from_secs(HTTP_RESPONSE_TIMEOUT_SECS),
+            super::request_timeout(),
             read_jsonrpc_response_from_http(resp, expected_id),
         )
         .await
@@ -439,10 +438,10 @@ impl StreamHttpSession {
 
     /// POST a notification (no response body expected; 202 Accepted).
     async fn notify(&self, body: &serde_json::Value) -> Result<(), String> {
-        use tokio::time::{timeout, Duration};
+        use tokio::time::timeout;
 
         let resp = timeout(
-            Duration::from_secs(HTTP_RESPONSE_TIMEOUT_SECS),
+            super::request_timeout(),
             self.post_builder(body).send(),
         )
         .await

@@ -335,7 +335,7 @@ src-tauri/
                            #     session's `#` sub-workspace sandbox
     patch.rs               #   LLM-hardened unified patch parser/applier
     paths.rs               #   workspace sandbox + shell cwd validation
-    process.rs             #   command building, run_command, child output decoding
+    process.rs             #   command building, run_command_timed (one runner: process-group spawn, piped readers, tree-kill timeout), child output decoding
     serve.rs               #   `run_shell` serve processes (start/list/stop)
     risk/                  #   risk gate: parse → normalized tree → recover → score → rule table
       mod.rs               #     L0-L6 levels, syntax gate, weighted score + penalties, report

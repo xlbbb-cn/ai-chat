@@ -834,8 +834,10 @@ fn gate_refusal(
 ) -> String {
     if outcome.unanswered {
         format!(
-            "nobody answered the confirmation to {verb} '{}'{tail} — say so, and ask the user before trying again",
-            server.name
+            "nobody answered the confirmation to {verb} '{}' within {} minutes, so it did not happen{tail} — {}",
+            server.name,
+            crate::tools::GATE_TIMEOUT_SECS / 60,
+            crate::tools::NO_ANSWER_GUIDANCE
         )
     } else {
         format!("the user declined to {verb} '{}'{tail}", server.name)

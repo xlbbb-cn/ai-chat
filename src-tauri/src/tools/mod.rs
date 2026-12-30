@@ -54,6 +54,7 @@ pub(crate) use self::process::{decode_process_bytes, OutputDecodeHint};
 pub(crate) use self::result::ToolResult;
 pub(crate) use self::execute::{
     execute_tool, machine_label, request_tool_confirmation, truncate_tool_output,
+    GATE_TIMEOUT_SECS, NO_ANSWER_GUIDANCE,
     RUN_SHELL_LANGUAGE, RUN_SHELL_TYPE,
 };
 pub(crate) use self::risk::{generate_risk_report, REJECT_THRESHOLD};

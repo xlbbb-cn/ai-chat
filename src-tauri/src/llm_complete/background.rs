@@ -250,7 +250,7 @@ pub(crate) fn start_background_tool_call(
 }
 
 /// Background MCP tool call. Stdio uses its own short-lived process (the shared
-/// pool is globally serialised and capped at 10 s, so a slow call there would
+/// pool is globally serialised and capped at `mcp::request_timeout` (120 s), so a slow call there would
 /// stall the next request's `tools/list`).
 pub(crate) fn start_background_mcp_call(
     app: &AppHandle,

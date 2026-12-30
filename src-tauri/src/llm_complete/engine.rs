@@ -1035,6 +1035,31 @@ mod goal_loop_tests {
 
         std::fs::remove_dir_all(&workspace).ok();
     }
+
+    /// The failed-round nudge names each failed call with its failure line and
+    /// tells the model what it may do about it — the piece a turn without a
+    /// todo plan had no substitute for: without it one timeout ended the turn.
+    #[test]
+    fn a_failed_round_nudge_names_the_failure_and_the_way_out() {
+        let nudge = failed_round_nudge(&[
+            (
+                "run_shell".to_string(),
+                "Command timed out after 30 seconds — the process tree was terminated.".to_string(),
+            ),
+            ("file_actions".to_string(), String::new()),
+        ]);
+        assert!(nudge.starts_with(CONTEXT_FAILURE_MARKER), "{nudge}");
+        assert!(
+            nudge.contains("- `run_shell`: Command timed out after 30 seconds"),
+            "{nudge}"
+        );
+        assert!(nudge.contains("- `file_actions` failed"), "{nudge}");
+        assert!(nudge.contains("run_in_background"), "{nudge}");
+        assert!(
+            nudge.contains("blocked on something only the user can provide"),
+            "{nudge}"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1979,6 +2004,38 @@ and WAIT_EVT ({reason}) — the turn resumes when a timer fires or the user repl
 The plan resumes on the next turn."
         )
     })
+}
+
+/// The backend nudge pushed when the model's final answer follows a tool round
+/// that had a failed call, with no open todo plan to keep the turn going (the
+/// goal loop covers the other case). `failed` is one `(tool, failure line)`
+/// per failed step of that round.
+///
+/// Without it a turn with no todo list had nothing left to hold it open: one
+/// timeout or one non-zero exit, and the conversation was "completed" over an
+/// unfinished task with the failed step never mentioned. The nudge names the
+/// failure and asks for one of the three honest moves — retry it properly,
+/// take another route, or say what is blocking.
+fn failed_round_nudge(failed: &[(String, String)]) -> String {
+    let lines = failed
+        .iter()
+        .map(|(tool, summary)| {
+            let summary = summary.trim();
+            if summary.is_empty() {
+                format!("- `{tool}` failed")
+            } else {
+                format!("- `{tool}`: {summary}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "{CONTEXT_FAILURE_MARKER}\nYour final answer would end the turn, but the tool round before it \
+had a failed call:\n{lines}\n\nDo not leave that step unexplained: retry it with what the failure needs \
+(a timeout — a larger timeout_seconds, an MCP call as \"run_in_background\": true; a wrong argument or \
+path — fix it), take another route, or — if you are blocked on something only the user can provide — \
+say exactly what it is and what you already tried. Then finish with your answer."
+    )
 }
 
 /// A compression pass's request-only checkpoint note plus how many requests
@@ -3608,6 +3665,13 @@ pub(crate) async fn run_chat_turn(
     let mut background_hold_rounds: u32 = 0;
     // Goal-loop continuations this turn (todo list still unfinished).
     let mut goal_nudges: u32 = 0;
+    // Failed-round nudges this turn (a final answer after a failed tool round,
+    // with no open todo plan to keep the turn going).
+    let mut failure_nudges: u32 = 0;
+    // The failed steps of the most recent tool round, as `(tool, failure
+    // line)`: what the failed-round nudge names. Replaced after every round —
+    // a clean round leaves it empty — and read only by that nudge.
+    let mut last_round_failures: Vec<(String, String)> = Vec::new();
     // Whether a `timer_set` call succeeded in this turn. Only then do the
     // session's pending timers mean "the model is waiting on one" for the
     // goal loop (see `goal_suspension`).
@@ -4445,6 +4509,9 @@ unfinished={unfinished}"
             // either because the goal is fully reached, or because it is
             // blocked and needs the user.
             let mut goal_suspended = false;
+            // Whether an open todo plan keeps the turn going (the goal loop
+            // above): the failed-round nudge below stands down when it does.
+            let mut plan_open = false;
             if todos_tool_enabled
                 && !trailing_goal_marker(&sr.content)
                 && goal_nudges < GOAL_LOOP_MAX_NUDGES
@@ -4458,6 +4525,7 @@ unfinished={unfinished}"
                     .map(|list| list.pending + list.in_progress > 0)
                     .unwrap_or(false);
                 if unfinished {
+                    plan_open = true;
                     // ── Suspensions ──────────────────────────────────────────
                     // Two situations must NOT be turned into a nudge:
                     // * a delay timer armed in THIS turn — the model is waiting
@@ -4550,6 +4618,7 @@ only when every item is done, or when you are blocked and need the user.\n\n{wai
                 let workspace_dir = crate::util::lock_recover(&state.workspace_dir).clone();
                 let unfinished = unfinished_count(&workspace_dir, &session_id);
                 if unfinished > 0 {
+                    plan_open = true;
                     turn.emit_token(format!(
                         "\n\n[System] Goal loop stopped: {unfinished} item(s) are still unfinished \
 after {GOAL_LOOP_MAX_NUDGES} continuations in this turn. Nothing is running now — reply to \
@@ -4564,6 +4633,53 @@ nudges={goal_nudges}, unfinished={unfinished}"
                         ),
                     );
                 }
+            }
+
+            // ── Failed-round nudge (no open todo plan) ──────────────────────
+            // With an open todo plan the goal loop above keeps the turn going.
+            // Without one — the todos tool not in the payload, or no list
+            // open — a final answer right after a failed tool round used to
+            // end the turn on the spot: one timeout or one non-zero exit, and
+            // the conversation was "completed" with that step never done and
+            // never mentioned. One bounded nudge names the failure and lets
+            // the model retry it properly, take another route, or say what is
+            // blocking it. A reply that already carries a control marker ends
+            // the turn explicitly and is left alone, as is a suspended plan.
+            if !goal_suspended
+                && !plan_open
+                && failure_nudges < FAILURE_LOOP_MAX_NUDGES
+                && !last_round_failures.is_empty()
+                && !has_trailing_control_marker(&sr.content)
+                && !turn_cancelled.load(Ordering::SeqCst)
+            {
+                failure_nudges += 1;
+                if !sr.content.is_empty() {
+                    let mut assistant_msg = json!({
+                        "role": "assistant",
+                        "content": sr.content,
+                    });
+                    if !sr.reasoning_content.is_empty() {
+                        assistant_msg["reasoning_content"] = json!(sr.reasoning_content);
+                    }
+                    all_messages.push(assistant_msg);
+                }
+                all_messages.push(json!({
+                    "role": "user",
+                    "content": failed_round_nudge(&last_round_failures),
+                }));
+                turn.emit_token(format!(
+                    "\n\n[System] The last tool round failed and no todo plan is open (continuation {failure_nudges}/{FAILURE_LOOP_MAX_NUDGES}) — continuing.\n\n"
+                ));
+                log_event(
+                    &state,
+                    "INFO",
+                    format!(
+                        "failure loop: final answer after a failed tool round, continuing: session_id={}, nudge={failure_nudges}, failed={}",
+                        session_id,
+                        last_round_failures.len()
+                    ),
+                );
+                continue;
             }
 
             // ── Deliverable reminder ────────────────────────────────────────
@@ -4686,6 +4802,16 @@ nudges={goal_nudges}, unfinished={unfinished}"
             &mut all_messages,
         )
         .await;
+
+        // What this round left failed, for the failed-round nudge below: one
+        // `(tool, failure line)` per failed step. Background-routed and
+        // blocked calls leave no trace step, so they are not here — their
+        // placeholder / notice already told the model what to do.
+        last_round_failures = trace.steps[steps_before..]
+            .iter()
+            .filter(|step| !step.ok)
+            .map(|step| (step.tool.clone(), step.summary.clone()))
+            .collect();
 
         // ── Per-step memory recall ───────────────────────────────────────────
         // The turn-start hint is frozen into the newest user message, which

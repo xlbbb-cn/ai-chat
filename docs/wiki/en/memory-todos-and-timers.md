@@ -200,6 +200,8 @@ Two things end the turn without forcing the goal:
 
 Both are logged as *Todo goal suspended*; the plan resumes by itself on the next turn, when the timer fires or the user replies. Markers (`[goal:DONE]`, `[WAIT_EVT: …]`) are control signals, not text: they are stripped from the bubble before it is stored, and a reply containing nothing else does not leave an empty bubble in the transcript.
 
+With **no open plan** — the todos tool not in the payload, or no list open — the goal loop has nothing to continue for. A final answer that follows a tool round with a failed call is still continued **once** (failed-round nudge): the backend names the failed call and its failure line and asks the model to retry with what the failure needs, take another route, or say what is blocking — otherwise one timeout or one non-zero exit would complete the conversation over an unfinished task.
+
 ### Tips
 
 - Have the model `list` before planning to avoid duplicate plans.

@@ -99,12 +99,12 @@ export function parseLimitInput(value: string): number | undefined {
 export const SETTINGS_SECTIONS: { id: string; labelKey: MessageKey }[] = [
   { id: "appearance", labelKey: "settings.sections.appearance" },
   { id: "api", labelKey: "settings.sections.api" },
-  { id: "security", labelKey: "settings.sections.security" },
+  // Security check lives at the end of the API & Model section as a sub-block.
   { id: "system", labelKey: "settings.sections.system" },
   { id: "voice", labelKey: "settings.sections.voice" },
+  // Advanced, backup and debug are one merged group on the page (a single
+  // `<section id="settings-section-advanced">`), so the nav offers one entry.
   { id: "advanced", labelKey: "settings.sections.advanced" },
-  { id: "backup", labelKey: "settings.sections.backup" },
-  { id: "debug", labelKey: "settings.sections.debug" },
   { id: "about", labelKey: "settings.sections.about" },
 ];
 

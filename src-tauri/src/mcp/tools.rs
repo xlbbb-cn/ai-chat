@@ -284,6 +284,20 @@ pub fn schema_cost(tools: &[serde_json::Value]) -> McpSchemaCost {
     total
 }
 
+/// Did an MCP call fail because the server did not answer in time?
+///
+/// Every timeout this module produces names itself in the message (`MCP stdio
+/// timeout`, `Timed out after Ns waiting for the JSON-RPC response`, `HTTP
+/// request timed out`, `POST … timed out`, `Initialize timed out after 30s`),
+/// and no other failure does. A timeout is a property of the moment, not of
+/// the tool: the same call can succeed a moment later or in the background
+/// (600 s budget). The caller uses this to keep it out of the failure guard
+/// (`ToolResult::transient`) and to tell the model what to do instead.
+pub fn is_timeout_error(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("timed out") || lower.contains("timeout")
+}
+
 /// Call a tool on an MCP server and return its text result.
 pub async fn invoke_mcp_tool(
     state: &AppState,
@@ -315,9 +329,9 @@ pub async fn invoke_mcp_tool(
 /// Call an MCP tool for a background task, isolated from the shared stdio pool.
 ///
 /// The shared pool holds `AppState.mcp_children` for the whole round trip and
-/// caps it at 10 s. A slow *background* call on it would block the next
-/// request's `tools/list` — exactly the stall background execution exists to
-/// avoid. A stdio background call therefore gets its own short-lived process;
+/// caps it at `request_timeout()` (120 s by default). A slow *background* call
+/// on it would block the next request's `tools/list` — exactly the stall
+/// background execution exists to avoid. A stdio background call therefore gets its own short-lived process;
 /// SSE / HTTP transports already open a connection per call. The process tree
 /// is killed on success, error, timeout and cancellation.
 pub async fn invoke_mcp_tool_isolated(

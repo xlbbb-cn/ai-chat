@@ -129,11 +129,13 @@ pub(crate) fn is_backend_control_user_text(text: &str) -> bool {
         || text.starts_with(CONTEXT_LENGTH_MARKER)
         || text.starts_with(CONTEXT_GOAL_MARKER)
         || text.starts_with(CONTEXT_DELIVERABLE_MARKER)
+        || text.starts_with(CONTEXT_FAILURE_MARKER)
 }
 
 /// A user-role message the user never wrote: mid-turn injection, background
 /// result, turn-budget marker, post-compression continuation nudge,
-/// output-truncation continuation, goal-loop nudge, deliverable reminder.
+/// output-truncation continuation, goal-loop nudge, deliverable reminder,
+/// failed-round nudge.
 pub(crate) fn is_backend_control_user(msg: &Value) -> bool {
     msg.get("role").and_then(|v| v.as_str()) == Some("user")
         && is_backend_control_user_text(&content_to_text(
@@ -1598,6 +1600,9 @@ fn block_kind(message: &Value) -> &'static str {
     }
     if content.starts_with(CONTEXT_GOAL_MARKER) {
         return "goal";
+    }
+    if content.starts_with(CONTEXT_FAILURE_MARKER) {
+        return "failure";
     }
     if content.starts_with(CONTEXT_BUDGET_MARKER) {
         return "budget";

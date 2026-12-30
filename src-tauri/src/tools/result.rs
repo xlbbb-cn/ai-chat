@@ -23,6 +23,12 @@ pub(crate) struct ToolResult {
     /// The call failed, as reported by the handler that produced it — never
     /// re-derived from `text`.
     pub is_error: bool,
+    /// The failure says nothing about the tool itself — a server that did not
+    /// answer in time, a connection that dropped. The call still failed
+    /// (`is_error`), the transcript row is still red, but it must not count
+    /// towards `tool_failure_limit`: three slow answers disabled a healthy MCP
+    /// server for the rest of the session.
+    pub transient: bool,
     /// Exit code, when the tool ran a process.
     pub exit_code: Option<i32>,
     /// `text` was clipped to the context budget before the model saw it.
@@ -35,6 +41,7 @@ impl ToolResult {
         Self {
             text: text.into(),
             is_error: false,
+            transient: false,
             exit_code: None,
             truncated: false,
         }
@@ -46,6 +53,7 @@ impl ToolResult {
         Self {
             text: text.into(),
             is_error: true,
+            transient: false,
             exit_code: None,
             truncated: false,
         }
@@ -56,6 +64,7 @@ impl ToolResult {
         Self {
             text: text.into(),
             is_error: !success,
+            transient: false,
             exit_code,
             truncated: false,
         }
@@ -74,9 +83,17 @@ impl ToolResult {
         Self {
             text,
             is_error,
+            transient: false,
             exit_code: None,
             truncated: false,
         }
+    }
+
+    /// Mark the failure as transient: the tool is not the problem, so the
+    /// failure guard must not hold it against the tool (see `transient`).
+    pub(crate) fn transient(mut self) -> Self {
+        self.transient = true;
+        self
     }
 
     /// Apply the context budget, recording whether it clipped.
@@ -126,7 +143,34 @@ impl ToolResult {
     /// The rule lives with the type rather than with the text scan it replaced:
     /// `turn_guard::counts_as_failure` used to answer this by reading the first
     /// word, which is the same mistake the whole file is about.
+    ///
+    /// A transient failure (a timeout, a dropped connection) is not counted
+    /// either: it is a property of the moment, not of the tool, and the model
+    /// can act on it (retry, run it in the background, switch tools).
     pub(crate) fn counts_as_failure(&self, turn_cancelled: bool) -> bool {
-        !turn_cancelled && self.is_error
+        !turn_cancelled && self.is_error && !self.transient
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A timeout says nothing about the tool: it is still a failed call (the
+    /// transcript row turns red, the trace records a failed step) but it must
+    /// not count towards `tool_failure_limit` — three slow answers disabled a
+    /// healthy MCP server for the rest of the session.
+    #[test]
+    fn a_transient_failure_is_not_counted_against_the_tool() {
+        let timeout = ToolResult::error("MCP tool error: MCP stdio timeout").transient();
+        assert!(timeout.failed());
+        assert!(!timeout.counts_as_failure(false));
+
+        let broken = ToolResult::error("MCP tool error: connection reset");
+        assert!(broken.counts_as_failure(false));
+
+        // A Stop exempts every failure, transient or not.
+        assert!(!timeout.counts_as_failure(true));
+        assert!(!broken.counts_as_failure(true));
     }
 }

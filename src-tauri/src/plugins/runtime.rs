@@ -273,6 +273,8 @@ async fn run(
         INSTALL_TIMEOUT_SECS,
         None,
         mounts,
+        "The install command did not finish in time; the output tail above shows how far it \
+got.",
     )
     .await;
     if result.is_error {

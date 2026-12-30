@@ -32,6 +32,50 @@ pub use tools::*;
 #[allow(unused_imports)]
 pub use types::*;
 
+// ─── Per-request timeout ─────────────────────────────────────────────────────
+//
+// One wall-clock budget for a foreground MCP request round trip (`tools/call`,
+// `tools/list`), shared by the stdio pipe and the HTTP / SSE transports. The
+// old per-transport constants (10 s on stdio, 60 s on HTTP) cut off slow but
+// healthy servers — a scrape, a browser navigation — and every timeout then
+// counted against `tool_failure_limit`, which disabled the server for the rest
+// of the session. A slow server is a deployment property, so the value is
+// configurable (Settings → Advanced); the handshake timeouts (SSE connect,
+// `initialize`) stay fixed and short.
+
+/// Default budget for one foreground MCP request round trip (seconds).
+pub const DEFAULT_REQUEST_TIMEOUT_SECS: u64 = 120;
+/// Ceiling for `mcp_request_timeout_secs` (also `run_shell`'s ceiling).
+pub const MAX_REQUEST_TIMEOUT_SECS: u64 = 3_600;
+
+pub fn default_request_timeout_secs() -> u64 {
+    DEFAULT_REQUEST_TIMEOUT_SECS
+}
+
+/// Process-global because the transports have no config handle; pushed in at
+/// startup and on every config write (see `lib.rs`), like `db::set_log_*`.
+static REQUEST_TIMEOUT_SECS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(DEFAULT_REQUEST_TIMEOUT_SECS);
+
+/// Apply the configured value; `0` means "use the default".
+pub fn set_request_timeout_secs(secs: u64) {
+    let secs = if secs == 0 {
+        DEFAULT_REQUEST_TIMEOUT_SECS
+    } else {
+        secs.min(MAX_REQUEST_TIMEOUT_SECS)
+    };
+    REQUEST_TIMEOUT_SECS.store(secs, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The round-trip budget a foreground MCP request gets right now.
+pub(super) fn request_timeout() -> std::time::Duration {
+    std::time::Duration::from_secs(
+        REQUEST_TIMEOUT_SECS
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .max(1),
+    )
+}
+
 // ─── Panel service (exposed through `ipc::mcp`) ──────────────────────────────
 
 pub(crate) fn list_mcp_servers(state: State<'_, AppState>) -> Vec<McpServer> {
@@ -300,6 +344,46 @@ mod tests {
     /// server formatted itself (Playwright: "### Error"). The transcript row
     /// and `turn_guard` only read prefixes, so `extract_tool_result` is where
     /// the flag has to become one — otherwise the failure is invisible.
+    /// Every timeout this module emits is recognised as one, and a real
+    /// failure is not: the classifier decides whether the failure guard may
+    /// count the result against the tool.
+    #[test]
+    fn timeout_messages_are_told_apart_from_failures() {
+        for message in [
+            "MCP stdio timeout",
+            "Timed out after 120s waiting for the JSON-RPC response",
+            "HTTP request timed out",
+            "POST http://127.0.0.1:4711/mcp timed out",
+            "Timed out waiting for the SSE endpoint event",
+            "Initialize timed out after 30s",
+            "MCP tool timed out after 600s (background task).",
+        ] {
+            assert!(is_timeout_error(message), "{message}");
+        }
+        for message in [
+            "MCP tool error: connection reset",
+            "SSE stream closed before the response arrived",
+            "Server returned HTTP 500: boom",
+            "Process not running",
+        ] {
+            assert!(!is_timeout_error(message), "{message}");
+        }
+    }
+
+    /// The timeout knob: `0` means the default, anything over the ceiling is
+    /// clamped, and the transports read back the applied value.
+    #[test]
+    fn the_request_timeout_knob_defaults_and_clamps() {
+        set_request_timeout_secs(0);
+        assert_eq!(request_timeout().as_secs(), DEFAULT_REQUEST_TIMEOUT_SECS);
+        set_request_timeout_secs(999_999);
+        assert_eq!(request_timeout().as_secs(), MAX_REQUEST_TIMEOUT_SECS);
+        set_request_timeout_secs(45);
+        assert_eq!(request_timeout().as_secs(), 45);
+        // Leave the process-global at its default for every other test.
+        set_request_timeout_secs(0);
+    }
+
     #[test]
     fn iserror_results_read_as_tool_failures() {
         let failed = serde_json::json!({

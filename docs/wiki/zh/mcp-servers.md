@@ -163,7 +163,7 @@ Windows 上 `npx` / `npm` / `pnpm` / `yarn` / `uvx` / `conda` 以及 `.cmd` / `.
 | --- | --- |
 | 主对话 | 一个预热池（`mcp_children`），启动时拉起并复用；切换 `workspace_dir` 会停掉 stdio 子进程，下次调用在新工作区重拉 |
 | 带 `enable_mcp` 的 `llm` 子智能体 | 每个任务自己的 `AgentMcpSession`——任务开始拉起，成功、报错、达到最大迭代或被 Stop 时关闭 |
-| 后台 MCP 调用（`run_in_background`） | 每次调用一个短命独立进程，因为共享池串行在一把互斥锁上且单次往返上限 10 秒 |
+| 后台 MCP 调用（`run_in_background`） | 每次调用一个短命独立进程，因为共享池串行在一把互斥锁上且前台单次往返默认上限 120 秒（`mcp_request_timeout_secs`） |
 
 两个池不共享子进程，因此主对话与并行任务不会互相卡住。
 

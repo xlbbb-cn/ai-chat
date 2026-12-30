@@ -50,7 +50,7 @@ How it behaves:
 
 - The call returns immediately with a placeholder tool result carrying a `bg-…` id, so the model can keep working instead of blocking on a slow build, search or MCP round trip.
 - The real output is delivered before the model's next request as a `user` message (`[BACKGROUND TASK RESULT …]`) and stored on the assistant row, so it survives a reload and is replayed like a mid-turn update.
-- The turn is **held open** if the model tries to finish while a task is unsettled (max 3 rounds × 120 s, then the remainder is cancelled).
+- The turn is **held open** if the model tries to finish while a task is unsettled (up to 30 rounds × 120 s — the longest a task's budget can be — then the remainder is cancelled).
 - The model manages tasks with `background_task`: `list` (running and finished, with elapsed time), `wait` (block until they finish, up to `timeout_seconds`), `get` (full result) and `cancel` (`task_id` or `"all"`).
 - The transcript groups running/waiting tasks and serve processes in a collapsible **Background** card at the end of the reply, with cancel/stop buttons; results go to the model, not the transcript.
 - Tasks are **turn-scoped**: Stop or the end of the turn sets every cancel flag and each runner kills its process tree; app exit is covered by the process guard.
@@ -124,7 +124,8 @@ When a limit is spent the turn does not die mid-flight: a context-budget marker 
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `tool_failure_limit` | 3 | Consecutive failures before that **MCP** tool is disabled for the rest of the session (built-in tools are exempt) |
+| `tool_failure_limit` | 3 | Consecutive failures before that **MCP** tool is disabled for the rest of the session (built-in tools are exempt; a timeout never counts — `ToolResult::transient`) |
+| `mcp_request_timeout_secs` | 120 | Wall-clock budget for one foreground MCP request (`tools/call`, `tools/list`) on stdio and HTTP/SSE alike; `0` = default, max 3600. A background MCP task has its own 600 s budget |
 
 The counter is per session and per **MCP** tool; one success resets it. Built-in tools are never governed: a failure there is usually the call's own fault and the retry is the recovery, so their budget is the turn's tool-call limit instead. An MCP tool that fails *inside* the server answers with `result.isError` (its text is vendor-formatted, e.g. Playwright's `### Error`) and counts too — `extract_tool_result` turns the flag into the `MCP tool error` prefix the guard reads. A disabled tool stays advertised until the next turn (the prompt prefix, and its cache, stay stable) but is refused with a notice; it reappears in the payload on the next turn or after the limit is changed. The guard is shared between the main agent and its sub-agents, so an MCP tool the chat gave up on does not keep failing in parallel.
 
@@ -150,7 +151,7 @@ L0–L3 trigger a frontend confirmation:
 
 - The dialog shows the risk level, score, matched rules and penalty items.
 - Choose **Allow** or **Deny**.
-- The prompt waits for you: **15 minutes** at most. Running out is reported to the model as `no answer`, never as a denial — an unanswered prompt is not a decision you made.
+- The prompt waits for you: **15 minutes** at most. Running out is reported to the model as `no answer`, never as a denial — an unanswered prompt is not a decision you made, and the model is told to carry on with whatever does not need the command instead of stopping to ask.
 - A denial returns `⛔ Execution rejected by user`; the model sees the reason.
 - Some commands show an inline allow/deny row in the tool-call card instead of a dialog.
 

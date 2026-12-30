@@ -209,7 +209,22 @@ pub(crate) async fn request_tool_confirmation(
 /// It is not a "deny after N" timer: whatever ends the wait without an answer
 /// is reported as `unanswered`, and the turn stops waiting for the user instead
 /// of putting a decision in their mouth. Matches `todos::ASK_TIMEOUT_SECS`.
-const GATE_TIMEOUT_SECS: u64 = 900;
+pub(crate) const GATE_TIMEOUT_SECS: u64 = 900;
+
+/// The tail of every "the approval gate closed with nobody answering" result:
+/// a gated command (`run_shell.rs`), an external agent (`agents/execution.rs`)
+/// and an `mcp_self` server approval (`mcp_self.rs::gate_refusal`) all end with
+/// these words, so the three cannot drift apart.
+///
+/// It replaced "say so, and ask the user before trying it again". That read as
+/// an instruction to end the turn with a question, so a turn that was only
+/// parked on an approval for its 15-minute ceiling looked finished. The model
+/// is told the truth — nobody answered, and that is not a refusal — and what to
+/// do next: carry on with the work that does not need the gated step and name
+/// it as waiting for the user, so the task resumes when they are back.
+pub(crate) const NO_ANSWER_GUIDANCE: &str =
+    "the user is probably away; this is not a refusal. Continue with the work that does not need it, \
+and say it is waiting for the user's approval so it can be retried when they are back.";
 
 /// Hard cap on tool result text fed back into the LLM context. Huge outputs
 /// (build logs, large file reads, broad searches) would otherwise flood the
@@ -657,4 +672,21 @@ pub async fn execute_tool(
     };
 
     ToolResult::report(tool_output).clipped_to_budget()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A gate that closed with nobody answering must not read like an
+    /// instruction to stop and ask the user: that wording ended turns that were
+    /// only parked on an approval for the 15-minute ceiling.
+    #[test]
+    fn the_no_answer_guidance_keeps_the_turn_going() {
+        assert_eq!(GATE_TIMEOUT_SECS, 900, "matches todos::ASK_TIMEOUT_SECS");
+        assert!(NO_ANSWER_GUIDANCE.contains("not a refusal"));
+        assert!(NO_ANSWER_GUIDANCE.contains("Continue with the work"));
+        assert!(NO_ANSWER_GUIDANCE.contains("waiting for the user's approval"));
+        assert!(!NO_ANSWER_GUIDANCE.contains("ask the user before"));
+    }
 }

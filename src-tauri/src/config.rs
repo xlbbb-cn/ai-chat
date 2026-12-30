@@ -614,6 +614,15 @@ pub struct AppConfig {
     /// switched on, because the `tools` array is different bytes from then on.
     #[serde(default)]
     pub mcp_description_max_chars: Option<u32>,
+    /// Wall-clock budget, in seconds, for one *foreground* MCP request round
+    /// trip (`tools/call`, `tools/list`) — one number for the stdio pipe and
+    /// the HTTP / SSE transports (`mcp::set_request_timeout_secs`). `0` means
+    /// "use the default" (`mcp::DEFAULT_REQUEST_TIMEOUT_SECS`, 120 s); values
+    /// above `mcp::MAX_REQUEST_TIMEOUT_SECS` are clamped. A *background* MCP
+    /// task has its own budget (`llm_complete::BACKGROUND_DEFAULT_TIMEOUT_SECS`,
+    /// 600 s) and does not read this. Settings → Advanced.
+    #[serde(default = "crate::mcp::default_request_timeout_secs")]
+    pub mcp_request_timeout_secs: u64,
     /// Per-request correlation: the chat session id is forwarded under this
     /// name on every upstream request. Blank/absent → `x-conversation-id`.
     #[serde(default)]
@@ -914,6 +923,7 @@ impl Default for AppConfig {
             model_settings: ModelSettings::default(),
             reasoning_replay_keep_rounds: None,
             mcp_description_max_chars: None,
+            mcp_request_timeout_secs: crate::mcp::DEFAULT_REQUEST_TIMEOUT_SECS,
             conversation_id_header: None,
             custom_headers: vec![],
             model_context_lengths: HashMap::new(),
@@ -1034,6 +1044,9 @@ impl AppConfig {
         self.tool_failure_limit = self
             .tool_failure_limit
             .min(turn_guard::MAX_TOOL_FAILURE_LIMIT);
+        self.mcp_request_timeout_secs = self
+            .mcp_request_timeout_secs
+            .min(crate::mcp::MAX_REQUEST_TIMEOUT_SECS);
         self.max_parallel_tools = self.max_parallel_tools.clamp(1, MAX_PARALLEL_TOOLS);
         self.max_concurrent_turns = self
             .max_concurrent_turns

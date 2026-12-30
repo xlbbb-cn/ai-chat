@@ -105,11 +105,11 @@ A built-in command at risk level L0–L3 asks before it runs; auto-accepting its
 
 ### Security and injection checks
 
-Settings → Security (since v3.13.0) verifies two things — whether the endpoint injects anything into the prompt beyond what the request asks for:
+Settings → API & Model → Security (since v3.13.0) verifies two things — whether the endpoint injects anything into the prompt beyond what the request asks for:
 
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `user_injection_check` | boolean | `true` | per-turn accounting of user-content injection (Settings → Security) |
+| `user_injection_check` | boolean | `true` | per-turn accounting of user-content injection (Settings → API & Model → Security) |
 | `user_injection_threshold` | number | `256` | flag injection when the measured delta minus the estimated delta between adjacent requests exceeds this many tokens; `0` disables it |
 
 - **Endpoint probe** (command `run_injection_probe`): sends a `hello` with no system prompt, no tools and `max_tokens: 1`, and judges deviation from `usage.prompt_tokens`; when suspicious or high-risk it sends a second request asking the model to state the instructions and callable tools it received — both requests declare zero tools, so any tool name in that self-report was inserted by the server.

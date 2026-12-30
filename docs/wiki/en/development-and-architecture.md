@@ -67,7 +67,7 @@ Crate/binary name: `rabbit-chat-studio` (`src-tauri/Cargo.toml`), library target
 6. `POST {base_url}/chat/completions` with `stream: true`.
 7. SSE is parsed; the backend emits `chat-token` / `chat-reasoning-token` / `chat-usage`.
 8. If the model returns `tool_calls`, tools run; results are appended as `tool` messages and the loop continues.
-9. The **goal loop** may continue the turn while the todo list has open items (max 4 continuations), unless a pending timer or `[WAIT_EVT: …]` suspends it.
+9. The **goal loop** may continue the turn while the todo list has open items (max 4 continuations), unless a pending timer or `[WAIT_EVT: …]` suspends it. Without an open todo plan, a final answer right after a tool round that had a failed call is still continued once (failed-round nudge): the model is asked to retry it properly, take another route, or say what is blocking.
 10. `chat-done` on success; `chat-error` on failure. Control markers are stripped before the row is stored.
 11. Messages, tool calls and tokens are written to SQLite.
 

@@ -152,7 +152,7 @@ pub(crate) fn build_transfer_client() -> Result<Client, String> {
 /// `read_timeout`, which is right for a model stream and wrong for an MCP
 /// session — a server may legitimately say nothing for minutes between events,
 /// and a read timeout would tear down a healthy session. Deadlines here belong
-/// to the caller (`STDIO_REQUEST_TIMEOUT_SECS`, `wait_cancelled`, the tool
+/// to the caller (`mcp::request_timeout`, `wait_cancelled`, the tool
 /// timeout), which is where they already are.
 pub(crate) fn build_mcp_client() -> Result<Client, String> {
     static MCP: OnceLock<Client> = OnceLock::new();

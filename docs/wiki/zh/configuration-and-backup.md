@@ -105,11 +105,11 @@ dangerous, system_config, user_software, user_data, external_agent, *
 
 ### 安全与注入检查
 
-设置 → 安全检查（v3.13.0 起）验证两件事——端点有没有在请求之外往提示里塞东西：
+设置 → API 与模型 → 安全检查（v3.13.0 起）验证两件事——端点有没有在请求之外往提示里塞东西：
 
 | 字段 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `user_injection_check` | boolean | `true` | 按轮记账的用户内容注入检查（设置 → 安全检查） |
+| `user_injection_check` | boolean | `true` | 按轮记账的用户内容注入检查（设置 → API 与模型 → 安全检查） |
 | `user_injection_threshold` | number | `256` | 相邻请求「实测增量 − 估算增量」超过多少 token 即报注入风险；`0` 关闭 |
 
 - **端点探针**（命令 `run_injection_probe`）：发一条不带 system、不带 tools、`max_tokens: 1` 的 hello，读 `usage.prompt_tokens` 判偏差；可疑或高风险时再发一次，让模型自述收到的指令与可调用工具——两次请求都声明零工具，所以自述里出现的任何工具名都是服务端塞进去的。

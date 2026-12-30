@@ -1062,9 +1062,11 @@ pub(crate) async fn request_external_agent_approval(
         // the model must not be told the second when the first happened.
         if confirm.unanswered {
             return Some(format!(
-                "Error: Nobody answered the confirmation to run the {} agent '{}', so it did not start. Say so, and ask the user how to proceed.",
+                "Error: Nobody answered the confirmation to run the {} agent '{}' within {} minutes, so it did not start — {}",
                 backend.label(),
-                agent.name
+                agent.name,
+                crate::tools::GATE_TIMEOUT_SECS / 60,
+                crate::tools::NO_ANSWER_GUIDANCE
             ));
         }
         return Some(format!(

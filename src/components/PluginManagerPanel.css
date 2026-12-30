@@ -1224,12 +1224,17 @@
     overflow-y: auto;
     font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
     font-size: 11px;
+    line-height: 1.5;
 }
 
 .pm-bus-row {
     display: flex;
     align-items: baseline;
     gap: 8px;
+    /* A row keeps its own line box: without this the flex column (max-height
+       116px, overflow-y auto) shrinks each row instead of scrolling, and
+       `overflow: hidden` lets it shrink to 0 — the rows pile onto each other. */
+    flex-shrink: 0;
     white-space: nowrap;
     overflow: hidden;
 }

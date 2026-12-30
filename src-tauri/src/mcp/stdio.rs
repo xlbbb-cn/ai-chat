@@ -127,7 +127,7 @@ impl McpSession {
             &mut handle,
             method,
             params,
-            std::time::Duration::from_secs(STDIO_REQUEST_TIMEOUT_SECS),
+            super::request_timeout(),
         )
         .await
     }
@@ -387,7 +387,7 @@ pub(super) async fn stdio_request_in(
         &mut handle,
         method,
         params,
-        std::time::Duration::from_secs(STDIO_REQUEST_TIMEOUT_SECS),
+        super::request_timeout(),
     )
     .await
 }
@@ -570,11 +570,6 @@ pub(super) async fn stdio_write_json(
         .map_err(|e| format!("stdin write: {e}"))
 }
 
-/// Timeout for a single JSON-RPC round trip on the shared stdio pool. A
-/// background task does not use this pool (see `invoke_mcp_tool_isolated`), so
-/// this stays short: a stuck server must not block the chat.
-pub(super) const STDIO_REQUEST_TIMEOUT_SECS: u64 = 10;
-
 /// Read lines from stdout until we get a JSON object whose `id` matches `expected_id`.
 /// Notifications (messages without an `id` field, or with `method`) are skipped.
 pub(super) async fn stdio_read_response(
@@ -672,7 +667,7 @@ pub(super) async fn stdio_init(
         stdio_read_response(
             &mut reader,
             1,
-            std::time::Duration::from_secs(STDIO_REQUEST_TIMEOUT_SECS),
+            super::request_timeout(),
         )
         .await?;
 

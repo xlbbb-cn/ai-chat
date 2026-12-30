@@ -25,6 +25,11 @@
 //!   the call is cut off instead of being repeated. A tool that fails *inside*
 //!   the server arrives as `result.isError`, which `mcp::extract_tool_result`
 //!   turns into the `MCP tool error` prefix this module understands.
+//! * A **timeout** is not counted either: `mcp::is_timeout_error` recognises
+//!   it, `ToolResult::transient` keeps it out of the counter, and the ReAct
+//!   loops still show the row as failed. The tool is not broken — the same
+//!   call can succeed a moment later or in the background — and three slow
+//!   answers used to disable a healthy server for the rest of the session.
 //!
 //! Both limits come from Settings → Advanced; `0` means "no limit". Nothing in
 //! here touches Tauri types, so the behaviour is unit tested in isolation.

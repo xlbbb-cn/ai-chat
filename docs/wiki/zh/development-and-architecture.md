@@ -68,7 +68,7 @@ crate/二进制名：`rabbit-chat-studio`（`src-tauri/Cargo.toml`），库目�
 6. `POST {base_url}/chat/completions`，`stream: true`。
 7. 解析 SSE；后端发出 `chat-token` / `chat-reasoning-token` / `chat-usage`。
 8. 模型返回 `tool_calls` 就跑工具，结果以 `tool` 消息追加，循环继续。
-9. **目标循环**在待办仍有开放条目时可能继续本轮（最多 4 次续跑），除非有待触发的定时器或 `[WAIT_EVT: …]` 使其挂起。
+9. **目标循环**在待办仍有开放条目时可能继续本轮（最多 4 次续跑），除非有待触发的定时器或 `[WAIT_EVT: …]` 使其挂起。没有开放的待办计划时，跟在一次有失败调用的工具轮次之后的最终答复仍会被续跑一次（失败轮次 nudge）：要求模型按失败原因正确重试、换一条路，或说明卡在哪。
 10. 成功发 `chat-done`，失败发 `chat-error`。控制标记在落库前被剥离。
 11. 消息、工具调用与 token 写入 SQLite。
 

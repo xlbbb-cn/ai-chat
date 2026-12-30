@@ -337,6 +337,11 @@ const CONTEXT_GOAL_MARKER: &str = "INTERNAL CONTEXT - GOAL LOOP";
 /// Marks the backend nudge pushed when a turn wrote only scratch files under
 /// `.data/tmp` and no deliverable in a project folder.
 const CONTEXT_DELIVERABLE_MARKER: &str = "INTERNAL CONTEXT - DELIVERABLE";
+/// Marks the backend nudge pushed when a final answer follows a tool round
+/// that had a failed call and no open todo plan keeps the turn going (the goal
+/// loop covers that case). A user-role message excluded from frontend-history
+/// counting like the other notices.
+const CONTEXT_FAILURE_MARKER: &str = "INTERNAL CONTEXT - FAILED TOOL ROUND";
 /// Marks the backend nudge pushed when the response hit the provider's output
 /// token cap (`finish_reason: "length"`) mid-answer.
 const CONTEXT_LENGTH_MARKER: &str = "INTERNAL CONTEXT - OUTPUT TRUNCATED";
@@ -357,6 +362,12 @@ const WAIT_EVT_PREFIX: &str = "[WAIT_EVT:";
 /// anyway, but a model that keeps answering without working must not loop
 /// forever even with an unlimited round budget.
 const GOAL_LOOP_MAX_NUDGES: u32 = 4;
+/// Upper bound of failed-round nudges per turn — pushed when a final answer
+/// follows a tool round that had a failed call and no open todo plan keeps the
+/// turn going (the goal loop covers that case). One nudge: the model gets to
+/// retry the call properly, take another route, or say what is blocking it,
+/// and a reply that is still a final answer then ends the turn.
+const FAILURE_LOOP_MAX_NUDGES: u32 = 1;
 /// Upper bound of continuation requests after a `length` truncation.
 const MAX_LENGTH_CONTINUES: u32 = 2;
 const CONTEXT_SUMMARY_MAX_LINES: usize = 120;
@@ -463,7 +474,14 @@ const BACKGROUND_DEFAULT_TIMEOUT_SECS: i64 = 600;
 const BACKGROUND_HOLD_WAIT_SECS: u64 = 120;
 /// How many times a turn may be held open for background results before the
 /// remaining tasks are cancelled and the answer is delivered as-is.
-const BACKGROUND_HOLD_MAX_ROUNDS: u32 = 3;
+///
+/// It has to cover a task's own budget: the old ceiling of 3 rounds (360 s)
+/// cancelled work that was still well inside its timeout — a background MCP
+/// call gets 600 s and a background `run_shell` up to 3600 s (its
+/// `timeout_seconds` ceiling), so 30 rounds of 120 s is the longest a task can
+/// possibly use. The wait ends the moment nothing is running; the rounds are a
+/// ceiling, not a fixed delay.
+const BACKGROUND_HOLD_MAX_ROUNDS: u32 = 30;
 /// Prefix of an injected result. It must read as tool output, not as a new
 /// user request, or the model starts answering a message nobody wrote.
 const BACKGROUND_RESULT_PREFIX: &str =

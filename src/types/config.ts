@@ -109,6 +109,13 @@ export interface AppConfig {
    */
   mcp_description_max_chars?: number | null;
   /**
+   * Wall-clock budget, in seconds, for one foreground MCP request round trip
+   * (`tools/call`, `tools/list`) on the stdio and HTTP/SSE transports alike.
+   * `0` = the default (120); the backend clamps to 3600. A background MCP task
+   * has its own 600 s budget. Backend: `AppConfig::mcp_request_timeout_secs`.
+   */
+  mcp_request_timeout_secs?: number;
+  /**
    * Context lines around each change in the unified diff sent back to the
    * model after the user edits the plan file in plan mode (Settings →
    * Advanced). Missing / `null` = 3 (the default); the backend clamps it to

@@ -271,6 +271,40 @@ body:has(> .settings-overlay) .sidebar {
   max-width: 760px;
 }
 
+/* A sub-block inside a merged group ("Advanced configuration" holds advanced
+   & run, backup and debug). Same 8px rhythm as the group body; its heading is
+   the security card's h4 size (13px/600), with the muted hint line under it. */
+.settings-subsection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-subsection-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-subsection-head h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t-text);
+}
+
+.settings-subsection-head p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--t-muted);
+}
+
+.settings-subsection-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .settings-divider {
   height: 1px;
   background: var(--t-border);

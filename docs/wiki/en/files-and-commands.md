@@ -234,7 +234,7 @@ With **Settings → Advanced & Run → Background execution** on, these accept `
 
 1. The tool result is a placeholder with a `bg-…` id — the model is told to continue with other work.
 2. The real output is injected before its **next request** as a `user` message starting with `[BACKGROUND TASK RESULT …]`, and stored on the assistant row so a reload or session switch keeps it.
-3. If the model tries to produce the final answer while a task is still running, the turn is held open (max 3 rounds × 120 s); after that the remainder is cancelled.
+3. If the model tries to produce the final answer while a task is still running, the turn is held open (up to 30 rounds × 120 s — the longest a task's budget can be); after that the remainder is cancelled.
 4. The result is **not** appended to the chat transcript as a message. Progress and results are visible in the **Background** card at the end of the reply — and to the model.
 
 ### Managing tasks
@@ -254,7 +254,7 @@ You can cancel from the **Background** card at the end of the reply — one Canc
 
 - Background `run_shell` use the timed runner: cancellable, process-tree kill, **600 s** default timeout.
 - A background `file_actions` search aborts inside the parallel walker when cancelled.
-- A background stdio MCP call uses an isolated short-lived process, because the shared pool serialises on one mutex and caps a round trip at 10 s.
+- A background stdio MCP call uses an isolated short-lived process, because the shared pool serialises on one mutex and caps a foreground round trip at `mcp_request_timeout_secs` (120 s default).
 - Confirmation dialogs are serialised; a cancelled task stops waiting for one.
 - Tasks are **turn-scoped**: `end_turn_cleanup`, Stop and app exit set every cancel flag and kill each tree. A task is never resumed in a later turn.
 

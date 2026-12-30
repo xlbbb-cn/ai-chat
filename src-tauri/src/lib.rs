@@ -413,6 +413,11 @@ pub(crate) fn apply_config(
         crate::util::lock_recover(&state.logger)
             .log("INFO", "Tool failure guard reset (limit changed)");
     }
+    // The MCP timeout is process-global in `mcp` (the transports have no
+    // config handle): push the new value in; the next request reads it.
+    crate::mcp::set_request_timeout_secs(
+        crate::util::lock_recover(&state.config).mcp_request_timeout_secs,
+    );
 
     fs::create_dir_all(&new_workspace_path).ok();
     // Note: `<workspace>/.data/skills` is NOT created eagerly. Skills are
@@ -1426,6 +1431,10 @@ pub fn run() {
             // be logged.
             db::set_log_payload_max_kb(config.log_payload_max_kb);
             db::set_log_interactions(config.log_interactions);
+            // Same reason as the log budget: the MCP transports have no config
+            // handle, so the timeout is pushed into `mcp` before the first
+            // request can read it.
+            mcp::set_request_timeout_secs(config.mcp_request_timeout_secs);
 
             // One observation feed shared by every session of this workspace:
             // the `file_actions` guard publishes into it, the

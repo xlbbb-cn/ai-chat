@@ -283,9 +283,16 @@ pub(super) async fn handle(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         // "rejected by user" here would end the goal on a sentence the user
         // never said, and the transcript would look like a decision they made.
         let verdict = if confirm.unanswered {
-            "No answer: the approval prompt was not answered, so the command did not run. Say so, and ask the user before trying it again."
+            // Wording matters here: the old "say so, and ask the user" ended
+            // turns that were only parked on the approval, so the model is
+            // told to carry on with what does not need this command instead.
+            format!(
+                "No answer: the approval prompt waited {} minutes and nobody answered, so the command did not run — {}",
+                super::GATE_TIMEOUT_SECS / 60,
+                super::NO_ANSWER_GUIDANCE
+            )
         } else {
-            "Execution rejected by user"
+            "Execution rejected by user".to_string()
         };
         return ToolResult::error(format!(
             "Error: {verdict}\n\n\
@@ -390,6 +397,13 @@ fn timeout_arg(args: &Value) -> Option<u64> {
         .map(|secs: u64| secs.clamp(1, 3600))
 }
 
+/// Appended to a `direct` timeout result. The tree is killed at the deadline,
+/// so the model gets the partial output plus what it can do about it instead
+/// of a bare failure it has no way forward from.
+const DIRECT_TIMEOUT_ADVICE: &str = "It may already have changed files. Re-run with a larger \
+timeout_seconds (max 3600), pass \"run_in_background\": true to let it finish as a background \
+task, or use run_type \"serve\" for a long-lived process.";
+
 /// Run (or serve) an authorised script. The auto-approved path and the
 /// post-confirmation path both call this, so the two cannot drift apart.
 #[allow(clippy::too_many_arguments)]
@@ -428,6 +442,7 @@ async fn execute_script(
         timeout_secs,
         cancel.cloned(),
         mounts,
+        DIRECT_TIMEOUT_ADVICE,
     )
     .await;
     maybe_save_script_hint(workspace_dir, code, output)

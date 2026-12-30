@@ -13,6 +13,14 @@ use super::*;
 
 use crate::AppConfig;
 
+/// Appended to an MCP timeout. The call failed for lack of an answer in time,
+/// which says nothing about the tool and is something the model can act on:
+/// the same call in the background gets `BACKGROUND_DEFAULT_TIMEOUT_SECS`
+/// (600 s), and another tool or server may answer fine.
+const MCP_TIMEOUT_ADVICE: &str = "\n\nThe server did not answer within the request timeout. That is a slow server, not a failed \
+tool — the timeout does not count against it: retry the call, pass \"run_in_background\": true to let it finish \
+as a background task (600 s budget), or use a different tool.";
+
 /// One entry of the assistant response's `tool_calls`.
 pub(crate) struct ToolCall<'a> {
     /// The model's `tool_call.id`. Unique inside the round and used by the UI
@@ -262,7 +270,17 @@ pub(crate) async fn run_tool_call(
                         None,
                     );
                 });
-                crate::tools::ToolResult::error(format!("MCP tool error: {e}"))
+                let result = crate::tools::ToolResult::error(format!("MCP tool error: {e}"));
+                if mcp::is_timeout_error(e) {
+                    // Transient: the failure guard must not disable a healthy
+                    // server for the rest of the session because it was slow
+                    // three times (`ToolResult::transient`).
+                    let mut result = result.transient();
+                    result.push_str(MCP_TIMEOUT_ADVICE);
+                    result
+                } else {
+                    result
+                }
             }
         };
     }

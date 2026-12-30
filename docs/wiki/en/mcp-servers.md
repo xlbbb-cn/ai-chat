@@ -163,7 +163,7 @@ Changing this value makes the request's `tools` array differ once, so that round
 | --- | --- |
 | Main chat | One warmup pool (`mcp_children`), spawned at startup and reused; a `workspace_dir` switch stops the stdio children so the next call respawns them in the new workspace |
 | `llm` sub-agent with `enable_mcp` | Its own `AgentMcpSession` per task — spawned at task start, shut down on success, error, max iterations or Stop |
-| A background MCP call (`run_in_background`) | A short-lived isolated process per call, because the shared pool serialises on one mutex and caps a round trip at 10 s |
+| A background MCP call (`run_in_background`) | A short-lived isolated process per call, because the shared pool serialises on one mutex and caps a foreground round trip at `mcp_request_timeout_secs` (120 s default) |
 
 The two pools never share children, so the main chat and parallel tasks cannot stall each other.
 

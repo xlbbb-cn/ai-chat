@@ -642,13 +642,10 @@ const zhCN: Messages = {
     sections: {
       appearance: "外观",
       api: "API 与模型",
-      security: "安全检查",
       system: "系统消息",
       voice: "拟人化和语音",
-      advanced: "高级",
-      debug: "调试",
+      advanced: "高级配置",
       about: "关于与更新",
-      backup: "备份",
     },
 
     backup: {
@@ -898,6 +895,10 @@ const zhCN: Messages = {
     },
 
     advanced: {
+      // The merged group (advanced & run + backup + debug): one heading and
+      // the three sub-blocks under it.
+      groupTitle: "高级配置",
+      groupSubtitle: "运行参数、备份与调试。",
       title: "高级与运行",
       subtitle:
         "模型采样与上限，以及回合如何执行：后台工具、通知与窗口行为。",
@@ -920,6 +921,9 @@ const zhCN: Messages = {
       reasoningReplayHint:
         "长回合里清空最近 N 轮之外 assistant 消息的 reasoning_content（字段仍保留为空串）。留空 = 每轮都保留（默认）。能砍掉大量回放上下文，代价是一次前缀缓存断点。",
       reasoningReplayPlaceholder: "关闭",
+      mcpRequestTimeout: "MCP 请求超时（秒）",
+      mcpRequestTimeoutHint:
+        "单次前台 MCP 请求（tools/call、tools/list）的等待上限，stdio 与 HTTP/SSE 共用。0 = 默认 120；上限 3600。超时不计入 MCP 工具失败熔断；后台 MCP 任务有自己的 600 秒预算。",
       mcpDescriptionMaxChars: "MCP 工具描述截断到 N 字",
       mcpDescriptionMaxCharsHint:
         "把 MCP 工具 schema 里每个 description 截到 N 字（折叠空白、按词边界截断）。留空 = 原样发送（默认）；400 是个不错的起点。改动会让前缀缓存断一次。",
