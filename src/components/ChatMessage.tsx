@@ -395,7 +395,8 @@ function ThinkingBlock({
   peekSource,
   hasCard,
   streaming,
-  hasAnswer,
+  answerChars,
+  toolCallCount,
   measuredMs,
   onRequestText,
   onNotice,
@@ -408,8 +409,16 @@ function ThinkingBlock({
   hasCard: boolean;
   /** The turn is streaming right now. */
   streaming: boolean;
-  /** The turn has produced body text: the thinking phase is over. */
-  hasAnswer: boolean;
+  /**
+   * Body-text characters produced so far. Its growth ends the current round's
+   * thinking phase — the clock closes the running burst there.
+   */
+  answerChars: number;
+  /**
+   * Tool calls on the turn so far. A new call ends the thinking phase the same
+   * way body text does: a round may go from reasoning straight to a call.
+   */
+  toolCallCount: number;
   /** Persisted `reasoning_ms` of a settled turn; null while live or unknown. */
   measuredMs: number | null;
   /** First open of a sidecar-only row: fetch the trace text. */
@@ -469,22 +478,62 @@ function ThinkingBlock({
 
   // Live reasoning clock, for the turn that is streaming right now. The
   // persisted measurement passed in as `measuredMs` takes over at turn end.
-  const [reasoningElapsed, setReasoningElapsed] = useState<number | null>(null);
-  const reasoningStartRef = useRef<number | null>(null);
-  const hasReasoning = text.length > 0;
+  //
+  // Accumulated per reasoning burst, not once per turn: a tool round ends the
+  // thinking phase and the next round starts it again, and the backend counts
+  // each round's `reasoning_ms` separately (summed into the row's
+  // `usage_meta`). A burst opens when the trace text grows and closes at that
+  // round's first body text or first tool call, so a tool round and the answer
+  // that follows never inflate the number — and a later round's reasoning
+  // resumes the clock instead of freezing it.
+  const [clock, setClock] = useState<{
+    committed: number;
+    start: number | null;
+  }>({ committed: 0, start: null });
+  const seenRef = useRef({ text: 0, answer: 0, tools: 0 });
   useEffect(() => {
-    if (!hasReasoning || !streaming || hasAnswer) return;
-    if (reasoningStartRef.current === null) {
-      reasoningStartRef.current = Date.now();
-    }
-    const tick = () => {
-      const started = reasoningStartRef.current;
-      if (started !== null) setReasoningElapsed(Date.now() - started);
-    };
-    tick();
-    const id = window.setInterval(tick, 200);
+    const seen = seenRef.current;
+    const textLen = text.length;
+    const answerLen = answerChars;
+    const toolCount = toolCallCount;
+    seenRef.current = { text: textLen, answer: answerLen, tools: toolCount };
+    if (!streaming) return;
+    const now = Date.now();
+    const textGrew = textLen > seen.text;
+    const answerGrew = answerLen > seen.answer;
+    const toolsGrew = toolCount > seen.tools;
+    setClock((previous) => {
+      let { committed, start } = previous;
+      // New body text or a new tool call ends this round's thinking phase.
+      if ((answerGrew || toolsGrew) && start !== null) {
+        committed += now - start;
+        start = null;
+      }
+      // Growing reasoning opens a burst unless one is still running. Opening
+      // after a close is what lets the next round's thinking count again.
+      if (textGrew && start === null) start = now;
+      if (start === previous.start && committed === previous.committed) {
+        return previous;
+      }
+      return { committed, start };
+    });
+  }, [text, answerChars, toolCallCount, streaming]);
+  // Tick only while a burst is open; the readout is committed time plus the
+  // running burst.
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  useEffect(() => {
+    const start = clock.start;
+    if (!streaming || start === null) return;
+    setNowTick(Date.now());
+    const id = window.setInterval(() => setNowTick(Date.now()), 200);
     return () => window.clearInterval(id);
-  }, [hasReasoning, streaming, hasAnswer]);
+  }, [streaming, clock.start]);
+  const reasoningElapsed =
+    clock.start !== null
+      ? clock.committed + Math.max(0, nowTick - clock.start)
+      : clock.committed > 0
+        ? clock.committed
+        : null;
   const displayedReasoningMs = measuredMs ?? reasoningElapsed;
   const reasoningSeconds =
     displayedReasoningMs === null
@@ -790,16 +839,15 @@ function ChatMessageRow({
   // inside the live body when one is on screen, else as the flow's own tail.
   const showWritingTail = replyStreaming && !liveBodyShown;
 
-  // The thinking clock covers the thinking phase, not the whole turn: it stops
-  // at the first answer token, which is exactly where the backend closes this
-  // round's `reasoning_ms`. Without that it kept running through the tool
-  // rounds and the answer, showing a number that then snapped back when the
-  // turn settled.
-  const hasAnswer =
+  // Body-text characters so far. The thinking clock reads its growth: body
+  // text arriving ends the current round's thinking phase, which is where the
+  // backend closes that round's `reasoning_ms`.
+  const answerChars =
     typeof message.content === "string"
-      ? message.content.trim().length > 0
-      : message.content.some(
-          (part) => part.type === "text" && part.text.trim().length > 0,
+      ? message.content.length
+      : message.content.reduce(
+          (sum, part) => sum + (part.type === "text" ? part.text.length : 0),
+          0,
         );
   // Once the turn is over the persisted measurement wins: `reasoning_ms` is the
   // backend's per-request thinking phase, summed over the turn and stored in the
@@ -911,7 +959,8 @@ function ChatMessageRow({
                 peekSource={reasoningPeekSource}
                 hasCard={hasThinkingCard}
                 streaming={Boolean(message.streaming)}
-                hasAnswer={hasAnswer}
+                answerChars={answerChars}
+                toolCallCount={flowCalls?.length ?? 0}
                 measuredMs={measuredReasoningMs}
                 onRequestText={requestReasoningText}
                 onNotice={onNotice}

@@ -3389,10 +3389,12 @@ and the `.live` class leaves the card), so a transcript at rest holds no motion.
 `prefers-reduced-motion` drops the breathing entirely.
 
 **The duration is measured, not borrowed.** While a turn streams, the card's own
-clock runs from the first reasoning delta to the first answer token — the same
-window the backend closes as a round's thinking phase, so a tool round and the
-answer that follows never inflate it. At turn end the persisted number takes
-over: the backend stamps a per-request `reasoning_ms` on every `chat-usage`
+clock is accumulated per reasoning burst: each round's burst opens at its first
+reasoning delta and closes at that round's first answer token or first tool
+call — the same window the backend closes as a round's thinking phase, so a
+tool round and the answer that follows never inflate it, and a later round's
+reasoning opens a new burst instead of leaving the clock frozen. At turn end
+the persisted number takes over: the backend stamps a per-request `reasoning_ms` on every `chat-usage`
 (`llm_client::StreamMeter`), the webview sums it over the turn into `usage_meta`,
 and `save_history` stores that blob on the row — so a reloaded conversation
 prints exactly what the live card printed. A turn that never reasoned, and a row
