@@ -1,0 +1,2128 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-palette="default">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>助手信息 · 活动轨道 demo</title>
+    <!--
+      Standalone demo — not a rollup input, never ships.
+      Reference: thinking-state (https://www.aisdkagents.com/ai-components/thinking-state)
+      The reference's information structure is kept (one header + elapsed time,
+      a step list with a rail, sources as chips, status glyphs); its pill /
+      rounded-2xl / shadow styling is dropped in favour of this repo's tokens:
+      4px radius, 1px hairline, no elevation, one accent (docs/agents/interface-design.md).
+      Token values are copied from src/App.css (default palette, light + dark).
+    -->
+    <style>
+      /* ── Tokens (copied from src/App.css: default palette, light + dark) ── */
+      :root {
+        --font-sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+          -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+        --font-mono: "Cascadia Code", Consolas, ui-monospace, "SF Mono", Menlo,
+          "Microsoft YaHei", monospace;
+
+        --c-bg: #fafbfc;
+        --c-surface: #ffffff;
+        --c-surface-2: #e8ecf1;
+        --c-hover: rgba(15, 23, 42, 0.04);
+        --c-active: rgba(15, 23, 42, 0.07);
+
+        --c-text: #0f172a;
+        --c-body: #334155;
+        --c-muted: #52627a;
+        --c-placeholder: #94a3b8;
+
+        --c-border: #e8ecf1;
+        --c-border-s: #f1f4f8;
+        --c-border-i: #cbd5e1;
+
+        --c-accent: #2563eb;
+        --c-accent-soft: rgba(59, 130, 246, 0.12);
+        --c-accent-text: #173e9b;
+
+        --c-danger: #b3311f;
+        --c-success: #16702d;
+        --c-warning: #b07500;
+
+        --c-kind-read: #254cba;
+        --c-kind-write: #931a77;
+        --c-kind-search: #0b7f7f;
+        --c-kind-exec: #6d540a;
+        --c-kind-knowledge: #6a34ab;
+        --c-kind-plan: #0a6650;
+        --c-kind-agent: #2f62d8;
+
+        --r-sm: 4px;
+        --t-dur: 0.18s;
+        --t-ease: cubic-bezier(0.25, 1, 0.5, 1);
+      }
+
+      [data-theme="dark"] {
+        color-scheme: dark;
+        --c-bg: #0b1220;
+        --c-surface: #131c2b;
+        --c-surface-2: #1b2638;
+        --c-hover: rgba(232, 236, 241, 0.06);
+        --c-active: rgba(232, 236, 241, 0.1);
+
+        --c-text: #e8ecf1;
+        --c-body: #c7d2e0;
+        --c-muted: #94a3b8;
+        --c-placeholder: #64748b;
+
+        --c-border: rgba(148, 163, 184, 0.18);
+        --c-border-s: rgba(148, 163, 184, 0.1);
+        --c-border-i: rgba(148, 163, 184, 0.32);
+
+        --c-accent: #2563eb;
+        --c-accent-soft: rgba(96, 165, 250, 0.16);
+        --c-accent-text: #4f9bef;
+
+        --c-danger: #e5655c;
+        --c-success: #3bb55c;
+        --c-warning: #e0a33c;
+
+        --c-kind-read: #a9c4fc;
+        --c-kind-write: #f8a5dd;
+        --c-kind-search: #25c2c2;
+        --c-kind-exec: #e4c062;
+        --c-kind-knowledge: #b699eb;
+        --c-kind-plan: #78dca9;
+        --c-kind-agent: #86a8f7;
+      }
+
+      /* ── Base ── */
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        background: var(--c-bg);
+        color: var(--c-text);
+      }
+
+      body {
+        font-family: var(--font-sans);
+        font-size: 14px;
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      ::selection {
+        background: var(--c-accent-soft);
+      }
+
+      .page {
+        max-width: 980px;
+        margin: 0 auto;
+        padding: 20px 24px 48px;
+        display: flex;
+        flex-direction: column;
+        gap: 22px;
+      }
+
+      /* ── Demo bar ── */
+      .bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        gap: 12px 16px;
+      }
+
+      .bar-title {
+        margin-right: auto;
+        font-size: 14px;
+        font-weight: 500;
+        color: var(--c-text);
+      }
+
+      .bar-title small {
+        display: block;
+        margin-top: 3px;
+        font-size: 12px;
+        font-weight: 400;
+        color: var(--c-muted);
+      }
+
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        gap: 12px 16px;
+      }
+
+      .group {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 11px;
+        color: var(--c-muted);
+      }
+
+      .seg {
+        display: flex;
+        overflow: hidden;
+        border: 1px solid var(--c-border-i);
+        border-radius: var(--r-sm);
+        background: var(--c-surface);
+      }
+
+      .seg button {
+        padding: 4px 10px;
+        border: 0;
+        background: transparent;
+        color: var(--c-muted);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        transition: background-color var(--t-dur) var(--t-ease),
+          color var(--t-dur) var(--t-ease);
+      }
+
+      .seg button + button {
+        border-left: 1px solid var(--c-border);
+      }
+
+      .seg button:hover {
+        color: var(--c-text);
+      }
+
+      .seg button[aria-pressed="true"] {
+        background: var(--c-accent-soft);
+        color: var(--c-accent-text);
+      }
+
+      .btn-replay {
+        height: 27px;
+        padding: 0 12px;
+        border: 1px solid var(--c-border-i);
+        border-radius: var(--r-sm);
+        background: var(--c-surface);
+        color: var(--c-body);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        transition: background-color var(--t-dur) var(--t-ease),
+          color var(--t-dur) var(--t-ease);
+      }
+
+      .btn-replay:hover {
+        background: var(--c-hover);
+        color: var(--c-text);
+      }
+
+      button:focus-visible,
+      a:focus-visible {
+        outline: 1.5px solid var(--c-accent-text);
+        outline-offset: 1px;
+      }
+
+      /* ── Transcript ── */
+      .transcript {
+        width: 100%;
+        max-width: 720px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .user-turn {
+        align-self: flex-end;
+        max-width: 82%;
+        padding: 10px 12px;
+        border-radius: var(--r-sm);
+        background: var(--c-surface-2);
+        color: var(--c-text);
+        font-size: 14px;
+        line-height: 1.55;
+      }
+
+      .assistant-turn {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        min-width: 0;
+      }
+
+      /* ── Activity panel (the redesigned 助手信息 block) ── */
+      .activity {
+        border: 1px solid var(--c-border);
+        border-radius: var(--r-sm);
+        background: var(--c-surface);
+        padding: 8px 10px;
+      }
+
+      .activity-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        height: 24px;
+        padding: 0;
+        border: 0;
+        border-radius: var(--r-sm);
+        background: transparent;
+        color: var(--c-text);
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+
+      .activity-glyph-box {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
+        border-radius: var(--r-sm);
+        background: var(--c-surface-2);
+      }
+
+      .activity-glyph {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 14px;
+        height: 14px;
+        color: var(--c-accent-text);
+      }
+
+      .activity[data-status="done"] .activity-glyph {
+        color: var(--c-success);
+      }
+
+      .activity[data-status="error"] .activity-glyph {
+        color: var(--c-danger);
+      }
+
+      .activity-glyph .g-spin,
+      .activity-glyph .g-done,
+      .activity-glyph .g-err {
+        display: none;
+      }
+
+      .activity[data-status="working"] .activity-glyph .g-spin {
+        display: block;
+      }
+
+      .activity[data-status="done"] .activity-glyph .g-done {
+        display: block;
+      }
+
+      .activity[data-status="error"] .activity-glyph .g-err {
+        display: block;
+      }
+
+      .activity-label {
+        flex: none;
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 13px;
+        line-height: 20px;
+        font-weight: 500;
+        letter-spacing: -0.01em;
+        color: var(--c-text);
+      }
+
+      .activity-summary {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 12px;
+        color: var(--c-muted);
+      }
+
+      .activity-spacer {
+        flex: 1 1 auto;
+        min-width: 4px;
+      }
+
+      .activity-timer {
+        flex: none;
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--c-muted);
+        font-variant-numeric: tabular-nums;
+        transition: opacity var(--t-dur) var(--t-ease);
+      }
+
+      .activity[data-status="done"] .activity-timer {
+        opacity: 0;
+      }
+
+      .activity-chevron {
+        flex: none;
+        display: inline-flex;
+        width: 16px;
+        height: 16px;
+        align-items: center;
+        justify-content: center;
+        color: var(--c-muted);
+        transition: transform var(--t-dur) var(--t-ease);
+      }
+
+      .activity[data-open="true"] .activity-chevron {
+        transform: rotate(180deg);
+      }
+
+      /* 进行中：标题走扫光（参考的 gradient sweep），减少动效时关掉 */
+      .activity[data-status="working"] .activity-label {
+        color: transparent;
+        background-image: linear-gradient(
+          90deg,
+          var(--c-muted) 35%,
+          var(--c-text) 50%,
+          var(--c-muted) 65%
+        );
+        background-size: 200% 100%;
+        -webkit-background-clip: text;
+        background-clip: text;
+        animation: label-sweep 1.8s linear infinite;
+      }
+
+      .activity-body {
+        padding-top: 10px;
+      }
+
+      .activity[data-open="false"] .activity-body,
+      .activity[data-variant="inline"] .activity-body {
+        display: none;
+      }
+
+      /* 内联形态：一行摘要，不再套面板的左右内缩 */
+      .activity[data-variant="inline"] {
+        padding: 3px 10px;
+      }
+
+      .activity[data-variant="inline"] .activity-head {
+        height: 26px;
+      }
+
+      .activity[data-variant="inline"] .activity-glyph-box {
+        width: 18px;
+        height: 18px;
+        background: transparent;
+      }
+
+      /* ── Steps rail ── */
+      .steps {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .step {
+        position: relative;
+        display: flex;
+        gap: 8px;
+      }
+
+      .step[data-shown="false"] {
+        display: none;
+      }
+
+      .step-rail {
+        position: relative;
+        flex: none;
+        width: 24px;
+        display: flex;
+        justify-content: center;
+        padding-top: 3px;
+      }
+
+      .step-glyph {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 14px;
+        height: 14px;
+        color: var(--c-accent-text);
+      }
+
+      .step[data-status="done"] .step-glyph {
+        color: var(--c-success);
+      }
+
+      .step[data-status="error"] .step-glyph {
+        color: var(--c-danger);
+      }
+
+      .step[data-status="pending"] .step-glyph {
+        color: var(--c-placeholder);
+      }
+
+      .step-glyph .g-spin,
+      .step-glyph .g-check,
+      .step-glyph .g-err {
+        display: none;
+      }
+
+      .step[data-status="working"] .step-glyph .g-spin {
+        display: block;
+      }
+
+      .step[data-status="done"] .step-glyph .g-check {
+        display: block;
+      }
+
+      .step[data-status="error"] .step-glyph .g-err {
+        display: block;
+      }
+
+      .step-line {
+        position: absolute;
+        top: 20px;
+        bottom: -2px;
+        left: 50%;
+        width: 1px;
+        transform: translateX(-50%);
+        background: var(--c-border);
+      }
+
+      .step:last-child .step-line {
+        display: none;
+      }
+
+      .step-body {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding-bottom: 12px;
+      }
+
+      .step:last-child .step-body {
+        padding-bottom: 0;
+      }
+
+      .step-title-row {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .step-title {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 13px;
+        line-height: 20px;
+        font-weight: 500;
+        color: var(--c-text);
+      }
+
+      .step-sub {
+        flex: none;
+        font-size: 12px;
+        color: var(--c-muted);
+      }
+
+      .step-time {
+        flex: none;
+        margin-left: auto;
+        font-size: 12px;
+        color: var(--c-muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* ── Step 1: 思维正文 ── */
+      .step-text {
+        max-height: 108px;
+        overflow-y: auto;
+        padding-right: 4px;
+        font-size: 12px;
+        line-height: 18px;
+        color: var(--c-muted);
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+
+      /* ── Step 2: 工具调用 ── */
+      .tool-rows {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .tool-row {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        margin-left: -6px;
+        padding: 3px 6px;
+        border-radius: var(--r-sm);
+        transition: background-color var(--t-dur) var(--t-ease),
+          opacity var(--t-dur) var(--t-ease);
+      }
+
+      .tool-row:hover {
+        background: var(--c-hover);
+      }
+
+      .tool-row[data-status="pending"] {
+        opacity: 0.5;
+      }
+
+      .tool-kind {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 16px;
+        height: 16px;
+        margin-top: 2px;
+        color: var(--c-muted);
+      }
+
+      .tool-row[data-kind="read"] .tool-kind {
+        color: var(--c-kind-read);
+      }
+
+      .tool-row[data-kind="exec"] .tool-kind {
+        color: var(--c-kind-exec);
+      }
+
+      .tool-row[data-kind="search"] .tool-kind {
+        color: var(--c-kind-search);
+      }
+
+      .tool-row[data-kind="write"] .tool-kind {
+        color: var(--c-kind-write);
+      }
+
+      .tool-row[data-kind="agent"] .tool-kind {
+        color: var(--c-kind-agent);
+      }
+
+      .tool-text {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+
+      .tool-name {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        font-size: 13px;
+        line-height: 20px;
+        color: var(--c-body);
+      }
+
+      .tool-name > span:first-child {
+        flex: none;
+      }
+
+      .tool-target {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--c-muted);
+      }
+
+      .tool-detail {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--c-muted);
+      }
+
+      .tool-state {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 16px;
+        height: 20px;
+      }
+
+      .lamp {
+        display: none;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--c-success);
+      }
+
+      .tool-row[data-status="working"] .lamp {
+        display: block;
+        animation: lamp 1.4s ease-in-out infinite;
+      }
+
+      .tool-row[data-status="error"] .lamp {
+        display: block;
+        background: var(--c-danger);
+      }
+
+      /* 来源 chip —— 参考的 sources 行，改用 4px 圆角与 surface-2 */
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-top: 4px;
+      }
+
+      .chips[data-shown="false"] {
+        display: none;
+      }
+
+      .chips .chip-extra {
+        display: none;
+      }
+
+      .chips[data-expanded="true"] .chip-extra {
+        display: inline-flex;
+      }
+
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        max-width: 100%;
+        height: 22px;
+        padding: 0 8px 0 4px;
+        border-radius: var(--r-sm);
+        background: var(--c-surface-2);
+        color: var(--c-body);
+        font-size: 12px;
+        line-height: 16px;
+        transition: background-color var(--t-dur) var(--t-ease);
+      }
+
+      .chip:hover {
+        background: var(--c-active);
+      }
+
+      .chip-fav {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 14px;
+        height: 14px;
+        border-radius: 2px;
+        background: var(--c-surface);
+        border: 1px solid var(--c-border);
+        font-size: 9px;
+        font-weight: 600;
+        color: var(--c-body);
+      }
+
+      .chip-label {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .chip-more {
+        height: 22px;
+        padding: 0 8px;
+        border: 0;
+        border-radius: var(--r-sm);
+        background: transparent;
+        color: var(--c-muted);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        transition: background-color var(--t-dur) var(--t-ease),
+          color var(--t-dur) var(--t-ease);
+      }
+
+      .chip-more:hover {
+        background: var(--c-hover);
+        color: var(--c-body);
+      }
+
+      /* ── Step 3: todos ── */
+      .todo-block {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .todo-progress-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .todo-track {
+        flex: 1;
+        height: 3px;
+        border-radius: 2px;
+        background: color-mix(in srgb, var(--c-accent-text) 20%, transparent);
+        overflow: hidden;
+      }
+
+      .todo-fill {
+        display: block;
+        height: 100%;
+        width: 100%;
+        border-radius: 2px;
+        background: var(--c-accent-text);
+        transition: width var(--t-dur) var(--t-ease);
+      }
+
+      .todo-count {
+        flex: none;
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--c-muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .todo-items {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .todo-item {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        padding: 1px 0;
+        font-size: 13px;
+        line-height: 20px;
+        color: var(--c-body);
+      }
+
+      .todo-icon {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 14px;
+        height: 14px;
+        margin-top: 3px;
+      }
+
+      .todo-icon .ti {
+        display: none;
+      }
+
+      .todo-item[data-status="completed"] .todo-icon {
+        color: var(--c-success);
+      }
+      .todo-item[data-status="completed"] .ti-done {
+        display: block;
+      }
+
+      .todo-item[data-status="in-progress"] .todo-icon {
+        color: var(--c-accent-text);
+      }
+      .todo-item[data-status="in-progress"] .ti-progress {
+        display: block;
+      }
+
+      .todo-item[data-status="pending"] .todo-icon {
+        color: var(--c-placeholder);
+      }
+      .todo-item[data-status="pending"] .ti-pending {
+        display: block;
+      }
+
+      .todo-item[data-status="cancelled"] .todo-icon {
+        color: var(--c-muted);
+      }
+      .todo-item[data-status="cancelled"] .ti-cancelled {
+        display: block;
+      }
+
+      .todo-item[data-status="pending"] .todo-title {
+        color: var(--c-muted);
+      }
+
+      .todo-item[data-status="cancelled"] .todo-title {
+        color: var(--c-muted);
+        text-decoration: line-through;
+      }
+
+      /* ── Step 4: service card ── */
+      .svc-block {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .svc-section {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .svc-section-label {
+        font-size: 11px;
+        line-height: 16px;
+        color: var(--c-muted);
+      }
+
+      .svc-entry {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        min-width: 0;
+      }
+
+      .svc-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        font-size: 13px;
+        line-height: 20px;
+      }
+
+      .svc-mark {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 16px;
+        height: 16px;
+        color: var(--c-accent-text);
+      }
+
+      .svc-mark[data-kind="exec"] {
+        color: var(--c-kind-exec);
+      }
+
+      .svc-name {
+        flex: none;
+        max-width: 60%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        color: var(--c-text);
+        font-weight: 500;
+      }
+
+      .svc-meta {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 12px;
+        color: var(--c-muted);
+      }
+
+      .svc-elapsed {
+        flex: none;
+        margin-left: auto;
+        font-size: 12px;
+        color: var(--c-muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .svc-action {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 20px;
+        height: 20px;
+        margin-left: auto;
+        border: 0;
+        border-radius: var(--r-sm);
+        background: transparent;
+        color: var(--c-muted);
+        cursor: pointer;
+        transition: background-color var(--t-dur) var(--t-ease),
+          color var(--t-dur) var(--t-ease);
+      }
+
+      .svc-row .svc-meta + .svc-action {
+        margin-left: auto;
+      }
+
+      .svc-action:hover {
+        background: var(--c-hover);
+        color: var(--c-text);
+      }
+
+      .svc-code {
+        padding-left: 24px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-family: var(--font-mono);
+        font-size: 11px;
+        line-height: 16px;
+        color: var(--c-muted);
+      }
+
+      .svc-output,
+      .svc-preview {
+        margin-left: 24px;
+        padding: 4px 8px;
+        border-radius: var(--r-sm);
+        background: var(--c-surface-2);
+        font-family: var(--font-mono);
+        font-size: 11px;
+        line-height: 16px;
+        color: var(--c-body);
+        white-space: pre-wrap;
+        overflow: hidden;
+      }
+
+      /* ── Reply prose ── */
+      .reply-body {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        font-size: 14px;
+        line-height: 1.7;
+        color: var(--c-body);
+      }
+
+      .reply-body strong {
+        color: var(--c-text);
+        font-weight: 600;
+      }
+
+      .reply-body ul {
+        margin: 0;
+        padding-left: 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .reply-body li::marker {
+        color: var(--c-placeholder);
+      }
+
+      /* ── Spec footnote ── */
+      .spec {
+        width: 100%;
+        max-width: 720px;
+        margin: 0 auto;
+        padding-top: 14px;
+        border-top: 1px solid var(--c-border);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        font-size: 12px;
+        line-height: 1.75;
+        color: var(--c-muted);
+      }
+
+      .spec h2 {
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--c-text);
+      }
+
+      .spec ul {
+        margin: 0;
+        padding-left: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .states {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 18px;
+        padding-top: 4px;
+      }
+
+      .state {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        color: var(--c-body);
+      }
+
+      .state svg {
+        width: 14px;
+        height: 14px;
+      }
+
+      .state--working svg {
+        color: var(--c-accent-text);
+      }
+      .state--done svg {
+        color: var(--c-success);
+      }
+      .state--error svg {
+        color: var(--c-danger);
+      }
+      .state--pending svg {
+        color: var(--c-placeholder);
+      }
+      .state--cancelled svg {
+        color: var(--c-muted);
+      }
+
+      /* ── Motion ── */
+      .g-spin,
+      .ti-progress {
+        animation: spin 1.8s linear infinite;
+        transform-origin: 50% 50%;
+      }
+
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @keyframes lamp {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.35;
+        }
+      }
+
+      @keyframes label-sweep {
+        from {
+          background-position: 150% 0;
+        }
+        to {
+          background-position: -50% 0;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .g-spin,
+        .ti-progress,
+        .lamp,
+        .activity[data-status="working"] .activity-label {
+          animation: none;
+        }
+
+        .activity[data-status="working"] .activity-label {
+          color: var(--c-text);
+          background-image: none;
+          -webkit-background-clip: border-box;
+          background-clip: border-box;
+        }
+
+        .activity-chevron,
+        .todo-fill,
+        .activity-timer {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <!-- ── Demo controls ── -->
+      <header class="bar">
+        <div class="bar-title">
+          助手信息 · 活动轨道
+          <small>
+            参考 thinking-state：思维正文 / 工具调用 / todos / 后台服务 合成一条带耗时的步骤轨
+          </small>
+        </div>
+        <div class="controls">
+          <div class="group">
+            <span>主题</span>
+            <div class="seg" role="group" aria-label="主题">
+              <button type="button" data-theme-pick="light" aria-pressed="true">浅色</button>
+              <button type="button" data-theme-pick="dark" aria-pressed="false">深色</button>
+            </div>
+          </div>
+          <div class="group">
+            <span>形态</span>
+            <div class="seg" role="group" aria-label="形态">
+              <button type="button" data-variant-pick="inline" aria-pressed="false">内联</button>
+              <button type="button" data-variant-pick="panel" aria-pressed="true">面板</button>
+            </div>
+          </div>
+          <button type="button" class="btn-replay" id="replay">重播流式</button>
+        </div>
+      </header>
+
+      <!-- ── Stage: one assistant turn ── -->
+      <main class="transcript">
+        <div class="user-turn">
+          参考一下 thinking-state 那个组件，把助手信息里的思维正文、工具调用、todos、service
+          card 重新设计下样式，出一个 HTML demo 给我。
+        </div>
+
+        <div class="assistant-turn">
+          <!-- The activity block: one header + the step rail -->
+          <section
+            class="activity"
+            id="activity"
+            data-status="done"
+            data-variant="panel"
+            data-open="true"
+            aria-label="助手活动"
+          >
+            <button
+              class="activity-head"
+              id="activity-head"
+              type="button"
+              aria-expanded="true"
+            >
+              <span class="activity-glyph-box" aria-hidden="true">
+                <span class="activity-glyph">
+                  <!-- 进行中：段环旋转 -->
+                  <svg class="g-spin" viewBox="0 0 24 24" width="14" height="14">
+                    <circle
+                      cx="12"
+                      cy="12"
+                      r="9"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2.2"
+                      stroke-linecap="round"
+                      pathLength="1"
+                      stroke-dasharray="0.22 0.78"
+                    />
+                  </svg>
+                  <!-- 完成：勾 -->
+                  <svg class="g-done" viewBox="0 0 24 24" width="14" height="14">
+                    <path
+                      d="M5 12.5 10 17.5 19 7"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2.2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                  <!-- 失败：叉 -->
+                  <svg class="g-err" viewBox="0 0 24 24" width="14" height="14">
+                    <path
+                      d="M6 6 18 18M18 6 6 18"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2.2"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                </span>
+              </span>
+              <span class="activity-label" id="activity-label">思考了 8 秒</span>
+              <span class="activity-summary" id="activity-summary">
+                3 次工具调用 · 5/5 待办 · 1 个后台运行
+              </span>
+              <span class="activity-spacer"></span>
+              <span class="activity-timer" id="activity-timer" aria-hidden="true">8s</span>
+              <span class="activity-chevron" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="14" height="14">
+                  <path
+                    d="M6 9.5 12 15.5 18 9.5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.6"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </span>
+            </button>
+
+            <div class="activity-body" id="activity-body">
+              <ol class="steps" id="steps">
+                <!-- ① 思维正文 -->
+                <li class="step" id="step-think" data-shown="true" data-status="done">
+                  <span class="step-rail" aria-hidden="true">
+                    <span class="step-glyph">
+                      <svg class="g-spin" viewBox="0 0 24 24" width="14" height="14">
+                        <circle
+                          cx="12"
+                          cy="12"
+                          r="9"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.2"
+                          stroke-linecap="round"
+                          pathLength="1"
+                          stroke-dasharray="0.22 0.78"
+                        />
+                      </svg>
+                      <svg class="g-check" viewBox="0 0 24 24" width="14" height="14">
+                        <path
+                          d="M5 12.5 10 17.5 19 7"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.2"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                      <svg class="g-err" viewBox="0 0 24 24" width="14" height="14">
+                        <path
+                          d="M6 6 18 18M18 6 6 18"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.2"
+                          stroke-linecap="round"
+                        />
+                      </svg>
+                    </span>
+                    <span class="step-line"></span>
+                  </span>
+                  <div class="step-body">
+                    <div class="step-title-row">
+                      <span class="step-title">思考过程</span>
+                      <span class="step-time" id="time-think">2.0s</span>
+                    </div>
+                    <p class="step-text" id="think-text">用户要参照 thinking-state 重做助手信息里的四类交互块。先确认参考组件的结构：一个头（进行中 → 思考了 N 秒）、一条步骤列表（思维正文 → 工具调用带来源 chip → 写回答），还有耗时与状态 glyph。再对照本仓库的约束：4px 圆角、1px 细线、无阴影、单一强调色，所以不能照搬参考的胶囊和圆角大卡片，只能借它的信息结构和状态语言。然后把四类块收进同一条轨道：思维正文直接放步骤正文，工具调用按行列出，todos 用进度条加条目，后台服务放在末尾，最后写一份 demo。</p>
+                  </div>
+                </li>
+
+                <!-- ② 工具调用 -->
+                <li class="step" id="step-tools" data-shown="true" data-status="done">
+                  <span class="step-rail" aria-hidden="true">
+                    <span class="step-glyph">
+                      <svg class="g-spin" viewBox="0 0 24 24" width="14" height="14">
+                        <circle
+                          cx="12"
+                          cy="12"
+                          r="9"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.2"
+                          stroke-linecap="round"
+                          pathLength="1"
+                          stroke-dasharray="0.22 0.78"
+                        />
+                      </svg>
+                      <svg class="g-check" viewBox="0 0 24 24" width="14" height="14">
+                        <path
+                          d="M5 12.5 10 17.5 19 7"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.2"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                      <svg class="g-err" viewBox="0 0 24 24" width="14" height="14">
+                        <path
+                          d="M6 6 18 18M18 6 6 18"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.2"
+                          stroke-linecap="round"
+                        />
+                      </svg>
+                    </span>
+                    <span class="step-line"></span>
+                  </span>
+                  <div class="step-body">
+                    <div class="step-title-row">
+                      <span class="step-title" id="tools-title">已完成 3 次工具调用</span>
+                      <span class="step-time" id="time-tools">2.5s</span>
+                    </div>
+                    <ul class="tool-rows">
+                      <li class="tool-row" id="tool-1" data-kind="read" data-status="done">
+                        <span class="tool-kind" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" width="14" height="14">
+                            <path
+                              d="M6.5 3.5h7l4 4v13h-11z"
+                              fill="none"
+                              stroke="currentColor"
+                              stroke-width="1.6"
+                              stroke-linejoin="round"
+                            />
+                            <path
+                              d="M13.5 3.5v4h4"
+                              fill="none"
+                              stroke="currentColor"
+                              stroke-width="1.6"
+                              stroke-linejoin="round"
+                            />
+                          </svg>
+                        </span>
+                        <div class="tool-text">
+                          <div class="tool-name">
+                            <span>read_file</span>
+                            <span class="tool-target">src/components/ChatMessage.tsx</span>
+                          </div>
+                          <div class="tool-detail">第 543–640 行 · 0.8s</div>
+                        </div>
+                        <span class="tool-state" aria-hidden="true"><span class="lamp"></span></span>
+                      </li>
+
+                      <li class="tool-row" id="tool-2" data-kind="exec" data-status="done">
+                        <span class="tool-kind" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" width="14" height="14">
+                            <path
+                              d="M5 7l5 5-5 5M12 17h7"
+                              fill="none"
+                              stroke="currentColor"
+                              stroke-width="1.7"
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                            />
+                          </svg>
+                        </span>
+                        <div class="tool-text">
+                          <div class="tool-name">
+                            <span>run_shell</span>
+                            <span class="tool-target">rg -n "card-think" src/App.css</span>
+                          </div>
+                          <div class="tool-detail">3 处匹配 · 0.8s</div>
+                        </div>
+                        <span class="tool-state" aria-hidden="true"><span class="lamp"></span></span>
+                      </li>
+
+                      <li class="tool-row" id="tool-3" data-kind="search" data-status="done">
+                        <span class="tool-kind" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" width="14" height="14">
+                            <circle
+                              cx="12"
+                              cy="12"
+                              r="8.5"
+                              fill="none"
+                              stroke="currentColor"
+                              stroke-width="1.6"
+                            />
+                            <path
+                              d="M3.5 12h17M12 3.5c3 2.8 3 14.2 0 17M12 3.5c-3 2.8-3 14.2 0 17"
+                              fill="none"
+                              stroke="currentColor"
+                              stroke-width="1.6"
+                            />
+                          </svg>
+                        </span>
+                        <div class="tool-text">
+                          <div class="tool-name">
+                            <span>web_search</span>
+                            <span class="tool-target">thinking state ai component</span>
+                          </div>
+                          <div class="tool-detail">6 个来源 · 0.9s</div>
+                          <div class="chips" id="tool-sources" data-shown="true">
+                            <span class="chip">
+                              <span class="chip-fav" aria-hidden="true">A</span>
+                              <span class="chip-label">Thinking state · AI SDK Agents</span>
+                            </span>
+                            <span class="chip">
+                              <span class="chip-fav" aria-hidden="true">D</span>
+                              <span class="chip-label">AI SDK UI · message parts</span>
+                            </span>
+                            <span class="chip">
+                              <span class="chip-fav" aria-hidden="true">S</span>
+                              <span class="chip-label">shadcn/ui · reasoning</span>
+                            </span>
+                            <span class="chip">
+                              <span class="chip-fav" aria-hidden="true">V</span>
+                              <span class="chip-label">Vercel AI SDK docs</span>
+                            </span>
+                            <span class="chip chip-extra">
+                              <span class="chip-fav" aria-hidden="true">R</span>
+                              <span class="chip-label">React 19 · reasoning pattern</span>
+                            </span>
+                            <span class="chip chip-extra">
+                              <span class="chip-fav" aria-hidden="true">S</span>
+                              <span class="chip-label">streamText · onReasoning</span>
+                            </span>
+                            <button type="button" class="chip-more" id="chip-more">+2 个来源</button>
+                          </div>
+                        </div>
+                        <span class="tool-state" aria-hidden="true"><span class="lamp"></span></span>
+                      </li>
+                    </ul>
+                  </div>
+                </li>
+
+                <!-- ③ todos -->
+                <li class="step" id="step-todos" data-shown="true" data-status="done">
+                  <span class="step-rail" aria-hidden="true">
+                    <span class="step-glyph">
+                      <svg class="g-spin" viewBox="0 0 24 24" width="14" height="14">
+                        <circle
+                          cx="12"
+                          cy="12"
+                          r="9"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.2"
+                          stroke-linecap="round"
+                          pathLength="1"
+                          stroke-dasharray="0.22 0.78"
+                        />
+                      </svg>
+                      <svg class="g-check" viewBox="0 0 24 24" width="14" height="14">
+                        <path
+                          d="M5 12.5 10 17.5 19 7"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.2"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                      <svg class="g-err" viewBox="0 0 24 24" width="14" height="14">
+                        <path
+                          d="M6 6 18 18M18 6 6 18"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.2"
+                          stroke-linecap="round"
+                        />
+                      </svg>
+                    </span>
+                    <span class="step-line"></span>
+                  </span>
+                  <div class="step-body">
+                    <div class="step-title-row">
+                      <span class="step-title">任务计划 · 重新设计助手信息交互区</span>
+                      <span class="step-time" id="time-todos">2.0s</span>
+                    </div>
+                    <div class="todo-block">
+                      <div class="todo-progress-row">
+                        <span
+                          class="todo-track"
+                          id="todo-track"
+                          role="progressbar"
+                          aria-valuemin="0"
+                          aria-valuemax="5"
+                          aria-valuenow="5"
+                          aria-label="任务进度 5/5"
+                        >
+                          <span class="todo-fill" id="todo-fill" style="width: 100%"></span>
+                        </span>
+                        <span class="todo-count" id="todo-count">5/5</span>
+                      </div>
+                      <ul class="todo-items" id="todo-items">
+                        <li class="todo-item" data-status="completed">
+                          <span class="todo-icon" aria-hidden="true">
+                            <svg class="ti ti-done" viewBox="0 0 24 24" width="14" height="14">
+                              <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+                              <path d="M8 12.4l2.6 2.6L16 9.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                            <svg class="ti ti-progress" viewBox="0 0 24 24" width="14" height="14">
+                              <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" pathLength="1" stroke-dasharray="0.25 0.75" />
+                            </svg>
+                            <svg class="ti ti-pending" viewBox="0 0 24 24" width="14" height="14">
+                              <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6" />
+                            </svg>
+                            <svg class="ti ti-cancelled" viewBox="0 0 24 24" width="14" height="14">
+                              <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6" />
+                              <path d="M8 12h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                            </svg>
+                          </span>
+                          <span class="todo-title">读完四类交互块的现状</span>
+                        </li>
+                        <li class="todo-item" data-status="completed">
+                          <span class="todo-icon" aria-hidden="true">
+                            <svg class="ti ti-done" viewBox="0 0 24 24" width="14" height="14">
+                              <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+                              <path d="M8 12.4l2.6 2.6L16 9.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                            <svg class="ti ti-progress" viewBox="0 0 24 24" width="14" height="14">
+                              <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" pathLength="1" stroke-dasharray="0.25 0.75" />
+                            </svg>
+                            <svg class="ti ti-pending" viewBox="0 0 24 24" width="14" height="14">
+                              <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6" />
+                            </svg>
+                            <svg class="ti ti-cancelled" viewBox="0 0 24 24" width="14" height="14">
+                              <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6" />
+                              <path d="M8 12h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                            </svg>
+                          </span>
+                          <span class="todo-title">对齐 token、圆角与阴影约束</span>
+                        </li>
+                        <li class="todo-item" data-status="completed">
+                          <span class="todo-icon" aria-hidden="true">
+                            <svg class="ti ti-done" viewBox="0 0 24 24" width="14" height="14">
+                              <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+                              <path d="M8 12.4l2.6 2.6L16 9.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                            <svg class="ti ti-progress" viewBox="0 0 24 24" width="14" height="14">
+                              <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" pathLength="1" stroke-dasharray="0.25 0.75" />
+                            </svg>
+                            <svg class="ti ti-pending" viewBox="0 0 24 24" width="14" height="14">
+                              <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6" />
+                            </svg>
+                            <svg class="ti ti-cancelled" viewBox="0 0 24 24" width="14" height="14">
+                              <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6" />
+                              <path d="M8 12h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                            </svg>
+                          </span>
+                          <span class="todo-title">产出 HTML demo</span>
+                        </li>
+                        <li class="todo-item" data-status="completed">
+                          <span class="todo-icon" aria-hidden="true">
+                            <svg class="ti ti-done" viewBox="0 0 24 24" width="14" height="14">
+                              <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+                              <path d="M8 12.4l2.6 2.6L16 9.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                            <svg class="ti ti-progress" viewBox="0 0 24 24" width="14" height="14">
+                              <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" pathLength="1" stroke-dasharray="0.25 0.75" />
+                            </svg>
+                            <svg class="ti ti-pending" viewBox="0 0 24 24" width="14" height="14">
+                              <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6" />
+                            </svg>
+                            <svg class="ti ti-cancelled" viewBox="0 0 24 24" width="14" height="14">
+                              <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6" />
+                              <path d="M8 12h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                            </svg>
+                          </span>
+                          <span class="todo-title">核对浅色 / 深色</span>
+                        </li>
+                        <li class="todo-item" data-status="completed">
+                          <span class="todo-icon" aria-hidden="true">
+                            <svg class="ti ti-done" viewBox="0 0 24 24" width="14" height="14">
+                              <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+                              <path d="M8 12.4l2.6 2.6L16 9.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                            <svg class="ti ti-progress" viewBox="0 0 24 24" width="14" height="14">
+                              <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" pathLength="1" stroke-dasharray="0.25 0.75" />
+                            </svg>
+                            <svg class="ti ti-pending" viewBox="0 0 24 24" width="14" height="14">
+                              <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6" />
+                            </svg>
+                            <svg class="ti ti-cancelled" viewBox="0 0 24 24" width="14" height="14">
+                              <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6" />
+                              <path d="M8 12h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                            </svg>
+                          </span>
+                          <span class="todo-title">回写 interface-design.md</span>
+                        </li>
+                      </ul>
+                    </div>
+                  </div>
+                </li>
+
+                <!-- ④ 后台服务（service card） -->
+                <li class="step" id="step-service" data-shown="true" data-status="done">
+                  <span class="step-rail" aria-hidden="true">
+                    <span class="step-glyph">
+                      <svg class="g-spin" viewBox="0 0 24 24" width="14" height="14">
+                        <circle
+                          cx="12"
+                          cy="12"
+                          r="9"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.2"
+                          stroke-linecap="round"
+                          pathLength="1"
+                          stroke-dasharray="0.22 0.78"
+                        />
+                      </svg>
+                      <svg class="g-check" viewBox="0 0 24 24" width="14" height="14">
+                        <path
+                          d="M5 12.5 10 17.5 19 7"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.2"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                      <svg class="g-err" viewBox="0 0 24 24" width="14" height="14">
+                        <path
+                          d="M6 6 18 18M18 6 6 18"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.2"
+                          stroke-linecap="round"
+                        />
+                      </svg>
+                    </span>
+                    <span class="step-line"></span>
+                  </span>
+                  <div class="step-body">
+                    <div class="step-title-row">
+                      <span class="step-title">后台任务</span>
+                      <span class="step-sub">1 个运行中</span>
+                    </div>
+                    <div class="svc-block">
+                      <div class="svc-section">
+                        <div class="svc-section-label">Serve 进程</div>
+                        <div class="svc-entry">
+                          <div class="svc-row">
+                            <span class="svc-mark" aria-hidden="true">
+                              <svg viewBox="0 0 24 24" width="14" height="14">
+                                <circle cx="12" cy="12" r="2.2" fill="currentColor" />
+                                <circle cx="12" cy="12" r="5.5" fill="none" stroke="currentColor" stroke-width="1.4" opacity="0.55" />
+                                <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.4" opacity="0.28" />
+                              </svg>
+                            </span>
+                            <span class="svc-name">vite dev</span>
+                            <span class="svc-meta">pid 48213 · 00:12:37</span>
+                            <button type="button" class="svc-action" title="停止" aria-label="停止 vite dev">
+                              <svg viewBox="0 0 24 24" width="12" height="12">
+                                <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                              </svg>
+                            </button>
+                          </div>
+                          <div class="svc-code">zsh · npm run dev -- --host</div>
+                          <pre class="svc-output">VITE v6.0.7  ready in 412 ms</pre>
+                        </div>
+                      </div>
+
+                      <div class="svc-section">
+                        <div class="svc-section-label">后台任务</div>
+                        <div class="svc-entry">
+                          <div class="svc-row">
+                            <span class="svc-mark" data-kind="exec" aria-hidden="true">
+                              <svg viewBox="0 0 24 24" width="14" height="14">
+                                <path
+                                  d="M5 7l5 5-5 5M12 17h7"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  stroke-width="1.7"
+                                  stroke-linecap="round"
+                                  stroke-linejoin="round"
+                                />
+                              </svg>
+                            </span>
+                            <span class="svc-name">run_shell · npm run watch</span>
+                            <span class="svc-elapsed">12s</span>
+                            <button type="button" class="svc-action" title="取消任务" aria-label="取消 run_shell npm run watch">
+                              <svg viewBox="0 0 24 24" width="12" height="12">
+                                <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                              </svg>
+                            </button>
+                          </div>
+                          <div class="svc-preview">build: watching for file changes…</div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </li>
+
+                <!-- ⑤ 写回答 -->
+                <li class="step" id="step-write" data-shown="true" data-status="done">
+                  <span class="step-rail" aria-hidden="true">
+                    <span class="step-glyph">
+                      <svg class="g-spin" viewBox="0 0 24 24" width="14" height="14">
+                        <circle
+                          cx="12"
+                          cy="12"
+                          r="9"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.2"
+                          stroke-linecap="round"
+                          pathLength="1"
+                          stroke-dasharray="0.22 0.78"
+                        />
+                      </svg>
+                      <svg class="g-check" viewBox="0 0 24 24" width="14" height="14">
+                        <path
+                          d="M5 12.5 10 17.5 19 7"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.2"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                      <svg class="g-err" viewBox="0 0 24 24" width="14" height="14">
+                        <path
+                          d="M6 6 18 18M18 6 6 18"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="2.2"
+                          stroke-linecap="round"
+                        />
+                      </svg>
+                    </span>
+                    <span class="step-line"></span>
+                  </span>
+                  <div class="step-body">
+                    <div class="step-title-row">
+                      <span class="step-title" id="write-title">回答已生成</span>
+                      <span class="step-time" id="time-write">1.3s</span>
+                    </div>
+                  </div>
+                </li>
+              </ol>
+            </div>
+          </section>
+
+          <!-- The answer prose stays bare on the canvas -->
+          <div class="reply-body">
+            <p>我把这四类交互块收进了同一条「活动轨道」：一个头，一条竖线，每组一块。</p>
+            <ul>
+              <li>
+                <strong>一个头</strong>：整轮共用一行标题。进行中是「正在思考」加计时，结束后定格成「思考了
+                8 秒」；收起时只剩这一行（内联形态），展开才是步骤列表。
+              </li>
+              <li>
+                <strong>思维正文</strong>：不再单独一张卡，作为轨道的第一个步骤直接露出正文，12px、最多 6
+                行、可滚动。
+              </li>
+              <li>
+                <strong>工具调用</strong>：一轮仍是一个步骤，每条调用占一行——kind
+                图标带自己的色相，右侧是耗时与状态灯；搜索结果平铺成 chip，超出折叠 +N。
+              </li>
+              <li>
+                <strong>todos</strong>：计划标题、进度条和条目都留在轨道里，状态语言和工具一致（完成 /
+                进行中 / 等待 / 取消）。
+              </li>
+              <li>
+                <strong>后台服务</strong>：停在轨道末尾，服务进程和后台任务分两组；停止 / 取消是行内按钮。
+              </li>
+            </ul>
+            <p>
+              圆角 4px、1px 细线、无阴影，强调色只出现在进行中的 glyph 与进度填充上。
+            </p>
+          </div>
+        </div>
+      </main>
+
+      <!-- ── Spec footnote + state legend ── -->
+      <section class="spec">
+        <h2>落回本项目的约束（docs/agents/interface-design.md）</h2>
+        <ul>
+          <li>参考里的胶囊（rounded-full）与「大圆角 + 阴影」卡片 → 4px 圆角、1px --c-border 细线、无阴影。</li>
+          <li>状态色只用语义色与工具 kind 色：进行中 --c-accent-text、完成 --c-success、失败 --c-danger、等待 --c-placeholder。</li>
+          <li>「进行中」的标签扫光与 1.8s 旋转段环保留，prefers-reduced-motion 下关闭。</li>
+          <li>计时器 tabular-nums，回合结束后淡出；顶部总数是整轮墙钟，步骤右侧是各段耗时。</li>
+          <li>一轮一个活动块；正文仍按 turnFlow 在活动块之间交替出现（本 demo 展示单轮）。</li>
+        </ul>
+        <div class="states" aria-label="状态图例">
+          <span class="state state--working">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" pathLength="1" stroke-dasharray="0.22 0.78" /></svg>
+            进行中
+          </span>
+          <span class="state state--done">
+            <svg viewBox="0 0 24 24"><path d="M5 12.5 10 17.5 19 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            完成
+          </span>
+          <span class="state state--error">
+            <svg viewBox="0 0 24 24"><path d="M6 6 18 18M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" /></svg>
+            失败
+          </span>
+          <span class="state state--pending">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
+            等待
+          </span>
+          <span class="state state--cancelled">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M8 12h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+            取消 / 未执行
+          </span>
+        </div>
+      </section>
+    </div>
+
+    <script>
+      (function () {
+        const root = document.documentElement;
+        const $ = (sel, el) => (el || document).querySelector(sel);
+        const $$ = (sel, el) => Array.from((el || document).querySelectorAll(sel));
+
+        /* ── Theme ── */
+        $$("[data-theme-pick]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            root.dataset.theme = btn.dataset.themePick;
+            $$("[data-theme-pick]").forEach((x) =>
+              x.setAttribute("aria-pressed", String(x === btn))
+            );
+          });
+        });
+
+        /* ── Variant / open state ── */
+        const activity = $("#activity");
+        const head = $("#activity-head");
+
+        function setVariant(variant) {
+          activity.dataset.variant = variant;
+          if (variant === "panel") activity.dataset.open = "true";
+          $$("[data-variant-pick]").forEach((x) =>
+            x.setAttribute("aria-pressed", String(x.dataset.variantPick === variant))
+          );
+          head.setAttribute("aria-expanded", String(activity.dataset.open === "true"));
+        }
+
+        $$("[data-variant-pick]").forEach((btn) =>
+          btn.addEventListener("click", () => setVariant(btn.dataset.variantPick))
+        );
+
+        head.addEventListener("click", () => {
+          if (activity.dataset.variant === "inline") {
+            // A click on the one-line summary opens the panel.
+            setVariant("panel");
+            return;
+          }
+          const open = activity.dataset.open === "true";
+          activity.dataset.open = String(!open);
+          head.setAttribute("aria-expanded", String(!open));
+        });
+
+        /* ── Elements ── */
+        const label = $("#activity-label");
+        const summary = $("#activity-summary");
+        const timer = $("#activity-timer");
+        const thinkText = $("#think-text");
+        const toolsTitle = $("#tools-title");
+        const writeTitle = $("#write-title");
+        const timeThink = $("#time-think");
+        const timeTools = $("#time-tools");
+        const timeTodos = $("#time-todos");
+        const timeWrite = $("#time-write");
+        const toolSources = $("#tool-sources");
+        const chipMore = $("#chip-more");
+        const todoFill = $("#todo-fill");
+        const todoCount = $("#todo-count");
+        const todoTrack = $("#todo-track");
+
+        const steps = {
+          think: $("#step-think"),
+          tools: $("#step-tools"),
+          todos: $("#step-todos"),
+          service: $("#step-service"),
+          write: $("#step-write"),
+        };
+        const toolRows = [null, $("#tool-1"), $("#tool-2"), $("#tool-3")];
+        const todoItems = $$(".todo-item", $("#todo-items"));
+
+        const THINK_TEXT = thinkText.textContent.trim();
+        const END_MS = 8200;
+        const THINK_MS = 2000;
+
+        chipMore.addEventListener("click", () => {
+          const expanded = toolSources.dataset.expanded === "true";
+          toolSources.dataset.expanded = String(!expanded);
+          chipMore.textContent = expanded ? "+2 个来源" : "收起";
+        });
+
+        /* ── Replay timeline ── */
+        let raf = 0;
+
+        function show(key) {
+          steps[key].dataset.shown = "true";
+        }
+
+        function setStep(key, status) {
+          steps[key].dataset.status = status;
+        }
+
+        function setRow(index, status) {
+          toolRows[index].dataset.status = status;
+        }
+
+        function setTodo(index, status) {
+          todoItems[index - 1].dataset.status = status;
+        }
+
+        function syncTodos() {
+          const items = todoItems;
+          const total = items.length;
+          const done = items.filter((x) => x.dataset.status === "completed").length;
+          todoFill.style.width = (total ? Math.round((done / total) * 100) : 0) + "%";
+          todoCount.textContent = done + "/" + total;
+          todoTrack.setAttribute("aria-valuenow", String(done));
+          todoTrack.setAttribute("aria-label", "任务进度 " + done + "/" + total);
+        }
+
+        function finishTurn() {
+          activity.dataset.status = "done";
+          label.textContent = "思考了 " + Math.floor(END_MS / 1000) + " 秒";
+          summary.textContent = "3 次工具调用 · 5/5 待办 · 1 个后台运行";
+          timer.textContent = Math.floor(END_MS / 1000) + "s";
+          writeTitle.textContent = "回答已生成";
+        }
+
+        const EVENTS = [
+          {
+            t: 2000,
+            run() {
+              thinkText.textContent = THINK_TEXT;
+              timeThink.textContent = "2.0s";
+              setStep("think", "done");
+              show("tools");
+              setStep("tools", "working");
+              toolsTitle.textContent = "1 个进行中 · 0 个已完成";
+              setRow(1, "working");
+            },
+          },
+          {
+            t: 2800,
+            run() {
+              setRow(1, "done");
+              setRow(2, "working");
+              toolsTitle.textContent = "1 个进行中 · 1 个已完成";
+            },
+          },
+          {
+            t: 3600,
+            run() {
+              setRow(2, "done");
+              setRow(3, "working");
+              toolsTitle.textContent = "1 个进行中 · 2 个已完成";
+            },
+          },
+          {
+            t: 4500,
+            run() {
+              setRow(3, "done");
+              toolSources.dataset.shown = "true";
+              timeTools.textContent = "2.5s";
+              setStep("tools", "done");
+              toolsTitle.textContent = "已完成 3 次工具调用";
+              show("todos");
+              setStep("todos", "working");
+              setTodo(1, "completed");
+              setTodo(2, "in-progress");
+              syncTodos();
+            },
+          },
+          {
+            t: 5000,
+            run() {
+              setTodo(2, "completed");
+              setTodo(3, "in-progress");
+              syncTodos();
+            },
+          },
+          {
+            t: 5500,
+            run() {
+              setTodo(3, "completed");
+              setTodo(4, "in-progress");
+              syncTodos();
+            },
+          },
+          {
+            t: 6000,
+            run() {
+              setTodo(4, "completed");
+              setTodo(5, "in-progress");
+              syncTodos();
+            },
+          },
+          {
+            t: 6500,
+            run() {
+              setTodo(5, "completed");
+              syncTodos();
+              timeTodos.textContent = "2.0s";
+              setStep("todos", "done");
+            },
+          },
+          {
+            t: 6700,
+            run() {
+              show("service");
+              setStep("service", "done");
+            },
+          },
+          {
+            t: 6900,
+            run() {
+              show("write");
+              setStep("write", "working");
+              writeTitle.textContent = "正在写回答";
+            },
+          },
+          {
+            t: 8200,
+            run() {
+              timeWrite.textContent = "1.3s";
+              setStep("write", "done");
+            },
+          },
+        ];
+
+        function reset() {
+          activity.dataset.status = "working";
+          activity.dataset.open = "true";
+          head.setAttribute("aria-expanded", "true");
+          label.textContent = "正在思考";
+          summary.textContent = "";
+          timer.textContent = "0s";
+
+          for (const key of ["think", "tools", "todos", "service", "write"]) {
+            steps[key].dataset.shown = key === "think" ? "true" : "false";
+            steps[key].dataset.status = "working";
+          }
+
+          thinkText.textContent = "";
+          timeThink.textContent = "";
+          timeTools.textContent = "";
+          timeTodos.textContent = "";
+          timeWrite.textContent = "";
+
+          toolsTitle.textContent = "工具调用";
+          for (let i = 1; i <= 3; i++) setRow(i, "pending");
+          toolSources.dataset.shown = "false";
+          toolSources.dataset.expanded = "false";
+          chipMore.textContent = "+2 个来源";
+
+          todoItems.forEach((item) => (item.dataset.status = "pending"));
+          syncTodos();
+
+          writeTitle.textContent = "正在写回答";
+        }
+
+        function replay() {
+          cancelAnimationFrame(raf);
+          reset();
+
+          const startAt = performance.now();
+          let next = 0;
+
+          function frame(now) {
+            const t = now - startAt;
+
+            // Thinking body arrives while the first step runs.
+            const p = Math.min(1, t / THINK_MS);
+            thinkText.textContent = THINK_TEXT.slice(0, Math.ceil(THINK_TEXT.length * p));
+            thinkText.scrollTop = thinkText.scrollHeight;
+
+            timer.textContent = Math.floor(Math.min(t, END_MS) / 1000) + "s";
+
+            while (next < EVENTS.length && t >= EVENTS[next].t) {
+              EVENTS[next].run();
+              next++;
+            }
+
+            if (t < END_MS) {
+              raf = requestAnimationFrame(frame);
+            } else {
+              finishTurn();
+            }
+          }
+
+          raf = requestAnimationFrame(frame);
+        }
+
+        $("#replay").addEventListener("click", replay);
+      })();
+    </script>
+  </body>
+</html>

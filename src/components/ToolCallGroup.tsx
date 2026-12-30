@@ -17,7 +17,7 @@ import { FontAwesomeIcon, faBan, faChevronDown, faTriangleExclamation } from "..
 import { isActiveStatus, toolKind, toolKindLabelKey, type ToolKind } from "../toolKinds";
 import { formatBytes, formatDuration } from "../utils/format";
 import { stripAnsi } from "../utils/ansi";
-import { DotMatrix } from "./DotMatrix";
+import { ActivityRail, type ActivityState } from "./ActivityRail";
 import { AnsiText } from "./AnsiText";
 import "./ToolCallGroup.css";
 
@@ -372,8 +372,22 @@ function ToolCallGroupRow({
   const kindStripShown = kindStrip.slice(0, 4);
   const kindStripMore = kindStrip.length - kindStripShown.length;
 
+  // The step's rail glyph: spinning while a call is working, the hollow ring
+  // while the round only waits (an approval, a queued call), a red x if a call
+  // broke, a dash when calls were refused / cancelled / skipped — otherwise
+  // the settled check.
+  const railState: ActivityState = isRunning
+    ? activeCount === waitingCount
+      ? "waiting"
+      : "working"
+    : errorCount > 0
+      ? "error"
+      : blockedCount + cancelledCount + skippedCount > 0
+        ? "skipped"
+        : "done";
+
   return (
-    <div className={`tool-call-group${isRunning ? " tool-call-group--running" : ""}`}>
+    <div className="activity-step tool-call-group">
       <details
         className="tool-call-group-details"
         open={open}
@@ -384,21 +398,8 @@ function ToolCallGroupRow({
       >
         <summary className="tool-call-group-summary">
           <span className="tool-call-group-head">
-            {/* The card's kind mark, before the title: the wrench. It breathes
-                while the group runs (0.4→1.0, the whole wrench always readable
-                — `scan` only lights the band's slice, `blink` drops the shape
-                to nothing for part of its cycle) and is `static`, fully lit,
-                once the group is a record. 16px rather than 14: a picture needs
-                the extra dot pitch to stay a wrench instead of a lit field. */}
-            <DotMatrix
-              className="tool-call-group-mark"
-              mask="wrench"
-              size={16}
-              pattern={isRunning ? "breathe" : "static"}
-              glow={0.7}
-              speed={0.9}
-              paused={!isRunning}
-            />
+            {/* The state mark lives in the step's rail gutter (PATCH v2.17);
+                the label names the round. */}
             <span className="tool-call-group-label">{titleText}</span>
             {/* The group's kinds at a glance: four glyphs, each in its own hue,
                 then a "+n" for the rest. Collapsed only — open, every row
@@ -596,6 +597,7 @@ function ToolCallGroupRow({
           </ul>
         )}
       </details>
+      <ActivityRail state={railState} />
     </div>
   );
 }

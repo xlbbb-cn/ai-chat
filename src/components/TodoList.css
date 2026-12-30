@@ -2,13 +2,10 @@
   align-self: flex-start;
   width: 100%;
   min-width: 200px;
-  /* The plan card: the accent's soft wash, the standard 1px hairline and 4px
-     radius (PATCH v2.12). The rows below carry their own 10px insets, so a
-     hover band and the open hairline span the whole card width. */
-  background: var(--c-card-plan);
-  border: 1px solid var(--c-border);
-  border-radius: var(--r-sm);
-  overflow: hidden;
+  /* The plan as a step of the activity panel (PATCH v2.17): the step geometry
+     (24px rail gutter, bottom gap) comes from `.activity-step` in
+     ActivityRail.css. The plan wash, hairline and radius are gone — the rail
+     glyph carries whether the plan is running or only waiting. */
 }
 
 .todo-list-details {
@@ -16,13 +13,17 @@
 }
 
 /* Collapsed layout: 2 stacked rows —
-   1. title (icon + list title + stats),
+   1. title (list title + stats),
    2. the todo in progress (or the next pending one when nothing runs yet). */
 .todo-list-summary {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 6px 10px;
+  /* No card inset any more: the summary starts on the step's text axis and
+     bleeds 10px right so its hover band and open hairline reach the panel's
+     inner edge. */
+  padding: 0 10px 0 0;
+  margin-right: -10px;
   cursor: pointer;
   user-select: none;
   list-style: none;
@@ -49,14 +50,6 @@
   gap: 6px;
   height: 22px;
   line-height: 22px;
-}
-
-.todo-list-icon {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  font-size: 13px;
-  color: var(--c-card-plan-rule);
 }
 
 .todo-list-title {
@@ -165,7 +158,8 @@
 .todo-list-items {
   list-style: none;
   margin: 0;
-  padding: 4px 10px;
+  padding: 4px 10px 0;
+  margin-right: -10px;
   max-height: 300px;
   overflow-y: auto;
 }

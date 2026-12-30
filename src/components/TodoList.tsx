@@ -10,8 +10,8 @@ import {
     faCircleCheck,
     faCircleHalfStroke,
     faCircleXmark,
-    faListCheck,
 } from "../icons";
+import { ActivityRail } from "./ActivityRail";
 import "./TodoList.css";
 
 interface TodoListProps {
@@ -217,7 +217,7 @@ function TodoListPanel({ sessionId, active = false, todosEnabled = true }: TodoL
             : 0;
 
     return (
-        <div className="todo-list-container">
+        <div className="activity-step todo-list-container">
             <details
                 className="todo-list-details"
                 open={open}
@@ -227,9 +227,8 @@ function TodoListPanel({ sessionId, active = false, todosEnabled = true }: TodoL
                     className={`todo-list-summary${activeTodo ? " todo-list-summary--active" : ""}`}
                 >
                     <span className="todo-list-head">
-                        <span className="todo-list-icon">
-                            <FontAwesomeIcon icon={faListCheck} />
-                        </span>
+                        {/* The icon is the rail's state glyph now (PATCH v2.17);
+                            the title names the plan. */}
                         <span className="todo-list-title">{todoList.title}</span>
                         {/* Progress first, the figure it explains second: the
                             track answers "how far" at a glance, the chip says
@@ -285,6 +284,10 @@ function TodoListPanel({ sessionId, active = false, todosEnabled = true }: TodoL
                     ))}
                 </ul>
             </details>
+            {/* The plan is live work by definition (a finished list unmounts):
+                spinning while an item runs, the hollow ring while everything
+                still waits to start. */}
+            <ActivityRail state={todoList.in_progress > 0 ? "working" : "waiting"} />
         </div>
     );
 }

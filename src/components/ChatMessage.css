@@ -73,10 +73,10 @@
 
 /* The assistant turn as one column of steps: the thinking block, the plan,
    each tool round and each stretch of prose, in the order they happened
-   (`utils/turnFlow.ts`). The four interaction block kinds draw a card — their
-   own fill, a 1px hairline and a 4px radius (PATCH v2.12) — while the prose
-   stays bare on the transcript's canvas, so the answer reads as text and the
-   working material as cards. */
+   (`utils/turnFlow.ts`). The interaction blocks of a run share one activity
+   panel — a 1px hairline, 4px radius and the `.activity-step` rail, PATCH
+   v2.17 — while the prose stays bare on the transcript's canvas, so the
+   answer reads as text and the working material as panels between it. */
 .message-flow {
   display: flex;
   flex-direction: column;
@@ -97,17 +97,11 @@
 }
 
 .message-reasoning {
-  /* The thinking card that opens the flow: its own violet-white fill, the
-     standard 1px hairline and 4px radius (PATCH v2.12), the container carrying
-     the 6px / 10px inset so the peek, the title and the open body share one
-     text axis. The kind lattice wears the theme accent
-     (`--c-card-think-rule` aliases `--c-accent-text`); the title uses neutral
-     `--c-body` like the other three flow cards (PATCH v2.14). */
-  background-color: var(--c-card-think);
-  background-image: var(--c-reason-image);
-  border: 1px solid var(--c-border);
-  padding: 6px 10px;
-  border-radius: var(--r-sm);
+  /* The thinking step that opens the activity panel (PATCH v2.17): the step
+     geometry (24px rail gutter, bottom gap) comes from `.activity-step` in
+     ActivityRail.css. The kind wash, hairline, radius and card inset are gone;
+     the rail glyph is the block's state mark (spinner → check), and the title
+     stays neutral `--c-body`. */
 }
 
 .message-reasoning summary {
@@ -142,14 +136,6 @@
   gap: 8px;
   height: 22px;
   width: 100%;
-}
-
-/* The kind mark, before the title: the accent dot lattice (the `thinking`
-   pattern) names the thinking block among the flow's steps; only its motion
-   says whether the block is live. */
-.message-reasoning-mark {
-  flex-shrink: 0;
-  --c-dot-lit: var(--c-card-think-rule);
 }
 
 .message-reasoning-title {
@@ -198,24 +184,6 @@
   transform: rotate(180deg);
 }
 
-/* While the model is reasoning the mark breathes: opacity only, slow, ease in
-   and out. It stops the moment the turn ends, so a transcript at rest holds no
-   motion at all. */
-.message-reasoning.live .message-reasoning-mark {
-  animation: reasoning-breathe 2.3s ease-in-out infinite;
-}
-
-@keyframes reasoning-breathe {
-  0%,
-  100% {
-    opacity: 1;
-  }
-
-  50% {
-    opacity: 0.45;
-  }
-}
-
 /* Rows 2 and 3, the collapsed peek: two lines with fixed jobs. The lead is the
    focus sentence and ends in an ellipsis when it overflows; the detail is the
    line that follows it, the arriving fragment or the evidence for the lead, and
@@ -259,12 +227,6 @@
   mask-image: linear-gradient(90deg, #000 72%, transparent 100%);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .message-reasoning.live .message-reasoning-mark {
-    animation: none;
-  }
-}
-
 .message-reasoning-content {
   margin-top: 6px;
   font-size: 14px;
@@ -286,10 +248,10 @@
 
 .message-reasoning[open] .message-reasoning-summary {
   border-bottom: 1px solid var(--c-border);
-  /* The hairline bleeds to both card edges the way the tool card's does: the
-     container owns the 10px inset, so the open summary gives it back. */
-  margin: 0 -10px;
-  padding: 0 10px 6px;
+  /* The hairline spans the step's content column and reaches the panel's inner
+     right edge (PATCH v2.17); it never crosses the rail's gutter. */
+  margin-right: -10px;
+  padding: 0 10px 6px 0;
 }
 
 .message-reasoning-content p {

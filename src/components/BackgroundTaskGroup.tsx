@@ -7,6 +7,7 @@ import { toolKind, toolKindLabelKey } from "../toolKinds";
 import { formatUptime } from "../utils/time";
 import { stripAnsi } from "../utils/ansi";
 import { DotMatrix } from "./DotMatrix";
+import { ActivityRail } from "./ActivityRail";
 import "./BackgroundTaskGroup.css";
 
 interface Props {
@@ -108,19 +109,19 @@ function BackgroundTaskGroupCard({ tasks, waiting, sessionId, onCancelTask }: Pr
     if (!live) return null;
 
     return (
-        <section className="background-group" aria-label={t("backgroundGroup.title")}>
+        <section
+            className="activity-step background-group"
+            aria-label={t("backgroundGroup.title")}
+        >
             <button
                 type="button"
                 className="background-group-header"
                 onClick={() => setOpen((value) => !value)}
                 aria-expanded={open}
             >
-                {/* The group is only mounted while something works, so its
-                    dot is always the live one: rings travelling out from the
-                    centre, the group's own "still going" lattice. */}
-                <span className="background-group-dot" aria-hidden="true">
-                    <DotMatrix size={14} pattern="ripple" glow={0.85} speed={0.9} />
-                </span>
+                {/* The live mark lives in the step's rail gutter (PATCH v2.17):
+                    the accent's working arc in the success hue, because
+                    background work stays alive after its turn. */}
                 <span className="background-group-title">{t("backgroundGroup.title")}</span>
                 {runningTasks.length > 0 && (
                     <span className="background-group-badge">
@@ -247,6 +248,7 @@ function BackgroundTaskGroupCard({ tasks, waiting, sessionId, onCancelTask }: Pr
                     )}
                 </div>
             )}
+            <ActivityRail state="working" tone="success" />
         </section>
     );
 }

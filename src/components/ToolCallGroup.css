@@ -2,49 +2,10 @@
     align-self: flex-start;
     width: 100%;
     min-width: 0;
-    /* One tool round of the message flow: the tool card's own blue-white fill,
-       the standard 1px hairline and 4px radius (PATCH v2.12), with the rows
-       below carrying the 10px inset so a hover band and the open hairline span
-       the whole card. The kind lattice wears the theme accent
-       (`--c-card-tool-rule` aliases `--c-accent-text`); the title uses neutral
-       `--c-body` like the other three flow cards (PATCH v2.14). */
-    background: var(--c-card-tool);
-    border: 1px solid var(--c-border);
-    border-radius: var(--r-sm);
-    overflow: hidden;
-}
-
-/* While a round runs its hairline takes the quiet Halo tint: the accent mixed
-   into the border, one step of the composer's live rim. Still 1px, still no
-   second accent — the rim says "this card is working" before the row's lamp is
-   read, and is what the card drops back from once the round finishes. */
-.tool-call-group--running {
-    position: relative;
-    border-color: var(--halo-rim-quiet);
-}
-
-/* The composer's loading line, one card down: the same 1px accent band scans
-   the running card's bottom edge while the round works. `overflow: hidden` on
-   the group clips it to the card's own corner. */
-.tool-call-group--running::after {
-    content: "";
-    position: absolute;
-    left: 10px;
-    right: 10px;
-    bottom: 0;
-    height: 1px;
-    pointer-events: none;
-    background-image: var(--halo-line);
-    background-size: 46% 100%;
-    background-repeat: no-repeat;
-    animation: halo-line-scan var(--t-halo-scan) linear infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .tool-call-group--running::after {
-        animation: none;
-        background-position: 40% 0;
-    }
+    /* One tool round as a step of the activity panel (PATCH v2.17): the step
+       geometry (24px rail gutter, bottom gap) comes from `.activity-step` in
+       ActivityRail.css. The kind wash, hairline, radius and live rim are gone —
+       the rail glyph carries the round's state now. */
 }
 
 .tool-call-group-details {
@@ -58,7 +19,11 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
-    padding: 6px 10px;
+    /* No card inset any more: the summary starts on the step's text axis (the
+       rail's 24px gutter is padding on the step) and bleeds 10px right so its
+       hover band and open hairline reach the panel's inner edge. */
+    padding: 0 10px 0 0;
+    margin-right: -10px;
     position: relative;
     cursor: pointer;
     user-select: none;
@@ -87,15 +52,6 @@
     align-items: center;
     gap: 6px;
     height: 22px;
-}
-
-/* The kind mark, before the title: the wrench over the accent dot lattice. It
-   breathes (0.4→1.0) while the group is live and stays fully lit once it is a
-   record (`static`). 16px still sits inside the 22px head without moving it —
-   the extra dot pitch is what keeps the jaw legible. */
-.tool-call-group-mark {
-    flex-shrink: 0;
-    --c-dot-lit: var(--c-card-tool-rule);
 }
 
 .tool-call-group-label {
@@ -362,7 +318,8 @@
 .tool-call-group-list {
     list-style: none;
     margin: 0;
-    padding: 6px 10px 4px;
+    padding: 6px 10px 0;
+    margin-right: -10px;
 }
 
 .tool-call-entry {

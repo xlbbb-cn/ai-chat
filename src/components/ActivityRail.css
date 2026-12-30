@@ -1,0 +1,114 @@
+/* The activity panel and its rail (PATCH v2.17).
+   The assistant flow groups its interaction blocks (thinking, plan/todos, a
+   tool round, background work) into one `.activity` panel per run — the four
+   blocks sit on one `--c-surface` fill with the 1px `--c-border` hairline and
+   the 4px radius instead of four kind-washed cards. Inside it every block is
+   an `.activity-step`: a 24px left gutter holds the state glyph (top) and the
+   1px connector down to the next step. Prose stays bare between panels. */
+
+.activity {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+}
+
+/* A run whose blocks all rendered nothing (a plan that has not loaded, a
+   thinking card that was absent) leaves the section empty — hide it rather
+   than show an empty box. */
+.activity:empty {
+  display: none;
+}
+
+.activity-step {
+  position: relative;
+  padding-left: 24px;
+  /* The gap to the next step of the run; the connector hairline runs the full
+     height of the step, through this padding, so the rail stays contiguous. */
+  padding-bottom: 10px;
+}
+
+.activity > .activity-step:last-child {
+  padding-bottom: 0;
+}
+
+.activity-rail {
+  position: absolute;
+  left: 0;
+  top: 4px;
+  bottom: 0;
+  width: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+
+/* The run's last step ends the rail: no hairline below its glyph. */
+.activity > .activity-step:last-child .activity-line {
+  display: none;
+}
+
+.activity-line {
+  flex: 1 1 auto;
+  width: 1px;
+  min-height: 4px;
+  margin-top: 4px;
+  background: var(--c-border);
+}
+
+.activity-glyph {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  /* Top offset 4px + half of 14px centres the glyph on the 22px title row. */
+}
+
+.activity-rail--accent .activity-glyph--working {
+  color: var(--c-accent-text);
+}
+
+.activity-rail--success .activity-glyph--working {
+  color: var(--c-success);
+}
+
+.activity-glyph--done {
+  color: var(--c-success);
+}
+
+.activity-glyph--error {
+  color: var(--c-danger);
+}
+
+.activity-glyph--waiting {
+  /* Same ink the todo rows give a pending item (`.todo-pending`): the
+     placeholder grey is 2.5:1 on snow and a state mark owes more than that. */
+  color: var(--c-muted);
+}
+
+.activity-glyph--skipped {
+  color: var(--c-muted);
+}
+
+.activity-glyph-spin {
+  animation: activity-glyph-spin 1.8s linear infinite;
+}
+
+@keyframes activity-glyph-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-glyph-spin {
+    animation: none;
+  }
+}

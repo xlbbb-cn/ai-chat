@@ -1337,42 +1337,29 @@ no light for success. Five states share one 12px column, so each has to be a
 dot of the same size; a lattice in that column would read as a second status
 system instead of the same one in another state.
 
-**2. The interaction block's kind mark, at the head of its title.** The
-thinking block and the tool round each open with a lattice in the theme
-accent (`--c-card-think-rule` / `--c-card-tool-rule` are aliases of
-`--c-accent-text`, PATCH v2.10), so title and mark name "a step of this turn";
-the pattern — and the wrench picture on the tool round — still says which
-block it is. It only *moves* while the block is live; a settled block paints
-one frame and starts no loop, so a transcript stays still when nothing is
-happening. The box is always there — a mark that came and went would shift the
-title sideways at the exact moment a turn ends.
+**2. The assistant flow's step state, on the activity rail.** PATCH v2.17 moved
+the interaction blocks (thinking, plan/todos, the plan file, a tool round,
+background work) onto one activity panel per run: each block is an
+`.activity-step` and its mark is the rail glyph in the 24px left gutter
+(`ActivityRail.tsx`, 14px, centred on the 22px title row). The glyph is shared
+across kinds — the title in `--c-body` names the block — and only the state
+changes its ink: a spinning arc in `--c-accent-text` while the step works, a
+check in `--c-success` once it settled, an x in `--c-danger` on a failed round,
+a hollow ring in `--c-muted` while a round or plan only waits, a dash in
+`--c-muted` when calls were refused / cancelled / skipped. Background work's
+arc wears `--c-success` (`tone="success"`), because it stays alive after its
+turn. Before v2.17 the thinking block and the tool round opened with a
+DotMatrix lattice at the head of the title; those two marks left with the card
+washes. `DotMatrix` in the transcript now appears only on background entries
+(`breathe`, 12px).
 
-| Block | Size | Pattern | Lit ink | Moves while |
-|---|---|---|---|---|
-| `ChatMessage` thinking block, `.message-reasoning-head` | 14px, inside the fixed 22px title row | `thinking` | `--c-card-think-rule` (accent) | `message.streaming` |
-| `ToolCallGroup` title, `.tool-call-group-head` | 16px, inside the fixed 22px title row | `breathe` over the `wrench` picture, `static` once settled | `--c-card-tool-rule` (accent) | the group has a running row |
-
-Both were measured A/B with the mark hidden: card, title row and summary row
-keep their exact height either way, so the mark costs no layout.
-
-**A kind mark names a pattern, and only the tool card also names a picture.**
-At 14px the bleed fills the square — it reads as a lit field in the accent hue,
-not as 81 separable dots — so the reasoning card stays a pattern-only field.
-The tool card carries the `wrench` drawing (the tool glyph's own shape, as in
-the kind strip's `faScrewdriverWrench`) at 16px, the smallest edge at which the
-jaw, the collar and the shaft still land on separate dots; below that a picture
-merges back into a field and the mark has to go back to a pattern.
-
-The pattern still carries the status, and it has to keep the picture readable
-while it does. `scan` was the first choice and was dropped: a *paused* `scan`
-is one diagonal slice of the band, which on a picture shows half a wrench
-(measured: the whole shaft dark), and even while it runs `scan` only ever
-lights that slice. `blink` was rejected too — it drops the shape to zero for
-~0.4s of every 1.6s cycle. So a running group `breathe`s (0.4→1.0, the same
-pulse the background-task row already uses for "live"): the whole wrench stays
-readable at every phase and pulses gently, and a settled group switches to
-`static` — the whole wrench lit, one frame, no loop. The completion of a turn
-therefore reads as the breathing wrench settling into a still one.
+| Step | State shown | Glyph |
+|---|---|---|
+| thinking (`ThinkingBlock`) | `message.streaming` → working, else done | arc / check |
+| todo list (`TodoList`) | an item `in_progress` → working, only pending → waiting | arc / ring |
+| tool round (`ToolCallGroup`) | any active call → working (all of them `waiting` → waiting); else any `error` → error; else blocked / cancelled / skipped → skipped; else done | arc / ring / x / dash / check |
+| background (`BackgroundTaskGroup`) | always working, `tone="success"` | arc in `--c-success` |
+| plan file step (plan mode) | done | check |
 
 That list is the whole scope. A lattice is not a loading spinner: `done`,
 `failed`, `queued`, `waiting`, `blocked` and `skipped` keep their documented
@@ -2040,11 +2027,14 @@ This is the one place with a deliberate asymmetry:
   (`chat.linkOpenFailed` / `chat.fileLinkOpenFailed`). Both the reply body and
   the open thinking trace (`ThinkingBlock`) answer it.
 - Code blocks and tables use `--c-surface-2` with 4px radius and `--c-border-s`
-  internals. The interaction blocks — thinking, plan/todos, tool rounds and the
-  background panel — are the four cards of the assistant flow: each carries its
-  own fill (`--c-card-think|tool|plan|bg-task`), the 1px `--c-border` hairline
-  and the 4px radius, and each row owns the 10px inset so a hover band and the
-  open hairline span the card (PATCH v2.12; v2.9 had left them bare).
+  internals. The interaction blocks — thinking, plan/todos, the plan file, tool
+  rounds and the background panel — stand on **one activity panel per run**
+  (PATCH v2.17): adjacent blocks share a single `--c-surface` fill with the 1px
+  `--c-border` hairline and the 4px radius, and each block is an
+  `.activity-step` on a 24px rail (state glyph on the 22px title row, a 1px
+  `--c-border` connector down to the next step). Prose between runs stays bare
+  on the canvas; the `--c-card-*` washes are no longer painted by the flow
+  (their tokens stay for `kind-ink-check.py`).
 - **Mid-turn injections fold at three lines.** What the user pushed into a
   running turn renders under the reply (`.message-injection`); anything past
   three lines is clamped with a `Show more` / `Show less` action built from the
@@ -3822,6 +3812,48 @@ the ESC vanished and `[7m` stood in the words. User: 「调用检查 页面输�
 GBK bytes as UTF-8 (the wrapper forces `[Console]::OutputEncoding = UTF8`) — is
 an encoding question, not a colour one, and is left as it was.
 
+## PATCH v2.17 — the assistant's working material is one activity panel per run
+
+User: 「参考 https://www.aisdkagents.com/ai-components/thinking-state 将 助手信息 中
+思维正文，工具调用，todos，service card 重新设计助手信息样式」, approved on a standalone
+demo (`assistant-info.html`) and then 实施. The reference (AI SDK Agents'
+thinking-state) reads as one header with an elapsed figure, then a step list
+whose rows carry a state glyph and a connector; the demo mapped that structure
+onto this repo's tokens instead of copying the reference's pill, rounded-2xl
+and shadow.
+
+| Part | Before (v2.12 / v2.14) | Now |
+|---|---|---|
+| Container | four cards, each its own `--c-card-*` wash | one `.activity` panel per run of adjacent interaction blocks: one `--c-surface` fill, 1px `--c-border`, 4px radius, padding `8px 10px`; an empty run hides via `.activity:empty` |
+| Step | card header + body | `.activity-step` (position relative, `padding-left: 24px`, `padding-bottom: 10px`, 0 for the run's last step) with `.activity-rail` absolutely filling the 24px gutter from `top: 4px` to the step's bottom: 14px glyph on the 22px title row + the 1px `--c-border` connector |
+| State mark | DotMatrix `thinking` 14px / wrench 16px at the head of the title | `ActivityRail` glyph (see *Dot-matrix icon* §2); the two head marks are gone |
+| Card washes | `--c-card-think / tool / plan / bg-task` fills | not painted by the flow (tokens stay defined: `kind-ink-check.py` reads `--c-card-tool`, `--c-reason-image` is still used elsewhere) |
+| Tool round running cue | halo border + scanning band at the card's bottom | the rail's spinning arc |
+| Open hairline | bleeding both card edges | spans the step's content column to the panel's inner right edge (`margin-right: -10px`), never crossing the gutter |
+| Rows | 10px card inset | the step's text axis starts after the 24px gutter; summaries and lists bleed 10px right so hover bands end on the panel's inner edge; background entries lost their box (border + fill) |
+
+**How runs are cut.** `ChatMessage` builds its flow entries in order — thinking,
+the todo list, the plan file (plan mode), each `flowView` item (prose or a tool
+round), the pen's own line, background work — and groups consecutive
+interaction blocks into one `.activity`; a stretch of prose or the pen breaks
+the run and stays bare on the canvas (v2.9's rule is untouched). The step
+order, the prose anchors (`turnFlow.ts`) and every row's inner layout are
+unchanged.
+
+| Tempting | Here, and why |
+|---|---|
+| put the whole turn in one panel, prose included | **refused.** Prose is the transparent answer on the canvas (v2.9); the panel only holds working material, so prose cuts the run |
+| keep the four kind washes inside the panel | **refused.** One panel, one surface: four washes inside one `--c-surface` box read as nested cards again, and the rail glyph already separates the kinds by state |
+| keep the DotMatrix head marks beside the rail glyph | **refused.** Two state systems side by side (lattice + arc/check) say the same thing twice; the kind is named in words by the title, and tool rows keep their kind glyphs |
+| draw a fixed-height connector in each step | **refused.** An open `ThinkingBlock` or expanded tool round changes the step's height; the rail is `top: 4px; bottom: 0` inside the step, so the line follows the content without JS |
+| colour the rail glyph by kind | **refused.** The glyph is state only (accent working / success done / danger error / muted waiting & skipped); kind hues stay on tool rows |
+| shrink the title row to the glyph's 14px | **refused.** Every step keeps the 22px title row (the same bar the four cards had), so a panel's steps line up on one bar |
+
+Verified on the check page (real components + real CSS, light and dark): glyph
+contrast on `--c-surface` 5.17–6.47:1 dark, no shadow anywhere, 4px radius,
+zero horizontal overflow; `npx tsc --noEmit`, `npx vitest run` (396 passed) and
+`npx vite build` pass.
+
 ## Do's and Don'ts
 
 ### Do
@@ -3864,6 +3896,7 @@ an encoding question, not a colour one, and is left as it was.
 |---|---|
 | `src/App.css` | **All tokens**, app shell, toolbar, **titlebar / window chrome**, transcript, **floating chat notices**, input row, dialogs, markdown editor, scrollbars, shared primitives (**incl. the dropdown primitive**) |
 | `src/components/ChatMessage.css` | Transcript turns, the assistant flow (`.message-flow`), reasoning, the writing pen, code blocks, tables (`--ts-*` are aliases of `--c-*`) |
+| `src/components/ActivityRail.tsx` + `ActivityRail.css` | The activity panel and its step rail (PATCH v2.17): `.activity`, `.activity-step`, `.activity-rail`, the `.activity-glyph` state inks + spin keyframe, the connector hairline |
 | `src/components/TurnContextStrip.css` | The turn's `#` / `+` / `/` choices as one quiet glyph line (`.turn-context`) in the composer's status bar — no fill, no border |
 | `src/components/ReplyBody.tsx` | One prose body of the assistant flow (and the user bubble): the imperative markdown writer, figure/diagram mounting, per-char reveal, reply window, and the inline writing pen at the end of the live body |
 | `src/utils/turnFlow.ts` | The assistant turn's ordered flow: `groupToolRounds` groups calls by their `text_at` anchor, `buildTurnFlow` cuts the prose at those anchors — pure, tested in `src/utils/turnFlow.test.ts` |
@@ -3874,7 +3907,7 @@ an encoding question, not a colour one, and is left as it was.
 | `src/utils/carve3d.ts` | `<carve>` scene parsing and the shared off-screen `WebGLRenderer` |
 | `src/utils/figurePng.ts` | SVG / canvas → base64 PNG (computed styles inlined, 2× backing store) |
 | `src/utils/svgSanitize.ts` | Element allowlist and attribute blocklist for model-authored SVG |
-| `src/components/ToolCallGroup.css` | Tool rounds in the flow: the frameless disclosure (collapsed by default), its preview rows and per-row status states |
+| `src/components/ToolCallGroup.css` | Tool rounds as steps of the activity panel: the disclosure (collapsed by default), its preview rows and per-row status states |
 | `src/components/TodoList.css` | Todo rows, plus the plan card's title-row progress track (the counter chip beside it is the shared `.card-count`) |
 | `src/components/FileMentionPopup.css` | Composer mention popup — one surface shared by the `@file`, `/skill` and `+agent` pickers (`FileMentionPopup.tsx` also owns the per-row `text` / `path` outcome badge); `SlashMentionPopup.css` / `AgentMentionPopup.css` only add the glyph colour and the left-to-right description |
 | `src/components/{Skills,Mcp,Tools,Agents,History}Panel.css` | Panel-specific layout only — chrome comes from the shared primitives |

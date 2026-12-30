@@ -8,10 +8,10 @@
     align-self: flex-start;
     width: 100%;
     min-width: 200px;
-    background: var(--c-card-bg-task);
-    border: 1px solid var(--c-border);
-    border-radius: var(--r-sm);
-    overflow: hidden;
+    /* Background work as a step of the activity panel (PATCH v2.17): the step
+       geometry (24px rail gutter, bottom gap) comes from `.activity-step` in
+       ActivityRail.css. The success wash, hairline and radius are gone — the
+       rail glyph carries the live state in the success hue. */
 }
 
 .background-group-header {
@@ -19,10 +19,11 @@
     align-items: center;
     gap: 6px;
     width: 100%;
-    /* Title row 22px + 6px above and below = the same 34px bar the thinking,
-       plan and tool cards use. */
-    min-height: 34px;
-    padding: 6px 10px;
+    /* The title row is 22px everywhere in the rail; the header bleeds 10px
+       right so its hover band reaches the panel's inner edge. */
+    min-height: 22px;
+    padding: 0 10px 0 0;
+    margin-right: -10px;
     border-radius: var(--r-sm);
     border: none;
     background: transparent;
@@ -40,20 +41,6 @@
 .background-group-header[aria-expanded="true"] {
     border-bottom: 1px solid var(--ts-cloud, var(--c-border));
     padding-bottom: 6px;
-}
-
-/* Status light — the group is only ever mounted while something runs, so the
-   light is always the live one: a DotMatrix lattice rippling out from its
-   centre. The lit end is the success hue; the renderer owns the motion, so no
-   keyframe here. */
-.background-group-dot {
-    --c-dot-lit: var(--c-success);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 14px;
-    height: 14px;
-    flex-shrink: 0;
 }
 
 .background-group-title {
@@ -105,7 +92,8 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 6px 10px 8px;
+    padding: 6px 10px 0 0;
+    margin-right: -10px;
 }
 
 .background-group-section-title {
@@ -139,10 +127,9 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding: 6px 8px;
-    border: 1px solid var(--c-border-i);
-    border-radius: 4px;
-    background: var(--c-surface);
+    /* Flat inside the panel now: the box around each entry was the old card's
+       inset inside a card; the entry rows sit on the panel fill directly. */
+    padding: 2px 0;
 }
 
 .background-entry-row {

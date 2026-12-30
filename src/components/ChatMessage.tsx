@@ -13,11 +13,12 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { BackgroundTaskGroup } from "./BackgroundTaskGroup";
 import { ToolCallGroup } from "./ToolCallGroup";
 import { TodoList } from "./TodoList";
-import { DotMatrix } from "./DotMatrix";
+import { ActivityRail } from "./ActivityRail";
 import { ImageLightbox, type PreviewImage } from "./ImageLightbox";
 import { ReplyBody } from "./ReplyBody";
 import { loadRowReasoning, loadRowToolCalls } from "../api";
@@ -548,7 +549,7 @@ function ThinkingBlock({
 
   return (
           <details
-            className={`message-reasoning${streaming ? " live" : ""}`}
+            className={`activity-step message-reasoning${streaming ? " live" : ""}`}
             open={open}
             onToggle={(e) => {
               const nextOpen = (e.target as HTMLDetailsElement).open;
@@ -561,17 +562,9 @@ function ThinkingBlock({
           >
             <summary className="message-reasoning-summary">
               <span className="message-reasoning-head">
-                {/* The card's kind mark, before the title. It breathes while the
-                    reasoning streams and freezes into a still lattice once the
-                    card is only a record — same box either way. */}
-                <DotMatrix
-                  className="message-reasoning-mark"
-                  size={14}
-                  pattern="thinking"
-                  density={0.62}
-                  glow={0.7}
-                  paused={!streaming}
-                />
+                {/* The block's state mark lives in the step's rail gutter
+                    (spinner while the trace streams, check once it settled);
+                    the title names the block. */}
                 <span className="message-reasoning-title">
                   {t("chat.thoughtProcess")}
                 </span>
@@ -634,6 +627,7 @@ function ThinkingBlock({
                 dangerouslySetInnerHTML={{ __html: renderedReasoningContent }}
               />
             )}
+            <ActivityRail state={streaming ? "working" : "done"} />
           </details>
   );
 }
@@ -932,6 +926,132 @@ function ChatMessageRow({
     onNotice?.(t("common.copied"), "info");
   }, [onNotice, t]);
 
+  // The turn's flow as nodes (PATCH v2.17): consecutive interaction blocks —
+  // thinking, the plan, each tool round, background work — gather into one
+  // `.activity` panel, where each block is a step on the shared rail. A
+  // stretch of prose (or the pen's own line) breaks the run and stays bare on
+  // the canvas, so the answer still reads as text between the panels.
+  const flowNodes: ReactNode[] = [];
+  {
+    const entries: Array<{ step: boolean; key: string; node: ReactNode }> = [];
+    if (hasThinkingCard) {
+      entries.push({
+        step: true,
+        key: "think",
+        node: (
+          <ThinkingBlock
+            key="think"
+            text={reasoningContent}
+            peekSource={reasoningPeekSource}
+            hasCard={hasThinkingCard}
+            streaming={Boolean(message.streaming)}
+            answerChars={answerChars}
+            toolCallCount={flowCalls?.length ?? 0}
+            measuredMs={measuredReasoningMs}
+            onRequestText={requestReasoningText}
+            onNotice={onNotice}
+          />
+        ),
+      });
+    }
+    // The plan sits after the thinking and before the first step; only the
+    // newest assistant row mirrors the session's list.
+    if (todoActive) {
+      entries.push({
+        step: true,
+        key: "todos",
+        node: (
+          <TodoList
+            key="todos"
+            sessionId={sessionId}
+            active={todoActive}
+            todosEnabled={todosEnabled}
+          />
+        ),
+      });
+    }
+    for (const item of flowView) {
+      entries.push(
+        item.kind === "text"
+          ? {
+              step: false,
+              key: `text:${item.key}`,
+              node: (
+                <ReplyBody
+                  key={`${message.id}:${item.key}`}
+                  scope={`${message.id}:${item.key}`}
+                  text={item.text}
+                  streaming={replyStreaming && item.key === liveTextKey}
+                  onOpenImage={openImagePreview}
+                  onNotice={onNotice}
+                  onDrawings={reportDrawings}
+                />
+              ),
+            }
+          : {
+              step: true,
+              key: `tools:${item.key}`,
+              node: (
+                <ToolCallGroup
+                  key={item.key}
+                  toolCalls={item.round.entries}
+                  onCancelBackground={onCancelBackground}
+                  onInspect={onInspectToolCall ? handleInspectToolCall : undefined}
+                  inspectedCallId={inspectedToolCallId}
+                />
+              ),
+            },
+      );
+    }
+    // The pen is always the last thing the body shows while the turn streams:
+    // a live prose body carries it inline, and between rounds it waits here,
+    // under the newest tool rows. Its own line is prose-like, not a step, so
+    // it breaks an activity run like a paragraph does.
+    if (showWritingTail) {
+      entries.push({ step: false, key: "pen", node: <FlowWritingTail key="pen" /> });
+    }
+    // Background work is live status, not a step in the past: it closes the
+    // flow at the live edge, so it never jumps up into prose the reader has
+    // already scrolled past.
+    if (backgroundTasks !== undefined) {
+      entries.push({
+        step: true,
+        key: "background",
+        node: (
+          <BackgroundTaskGroup
+            key="background"
+            tasks={backgroundTasks}
+            waiting={backgroundWaiting ?? 0}
+            sessionId={sessionId}
+            onCancelTask={onCancelBackground}
+          />
+        ),
+      });
+    }
+
+    let run: ReactNode[] = [];
+    let runKey = "";
+    const flushRun = () => {
+      if (run.length === 0) return;
+      flowNodes.push(
+        <div className="activity" key={`activity:${runKey}`}>
+          {run}
+        </div>,
+      );
+      run = [];
+    };
+    for (const entry of entries) {
+      if (entry.step) {
+        if (run.length === 0) runKey = entry.key;
+        run.push(entry.node);
+      } else {
+        flushRun();
+        flowNodes.push(entry.node);
+      }
+    }
+    flushRun();
+  }
+
   return (
     <div className={`chat-message-shell ${isUser ? "user" : "assistant"}`}>
       <div className={`chat-message ${isUser ? "user" : "assistant"}`}>
@@ -948,69 +1068,13 @@ function ChatMessageRow({
             onNotice={onNotice}
           />
         ) : (
-          /* The assistant turn is a flow, not a stack of cards: its thinking,
-             its plan, each tool round and each stretch of prose sit in one
-             column, in the order they happened (`utils/turnFlow.ts`). Nothing
-             here draws a box — a hairline and whitespace separate the steps. */
+          /* The assistant turn is a flow: its thinking, its plan, each tool
+             round and each stretch of prose sit in one column, in the order
+             they happened (`utils/turnFlow.ts`). The interaction blocks of a
+             run share one activity panel (PATCH v2.17) and stand on its rail;
+             the prose between runs stays bare on the canvas. */
           <div className="message-flow" ref={flowRef}>
-            {hasThinkingCard && (
-              <ThinkingBlock
-                text={reasoningContent}
-                peekSource={reasoningPeekSource}
-                hasCard={hasThinkingCard}
-                streaming={Boolean(message.streaming)}
-                answerChars={answerChars}
-                toolCallCount={flowCalls?.length ?? 0}
-                measuredMs={measuredReasoningMs}
-                onRequestText={requestReasoningText}
-                onNotice={onNotice}
-              />
-            )}
-            {/* The plan sits after the thinking and before the first step;
-                only the newest assistant row mirrors the session's list. */}
-            {todoActive && (
-              <TodoList
-                sessionId={sessionId}
-                active={todoActive}
-                todosEnabled={todosEnabled}
-              />
-            )}
-            {flowView.map((item) =>
-              item.kind === "text" ? (
-                <ReplyBody
-                  key={`${message.id}:${item.key}`}
-                  scope={`${message.id}:${item.key}`}
-                  text={item.text}
-                  streaming={replyStreaming && item.key === liveTextKey}
-                  onOpenImage={openImagePreview}
-                  onNotice={onNotice}
-                  onDrawings={reportDrawings}
-                />
-              ) : (
-                <ToolCallGroup
-                  key={item.key}
-                  toolCalls={item.round.entries}
-                  onCancelBackground={onCancelBackground}
-                  onInspect={onInspectToolCall ? handleInspectToolCall : undefined}
-                  inspectedCallId={inspectedToolCallId}
-                />
-              ),
-            )}
-            {/* The pen is always the last thing the body shows while the turn
-                streams: a live prose body carries it inline, and between
-                rounds it waits here, under the newest tool rows. */}
-            {showWritingTail && <FlowWritingTail />}
-            {/* Background work is live status, not a step in the past: it
-                closes the flow at the live edge, so it never jumps up into
-                prose the reader has already scrolled past. */}
-            {backgroundTasks !== undefined && (
-              <BackgroundTaskGroup
-                tasks={backgroundTasks}
-                waiting={backgroundWaiting ?? 0}
-                sessionId={sessionId}
-                onCancelTask={onCancelBackground}
-              />
-            )}
+            {flowNodes}
           </div>
         )}
         {/* Notes about this turn: one flat card at the end of the reply, so
