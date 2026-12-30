@@ -298,6 +298,9 @@ src-tauri/
     cloud.rs               #   `cloud` backend: remote HTTP agent endpoints
     exchange.rs            #   `.data/tmp/agents` sub-agent exchange area (session/batch/task dirs)
     files.rs               #   `llm` definitions: markdown parse/serialize, scan, sync
+    slots.rs               #   process-wide per-agent instance gate for
+                           #     `max_per_agent`: mission tasks and parallel
+                           #     `call_subagent` calls share the one limit
   src/skills.rs            # SKILL.md frontmatter parser, list/save/delete,
                            # workspace skill status (.data/skills.status)
   src/repo_import.rs       # import for the Skills / Sub Agents panels, read from the

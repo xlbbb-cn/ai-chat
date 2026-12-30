@@ -1235,6 +1235,9 @@ const zhCN: Messages = {
     modeParallel: "并行",
     modeSequential: "串行",
     maxConcurrency: "最大并发数",
+    maxPerAgent: "单个 agent 并发上限",
+    maxPerAgentHint:
+      "同一 agent 同时运行的实例上限——mission 任务与并发的 call_subagent 调用一起计算。0 = 不限制：同一 agent 可同时跑多个实例。",
     empty: "还没有智能体。点击下方按钮创建一个。",
     newAgent: "+ 新建智能体",
     missions: "任务监视器",

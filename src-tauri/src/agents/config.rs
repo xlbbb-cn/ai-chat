@@ -503,6 +503,14 @@ pub struct AgentOrchestration {
     pub planner_model: Option<String>,
     #[serde(default = "default_max_concurrent")]
     pub max_concurrent: usize,
+    /// Cap on how many instances of one agent run at the same time. `0` = no
+    /// per-agent cap: the same agent may run several instances concurrently
+    /// (only `max_concurrent` applies inside a mission). Enforced by the
+    /// process-wide instance gate, so planner-dispatched mission tasks and a
+    /// parallel `call_subagent` round starting several instances of the same
+    /// agent share the one limit.
+    #[serde(default)]
+    pub max_per_agent: usize,
     #[serde(default = "default_mode")]
     pub mode: String,
     /// Mission message bus (mbus): let the planner supervise dispatched tasks
@@ -535,6 +543,7 @@ impl Default for AgentOrchestration {
             auto_configure: true,
             planner_model: None,
             max_concurrent: 3,
+            max_per_agent: 0,
             mode: "parallel".to_string(),
             mbus_enabled: true,
             mbus_pair_limit: mbus::DEFAULT_PAIR_LIMIT,

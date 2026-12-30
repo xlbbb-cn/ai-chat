@@ -8,7 +8,9 @@
 //! runs out).
 //!
 //! It is deliberately *not* an autonomous task runner: it has only the `mbus`
-//! tool and cannot edit files, cancel tasks or re-plan the mission.
+//! tool and cannot edit files. It can reshape the running plan through `mbus`
+//! (`add_task` / `cancel_task`, and `end_task` for a running task) within the
+//! same activation budget.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -679,6 +681,16 @@ fn planner_action_target(parsed: &Value, action: &str, tool_name: &str) -> Strin
             .filter(|value| !value.trim().is_empty())
             .unwrap_or("task")
             .to_string(),
+        "add_task" => parsed["agent_id"]
+            .as_str()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or("new task")
+            .to_string(),
+        "cancel_task" => parsed["task_id"]
+            .as_str()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or("task")
+            .to_string(),
         _ => tool_name.to_string(),
     }
 }
@@ -706,6 +718,20 @@ fn planner_action_before_detail(parsed: &Value, action: &str, tool_name: &str) -
             .filter(|value| !value.trim().is_empty())
             .map(|value| preview_text(value, 300))
             .unwrap_or_else(|| "ending task".to_string()),
+        "add_task" => {
+            let agent = parsed["agent_id"].as_str().unwrap_or("").trim();
+            let description = parsed["description"].as_str().unwrap_or("").trim();
+            if agent.is_empty() {
+                preview_text(description, 300)
+            } else {
+                format!("{agent}: {}", preview_text(description, 280))
+            }
+        }
+        "cancel_task" => parsed["note"]
+            .as_str()
+            .filter(|value| !value.trim().is_empty())
+            .map(|value| preview_text(value, 300))
+            .unwrap_or_else(|| "cancelling task".to_string()),
         "finish" => parsed["note"]
             .as_str()
             .filter(|value| !value.trim().is_empty())
@@ -787,6 +813,23 @@ fn summarize_action_result(action: &str, result: &str) -> String {
                 }
             }
             "task ended".to_string()
+        }
+        "add_task" => {
+            if let Some(value) = &parsed {
+                if let Some(id) = value["task_id"].as_str() {
+                    let agent = value["agent_id"].as_str().unwrap_or("?");
+                    return format!("added {id} → {agent}");
+                }
+            }
+            preview_text(result.trim(), 300)
+        }
+        "cancel_task" => {
+            if let Some(value) = &parsed {
+                if let Some(id) = value["task_id"].as_str() {
+                    return format!("cancelled {id}");
+                }
+            }
+            preview_text(result.trim(), 300)
         }
         _ => preview_text(result.trim(), 300),
     }
@@ -928,6 +971,8 @@ fn build_system_prompt(bus: &MissionBus, tasks: &[Task], conversation: &[ChatMes
          - A message must add information, correct a misunderstanding or connect two tasks — never acknowledge, never repeat a note from your previous supervision notes.\n\
          - Sub-agents may exchange at most {pair_limit} messages per pair (both directions combined; 0 = unrestricted). At that limit you get a \"Mission bus\" escalation: take the coordination over and give each involved task a `direct` objective plus `done_when`, the authoritative exit condition.\n\
          - `mbus` `end_task` when a task is redundant, already covered, or its remaining work no longer serves the mission — not while it still produces the needed result.\n\
+         - `mbus` `add_task` grows the running plan: a new task for an agent already on the bus, optionally with `dependencies` (task ids); it starts once those settle. Use it only for work the plan is missing — never a duplicate of a task already running or queued.\n\
+         - `mbus` `cancel_task` stops a task that has NOT started yet; its dependents are skipped. A running task is ended early with `end_task`, never cancelled.\n\
          - Running normally: do nothing. Stuck: ask for a short progress note, give a `direct` objective, or suggest a smaller step.\n\
          - `mbus` `history` reviews recent traffic; do not poll it every activation.\n\
          - `mbus` `finish` when every task is terminal or nothing useful remains. The executor keeps running regardless.",

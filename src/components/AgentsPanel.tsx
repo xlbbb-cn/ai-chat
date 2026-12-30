@@ -338,6 +338,7 @@ export function AgentsPanel({
     auto_configure: true,
     planner_model: null,
     max_concurrent: 3,
+    max_per_agent: 0,
     mode: "parallel",
     mbus_enabled: true,
     mbus_pair_limit: 4,
@@ -1509,6 +1510,27 @@ export function AgentsPanel({
                     }
                   />
                 </div>
+                <div className="orch-row">
+                  <span>{t("agents.maxPerAgent")}</span>
+                  <input
+                    className="orch-number"
+                    type="number"
+                    min={0}
+                    max={10}
+                    value={orchestration.max_per_agent}
+                    onChange={(e) => {
+                      // 0 is meaningful (no per-agent cap: the same agent may
+                      // run several instances), so an empty field saves 0.
+                      const raw = e.target.value.trim();
+                      const parsed = raw === "" ? 0 : Number(raw);
+                      const value = Number.isFinite(parsed)
+                        ? Math.max(0, Math.min(10, Math.trunc(parsed)))
+                        : 0;
+                      handleSaveOrchestration({ ...orchestration, max_per_agent: value });
+                    }}
+                  />
+                </div>
+                <div className="agent-field-hint">{t("agents.maxPerAgentHint")}</div>
               </div>
             )}
           </div>

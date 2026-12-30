@@ -506,7 +506,7 @@ pub(crate) fn parse_task_plan(raw: &str, roster: &[String]) -> Result<(PlanDecis
     }
 
     // Cycles: break one edge at a time so every remaining task stays reachable
-    // by the wave scheduler instead of hanging it on an empty ready set.
+    // by the scheduler instead of hanging it on an empty ready set.
     for _ in 0..=known.len() {
         let Some((task_id, dep_id)) = find_cycle_edge(&tasks) else {
             break;
@@ -530,8 +530,8 @@ pub(crate) fn parse_task_plan(raw: &str, roster: &[String]) -> Result<(PlanDecis
         });
     }
 
-    // Concurrency follows from the graph the executor already schedules in
-    // waves: a chain runs one task at a time, a wide wave may run together.
+    // Concurrency follows from the graph the executor already schedules: a
+    // chain runs one task at a time, independent branches may run together.
     // The planner's own answer is reported when it disagrees, never obeyed.
     let derived_mode = derive_execution_mode(&tasks);
     if !plan.execution_mode.trim().is_empty() && plan.execution_mode.trim() != derived_mode {
@@ -569,8 +569,9 @@ pub(crate) fn is_safe_relative_dir(value: &str) -> bool {
 }
 
 /// Concurrency is a property of the dependency graph, not a judgement. The
-/// executor starts every ready task of a wave together, so the plan is
-/// `sequential` only when no two tasks can ever be ready at the same time.
+/// executor starts every ready task as soon as its dependencies settle (up to
+/// `max_concurrent`), so the plan is `sequential` only when no two tasks can
+/// ever be ready at the same time.
 pub(crate) fn derive_execution_mode(tasks: &[Task]) -> &'static str {
     use std::collections::HashMap;
 
@@ -837,13 +838,22 @@ pub async fn orchestrate(
 
     // Step 3: Create the mission bus for this batch. A batch with no in-app LLM
     // agent has no peer that can call mbus tools, so it keeps the old behaviour.
+    let use_parallel = orchestration.mode != "sequential" && plan.execution_mode != "sequential";
+    // Planner commands (`mbus` add_task / cancel_task) travel on this channel
+    // into the running executor. Only the parallel executor reads it: a
+    // sequential mission keeps the bus without a scheduler, so those actions
+    // answer with an error instead of accepting work that would never run.
+    let (schedule_tx, schedule_rx) = tokio::sync::mpsc::unbounded_channel::<ScheduleCommand>();
     let mission_bus: Option<Arc<mbus::MissionBus>> = if orchestration.mbus_enabled {
-        let bus = Arc::new(
-            mbus::MissionBus::new(session_id, &plan.tasks, &working_agents)
-                .with_pair_limit(orchestration.mbus_pair_limit),
-        );
+        let bus = mbus::MissionBus::new(session_id, &plan.tasks, &working_agents)
+            .with_pair_limit(orchestration.mbus_pair_limit);
         if bus.has_llm_peer() {
-            Some(bus)
+            let bus = if use_parallel {
+                bus.with_scheduler(schedule_tx)
+            } else {
+                bus
+            };
+            Some(Arc::new(bus))
         } else {
             None
         }
@@ -864,7 +874,6 @@ pub async fn orchestrate(
     // Step 4: Execute. The planner supervisor runs concurrently with the tasks;
     // a oneshot from the executor cancels a slow supervisor call the moment the
     // last task settles, so supervision never delays the final answer.
-    let use_parallel = orchestration.mode != "sequential" && plan.execution_mode != "sequential";
     if let Some(bus) = &mission_bus {
         crate::events::emit(
             &app,
@@ -880,10 +889,15 @@ pub async fn orchestrate(
                 "status": "done",
                 "target": "plan",
                 "detail": format!(
-                    "{} task(s) · {} · max concurrent {}",
+                    "{} task(s) · {} · max concurrent {}{}",
                     plan.tasks.len(),
                     if use_parallel { "parallel" } else { "sequential" },
-                    orchestration.max_concurrent
+                    orchestration.max_concurrent,
+                    if orchestration.max_per_agent > 0 {
+                        format!(" · per agent {}", orchestration.max_per_agent)
+                    } else {
+                        String::new()
+                    }
                 ),
                 "created_at_ms": chrono::Local::now().timestamp_millis(),
             }),
@@ -911,8 +925,10 @@ pub async fn orchestrate(
             skill_access_root,
             use_parallel,
             orchestration.max_concurrent,
+            orchestration.max_per_agent,
             &executor_cancelled,
             bus_for_executor,
+            schedule_rx,
         )
         .await;
         let _ = done_tx.send(());

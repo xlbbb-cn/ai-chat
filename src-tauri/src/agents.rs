@@ -29,6 +29,7 @@ pub mod exchange;
 pub mod files;
 pub(crate) mod mission_tools;
 pub mod mbus;
+pub(crate) mod slots;
 pub mod supervisor;
 
 mod config;
@@ -44,6 +45,7 @@ pub(crate) use self::helper::*;
 pub use self::mission::*;
 pub use self::mode::*;
 pub(crate) use self::planning::*;
+pub(crate) use self::slots::*;
 
 // ─── Selection & orchestration outcome ────────────────────────────────────────
 

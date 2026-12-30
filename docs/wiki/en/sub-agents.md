@@ -74,6 +74,8 @@ The planner can also mark a particular plan as sequential; the plan wins.
 
 **Max concurrency** is 1–10, default 3.
 
+**Per-agent concurrency** (`max_per_agent`) is 0–10, default 0: 0 = no cap, so the same agent can run several instances at once (a sub-agent may start multiple instances of one agent). With a value N, at most N instances of one agent run at a time across both paths — a planner-dispatched parallel mission defers the rest (other agents keep running), and a parallel `call_subagent` round waits for a free place before the next instance starts. The place is held for the whole run and released on success, failure, cancellation or panic.
+
 ### Agent list
 
 Each agent shows:
@@ -97,7 +99,8 @@ Every planner-dispatched mission creates an in-process pub/sub bus (`mbus`): the
 - **Planner takeover** — the planner can steer a running task with two bus actions:
   - `direct` (target + objective + optional done-condition) stores an authoritative objective on that task; it is re-rendered into the task's prompt every round, so it survives context compression;
   - `end_task` (target + optional note) asks the task to wrap up; at its next reasoning boundary the task reports its current result as a success instead of spending another request. `cli` / `cloud` tasks cannot poll the bus, so `end_task` rejects them.
-- Every planner decision appears as a row in the chat's agent feed — `schedule`, `send`, `status`, `history`, `subscribe`, `finish`, plus "directive → target" and "ended task" markers.
+- **Dynamic plan changes** — in a parallel mission the planner can reshape the running task graph: `add_task` (agent already on the bus + description + optional `dependencies` / `context` / `cwd`) appends a task that is validated like a planned one (known agent, free task id, known dependency ids, workspace-relative cwd, the 16-task cap) and starts as soon as its dependencies settle; `cancel_task` (task id) stops a task that has NOT started yet, and tasks depending on it are skipped. A running task is finished early with `end_task`, never cancelled, and a sequential mission accepts neither action.
+- Every planner decision appears as a row in the chat's agent feed — `schedule`, `send`, `status`, `history`, `subscribe`, `finish`, `add_task`, `cancel_task`, plus "directive → target", "added <id> → <agent>", "cancelled <id>" and "ended task" markers.
 
 ## Create an LLM sub-agent
 

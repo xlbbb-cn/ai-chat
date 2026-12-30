@@ -1354,6 +1354,9 @@ const en = {
     modeParallel: "Parallel",
     modeSequential: "Sequential",
     maxConcurrency: "Max concurrency",
+    maxPerAgent: "Per-agent concurrency",
+    maxPerAgentHint:
+      "How many instances of one agent may run at once — mission tasks and parallel call_subagent calls share the limit. 0 = no cap: the same agent can run several instances.",
     empty: "No agents yet. Click the button below to create one.",
     newAgent: "+ New Agent",
     missions: "Missions",

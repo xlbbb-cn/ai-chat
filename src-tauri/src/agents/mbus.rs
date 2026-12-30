@@ -17,8 +17,9 @@ use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
 use super::{
-    get_active_mission_tasks, log_agent_event, normalize_agent_type, preview_text, SubAgent, Task,
-    TaskResult, AGENT_TYPE_LLM,
+    get_active_mission_tasks, is_safe_relative_dir, log_agent_event, normalize_agent_type,
+    normalize_task_cwd, preview_text, sanitize_task_images, sanitize_task_params, ScheduleCommand,
+    SubAgent, Task, TaskResult, AGENT_TYPE_LLM, MAX_PLAN_TASKS,
 };
 use crate::util::now_ms;
 use crate::AppState;
@@ -220,6 +221,10 @@ pub struct MissionBus {
     notify: tokio::sync::Notify,
     /// Per-pair message cap, both directions combined. `0` disables it.
     pair_limit: usize,
+    /// Command channel into the live executor (`add_task` / `cancel_task`).
+    /// `None` when no scheduler is attached: those actions then answer with
+    /// an error rather than accepting work no one would run.
+    schedule_tx: Option<tokio::sync::mpsc::UnboundedSender<ScheduleCommand>>,
 }
 
 impl MissionBus {
@@ -304,6 +309,7 @@ impl MissionBus {
             }),
             notify: tokio::sync::Notify::new(),
             pair_limit: DEFAULT_PAIR_LIMIT,
+            schedule_tx: None,
         }
     }
 
@@ -315,6 +321,81 @@ impl MissionBus {
 
     pub fn pair_limit(&self) -> usize {
         self.pair_limit
+    }
+
+    /// Attach the parallel executor's command channel (`mbus` `add_task` /
+    /// `cancel_task`).
+    pub(crate) fn with_scheduler(
+        mut self,
+        tx: tokio::sync::mpsc::UnboundedSender<ScheduleCommand>,
+    ) -> Self {
+        self.schedule_tx = Some(tx);
+        self
+    }
+
+    /// Queue a runtime scheduling command for the live executor.
+    pub(crate) fn submit_schedule(&self, command: ScheduleCommand) -> Result<(), String> {
+        let Some(tx) = &self.schedule_tx else {
+            return Err(
+                "this mission has no live scheduler to accept plan changes (dynamic add/cancel needs a parallel mission with the bus attached)"
+                    .to_string(),
+            );
+        };
+        tx.send(command)
+            .map_err(|_| "the mission executor is no longer running".to_string())
+    }
+
+    /// Current lifecycle state of one peer (`pending`, `running`, or a
+    /// terminal state), or `None` for an unknown id.
+    pub fn peer_state(&self, id: &str) -> Option<String> {
+        let inner = self.lock();
+        inner.peers.get(id).map(|peer| peer.state.clone())
+    }
+
+    /// Register a task added while the mission runs (`mbus` action `add_task`)
+    /// as a bus peer, so `status` / `send` / `direct` reach it and the
+    /// supervisor prompt lists it. The agent must already be on the bus: a
+    /// mission-local add never widens the agent set the mission was planned
+    /// with.
+    pub fn add_task_peer(&self, task: &Task) -> Result<(), String> {
+        let mut inner = self.lock();
+        if inner.closed {
+            return Err("the mission bus is closed".to_string());
+        }
+        if task.id.trim().is_empty() || task.id == PLANNER_ID {
+            return Err("invalid task id".to_string());
+        }
+        if inner.peers.contains_key(&task.id) {
+            return Err(format!(
+                "task id '{}' is already used by this mission",
+                task.id
+            ));
+        }
+        let (agent_name, can_receive) = inner
+            .peers
+            .values()
+            .find(|peer| !peer.peer.is_planner && peer.peer.agent_id == task.agent_id)
+            .map(|peer| (peer.peer.agent_name.clone(), peer.peer.can_receive))
+            .ok_or_else(|| format!("agent '{}' is not on this mission's bus", task.agent_id))?;
+        inner.order.push(task.id.clone());
+        inner.peers.insert(
+            task.id.clone(),
+            PeerState::new(
+                BusPeer {
+                    id: task.id.clone(),
+                    agent_id: task.agent_id.clone(),
+                    agent_name,
+                    description: task.description.clone(),
+                    cwd: task.cwd.clone(),
+                    dependencies: task.dependencies.clone(),
+                    can_receive,
+                    is_planner: false,
+                },
+                "pending",
+                &["broadcast"],
+            ),
+        );
+        Ok(())
     }
 
     pub fn bus_id(&self) -> &str {
@@ -1311,6 +1392,140 @@ pub fn normalize_topic(raw: &str, allow_wildcards: bool) -> Result<String, Strin
 
 // ─── Tools ────────────────────────────────────────────────────────────────────
 
+/// Validate a planner `mbus` `add_task` call into a [`Task`], plus the
+/// non-fatal fixes applied (dropped dependencies, cleared cwd). Kept apart
+/// from [`handle_tool`] so the rules are unit-testable without an `AppHandle`.
+///
+/// Reuses the plan-cleaning rules: a non-empty description, an agent already
+/// on this mission's bus, a free task id, workspace-relative cwd, sanitized
+/// images/params, and dependencies that name known tasks only (self and
+/// unknown ids are dropped and reported as issues). The mission-wide task cap
+/// is enforced here and again by the scheduler.
+pub(crate) fn prepare_added_task(
+    bus: &MissionBus,
+    args: &Value,
+) -> Result<(Task, Vec<String>), String> {
+    use std::collections::HashSet;
+
+    let description = args["description"].as_str().unwrap_or("").trim();
+    if description.is_empty() {
+        return Err("add_task needs a non-empty `description`".to_string());
+    }
+    let agent_id = args["agent_id"].as_str().unwrap_or("").trim();
+    if agent_id.is_empty() {
+        return Err("add_task needs an `agent_id`".to_string());
+    }
+
+    let peers = bus.agents();
+    let known: HashSet<String> = peers.iter().map(|peer| peer.id.clone()).collect();
+    let mut mission_agents: Vec<String> = Vec::new();
+    for peer in &peers {
+        if !mission_agents.iter().any(|id| id == &peer.agent_id) {
+            mission_agents.push(peer.agent_id.clone());
+        }
+    }
+    if !mission_agents.iter().any(|id| id == agent_id) {
+        return Err(format!(
+            "agent '{agent_id}' is not on this mission's bus; add_task can only use the mission's agents ({})",
+            if mission_agents.is_empty() {
+                "none".to_string()
+            } else {
+                mission_agents.join(", ")
+            }
+        ));
+    }
+    if known.len() >= MAX_PLAN_TASKS {
+        return Err(format!(
+            "the mission already has {} tasks (max {MAX_PLAN_TASKS})",
+            known.len()
+        ));
+    }
+
+    let mut issues: Vec<String> = Vec::new();
+    let requested = args["task_id"].as_str().unwrap_or("").trim();
+    let id = if requested.is_empty() {
+        let mut suffix = 1usize;
+        loop {
+            let candidate = format!("task-{suffix}");
+            if !known.contains(&candidate) {
+                break candidate;
+            }
+            suffix += 1;
+        }
+    } else if requested == PLANNER_ID {
+        return Err("'planner' is a reserved task id".to_string());
+    } else if known.contains(requested) {
+        return Err(format!(
+            "task id '{requested}' is already used by this mission; pick another"
+        ));
+    } else {
+        requested.to_string()
+    };
+
+    let mut dependencies: Vec<String> = Vec::new();
+    if let Some(values) = args["dependencies"].as_array() {
+        for value in values {
+            let Some(dep) = value.as_str() else { continue };
+            let dep = dep.trim();
+            if dep.is_empty() {
+                continue;
+            }
+            if dep == id {
+                issues.push(format!("dropped self dependency on '{id}'"));
+                continue;
+            }
+            if dep == PLANNER_ID || !known.contains(dep) {
+                issues.push(format!("dropped unknown dependency '{dep}'"));
+                continue;
+            }
+            if !dependencies.iter().any(|existing| existing == dep) {
+                dependencies.push(dep.to_string());
+            }
+        }
+    }
+
+    let cwd = match normalize_task_cwd(args["cwd"].as_str()) {
+        Some(dir) if !is_safe_relative_dir(&dir) => {
+            issues.push(format!(
+                "cleared cwd '{dir}': not a workspace-relative path"
+            ));
+            None
+        }
+        cwd => cwd,
+    };
+    let images = sanitize_task_images(
+        &args["images"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|value| value.as_str())
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default(),
+    );
+    let params: serde_json::Map<String, Value> =
+        sanitize_task_params(&args["params"].as_object().cloned().unwrap_or_default())
+            .into_iter()
+            .map(|(key, value)| (key, Value::String(value)))
+            .collect();
+
+    Ok((
+        Task {
+            id,
+            agent_id: agent_id.to_string(),
+            description: description.to_string(),
+            context: args["context"].as_str().unwrap_or("").trim().to_string(),
+            cwd,
+            images,
+            params,
+            dependencies,
+        },
+        issues,
+    ))
+}
+
 /// OpenAI tool definition for the mission bus. Sub-agents receive every action
 /// except `finish`; the planner supervisor gets `finish` as well.
 pub fn tool_definition(for_planner: bool) -> Value {
@@ -1318,10 +1533,12 @@ pub fn tool_definition(for_planner: bool) -> Value {
     if for_planner {
         actions.push("direct");
         actions.push("end_task");
+        actions.push("add_task");
+        actions.push("cancel_task");
         actions.push("finish");
     }
     let description = if for_planner {
-        "Mission message bus (mbus). Inspect peer agents' live status and coordinate them while the mission runs. Messages are queued and delivered to an agent at its NEXT reasoning round — never instantly. Use `status` before nudging and do not repeat guidance. When two agents reach their message limit (or their work drifts), take over: send each a `direct` objective with an explicit exit condition, or `end_task` work that is no longer needed. Call `finish` when there is nothing left to supervise."
+        "Mission message bus (mbus). Inspect peer agents' live status and coordinate them while the mission runs. Messages are queued and delivered to an agent at its NEXT reasoning round — never instantly. Use `status` before nudging and do not repeat guidance. When two agents reach their message limit (or their work drifts), take over: send each a `direct` objective with an explicit exit condition, or `end_task` work that is no longer needed. You can also reshape the running plan: `add_task` adds a task for an agent already on the bus (it starts once its dependencies settle), `cancel_task` cancels a task that has not started yet. Call `finish` when there is nothing left to supervise."
     } else {
         "Mission message bus (mbus). Coordinate with peer agents on this mission: inspect their status, send a short direct note to one task, publish to a topic (broadcast reaches everyone), or read recent traffic. Messages are delivered at the recipient's NEXT reasoning round, never instantly; do not wait for an immediate reply and do not send acknowledgements. A planner directive overrides your current objective: achieve it, then finish your task immediately."
     };
@@ -1336,7 +1553,7 @@ pub fn tool_definition(for_planner: bool) -> Value {
                     "action": {
                         "type": "string",
                         "enum": actions,
-                        "description": "send = queue a message; status = live peer state; history = recent traffic; subscribe/unsubscribe = topic filters; direct = assign an objective (planner only); end_task = finish a task now (planner only); finish = stop supervising (planner only)."
+                        "description": "send = queue a message; status = live peer state; history = recent traffic; subscribe/unsubscribe = topic filters; direct = assign an objective (planner only); end_task = finish a running task early (planner only); add_task = add a task to the running plan (planner only); cancel_task = cancel a task that has not started (planner only); finish = stop supervising (planner only)."
                     },
                     "to": {
                         "type": "string",
@@ -1357,6 +1574,31 @@ pub fn tool_definition(for_planner: bool) -> Value {
                     "done_when": {
                         "type": "string",
                         "description": "`direct` action: the exit condition. The task finishes as soon as it is met."
+                    },
+                    "agent_id": {
+                        "type": "string",
+                        "description": "`add_task` action: the agent to run the new task — an agent already on this mission's bus."
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "`add_task` action: what the new task must do."
+                    },
+                    "context": {
+                        "type": "string",
+                        "description": "`add_task` action: optional extra context handed to the agent."
+                    },
+                    "dependencies": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "`add_task` action: task ids that must finish first (unknown ids are dropped and reported)."
+                    },
+                    "cwd": {
+                        "type": "string",
+                        "description": "`add_task` action: optional workspace-relative working directory."
+                    },
+                    "task_id": {
+                        "type": "string",
+                        "description": "`cancel_task`: the task to cancel before it starts. `add_task`: optional id for the new task (auto-assigned when omitted)."
                     },
                     "topics": {
                         "type": "array",
@@ -1575,6 +1817,72 @@ pub fn handle_tool(
                 .unwrap_or_else(|_| "ok".to_string()),
                 Err(err) => format!("Error: {err}"),
             }
+        }
+        "add_task" if for_planner => match prepare_added_task(bus, args) {
+            Ok((task, issues)) => {
+                // Register the peer before submitting: the executor's
+                // start/finish events look the task up by id. A command the
+                // scheduler refuses (it re-validates ids and the cap) is
+                // reported skipped so the peer still reaches a terminal state.
+                if let Err(err) = bus.add_task_peer(&task) {
+                    return format!("Error: {err}");
+                }
+                if let Err(err) = bus.submit_schedule(ScheduleCommand::Add(task.clone())) {
+                    let result = TaskResult::skipped(&task, &task.agent_id, err.clone());
+                    bus.mark_skipped(&result);
+                    return format!("Error: {err}");
+                }
+                serde_json::to_string_pretty(&json!({
+                    "ok": true,
+                    "task_id": task.id,
+                    "agent_id": task.agent_id,
+                    "dependencies": task.dependencies,
+                    "issues": issues,
+                    "note": "added to the live mission; it starts as soon as its dependencies settle and its agent has a free instance place.",
+                }))
+                .unwrap_or_else(|_| "ok".to_string())
+            }
+            Err(err) => format!("Error: {err}"),
+        },
+        "cancel_task" if for_planner => {
+            let target = args["task_id"].as_str().unwrap_or("").trim();
+            if target.is_empty() {
+                return "Error: cancel_task needs a `task_id`.".to_string();
+            }
+            let peer = match bus.resolve_direct(target) {
+                Ok(peer) => peer,
+                Err(err) => return format!("Error: {err}"),
+            };
+            if peer.is_planner {
+                return "Error: the planner cannot cancel itself.".to_string();
+            }
+            match bus.peer_state(&peer.id).as_deref() {
+                Some("pending") => {}
+                Some("running") => {
+                    return format!(
+                        "Error: '{}' is already running; use `end_task` to finish it early — a running task is never cancelled.",
+                        peer.id
+                    );
+                }
+                Some(state) => {
+                    return format!(
+                        "Error: '{}' is already {state}; there is nothing to cancel.",
+                        peer.id
+                    );
+                }
+                None => return format!("Error: unknown task '{}'", peer.id),
+            }
+            if let Err(err) = bus.submit_schedule(ScheduleCommand::Cancel {
+                task_id: peer.id.clone(),
+            }) {
+                return format!("Error: {err}");
+            }
+            serde_json::to_string_pretty(&json!({
+                "ok": true,
+                "task_id": peer.id,
+                "note": "cancelled before it started; tasks depending on it are skipped. A running task is finished early with end_task instead.",
+            }))
+            .unwrap_or_else(|_| "ok".to_string())
         }
         "finish" if for_planner => {
             let note = args["note"].as_str().unwrap_or("").trim();
@@ -2271,5 +2579,103 @@ mod tests {
         assert_eq!(bus.history("t1", None, 20).len(), 2);
         assert_eq!(bus.history("t2", None, 20).len(), 1);
         assert_eq!(bus.history(PLANNER_ID, None, 20).len(), 2);
+    }
+
+    #[test]
+    fn add_task_preparation_validates_agent_and_dependencies() {
+        let bus = bus();
+        let (task, issues) = prepare_added_task(
+            &bus,
+            &json!({
+                "agent_id": "a1",
+                "description": "follow-up for Alpha",
+                "dependencies": ["t1", "ghost"],
+            }),
+        )
+        .expect("a valid add");
+        assert_eq!(task.id, "task-1", "auto-assigned id skips used ids");
+        assert_eq!(task.agent_id, "a1");
+        assert_eq!(task.dependencies, vec!["t1".to_string()]);
+        assert_eq!(
+            issues,
+            vec!["dropped unknown dependency 'ghost'".to_string()]
+        );
+
+        // An agent not on the mission's bus is refused: a mission-local add
+        // never widens the planned agent set.
+        let err = prepare_added_task(&bus, &json!({ "agent_id": "ghost", "description": "x" }))
+            .expect_err("unknown agent");
+        assert!(err.contains("not on this mission's bus"), "was: {err}");
+
+        // Explicit ids: a used one is refused, the reserved planner id too.
+        let err = prepare_added_task(
+            &bus,
+            &json!({ "agent_id": "a1", "description": "x", "task_id": "t1" }),
+        )
+        .expect_err("duplicate id");
+        assert!(err.contains("already used"), "was: {err}");
+        let err = prepare_added_task(
+            &bus,
+            &json!({ "agent_id": "a1", "description": "x", "task_id": "planner" }),
+        )
+        .expect_err("reserved id");
+        assert!(err.contains("reserved"), "was: {err}");
+
+        // Self dependency is dropped and reported; an unsafe cwd is cleared.
+        let (task, issues) = prepare_added_task(
+            &bus,
+            &json!({
+                "agent_id": "a1",
+                "description": "x",
+                "task_id": "t3",
+                "dependencies": ["t3"],
+                "cwd": "/etc",
+            }),
+        )
+        .expect("valid after cleaning");
+        assert_eq!(task.id, "t3");
+        assert!(task.dependencies.is_empty());
+        assert!(task.cwd.is_none());
+        assert!(issues.iter().any(|issue| issue.contains("self dependency")));
+        assert!(issues.iter().any(|issue| issue.contains("cleared cwd")));
+    }
+
+    #[test]
+    fn add_task_needs_a_live_scheduler_and_registers_its_peer() {
+        // A bus without an attached executor refuses the command instead of
+        // accepting work nobody would run.
+        let bus = bus();
+        let err = bus
+            .submit_schedule(ScheduleCommand::Add(task("t9", "a1")))
+            .expect_err("no scheduler attached");
+        assert!(err.contains("no live scheduler"), "was: {err}");
+
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let bus = bus.with_scheduler(tx);
+        let added = task("t9", "a1");
+        bus.add_task_peer(&added).expect("peer registers");
+        assert_eq!(bus.peer_state("t9").as_deref(), Some("pending"));
+        assert!(bus.agents().iter().any(|peer| peer.id == "t9"));
+        // Its agent metadata is copied from the mission's existing peer.
+        assert_eq!(bus.peer("t9").map(|peer| peer.can_receive), Some(true));
+        // A duplicate id is refused by the peer registry too.
+        assert!(bus.add_task_peer(&added).is_err());
+
+        bus.submit_schedule(ScheduleCommand::Add(added))
+            .expect("scheduler attached");
+    }
+
+    #[test]
+    fn added_task_is_refused_once_the_mission_task_cap_is_reached() {
+        let tasks: Vec<Task> = (0..MAX_PLAN_TASKS)
+            .map(|index| task(&format!("t{index}"), "a1"))
+            .collect();
+        let bus = MissionBus::new("session-1", &tasks, &[agent("a1", "Alpha", "llm")]);
+        let err = prepare_added_task(
+            &bus,
+            &json!({ "agent_id": "a1", "description": "overflow" }),
+        )
+        .expect_err("over the cap");
+        assert!(err.contains("max"), "was: {err}");
     }
 }

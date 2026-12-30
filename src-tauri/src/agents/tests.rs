@@ -221,6 +221,19 @@ fn auto_plan_is_its_own_switch_and_defaults_on() {
 }
 
 #[test]
+fn orchestration_defaults_to_no_per_agent_cap() {
+    // 0 = no per-agent cap: the same agent may run several instances at once,
+    // so a sub-agent delegating one agent several times stays possible.
+    assert_eq!(AgentOrchestration::default().max_per_agent, 0);
+    // A file written before the field existed reads as 0 as well.
+    let config: AgentsConfig = serde_json::from_str(
+        r#"{"version":6,"agents":[],"orchestration":{"use_agents":true,"max_concurrent":3}}"#,
+    )
+    .expect("config parses");
+    assert_eq!(config.orchestration.max_per_agent, 0);
+}
+
+#[test]
 fn v3_config_migrates_the_old_iteration_default_once() {
     // The old panel always serialized `10`, so that is the old default, not
     // a deliberate cap. Any other value is the user's choice and survives.
@@ -386,7 +399,7 @@ fn plan_parser_breaks_dependency_cycles() {
     let (decision, issues) = parse_task_plan(raw, &roster_ids(&["a"])).expect("plan parses");
     let plan = expect_mission(decision);
     assert_eq!(plan.tasks.len(), 2);
-    // At least one edge is gone, so the wave scheduler can start somewhere.
+    // At least one edge is gone, so the scheduler can start somewhere.
     assert!(
         plan.tasks.iter().any(|task| task.dependencies.is_empty()),
         "cycle was not broken: {plan:?}"
@@ -906,6 +919,285 @@ fn execution_mode_follows_the_dependency_graph() {
         "parallel"
     );
     assert_eq!(derive_execution_mode(&[plan_task("solo", &[])]), "parallel");
+}
+
+fn ready_ids(tasks: &[Task]) -> Vec<&str> {
+    tasks.iter().map(|task| task.id.as_str()).collect()
+}
+
+#[test]
+fn critical_path_priority_orders_a_diamond() {
+    // a → {b, c} → d: `a` heads the longest chain, so it outranks the middle
+    // tasks, and the sink `d` is last. `b` and `c` tie and keep plan order.
+    let tasks = vec![
+        plan_task("a", &[]),
+        plan_task("b", &["a"]),
+        plan_task("c", &["a"]),
+        plan_task("d", &["b", "c"]),
+    ];
+    let priorities = task_priorities(&tasks);
+    assert_eq!(priorities["a"], 3);
+    assert_eq!(priorities["b"], 2);
+    assert_eq!(priorities["c"], 2);
+    assert_eq!(priorities["d"], 1);
+
+    let mut schedule = DagSchedule::new(tasks, 0);
+    let first = schedule.take_ready(1);
+    assert_eq!(ready_ids(&first), vec!["a"]);
+    schedule.settle("a");
+    let middle = schedule.take_ready(2);
+    assert_eq!(ready_ids(&middle), vec!["b", "c"]);
+    schedule.settle("b");
+    let after_b = schedule.take_ready(2);
+    assert!(after_b.is_empty(), "d still waits for c");
+    schedule.settle("c");
+    let last = schedule.take_ready(2);
+    assert_eq!(ready_ids(&last), vec!["d"]);
+}
+
+#[test]
+fn ready_order_breaks_ties_by_plan_order() {
+    // No dependencies: every task ranks 1, so plan order decides.
+    let mut schedule = DagSchedule::new(
+        vec![
+            plan_task("t1", &[]),
+            plan_task("t2", &[]),
+            plan_task("t3", &[]),
+        ],
+        0,
+    );
+    let first = schedule.take_ready(1);
+    assert_eq!(ready_ids(&first), vec!["t1"]);
+
+    // Equal upward rank (both chain heads) breaks by plan order; once one
+    // chain head settles, its successor (rank 1) yields to the other head
+    // (rank 2) even though the successor sits earlier in the plan.
+    let mut schedule = DagSchedule::new(
+        vec![
+            plan_task("x", &[]),
+            plan_task("y", &["x"]),
+            plan_task("a", &[]),
+            plan_task("b", &["a"]),
+        ],
+        0,
+    );
+    let first = schedule.take_ready(1);
+    assert_eq!(ready_ids(&first), vec!["x"], "ties keep plan order");
+    schedule.settle("x");
+    let next = schedule.take_ready(1);
+    assert_eq!(ready_ids(&next), vec!["a"], "higher rank beats plan order");
+}
+
+#[test]
+fn completed_task_releases_its_slot_without_a_wave_barrier() {
+    // limit = 2: `slow` and `fast1` take the slots. When `fast1` settles its
+    // slot must go to `fast2` at once — the old wave batch waited for the
+    // slowest task of the batch before releasing anything.
+    let mut schedule = DagSchedule::new(
+        vec![
+            plan_task("slow", &[]),
+            plan_task("fast1", &[]),
+            plan_task("fast2", &[]),
+        ],
+        0,
+    );
+    let first = schedule.take_ready(2);
+    assert_eq!(ready_ids(&first), vec!["slow", "fast1"]);
+    schedule.settle("fast1");
+    let next = schedule.take_ready(1);
+    assert_eq!(
+        ready_ids(&next),
+        vec!["fast2"],
+        "the freed slot is reused immediately while `slow` still runs"
+    );
+    let none = schedule.take_ready(1);
+    assert!(none.is_empty());
+
+    // A dependent also starts on the completion that settles its dependency,
+    // not after a whole wave finishes.
+    let mut schedule = DagSchedule::new(
+        vec![
+            plan_task("dep", &[]),
+            plan_task("child", &["dep"]),
+            plan_task("other", &[]),
+        ],
+        0,
+    );
+    let first = schedule.take_ready(2);
+    assert_eq!(ready_ids(&first), vec!["dep", "other"]);
+    schedule.settle("dep");
+    let next = schedule.take_ready(1);
+    assert_eq!(ready_ids(&next), vec!["child"]);
+}
+
+#[test]
+fn a_blocked_dependency_cascades_through_the_chain() {
+    let mut schedule = DagSchedule::new(
+        vec![
+            plan_task("a", &[]),
+            plan_task("b", &["a"]),
+            plan_task("c", &["b"]),
+            plan_task("d", &[]),
+        ],
+        0,
+    );
+    let first = schedule.take_ready(1);
+    assert_eq!(ready_ids(&first), vec!["a"]);
+    schedule.block("a"); // e.g. the task was skipped before it could run
+    let skipped = schedule.take_cascade_skips();
+    let ids: Vec<&str> = skipped.iter().map(|(task, _)| task.id.as_str()).collect();
+    assert_eq!(ids, vec!["b", "c"], "the chain cascades to a fixpoint");
+    assert_eq!(skipped[0].1, vec!["a".to_string()]);
+    assert_eq!(skipped[1].1, vec!["b".to_string()]);
+    let next = schedule.take_ready(2);
+    assert_eq!(ready_ids(&next), vec!["d"], "the unrelated task still runs");
+}
+
+#[test]
+fn no_per_agent_cap_runs_multiple_instances_of_one_agent() {
+    // Default (0): one agent may run several instances at once — a
+    // sub-agent's parallel calls to the same agent stay allowed; only the
+    // global slots bound them.
+    let mut tasks = vec![
+        plan_task("same-1", &[]),
+        plan_task("same-2", &[]),
+        plan_task("other", &[]),
+    ];
+    tasks[2].agent_id = "b".to_string();
+    let mut schedule = DagSchedule::new(tasks, 0);
+    let started = schedule.take_ready(3);
+    assert_eq!(ready_ids(&started), vec!["same-1", "same-2", "other"]);
+}
+
+#[test]
+fn per_agent_cap_defers_a_second_instance_but_runs_other_agents() {
+    // Cap 1: x's second instance waits while x1 runs, but y's task still
+    // takes its slot — the cap never leaves a slot idle for other agents.
+    let mut tasks = vec![
+        plan_task("x1", &[]),
+        plan_task("x2", &[]),
+        plan_task("x3", &[]),
+        plan_task("y1", &[]),
+    ];
+    tasks[3].agent_id = "y".to_string();
+    let mut schedule = DagSchedule::new(tasks, 1);
+
+    let started = schedule.take_ready(4);
+    assert_eq!(ready_ids(&started), vec!["x1", "y1"]);
+    let held = schedule.take_ready(1);
+    assert!(held.is_empty(), "x2 and x3 wait while x1 runs");
+
+    // A failed (blocked) instance releases x's place as well, so the cap
+    // cannot leak; then x2 settles and x3 takes the released place.
+    schedule.block("x1");
+    let next = schedule.take_ready(2);
+    assert_eq!(ready_ids(&next), vec!["x2"]);
+    schedule.settle("x2");
+    let last = schedule.take_ready(2);
+    assert_eq!(ready_ids(&last), vec!["x3"]);
+
+    // Cap 2 lets two instances of one agent run together; the third waits.
+    let mut schedule = DagSchedule::new(
+        vec![
+            plan_task("m1", &[]),
+            plan_task("m2", &[]),
+            plan_task("m3", &[]),
+        ],
+        2,
+    );
+    let started = schedule.take_ready(3);
+    assert_eq!(ready_ids(&started), vec!["m1", "m2"]);
+    let held = schedule.take_ready(1);
+    assert!(held.is_empty());
+}
+
+#[test]
+fn added_task_waits_for_its_dependencies_and_then_runs() {
+    let mut schedule = DagSchedule::new(vec![plan_task("a", &[])], 0);
+    schedule
+        .add_task(plan_task("b", &["a"]))
+        .expect("a task depending on a known one is valid");
+    let first = schedule.take_ready(2);
+    assert_eq!(ready_ids(&first), vec!["a"]);
+    schedule.settle("a");
+    let next = schedule.take_ready(2);
+    assert_eq!(ready_ids(&next), vec!["b"]);
+}
+
+#[test]
+fn added_task_can_depend_on_an_already_settled_task() {
+    let mut schedule = DagSchedule::new(vec![plan_task("a", &[])], 0);
+    let first = schedule.take_ready(1);
+    assert_eq!(ready_ids(&first), vec!["a"]);
+    schedule.settle("a");
+    schedule
+        .add_task(plan_task("b", &["a"]))
+        .expect("dependency already fulfilled");
+    let next = schedule.take_ready(1);
+    assert_eq!(ready_ids(&next), vec!["b"]);
+}
+
+#[test]
+fn adding_a_dependent_raises_its_ancestors_priority() {
+    // `a` and `x` are both free and `a` is first in plan order. Adding `b`
+    // depending on `x` turns `x` into a chain head (upward rank 2), so it now
+    // outranks `a` in the next fill.
+    let mut schedule = DagSchedule::new(vec![plan_task("a", &[]), plan_task("x", &[])], 0);
+    schedule.add_task(plan_task("b", &["x"])).expect("valid");
+    let order = schedule.take_ready(2);
+    assert_eq!(ready_ids(&order), vec!["x", "a"]);
+}
+
+#[test]
+fn added_task_is_rejected_for_duplicate_ids_and_the_task_cap() {
+    let mut schedule = DagSchedule::new(vec![plan_task("a", &[])], 0);
+    let (task, reason) = schedule
+        .add_task(plan_task("a", &[]))
+        .expect_err("duplicate id is refused");
+    assert_eq!(task.id, "a");
+    assert!(reason.contains("already used"), "message was: {reason}");
+
+    let mut schedule = DagSchedule::new(Vec::new(), 0);
+    for index in 0..MAX_PLAN_TASKS {
+        schedule
+            .add_task(plan_task(&format!("t{index}"), &[]))
+            .expect("within the task cap");
+    }
+    let (_task, reason) = schedule
+        .add_task(plan_task("overflow", &[]))
+        .expect_err("over the cap is refused");
+    assert!(reason.contains("max"), "message was: {reason}");
+}
+
+#[test]
+fn cancelling_a_pending_task_blocks_it_and_cascades_to_dependents() {
+    let mut schedule = DagSchedule::new(
+        vec![
+            plan_task("a", &[]),
+            plan_task("b", &["a"]),
+            plan_task("c", &[]),
+        ],
+        0,
+    );
+    let cancelled = schedule.cancel_pending("a").expect("a had not started");
+    assert_eq!(cancelled.id, "a");
+    assert!(schedule.cancel_pending("a").is_none(), "already cancelled");
+    let skipped = schedule.take_cascade_skips();
+    let ids: Vec<&str> = skipped.iter().map(|(task, _)| task.id.as_str()).collect();
+    assert_eq!(ids, vec!["b"]);
+    assert_eq!(skipped[0].1, vec!["a".to_string()]);
+}
+
+#[test]
+fn cancelling_a_task_that_already_started_is_refused() {
+    let mut schedule = DagSchedule::new(vec![plan_task("a", &[]), plan_task("b", &[])], 0);
+    let started = schedule.take_ready(1);
+    assert_eq!(ready_ids(&started), vec!["a"]);
+    assert!(schedule.cancel_pending("a").is_none(), "a is running");
+    assert_eq!(
+        schedule.cancel_pending("b").map(|task| task.id),
+        Some("b".to_string())
+    );
 }
 
 #[test]

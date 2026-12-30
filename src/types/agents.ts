@@ -93,6 +93,12 @@ export interface AgentOrchestration {
    */
   planner_model?: string | null;
   max_concurrent: number;
+  /**
+   * How many instances of one agent may run at once — planner-dispatched
+   * mission tasks and parallel `call_subagent` calls share the limit.
+   * `0` = no per-agent cap (the same agent may run several instances).
+   */
+  max_per_agent: number;
   mode: "parallel" | "sequential";
   /** Mission message bus + planner supervision (default true). */
   mbus_enabled: boolean;

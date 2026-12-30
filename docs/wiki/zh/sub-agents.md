@@ -74,6 +74,8 @@ Rabbit Chat Studio 支持三种运行时：
 
 **最大并发** 1–10，默认 3。
 
+**单个 agent 并发上限**（`max_per_agent`）0–10，默认 0：0 = 不限制，同一 agent 可以同时跑多个实例（子智能体可以并行唤起同一个 agent）；设成 N 后，同一 agent 最多同时跑 N 个实例，规划器并行派发的任务与并发的 `call_subagent` 调用共用这一个上限：mission 里多出的任务等待（其他 agent 照常运行），并发 `call_subagent` 的下一实例等到空位再开始。名额在整次运行期间占用，成功、失败、取消或 panic 都会释放。
+
 ### 智能体列表
 
 每个智能体显示：
@@ -97,7 +99,8 @@ Rabbit Chat Studio 支持三种运行时：
 - **规划器接管** —— 规划器可以用两个总线动作干预运行中的任务：
   - `direct`（目标 + 目的 + 可选完成条件）在该任务上存一份权威目的，每轮重新渲染进任务提示，因此能扛住上下文压缩；
   - `end_task`（目标 + 可选说明）要求任务收尾；在它下一个推理边界，任务把当前结果作为成功上报，而不是再花一次请求。`cli` / `cloud` 任务无法轮询总线，所以 `end_task` 对它们会被拒。
-- 每个规划决策都会在聊天的智能体广播里留一行——`schedule`、`send`、`status`、`history`、`subscribe`、`finish`，以及"指令 → 目标"和"已结束任务"标记。
+- **动态改图** —— 在并行 mission 里规划器可以调整运行中的任务图：`add_task`（总线里的 agent + 描述 + 可选 `dependencies` / `context` / `cwd`）追加一个按计划任务同规则校验的任务（agent 在总线内、任务 id 未占用、依赖 id 已知、cwd 在工作区内、16 个任务上限），依赖满足后即开跑；`cancel_task`（任务 id）取消一个**尚未开始**的任务，依赖它的任务会被跳过。已开始的任务只能用 `end_task` 收尾，不会被取消；串行 mission 不接受这两个动作。
+- 每个规划决策都会在聊天的智能体广播里留一行——`schedule`、`send`、`status`、`history`、`subscribe`、`finish`、`add_task`、`cancel_task`，以及"指令 → 目标"、"已添加 <id> → <agent>"、"已取消 <id>" 和"已结束任务"标记。
 
 ## 创建 LLM 子智能体
 
