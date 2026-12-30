@@ -7539,15 +7539,27 @@ export default function App() {
     };
   }, [importDroppedPaths]);
 
-  // The todo panel belongs to the newest assistant message only (like the
-  // background-task group). A turn can end on a tool_group message, so scan
-  // backwards for the last assistant message instead of taking the tail.
-  const todoMessageId = useMemo(() => {
+  // The session-mirrored panels (the todo list and the plan file) belong to
+  // the newest assistant message only (like the background-task group). A
+  // turn can end on a tool_group message, so scan backwards for the last
+  // assistant message instead of taking the tail.
+  const newestAssistantMessageId = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i -= 1) {
       if (messages[i].role === "assistant") return messages[i].id;
     }
     return null;
   }, [messages]);
+
+  // The plan-file summary handed to the newest assistant message (the step
+  // inside its info flow): a stable object, so an unrelated re-render never
+  // hands the memoised row a fresh prop for the same plan.
+  const planFileSummary = useMemo(
+    () =>
+      planView
+        ? { path: planView.path, revision: planView.revision, lines: planView.lines }
+        : undefined,
+    [planView],
+  );
 
   const usageTotal = usage ? (usage.total_tokens ?? usage.prompt_tokens + usage.completion_tokens) : 0;
   const fallbackMaxTokens = 131072; // 128k tokens as a hard upper bound for usage ratio calculations when no explicit max is provided
@@ -8288,8 +8300,18 @@ export default function App() {
                       m.role === "assistant" && newest ? backgroundWaiting : undefined
                     }
                     sessionId={sessionId}
-                    todoActive={m.role === "assistant" && m.id === todoMessageId}
+                    todoActive={m.role === "assistant" && m.id === newestAssistantMessageId}
                     todosEnabled={todosToolEnabled}
+                    planFile={
+                      m.role === "assistant" && m.id === newestAssistantMessageId
+                        ? planFileSummary
+                        : undefined
+                    }
+                    onOpenPlan={
+                      m.role === "assistant" && m.id === newestAssistantMessageId
+                        ? handleOpenPlan
+                        : undefined
+                    }
                     subWorkspace={
                       m.role === "user"
                         ? subWorkspaceScope || undefined
@@ -8361,28 +8383,6 @@ export default function App() {
               onResume={handleResume}
               onDismiss={() => setResumeDismissed(resumeKey)}
             />
-          )}
-          {/* Plan mode's plan file: one hairline row above the composer, the
-              same recipe as the resume strip. It stays after plan mode ends so
-              the finished plan can still be reopened and read. */}
-          {planView && !planReview && (
-            <div className="plan-strip" role="status">
-              <span className="plan-strip-text" title={planView.path}>
-                {t("app.planMode.strip", {
-                  revision: planView.revision,
-                  lines: planView.lines,
-                })}
-              </span>
-              <div className="plan-strip-actions">
-                <button
-                  type="button"
-                  className="plan-strip-btn"
-                  onClick={() => void handleOpenPlan()}
-                >
-                  {t("app.planMode.open")}
-                </button>
-              </div>
-            </div>
           )}
           {timers.length > 0 && (
             <div className="timer-bar" role="status" aria-live="polite">

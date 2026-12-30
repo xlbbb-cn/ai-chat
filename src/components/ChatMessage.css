@@ -96,6 +96,51 @@
   padding-left: 1px;
 }
 
+/* The plan-file step (plan mode) mirrored under the newest assistant message:
+   one title-row step on the activity panel axis — the revision caption on the
+   left (`title` carries the path) and the `打开计划` button at the right edge.
+   It lives in the assistant's info flow instead of a hairline strip above the
+   composer, where the row displaced the composer's status bar. */
+.plan-file-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 22px;
+  padding: 0 10px 0 0;
+  margin-right: -10px;
+}
+
+.plan-file-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--c-body);
+}
+
+.plan-file-open {
+  flex-shrink: 0;
+  min-height: 22px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--c-body);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: color var(--t-dur) var(--t-ease),
+    background-color var(--t-dur) var(--t-ease);
+}
+
+.plan-file-open:hover {
+  background: var(--c-hover);
+  color: var(--c-text);
+}
+
 .message-reasoning {
   /* The thinking step that opens the activity panel (PATCH v2.17): the step
      geometry (24px rail gutter, bottom gap) comes from `.activity-step` in

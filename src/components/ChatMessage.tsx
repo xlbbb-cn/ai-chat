@@ -3,6 +3,7 @@ import type {
   ChatInjection,
   EmbeddedRole,
   Message,
+  PlanView,
   ToolCallEntry,
 } from "../types";
 import {
@@ -333,6 +334,15 @@ interface Props {
    * plan nobody is working on.
    */
   todosEnabled?: boolean;
+  /**
+   * The conversation's plan file (plan mode), mirrored under the newest
+   * assistant message like the todo list: the `计划 · 第 N 版 · L 行` caption
+   * and `打开计划` live as a step of the assistant's info flow instead of a
+   * strip above the composer, where the row displaced the status bar.
+   */
+  planFile?: Pick<PlanView, "path" | "revision" | "lines">;
+  /** Open the plan review overlay from the plan-file step. */
+  onOpenPlan?: () => void;
 }
 
 
@@ -656,6 +666,46 @@ function FlowWritingTail() {
   return <div className="message-flow-tail" ref={hostRef} aria-hidden="true" />;
 }
 
+/**
+ * The conversation's plan file as a step of the assistant's info flow (plan
+ * mode): the revision caption on the step's text axis and the `打开计划`
+ * button at the right edge. Mirrored only under the newest assistant message,
+ * like the todo list, so the plan stays readable in the transcript — and its
+ * row is gone from the band above the composer, where it displaced the
+ * composer's status bar.
+ */
+function PlanFileEntry({
+  plan,
+  onOpen,
+}: {
+  plan: Pick<PlanView, "path" | "revision" | "lines">;
+  onOpen?: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="activity-step plan-file">
+      <ActivityRail state="done" />
+      <div className="plan-file-row" role="status">
+        <span className="plan-file-text" title={plan.path}>
+          {t("app.planMode.strip", {
+            revision: plan.revision,
+            lines: plan.lines,
+          })}
+        </span>
+        {onOpen && (
+          <button
+            type="button"
+            className="plan-file-open"
+            onClick={() => void onOpen()}
+          >
+            {t("app.planMode.open")}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ChatMessageRow({
   message,
   showRetry = false,
@@ -675,6 +725,8 @@ function ChatMessageRow({
   sessionId,
   todoActive,
   todosEnabled = true,
+  planFile,
+  onOpenPlan,
 }: Props) {
   const { t, locale } = useI18n();
   // Stable per message: the callback reaches a memoised tool card, and a fresh
@@ -967,6 +1019,17 @@ function ChatMessageRow({
             active={todoActive}
             todosEnabled={todosEnabled}
           />
+        ),
+      });
+    }
+    // The plan file (plan mode) follows the todo list as its own step; only
+    // the newest assistant row mirrors it, like the list above.
+    if (planFile) {
+      entries.push({
+        step: true,
+        key: "plan-file",
+        node: (
+          <PlanFileEntry key="plan-file" plan={planFile} onOpen={onOpenPlan} />
         ),
       });
     }

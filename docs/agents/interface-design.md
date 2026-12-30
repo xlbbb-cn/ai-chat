@@ -2310,7 +2310,7 @@ the editor as a `--c-surface` card (1px `--c-border-i`, 4px radius).
 
 ### Plan review overlay (plan mode)
 
-The masked modal that opens from the plan strip (`components/PlanReviewModal.tsx` + `PlanReviewModal.css`): a **Halo card sheet** — scrim
+The masked modal that opens from the plan-file step in the newest assistant message's info flow (`components/PlanReviewModal.tsx` + `PlanReviewModal.css`): a **Halo card sheet** — scrim
 `rgba(128,128,128,.65)` + `--glass-scrim-filter` below the titlebar, a sheet of
 `88vw` × `88vh` (capped by the overlay box; 88vh ≤ that box from the 500px
 minimum window height up, so it is exactly 88% at every legal window size), a
@@ -2678,14 +2678,20 @@ turn is idle:
   user asked for it by leaving work open, so it earns a hairline and two words,
   not a badge, a colour or a chime. It is drawn only while `voice.enabled`.
 
-### Plan strip — the plan file (plan mode)
+### Plan-file step — the plan file (plan mode)
 
-The plan mode counterpart of the resume strip, same recipe: one hairline row
-above the composer (`padding: 4px 12px`, `border-bottom: 1px --c-border`, no
-fill), 12.5px `--c-muted` text `计划 · 第 N 版 · L 行`, and one compact button
-`打开计划` (`.plan-strip-btn`, the `.resume-strip-btn` sizing) that opens the
-plan review overlay. It shows whenever the conversation has a plan file — also
-after plan mode was turned off, so the finished plan stays readable.
+The plan file lives in the newest assistant message's info flow, not in a band
+above the composer: one `.activity-step` (`.plan-file`, the PATCH v2.17 step
+geometry — the 24px rail gutter with a settled-check rail glyph) after the todo
+list, with the 13px `--c-body` title-row caption `计划 · 第 N 版 · L 行` (path
+in `title`, elided) and the compact `打开计划` button (`.plan-file-open`,
+`--c-body` at rest, `--c-hover` on hover) that opens the plan review overlay.
+The caption sits on the step's text axis and the button at the panel's right
+edge (`.plan-file-row`, `padding-right: 10px` / `margin-right: -10px`). It
+shows whenever the conversation has a plan file — also after plan mode was
+turned off, so the finished plan stays readable. The old hairline strip above
+the composer (`.plan-strip*`) is gone: its row pushed the composer's status bar
+(`.composer-statusbar`, `.turn-context`) out of the band above the input.
 
 The mode itself is the composer's `.composer-plan-toggle`, ahead of the field
 on the resting 34px line (the row's first element); once the composer expands,
