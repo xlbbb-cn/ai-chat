@@ -1,12 +1,11 @@
 import { memo, useEffect, useState } from "react";
-import { FontAwesomeIcon, faChevronDown, faXmark } from "../icons";
+import { FontAwesomeIcon, faXmark } from "../icons";
 import { listServeProcesses, stopServeProcess } from "../api";
 import type { BackgroundTaskState, ServeProcessInfo } from "../types";
 import { useI18n } from "../i18n";
 import { toolKind, toolKindLabelKey } from "../toolKinds";
 import { formatUptime } from "../utils/time";
 import { stripAnsi } from "../utils/ansi";
-import { DotMatrix } from "./DotMatrix";
 import { ActivityRail } from "./ActivityRail";
 import "./BackgroundTaskGroup.css";
 
@@ -46,7 +45,6 @@ const SLOW_POLL_MS = 5000;
  */
 function BackgroundTaskGroupCard({ tasks, waiting, sessionId, onCancelTask }: Props) {
     const { t } = useI18n();
-    const [open, setOpen] = useState(false);
     const [serves, setServes] = useState<ServeProcessInfo[]>([]);
     const [stopping, setStopping] = useState<string | null>(null);
     const [now, setNow] = useState(() => Date.now());
@@ -108,59 +106,77 @@ function BackgroundTaskGroupCard({ tasks, waiting, sessionId, onCancelTask }: Pr
 
     if (!live) return null;
 
+    // The step's rail glyph is the live mark (accent's working arc in the
+    // success hue — background work stays alive after its turn); the counts
+    // ride the title row as muted `step-sub` text instead of the old bordered
+    // badge boxes (PATCH v2.18, the demo's `svc-block`). A round blocked on a
+    // background result keeps its attention hue on the sub — that was the
+    // warning badge's whole job, and the words alone would lose it.
     return (
-        <section
-            className="activity-step background-group"
+        <li
+            className="step background-group"
+            data-status="working"
+            data-tone="success"
             aria-label={t("backgroundGroup.title")}
         >
-            <button
-                type="button"
-                className="background-group-header"
-                onClick={() => setOpen((value) => !value)}
-                aria-expanded={open}
-            >
-                {/* The live mark lives in the step's rail gutter (PATCH v2.17):
-                    the accent's working arc in the success hue, because
-                    background work stays alive after its turn. */}
-                <span className="background-group-title">{t("backgroundGroup.title")}</span>
-                {runningTasks.length > 0 && (
-                    <span className="background-group-badge">
-                        {t("backgroundGroup.running", { count: runningTasks.length })}
-                    </span>
-                )}
-                {waiting > 0 && (
-                    <span className="background-group-badge waiting">
-                        {t("backgroundGroup.waiting", { count: waiting })}
-                    </span>
-                )}
-                <span className="background-group-chevron">
-                    {/* The chevron turns, it never swaps: one control, one motion,
-                        the same as the thinking / tool / plan cards. */}
-                    <FontAwesomeIcon icon={faChevronDown} />
-                </span>
-            </button>
-
-            {open && (
-                <div className="background-group-body">
+            <ActivityRail state="working" />
+            <div className="step-body">
+                <div className="step-title-row">
+                    <span className="step-title">{t("backgroundGroup.title")}</span>
+                    {runningTasks.length > 0 && (
+                        <span className="step-sub">
+                            {t("backgroundGroup.running", { count: runningTasks.length })}
+                        </span>
+                    )}
+                    {waiting > 0 && (
+                        <span className="step-sub step-sub--waiting">
+                            {t("backgroundGroup.waiting", { count: waiting })}
+                        </span>
+                    )}
+                </div>
+                <div className="svc-block">
                     {runningServes.length > 0 && (
-                        <div className="background-group-section">
-                            <div className="background-group-section-title">
+                        <div className="svc-section">
+                            <div className="svc-section-label">
                                 {t("backgroundGroup.serves")}
                             </div>
-                            <ul className="background-group-list">
+                            <ul className="svc-list">
                                 {runningServes.map((process) => (
-                                    <li key={process.id} className="background-entry">
-                                        <div className="background-entry-row">
-                                            {/* A serve process is steady work,
-                                                not a burst: the row breathes
-                                                instead of rippling. */}
-                                            <span className="background-serve-dot" aria-hidden="true">
-                                                <DotMatrix size={12} pattern="breathe" glow={0.8} speed={0.8} />
+                                    <li key={process.id} className="svc-entry">
+                                        <div className="svc-row">
+                                            {/* The serve process's mark is the
+                                                demo's ripple: a steady process,
+                                                not a burst. */}
+                                            <span
+                                                className="svc-mark svc-mark--serve"
+                                                aria-hidden="true"
+                                            >
+                                                <svg viewBox="0 0 24 24" width="14" height="14">
+                                                    <circle cx="12" cy="12" r="2.2" fill="currentColor" />
+                                                    <circle
+                                                        cx="12"
+                                                        cy="12"
+                                                        r="5.5"
+                                                        fill="none"
+                                                        stroke="currentColor"
+                                                        strokeWidth="1.4"
+                                                        opacity="0.55"
+                                                    />
+                                                    <circle
+                                                        cx="12"
+                                                        cy="12"
+                                                        r="9"
+                                                        fill="none"
+                                                        stroke="currentColor"
+                                                        strokeWidth="1.4"
+                                                        opacity="0.28"
+                                                    />
+                                                </svg>
                                             </span>
-                                            <span className="background-entry-name" title={process.id}>
+                                            <span className="svc-name" title={process.id}>
                                                 {process.id}
                                             </span>
-                                            <span className="background-entry-meta">
+                                            <span className="svc-meta">
                                                 {t("backgroundGroup.serveMeta", {
                                                     pid: process.pid,
                                                     uptime: formatUptime(process.uptime_secs),
@@ -168,7 +184,7 @@ function BackgroundTaskGroupCard({ tasks, waiting, sessionId, onCancelTask }: Pr
                                             </span>
                                             <button
                                                 type="button"
-                                                className="background-entry-action"
+                                                className="svc-action"
                                                 onClick={() => void stopServe(process.id)}
                                                 disabled={stopping === process.id}
                                                 title={t("backgroundGroup.stopServe")}
@@ -177,13 +193,11 @@ function BackgroundTaskGroupCard({ tasks, waiting, sessionId, onCancelTask }: Pr
                                                 <FontAwesomeIcon icon={faXmark} />
                                             </button>
                                         </div>
-                                        <code className="background-entry-code">
+                                        <div className="svc-code">
                                             {process.shell_type} · {process.code}
-                                        </code>
+                                        </div>
                                         {process.recent_output.trim() !== "" && (
-                                            <pre className="background-entry-output">
-                                                {process.recent_output}
-                                            </pre>
+                                            <pre className="svc-output">{process.recent_output}</pre>
                                         )}
                                     </li>
                                 ))}
@@ -192,51 +206,55 @@ function BackgroundTaskGroupCard({ tasks, waiting, sessionId, onCancelTask }: Pr
                     )}
 
                     {runningTasks.length > 0 && (
-                        <div className="background-group-section">
-                            <div className="background-group-section-title">
+                        <div className="svc-section">
+                            <div className="svc-section-label">
                                 {t("backgroundGroup.tasks")}
                             </div>
-                            <ul className="background-group-list">
+                            <ul className="svc-list">
                                 {runningTasks.map((task) => {
                                     // The task runs one tool: the row wears that
                                     // tool's kind glyph, so "a shell is running
                                     // in the background" reads without the label.
                                     const kind = toolKind(task.tool);
                                     return (
-                                    <li key={task.id} className="background-entry">
-                                        <div className="background-entry-row">
-                                            <span
-                                                className={`background-entry-kind tool-kind--${kind.kind}`}
-                                                title={t(toolKindLabelKey(kind.kind))}
-                                                aria-hidden="true"
-                                            >
-                                                <FontAwesomeIcon icon={kind.icon} />
-                                            </span>
-                                            <span className="background-entry-name" title={task.label}>
-                                                {task.label}
-                                            </span>
-                                            <span className="background-entry-meta">{task.tool}</span>
-                                            <span className="background-entry-meta">
-                                                {formatUptime(
-                                                    Math.max(0, Math.round((now - task.started_at_ms) / 1000)),
-                                                )}
-                                            </span>
-                                            {onCancelTask && (
-                                                <button
-                                                    type="button"
-                                                    className="background-entry-action"
-                                                    onClick={() => onCancelTask(task.id)}
-                                                    title={t("backgroundGroup.cancelTask")}
-                                                    aria-label={t("backgroundGroup.cancelTask")}
+                                        <li key={task.id} className="svc-entry">
+                                            <div className="svc-row">
+                                                <span
+                                                    className={`svc-mark tool-kind--${kind.kind}`}
+                                                    title={t(toolKindLabelKey(kind.kind))}
+                                                    aria-hidden="true"
                                                 >
-                                                    <FontAwesomeIcon icon={faXmark} />
-                                                </button>
+                                                    <FontAwesomeIcon icon={kind.icon} />
+                                                </span>
+                                                <span className="svc-name" title={task.label}>
+                                                    {task.tool} · {task.label}
+                                                </span>
+                                                <span className="svc-elapsed">
+                                                    {formatUptime(
+                                                        Math.max(
+                                                            0,
+                                                            Math.round((now - task.started_at_ms) / 1000),
+                                                        ),
+                                                    )}
+                                                </span>
+                                                {onCancelTask && (
+                                                    <button
+                                                        type="button"
+                                                        className="svc-action"
+                                                        onClick={() => onCancelTask(task.id)}
+                                                        title={t("backgroundGroup.cancelTask")}
+                                                        aria-label={t("backgroundGroup.cancelTask")}
+                                                    >
+                                                        <FontAwesomeIcon icon={faXmark} />
+                                                    </button>
+                                                )}
+                                            </div>
+                                            {task.preview && stripAnsi(task.preview).trim() !== "" && (
+                                                <div className="svc-preview">
+                                                    {stripAnsi(task.preview)}
+                                                </div>
                                             )}
-                                        </div>
-                                        {task.preview && stripAnsi(task.preview).trim() !== "" && (
-                                            <div className="background-entry-preview">{stripAnsi(task.preview)}</div>
-                                        )}
-                                    </li>
+                                        </li>
                                     );
                                 })}
                             </ul>
@@ -247,9 +265,8 @@ function BackgroundTaskGroupCard({ tasks, waiting, sessionId, onCancelTask }: Pr
                         <div className="background-group-hint">{t("backgroundGroup.hint")}</div>
                     )}
                 </div>
-            )}
-            <ActivityRail state="working" tone="success" />
-        </section>
+            </div>
+        </li>
     );
 }
 

@@ -19,7 +19,7 @@ import {
 import { BackgroundTaskGroup } from "./BackgroundTaskGroup";
 import { ToolCallGroup } from "./ToolCallGroup";
 import { TodoList } from "./TodoList";
-import { ActivityRail } from "./ActivityRail";
+import { ActivityHead, ActivityRail, type ActivityHeadState } from "./ActivityRail";
 import { ImageLightbox, type PreviewImage } from "./ImageLightbox";
 import { ReplyBody } from "./ReplyBody";
 import { loadRowReasoning, loadRowToolCalls } from "../api";
@@ -49,7 +49,6 @@ import {
   faClone,
   faCodeBranch,
   faFileArrowDown,
-  faChevronDown,
   faImages,
   faPenToSquare,
   faRotateRight,
@@ -403,7 +402,6 @@ function InjectedNote({ injection }: { injection: ChatInjection }) {
  */
 function ThinkingBlock({
   text,
-  peekSource,
   hasCard,
   streaming,
   answerChars,
@@ -414,8 +412,6 @@ function ThinkingBlock({
 }: {
   /** The trace text; "" while a transcript page has only its sidecar. */
   text: string;
-  /** What the collapsed peek reads: the text, or the sidecar's tail window. */
-  peekSource: string;
   /** The block exists from the sidecar alone, before any text is on this side. */
   hasCard: boolean;
   /** The turn is streaming right now. */
@@ -432,60 +428,20 @@ function ThinkingBlock({
   toolCallCount: number;
   /** Persisted `reasoning_ms` of a settled turn; null while live or unknown. */
   measuredMs: number | null;
-  /** First open of a sidecar-only row: fetch the trace text. */
+  /** A row whose page carried only the sidecar: fetch the trace text. */
   onRequestText: () => void;
   /** A refused reply link inside the trace reports here, like the body. */
   onNotice?: (message: string, tone?: ChatNoticeTone) => void;
 }) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(false);
 
-  // Collapsed-state peek: two lines with fixed jobs, taken from the tail of the
-  // reasoning stream. The lead is the newest-but-one unit (the sentence that is
-  // being concluded from), the detail the unit that follows it — the fragment
-  // still arriving, or the consequence drawn from the lead. Only the tail is
-  // scanned: the peek never shows anything older than its own two lines, and
-  // re-splitting a whole long stream on every token would be quadratic.
-  const reasoningPeek = useMemo(() => {
-    const tailRaw =
-      peekSource.length > 900
-        ? peekSource.slice(-900)
-        : peekSource;
-    // Fenced code is noise in a glance: strip whole fences, and an unclosed one
-    // (a block that is still streaming) runs to the end of the tail.
-    const tail = tailRaw.replace(/```[\s\S]*?(?:```|$)/g, " ");
-    const units = tail
-      .split(/\n+/)
-      .flatMap((line) => line.split(/(?<=[。．！？!?；;])\s*|(?<=\.)\s+/u))
-      .map((unit) =>
-        unit
-          .replace(/^\s*(?:[-*•]|\d+[.)]|>|#+)\s+/, "")
-          .replace(/__|[*`~]/g, "")
-          .replace(/\s+/g, " ")
-          .trim(),
-      )
-      .filter((unit) => unit.length > 1);
-    if (units.length === 1 && units[0].length > 60) {
-      // One long run-on sentence: break it at its last clause boundary so both
-      // rows carry something — the shape punctuation would have given it.
-      const runOn = units[0];
-      const cut = Math.max(
-        runOn.lastIndexOf("，"),
-        runOn.lastIndexOf("："),
-        runOn.lastIndexOf(","),
-        runOn.lastIndexOf("、"),
-      );
-      if (cut > 20 && cut < runOn.length - 12) {
-        return {
-          lead: runOn.slice(0, cut).replace(/[，,、：:]$/, ""),
-          detail: runOn.slice(cut + 1).trim(),
-        };
-      }
-    }
-    if (units.length === 0) return { lead: "", detail: "" };
-    if (units.length === 1) return { lead: units[0], detail: "" };
-    return { lead: units[units.length - 2], detail: units[units.length - 1] };
-  }, [peekSource]);
+  // The trace is no longer behind a per-step disclosure (PATCH v2.18): the step
+  // always shows its body, so a row whose page carried only the sidecar asks
+  // for the text as soon as it mounts (the caller guards the repeat). The
+  // activity panel head folds the whole run, this step included.
+  useEffect(() => {
+    if (!text) onRequestText();
+  }, [text, onRequestText]);
 
   // Live reasoning clock, for the turn that is streaming right now. The
   // persisted measurement passed in as `measuredMs` takes over at turn end.
@@ -551,94 +507,51 @@ function ThinkingBlock({
       ? null
       : `${(displayedReasoningMs / 1000).toFixed(1)}s`;
 
-  // Rendered only while the block is open.
-  const renderedReasoningContent =
-    open && text ? renderMarkdown(md, text) : "";
+  const state = streaming ? "working" : "done";
 
   if (!hasCard) return null;
 
   return (
-          <details
-            className={`activity-step message-reasoning${streaming ? " live" : ""}`}
-            open={open}
-            onToggle={(e) => {
-              const nextOpen = (e.target as HTMLDetailsElement).open;
-              setOpen(nextOpen);
-              // First open of a row that only carried the sidecar: fetch the
-              // trace text, once. A failure leaves the card empty rather than
-              // pretending it was empty.
-              if (nextOpen) onRequestText();
+    <li className="step message-reasoning" data-status={state}>
+      <ActivityRail state={state} />
+      <div className="step-body">
+        <div className="step-title-row">
+          <span className="step-title">{t("chat.thoughtProcess")}</span>
+          {reasoningSeconds !== null && (
+            <span className="step-time">{reasoningSeconds}</span>
+          )}
+        </div>
+        {text && (
+          <div
+            className="message-reasoning-content"
+            onClick={(e) => {
+              const link = messageLinkFrom(e.target);
+              if (!link) return;
+              e.preventDefault();
+              openMessageLink(link).catch((error) => {
+                onNotice?.(
+                  t(messageLinkFailedKey(link), { error: String(error) }),
+                  "warning",
+                );
+              });
             }}
-          >
-            <summary className="message-reasoning-summary">
-              <span className="message-reasoning-head">
-                {/* The block's state mark lives in the step's rail gutter
-                    (spinner while the trace streams, check once it settled);
-                    the title names the block. */}
-                <span className="message-reasoning-title">
-                  {t("chat.thoughtProcess")}
-                </span>
-                {streaming && (
-                  <span className="message-reasoning-state">
-                    {t("chat.reasoningNow")}
-                  </span>
-                )}
-                <span className="message-reasoning-meta">
-                  {reasoningSeconds !== null && (
-                    <span className="message-reasoning-time">
-                      {reasoningSeconds}
-                    </span>
-                  )}
-                  <span
-                    className="message-reasoning-chevron"
-                    aria-hidden="true"
-                  >
-                    <FontAwesomeIcon icon={faChevronDown} />
-                  </span>
-                </span>
-              </span>
-              {!open && reasoningPeek.lead && (
-                <span className="reasoning-peek" aria-hidden="true">
-                  <span className="reasoning-peek-line reasoning-peek-lead">
-                    {reasoningPeek.lead}
-                  </span>
-                  <span className="reasoning-peek-line reasoning-peek-detail">
-                    {reasoningPeek.detail || "\u00A0"}
-                  </span>
-                </span>
-              )}
-            </summary>
-            {open && (
-              <div
-                className="message-reasoning-content"
-                onClick={(e) => {
-                  const link = messageLinkFrom(e.target);
-                  if (!link) return;
-                  e.preventDefault();
-                  openMessageLink(link).catch((error) => {
-                    onNotice?.(
-                      t(messageLinkFailedKey(link), { error: String(error) }),
-                      "warning",
-                    );
-                  });
-                }}
-                onKeyDown={(e) => {
-                  if (e.key !== "Enter" && e.key !== " ") return;
-                  const link = messageLinkFrom(e.target);
-                  if (!link) return;
-                  e.preventDefault();
-                  openMessageLink(link).catch((error) => {
-                    onNotice?.(
-                      t(messageLinkFailedKey(link), { error: String(error) }),
-                      "warning",
-                    );
-                  });
-                }}
-                dangerouslySetInnerHTML={{ __html: renderedReasoningContent }}
-              />
-            )}
-            <ActivityRail state={streaming ? "working" : "done"} />
-          </details>
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" && e.key !== " ") return;
+              const link = messageLinkFrom(e.target);
+              if (!link) return;
+              e.preventDefault();
+              openMessageLink(link).catch((error) => {
+                onNotice?.(
+                  t(messageLinkFailedKey(link), { error: String(error) }),
+                  "warning",
+                );
+              });
+            }}
+            dangerouslySetInnerHTML={{ __html: renderMarkdown(md, text) }}
+          />
+        )}
+      </div>
+    </li>
   );
 }
 
@@ -683,26 +596,28 @@ function PlanFileEntry({
 }) {
   const { t } = useI18n();
   return (
-    <div className="activity-step plan-file">
+    <li className="step plan-file" data-status="done">
       <ActivityRail state="done" />
-      <div className="plan-file-row" role="status">
-        <span className="plan-file-text" title={plan.path}>
-          {t("app.planMode.strip", {
-            revision: plan.revision,
-            lines: plan.lines,
-          })}
-        </span>
-        {onOpen && (
-          <button
-            type="button"
-            className="plan-file-open"
-            onClick={() => void onOpen()}
-          >
-            {t("app.planMode.open")}
-          </button>
-        )}
+      <div className="step-body">
+        <div className="plan-file-row" role="status">
+          <span className="plan-file-text" title={plan.path}>
+            {t("app.planMode.strip", {
+              revision: plan.revision,
+              lines: plan.lines,
+            })}
+          </span>
+          {onOpen && (
+            <button
+              type="button"
+              className="plan-file-open"
+              onClick={() => void onOpen()}
+            >
+              {t("app.planMode.open")}
+            </button>
+          )}
+        </div>
       </div>
-    </div>
+    </li>
   );
 }
 
@@ -811,8 +726,6 @@ function ChatMessageRow({
     };
   }, [isAssistant, loadedToolCalls, message.tool_calls_digest, message.dbId]);
   const reasoningContent = storedReasoning ?? loadedReasoning ?? "";
-  const reasoningPeekSource =
-    reasoningContent || (message.reasoning_peek ?? "");
   // The thinking block exists from the sidecar alone, before a single character
   // of the trace is on this side.
   const hasThinkingCard =
@@ -978,11 +891,102 @@ function ChatMessageRow({
     onNotice?.(t("common.copied"), "info");
   }, [onNotice, t]);
 
-  // The turn's flow as nodes (PATCH v2.17): consecutive interaction blocks —
-  // thinking, the plan, each tool round, background work — gather into one
-  // `.activity` panel, where each block is a step on the shared rail. A
-  // stretch of prose (or the pen's own line) breaks the run and stays bare on
-  // the canvas, so the answer still reads as text between the panels.
+  // ── The activity panel head (PATCH v2.18) ──────────────────────────────
+  // One head per turn, on the first activity panel the flow opens — the demo's
+  // `activity-head`: the state glyph, the label ("正在思考" → "思考了 N 秒"), a
+  // muted summary of what the turn touched, the live wall clock and the chevron
+  // that folds the panel to its one-line inline form. The turn's clock is the
+  // wall clock of the streaming turn; a settled turn reads the persisted
+  // `usage_meta.duration_ms` (the figure the turn meta prints), and a row
+  // settled without one keeps the clock the head measured live.
+  const [activityOpen, setActivityOpen] = useState(true);
+  const [turnNow, setTurnNow] = useState(() => Date.now());
+  const streamStartRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!message.streaming) return;
+    if (streamStartRef.current === null) streamStartRef.current = Date.now();
+    setTurnNow(Date.now());
+    const id = window.setInterval(() => setTurnNow(Date.now()), 500);
+    return () => window.clearInterval(id);
+  }, [message.streaming]);
+  const [settledDurationMs, setSettledDurationMs] = useState<number | null>(
+    null,
+  );
+  useEffect(() => {
+    if (message.streaming) return;
+    if (message.usage_meta?.duration_ms != null) return;
+    if (streamStartRef.current === null) return;
+    setSettledDurationMs(Date.now() - streamStartRef.current);
+  }, [message.streaming, message.usage_meta?.duration_ms]);
+  const turnDurationMs = message.streaming
+    ? streamStartRef.current !== null
+      ? Math.max(0, turnNow - streamStartRef.current)
+      : null
+    : (message.usage_meta?.duration_ms ?? settledDurationMs);
+  const turnSeconds =
+    turnDurationMs === null ? null : Math.floor(turnDurationMs / 1000);
+  const activityHeadStatus: ActivityHeadState = message.streaming
+    ? "working"
+    : message.status === "error"
+      ? "error"
+      : "done";
+  const activityLabel = message.streaming
+    ? t("chat.activityWorking")
+    : turnSeconds !== null
+      ? t("chat.activityDone", { seconds: turnSeconds })
+      : t("chat.activityDoneNoTime");
+  const activityTimer = turnSeconds === null ? null : `${turnSeconds}s`;
+  // The todo figures live in `TodoList`'s own subscription and are reported up
+  // for the summary; the callback keeps the state reference when nothing moved.
+  const [todoCounts, setTodoCounts] = useState<{
+    completed: number;
+    total: number;
+  } | null>(null);
+  const handleTodoProgress = useCallback(
+    (progress: { completed: number; total: number } | null) => {
+      setTodoCounts((previous) => {
+        if (previous === progress) return previous;
+        if (
+          previous &&
+          progress &&
+          previous.completed === progress.completed &&
+          previous.total === progress.total
+        ) {
+          return previous;
+        }
+        return progress;
+      });
+    },
+    [],
+  );
+  const runningBackgroundCount =
+    backgroundTasks?.filter((task) => task.status === "running").length ?? 0;
+  const activitySummary = [
+    (flowCalls?.length ?? 0) > 0
+      ? t("chat.activitySummaryCalls", { count: flowCalls?.length ?? 0 })
+      : null,
+    todoCounts
+      ? t("chat.activitySummaryTodos", {
+          done: todoCounts.completed,
+          total: todoCounts.total,
+        })
+      : null,
+    runningBackgroundCount > 0
+      ? t("chat.activitySummaryBackground", {
+          count: runningBackgroundCount,
+        })
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  // The turn's flow as nodes (PATCH v2.17; demo-aligned in PATCH v2.18):
+  // consecutive interaction blocks — thinking, the plan, the plan file, each
+  // tool round, background work — gather into one `.activity` panel: an
+  // optional head (the turn's first panel) and one `<ol class="steps">` where
+  // each block is a `.step` on the shared rail. A stretch of prose (or the
+  // pen's own line) breaks the run and stays bare on the canvas, so the answer
+  // still reads as text between the panels.
   const flowNodes: ReactNode[] = [];
   {
     const entries: Array<{ step: boolean; key: string; node: ReactNode }> = [];
@@ -994,7 +998,6 @@ function ChatMessageRow({
           <ThinkingBlock
             key="think"
             text={reasoningContent}
-            peekSource={reasoningPeekSource}
             hasCard={hasThinkingCard}
             streaming={Boolean(message.streaming)}
             answerChars={answerChars}
@@ -1018,6 +1021,7 @@ function ChatMessageRow({
             sessionId={sessionId}
             active={todoActive}
             todosEnabled={todosEnabled}
+            onProgress={handleTodoProgress}
           />
         ),
       });
@@ -1094,14 +1098,40 @@ function ChatMessageRow({
 
     let run: ReactNode[] = [];
     let runKey = "";
+    // The head goes on the first panel the turn opens; a panel after prose is
+    // a continuation of the same turn and has none.
+    let headPlaced = false;
     const flushRun = () => {
       if (run.length === 0) return;
-      flowNodes.push(
-        <div className="activity" key={`activity:${runKey}`}>
-          {run}
-        </div>,
-      );
+      const withHead = !headPlaced;
+      headPlaced = true;
+      const steps = run;
       run = [];
+      flowNodes.push(
+        <section
+          className="activity"
+          key={`activity:${runKey}`}
+          data-status={withHead ? activityHeadStatus : undefined}
+          data-open={withHead ? String(activityOpen) : undefined}
+          aria-label={withHead ? t("chat.activityRegion") : undefined}
+        >
+          {withHead && (
+            <ActivityHead
+              state={activityHeadStatus}
+              label={activityLabel}
+              summary={activitySummary || undefined}
+              timer={activityTimer}
+              open={activityOpen}
+              onToggle={() => setActivityOpen((value) => !value)}
+            />
+          )}
+          {(!withHead || activityOpen) && (
+            <div className="activity-body">
+              <ol className="steps">{steps}</ol>
+            </div>
+          )}
+        </section>,
+      );
     };
     for (const entry of entries) {
       if (entry.step) {

@@ -128,8 +128,9 @@ src/                       # React 19 + TS frontend
                            # settings control per schema kind),
                            # ImageLightbox (the full-window view of one picture
                            # from a message), ToolCallGroup, Portal,
-                           # ActivityRail (the activity panel's step rail:
-                           # state glyph + connector hairline — own .css),
+                           # ActivityRail (the activity panel: head, step
+                           # rail, state glyph + connector hairline — own
+                           # .css),
                            # InspectorPanel (the right dock: one tool call's
                            # input and output),
                            # TitleBar, Toolbar (with ToolbarMoreMenu, the ⋯

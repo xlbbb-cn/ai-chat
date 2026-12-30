@@ -52,7 +52,7 @@ How it behaves:
 - The real output is delivered before the model's next request as a `user` message (`[BACKGROUND TASK RESULT …]`) and stored on the assistant row, so it survives a reload and is replayed like a mid-turn update.
 - The turn is **held open** if the model tries to finish while a task is unsettled (up to 30 rounds × 120 s — the longest a task's budget can be — then the remainder is cancelled).
 - The model manages tasks with `background_task`: `list` (running and finished, with elapsed time), `wait` (block until they finish, up to `timeout_seconds`), `get` (full result) and `cancel` (`task_id` or `"all"`).
-- The transcript groups running/waiting tasks and serve processes in a collapsible **Background** card at the end of the reply, with cancel/stop buttons; results go to the model, not the transcript.
+- The transcript groups running/waiting tasks and serve processes in a **Background** step at the end of the reply (the activity panel's last step), with cancel/stop buttons; results go to the model, not the transcript.
 - Tasks are **turn-scoped**: Stop or the end of the turn sets every cancel flag and each runner kills its process tree; app exit is covered by the process guard.
 
 Background tasks keep every normal check: risk assessment and confirmation still happen before the task starts, and a cancelled task stops waiting for a confirmation dialog. Sub-agents never receive the flag.
@@ -175,13 +175,13 @@ Stored in `config.auto_accept_confirm_kinds`. `"*"` also covers `external_agent`
 
 ## Tool output and UI
 
-- Tool calls are grouped into one **tool card**: collapsed it shows a single unified counter chip (the completed count), and expanding reveals each step's input/output/duration; the plan card carries a progress bar before the count (`role="progressbar"`, the visible "1/2" mark is hidden from screen readers).
+- Tool calls are one step per round of the activity panel: a title row (state and total duration) plus one row per call (kind glyph, name and target, one detail line, status lamp); the plan step carries a 3px progress bar (`role="progressbar"`, the visible "1/2" mark is hidden from screen readers) and the four-state items. Folding is the activity panel head's job (the `Thinking → Thought for Ns` one-line summary the turn's first panel opens with), not a per-card disclosure.
 - Each row shows only the **last line** of the result (when the last line is `Exit code: N`, the line above it is taken — the exit code is already a numeric metric, the last line should say what happened); the full output sits in the "View output" disclosure — expanding it shows the first 12 lines.
 - Tool rows are colored by **kind** (read / write / search / exec / knowledge / plan; `agent` takes blue on its own), and the status machine grew from four to eight states: `queued` / `waiting` / `running` / `done` / `error` / `blocked` / `cancelled` / `skipped` — the dot shows the process (queued hollow ring, waiting amber breathing ring, running green dot, skipped gray dot) while the glyph shows the terminal reason (failed red dot, blocked ⚠, cancelled ⊘); calls stopped by a guard or budget settle as `blocked` on their own and no longer count as failures.
 - Very large tool results keep the **first 6,000 characters + last 2,000 characters**, with a truncation marker in the middle. The model can re-read a smaller range.
 - `todos` changes are mirrored live into a todo card in the assistant message.
-- `run_shell` serve processes appear in the transcript's **Background** card with pid, uptime and a stop button. They live only for the chat turn that started them: at turn end the app stops every tree, verifies the exit and logs the result.
-- Background tool tasks (`run_in_background`) and serve processes are grouped in the **Background** card at the end of the reply, each with a cancel/stop button; their result reaches the model as a `[BACKGROUND TASK RESULT …]` user message and is not printed into the transcript.
+- `run_shell` serve processes appear in the transcript's **Background** step with pid, uptime and a stop button. They live only for the chat turn that started them: at turn end the app stops every tree, verifies the exit and logs the result.
+- Background tool tasks (`run_in_background`) and serve processes are grouped in the **Background** step at the end of the reply, each with a cancel/stop button; their result reaches the model as a `[BACKGROUND TASK RESULT …]` user message and is not printed into the transcript.
 - Every tool call is written to the interaction log; see [Monitoring and Logs](Monitoring-and-Logs).
 
 ## Recommended enable order

@@ -1,20 +1,21 @@
 /**
- * One tool round of the assistant flow: its calls behind a frameless
- * disclosure, collapsed by default.
+ * One tool round of the assistant flow: its calls, as a step of the activity
+ * panel (PATCH v2.17; aligned with the demo `assistant-info.html` in PATCH
+ * v2.18).
  *
- * The turn reads as a flow now (`utils/turnFlow.ts`) — the round sits between
- * the prose that preceded it and the prose that follows — and the chrome that
- * used to box it (fill, outline, radius) is gone: the collapsed state is one
- * quiet summary line on the transcript's text axis with the newest call as a
- * two-line preview, and opening it shows the round's rows under a hairline.
- * The rows themselves are unchanged — kind glyph in its own hue, status lamp,
- * description, detail line, measured outcome, one click to the inspector.
+ * The round has no disclosure of its own — the activity panel head folds the
+ * whole run — so the step always shows its demo `.tool-rows`: the kind glyph in
+ * its own hue on the left, the name plus its mono target, one muted detail line
+ * (what the call did or why it broke, then the measured outcome), the status
+ * lamp at the right edge. The row is still one click to the inspector, a
+ * running background call still carries its cancel button, and a call with a
+ * preview still expands its output in place.
  */
 import type { ToolCallEntry, ToolCallStatus } from "../types";
 import { memo, useEffect, useState } from "react";
 import { useI18n, type MessageKey, type TranslateVars } from "../i18n";
-import { FontAwesomeIcon, faBan, faChevronDown, faTriangleExclamation } from "../icons";
-import { isActiveStatus, toolKind, toolKindLabelKey, type ToolKind } from "../toolKinds";
+import { FontAwesomeIcon, faBan, faTriangleExclamation } from "../icons";
+import { isActiveStatus, toolKind, toolKindLabelKey } from "../toolKinds";
 import { formatBytes, formatDuration } from "../utils/format";
 import { stripAnsi } from "../utils/ansi";
 import { ActivityRail, type ActivityState } from "./ActivityRail";
@@ -104,7 +105,7 @@ function KindMark({ entry, t }: { entry: ToolCallEntry; t: Translate }) {
   const { kind, icon } = toolKind(entry.tool, entry.action, entry.kind);
   return (
     <span
-      className={`tool-call-entry-kind tool-kind--${kind}`}
+      className={`tool-kind tool-kind--${kind}`}
       title={t(toolKindLabelKey(kind))}
       aria-hidden="true"
     >
@@ -234,7 +235,6 @@ function ToolCallGroupRow({
 }: Props) {
   const { t } = useI18n();
   const entries = toolCalls ?? [];
-  const [open, setOpen] = useState(false);
   // One-second tick while anything runs: "waiting 12s" / "thinking · 320 chars"
   // must keep counting even when the backend sends no tokens for a minute.
   // Queued and waiting calls tick too: the elapsed time of a call stuck behind
@@ -257,16 +257,8 @@ function ToolCallGroupRow({
   const blockedCount = entries.filter((e) => e.status === "blocked").length;
   const cancelledCount = entries.filter((e) => e.status === "cancelled").length;
   const skippedCount = entries.filter((e) => e.status === "skipped").length;
-  // The kinds this group touched, deduplicated and in the order they first
-  // appeared: the collapsed card then says "read, search, shell" without a
-  // click, which is the whole point of giving a kind a colour.
-  const kindStrip: ToolKind[] = [];
-  for (const entry of entries) {
-    const { kind, icon } = toolKind(entry.tool, entry.action, entry.kind);
-    if (!kindStrip.some((item) => item.kind === kind)) kindStrip.push({ kind, icon });
-  }
   /**
-   * Row 3 text for one entry.
+   * The call's live / result line.
    *
    * While a task runs, what is happening *now* wins: a live reasoning counter,
    * then the tool it is executing. Streamed output stays visible between rounds
@@ -276,7 +268,7 @@ function ToolCallGroupRow({
    */
   const detailFor = (entry: ToolCallEntry): string => {
     // An approval is a state of its own: the row is not working, it is stuck on
-    // a decision, and saying so is the only way the card explains a silence.
+    // a decision, and saying so is the only way the row explains a silence.
     if (entry.status === "waiting") return t("toolGroup.state.waiting");
     if (entry.status === "running") {
       if (entry.thinking && entry.thinking.chars > 0) {
@@ -289,7 +281,7 @@ function ToolCallGroupRow({
       if (activity) return activity;
     }
     // A finished failure states its reason first: what it attempted is already
-    // on row 1, and the reason it broke is what a reader needs.
+    // on the name line, and the reason it broke is what a reader needs.
     const failure = stripAnsi(entry.error ?? "").trim();
     if (failure) return failure;
     // An ordinary tool row shows the last line of what the call returned — the
@@ -307,29 +299,20 @@ function ToolCallGroupRow({
     return stripAnsi(entry.activity ?? "").trim();
   };
 
-  // Rows 2–3 preview the running tool call; once nothing is running the last
-  // entry stays put, so the next call replaces it instead of leaving a gap.
-  // A running sub-agent always wins: with parallel tasks the first running row
-  // would otherwise hide the task that actually has progress to show.
-  const previewEntry =
-    entries.find((e) => isActiveStatus(e.status) && e.kind === "agent") ??
-    runningEntry ??
-    entries[entries.length - 1];
-  // The collapsed card reports the outcome too (`✓ lines 40–80 · 0.8s`): the
-  // row that just finished is the one the user is waiting to hear about, and
-  // opening the group to check it would defeat the preview.
-  const previewResult = isActiveStatus(previewEntry.status) ? "" : metricsFor(previewEntry, t);
-  const previewKind = toolKind(previewEntry.tool, previewEntry.action, previewEntry.kind);
-  const previewSub = [detailFor(previewEntry), previewResult].filter(Boolean).join(" · ");
-  const previewSubClass = previewSub
-    ? "tool-call-preview-row tool-call-preview-sub"
-    : "tool-call-preview-row tool-call-preview-sub tool-call-preview-sub--empty";
+  // The round's own figure for the title row (the demo's step time): the sum
+  // of the calls' measured durations, once the round has settled. A running
+  // round shows none — a round that never settled has no total to state.
+  const roundMs = entries.reduce(
+    (sum, e) => (isActiveStatus(e.status) ? sum : sum + (e.outcome?.duration_ms ?? 0)),
+    0,
+  );
+  const roundSeconds = !isRunning && roundMs > 0 ? formatDuration(roundMs) : null;
 
-  // Row 1 of the collapsed state. A group with work in flight must say so —
-  // reporting "completed" while a task is still working was half of the
-  // frozen-row bug. After that failures dominate, then the two ways a call can
-  // end without failing (refused, cancelled), then skipped steps (they explain
-  // a report smaller than the plan).
+  // Title row. A group with work in flight must say so — reporting "completed"
+  // while a task is still working was half of the frozen-row bug. After that
+  // failures dominate, then the two ways a call can end without failing
+  // (refused, cancelled), then skipped steps (they explain a report smaller
+  // than the plan).
   const titleLabel =
     activeCount > 0
       ? t("toolGroup.running", {
@@ -367,15 +350,10 @@ function ToolCallGroupRow({
       ? `${titleLabel} · ${t("toolGroup.waitingApproval", { count: waitingCount })}`
       : titleLabel;
 
-  // Only four kind glyphs fit before the count: past that the strip becomes
-  // confetti, and "+n" says the rest without pretending to name them.
-  const kindStripShown = kindStrip.slice(0, 4);
-  const kindStripMore = kindStrip.length - kindStripShown.length;
-
   // The step's rail glyph: spinning while a call is working, the hollow ring
   // while the round only waits (an approval, a queued call), a red x if a call
-  // broke, a dash when calls were refused / cancelled / skipped — otherwise
-  // the settled check.
+  // broke, the cancelled ring-dash when calls were refused / cancelled /
+  // skipped — otherwise the settled check.
   const railState: ActivityState = isRunning
     ? activeCount === waitingCount
       ? "waiting"
@@ -387,159 +365,90 @@ function ToolCallGroupRow({
         : "done";
 
   return (
-    <div className="activity-step tool-call-group">
-      <details
-        className="tool-call-group-details"
-        open={open}
-        onToggle={(e) => {
-          const nowOpen = (e.target as HTMLDetailsElement).open;
-          setOpen(nowOpen);
-        }}
-      >
-        <summary className="tool-call-group-summary">
-          <span className="tool-call-group-head">
-            {/* The state mark lives in the step's rail gutter (PATCH v2.17);
-                the label names the round. */}
-            <span className="tool-call-group-label">{titleText}</span>
-            {/* The group's kinds at a glance: four glyphs, each in its own hue,
-                then a "+n" for the rest. Collapsed only — open, every row
-                already carries its own. */}
-            {!open && (
-              <span className="tool-call-group-kinds" aria-hidden="true">
-                {kindStripShown.map((item) => (
-                  <span key={item.kind} className={`tool-call-group-kind tool-kind--${item.kind}`}>
-                    <FontAwesomeIcon icon={item.icon} />
-                  </span>
-                ))}
-                {kindStripMore > 0 && (
-                  <span className="tool-call-group-kinds-more">+{kindStripMore}</span>
-                )}
-              </span>
-            )}
-            <span className="card-count">{t("toolGroup.steps", { count: entries.length })}</span>
-            <span className="tool-call-group-chevron">
-              <FontAwesomeIcon icon={faChevronDown} />
-            </span>
-          </span>
-          {!open && (
-            <span className="tool-call-group-preview" aria-hidden="true">
-              <span className="tool-call-preview-line">
-                <span className="tool-call-preview-row tool-call-preview-main">
-                  <span className={`tool-call-preview-kind tool-kind--${previewKind.kind}`}>
-                    <FontAwesomeIcon icon={previewKind.icon} />
-                  </span>
-                  <span className="tool-call-preview-name" title={previewEntry.task_id}>
-                    [<RowLabel entry={previewEntry} t={t} />]
-                  </span>
-                  <span className="tool-call-preview-desc">{previewEntry.description}</span>
-                </span>
-                {/* Outside the masked text row so the fade does not dim the
-                    status light; sits at the right edge like the expanded rows. */}
-                <span className="tool-call-preview-icon">
-                  <StatusMark
-                    status={previewEntry.status}
-                    thinking={(previewEntry.thinking?.chars ?? 0) > 0}
-                    t={t}
-                  />
-                </span>
-              </span>
-              {/* The row simply re-renders on a content swap — no transition. */}
-              <span className={previewSubClass}>{previewSub}</span>
-            </span>
-          )}
-        </summary>
-        {/* Rows mount only while the group is open. A closed `<details>` keeps
-            its children in the DOM, so a turn with fifty calls used to pay for
-            fifty rows nobody was looking at — the collapsed card already
-            carries the count, the kind strip and the newest row. */}
-        {open && (
-          <ul className="tool-call-group-list">
-            {entries.map((entry, index) => {
-              const inspected = inspectedCallId === entry.task_id;
-              // A digest stub has no id yet (the real list is one open away,
-              // `loadRowToolCalls`): there is nothing to inspect until it
-              // arrives, so the row stays plain text.
-              const inspectable = Boolean(onInspect) && entry.task_id !== "";
-              return (
-                <li
-                  // A digest stub carries no id (every stub is ""): using it as
-                  // the key collides, so the real list that arrives a moment
-                  // later reconciles against the wrong rows and leaves stale
-                  // stubs behind. The index keeps stubs distinct until then.
-                  key={entry.task_id || `stub-${index}`}
-                  className={`tool-call-entry tool-call-entry--${entry.status}${
-                    inspectable ? " tool-call-entry--inspectable" : ""
-                  }${inspected ? " tool-call-entry--inspected" : ""}`}
-                  tabIndex={inspectable ? 0 : undefined}
-                  aria-current={inspected ? "true" : undefined}
-                  onClick={
-                    inspectable
-                      ? (event) => {
-                          // The row owns its own controls: the output expander
-                          // and the cancel button keep their clicks.
-                          // Only controls *inside this row* count: the group
-                          // card is itself a `<details>`, so a plain `closest`
-                          // matched the ancestor and swallowed every click.
-                          const row = event.currentTarget as HTMLElement;
-                          const control = (event.target as HTMLElement).closest(
-                            "details, summary, button, a",
-                          );
-                          if (control && row.contains(control)) return;
-                          onInspect?.(entry);
-                        }
-                      : undefined
-                  }
-                  onKeyDown={
-                    inspectable
-                      ? (event) => {
-                          // Keys inside the row's own controls are theirs.
-                          if (event.target !== event.currentTarget) return;
-                          if (event.key !== "Enter" && event.key !== " ") return;
-                          event.preventDefault();
-                          onInspect?.(entry);
-                        }
-                      : undefined
-                  }
-                >
-                  <KindMark entry={entry} t={t} />
-                  <span className="tool-call-entry-icon">
-                    <StatusMark
-                      status={entry.status}
-                      thinking={(entry.thinking?.chars ?? 0) > 0}
-                      t={t}
-                    />
-                  </span>
-                  <span className="tool-call-entry-name" title={entry.task_id}>
-                    <RowLabel entry={entry} t={t} />
-                  </span>
-                  <span className="tool-call-entry-desc">{entry.description}</span>
-                  {/* Row 2 is either the reason a call failed or what it was
-                      doing. Both at once would fight for the same grid cell, and
-                      the failure text is the one a reader came for. */}
-                  {entry.error ? (
-                    <span className="tool-call-entry-error" title={stripAnsi(entry.error)}>
-                      {stripAnsi(entry.error)}
+    <li className="step tool-call-group" data-status={railState}>
+      <ActivityRail state={railState} />
+      <div className="step-body">
+        <div className="step-title-row">
+          <span className="step-title">{titleText}</span>
+          {roundSeconds && <span className="step-time">{roundSeconds}</span>}
+        </div>
+        <ul className="tool-rows">
+          {entries.map((entry, index) => {
+            const inspected = inspectedCallId === entry.task_id;
+            // A digest stub has no id yet (the real list is one fetch away,
+            // `loadRowToolCalls`): there is nothing to inspect until it
+            // arrives, so the row stays plain text.
+            const inspectable = Boolean(onInspect) && entry.task_id !== "";
+            const detail = detailFor(entry);
+            const metrics = metricsFor(entry, t);
+            // The demo's one muted detail line: what the call did (or why it
+            // broke), then what was measured (`第 543–640 行 · 0.8s`).
+            const detailText = [
+              entry.cwd ? `in ${entry.cwd}` : "",
+              detail,
+              metrics,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            return (
+              <li
+                // A digest stub carries no id (every stub is ""): using it as
+                // the key collides, so the real list that arrives a moment
+                // later reconciles against the wrong rows and leaves stale
+                // stubs behind. The index keeps stubs distinct until then.
+                key={entry.task_id || `stub-${index}`}
+                className={`tool-row${inspectable ? " tool-row--inspectable" : ""}${
+                  inspected ? " tool-row--inspected" : ""
+                }`}
+                data-status={entry.status}
+                tabIndex={inspectable ? 0 : undefined}
+                aria-current={inspected ? "true" : undefined}
+                onClick={
+                  inspectable
+                    ? (event) => {
+                        // The row owns its own controls: the output expander
+                        // and the cancel button keep their clicks.
+                        const row = event.currentTarget as HTMLElement;
+                        const control = (event.target as HTMLElement).closest(
+                          "details, summary, button, a",
+                        );
+                        if (control && row.contains(control)) return;
+                        onInspect?.(entry);
+                      }
+                    : undefined
+                }
+                onKeyDown={
+                  inspectable
+                    ? (event) => {
+                        // Keys inside the row's own controls are theirs.
+                        if (event.target !== event.currentTarget) return;
+                        if (event.key !== "Enter" && event.key !== " ") return;
+                        event.preventDefault();
+                        onInspect?.(entry);
+                      }
+                    : undefined
+                }
+              >
+                <KindMark entry={entry} t={t} />
+                <div className="tool-text">
+                  <div className="tool-name">
+                    <span title={entry.task_id}>
+                      <RowLabel entry={entry} t={t} />
                     </span>
-                  ) : (
-                    (() => {
-                      const detail = detailFor(entry);
-                      if (!entry.cwd && !detail) return null;
-                      return (
-                        <span className="tool-call-entry-summary">
-                          {entry.cwd ? `in ${entry.cwd}` : ""}
-                          {entry.cwd && detail ? " · " : ""}
-                          {detail}
-                        </span>
-                      );
-                    })()
+                    {entry.description && (
+                      <span className="tool-target">{entry.description}</span>
+                    )}
+                  </div>
+                  {detailText && (
+                    <div
+                      className={`tool-detail${entry.error ? " tool-detail--error" : ""}`}
+                      title={entry.error ? stripAnsi(entry.error) : undefined}
+                    >
+                      {detailText}
+                    </div>
                   )}
-                  {(() => {
-                    const metrics = metricsFor(entry, t);
-                    if (!metrics) return null;
-                    return <span className="tool-call-entry-meta">{metrics}</span>;
-                  })()}
                   {entry.mbus && (entry.mbus.sent > 0 || entry.mbus.received > 0) && (
-                    <span className="tool-call-entry-mbus">
+                    <div className="tool-call-entry-mbus">
                       <span className="tool-call-entry-mbus-count">
                         {t("toolGroup.mbusCounts", {
                           sent: entry.mbus.sent,
@@ -552,11 +461,11 @@ function ToolCallGroupRow({
                           {entry.mbus.last.label}: {entry.mbus.last.body}
                         </span>
                       )}
-                    </span>
+                    </div>
                   )}
-                  {/* The head of the result, on demand: the row stays one line, and
-                      the full error / output is one click away instead of in the
-                      transcript. */}
+                  {/* The head of the result, on demand: the row stays one line,
+                      and the full error / output is one click away instead of
+                      in the transcript. */}
                   {(() => {
                     const output = entry.outcome?.preview ?? entry.outcome?.error;
                     if (!output) return null;
@@ -578,27 +487,33 @@ function ToolCallGroupRow({
                       </details>
                     );
                   })()}
-                  {entry.background && entry.status === "running" && onCancelBackground && (
-                    <button
-                      type="button"
-                      className="inline-edit-btn tool-call-entry-cancel"
-                      title={t("app.background.cancel")}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onCancelBackground(entry.task_id);
-                      }}
-                    >
-                      {t("app.background.cancel")}
-                    </button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </details>
-      <ActivityRail state={railState} />
-    </div>
+                </div>
+                <span className="tool-state" aria-hidden="true">
+                  <StatusMark
+                    status={entry.status}
+                    thinking={(entry.thinking?.chars ?? 0) > 0}
+                    t={t}
+                  />
+                </span>
+                {entry.background && entry.status === "running" && onCancelBackground && (
+                  <button
+                    type="button"
+                    className="inline-edit-btn tool-call-entry-cancel"
+                    title={t("app.background.cancel")}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onCancelBackground(entry.task_id);
+                    }}
+                  >
+                    {t("app.background.cancel")}
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </li>
   );
 }
 

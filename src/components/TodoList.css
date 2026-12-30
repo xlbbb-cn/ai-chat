@@ -1,294 +1,134 @@
+/* The plan as a step of the activity panel (PATCH v2.17; demo-aligned in
+   PATCH v2.18): the step geometry (24px rail gutter, 22px title row, gaps)
+   comes from `.step` / `.step-body` in ActivityRail.css. Inside the step the
+   demo's `.todo-block`: the 3px progress track with its tabular count, then
+   the items with their four-state ring icons. The plan has no disclosure of
+   its own — the activity panel head folds the whole run. */
+
 .todo-list-container {
-  align-self: flex-start;
-  width: 100%;
-  min-width: 200px;
-  /* The plan as a step of the activity panel (PATCH v2.17): the step geometry
-     (24px rail gutter, bottom gap) comes from `.activity-step` in
-     ActivityRail.css. The plan wash, hairline and radius are gone — the rail
-     glyph carries whether the plan is running or only waiting. */
+  min-width: 0;
 }
 
-.todo-list-details {
-  width: 100%;
-}
-
-/* Collapsed layout: 2 stacked rows —
-   1. title (list title + stats),
-   2. the todo in progress (or the next pending one when nothing runs yet). */
-.todo-list-summary {
+.todo-block {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  /* No card inset any more: the summary starts on the step's text axis and
-     bleeds 10px right so its hover band and open hairline reach the panel's
-     inner edge. */
-  padding: 0 10px 0 0;
-  margin-right: -10px;
-  cursor: pointer;
-  user-select: none;
-  list-style: none;
-  border-radius: var(--r-sm);
+  gap: 6px;
 }
 
-.todo-list-summary:hover {
-  background: var(--c-hover);
-}
-
-.todo-list-summary::-webkit-details-marker {
-  display: none;
-}
-
-.todo-list-details[open] .todo-list-summary {
-  border-bottom: 1px solid var(--ts-cloud, var(--c-border));
-  padding-bottom: 6px;
-}
-
-/* Row 1 — title row. Fixed height to avoid metric-driven jitter. */
-.todo-list-head {
+.todo-progress-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 22px;
-  line-height: 22px;
+  gap: 8px;
 }
 
-.todo-list-title {
+.todo-track {
   flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  /* Neutral body ink, shared by all four flow-card titles (PATCH v2.14);
-     the icon, progress bar and live shimmer carry the accent instead. */
-  color: var(--c-body);
-  font-size: 13px;
-  font-weight: 500;
-}
-
-/* Completed/total, drawn ahead of the figure it counts: a 2px track in the
-   card's own hue — the metric and the 2px radius of the composer's conversion
-   bar (`.mention-progress-track`), the app's "bar in a stack" — inside the 22px
-   title row. Fixed width, so the figure beside it never moves as the plan
-   advances; the figure itself is the shared `.card-count` chip (App.css), the
-   same box the tool card's step count uses. */
-.todo-list-progress {
-  display: block;
-  flex-shrink: 0;
-  width: 40px;
-  height: 2px;
+  height: 3px;
   border-radius: 2px;
+  background: color-mix(in srgb, var(--c-accent-text) 20%, transparent);
   overflow: hidden;
-  /* The track rides the card's own hue: on the tinted plan card (PATCH v2.12)
-     the neutral `--c-border` hairline sits within a hair of the fill and the bar
-     loses its length. */
-  background: color-mix(in srgb, var(--c-card-plan-rule) 20%, transparent);
 }
 
-.todo-list-progress-fill {
+.todo-fill {
   display: block;
   height: 100%;
-  border-radius: inherit;
-  background: var(--c-card-plan-rule);
+  border-radius: 2px;
+  background: var(--c-accent-text);
   transition: width var(--t-dur) var(--t-ease);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .todo-list-progress-fill {
-    transition: none;
-  }
+.todo-count {
+  flex: none;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--c-muted);
+  font-variant-numeric: tabular-nums;
 }
 
-.todo-list-chevron {
-  /* inline-flex so the open-state rotation actually applies (transforms are
-     ignored on non-replaced inline boxes) and the SVG centres itself. One
-     chevron, one motion: the icon never swaps, it turns — same size, ink and
-     duration as the thinking / tool / background cards. */
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  font-size: 10px;
-  line-height: 1;
-  color: var(--ts-silver, var(--c-placeholder));
-  transition: transform 0.18s var(--ts-ease, ease);
-}
-
-.todo-list-details[open] .todo-list-chevron {
-  transform: rotate(180deg);
-}
-
-/* Row 2 — in-progress todo preview (one line, clipped by a mask). */
-.todo-list-preview {
+.todo-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 0;
-  height: 18px;
-  pointer-events: none;
-}
-
-.todo-preview-row {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  height: 18px;
-  line-height: 18px;
-  font-size: 13px;
-  font-weight: 400;
-  color: var(--ts-pewter, var(--c-muted));
-  white-space: nowrap;
-  overflow: hidden;
-  -webkit-mask-image: linear-gradient(90deg, var(--c-text) 75%, transparent 100%);
-  mask-image: linear-gradient(90deg, var(--c-text) 75%, transparent 100%);
-}
-
-.todo-preview-icon {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  font-size: 12px;
-}
-
-.todo-preview-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.todo-list-items {
-  list-style: none;
-  margin: 0;
-  padding: 4px 10px 0;
-  margin-right: -10px;
+  /* A long plan scrolls inside its step rather than pushing the rest down. */
   max-height: 300px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .todo-item {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
-  /* The list above carries the card's 10px inset, so the row adds none of its
-     own: its hover band ends on the same line as the summary's band. */
-  padding: 4px 0;
-  font-size: 12px;
-  line-height: 1.4;
-  transition: background-color 0.15s;
+  gap: 8px;
+  padding: 1px 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--c-body);
 }
 
-.todo-item+.todo-item {
-  border-top: 0.5px solid var(--c-border);
-}
-
-.todo-item:hover {
-  background: var(--c-hover);
-}
-
-.todo-item-icon {
+.todo-icon {
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
-  width: 16px;
-  font-size: 12px;
-  line-height: 1.4;
-  text-align: center;
-  margin-top: 1px;
+  width: 14px;
+  height: 14px;
+  margin-top: 3px;
 }
 
-.todo-item-content {
-  flex: 1;
-  min-width: 0;
-}
-
-.todo-item-title {
-  color: var(--c-text);
-  word-break: break-word;
-}
-
-.todo-item-description {
-  margin-top: 2px;
-  font-size: 11px;
-  color: var(--c-muted);
-  word-break: break-word;
-}
-
-/* Status-specific styles */
-.todo-pending .todo-item-icon {
-  color: var(--ts-pewter, var(--c-muted));
-}
-
-/* Flowing shimmer on the collapsed title while a todo is in progress. */
-.todo-list-summary--active .todo-list-title {
-  background: linear-gradient(90deg,
-      var(--ts-carbon, var(--c-text)) 0%,
-      var(--ts-carbon, var(--c-text)) 30%,
-      var(--ts-blue, var(--c-accent-text)) 50%,
-      var(--ts-carbon, var(--c-text)) 70%,
-      var(--ts-carbon, var(--c-text)) 100%);
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: title-shimmer-flow 1.8s linear infinite;
-}
-
-@keyframes title-shimmer-flow {
-  from {
-    background-position: 200% 50%;
-  }
-
-  to {
-    background-position: 0% 50%;
-  }
-}
-
-.todo-in-progress .todo-item-icon {
-  color: var(--c-accent-text);
-  animation: todo-pulse 1.5s ease-in-out infinite;
-}
-
-@keyframes todo-pulse {
-
-  0%,
-  100% {
-    opacity: 1;
-  }
-
-  50% {
-    opacity: 0.5;
-  }
-}
-
-.todo-in-progress .todo-item-title {
-  color: var(--c-accent-text);
-  font-weight: 500;
-}
-
-.todo-completed .todo-item-icon {
+.todo-item[data-status="completed"] .todo-icon {
   color: var(--c-success);
 }
 
-.todo-completed .todo-item-title {
+.todo-item[data-status="in-progress"] .todo-icon {
+  color: var(--c-accent-text);
+}
+
+.todo-item[data-status="pending"] .todo-icon {
+  color: var(--c-placeholder);
+}
+
+.todo-item[data-status="cancelled"] .todo-icon {
+  color: var(--c-muted);
+}
+
+.todo-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.todo-title {
+  word-break: break-word;
+}
+
+.todo-item[data-status="pending"] .todo-title {
+  color: var(--c-muted);
+}
+
+.todo-item[data-status="cancelled"] .todo-title {
   color: var(--c-muted);
   text-decoration: line-through;
 }
 
-.todo-cancelled .todo-item-icon {
-  color: var(--c-danger);
-}
-
-.todo-cancelled .todo-item-title {
+/* The optional second line an item can carry (the demo has none). */
+.todo-item-description {
+  font-size: 11px;
+  line-height: 16px;
   color: var(--c-muted);
-  text-decoration: line-through;
+  word-break: break-word;
 }
 
-/* The in-progress title shimmer is decoration; freeze it at its starting
-   colour when the reader asks for less motion. */
 @media (prefers-reduced-motion: reduce) {
-  .todo-list-summary--active .todo-list-title {
-    background: none;
-    -webkit-text-fill-color: currentColor;
+  .todo-fill {
+    transition: none;
+  }
+
+  .todo-icon .g-spin {
     animation: none;
   }
 }

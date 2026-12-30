@@ -1,110 +1,36 @@
-/* Background work group: the one place serve processes and background tool
-   tasks are listed. It is the fourth card of the message flow — the success
-   wash, the standard 1px hairline and 4px radius (PATCH v2.12) — headed by a
-   clickable row whose ripple lattice carries the success hue while its title
-   uses neutral `--c-body` like the other three cards (PATCH v2.14), its rows
-   carrying the 10px inset so a hover band and the open hairline span the card. */
+/* Background work as the last step of the activity panel (PATCH v2.17; aligned
+   with the demo `assistant-info.html` in PATCH v2.18): the step geometry (24px
+   rail gutter, 22px title row, gaps) comes from `.step` / `.step-body` in
+   ActivityRail.css. Inside the step the demo's `.svc-block`: two sections
+   (serve processes, background tasks), each an 11px muted label over the
+   entries — a row of mark / name / meta / action, then the mono command line
+   and the output block (mono 11, `--c-surface-2`, 4px radius) indented under
+   the text axis. The waiting count keeps its attention hue on the title row's
+   sub (`.step-sub--waiting`, ActivityRail.css). */
+
 .background-group {
-    align-self: flex-start;
-    width: 100%;
     min-width: 200px;
-    /* Background work as a step of the activity panel (PATCH v2.17): the step
-       geometry (24px rail gutter, bottom gap) comes from `.activity-step` in
-       ActivityRail.css. The success wash, hairline and radius are gone — the
-       rail glyph carries the live state in the success hue. */
 }
 
-.background-group-header {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    /* The title row is 22px everywhere in the rail; the header bleeds 10px
-       right so its hover band reaches the panel's inner edge. */
-    min-height: 22px;
-    padding: 0 10px 0 0;
-    margin-right: -10px;
-    border-radius: var(--r-sm);
-    border: none;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-    user-select: none;
-}
-
-.background-group-header:hover {
-    background: var(--c-hover);
-}
-
-.background-group-header[aria-expanded="true"] {
-    border-bottom: 1px solid var(--ts-cloud, var(--c-border));
-    padding-bottom: 6px;
-}
-
-.background-group-title {
-    flex: 1;
-    min-width: 0;
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--c-body);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.background-group-badge {
-    flex-shrink: 0;
-    font-size: 11px;
-    color: var(--ts-pewter, var(--c-muted));
-    border: 1px solid var(--ts-cloud, var(--c-border));
-    border-radius: 4px;
-    padding: 2px 8px;
-    white-space: nowrap;
-}
-
-/* A round blocked on a background result is the attention state of the two
-   badges — semantic warning, not the view's accent (docs/agents/interface-design.md: the accent is
-   reserved for the primary action). */
-.background-group-badge.waiting {
-    color: var(--c-warning);
-    border-color: var(--c-warning);
-}
-
-.background-group-chevron {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    font-size: 10px;
-    line-height: 1;
-    color: var(--ts-silver, var(--c-placeholder));
-    transition: transform 0.18s var(--ts-ease, ease);
-}
-
-/* One chevron, one motion: the icon never swaps, it turns. */
-.background-group-header[aria-expanded="true"] .background-group-chevron {
-    transform: rotate(180deg);
-}
-
-.background-group-body {
+.svc-block {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 6px 10px 0 0;
-    margin-right: -10px;
 }
 
-.background-group-section-title {
+.svc-section {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.svc-section-label {
     font-size: 11px;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--ts-pewter, var(--c-muted));
-    margin-bottom: 4px;
+    line-height: 16px;
+    color: var(--c-muted);
 }
 
-.background-group-list {
+.svc-list {
     list-style: none;
     margin: 0;
     padding: 0;
@@ -117,118 +43,130 @@
     overscroll-behavior: contain;
 }
 
-.background-group-hint {
-    font-size: 12px;
-    color: var(--ts-pewter, var(--c-muted));
-    line-height: 1.5;
-}
-
-.background-entry {
+.svc-entry {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    /* Flat inside the panel now: the box around each entry was the old card's
-       inset inside a card; the entry rows sit on the panel fill directly. */
-    padding: 2px 0;
+    gap: 3px;
+    min-width: 0;
 }
 
-.background-entry-row {
+.svc-row {
     display: flex;
     align-items: center;
-    gap: 6px;
-    min-width: 0;
-}
-
-.background-entry-name {
-    flex: 1;
+    gap: 8px;
     min-width: 0;
     font-size: 13px;
-    color: var(--c-text);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    line-height: 20px;
 }
 
-.background-entry-meta {
-    flex-shrink: 0;
-    font-size: 12px;
-    color: var(--c-muted);
-    white-space: nowrap;
-}
-
-/* The task's kind glyph: the same six hues, and the same meaning, as a tool
-   row in the transcript (`.tool-kind--*`, see docs/agents/interface-design.md). */
-.background-entry-kind {
-    flex-shrink: 0;
+.svc-mark {
+    flex: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 14px;
+    width: 16px;
+    height: 16px;
     font-size: 11px;
     line-height: 1;
 }
 
-/* One serve process: the same lattice, breathing rather than rippling — a
-   long-lived process is steady work, not a burst. */
-.background-serve-dot {
-    --c-dot-lit: var(--c-success);
+/* The serve process's ripple mark rides the accent (the demo); a task's kind
+   glyph carries its own hue (`.tool-kind--*`, see docs/agents/interface-design.md). */
+.svc-mark--serve {
+    color: var(--c-accent-text);
+}
+
+.svc-name {
+    flex: none;
+    max-width: 60%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--c-text);
+    font-weight: 500;
+}
+
+.svc-meta {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--c-muted);
+}
+
+.svc-elapsed {
+    flex: none;
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--c-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+/* The serve row has no elapsed figure: its action button takes the right edge
+   after the meta text (the demo's `.svc-meta + .svc-action` rule). */
+.svc-row .svc-meta + .svc-action {
+    margin-left: auto;
+}
+
+.svc-action {
+    flex: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 12px;
-    height: 12px;
-    flex-shrink: 0;
-}
-
-.background-entry-action {
-    flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    padding: 2px 4px;
-    border: none;
-    border-radius: 4px;
+    width: 20px;
+    height: 20px;
+    margin-left: 0;
+    border: 0;
+    border-radius: var(--r-sm);
     background: transparent;
     color: var(--c-muted);
     font-size: 11px;
     cursor: pointer;
+    transition: background-color var(--t-dur) var(--t-ease),
+        color var(--t-dur) var(--t-ease);
 }
 
-.background-entry-action:hover {
+.svc-action:hover {
     background: var(--c-hover);
     color: var(--c-text);
 }
 
-.background-entry-action:disabled {
+.svc-action:disabled {
     opacity: 0.5;
     cursor: not-allowed;
 }
 
-.background-entry-code {
-    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-    font-size: 12px;
-    line-height: 1.5;
+.svc-code {
+    padding-left: 24px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 16px;
+    color: var(--c-muted);
+}
+
+.svc-output,
+.svc-preview {
+    margin: 0 0 0 24px;
+    padding: 4px 8px;
+    border-radius: var(--r-sm);
+    background: var(--c-surface-2);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 16px;
     color: var(--c-body);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    max-height: 3.9em;
     overflow: hidden;
-}
-
-.background-entry-output,
-.background-entry-preview {
-    margin: 0;
-    padding: 4px 6px;
-    border-radius: 4px;
-    background: var(--c-surface-2);
-    color: var(--c-muted);
-    font-size: 12px;
-    line-height: 1.5;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
+    /* App cap: live output never grows the transcript without bound. */
     max-height: 5.5em;
-    overflow: hidden;
 }
 
-.background-entry-output {
-    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+.background-group-hint {
+    font-size: 12px;
+    color: var(--c-muted);
+    line-height: 1.5;
 }

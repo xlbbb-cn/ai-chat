@@ -3,14 +3,6 @@ import { listen } from "@tauri-apps/api/event";
 import { getActiveTodoList } from "../api";
 import type { TodoListSummary, TodoRecord, TodoStateEvent } from "../types";
 import { useI18n } from "../i18n";
-import {
-    FontAwesomeIcon,
-    faChevronDown,
-    faCircle,
-    faCircleCheck,
-    faCircleHalfStroke,
-    faCircleXmark,
-} from "../icons";
 import { ActivityRail } from "./ActivityRail";
 import "./TodoList.css";
 
@@ -29,36 +21,70 @@ interface TodoListProps {
      * plan nobody is working on.
      */
     todosEnabled?: boolean;
+    /**
+     * Reports the plan's counts up to the activity panel head, whose summary
+     * states "a/b 待办" (PATCH v2.18). `null` when the list is not on screen
+     * (absent, finished, or the tool disabled).
+     */
+    onProgress?: (progress: { completed: number; total: number } | null) => void;
 }
 
-function statusIcon(status: string) {
-    switch (status) {
-        case "pending":
-            return <FontAwesomeIcon icon={faCircle} />;
-        case "in_progress":
-            return <FontAwesomeIcon icon={faCircleHalfStroke} />;
-        case "completed":
-            return <FontAwesomeIcon icon={faCircleCheck} />;
-        case "cancelled":
-            return <FontAwesomeIcon icon={faCircleXmark} />;
-        default:
-            return <FontAwesomeIcon icon={faCircle} />;
+/**
+ * The item's state mark — the demo's four 14px ring icons (PATCH v2.18):
+ * a circle + check (completed), the dashed ring spinning (in progress), the
+ * hollow ring (pending), the ring with a dash (cancelled). Ink comes from the
+ * item's `data-status` in TodoList.css; only the icon's shape is chosen here.
+ */
+function TodoIcon({ status }: { status: string }) {
+    if (status === "in_progress") {
+        return (
+            <svg className="g-spin" viewBox="0 0 24 24" width="14" height="14" fill="none">
+                <circle
+                    cx="12"
+                    cy="12"
+                    r="8.5"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    pathLength={1}
+                    strokeDasharray="0.25 0.75"
+                />
+            </svg>
+        );
     }
-}
-
-function statusClass(status: string): string {
-    switch (status) {
-        case "pending":
-            return "todo-pending";
-        case "in_progress":
-            return "todo-in-progress";
-        case "completed":
-            return "todo-completed";
-        case "cancelled":
-            return "todo-cancelled";
-        default:
-            return "todo-pending";
+    if (status === "completed") {
+        return (
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor">
+                <circle cx="12" cy="12" r="8.5" strokeWidth="1.8" />
+                <path
+                    d="M8 12.4l2.6 2.6L16 9.4"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                />
+            </svg>
+        );
     }
+    if (status === "cancelled") {
+        return (
+            <svg
+                viewBox="0 0 24 24"
+                width="14"
+                height="14"
+                fill="none"
+                stroke="currentColor"
+                strokeLinecap="round"
+            >
+                <circle cx="12" cy="12" r="8.5" strokeWidth="1.6" />
+                <path d="M8 12h8" strokeWidth="1.8" />
+            </svg>
+        );
+    }
+    return (
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor">
+            <circle cx="12" cy="12" r="8.5" strokeWidth="1.6" />
+        </svg>
+    );
 }
 
 function withTodos(list: TodoListSummary, todos: TodoRecord[]): TodoListSummary {
@@ -100,15 +126,33 @@ function eventSessionId(event: TodoStateEvent): string | undefined {
     return event.summary?.session_id ?? event.todo?.session_id ?? event.session_id;
 }
 
-function TodoListPanel({ sessionId, active = false, todosEnabled = true }: TodoListProps) {
+function TodoListPanel({
+    sessionId,
+    active = false,
+    todosEnabled = true,
+    onProgress,
+}: TodoListProps) {
     const { t } = useI18n();
     const [todoList, setTodoList] = useState<TodoListSummary | null>(null);
-    const [open, setOpen] = useState(false);
     // Bumped on every event: an in-flight initial fetch must not overwrite a
     // snapshot that arrived while it was running.
     const eventSeq = useRef(0);
 
     const enabled = active && Boolean(sessionId) && todosEnabled;
+    // The panel shows exactly while the list is live (the early returns below);
+    // the head reads the same condition to decide whether "a/b 待办" is shown.
+    const planVisible =
+        enabled &&
+        Boolean(todoList) &&
+        todoList!.todos.length > 0 &&
+        (todoList!.pending > 0 || todoList!.in_progress > 0);
+    useEffect(() => {
+        onProgress?.(
+            planVisible && todoList
+                ? { completed: todoList.completed, total: todoList.total }
+                : null,
+        );
+    }, [onProgress, planVisible, todoList]);
 
     // Mount fetches the session's active list. The panel belongs to one
     // assistant message and has no state of its own, so without this a plan
@@ -201,45 +245,34 @@ function TodoListPanel({ sessionId, active = false, todosEnabled = true }: TodoL
     }
 
     const sortedTodos = [...todoList.todos].sort((a, b) => a.position - b.position);
-    const activeTodo = sortedTodos.find((t) => t.status === "in_progress");
-    // Collapsed preview line: what is being worked on right now, or — when
-    // every item is still pending — the next item up, so the second line never
-    // goes empty while work remains.
-    const previewTodo =
-        activeTodo ?? sortedTodos.find((t) => t.status === "pending") ?? null;
 
     // The share of the plan that is done. Cancelled items count towards the
     // total but never towards progress, so a plan that drops items does not
-    // read as finished; the track is the same figure the chip states.
+    // read as finished; the track is the same figure the count states.
     const donePercent =
         todoList.total > 0
             ? Math.min(100, Math.round((todoList.completed / todoList.total) * 100))
             : 0;
 
+    const state = todoList.in_progress > 0 ? "working" : "waiting";
+
     return (
-        <div className="activity-step todo-list-container">
-            <details
-                className="todo-list-details"
-                open={open}
-                onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}
-            >
-                <summary
-                    className={`todo-list-summary${activeTodo ? " todo-list-summary--active" : ""}`}
-                >
-                    <span className="todo-list-head">
-                        {/* The icon is the rail's state glyph now (PATCH v2.17);
-                            the title names the plan. */}
-                        <span className="todo-list-title">{todoList.title}</span>
-                        {/* Progress first, the figure it explains second: the
-                            track answers "how far" at a glance, the chip says
-                            how many. The chip is the shared `.card-count` box
-                            (App.css) — the tool card's step count is the same
-                            chip — and it is hidden from the tree because the
-                            bar already carries the same figure as one
-                            accessible name ("1/2" on its own reads as
-                            punctuation). */}
+        <li className="step todo-list-container" data-status={state}>
+            <ActivityRail state={state} />
+            <div className="step-body">
+                <div className="step-title-row">
+                    <span className="step-title">
+                        {t("chat.todoPlanTitle", { title: todoList.title })}
+                    </span>
+                </div>
+                <div className="todo-block">
+                    {/* Progress first, the figure it explains second: the 3px
+                        track answers "how far" at a glance, the count says how
+                        many. The track carries the accessible name ("已完成
+                        1/2 项任务") — a bare "1/2" reads as punctuation. */}
+                    <div className="todo-progress-row">
                         <span
-                            className="todo-list-progress"
+                            className="todo-track"
                             role="progressbar"
                             aria-valuemin={0}
                             aria-valuemax={todoList.total}
@@ -250,45 +283,42 @@ function TodoListPanel({ sessionId, active = false, todosEnabled = true }: TodoL
                             })}
                         >
                             <span
-                                className="todo-list-progress-fill"
+                                className="todo-fill"
                                 style={{ width: `${donePercent}%` }}
                             />
                         </span>
-                        <span className="card-count" aria-hidden="true">
+                        <span className="todo-count" aria-hidden="true">
                             {todoList.completed}/{todoList.total}
                         </span>
-                        <span className="todo-list-chevron">
-                            <FontAwesomeIcon icon={faChevronDown} />
-                        </span>
-                    </span>
-                    {!open && previewTodo && (
-                        <span className="todo-list-preview" aria-hidden="true">
-                            <span className="todo-preview-row todo-preview-main">
-                                <span className="todo-preview-icon">{statusIcon(previewTodo.status)}</span>
-                                <span className="todo-preview-title">{previewTodo.title}</span>
-                            </span>
-                        </span>
-                    )}
-                </summary>
-                <ul className="todo-list-items">
-                    {sortedTodos.map((todo) => (
-                        <li key={todo.id} className={`todo-item ${statusClass(todo.status)}`}>
-                            <span className="todo-item-icon">{statusIcon(todo.status)}</span>
-                            <div className="todo-item-content">
-                                <div className="todo-item-title">{todo.title}</div>
-                                {todo.description && (
-                                    <div className="todo-item-description">{todo.description}</div>
-                                )}
-                            </div>
-                        </li>
-                    ))}
-                </ul>
-            </details>
-            {/* The plan is live work by definition (a finished list unmounts):
-                spinning while an item runs, the hollow ring while everything
-                still waits to start. */}
-            <ActivityRail state={todoList.in_progress > 0 ? "working" : "waiting"} />
-        </div>
+                    </div>
+                    <ul className="todo-items">
+                        {sortedTodos.map((todo) => (
+                            <li
+                                key={todo.id}
+                                className="todo-item"
+                                data-status={
+                                    todo.status === "in_progress"
+                                        ? "in-progress"
+                                        : todo.status
+                                }
+                            >
+                                <span className="todo-icon" aria-hidden="true">
+                                    <TodoIcon status={todo.status} />
+                                </span>
+                                <span className="todo-text">
+                                    <span className="todo-title">{todo.title}</span>
+                                    {todo.description && (
+                                        <span className="todo-item-description">
+                                            {todo.description}
+                                        </span>
+                                    )}
+                                </span>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            </div>
+        </li>
     );
 }
 

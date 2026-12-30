@@ -529,7 +529,17 @@ const en = {
     turnSubWorkspace: "Sub-workspace",
     turnRoles: "Roles",
     turnSkills: "Skills",
-    reasoningNow: "Reasoning",
+    // The activity panel head (ActivityHead, PATCH v2.18): the two states of
+    // the turn plus its summary.
+    activityRegion: "Assistant activity",
+    activityWorking: "Thinking",
+    activityDone: "Thought for {seconds}s",
+    activityDoneNoTime: "Done",
+    activitySummaryCalls: "{count} tool calls",
+    activitySummaryTodos: "{done}/{total} todos",
+    activitySummaryBackground: "{count} running in background",
+    // Title row of the plan step (the demo's "任务计划 · <title>").
+    todoPlanTitle: "Plan · {title}",
     tokenUsage: "Token usage",
     retryTitle: "Retry this unfinished user message",
     exportTitle: "Export this reply to PDF",

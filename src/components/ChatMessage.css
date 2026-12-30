@@ -37,10 +37,6 @@
   width: 100%;
 }
 
-.chat-message-shell.assistant .message-reasoning {
-  width: 100%;
-}
-
 /* The turn's directives are no longer drawn in the transcript: the glyph line
    lives with its component (`TurnContextStrip.css`) and is only drawn by the
    composer's status bar. */
@@ -74,9 +70,10 @@
 /* The assistant turn as one column of steps: the thinking block, the plan,
    each tool round and each stretch of prose, in the order they happened
    (`utils/turnFlow.ts`). The interaction blocks of a run share one activity
-   panel — a 1px hairline, 4px radius and the `.activity-step` rail, PATCH
-   v2.17 — while the prose stays bare on the transcript's canvas, so the
-   answer reads as text and the working material as panels between it. */
+   panel — a 1px hairline, 4px radius, the `.activity-head` and the `.step`
+   rail (PATCH v2.17; demo-aligned in PATCH v2.18) — while the prose stays
+   bare on the transcript's canvas, so the answer reads as text and the
+   working material as panels between it. */
 .message-flow {
   display: flex;
   flex-direction: column;
@@ -118,7 +115,7 @@
   white-space: nowrap;
   font-size: 13px;
   font-weight: 500;
-  color: var(--c-body);
+  color: var(--c-text);
 }
 
 .plan-file-open {
@@ -141,146 +138,26 @@
   color: var(--c-text);
 }
 
+/* The thinking step (PATCH v2.17; demo-aligned in PATCH v2.18): the step
+   geometry (24px rail gutter, 22px title row, gaps) comes from `.step` /
+   `.step-body` in ActivityRail.css. The trace is no longer behind a per-step
+   disclosure — the step always shows its body, in the reference's `.step-text`
+   look: 12px/18 in `--c-muted`, capped at 108px with its own scroll. */
 .message-reasoning {
-  /* The thinking step that opens the activity panel (PATCH v2.17): the step
-     geometry (24px rail gutter, bottom gap) comes from `.activity-step` in
-     ActivityRail.css. The kind wash, hairline, radius and card inset are gone;
-     the rail glyph is the block's state mark (spinner → check), and the title
-     stays neutral `--c-body`. */
-}
-
-.message-reasoning summary {
-  cursor: pointer;
-  color: var(--c-body);
-  user-select: none;
-  font-size: 14px;
-  font-weight: 500;
-  margin-bottom: 0;
-  letter-spacing: 0;
-  list-style: none;
-  font-family: var(--font-sans);
-}
-
-.message-reasoning summary::-webkit-details-marker {
-  display: none;
-}
-
-.message-reasoning-summary {
-  position: relative;
-  display: block;
-}
-
-/* One row, always: kind mark / title / live state, then duration and chevron
-   pushed to the right edge. The row keeps a fixed 22px height because
-   streaming text alternates between Latin (Inter) and Chinese (MiSans) glyphs
-   whose metrics differ: without a pinned height the line box, and with it the
-   whole card, would jitter while tokens arrive. */
-.message-reasoning-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 22px;
-  width: 100%;
-}
-
-.message-reasoning-title {
-  flex-shrink: 0;
-  font-size: 13px;
-  height: 22px;
-  line-height: 22px;
-}
-
-/* The live state word, only while the model is still reasoning: a completed
-   card states nothing and lets the frozen duration speak. */
-.message-reasoning-state {
-  flex-shrink: 0;
-  font-size: 11.5px;
-  line-height: 22px;
-  color: var(--ts-silver);
-}
-
-.message-reasoning-state::before {
-  content: "·";
-  margin-right: 5px;
-}
-
-.message-reasoning-meta {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  flex-shrink: 0;
-  color: var(--ts-silver);
-}
-
-.message-reasoning-time {
-  font-size: 11.5px;
-  line-height: 22px;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.01em;
-}
-
-.message-reasoning-chevron {
-  font-size: 10px;
-  transition: transform 0.18s var(--ts-ease);
-}
-
-.message-reasoning[open] .message-reasoning-chevron {
-  transform: rotate(180deg);
-}
-
-/* Rows 2 and 3, the collapsed peek: two lines with fixed jobs. The lead is the
-   focus sentence and ends in an ellipsis when it overflows; the detail is the
-   line that follows it, the arriving fragment or the evidence for the lead, and
-   it fades out through a mask instead of a hard cut. Both are single-line, so
-   the card is a fixed two-row block that never reflows mid-stream. */
-.reasoning-peek {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  /* No rule between the title row and the peek, exactly like the tool card:
-     collapsed, it stacks its preview rows straight under the title bar and keeps
-     its hairline for the open body alone. The peek sits in the card's own
-     padding, so no bleed (negative margin) is needed any more — 6px above it is
-     the same gap the open state leaves under the title bar. */
-  margin-top: 6px;
   min-width: 0;
-  pointer-events: none;
 }
 
-.reasoning-peek-line {
-  display: block;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-}
-
-.reasoning-peek-lead {
-  font-size: 12.5px;
-  font-weight: 500;
-  line-height: 17px;
-  color: var(--ts-peek-lead);
-  text-overflow: ellipsis;
-}
-
-.reasoning-peek-detail {
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 17px;
-  color: var(--ts-peek-detail);
-  -webkit-mask-image: linear-gradient(90deg, #000 72%, transparent 100%);
-  mask-image: linear-gradient(90deg, #000 72%, transparent 100%);
-}
-
+/* The reference's `.step-text`: 12px/18 `--c-muted`, max-height 108px, scrolls
+   inside the step. The body is rendered Markdown, not the demo's raw text, so
+   it keeps normal white-space (the demo's `pre-wrap` belongs to its plain
+   paragraph). */
 .message-reasoning-content {
-  margin-top: 6px;
-  font-size: 14px;
-  /* The open card draws the same separator the tool card draws when it opens:
-     a hairline 6px below the title row, spanning the content box. Without it
-     the reasoning body started straight under the title with no rule at all —
-     the one card kind that had no title/body divider. */
-  color: var(--ts-pewter);
-  line-height: 1.65;
+  max-height: 108px;
+  overflow-y: auto;
+  padding-right: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--c-muted);
   min-width: 0;
   overflow-wrap: anywhere;
   word-break: break-word;
@@ -289,14 +166,6 @@
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-}
-
-.message-reasoning[open] .message-reasoning-summary {
-  border-bottom: 1px solid var(--c-border);
-  /* The hairline spans the step's content column and reaches the panel's inner
-     right edge (PATCH v2.17); it never crosses the rail's gutter. */
-  margin-right: -10px;
-  padding: 0 10px 6px 0;
 }
 
 .message-reasoning-content p {

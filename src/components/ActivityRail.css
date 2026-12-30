@@ -1,10 +1,18 @@
-/* The activity panel and its rail (PATCH v2.17).
-   The assistant flow groups its interaction blocks (thinking, plan/todos, a
-   tool round, background work) into one `.activity` panel per run — the four
-   blocks sit on one `--c-surface` fill with the 1px `--c-border` hairline and
-   the 4px radius instead of four kind-washed cards. Inside it every block is
-   an `.activity-step`: a 24px left gutter holds the state glyph (top) and the
-   1px connector down to the next step. Prose stays bare between panels. */
+/* The activity panel and its step rail (PATCH v2.17; aligned with the
+   standalone demo `assistant-info.html` in PATCH v2.18).
+
+   The assistant flow groups its interaction blocks (thinking, plan/todos, the
+   plan file, a tool round, background work) into one `.activity` panel per
+   run: one `--c-surface` fill, the 1px `--c-border` hairline, the 4px radius.
+   A panel that opens the turn carries the demo's `.activity-head` (state glyph
+   in a 24px `--c-surface-2` box, label, summary, timer, chevron); clicking it
+   folds the panel to the demo's one-line inline form. Inside, every block is
+   an `.step`: a 24px rail column (glyph + connector) and a `.step-body` whose
+   22px `.step-title-row` names the block and states its elapsed figure. Prose
+   stays bare between panels.
+
+   Values (sizes, gaps, inks, SVG geometry, motion) follow `assistant-info.html`
+   exactly; the sheet is the demo's CSS with this repo's token names. */
 
 .activity {
   display: flex;
@@ -18,97 +26,329 @@
 }
 
 /* A run whose blocks all rendered nothing (a plan that has not loaded, a
-   thinking card that was absent) leaves the section empty — hide it rather
-   than show an empty box. */
-.activity:empty {
+   thinking card that was absent) has no `.step` in its list — hide the panel
+   rather than show an empty box. A folded panel is head-only by design: the
+   head is its inline form, not an empty box. */
+.activity:not(:has(.step)):not(:has(.activity-head)) {
   display: none;
 }
 
-.activity-step {
-  position: relative;
-  padding-left: 24px;
-  /* The gap to the next step of the run; the connector hairline runs the full
-     height of the step, through this padding, so the rail stays contiguous. */
-  padding-bottom: 10px;
-}
+/* ── Panel head ───────────────────────────────────────────────────────── */
 
-.activity > .activity-step:last-child {
-  padding-bottom: 0;
-}
-
-.activity-rail {
-  position: absolute;
-  left: 0;
-  top: 4px;
-  bottom: 0;
-  width: 24px;
+.activity-head {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  pointer-events: none;
+  gap: 8px;
+  width: 100%;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--c-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
-/* The run's last step ends the rail: no hairline below its glyph. */
-.activity > .activity-step:last-child .activity-line {
-  display: none;
+.activity-head:focus-visible {
+  outline: 1.5px solid var(--c-accent-text);
+  outline-offset: 1px;
 }
 
-.activity-line {
-  flex: 1 1 auto;
-  width: 1px;
-  min-height: 4px;
-  margin-top: 4px;
-  background: var(--c-border);
+.activity-glyph-box {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-sm);
+  background: var(--c-surface-2);
 }
 
 .activity-glyph {
-  flex: none;
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 14px;
   height: 14px;
-  /* Top offset 4px + half of 14px centres the glyph on the 22px title row. */
-}
-
-.activity-rail--accent .activity-glyph--working {
   color: var(--c-accent-text);
 }
 
-.activity-rail--success .activity-glyph--working {
+.activity[data-status="done"] .activity-glyph {
   color: var(--c-success);
 }
 
-.activity-glyph--done {
-  color: var(--c-success);
-}
-
-.activity-glyph--error {
+.activity[data-status="error"] .activity-glyph {
   color: var(--c-danger);
 }
 
-.activity-glyph--waiting {
-  /* Same ink the todo rows give a pending item (`.todo-pending`): the
-     placeholder grey is 2.5:1 on snow and a state mark owes more than that. */
+.activity-label {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--c-text);
+}
+
+.activity-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
   color: var(--c-muted);
 }
 
-.activity-glyph--skipped {
+.activity-spacer {
+  flex: 1 1 auto;
+  min-width: 4px;
+}
+
+.activity-timer {
+  flex: none;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--c-muted);
+  font-variant-numeric: tabular-nums;
+  transition: opacity var(--t-dur) var(--t-ease);
+}
+
+/* The elapsed figure stops when the turn does: it reads as a live clock while
+   working and as a past figure once the label states the total. */
+.activity[data-status="done"] .activity-timer {
+  opacity: 0;
+}
+
+.activity-chevron {
+  flex: none;
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  color: var(--c-muted);
+  transition: transform var(--t-dur) var(--t-ease);
+}
+
+.activity[data-open="true"] .activity-chevron {
+  transform: rotate(180deg);
+}
+
+/* Working: the label sweeps (the reference's gradient sweep); the reduced
+   motion query below holds it at the text ink instead. */
+.activity[data-status="working"] .activity-label {
+  color: transparent;
+  background-image: linear-gradient(
+    90deg,
+    var(--c-muted) 35%,
+    var(--c-text) 50%,
+    var(--c-muted) 65%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: activity-label-sweep 1.8s linear infinite;
+}
+
+.activity-body {
+  min-width: 0;
+}
+
+/* Only a panel that has a head gets the 10px gap under it; a continuation
+   panel after prose starts on the panel's own padding. */
+.activity-head + .activity-body {
+  padding-top: 10px;
+}
+
+/* Folded to the head only — the demo's inline form: a 26px row, the glyph box
+   dropped down to an 18px transparent slot, the panel padding tightened. */
+.activity[data-open="false"] {
+  padding: 3px 10px;
+}
+
+.activity[data-open="false"] .activity-head {
+  height: 26px;
+}
+
+.activity[data-open="false"] .activity-glyph-box {
+  width: 18px;
+  height: 18px;
+  background: transparent;
+}
+
+.activity[data-open="false"] .activity-body {
+  display: none;
+}
+
+/* ── Steps rail ───────────────────────────────────────────────────────── */
+
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.step {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.step-rail {
+  position: relative;
+  flex: none;
+  width: 24px;
+  display: flex;
+  justify-content: center;
+  padding-top: 3px;
+}
+
+.step-glyph {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--c-accent-text);
+}
+
+.step[data-status="done"] .step-glyph {
+  color: var(--c-success);
+}
+
+.step[data-status="error"] .step-glyph {
+  color: var(--c-danger);
+}
+
+.step[data-status="waiting"] .step-glyph {
+  color: var(--c-placeholder);
+}
+
+.step[data-status="skipped"] .step-glyph {
   color: var(--c-muted);
 }
 
-.activity-glyph-spin {
-  animation: activity-glyph-spin 1.8s linear infinite;
+/* Background work keeps the success hue while it works: it stays alive after
+   the turn that started it. */
+.step[data-tone="success"][data-status="working"] .step-glyph {
+  color: var(--c-success);
 }
 
-@keyframes activity-glyph-spin {
+.step-line {
+  position: absolute;
+  top: 20px;
+  bottom: -2px;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--c-border);
+}
+
+.step:last-child .step-line {
+  display: none;
+}
+
+.step-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 12px;
+}
+
+.step:last-child .step-body {
+  padding-bottom: 0;
+}
+
+.step-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.step-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--c-text);
+}
+
+.step-sub {
+  flex: none;
+  font-size: 12px;
+  color: var(--c-muted);
+}
+
+/* A round blocked on a background result is the one attention state the rail
+   states in words; it keeps the warning hue. */
+.step-sub--waiting {
+  color: var(--c-warning);
+}
+
+.step-time {
+  flex: none;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--c-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Motion ───────────────────────────────────────────────────────────── */
+
+.g-spin {
+  animation: activity-spin 1.8s linear infinite;
+  transform-origin: 50% 50%;
+}
+
+@keyframes activity-spin {
   to {
     transform: rotate(360deg);
   }
 }
 
+@keyframes activity-label-sweep {
+  from {
+    background-position: 150% 0;
+  }
+
+  to {
+    background-position: -50% 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .activity-glyph-spin {
+  .g-spin {
     animation: none;
+  }
+
+  .activity[data-status="working"] .activity-label {
+    animation: none;
+    color: var(--c-text);
+    background-image: none;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+  }
+
+  .activity-chevron,
+  .activity-timer {
+    transition: none;
   }
 }

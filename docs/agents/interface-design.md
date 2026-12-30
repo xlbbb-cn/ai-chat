@@ -1339,27 +1339,35 @@ system instead of the same one in another state.
 
 **2. The assistant flow's step state, on the activity rail.** PATCH v2.17 moved
 the interaction blocks (thinking, plan/todos, the plan file, a tool round,
-background work) onto one activity panel per run: each block is an
-`.activity-step` and its mark is the rail glyph in the 24px left gutter
-(`ActivityRail.tsx`, 14px, centred on the 22px title row). The glyph is shared
-across kinds — the title in `--c-body` names the block — and only the state
-changes its ink: a spinning arc in `--c-accent-text` while the step works, a
-check in `--c-success` once it settled, an x in `--c-danger` on a failed round,
-a hollow ring in `--c-muted` while a round or plan only waits, a dash in
-`--c-muted` when calls were refused / cancelled / skipped. Background work's
-arc wears `--c-success` (`tone="success"`), because it stays alive after its
-turn. Before v2.17 the thinking block and the tool round opened with a
-DotMatrix lattice at the head of the title; those two marks left with the card
-washes. `DotMatrix` in the transcript now appears only on background entries
-(`breathe`, 12px).
+background work) onto one activity panel per run; PATCH v2.18 aligned the panel
+with the demo `assistant-info.html`. Each block is a `.step` in the panel's
+`<ol class="steps">`: its mark is the rail glyph in the 24px `step-rail` column
+(`ActivityRail.tsx`, 14px, on the 22px title row). The glyph is shared across
+kinds — the title in `--c-text` names the block — and only the state changes
+its ink (keyed off the step's `data-status`): a spinning arc (stroke 2.2,
+`dasharray .22 .78`, 1.8s) in `--c-accent-text` while the step works, a check
+in `--c-success` once it settled, an x in `--c-danger` on a failed round, a
+hollow ring in `--c-placeholder` while a round or plan only waits, the
+ring-with-dash in `--c-muted` when calls were refused / cancelled / skipped.
+Background work's arc wears `--c-success` (`data-tone="success"`), because it
+stays alive after its turn. Before v2.17 the thinking block and the tool round
+opened with a DotMatrix lattice at the head of the title; those two marks left
+with the card washes. `DotMatrix` in the transcript now appears only on
+background entries (`breathe`, 12px) — v2.18's serve row takes the demo's
+ripple SVG instead.
 
 | Step | State shown | Glyph |
 |---|---|---|
 | thinking (`ThinkingBlock`) | `message.streaming` → working, else done | arc / check |
 | todo list (`TodoList`) | an item `in_progress` → working, only pending → waiting | arc / ring |
-| tool round (`ToolCallGroup`) | any active call → working (all of them `waiting` → waiting); else any `error` → error; else blocked / cancelled / skipped → skipped; else done | arc / ring / x / dash / check |
-| background (`BackgroundTaskGroup`) | always working, `tone="success"` | arc in `--c-success` |
+| tool round (`ToolCallGroup`) | any active call → working (all of them `waiting` → waiting); else any `error` → error; else blocked / cancelled / skipped → skipped; else done | arc / ring / x / ring-dash / check |
+| background (`BackgroundTaskGroup`) | always working, `data-tone="success"` | arc in `--c-success` |
 | plan file step (plan mode) | done | check |
+
+The panel's own head (`ActivityHead`, the demo's `.activity-head`) carries
+three states on `.activity[data-status]`: the spinning arc in `--c-accent-text`
+while working, a check in `--c-success` when done, an x in `--c-danger` when
+the turn ended in error.
 
 That list is the whole scope. A lattice is not a loading spinner: `done`,
 `failed`, `queued`, `waiting`, `blocked` and `skipped` keep their documented
@@ -2029,12 +2037,18 @@ This is the one place with a deliberate asymmetry:
 - Code blocks and tables use `--c-surface-2` with 4px radius and `--c-border-s`
   internals. The interaction blocks — thinking, plan/todos, the plan file, tool
   rounds and the background panel — stand on **one activity panel per run**
-  (PATCH v2.17): adjacent blocks share a single `--c-surface` fill with the 1px
-  `--c-border` hairline and the 4px radius, and each block is an
-  `.activity-step` on a 24px rail (state glyph on the 22px title row, a 1px
-  `--c-border` connector down to the next step). Prose between runs stays bare
-  on the canvas; the `--c-card-*` washes are no longer painted by the flow
-  (their tokens stay for `kind-ink-check.py`).
+  (PATCH v2.17; aligned with the demo `assistant-info.html` in PATCH v2.18). The
+  turn's first panel opens with one `.activity-head` line (`ActivityHead`): the
+  24px state glyph box, the label 「正在思考」→「思考了 N 秒」, the summary 「3 次工具
+  调用 · 5/5 待办 · 1 个后台运行」, the live wall-clock timer (fades once done) and
+  the chevron that folds the panel into its 26px inline form. Adjacent blocks
+  share a single `--c-surface` fill with the 1px `--c-border` hairline and the
+  4px radius, and each block is a `.step` in an `<ol class="steps">`: a 24px
+  `step-rail` (state glyph on the 22px `.step-title-row`, 1px connector down to
+  the next step) and the `.step-body`. Steps have no disclosure of their own —
+  the panel head is the one fold control. Prose between runs stays bare on the
+  canvas; the `--c-card-*` washes are no longer painted by the flow (their
+  tokens stay for `kind-ink-check.py`).
 - **Mid-turn injections fold at three lines.** What the user pushed into a
   running turn renders under the reply (`.message-injection`); anything past
   three lines is clamped with a `Show more` / `Show less` action built from the
@@ -2681,11 +2695,12 @@ turn is idle:
 ### Plan-file step — the plan file (plan mode)
 
 The plan file lives in the newest assistant message's info flow, not in a band
-above the composer: one `.activity-step` (`.plan-file`, the PATCH v2.17 step
-geometry — the 24px rail gutter with a settled-check rail glyph) after the todo
-list, with the 13px `--c-body` title-row caption `计划 · 第 N 版 · L 行` (path
-in `title`, elided) and the compact `打开计划` button (`.plan-file-open`,
-`--c-body` at rest, `--c-hover` on hover) that opens the plan review overlay.
+above the composer: one `.step` (`.plan-file`, the PATCH v2.17 rail
+geometry — the 24px gutter with a settled-check rail glyph — in the PATCH
+v2.18 step markup) after the todo list, with the 13px `--c-text` title-row
+caption `计划 · 第 N 版 · L 行` (path in `title`, elided) and the compact
+`打开计划` button (`.plan-file-open`, `--c-body` at rest, `--c-hover` on
+hover) that opens the plan review overlay.
 The caption sits on the step's text axis and the button at the panel's right
 edge (`.plan-file-row`, `padding-right: 10px` / `margin-right: -10px`). It
 shows whenever the conversation has a plan file — also after plan mode was
@@ -3860,6 +3875,56 @@ contrast on `--c-surface` 5.17–6.47:1 dark, no shadow anywhere, 4px radius,
 zero horizontal overflow; `npx tsc --noEmit`, `npx vitest run` (396 passed) and
 `npx vite build` pass.
 
+## PATCH v2.18 — the activity panel is aligned with `assistant-info.html`
+
+User: 「继续优化UI，完全按照 @assistant-info.html 样式进行修改，更新 AGENTS.md 内相关的文件」 —
+after PATCH v2.17 landed the group-and-rail skeleton, the standalone demo
+(`assistant-info.html`, shipped with v2.17) was made the literal reference: the
+panel head, the step markup and the four blocks' inner layouts all take the
+demo's values (the demo's CSS with this repo's token names).
+
+| Part | v2.17 | Now (the demo) |
+|---|---|---|
+| Panel head | none — the thinking step's head spoke for the whole run | `.activity-head` on the turn's **first** activity panel: 24px row; 24px `.activity-glyph-box` (`--c-surface-2`, 4px radius) around a 14px state glyph; `.activity-label` 13/20/500 `--c-text` (working: gradient sweep `--c-muted → --c-text → --c-muted`, 1.8s); `.activity-summary` 12 `--c-muted`; spacer; `.activity-timer` 12 tabular (`done` → `opacity 0`); `.activity-chevron` 16 `--c-muted` (rotate 180° when open). `.activity[data-status]` = `working` / `done` / `error`; `data-open="false"` folds the body into the demo's 26px inline form (`padding: 3px 10px`, 18px transparent glyph box) — a head-only panel stays visible (`.activity:not(:has(.step)):not(:has(.activity-head))` hides only truly empty runs) |
+| Head copy | — | working `chat.activityWorking` 正在思考; done `chat.activityDone` 思考了 {seconds} 秒 — the whole-turn wall clock (live while streaming, `usage_meta.duration_ms` once settled, a row settled without one keeps its live measurement); a failed turn takes the `error` glyph; no clock → `chat.activityDoneNoTime` 已完成. Summary pieces: `chat.activitySummaryCalls` 「N 次工具调用」 · `chat.activitySummaryTodos` 「a/b 待办」 (reported up from `TodoList` through `onProgress`) · `chat.activitySummaryBackground` 「N 个后台运行」 |
+| Step markup | `.activity-step` + absolutely positioned `.activity-rail` (`top: 4px; bottom: 0`) | the demo exactly: `<ol class="steps">` → `li.step` (`data-status`; background also `data-tone="success"`), in-flow `.step-rail` (24px, `padding-top: 3px`, 14px glyph, `.step-line` absolute `top: 20px; bottom: -2px` centred, hidden on the run's last step), `.step-body` (`gap: 6px; padding-bottom: 12px`, last 0), `.step-title-row` (`.step-title` 13/20/500 **`--c-text`** — reverses v2.14's `--c-body`; `.step-sub` 12 muted; `.step-time` 12 tabular, `margin-left: auto`) |
+| Step disclosure | each block was its own `<details>` / header button with peek, preview and chevron | **none** — the demo's steps are always open; the panel head is the one fold control. `ThinkingBlock` loses its `open` state, two-row peek, chevron and `推理中` word; a sidecar-only row asks for its trace on mount (`onRequestText`). `ToolCallGroup` loses its collapsed preview / kind strip / `.card-count` / chevron; `TodoList` and `BackgroundTaskGroup` lose their fold and preview too |
+| Glyph set | spin stroke 2.4 / dash .24 .76; check `M4.5 12.6l5 5 10-11`; x stroke 2.4; waiting ring 2px `--c-muted`; skipped dash `M7 12h10` | demo geometry: spin `r 9`, stroke 2.2, dash `.22 .78`; check `M5 12.5 10 17.5 19 7`; x `M6 6 18 18M18 6 6 18`; waiting ring `r 8` stroke 1.8 `--c-placeholder`; skipped = the demo legend's 「取消 / 未执行」 ring-with-dash (`r 8` + `M8 12h8`) in `--c-muted`. Inks key off the step's `data-status` (`done` success / `error` danger / `waiting` placeholder / `skipped` muted / working accent, or success on `data-tone="success"`) |
+| Thinking body | 14px `--ts-pewter` / 1.65 markdown | the demo's `.step-text` look: 12/18 `--c-muted`, `max-height: 108px` with its own scroll, `padding-right: 4px`; still rendered Markdown (normal white-space — the demo's `pre-wrap` is for its raw text) |
+| Tool rows | `.tool-call-entry` 5-column CSS grid (kind, status, name, desc, rows 2–5 spanning) | the demo's `.tool-row` (`padding: 3px 6px`, `margin-left: -6px`, 4px radius, hover `--c-hover`, `queued` ×0.5): 16px `.tool-kind` in its hue; `.tool-text` (`gap: 1px`) with `.tool-name` 13 `--c-body` + mono `.tool-target` 12 muted and one `.tool-detail` 12 muted line (`cwd`, live detail and metrics joined with 「 · 」; an error in `--c-danger`); 16px `.tool-state` lamp slot. The lamp takes the demo's 1.4s ease-in-out pulse without the glow (`--c-success`); the app's slower "thinking behind the call" beat stays at 2.8s; the queued ring, the waiting warning ring and the blocked/cancelled glyphs stay. Output expander, cancel button, mbus line and click-to-inspect ride the same row |
+| Todo block | title-row 40×2px track + `.card-count` chip + collapsed preview, FontAwesome icons, 0.5px dividers | the demo's `.todo-block`: title 「任务计划 · <title>」 (`chat.todoPlanTitle`), 3px `.todo-track` (`--c-accent-text` at 20% → `.todo-fill` accent) + `.todo-count` tabular, `.todo-items` (gap 2) with 14px SVG ring icons (done circle+check `--c-success`, in-progress dashed ring spinning `--c-accent-text`, pending ring `--c-placeholder`, cancelled ring-dash `--c-muted` + line-through); the optional item description stays as a muted second line |
+| Service card | header button + bordered badges + uppercase section titles + DotMatrix breathe serve mark, 12px mono | the demo's `.svc-block`: title 「后台任务」 + `step-sub` 「N 个运行中」 (the waiting count keeps `--c-warning` through `.step-sub--waiting`), 11px normal-case `.svc-section-label`, `.svc-row` mark 16px (serve = the demo's ripple SVG in `--c-accent-text`; task = its kind glyph in its hue) / `.svc-name` 500 `--c-text` / `.svc-meta` 12 / `.svc-elapsed` 12 tabular / 20px `.svc-action`; `.svc-code` mono 11 muted with `padding-left: 24px`; `.svc-output` / `.svc-preview` mono 11 `--c-body` on `--c-surface-2`, `4px 8px`, `margin-left: 24px` (5.5em cap kept) |
+
+**What the demo has that this repo does not add.** Its source chips (`.chips`
+/ `+N 个来源`) read a `sources` list a tool outcome does not carry here; its
+closing 「回答已生成」 step is the transcript's own prose and writing pen (v2.9);
+its demo-only `data-variant="inline"` toggle maps to the panel's folded state
+(`data-open="false"`), not a second control. App-only capabilities the demo does
+not show (output expander, cancel, inspect target, todo description, waiting
+hue, plan-file step) stay.
+
+| Tempting | Here, and why |
+|---|---|
+| keep per-step `<details>` beside the panel head | **refused.** Two fold controls per block contradicts the demo and doubles the chevrons; one head folds the run, and an open step is the demo's look |
+| keep the `推理中` state word beside the thinking title | **refused.** The head's sweeping 「正在思考」 says it once; the step's 22px row is title + time only, as in the demo |
+| mount the thinking body only while the head is open | **considered, not taken.** The step is always open now, so a sidecar-only row fetches its trace on mount; the transcript page is 8 rows (`TRANSCRIPT_PAGE_ROWS`) and the body caps at 108px — the trade is recorded here rather than hidden |
+| keep the v2.14 `--c-body` step titles | **refused.** The demo's `.step-title` is `--c-text`; body ink stays on rows (tool name, todo item) |
+| take `--c-placeholder` for the waiting glyph back to `--c-muted` | **refused.** The demo's footnote names placeholder as the pending ink and marks already use it (`.usage` marks); 2.5:1 light is the mark's documented floor — text never wears it |
+| rename the tree to the demo's per-state show/hide (`g-spin` / `g-check` / `g-err` toggled by `data-status`) | **refused.** React renders the one glyph the state needs; the CSS keys the ink off `data-status` — same look, no hidden duplicates |
+| keep the tool row's five-row grid | **refused.** The demo's row is kind / text / lamp in one flex line; the app's extras (output, cancel, mbus) live inside `.tool-text` |
+
+Verified on the check page (real components + real CSS, light and dark):
+`.activity-head` 24px, glyph box 24×24 `--c-surface-2` 4px radius, label 13/500
+`--c-text`, timer `8s` at `opacity 0` when done, chevron rotated when open;
+folded state 26px head / 18px transparent glyph box / 34px panel, body
+unmounted, reopening restores; `.step-body` `gap 6` / `padding-bottom 12` (last
+0), `.step-line` `top 20 / bottom -2`, last-step line hidden; todo track 3px,
+`svc-code` / `svc-output` 11px; zero horizontal overflow, no shadow, 4px
+radius; text inks ≥ 6.2:1 light and ≥ 6.67:1 dark on `--c-surface`; glyphs
+6.2–9.55 light, 5.17–6.67 dark; pending ring 2.56 / 3.59 (the demo's
+`--c-placeholder`); `npx tsc --noEmit`, `npx vitest run` (396 passed) and
+`npx vite build` pass.
+
 ## Do's and Don'ts
 
 ### Do
@@ -3902,7 +3967,7 @@ zero horizontal overflow; `npx tsc --noEmit`, `npx vitest run` (396 passed) and
 |---|---|
 | `src/App.css` | **All tokens**, app shell, toolbar, **titlebar / window chrome**, transcript, **floating chat notices**, input row, dialogs, markdown editor, scrollbars, shared primitives (**incl. the dropdown primitive**) |
 | `src/components/ChatMessage.css` | Transcript turns, the assistant flow (`.message-flow`), reasoning, the writing pen, code blocks, tables (`--ts-*` are aliases of `--c-*`) |
-| `src/components/ActivityRail.tsx` + `ActivityRail.css` | The activity panel and its step rail (PATCH v2.17): `.activity`, `.activity-step`, `.activity-rail`, the `.activity-glyph` state inks + spin keyframe, the connector hairline |
+| `src/components/ActivityRail.tsx` + `ActivityRail.css` | The activity panel (PATCH v2.17; demo-aligned in PATCH v2.18): `.activity` + `.activity-head` (`ActivityHead`: state glyph box, label, summary, timer, chevron, folded inline form), `.steps` / `.step` / `.step-rail` / `.step-glyph` / `.step-line` / `.step-body` / `.step-title-row`, the state inks keyed off `data-status` (+ `data-tone="success"`), the spin and label-sweep keyframes |
 | `src/components/TurnContextStrip.css` | The turn's `#` / `+` / `/` choices as one quiet glyph line (`.turn-context`) in the composer's status bar — no fill, no border |
 | `src/components/ReplyBody.tsx` | One prose body of the assistant flow (and the user bubble): the imperative markdown writer, figure/diagram mounting, per-char reveal, reply window, and the inline writing pen at the end of the live body |
 | `src/utils/turnFlow.ts` | The assistant turn's ordered flow: `groupToolRounds` groups calls by their `text_at` anchor, `buildTurnFlow` cuts the prose at those anchors — pure, tested in `src/utils/turnFlow.test.ts` |
@@ -3913,8 +3978,8 @@ zero horizontal overflow; `npx tsc --noEmit`, `npx vitest run` (396 passed) and
 | `src/utils/carve3d.ts` | `<carve>` scene parsing and the shared off-screen `WebGLRenderer` |
 | `src/utils/figurePng.ts` | SVG / canvas → base64 PNG (computed styles inlined, 2× backing store) |
 | `src/utils/svgSanitize.ts` | Element allowlist and attribute blocklist for model-authored SVG |
-| `src/components/ToolCallGroup.css` | Tool rounds as steps of the activity panel: the disclosure (collapsed by default), its preview rows and per-row status states |
-| `src/components/TodoList.css` | Todo rows, plus the plan card's title-row progress track (the counter chip beside it is the shared `.card-count`) |
+| `src/components/ToolCallGroup.css` | Tool rounds as steps of the activity panel: the demo's `.tool-rows` (kind / name + mono target / one detail line / lamp slot), the per-row status lamps, and the output expander / mbus / cancel bits |
+| `src/components/TodoList.css` | The plan step's demo `.todo-block`: the 3px progress track + tabular count, the items and their four-state ring icons (`.todo-icon`), the optional description line |
 | `src/components/FileMentionPopup.css` | Composer mention popup — one surface shared by the `@file`, `/skill` and `+agent` pickers (`FileMentionPopup.tsx` also owns the per-row `text` / `path` outcome badge); `SlashMentionPopup.css` / `AgentMentionPopup.css` only add the glyph colour and the left-to-right description |
 | `src/components/{Skills,Mcp,Tools,Agents,History}Panel.css` | Panel-specific layout only — chrome comes from the shared primitives |
 | `src/components/SettingsPanel.css` | Settings page (`--t-*` are aliases of `--c-*`) |

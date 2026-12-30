@@ -478,7 +478,16 @@ const zhCN: Messages = {
     turnSubWorkspace: "子工作区",
     turnRoles: "角色",
     turnSkills: "技能",
-    reasoningNow: "推理中",
+    // 活动面板头（ActivityHead，PATCH v2.18）：进行中 / 结束两态 + 摘要。
+    activityRegion: "助手活动",
+    activityWorking: "正在思考",
+    activityDone: "思考了 {seconds} 秒",
+    activityDoneNoTime: "已完成",
+    activitySummaryCalls: "{count} 次工具调用",
+    activitySummaryTodos: "{done}/{total} 待办",
+    activitySummaryBackground: "{count} 个后台运行",
+    // 任务计划步骤的标题行（demo：「任务计划 · 重新设计助手信息交互区」）。
+    todoPlanTitle: "任务计划 · {title}",
     tokenUsage: "Token 用量",
     retryTitle: "重试这条未完成的用户消息",
     exportTitle: "将本条回复导出为 PDF",
