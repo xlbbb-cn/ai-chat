@@ -11,6 +11,49 @@
     min-width: 0;
 }
 
+/* The round's title row is its own disclosure (PATCH v2.20): the row itself
+   is the button, so the reset drops the control chrome down to the plain step
+   title row the other steps carry, and only the chevron says the rows below
+   open and close. Mirrors `.activity-head`'s focus ring. */
+.tool-call-toggle {
+    width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.tool-call-toggle:focus-visible {
+    outline: 1.5px solid var(--c-accent-text);
+    outline-offset: 1px;
+}
+
+.tool-call-chevron {
+    flex: none;
+    align-self: center;
+    display: inline-flex;
+    width: 16px;
+    height: 16px;
+    align-items: center;
+    justify-content: center;
+    color: var(--c-muted);
+    transition: transform var(--t-dur) var(--t-ease);
+}
+
+.tool-call-toggle[aria-expanded="true"] .tool-call-chevron {
+    transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .tool-call-chevron {
+        transition: none;
+    }
+}
+
 .tool-rows {
     list-style: none;
     margin: 0;

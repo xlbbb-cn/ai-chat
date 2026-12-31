@@ -3,13 +3,16 @@
  * panel (PATCH v2.17; aligned with the demo `assistant-info.html` in PATCH
  * v2.18).
  *
- * The round has no disclosure of its own — the activity panel head folds the
- * whole run — so the step always shows its demo `.tool-rows`: the kind glyph in
- * its own hue on the left, the name plus its mono target, one muted detail line
- * (what the call did or why it broke, then the measured outcome), the status
- * lamp at the right edge. The row is still one click to the inspector, a
- * running background call still carries its cancel button, and a call with a
- * preview still expands its output in place.
+ * The round's title row is its own fold control (PATCH v2.20): the step rests
+ * collapsed to that one line (a settled round states its count and total
+ * time), opens by itself while one of its calls is still in flight, and folds
+ * back once the round settles. The panel head still folds the whole run.
+ * Opened, the step shows its demo `.tool-rows`: the kind glyph in its own hue
+ * on the left, the name plus its mono target, one muted detail line (what the
+ * call did or why it broke, then the measured outcome), the status lamp at the
+ * right edge. The row is still one click to the inspector, a running
+ * background call still carries its cancel button, and a call with a preview
+ * still expands its output in place.
  */
 import type { ToolCallEntry, ToolCallStatus } from "../types";
 import { memo, useEffect, useState } from "react";
@@ -247,6 +250,13 @@ function ToolCallGroupRow({
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [hasRunning]);
+  // The round's own disclosure (PATCH v2.20): folded at rest, opened while a
+  // call is in flight, folded again when the round settles. The effect only
+  // re-syncs when `hasRunning` flips, so a manual toggle holds in between.
+  const [open, setOpen] = useState(() => hasRunning);
+  useEffect(() => {
+    setOpen(hasRunning);
+  }, [hasRunning]);
   if (entries.length === 0) return null;
   const runningEntry = entries.find((e) => isActiveStatus(e.status));
   const isRunning = runningEntry !== undefined;
@@ -368,150 +378,171 @@ function ToolCallGroupRow({
     <li className="step tool-call-group" data-status={railState}>
       <ActivityRail state={railState} />
       <div className="step-body">
-        <div className="step-title-row">
+        <button
+          type="button"
+          className="step-title-row tool-call-toggle"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+        >
           <span className="step-title">{titleText}</span>
           {roundSeconds && <span className="step-time">{roundSeconds}</span>}
-        </div>
-        <ul className="tool-rows">
-          {entries.map((entry, index) => {
-            const inspected = inspectedCallId === entry.task_id;
-            // A digest stub has no id yet (the real list is one fetch away,
-            // `loadRowToolCalls`): there is nothing to inspect until it
-            // arrives, so the row stays plain text.
-            const inspectable = Boolean(onInspect) && entry.task_id !== "";
-            const detail = detailFor(entry);
-            const metrics = metricsFor(entry, t);
-            // The demo's one muted detail line: what the call did (or why it
-            // broke), then what was measured (`第 543–640 行 · 0.8s`).
-            const detailText = [
-              entry.cwd ? `in ${entry.cwd}` : "",
-              detail,
-              metrics,
-            ]
-              .filter(Boolean)
-              .join(" · ");
-            return (
-              <li
-                // A digest stub carries no id (every stub is ""): using it as
-                // the key collides, so the real list that arrives a moment
-                // later reconciles against the wrong rows and leaves stale
-                // stubs behind. The index keeps stubs distinct until then.
-                key={entry.task_id || `stub-${index}`}
-                className={`tool-row${inspectable ? " tool-row--inspectable" : ""}${
-                  inspected ? " tool-row--inspected" : ""
-                }`}
-                data-status={entry.status}
-                tabIndex={inspectable ? 0 : undefined}
-                aria-current={inspected ? "true" : undefined}
-                onClick={
-                  inspectable
-                    ? (event) => {
-                        // The row owns its own controls: the output expander
-                        // and the cancel button keep their clicks.
-                        const row = event.currentTarget as HTMLElement;
-                        const control = (event.target as HTMLElement).closest(
-                          "details, summary, button, a",
-                        );
-                        if (control && row.contains(control)) return;
-                        onInspect?.(entry);
-                      }
-                    : undefined
-                }
-                onKeyDown={
-                  inspectable
-                    ? (event) => {
-                        // Keys inside the row's own controls are theirs.
-                        if (event.target !== event.currentTarget) return;
-                        if (event.key !== "Enter" && event.key !== " ") return;
-                        event.preventDefault();
-                        onInspect?.(entry);
-                      }
-                    : undefined
-                }
-              >
-                <KindMark entry={entry} t={t} />
-                <div className="tool-text">
-                  <div className="tool-name">
-                    <span title={entry.task_id}>
-                      <RowLabel entry={entry} t={t} />
-                    </span>
-                    {entry.description && (
-                      <span className="tool-target">{entry.description}</span>
-                    )}
-                  </div>
-                  {detailText && (
-                    <div
-                      className={`tool-detail${entry.error ? " tool-detail--error" : ""}`}
-                      title={entry.error ? stripAnsi(entry.error) : undefined}
-                    >
-                      {detailText}
-                    </div>
-                  )}
-                  {entry.mbus && (entry.mbus.sent > 0 || entry.mbus.received > 0) && (
-                    <div className="tool-call-entry-mbus">
-                      <span className="tool-call-entry-mbus-count">
-                        {t("toolGroup.mbusCounts", {
-                          sent: entry.mbus.sent,
-                          received: entry.mbus.received,
-                        })}
+          <span className="tool-call-chevron" aria-hidden="true">
+            <svg
+              viewBox="0 0 24 24"
+              width="14"
+              height="14"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M6 9.5 12 15.5 18 9.5" />
+            </svg>
+          </span>
+        </button>
+        {open && (
+          <ul className="tool-rows">
+            {entries.map((entry, index) => {
+              const inspected = inspectedCallId === entry.task_id;
+              // A digest stub has no id yet (the real list is one fetch away,
+              // `loadRowToolCalls`): there is nothing to inspect until it
+              // arrives, so the row stays plain text.
+              const inspectable = Boolean(onInspect) && entry.task_id !== "";
+              const detail = detailFor(entry);
+              const metrics = metricsFor(entry, t);
+              // The demo's one muted detail line: what the call did (or why it
+              // broke), then what was measured (`第 543–640 行 · 0.8s`).
+              const detailText = [
+                entry.cwd ? `in ${entry.cwd}` : "",
+                detail,
+                metrics,
+              ]
+                .filter(Boolean)
+                .join(" · ");
+              return (
+                <li
+                  // A digest stub carries no id (every stub is ""): using it as
+                  // the key collides, so the real list that arrives a moment
+                  // later reconciles against the wrong rows and leaves stale
+                  // stubs behind. The index keeps stubs distinct until then.
+                  key={entry.task_id || `stub-${index}`}
+                  className={`tool-row${inspectable ? " tool-row--inspectable" : ""}${
+                    inspected ? " tool-row--inspected" : ""
+                  }`}
+                  data-status={entry.status}
+                  tabIndex={inspectable ? 0 : undefined}
+                  aria-current={inspected ? "true" : undefined}
+                  onClick={
+                    inspectable
+                      ? (event) => {
+                          // The row owns its own controls: the output expander
+                          // and the cancel button keep their clicks.
+                          const row = event.currentTarget as HTMLElement;
+                          const control = (event.target as HTMLElement).closest(
+                            "details, summary, button, a",
+                          );
+                          if (control && row.contains(control)) return;
+                          onInspect?.(entry);
+                        }
+                      : undefined
+                  }
+                  onKeyDown={
+                    inspectable
+                      ? (event) => {
+                          // Keys inside the row's own controls are theirs.
+                          if (event.target !== event.currentTarget) return;
+                          if (event.key !== "Enter" && event.key !== " ") return;
+                          event.preventDefault();
+                          onInspect?.(entry);
+                        }
+                      : undefined
+                  }
+                >
+                  <KindMark entry={entry} t={t} />
+                  <div className="tool-text">
+                    <div className="tool-name">
+                      <span title={entry.task_id}>
+                        <RowLabel entry={entry} t={t} />
                       </span>
-                      {entry.mbus.last && (
-                        <span className="tool-call-entry-mbus-last">
-                          {entry.mbus.last.direction === "out" ? "→ " : "← "}
-                          {entry.mbus.last.label}: {entry.mbus.last.body}
-                        </span>
+                      {entry.description && (
+                        <span className="tool-target">{entry.description}</span>
                       )}
                     </div>
-                  )}
-                  {/* The head of the result, on demand: the row stays one line,
-                      and the full error / output is one click away instead of
-                      in the transcript. */}
-                  {(() => {
-                    const output = entry.outcome?.preview ?? entry.outcome?.error;
-                    if (!output) return null;
-                    return (
-                      <details
-                        className="tool-call-entry-output"
-                        onClick={(event) => event.stopPropagation()}
+                    {detailText && (
+                      <div
+                        className={`tool-detail${entry.error ? " tool-detail--error" : ""}`}
+                        title={entry.error ? stripAnsi(entry.error) : undefined}
                       >
-                        <summary>
-                          {t(
-                            entry.status === "error"
-                              ? "toolGroup.output.showError"
-                              : "toolGroup.output.show",
-                          )}
-                        </summary>
-                        <pre>
-                          <AnsiText text={output} />
-                        </pre>
-                      </details>
-                    );
-                  })()}
-                </div>
-                <span className="tool-state" aria-hidden="true">
-                  <StatusMark
-                    status={entry.status}
-                    thinking={(entry.thinking?.chars ?? 0) > 0}
-                    t={t}
-                  />
-                </span>
-                {entry.background && entry.status === "running" && onCancelBackground && (
-                  <button
-                    type="button"
-                    className="inline-edit-btn tool-call-entry-cancel"
-                    title={t("app.background.cancel")}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onCancelBackground(entry.task_id);
-                    }}
-                  >
-                    {t("app.background.cancel")}
-                  </button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                        {detailText}
+                      </div>
+                    )}
+                    {entry.mbus && (entry.mbus.sent > 0 || entry.mbus.received > 0) && (
+                      <div className="tool-call-entry-mbus">
+                        <span className="tool-call-entry-mbus-count">
+                          {t("toolGroup.mbusCounts", {
+                            sent: entry.mbus.sent,
+                            received: entry.mbus.received,
+                          })}
+                        </span>
+                        {entry.mbus.last && (
+                          <span className="tool-call-entry-mbus-last">
+                            {entry.mbus.last.direction === "out" ? "→ " : "← "}
+                            {entry.mbus.last.label}: {entry.mbus.last.body}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {/* The head of the result, on demand: the row stays one line,
+                        and the full error / output is one click away instead of
+                        in the transcript. */}
+                    {(() => {
+                      const output = entry.outcome?.preview ?? entry.outcome?.error;
+                      if (!output) return null;
+                      return (
+                        <details
+                          className="tool-call-entry-output"
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          <summary>
+                            {t(
+                              entry.status === "error"
+                                ? "toolGroup.output.showError"
+                                : "toolGroup.output.show",
+                            )}
+                          </summary>
+                          <pre>
+                            <AnsiText text={output} />
+                          </pre>
+                        </details>
+                      );
+                    })()}
+                  </div>
+                  <span className="tool-state" aria-hidden="true">
+                    <StatusMark
+                      status={entry.status}
+                      thinking={(entry.thinking?.chars ?? 0) > 0}
+                      t={t}
+                    />
+                  </span>
+                  {entry.background && entry.status === "running" && onCancelBackground && (
+                    <button
+                      type="button"
+                      className="inline-edit-btn tool-call-entry-cancel"
+                      title={t("app.background.cancel")}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onCancelBackground(entry.task_id);
+                      }}
+                    >
+                      {t("app.background.cancel")}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
     </li>
   );

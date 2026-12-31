@@ -2042,10 +2042,13 @@ This is the one place with a deliberate asymmetry:
   share a single `--c-surface` fill with the 1px `--c-border` hairline and the
   4px radius, and each block is a `.step` in an `<ol class="steps">`: a 24px
   `step-rail` (state glyph on the 22px `.step-title-row`, 1px connector down to
-  the next step) and the `.step-body`. Steps have no disclosure of their own —
-  the panel head is the one fold control. Prose between runs stays bare on the
-  canvas; the `--c-card-*` washes are no longer painted by the flow (their
-  tokens stay for `kind-ink-check.py`).
+  the next step) and the `.step-body`. A tool round's 22px title row is its own
+  fold toggle (PATCH v2.20): the round rests collapsed, opens while any of its
+  calls is in flight and folds back once it settles; every other step
+  (thinking, todos, background) still has no disclosure, and the panel head
+  folds the whole run. Prose between runs stays bare on the canvas; the
+  `--c-card-*` washes are no longer painted by the flow (their tokens stay for
+  `kind-ink-check.py`).
 - **Mid-turn injections fold at three lines.** What the user pushed into a
   running turn renders under the reply (`.message-injection`); anything past
   three lines is clamped with a `Show more` / `Show less` action built from the
@@ -3946,7 +3949,7 @@ demo's values (the demo's CSS with this repo's token names).
 | Panel head | none — the thinking step's head spoke for the whole run | `.activity-head` on the turn's **first** activity panel: 24px row; 24px `.activity-glyph-box` (`--c-surface-2`, 4px radius) around a 14px state glyph; `.activity-label` 13/20/500 `--c-text` (working: gradient sweep `--c-muted → --c-text → --c-muted`, 1.8s); `.activity-summary` 12 `--c-muted`; spacer; `.activity-timer` 12 tabular (`done` → `opacity 0`); `.activity-chevron` 16 `--c-muted` (rotate 180° when open). `.activity[data-status]` = `working` / `done` / `error`; `data-open="false"` folds the body into the demo's 26px inline form (`padding: 3px 10px`, 18px transparent glyph box) — a head-only panel stays visible (`.activity:not(:has(.step)):not(:has(.activity-head))` hides only truly empty runs) |
 | Head copy | — | working `chat.activityWorking` 正在思考; done `chat.activityDone` 思考了 {seconds} 秒 — the whole-turn wall clock (live while streaming, `usage_meta.duration_ms` once settled, a row settled without one keeps its live measurement); a failed turn takes the `error` glyph; no clock → `chat.activityDoneNoTime` 已完成. Summary pieces: `chat.activitySummaryCalls` 「N 次工具调用」 · `chat.activitySummaryTodos` 「a/b 待办」 (reported up from `TodoList` through `onProgress`) · `chat.activitySummaryBackground` 「N 个后台运行」 |
 | Step markup | `.activity-step` + absolutely positioned `.activity-rail` (`top: 4px; bottom: 0`) | the demo exactly: `<ol class="steps">` → `li.step` (`data-status`; background also `data-tone="success"`), in-flow `.step-rail` (24px, `padding-top: 3px`, 14px glyph, `.step-line` absolute `top: 20px; bottom: -2px` centred, hidden on the run's last step), `.step-body` (`gap: 6px; padding-bottom: 12px`, last 0), `.step-title-row` (`.step-title` 13/20/500 **`--c-text`** — reverses v2.14's `--c-body`; `.step-sub` 12 muted; `.step-time` 12 tabular, `margin-left: auto`) |
-| Step disclosure | each block was its own `<details>` / header button with peek, preview and chevron | **none** — the demo's steps are always open; the panel head is the one fold control. `ThinkingBlock` loses its `open` state, two-row peek, chevron and `推理中` word; a sidecar-only row asks for its trace on mount (`onRequestText`). `ToolCallGroup` loses its collapsed preview / kind strip / `.card-count` / chevron; `TodoList` and `BackgroundTaskGroup` lose their fold and preview too |
+| Step disclosure | each block was its own `<details>` / header button with peek, preview and chevron | **none** — the demo's steps are always open; the panel head is the one fold control (a tool round gets its title-row toggle back in PATCH v2.20). `ThinkingBlock` loses its `open` state, two-row peek, chevron and `推理中` word; a sidecar-only row asks for its trace on mount (`onRequestText`). `ToolCallGroup` loses its collapsed preview / kind strip / `.card-count` / chevron (the title-row toggle returns in PATCH v2.20); `TodoList` and `BackgroundTaskGroup` lose their fold and preview too |
 | Glyph set | spin stroke 2.4 / dash .24 .76; check `M4.5 12.6l5 5 10-11`; x stroke 2.4; waiting ring 2px `--c-muted`; skipped dash `M7 12h10` | demo geometry: spin `r 9`, stroke 2.2, dash `.22 .78`; check `M5 12.5 10 17.5 19 7`; x `M6 6 18 18M18 6 6 18`; waiting ring `r 8` stroke 1.8 `--c-placeholder`; skipped = the demo legend's 「取消 / 未执行」 ring-with-dash (`r 8` + `M8 12h8`) in `--c-muted`. Inks key off the step's `data-status` (`done` success / `error` danger / `waiting` placeholder / `skipped` muted / working accent, or success on `data-tone="success"`) |
 | Thinking body | 14px `--ts-pewter` / 1.65 markdown | the demo's `.step-text` look: 12/18 `--c-muted`, `max-height: 108px` with its own scroll, `padding-right: 4px`; still rendered Markdown (normal white-space — the demo's `pre-wrap` is for its raw text) |
 | Tool rows | `.tool-call-entry` 5-column CSS grid (kind, status, name, desc, rows 2–5 spanning) | the demo's `.tool-row` (`padding: 3px 6px`, `margin-left: -6px`, 4px radius, hover `--c-hover`, `queued` ×0.5): 16px `.tool-kind` in its hue; `.tool-text` (`gap: 1px`) with `.tool-name` 13 `--c-body` + mono `.tool-target` 12 muted and one `.tool-detail` 12 muted line (`cwd`, live detail and metrics joined with 「 · 」; an error in `--c-danger`); 16px `.tool-state` lamp slot. The lamp takes the demo's 1.4s ease-in-out pulse without the glow (`--c-success`); the app's slower "thinking behind the call" beat stays at 2.8s; the queued ring, the waiting warning ring and the blocked/cancelled glyphs stay. Output expander, cancel button, mbus line and click-to-inspect ride the same row |
@@ -3963,7 +3966,7 @@ hue, plan-file step) stay.
 
 | Tempting | Here, and why |
 |---|---|
-| keep per-step `<details>` beside the panel head | **refused.** Two fold controls per block contradicts the demo and doubles the chevrons; one head folds the run, and an open step is the demo's look |
+| keep per-step `<details>` beside the panel head | **refused**, narrowed in PATCH v2.20: a tool round's title row is now its own plain button (one chevron per round, not a second fold beside a head that stays a chevron), because a round is the one step that opens and closes with its own calls; for every other step a fold control still contradicts the demo, and one head folds the run |
 | keep the `推理中` state word beside the thinking title | **refused.** The head's sweeping 「正在思考」 says it once; the step's 22px row is title + time only, as in the demo |
 | mount the thinking body only while the head is open | **considered, not taken.** The step is always open now, so a sidecar-only row fetches its trace on mount; the transcript page is 8 rows (`TRANSCRIPT_PAGE_ROWS`) and the body caps at 108px — the trade is recorded here rather than hidden |
 | keep the v2.14 `--c-body` step titles | **refused.** The demo's `.step-title` is `--c-text`; body ink stays on rows (tool name, todo item) |
@@ -4014,6 +4017,42 @@ User: 「参考这个页面，增加调研模式，调研报告UI参考以上页
 Verified: `npx tsc --noEmit` clean, `npx vitest run` (33 files / 404 passed,
 incl. the new `researchReport.test.ts`), `npx vite build` OK; `cargo check`,
 `cargo test --lib` (research + db + events tests) pass.
+
+## PATCH v2.20 — a tool round folds itself, and rests folded
+
+User: 「助手消息中，工具调用卡片，默认折叠状态」; confirmed: only the tool round
+folds (the thinking body stays open), and a round is open while running and
+folds on its own once it settles.
+
+- **The round's title row is its toggle.** `ToolCallGroup` renders the 22px
+  `.step-title-row` as `<button className="step-title-row tool-call-toggle"
+  aria-expanded>`: the title (`toolGroup.*` — 「已完成 N 次工具调用」 / 「N 个进行中 ·
+  M 个已完成」), the round's `.step-time` and a 16px `.tool-call-chevron`
+  (`--c-muted`, the activity chevron's path, rotated 180° while open).
+  `.tool-rows` mounts only while open (`{open && …}`) — a folded round is folded
+  DOM. The button resets to the text row (`font: inherit`, `color: inherit`,
+  no fill, `--r-sm` radius) and keeps the head's `:focus-visible` ring
+  (`1.5px --c-accent-text`, offset 1px).
+- **Rest folded, running open.** `open` initialises to `hasRunning` and re-syncs
+  only when `hasRunning` flips (queued / waiting / running counts as in
+  flight): a settled round is one line at rest — a reloaded transcript
+  included; a round with a call in flight opens by itself, and it folds on its
+  own once the round settles. A manual toggle holds until the next flip. The
+  panel head and its `activityOpen` (default open) are unchanged; thinking,
+  todos and background keep no disclosure of their own.
+- **The v2.18 refusal is narrowed to the tool round** — the one-head rule still
+  governs every other step; the round's own title row is the one place a fold
+  follows the calls.
+
+Verified: `node node_modules/typescript/bin/tsc --noEmit` clean; `node
+node_modules/vitest/vitest.mjs run` 34 files / 408 passed; `node
+node_modules/vite/bin/vite.js build` OK; render probe (real `ToolCallGroup` in
+a `.data/tmp` page via the 1420 dev server, headless Edge over CDP): a settled
+round mounts `aria-expanded="false"` with no `.tool-rows` (20px), a running /
+queued round mounts `aria-expanded="true"` with both rows and the chevron
+rotated (82px), a click opens (82px) and a second folds (20px), re-rendering
+the same calls as `done` folds the open round on its own and re-running them
+opens it again; focus lands on the toggle with the `--c-accent-text` ring.
 
 ## Do's and Don'ts
 
@@ -4070,7 +4109,7 @@ incl. the new `researchReport.test.ts`), `npx vite build` OK; `cargo check`,
 | `src/utils/carve3d.ts` | `<carve>` scene parsing and the shared off-screen `WebGLRenderer` |
 | `src/utils/figurePng.ts` | SVG / canvas → base64 PNG (computed styles inlined, 2× backing store) |
 | `src/utils/svgSanitize.ts` | Element allowlist and attribute blocklist for model-authored SVG |
-| `src/components/ToolCallGroup.css` | Tool rounds as steps of the activity panel: the demo's `.tool-rows` (kind / name + mono target / one detail line / lamp slot), the per-row status lamps, and the output expander / mbus / cancel bits |
+| `src/components/ToolCallGroup.css` | Tool rounds as steps of the activity panel: the demo's `.tool-rows` (kind / name + mono target / one detail line / lamp slot), the per-row status lamps, the round's own title-row toggle + chevron (PATCH v2.20), and the output expander / mbus / cancel bits |
 | `src/components/TodoList.css` | The plan step's demo `.todo-block`: the 3px progress track + tabular count, the items and their four-state ring icons (`.todo-icon`), the optional description line |
 | `src/components/FileMentionPopup.css` | Composer mention popup — one surface shared by the `@file`, `/skill` and `+agent` pickers (`FileMentionPopup.tsx` also owns the per-row `text` / `path` outcome badge); `SlashMentionPopup.css` / `AgentMentionPopup.css` only add the glyph colour and the left-to-right description |
 | `src/components/{Skills,Mcp,Tools,Agents,History}Panel.css` | Panel-specific layout only — chrome comes from the shared primitives |
