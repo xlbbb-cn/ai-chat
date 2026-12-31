@@ -4,6 +4,7 @@ import type {
   EmbeddedRole,
   Message,
   PlanView,
+  ResearchView,
   ToolCallEntry,
 } from "../types";
 import {
@@ -49,7 +50,9 @@ import {
   faClone,
   faCodeBranch,
   faFileArrowDown,
+  faFileLines,
   faImages,
+  faListCheck,
   faPenToSquare,
   faRotateRight,
   faTrash,
@@ -335,13 +338,21 @@ interface Props {
   todosEnabled?: boolean;
   /**
    * The conversation's plan file (plan mode), mirrored under the newest
-   * assistant message like the todo list: the `计划 · 第 N 版 · L 行` caption
-   * and `打开计划` live as a step of the assistant's info flow instead of a
-   * strip above the composer, where the row displaced the status bar.
+   * assistant message like the todo list: its `打开计划` button lives in the
+   * document row at the tail of that message (`MessageDocActions`), instead of
+   * a step in the info flow or a strip above the composer.
    */
   planFile?: Pick<PlanView, "path" | "revision" | "lines">;
-  /** Open the plan review overlay from the plan-file step. */
+  /** Open the plan review overlay from the message-tail document row. */
   onOpenPlan?: () => void;
+  /**
+   * The conversation's research report (research mode), mirrored under the
+   * newest assistant message like the plan file: its `打开调研报告` button
+   * lives in the same document row at the message tail.
+   */
+  researchFile?: Pick<ResearchView, "path" | "revision" | "lines">;
+  /** Open the research report overlay from the message-tail document row. */
+  onOpenResearch?: () => void;
 }
 
 
@@ -580,44 +591,57 @@ function FlowWritingTail() {
 }
 
 /**
- * The conversation's plan file as a step of the assistant's info flow (plan
- * mode): the revision caption on the step's text axis and the `打开计划`
- * button at the right edge. Mirrored only under the newest assistant message,
- * like the todo list, so the plan stays readable in the transcript — and its
- * row is gone from the band above the composer, where it displaced the
- * composer's status bar.
+ * The document row at the tail of the assistant message: the `打开计划` and
+ * `打开调研报告` buttons, each shown only when the conversation has that
+ * document (plan mode's plan file, research mode's report file). Mirrored
+ * only under the newest assistant message, like the todo list, so the
+ * documents stay reachable from the transcript — and neither document takes a
+ * step in the info flow or a strip above the composer.
  */
-function PlanFileEntry({
+function MessageDocActions({
   plan,
-  onOpen,
+  research,
+  onOpenPlan,
+  onOpenResearch,
 }: {
-  plan: Pick<PlanView, "path" | "revision" | "lines">;
-  onOpen?: () => void;
+  plan?: Pick<PlanView, "path" | "revision" | "lines">;
+  research?: Pick<ResearchView, "path" | "revision" | "lines">;
+  onOpenPlan?: () => void;
+  onOpenResearch?: () => void;
 }) {
   const { t } = useI18n();
+  if (!(plan && onOpenPlan) && !(research && onOpenResearch)) return null;
   return (
-    <li className="step plan-file" data-status="done">
-      <ActivityRail state="done" />
-      <div className="step-body">
-        <div className="plan-file-row" role="status">
-          <span className="plan-file-text" title={plan.path}>
-            {t("app.planMode.strip", {
-              revision: plan.revision,
-              lines: plan.lines,
-            })}
-          </span>
-          {onOpen && (
-            <button
-              type="button"
-              className="plan-file-open"
-              onClick={() => void onOpen()}
-            >
-              {t("app.planMode.open")}
-            </button>
-          )}
-        </div>
-      </div>
-    </li>
+    <div className="message-doc-actions">
+      {plan && onOpenPlan && (
+        <button
+          type="button"
+          className="message-doc-btn"
+          onClick={() => void onOpenPlan()}
+          title={t("app.planMode.strip", {
+            revision: plan.revision,
+            lines: plan.lines,
+          })}
+        >
+          <FontAwesomeIcon icon={faListCheck} aria-hidden="true" />
+          <span>{t("app.planMode.open")}</span>
+        </button>
+      )}
+      {research && onOpenResearch && (
+        <button
+          type="button"
+          className="message-doc-btn"
+          onClick={() => void onOpenResearch()}
+          title={t("app.researchMode.strip", {
+            revision: research.revision,
+            lines: research.lines,
+          })}
+        >
+          <FontAwesomeIcon icon={faFileLines} aria-hidden="true" />
+          <span>{t("app.researchMode.open")}</span>
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -642,6 +666,8 @@ function ChatMessageRow({
   todosEnabled = true,
   planFile,
   onOpenPlan,
+  researchFile,
+  onOpenResearch,
 }: Props) {
   const { t, locale } = useI18n();
   // Stable per message: the callback reaches a memoised tool card, and a fresh
@@ -1026,17 +1052,6 @@ function ChatMessageRow({
         ),
       });
     }
-    // The plan file (plan mode) follows the todo list as its own step; only
-    // the newest assistant row mirrors it, like the list above.
-    if (planFile) {
-      entries.push({
-        step: true,
-        key: "plan-file",
-        node: (
-          <PlanFileEntry key="plan-file" plan={planFile} onOpen={onOpenPlan} />
-        ),
-      });
-    }
     for (const item of flowView) {
       entries.push(
         item.kind === "text"
@@ -1169,6 +1184,17 @@ function ChatMessageRow({
           <div className="message-flow" ref={flowRef}>
             {flowNodes}
           </div>
+        )}
+        {/* The document row: the plan and research report open buttons on a
+            line of their own at the tail of the assistant message (only the
+            newest assistant row mirrors them, like the todo list above). */}
+        {isAssistant && (
+          <MessageDocActions
+            plan={planFile}
+            research={researchFile}
+            onOpenPlan={onOpenPlan}
+            onOpenResearch={onOpenResearch}
+          />
         )}
         {/* Notes about this turn: one flat card at the end of the reply, so
             compression / continuation / todo suspension and a stopped turn read

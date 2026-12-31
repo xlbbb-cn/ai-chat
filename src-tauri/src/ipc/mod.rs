@@ -20,6 +20,7 @@ pub(crate) mod open_target;
 pub(crate) mod plan;
 pub(crate) mod plugins;
 pub(crate) mod plugins_config;
+pub(crate) mod research;
 pub(crate) mod security;
 pub(crate) mod skills;
 pub(crate) mod tools;

@@ -17,3 +17,4 @@ export type * from "./types/agents";
 export type * from "./types/import";
 export type * from "./types/voice";
 export type * from "./types/plan";
+export type * from "./types/research";

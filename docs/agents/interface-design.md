@@ -998,16 +998,16 @@ as much as the empty field's border.
 
 The composer field's padding is `6.5px 11px`, not 6px: with the field
 borderless, 6.5 + the 21px line (14px × 1.5) + 6.5 is exactly the 34px compact
-line the plan switch, the pickers and the send button sit on, so the
+line the pickers and the send button sit on, so the
 placeholder shares their centre line. (While the field still carried its own
 1px border the same 34px came from 5.5 + border + line + 5.5 + border.)
 
-The composer is **one Halo card beside the plan switch** (Cult UI Prompt
-Composer / HaloInput / BorderBeamInput, PATCH v2.15). The row (`.input-row`)
-holds exactly two things: the plan switch and the card (`.composer-frame`).
-Collapsed, the switch sits to the **left of the input box**, outside the frame
-— the leading control, 6px beside the card and bottom-aligned with its inner
-34px line. The card is `--c-field` fill, 1px `--c-border-i`, 4px radius,
+The composer is **one Halo card** (Cult UI Prompt Composer / HaloInput /
+BorderBeamInput, PATCH v2.15). The row (`.input-row`) holds the card
+(`.composer-frame`) — no mode switch: the per-conversation modes are switched
+with the built-in `/plan` / `/research` commands typed in the field (see
+"Message-tail document row"). The card is `--c-field` fill, 1px
+`--c-border-i`, 4px radius,
 `0 5px` side inset at rest and 6px padding when expanded; the composer band
 takes the transcript's 980px measure, so the row lines up with the reading
 column above it. The textarea is borderless and transparent inside the card,
@@ -1016,9 +1016,8 @@ row — field, model picker, optional thinking-depth selector, primary
 `send-btn`. More than one line: the **row itself becomes the card** — border,
 radius, fill and 6px padding move to `.input-row.composer-multiline` and
 `.composer-frame` steps out of the box tree with `display: contents`, so the
-plan switch comes back INSIDE the card and CSS `order` puts it, the composer's
-own grammar strip and the controls group on the second line, controls
-right-aligned. Focus is a border-colour change plus the rim
+composer's own grammar strip and the controls group sit on the second line,
+controls right-aligned. Focus is a border-colour change plus the rim
 (`:focus-within`) — one ring for the whole card, not one per control. Inside
 the card the pickers drop their own field box
 (`.composer-controls .dropdown-trigger`: transparent border and fill,
@@ -1029,8 +1028,7 @@ above the row in both states.
 
 #### Composer trigger strip (`.composer-tool`)
 
-The expanded composer's second line starts with the plan switch
-(`.composer-plan-toggle` — see Plan strip), then `@` file, `/` skill,
+The expanded composer's second line starts with `@` file, `/` skill,
 `+` agent and `#` folder. Each tool is a quiet text button: 12px `--c-muted` label, the character
 itself as `--c-accent-text` ink at 13px/600, `min-height: 34px`,
 `padding: 4px 8px`, 4px radius, transparent at rest. Hover → `--c-hover` fill and
@@ -1046,19 +1044,18 @@ follow their popups' own gate and are absent once a turn exists (`#` also
 disappears once the conversation carries a frozen sub-workspace).
 
 **The strip exists only in the expanded state.** The single-line layout has a
-measured reference width (`row.offsetWidth − 12 − (plan switch + controls
-group) − 6`; the 12 is the card's chrome at rest — 1px frame + 5px inset a
+measured reference width (`row.offsetWidth − 12 − controls group − 6`; the 12
+is the card's chrome at rest — 1px frame + 5px inset a
 side — carried in `measureComposer` as a constant, and the width is the row's
 border box, which the band fixes in both layouts; `clientWidth` or the row's
 computed padding would let the frame, and the expanded state's 6px padding,
 into the measurement and the wrap decision would oscillate);
 an extra inline element there would narrow the live field while the twin still
-measures the old width, and the composer could never return to one line. The
-plan switch is the row's first DOM child (a sibling of the field, not a member
-of either group) and `composerControlsWidth` counts it for exactly that
-reason; in the expanded layout CSS `order` pulls the full-width textarea to
-the first line and sends the switch, the strip and the controls group to the
-second. The resting field stays exactly as it was, and the placeholder teaches
+measures the old width, and the composer could never return to one line.
+`composerControlsWidth` counts the controls group's children; in the expanded
+layout CSS `order` pulls the full-width textarea to the first line and sends
+the strip and the controls group to the second. The resting field stays
+exactly as it was, and the placeholder teaches
 the same four
 characters — in a new conversation only. `#` and `+` are frozen by the first
 send, so a continuing conversation reads the shorter hint
@@ -1987,8 +1984,8 @@ This is the one place with a deliberate asymmetry:
   the width left of it (`.transcript-region:has(> .right-panel) .messages`
   reads `--dock-w`, which `App.tsx` writes inline on the region); a browser
   without `:has()` keeps the plain centred column. The composer band takes the
-  same measure (`.input-area > …`, *Layout and density*), so the plan switch
-  and the card line up with the reading column above them.
+  same measure (`.input-area > …`, *Layout and density*), so the card lines up
+  with the reading column above it.
 - **Assistant turn is transparent.** Its text sits directly on the canvas and is
   separated by whitespace — not boxed. This is the closest analogue to the
   product-copy-on-white discipline of the source language.
@@ -2324,7 +2321,7 @@ the editor as a `--c-surface` card (1px `--c-border-i`, 4px radius).
 
 ### Plan review overlay (plan mode)
 
-The masked modal that opens from the plan-file step in the newest assistant message's info flow (`components/PlanReviewModal.tsx` + `PlanReviewModal.css`): a **Halo card sheet** — scrim
+The masked modal that opens from the `打开计划` button in the document row at the tail of the newest assistant message (`components/PlanReviewModal.tsx` + `PlanReviewModal.css`): a **Halo card sheet** — scrim
 `rgba(128,128,128,.65)` + `--glass-scrim-filter` below the titlebar, a sheet of
 `88vw` × `88vh` (capped by the overlay box; 88vh ≤ that box from the 500px
 minimum window height up, so it is exactly 88% at every legal window size), a
@@ -2380,6 +2377,61 @@ preview: the plan is edited in place as rich text.
   while the conversation's turn is streaming: submit and implement are disabled
   then. Esc or a scrim click with unsaved edits arms the close first and says so
   on the same line; the second press discards.
+
+### Research report overlay (research mode)
+
+The read-only report surface (`components/ResearchReportModal.tsx` +
+`ResearchReportModal.css`) that opens from the `打开调研报告` button in the
+message-tail document row: the same Halo card sheet as the plan review overlay
+(scrim, 88vw × 88vh sheet, `--halo-rim-card` ring untouched), laid out after
+the aisdkagents "Research report" demo — a flat `--c-panel` header band, a
+sticky outline on the left, and the report document on the right.
+
+- **Header band**: `调研报告 · 第 N 版` + `date · N sources · X min read`
+  (`app.research.sourcesCount` / `app.research.minutes`, plural in en), then
+  `复制 Markdown` / `打印 / PDF` (`.research-head-btn`: 30px, 1px `--c-border-i`
+  frame on `--c-surface`, 12.5px) and a 30×30 close (`.research-head-close`).
+- **Outline** (`.research-outline`, 196px, `--c-panel`, hairline right border):
+  the `Contents` label + one `.research-outline-item` per `##` / `###` section
+  (level-3 indented `.rr-ol-3`) and the `Sources` item carrying the entry count
+  (`.research-outline-count`, tabular). The active item is accent ink on
+  `--c-accent-soft`; the scrollspy runs on the document scroller and marks the
+  last heading scrolled past its top (96px band).
+- **Document** (`.research-doc-scroll`, padding 18/28/48, `.research-doc`
+  max-width 720px): `.rr-title` 24/600 `--c-text`, `.rr-deck` 14 `--c-muted`,
+  `.rr-heading` 17/600 (`.rr-h3` 14) with `scroll-margin-top: 12px`; prose
+  blocks reuse `.md-preview` (MarkdownPreview.css, left padding 0) and the
+  same markdown-it pass as the transcript.
+- **KPI cards** (`.rr-kpi-row`): auto-fit grid of `.rr-kpi` cards (`--c-surface`
+  + 1px `--c-border`, `--r-sm`): value 22/600 tabular `--c-text`, label 12
+  `--c-muted`, optional change 11 `--c-muted`.
+- **Bar chart** (`.rr-chart`): optional title, `.rr-bar` rows with label +
+  tabular value over a 6px `--c-surface-2` track whose `--c-accent` fill is
+  `pct%` of the chart's largest value (the context-usage bar's accent rule).
+- **Callouts** (`.rr-callout`): a `--c-surface` card with a 1px `--c-border`
+  frame; the bold first quote line becomes `.rr-callout-title` 13/600.
+- **Sources** (`.rr-source-list`, `#rr-sources`): numbered entries with the
+  number in a right-aligned 18px `--c-muted` column, the title link (hairline
+  underline), `site · date` 11 `--c-muted`, annotation 12.5 body; anchors
+  `#rr-source-<n>`.
+- **Citation chips**: `[n]` / `[1, 2]` markers in the rendered prose become
+  `.rr-cite` buttons (accent ink on `--c-accent-soft`, `.72em`, superscript) by
+  a DOM walk after each content revision; the article's click handler
+  delegates — a chip opens `.rr-cite-card` (fixed, 320px, `--c-surface`,
+  1px `--c-border-i` ring, no shadow) with `[n]` + title + `site · date` +
+  annotation (4-line clamp) and `跳到来源` / `打开链接`. `跳到来源` scrolls the
+  entry to centre and flashes `--c-accent-soft` (1.4 s, none under reduced
+  motion); `打开链接` goes through `openWebTarget`. Esc or a click elsewhere
+  closes the card first, then the overlay.
+- **Copy / print**: `复制 Markdown` copies `view.content` (Tauri clipboard
+  first, `navigator.clipboard` fallback); `打印 / PDF` clones the article into
+  the shared `exportHtmlAsPdf` shell with the report's own print rules, the
+  save dialog named after the report title. The notice is one `role="status"`
+  line under the body (`.research-notice`) that clears itself.
+- **Live revision**: the view prop is the freshest `get_research` snapshot
+  (`research-updated` refreshes it while the overlay is open); `App.tsx` folds
+  the event monotonically — a lower revision for the same path is ignored — so
+  the report never rolls back to a shorter document while it is being written.
 
 ### Plugin page modal
 
@@ -2692,29 +2744,35 @@ turn is idle:
   user asked for it by leaving work open, so it earns a hairline and two words,
   not a badge, a colour or a chime. It is drawn only while `voice.enabled`.
 
-### Plan-file step — the plan file (plan mode)
+### Message-tail document row — plan file and research report
 
-The plan file lives in the newest assistant message's info flow, not in a band
-above the composer: one `.step` (`.plan-file`, the PATCH v2.17 rail
-geometry — the 24px gutter with a settled-check rail glyph — in the PATCH
-v2.18 step markup) after the todo list, with the 13px `--c-text` title-row
-caption `计划 · 第 N 版 · L 行` (path in `title`, elided) and the compact
-`打开计划` button (`.plan-file-open`, `--c-body` at rest, `--c-hover` on
-hover) that opens the plan review overlay.
-The caption sits on the step's text axis and the button at the panel's right
-edge (`.plan-file-row`, `padding-right: 10px` / `margin-right: -10px`). It
-shows whenever the conversation has a plan file — also after plan mode was
-turned off, so the finished plan stays readable. The old hairline strip above
-the composer (`.plan-strip*`) is gone: its row pushed the composer's status bar
-(`.composer-statusbar`, `.turn-context`) out of the band above the input.
+The two documents a conversation can hold — plan mode's plan file and
+research mode's report file — live in one quiet row at the tail of the newest
+assistant message, on a line of their own **after `.message-flow`** (not a
+step inside the info flow, not a band above the composer). `.message-doc-actions`
+holds one `.message-doc-btn` per document that exists: `打开计划`
+(`app.planMode.open`) and `打开调研报告` (`app.researchMode.open`), each a
+28px button with its glyph (checklist / file) and a 1px `--c-border-i` frame on
+`--c-surface`, `--c-hover` on hover; the revision / line-count caption
+(`计划 · 第 N 版 · L 行` / `调研报告 · 第 N 版 · L 行`) is the button's `title`
+(the path sits in the modal header). The row shows whenever the conversation
+has that file — also after the mode was turned off — and only under the newest
+assistant message, like the todo list and the background group.
 
-The mode itself is the composer's `.composer-plan-toggle`, ahead of the field
-on the resting 34px line (the row's first element); once the composer expands,
-CSS `order` moves it to the head of the second line, ahead of
-`.composer-tools`. It is an icon + one word, `--c-muted` at rest, and the
-accent **ink** (`--c-accent-text` on `--c-accent-soft`) while on — the accent
-fill stays the send button's. Below 560px the word drops and the glyph carries
-the button, like `.composer-tool`.
+**The modes are triggered by built-in slash commands** — no composer button:
+`/plan` toggles plan mode, `/research` toggles research mode
+(`src/slashCommands.ts`, the pattern for every built-in trigger from now on).
+Typing `/` lists the built-in commands in the `/skill` popup ahead of the
+workspace skills; picking one (or typing the command as the whole draft and
+pressing Enter) runs it at once and takes the token out of the draft — the
+command is never sent as a message. A built-in command **shadows a skill of
+the same name**: the popup shows only the command row, and the name never
+counts as a `/skill` token. While a mode is on, the composer's status bar
+(`TurnContextStrip`, the quiet `#` / `+` / `/skill` glyph line) states it as
+one more group — glyph + `计划` / `调研` — and the runner reports the flip in
+the notice slot (`{mode}模式已开启（下一条消息生效）`). The two modes are mutually
+exclusive: turning one on turns the other off (plan mode's fixed read-only
+tool set has no `research` tool).
 
 ### The compact zone
 
@@ -3925,6 +3983,38 @@ radius; text inks ≥ 6.2:1 light and ≥ 6.67:1 dark on `--c-surface`; glyphs
 `--c-placeholder`); `npx tsc --noEmit`, `npx vitest run` (396 passed) and
 `npx vite build` pass.
 
+## PATCH v2.19 — research mode, the report overlay, and the document row at the message tail
+
+User: 「参考这个页面，增加调研模式，调研报告UI参考以上页面」（the aisdkagents
+"Research report" demo）+ 「计划打开按钮和调研报告打开按钮，放在助手信息尾部新行」.
+
+- **Research mode** is the second per-conversation mode beside plan mode
+  (`session_meta.research_mode`, `src-tauri/src/research.rs`,
+  `ipc/research.rs`, `events::RESEARCH_UPDATED`): the built-in `research-mode`
+  skill block + the `research` tool on top of the normal tool selection (the
+  mode is not read-only) and the report file `.data/research/<session_id>.md`
+  (`.bak.<n>` revisions, copied on fork). Both modes are triggered by
+  **built-in slash commands** (`/plan`, `/research`, `src/slashCommands.ts`) —
+  no composer buttons; a built-in command shadows a same-named skill, the
+  composer status bar states the active mode, and the notice line reports the
+  flip. The two modes are mutually exclusive.
+- **The report overlay** `ResearchReportModal` renders that file after the
+  aisdkagents demo — see "Research report overlay (research mode)":
+  Halo sheet, header band (meta + copy Markdown / print PDF / close), sticky
+  scrollspy outline, `.rr-*` document (title/deck, key findings, KPI cards,
+  bar charts, callouts, tables through `.md-preview`), numbered sources with
+  `.rr-cite` chips → `.rr-cite-card` preview → jump. `utils/researchReport.ts`
+  parses the dialect; a plain Markdown report still renders.
+- **The plan-file step is gone.** Both documents' open buttons sit in one new
+  row at the tail of the newest assistant message (`.message-doc-actions` /
+  `.message-doc-btn`, after `.message-flow`, on a line of their own):
+  `打开计划` and `打开调研报告`, the revision / line-count caption in the
+  button's `title`.
+
+Verified: `npx tsc --noEmit` clean, `npx vitest run` (33 files / 404 passed,
+incl. the new `researchReport.test.ts`), `npx vite build` OK; `cargo check`,
+`cargo test --lib` (research + db + events tests) pass.
+
 ## Do's and Don'ts
 
 ### Do
@@ -3971,6 +4061,8 @@ radius; text inks ≥ 6.2:1 light and ≥ 6.67:1 dark on `--c-surface`; glyphs
 | `src/components/TurnContextStrip.css` | The turn's `#` / `+` / `/` choices as one quiet glyph line (`.turn-context`) in the composer's status bar — no fill, no border |
 | `src/components/ReplyBody.tsx` | One prose body of the assistant flow (and the user bubble): the imperative markdown writer, figure/diagram mounting, per-char reveal, reply window, and the inline writing pen at the end of the live body |
 | `src/utils/turnFlow.ts` | The assistant turn's ordered flow: `groupToolRounds` groups calls by their `text_at` anchor, `buildTurnFlow` cuts the prose at those anchors — pure, tested in `src/utils/turnFlow.test.ts` |
+| `src/components/ResearchReportModal.tsx` + `ResearchReportModal.css` | The research report overlay (research mode): Halo sheet, header band (copy / print / close), sticky outline + scrollspy, `.rr-*` document (title/deck, KPI cards, bar chart, callout, sources), `.rr-cite` chips + `.rr-cite-card` preview |
+| `src/utils/researchReport.ts` | The research-report Markdown dialect parser: title/deck, sections, `kpi` / `bars` fences, callouts, `## Sources`, citation markers, reading time (pure, tested in `src/utils/researchReport.test.ts`) |
 | `src/utils/figures.ts` | Figure extraction (`svg` / `carve` / `html-fig` / `webbrowse` / `webfile` fences, raw tags) — slot tokens handed to the transcript |
 | `src/utils/figureCard.ts` | The `.chat-figure` card: sanitised SVG, three.js canvas, sandboxed frame, link card, save action, per-source cache |
 | `src/utils/linkTarget.ts` | Where a `webbrowse` / `webfile` card may send the user: `http(s)` scheme, host, credentials, workspace-relative path |
@@ -4034,8 +4126,7 @@ Check all six theme/palette combinations at `off` and `strong` glass, and
 surfaces of PATCH v2.15 at once: the composer in its four states (*rest*,
 *expanded*, *busy*, *disabled*), a real message pair in the reading column
 (hover a reply for its action row), and a running tool round. Switches cover
-theme × palette × glass × locale. Check that the plan switch sits to the left
-of the card at rest and back inside it when expanded, that the card lines up
+theme × palette × glass × locale. Check that the card lines up
 with the reading column, that the rim is painted and the beam runs at rest and
 that the busy card turns the rim and speeds the beam up, that the action row
 appears only on hover / focus with the usage figure still visible, and that

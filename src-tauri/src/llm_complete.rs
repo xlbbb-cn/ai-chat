@@ -631,9 +631,11 @@ pub(crate) async fn chat_completion(
     // Plan mode is per conversation (`session_meta.plan_mode`): fold it into
     // this turn's frozen copy only. The live config never carries it, so a
     // mid-turn toggle cannot change the tools of a turn that is already
-    // running — it applies from the next turn on.
+    // running — it applies from the next turn on. Research mode
+    // (`session_meta.research_mode`) is folded the same way.
     if let Ok(db) = state.db.lock() {
         config.plan_mode = crate::db::get_session_plan_mode(&db, &session_id);
+        config.research_mode = crate::db::get_session_research_mode(&db, &session_id);
     }
     let from_voice = voice_input.unwrap_or(false);
     if from_voice {

@@ -1602,6 +1602,9 @@ pub(crate) fn fork_session(
     // … and for plan mode: the branch continues the same planning
     // conversation (the plan file is copied below, after the commit).
     copy_plan_mode(&tx, &source_session_id, &new_session_id)?;
+    // … and for research mode: the branch continues the same research
+    // conversation (the report file is copied below, after the commit).
+    copy_research_mode(&tx, &source_session_id, &new_session_id)?;
     // The copied rows carry new ids and therefore no projection; their archive
     // is built here so the fork's first page read does not fall back to the
     // full read for every row.
@@ -1615,6 +1618,7 @@ pub(crate) fn fork_session(
     drop(db);
     let workspace = crate::util::lock_recover(&state.workspace_dir).clone();
     crate::plan::copy_plan(&workspace, &source_session_id, &new_session_id);
+    crate::research::copy_research(&workspace, &source_session_id, &new_session_id);
     Ok(count)
 }
 
@@ -1839,6 +1843,49 @@ pub fn set_session_plan_mode(
 pub fn copy_plan_mode(db: &Connection, from: &str, to: &str) -> Result<(), String> {
     if get_session_plan_mode(db, from) {
         set_session_plan_mode(db, to, true)?;
+    }
+    Ok(())
+}
+
+/// Whether this conversation is in research mode (deep research + report): the
+/// `session_meta.research_mode` column, `false` for a session that never set it
+/// (or whose row predates the column).
+pub fn get_session_research_mode(db: &Connection, session_id: &str) -> bool {
+    db.query_row(
+        "SELECT research_mode FROM session_meta WHERE session_id = ?1",
+        rusqlite::params![session_id],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|value| value != 0)
+    .unwrap_or(false)
+}
+
+/// Turn research mode on or off for one conversation, creating its meta row
+/// when needed (like `set_session_plan_mode`). Everything else in the row is
+/// left untouched. Returns the stored value.
+pub fn set_session_research_mode(
+    db: &Connection,
+    session_id: &str,
+    enabled: bool,
+) -> Result<bool, String> {
+    db.execute(
+        "INSERT OR IGNORE INTO session_meta (session_id) VALUES (?1)",
+        rusqlite::params![session_id],
+    )
+    .map_err(|e| e.to_string())?;
+    db.execute(
+        "UPDATE session_meta SET research_mode = ?2 WHERE session_id = ?1",
+        rusqlite::params![session_id, if enabled { 1i64 } else { 0i64 }],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(enabled)
+}
+
+/// Carry research mode across when a session is forked: the branch continues
+/// the same research conversation.
+pub fn copy_research_mode(db: &Connection, from: &str, to: &str) -> Result<(), String> {
+    if get_session_research_mode(db, from) {
+        set_session_research_mode(db, to, true)?;
     }
     Ok(())
 }

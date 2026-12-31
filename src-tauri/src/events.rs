@@ -367,6 +367,22 @@ pub struct PlanUpdated {
     pub updated_at_ms: i64,
 }
 
+// ─── Research mode ───────────────────────────────────────────────────────────
+
+/// The session's research report file was written by the `research` tool. The
+/// window refreshes its report button / report view.
+pub const RESEARCH_UPDATED: &str = "research-updated";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ResearchUpdated {
+    pub session_id: String,
+    /// Workspace-relative path (`.data/research/<session_id>.md`).
+    pub path: String,
+    pub revision: u32,
+    pub lines: usize,
+    pub updated_at_ms: i64,
+}
+
 // ─── Background tasks / timers / sleep lock ──────────────────────────────────
 
 pub const BACKGROUND_TASK_STATE: &str = "background-task-state";
@@ -761,10 +777,12 @@ mod tests {
             ASR_MODEL_PROGRESS,
             ASR_STATE,
             SPEECH_ENV_PROGRESS,
+            PLAN_UPDATED,
+            RESEARCH_UPDATED,
         ];
         let unique: std::collections::HashSet<_> = names.iter().collect();
         assert_eq!(unique.len(), names.len(), "duplicate event name");
-        assert_eq!(names.len(), 58);
+        assert_eq!(names.len(), 60);
     }
 
     #[test]

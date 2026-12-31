@@ -2,10 +2,16 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, laz
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, onPluginUi, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, requestTurnStopSummary, loadSessionMessages, loadSessionMessagePage, getActiveTodoList, newTurnId, listWorkspaceDirs, createWorkspaceFolder, getSessionSubWorkspace, getSessionEmbeddedRoles, listPlugins, onPluginState, openWebTarget, openWorkspaceTarget, getPlan, getSessionPlanMode, setSessionPlanMode, planSaveEdit } from "./api";
+import { chatCompletion, checkUpdate, getConfig, getSkillsStatus, getAgentOrchestration, injectUserMessage, listMcpServers, listSubAgents, listAgentMentions, saveSkillsStatus, saveConfig, saveHistory, stopChatCompletion, getSessionModel, confirmCommand, saveMarkdownFile, deleteMessage, deleteMessagesAfter, forkSession, filterExistingSkills, listTimers, cancelTimer, getSleepLockState, listBackgroundTasks, cancelBackgroundTask, listWorkspaceFiles, listSkills, startEvolutionMaintenance, stopEvolutionMaintenance, getEvolutionMaintenanceState, onEvolutionMaintenanceState, savePastedFile, importWorkspacePaths, showNotifyCard, onNotifyOpenSession, onPluginUi, todoAskReply, getPendingTodoAsks, getPendingConfirms, readChatBackground, listActiveTurns, listSessionActivity, getTurnSnapshot, requestTurnStopSummary, loadSessionMessages, loadSessionMessagePage, getActiveTodoList, newTurnId, listWorkspaceDirs, createWorkspaceFolder, getSessionSubWorkspace, getSessionEmbeddedRoles, listPlugins, onPluginState, openWebTarget, openWorkspaceTarget, getPlan, getSessionPlanMode, setSessionPlanMode, planSaveEdit, getResearch, getSessionResearchMode, setSessionResearchMode } from "./api";
 import type { SessionActivityView } from "./api";
 import { getReviewQueueCount } from "./api/evolution";
-import type { EmbeddedRole, PlanView, PlanUpdated } from "./types";
+import type {
+  EmbeddedRole,
+  PlanUpdated,
+  PlanView,
+  ResearchUpdated,
+  ResearchView,
+} from "./types";
 import type { PlanSubmitResult } from "./components/PlanReviewModal";
 import type { RichMarkdownEditorHandle } from "./components/RichMarkdownEditor";
 import { applyChatBackground, applyGlassEffect, applyTheme } from "./utils/theme";
@@ -141,6 +147,11 @@ import {
 import { activeSlashQuery, scoreSkillOption, skillTokensIn, toSkillOptions } from "./slashMention";
 import type { SkillMentionOption } from "./slashMention";
 import {
+  builtinSlashCommandOf,
+  builtinSlashOptions,
+  isBuiltinCommandName,
+} from "./slashCommands";
+import {
   activeAgentQuery,
   agentTokenInsertion,
   hasAgentToken,
@@ -173,7 +184,6 @@ import {
 import {
   FontAwesomeIcon,
   faBrain,
-  faListCheck,
   faPaperclip,
   faPenToSquare,
   faPrint,
@@ -328,6 +338,11 @@ const ToolCallGroup = lazy(() =>
 );
 const PlanReviewModal = lazy(() =>
   import("./components/PlanReviewModal").then((m) => ({ default: m.PlanReviewModal })),
+);
+const ResearchReportModal = lazy(() =>
+  import("./components/ResearchReportModal").then((m) => ({
+    default: m.ResearchReportModal,
+  })),
 );
 
 /**
@@ -1284,9 +1299,6 @@ export default function App() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const inputRowRef = useRef<HTMLDivElement>(null);
   const composerControlsRef = useRef<HTMLDivElement>(null);
-  /** The plan switch: a direct child of `.input-row`, not of the controls
-   *  group — the single-line reference width has to subtract it too. */
-  const planToggleRef = useRef<HTMLButtonElement>(null);
   /** Offscreen twin of the textarea, used only to measure wrapped line count
    *  at a fixed width without disturbing the live field (which keeps its CSS
    *  height transition intact). */
@@ -1386,6 +1398,14 @@ export default function App() {
   const [planView, setPlanView] = useState<PlanView | null>(null);
   /** The plan review overlay: the snapshot it opened with (`null` = closed). */
   const [planReview, setPlanReview] = useState<PlanView | null>(null);
+  // ── Research mode (per-conversation deep research + report file) ────────
+  /** The visible conversation's switch (`session_meta.research_mode`). */
+  const [researchMode, setResearchMode] = useState(false);
+  /** The report file behind the `打开调研报告` button and the report overlay. */
+  const [researchView, setResearchView] = useState<ResearchView | null>(null);
+  /** Whether the research report overlay is open. The view stays live: a
+   *  `research-updated` revision refreshes it while the overlay is open. */
+  const [researchOpen, setResearchOpen] = useState(false);
   /** Injections accepted by the running turn that have not reached a request
    *  yet, shown as queued chips above the input. */
   const [pendingInjections, setPendingInjections] = useState<ChatInjection[]>([]);
@@ -2123,20 +2143,16 @@ export default function App() {
 
   /**
    * Content width of everything that shares the resting single line with the
-   * field: the plan switch (the row's first child, ahead of the field; CSS
-   * `order` moves it to the second line's left end once the composer
-   * expands) plus the picker / thinking-depth / send group. This must be
-   * the sum of the children, NOT `controls.offsetWidth`: in the expanded
-   * layout the wrapper spans the whole row, so reading its own width would
-   * make the reference width collapse to a few pixels and the composer
-   * could never return to one line.
+   * field: the picker / thinking-depth / send group. This must be the sum of
+   * the children, NOT `controls.offsetWidth`: in the expanded layout the
+   * wrapper spans the whole row, so reading its own width would make the
+   * reference width collapse to a few pixels and the composer could never
+   * return to one line.
    */
   const composerControlsWidth = useCallback(() => {
     const controls = composerControlsRef.current;
     if (!controls) return 0;
     const items = Array.from(controls.children) as HTMLElement[];
-    const plan = planToggleRef.current;
-    if (plan) items.unshift(plan);
     return (
       items.reduce((sum, item) => sum + item.getBoundingClientRect().width, 0) +
       Math.max(0, items.length - 1) * 6
@@ -2211,7 +2227,6 @@ export default function App() {
     });
     observer.observe(row);
     Array.from(controls.children).forEach((child) => observer.observe(child));
-    if (planToggleRef.current) observer.observe(planToggleRef.current);
     return () => observer.disconnect();
   }, [measureComposer, composerControlsWidth]);
 
@@ -3294,6 +3309,34 @@ export default function App() {
     };
   }, [sessionId]);
 
+  // ── Research mode: the conversation's switch and its report file ─────────
+  // Same per-conversation state as plan mode (`session_meta.research_mode` +
+  // `.data/research/<session>.md`): a switch reads them afresh and leaves the
+  // previous conversation's report behind.
+  useEffect(() => {
+    let cancelled = false;
+    setResearchMode(false);
+    setResearchView(null);
+    setResearchOpen(false);
+    void getSessionResearchMode(sessionId)
+      .then((on) => {
+        if (!cancelled) setResearchMode(on);
+      })
+      .catch(() => {
+        // A missing answer only means the conversation keeps the mode off.
+      });
+    void getResearch(sessionId)
+      .then((view) => {
+        if (!cancelled) setResearchView(view);
+      })
+      .catch(() => {
+        // A missing answer only means no report yet.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId]);
+
   // The plan file changes while a turn runs (the model calls `plan`) or when
   // a background turn settles in this conversation: refetch on the same
   // signals the transcript uses. The overlay keeps its own snapshot — a
@@ -3307,6 +3350,21 @@ export default function App() {
       })
       .catch(() => {
         // Keep the last known summary.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, streaming, driversVersion]);
+
+  useEffect(() => {
+    if (streaming) return;
+    let cancelled = false;
+    void getResearch(sessionId)
+      .then((view) => {
+        if (!cancelled) setResearchView(view);
+      })
+      .catch(() => {
+        // Keep the last known report.
       });
     return () => {
       cancelled = true;
@@ -3347,23 +3405,131 @@ export default function App() {
     };
   }, []);
 
+  // The report file changes while a turn runs (the model calls `research`) or
+  // when a background turn settles in this conversation. Monotonic: a stale
+  // revision (out-of-order delivery, or a fetch that started earlier) never
+  // rolls the open overlay back to a shorter report.
+  useEffect(() => {
+    const unlisten = listen<ResearchUpdated>("research-updated", (event) => {
+      const payload = event.payload;
+      if (!payload || payload.session_id !== sessionIdRef.current) return;
+      setResearchView((prev) => {
+        if (
+          prev &&
+          prev.path === payload.path &&
+          payload.revision < prev.revision
+        ) {
+          return prev;
+        }
+        if (
+          prev &&
+          prev.path === payload.path &&
+          prev.revision === payload.revision &&
+          prev.lines === payload.lines &&
+          prev.updated_at_ms === payload.updated_at_ms
+        ) {
+          return prev;
+        }
+        return {
+          path: payload.path,
+          // The content refreshes on the next `getResearch`; until then keep
+          // what this window already showed (never blank the overlay).
+          content: prev?.path === payload.path ? prev.content : "",
+          revision: payload.revision,
+          lines: payload.lines,
+          updated_at_ms: payload.updated_at_ms,
+        };
+      });
+      void getResearch(payload.session_id)
+        .then((view) => {
+          if (!view) return;
+          setResearchView((prev) =>
+            prev &&
+            view.path === prev.path &&
+            view.revision < prev.revision
+              ? prev
+              : view,
+          );
+        })
+        .catch(() => {
+          // The summary from the event is enough for the button.
+        });
+    });
+    return () => {
+      void unlisten.then((fn) => fn());
+    };
+  }, []);
+
   /**
    * Flip plan mode for the visible conversation. The backend is the source of
    * truth (it answers the stored value); the local flip is optimistic, so the
-   * button reacts on press, and reverts if the store refuses. A switch only
+   * command answers at once, and reverts if the store refuses. A switch only
    * affects the *next* turn — the running turn keeps its frozen config.
    */
   const handleTogglePlanMode = useCallback(async () => {
     const next = !planMode;
     setPlanMode(next);
     try {
+      if (next && researchMode) {
+        // The two modes are mutually exclusive: plan mode's fixed read-only
+        // tool set has no `research` tool.
+        const off = await setSessionResearchMode(sessionId, false);
+        setResearchMode(off);
+      }
       const stored = await setSessionPlanMode(sessionId, next);
       setPlanMode(stored);
+      setError(
+        t(stored ? "app.slashMention.modeOn" : "app.slashMention.modeOff", {
+          mode: t("app.planMode.toggle"),
+        }),
+        "info",
+      );
     } catch (err) {
       setPlanMode(!next);
       setError(`Plan mode: ${String(err)}`);
     }
-  }, [planMode, sessionId, setError]);
+  }, [planMode, researchMode, sessionId, setError, t]);
+
+  /**
+   * Flip research mode for the visible conversation. Mirrors plan mode: the
+   * backend answers the stored value, the local flip is optimistic and reverts
+   * on refusal, and a switch only affects the *next* turn. Turning it on
+   * leaves plan mode first (the modes are mutually exclusive).
+   */
+  const handleToggleResearchMode = useCallback(async () => {
+    const next = !researchMode;
+    setResearchMode(next);
+    try {
+      if (next && planMode) {
+        const off = await setSessionPlanMode(sessionId, false);
+        setPlanMode(off);
+      }
+      const stored = await setSessionResearchMode(sessionId, next);
+      setResearchMode(stored);
+      setError(
+        t(stored ? "app.slashMention.modeOn" : "app.slashMention.modeOff", {
+          mode: t("app.researchMode.toggle"),
+        }),
+        "info",
+      );
+    } catch (err) {
+      setResearchMode(!next);
+      setError(`Research mode: ${String(err)}`);
+    }
+  }, [planMode, researchMode, sessionId, setError, t]);
+
+  /**
+   * Run one built-in slash command (`slashCommands.ts`): the composer's
+   * `/plan` and `/research` toggle the two per-conversation modes — the
+   * commands are the trigger, there is no mode button in the composer.
+   */
+  const runBuiltinSlashCommand = useCallback(
+    (name: string) => {
+      if (name === "plan") void handleTogglePlanMode();
+      else if (name === "research") void handleToggleResearchMode();
+    },
+    [handleTogglePlanMode, handleToggleResearchMode],
+  );
 
   /** Open the review overlay on the freshest copy of the plan file. */
   const handleOpenPlan = useCallback(async () => {
@@ -3436,6 +3602,18 @@ export default function App() {
     },
     [sessionId, t],
   );
+
+  /** Open the report overlay on the freshest copy of the report file. */
+  const handleOpenResearch = useCallback(async () => {
+    try {
+      const view = (await getResearch(sessionId)) ?? researchView;
+      if (!view) return;
+      setResearchView(view);
+      setResearchOpen(true);
+    } catch (err) {
+      setError(String(err));
+    }
+  }, [sessionId, researchView, setError]);
 
   /**
    * Answer the pending approval. The backend matches the request id to its one
@@ -5116,6 +5294,17 @@ export default function App() {
     const isVoiceUser = options?.voiceUser === true;
     const autoResume = overrideText !== undefined && !isVoiceUser;
     const rawText = (overrideText ?? input).trim();
+    // A built-in slash command typed as the whole draft runs instead of being
+    // sent: `/plan` toggles plan mode, `/research` research mode. Only a real
+    // composer send — `overrideText` is an automatic resume, never a command.
+    if (overrideText === undefined) {
+      const command = builtinSlashCommandOf(rawText);
+      if (command) {
+        setInput("");
+        runBuiltinSlashCommand(command.name);
+        return;
+      }
+    }
     const isStreamingNow = isVoiceUser ? streamingRef.current : streaming;
     if (!rawText || isStreamingNow) return;
 
@@ -5549,7 +5738,7 @@ export default function App() {
 
     cleanupRef.current = cleanup;
     abandonTurnRef.current = cleanup.abandon;
-  }, [input, messages, streaming, backupExporting, activeSkillIds, sessionId, selectedModel, reasoningEfforts, selectedMetadata, useAgentsEnabled, autoPlanEnabled, embeddedAgents, t, flushUndeliveredInjections, beginTurnStats, settleTurnStats]);
+  }, [input, messages, streaming, backupExporting, activeSkillIds, sessionId, selectedModel, reasoningEfforts, selectedMetadata, useAgentsEnabled, autoPlanEnabled, embeddedAgents, runBuiltinSlashCommand, t, flushUndeliveredInjections, beginTurnStats, settleTurnStats]);
   const sendMessageRef = useRef(sendMessage);
   sendMessageRef.current = sendMessage;
 
@@ -6324,6 +6513,14 @@ export default function App() {
    * text directly, without going through the backend's injection boundary.
    */
   function appendComposer() {
+    // A built-in command wins over an injection too: `/plan` while a turn
+    // runs toggles the mode for the next turn instead of travelling as text.
+    const command = builtinSlashCommandOf(input);
+    if (command) {
+      setInput("");
+      runBuiltinSlashCommand(command.name);
+      return;
+    }
     if (streaming) {
       void appendInjection();
       return;
@@ -7073,9 +7270,13 @@ export default function App() {
    * knows about.
    */
   const slashItems = useMemo(() => {
-    if (!slashState.open || !slashSkills) return [];
+    if (!slashState.open) return [];
+    // Built-in slash commands come first and shadow a skill of the same name
+    // (`slashCommands.ts`) — the built-in always wins.
+    const commands = builtinSlashOptions(slashState.query, t);
     const scored: { item: SkillMentionOption; score: number; rank: number }[] = [];
-    for (const option of slashSkills) {
+    for (const option of slashSkills ?? []) {
+      if (isBuiltinCommandName(option.name)) continue;
       const score = scoreSkillOption(option, slashState.query);
       if (score === null) continue;
       const enabled = skillStatus?.skills[option.name]?.enabled === true;
@@ -7084,8 +7285,8 @@ export default function App() {
     scored.sort(
       (a, b) => a.score - b.score || a.rank - b.rank || a.item.name.localeCompare(b.item.name),
     );
-    return scored.slice(0, MENTION_MAX_ITEMS).map((entry) => entry.item);
-  }, [slashState.open, slashState.query, slashSkills, skillStatus]);
+    return [...commands, ...scored.map((entry) => entry.item)].slice(0, MENTION_MAX_ITEMS);
+  }, [slashState.open, slashState.query, slashSkills, skillStatus, t]);
 
   /** Index stays valid while the filtered list shrinks under the cursor. */
   const slashActiveIndex = Math.min(slashIndex, Math.max(0, slashItems.length - 1));
@@ -7101,9 +7302,21 @@ export default function App() {
     (item: SkillMentionOption) => {
       const el = textareaRef.current;
       const caret = el?.selectionStart ?? input.length;
-      const token = `/${item.name}`;
       const before = input.slice(0, slashState.start);
       const after = input.slice(Math.max(caret, slashState.start));
+      // A built-in command runs at once: the `/query` token leaves the draft
+      // and the command executes — it is never sent as text.
+      if (isBuiltinCommandName(item.name)) {
+        setInput(`${before}${after}`);
+        closeSlash();
+        runBuiltinSlashCommand(item.name);
+        requestAnimationFrame(() => {
+          el?.focus();
+          el?.setSelectionRange(before.length, before.length);
+        });
+        return;
+      }
+      const token = `/${item.name}`;
       setInput(`${before}${token}${after}`);
       closeSlash();
       requestAnimationFrame(() => {
@@ -7112,7 +7325,7 @@ export default function App() {
         el?.setSelectionRange(position, position);
       });
     },
-    [closeSlash, input, slashState.start],
+    [closeSlash, input, slashState.start, runBuiltinSlashCommand],
   );
 
   /**
@@ -7124,7 +7337,11 @@ export default function App() {
     const names = new Set<string>();
     for (const option of slashSkills ?? []) names.add(option.name);
     for (const name of Object.keys(skillStatus?.skills ?? {})) names.add(name);
-    return Array.from(names).sort();
+    // A built-in slash command shadows a skill of the same name — the name is
+    // never collected as a skill token.
+    return Array.from(names)
+      .filter((name) => !isBuiltinCommandName(name))
+      .sort();
   }, [slashSkills, skillStatus]);
 
   /**
@@ -7561,6 +7778,21 @@ export default function App() {
     [planView],
   );
 
+  // The research report summary handed to the newest assistant message (its
+  // document-row button): stable, so an unrelated re-render never hands the
+  // memoised row a fresh prop for the same report.
+  const researchFileSummary = useMemo(
+    () =>
+      researchView
+        ? {
+            path: researchView.path,
+            revision: researchView.revision,
+            lines: researchView.lines,
+          }
+        : undefined,
+    [researchView],
+  );
+
   const usageTotal = usage ? (usage.total_tokens ?? usage.prompt_tokens + usage.completion_tokens) : 0;
   const fallbackMaxTokens = 131072; // 128k tokens as a hard upper bound for usage ratio calculations when no explicit max is provided
   const usageMax = usage?.max_tokens ?? maxTokens ?? fallbackMaxTokens;
@@ -7825,6 +8057,18 @@ export default function App() {
             onSubmit={handlePlanSubmit}
             onImplement={handlePlanImplement}
             onClose={() => setPlanReview(null)}
+          />
+        </Suspense>
+      )}
+      {/* Research report overlay: the conversation's research report file as
+          the structured report surface (sticky outline, key findings, KPI
+          cards, bar charts, sources). Read-only; lazy like the other panels. */}
+      {researchOpen && researchView && (
+        <Suspense fallback={null}>
+          <ResearchReportModal
+            view={researchView}
+            onClose={() => setResearchOpen(false)}
+            onNotice={setError}
           />
         </Suspense>
       )}
@@ -8312,6 +8556,16 @@ export default function App() {
                         ? handleOpenPlan
                         : undefined
                     }
+                    researchFile={
+                      m.role === "assistant" && m.id === newestAssistantMessageId
+                        ? researchFileSummary
+                        : undefined
+                    }
+                    onOpenResearch={
+                      m.role === "assistant" && m.id === newestAssistantMessageId
+                        ? handleOpenResearch
+                        : undefined
+                    }
                     subWorkspace={
                       m.role === "user"
                         ? subWorkspaceScope || undefined
@@ -8461,12 +8715,16 @@ export default function App() {
               mid-turn injections waiting for the running turn's next request.
               Nothing in the tree when it has nothing to state, so a composer
               with no choices and nothing queued keeps its old height. */}
-          {(hasComposerContext(composerContext) || pendingInjections.length > 0) && (
+          {(hasComposerContext(composerContext) ||
+            pendingInjections.length > 0 ||
+            planMode ||
+            researchMode) && (
             <div className="composer-statusbar">
               <TurnContextStrip
                 subWorkspace={composerContext.subWorkspace}
                 roles={composerContext.roles}
                 skills={composerContext.skills}
+                mode={planMode ? "plan" : researchMode ? "research" : undefined}
               />
               {pendingInjections.length > 0 && (
                 <div className="injection-bar" role="status" aria-live="polite">
@@ -8555,25 +8813,6 @@ export default function App() {
               onGraceful={() => void stopWithSummary()}
               onDismiss={() => setStopConfirmOpen(false)}
             />
-            {/* Plan mode: per-conversation, read-only planning. Toggling
-                mid-turn is allowed — the running turn keeps its frozen
-                config, the next one picks the new mode up. The switch leads
-                the input row — ahead of the field on the resting single
-                line; once the composer expands, `order` in App.css keeps it
-                at the head of the second line, ahead of `.composer-tools`.
-                `composerControlsWidth` counts it, because the single-line
-                reference width has to subtract it. */}
-            <button
-              ref={planToggleRef}
-              type="button"
-              className={`composer-plan-toggle${planMode ? " active" : ""}`}
-              aria-pressed={planMode}
-              title={t("app.planMode.toggleTitle")}
-              onClick={() => void handleTogglePlanMode()}
-            >
-              <FontAwesomeIcon icon={faListCheck} aria-hidden="true" />
-              <span>{t("app.planMode.toggle")}</span>
-            </button>
             <textarea
               ref={textareaRef}
               className="chat-input"

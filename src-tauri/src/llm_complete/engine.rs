@@ -204,6 +204,17 @@ fn build_prompt_bundle(
         system_content.push_str(&crate::plan::prompt_block(&session_id));
     }
 
+    // ── Research mode (built-in skill `research-mode`) ──────────────────────
+    // Same contract as plan mode: appended only while the mode is on and never
+    // recorded in `loaded_skills`. `plan_mode` wins when both flags are set —
+    // its tool payload has no `research` tool.
+    if config.research_mode && !config.plan_mode {
+        if !system_content.is_empty() {
+            system_content.push_str("\n\n");
+        }
+        system_content.push_str(&crate::research::prompt_block(&session_id));
+    }
+
     // ── Self-evolution guidance ─────────────────────────────────────────────
     // The tool description carries the mechanics; this states the *policy* so
     // the model actually creates/updates/deletes skills instead of only
@@ -1209,6 +1220,14 @@ pub(crate) async fn build_turn_tools(
         config.background_tools,
         config.memory_hint,
     );
+
+    // ── Research mode tool ──────────────────────────────────────────────────
+    // One extra tool on top of the Tools-panel selection: `research` writes
+    // the conversation's report file (`crate::research`). Plan mode returned
+    // above without it; outside research mode a call is refused at dispatch.
+    if config.research_mode && !config.plan_mode {
+        tools_list.push(crate::research::research_tool_definition());
+    }
 
     // ── Skill-read tool ─────────────────────────────────────────────────────
     // Auto-inject skill_read when one or more skills are active.

@@ -170,7 +170,9 @@ pub struct PlanDiff {
     pub hunks: usize,
 }
 
-fn file_updated_at_ms(path: &Path) -> i64 {
+/// File mtime in epoch milliseconds. Shared with `crate::research`: the report
+/// file keeps its revisions the same way the plan file does.
+pub(crate) fn file_updated_at_ms(path: &Path) -> i64 {
     std::fs::metadata(path)
         .and_then(|meta| meta.modified())
         .ok()
@@ -181,7 +183,7 @@ fn file_updated_at_ms(path: &Path) -> i64 {
 
 /// Count the `<file>.bak.<n>` backups beside `path` — the revision is that
 /// count + 1 (every overwrite takes the next free backup slot).
-fn backup_count(path: &Path) -> u32 {
+pub(crate) fn backup_count(path: &Path) -> u32 {
     let Some(parent) = path.parent() else {
         return 0;
     };
@@ -204,7 +206,7 @@ fn backup_count(path: &Path) -> u32 {
     count
 }
 
-fn next_backup_path(path: &Path) -> Result<PathBuf, String> {
+pub(crate) fn next_backup_path(path: &Path) -> Result<PathBuf, String> {
     let Some(parent) = path.parent() else {
         return Err(format!(
             "Cannot create backup for '{}': missing parent directory",
@@ -228,7 +230,7 @@ fn next_backup_path(path: &Path) -> Result<PathBuf, String> {
 
 /// The text of the newest `<file>.bak.<n>` (the highest `n`), when there is
 /// one — the revision the current plan file replaced.
-fn previous_backup_content(path: &Path) -> Option<String> {
+pub(crate) fn previous_backup_content(path: &Path) -> Option<String> {
     let parent = path.parent()?;
     let name = path.file_name().and_then(|name| name.to_str())?;
     let prefix = format!("{name}.bak.");

@@ -2240,6 +2240,56 @@ fn fork_copies_plan_mode() {
     assert!(!get_session_plan_mode(&conn, "other"));
 }
 
+/// Research mode is the same kind of per-conversation flag in
+/// `session_meta.research_mode`: off by default, independent of plan mode,
+/// and untouched by everything else that updates the meta row.
+#[test]
+fn session_research_mode_defaults_off_and_round_trips() {
+    let conn = open_memory_db().unwrap();
+
+    assert!(!get_session_research_mode(&conn, "s"));
+
+    assert!(set_session_research_mode(&conn, "s", true).unwrap());
+    assert!(get_session_research_mode(&conn, "s"));
+
+    // The two modes are separate columns: research mode never flips plan mode.
+    assert!(!get_session_plan_mode(&conn, "s"));
+
+    conn.execute(
+        "UPDATE session_meta SET title = 'kept', favorite = 1 WHERE session_id = 's'",
+        [],
+    )
+    .unwrap();
+    assert!(!set_session_research_mode(&conn, "s", false).unwrap());
+    assert!(!get_session_research_mode(&conn, "s"));
+    let (title, favorite): (String, i64) = conn
+        .query_row(
+            "SELECT title, favorite FROM session_meta WHERE session_id = 's'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(title, "kept");
+    assert_eq!(favorite, 1);
+
+    assert!(!get_session_research_mode(&conn, "other"));
+}
+
+/// A fork continues the same research conversation: it inherits the switch
+/// (and the report file copy hangs off the same `fork_session` step, outside
+/// SQL).
+#[test]
+fn fork_copies_research_mode() {
+    let conn = open_memory_db().unwrap();
+    set_session_research_mode(&conn, "source", true).unwrap();
+    copy_research_mode(&conn, "source", "fork").unwrap();
+    assert!(get_session_research_mode(&conn, "fork"));
+    assert!(!get_session_plan_mode(&conn, "fork"));
+
+    copy_research_mode(&conn, "plain", "other").unwrap();
+    assert!(!get_session_research_mode(&conn, "other"));
+}
+
 /// The composer `#` sub-workspace is written once and read back untouched by
 /// everything else in the meta row; a fork inherits it.
 #[test]

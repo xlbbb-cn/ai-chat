@@ -60,6 +60,20 @@ might not open.
   (written with `file_actions write`, run by one direct `run_shell` call of a
   script in that folder). Details:
   [`docs/agents/turn-policy.md`](docs/agents/turn-policy.md) → Plan mode.
+- **Built-in features are triggered by built-in slash commands.** A built-in
+  command is `/name` typed as the whole draft (or picked from the `/` popup)
+  and is never sent as a message; commands are listed ahead of the workspace
+  skills and **shadow a skill of the same name** (`src/slashCommands.ts`).
+  There is no composer button for them — `/plan` and `/research` are the first
+  two, with the active mode stated in the composer's status bar. Details:
+  [`docs/agents/turn-policy.md`](docs/agents/turn-policy.md) → Built-in slash
+  commands.
+- **Research mode is not read-only.** While `config.research_mode` is on
+  (per-conversation, `session_meta.research_mode`) the normal tool selection
+  stays and the `research` tool is added; the model writes the whole report
+  file `.data/research/<session_id>.md` with it, and the report overlay
+  (`ResearchReportModal`) reads it back through `get_research`. Details:
+  [`docs/agents/turn-policy.md`](docs/agents/turn-policy.md) → Research mode.
 - **`CHANGELOG.md` is generated, not written.** `scripts/gen-changelog.cjs`
   renders the commits between two tags; put the information in the commit
   message (English subject, Chinese body) and never hand-edit the file.

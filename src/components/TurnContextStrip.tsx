@@ -2,6 +2,8 @@ import { useI18n } from "../i18n";
 import {
   FontAwesomeIcon,
   faFolderOpen,
+  faListCheck,
+  faMagnifyingGlass,
   faRobot,
   faWandMagicSparkles,
 } from "../icons";
@@ -17,6 +19,8 @@ export interface TurnContextStripProps {
   roles: string[];
   /** The `/skill` names the turn invokes. */
   skills: string[];
+  /** The per-conversation mode switched on (`/plan` or `/research`), if any. */
+  mode?: "plan" | "research";
 }
 
 /**
@@ -40,9 +44,28 @@ export function TurnContextStrip({
   subWorkspace,
   roles,
   skills,
+  mode,
 }: TurnContextStripProps) {
   const { t } = useI18n();
   const groups = [
+    // The mode has no composer button: it is switched on with `/plan` or
+    // `/research` and stated here (glyph + the mode's own word).
+    ...(mode
+      ? [
+          {
+            key: "mode",
+            icon: mode === "plan" ? faListCheck : faMagnifyingGlass,
+            label: t("chat.turnMode"),
+            values: [
+              t(
+                mode === "plan"
+                  ? "app.planMode.toggle"
+                  : "app.researchMode.toggle",
+              ),
+            ],
+          },
+        ]
+      : []),
     {
       key: "workspace",
       icon: faFolderOpen,

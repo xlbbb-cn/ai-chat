@@ -60,6 +60,7 @@ mod notify;
 mod open_target;
 mod pdf_mentions;
 mod plan;
+mod research;
 mod platform;
 mod plugins;
 mod process_guard;
@@ -309,6 +310,17 @@ fn ensure_workspace_data_layout(state: &AppState, workspace_dir: &PathBuf) {
             "WARN",
             &format!(
                 "Failed to seed the built-in plan-mode skill in '{}': {err}",
+                workspace::skills_root(workspace_dir).display()
+            ),
+        );
+    }
+    // The built-in `research-mode` skill: same create-only seed, same
+    // compiled-in instructions.
+    if let Err(err) = research::ensure_builtin_skill(workspace_dir) {
+        crate::util::lock_recover(&state.logger).log(
+            "WARN",
+            &format!(
+                "Failed to seed the built-in research-mode skill in '{}': {err}",
                 workspace::skills_root(workspace_dir).display()
             ),
         );
@@ -1764,6 +1776,10 @@ pub fn run() {
             ipc::plan::set_session_plan_mode,
             ipc::plan::get_plan,
             ipc::plan::plan_save_edit,
+            // Research mode (per-conversation research + report file).
+            ipc::research::get_session_research_mode,
+            ipc::research::set_session_research_mode,
+            ipc::research::get_research,
             ipc::chat::get_session_sub_workspace,
 ipc::chat::get_session_embedded_roles,
             ipc::chat::stop_chat_completion,

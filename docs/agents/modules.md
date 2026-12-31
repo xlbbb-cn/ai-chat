@@ -57,6 +57,9 @@ src/                       # React 19 + TS frontend
   utils/planDiffMarks.ts   # paint the diff on the editor DOM (`plan-rt-add` /
                            # `plan-rt-del` / ghost blocks), clear it, and
                            # `normalizeBlockHtml` for the serializer's compare
+  utils/researchReport.ts  # research report dialect parser: title/deck, sections,
+                           # kpi / bars fences, callouts, `## Sources`, citation
+                           # markers, reading time (pure, researchReport.test.ts)
   utils/messageHighlights.ts # `@file`, path, skill and agent mention highlighting
                            # plus local-image hydration (Tauri stat) and the
                            # `data-hydrated` mark the viewer gates on; DOM-free rules
@@ -83,6 +86,10 @@ src/                       # React 19 + TS frontend
                            #   `#folder` / `+agent` / `/skill` choices before the
                            #   first reply, the frozen folder and session roles
                            #   after it; pure, tested in `composerStatus.test.ts`
+  slashCommands.ts         # built-in slash commands (`/plan`, `/research`): the
+                           #   registry, exact-draft match, popup rows ahead of
+                           #   skills, the built-in-shadows-skill rule; pure,
+                           #   tested in `slashCommands.test.ts`
   pacing.ts                # human typing rhythm for streamed reply tokens
                            # (the voice layer's transcript half)
   bubbles.ts               # `¶` → two or three message bubbles in one reply
@@ -114,6 +121,10 @@ src/                       # React 19 + TS frontend
                            # RichMarkdownEditor with the previous-revision diff
                            # paint, submit edit as diff feedback, start
                            # implementation — its own .css),
+                           # ResearchReportModal (research mode's read-only report
+                           # overlay: sticky scrollspy outline, key findings, KPI
+                           # cards, bar charts, callouts, sources with citation
+                           # chips, copy Markdown / print-PDF — its own .css),
                            # RichMarkdownEditor (the shared rich-text editor for
                            # the plan review, the prompt editor modal and the
                            # titlebar Markdown editor: markdown-it render,
@@ -255,6 +266,7 @@ src-tauri/
   src/ipc/                 # thin #[tauri::command] layer, one module per domain
     app.rs config.rs chat.rs evolution.rs history.rs skills.rs
     plan.rs              #   plan mode: get/set_session_plan_mode, get_plan, plan_save_edit
+    research.rs          #   research mode: get/set_session_research_mode, get_research
     import.rs            #   the Skills / Sub Agents import page's two commands
     mcp.rs agents.rs tools.rs workspace.rs update.rs figures.rs notify.rs
     security.rs
@@ -320,6 +332,13 @@ src-tauri/
                            #   body risk line), the fixed tool payload + the `plan` tool,
                            #   the compiled-in skill body and its one-time seed into
                            #   .data/skills/plan-mode/skill.md
+  src/research.rs          # research mode (built-in `research-mode` skill): the
+                           #   conversation's report file (.data/research/<sid>.md,
+                           #   .bak.N revisions via plan's shared helpers), the
+                           #   `research` tool schema + handler and handler-side emit,
+                           #   the compiled-in skill body and its one-time seed into
+                           #   .data/skills/research-mode/skill.md (the mode is not
+                           #   read-only — the normal tool selection stays)
   src/git.rs               # git facts for the titlebar branch mark: `.git/HEAD` read
                            #   directly (worktrees via `gitdir:`), branch list + `git switch`
   src/figures.rs           # assistant figures: `<workspace>/figures/*.png`,

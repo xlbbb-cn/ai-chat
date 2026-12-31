@@ -3748,58 +3748,8 @@ button.rabbit-hop-bunny:focus-visible {
   width: auto;
 }
 
-/* Plan mode's switch. Leads the input row: ahead of the field on the resting
-   single line (the row's own 6px gap to the field, and the field's 6px to the
-   controls group). Once the composer expands, `order` below moves it to the
-   head of the second line, ahead of `.composer-tools`. The same 34px line as
-   the pickers beside it. Quiet at rest; accent ink + soft fill while on — the
-   accent *fill* stays the send button's alone. */
-.composer-plan-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  flex: 0 0 auto;
-  height: 34px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--c-muted);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: color var(--t-dur) var(--t-ease),
-    background-color var(--t-dur) var(--t-ease),
-    border-color var(--t-dur) var(--t-ease);
-}
-
-.composer-plan-toggle:hover {
-  background: var(--c-hover);
-  color: var(--c-text);
-}
-
-.composer-plan-toggle:focus-visible {
-  outline: 1px solid var(--c-accent-text);
-  outline-offset: 1px;
-}
-
-.composer-plan-toggle.active {
-  color: var(--c-accent-text);
-  background: var(--c-accent-soft);
-  border-color: var(--c-accent-text);
-}
-
-@media (max-width: 560px) {
-  .composer-plan-toggle span {
-    display: none;
-  }
-}
-
-/* The expanded composer's second line, after the plan switch: the composer's
-   own grammar as quiet buttons (`@` file, `/` skill, `+` agent). No frame and
+/* The expanded composer's second line: the composer's own grammar as quiet
+   buttons (`@` file, `/` skill, `+` agent). No frame and
    no fill at rest; the accent sits on the trigger character alone, so the row
    still holds exactly one accent *control* — the send button. Below 560px the
    words drop and the glyphs carry the row. */
@@ -3876,11 +3826,8 @@ button.rabbit-hop-bunny:focus-visible {
   border-radius: 0;
 }
 
-/* The plan switch is the row's first DOM child (it leads the resting single
-   line, ahead of the field). In the expanded layout `order` sends it, the
-   tools strip and the controls group behind the full-width textarea, so the
-   second line still reads plan switch → `.composer-tools` → controls. */
-.input-row.composer-multiline .composer-plan-toggle,
+/* In the expanded layout `order` sends the tools strip and the controls group
+   behind the full-width textarea, so they share the second line. */
 .input-row.composer-multiline .composer-tools,
 .input-row.composer-multiline .composer-controls {
   order: 1;

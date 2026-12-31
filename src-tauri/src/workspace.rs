@@ -144,6 +144,15 @@ pub fn plans_root(workspace_dir: &Path) -> PathBuf {
     data_root(workspace_dir).join("plans")
 }
 
+/// Workspace research report files root (`<workspace>/.data/research`).
+///
+/// One Markdown report per conversation in research mode
+/// (`<session_id>.md`, see `crate::research`): session state like the plan,
+/// so it is not part of the workspace backup.
+pub fn research_root(workspace_dir: &Path) -> PathBuf {
+    data_root(workspace_dir).join("research")
+}
+
 /// Workspace skills root (`<workspace>/.data/skills`).
 pub fn skills_root(workspace_dir: &Path) -> PathBuf {
     data_root(workspace_dir).join("skills")
@@ -349,6 +358,7 @@ pub fn ensure_data_layout(workspace_dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(scripts_root(workspace_dir))?;
     std::fs::create_dir_all(tmp_root(workspace_dir))?;
     std::fs::create_dir_all(plans_root(workspace_dir))?;
+    std::fs::create_dir_all(research_root(workspace_dir))?;
     mark_hidden(&root);
     Ok(())
 }

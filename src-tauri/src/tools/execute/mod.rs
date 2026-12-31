@@ -621,6 +621,18 @@ pub async fn execute_tool(
                 crate::plan::handle_plan_tool(app, &args, &workspace_dir, session_id)
             }
         }
+        // Research mode's report writer: the conversation's research report
+        // file, written whole. Outside research mode a replayed or hand-made
+        // call is refused instead of writing a stray file.
+        "research" => {
+            if !config.research_mode || config.plan_mode {
+                "Error: the `research` tool is only available in research mode — turn the \
+                 research mode switch on for this conversation first."
+                    .to_string()
+            } else {
+                crate::research::handle_research_tool(app, &args, &workspace_dir, session_id)
+            }
+        }
         // The way back to this session's own compressed messages: the rows
         // stay in `history`, only the prompt replaced them with a summary.
         "history_recall" => history_recall::handle(app, &args, session_id),

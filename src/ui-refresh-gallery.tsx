@@ -16,7 +16,7 @@ import type { Locale } from "./i18n";
 import { ChatMessage } from "./components/ChatMessage";
 import { Dropdown } from "./components/Dropdown";
 import { ToolCallGroup } from "./components/ToolCallGroup";
-import { FontAwesomeIcon, faArrowUp, faBrain, faListCheck, faStop } from "./icons";
+import { FontAwesomeIcon, faArrowUp, faBrain, faStop } from "./icons";
 import type { GlassEffect, Palette, ThemeMode } from "./types";
 
 const THEMES: ThemeMode[] = ["light", "dark"];
@@ -74,10 +74,6 @@ function ComposerCard({
           busy ? " is-busy" : ""
         }`}
       >
-        <button type="button" className="composer-plan-toggle" aria-pressed={false}>
-          <FontAwesomeIcon icon={faListCheck} aria-hidden="true" />
-          <span>{t("app.planMode.toggle")}</span>
-        </button>
         <div className="composer-frame">
           <textarea
             className="chat-input"

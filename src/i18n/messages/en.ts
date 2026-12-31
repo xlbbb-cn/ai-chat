@@ -274,11 +274,13 @@ const en = {
       unitPart: "{page} / {total} ({unit})",
     },
     slashMention: {
-      title: "Insert skill reference",
-      hint: "↑↓ choose · Enter/Tab insert · Esc close",
+      title: "Slash commands & skill references",
+      hint: "↑↓ choose · Enter/Tab insert or run · Esc close",
       loading: "Loading workspace skills…",
       noMatches: "No skill matches “{query}”.",
       listFailed: "Could not list workspace skills: {error}",
+      modeOn: "{mode} mode on — applies to the next turn",
+      modeOff: "{mode} mode off",
     },
     agentMention: {
       title: "Embed sub-agent role",
@@ -405,8 +407,7 @@ const en = {
 
     planMode: {
       toggle: "Plan",
-      toggleTitle:
-        "Plan mode for this conversation (read-only): the assistant may only read files, memory and todos, and writes the plan file. You review and edit it; it is implemented only after you confirm. A switch only affects the next turn.",
+      commandDescription: "Toggle plan mode (read-only: plan first, implement after you confirm)",
       strip: "Plan · v{revision} · {lines} lines",
       open: "Open plan",
       modalAria: "Plan review",
@@ -447,6 +448,33 @@ const en = {
       streamingLock: "This conversation is still answering — wait until the turn ends.",
       implementPrompt:
         "[Start implementation] The plan is confirmed: {path} (v{revision}). Plan mode is off and the write tools are back — read the plan file as it stands and implement it step by step.",
+    },
+
+    researchMode: {
+      toggle: "Research",
+      commandDescription: "Toggle research mode (writes a research report)",
+      strip: "Research report · v{revision} · {lines} lines",
+      open: "Open research report",
+      modalTitle: "Research report · v{revision}",
+    },
+
+    research: {
+      modalAria: "Research report",
+      close: "Close",
+      contents: "Contents",
+      sources: "Sources",
+      sourcesCount: { one: "{count} source", other: "{count} sources" },
+      minutes: { one: "{count} min read", other: "{count} min read" },
+      copyMarkdown: "Copy Markdown",
+      copyTitle: "Copy the report's Markdown source to the clipboard.",
+      copied: "Markdown copied",
+      copyFailed: "Copy failed",
+      print: "Print / PDF",
+      printTitle: "Export the report as a PDF (A4, light theme).",
+      pdfSaved: "PDF saved",
+      jumpToSource: "Jump to source",
+      openLink: "Open link",
+      citeAria: "Source {n}",
     },
 
     confirm: {
@@ -529,6 +557,7 @@ const en = {
     turnSubWorkspace: "Sub-workspace",
     turnRoles: "Roles",
     turnSkills: "Skills",
+    turnMode: "Mode",
     // The activity panel head (ActivityHead, PATCH v2.18): the two states of
     // the turn plus its summary.
     activityRegion: "Assistant activity",

@@ -337,6 +337,14 @@ fn init_schema(db: &Connection) -> rusqlite::Result<()> {
         "ALTER TABLE session_meta ADD COLUMN plan_mode INTEGER NOT NULL DEFAULT 0",
         [],
     );
+    // Research mode of the conversation: when 1 every turn of this session
+    // carries the built-in `research-mode` skill and the `research` tool
+    // (`crate::research`). Same per-conversation flag as plan mode — it
+    // belongs to one conversation and survives a restart with it.
+    let _ = db.execute(
+        "ALTER TABLE session_meta ADD COLUMN research_mode INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
 
     db.execute(
         "CREATE TABLE IF NOT EXISTS session_summaries (\
@@ -722,6 +730,7 @@ fn verify_schema(db: &Connection) -> rusqlite::Result<()> {
                 "model",
                 "sub_workspace",
                 "plan_mode",
+                "research_mode",
             ],
         ),
         ("agent_missions", &["help_notes", "bus_id"]),

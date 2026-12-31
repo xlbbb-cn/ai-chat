@@ -240,11 +240,13 @@ const zhCN: Messages = {
       unitPart: "第 {page} / {total} 项（{unit}）",
     },
     slashMention: {
-      title: "插入技能引用",
-      hint: "↑↓ 选择 · Enter/Tab 插入 · Esc 关闭",
+      title: "斜杠命令与技能引用",
+      hint: "↑↓ 选择 · Enter/Tab 插入或执行 · Esc 关闭",
       loading: "正在读取工作区技能…",
       noMatches: "没有匹配“{query}”的技能。",
       listFailed: "无法列出工作区技能：{error}",
+      modeOn: "{mode}模式已开启（下一条消息生效）",
+      modeOff: "{mode}模式已关闭",
     },
     agentMention: {
       title: "嵌入子 agent 角色",
@@ -364,8 +366,7 @@ const zhCN: Messages = {
 
     planMode: {
       toggle: "计划",
-      toggleTitle:
-        "本会话的计划模式（只读）：只允许读取文件 / 记忆 / todos，并写出计划文件；你修改后反馈给助手修订，确认后才开始实施。切换只影响下一轮。",
+      commandDescription: "切换计划模式（只读：先出计划，你审阅确认后再实施）",
       strip: "计划 · 第 {revision} 版 · {lines} 行",
       open: "打开计划",
       modalAria: "计划审阅",
@@ -404,6 +405,33 @@ const zhCN: Messages = {
       streamingLock: "本会话仍在回答 —— 等这一轮结束。",
       implementPrompt:
         "[开始实施] 计划已确认：{path}（第 {revision} 版）。计划模式已关闭，写工具已恢复 —— 先读一遍计划文件的最新内容，再按步骤实施。",
+    },
+
+    researchMode: {
+      toggle: "调研",
+      commandDescription: "切换调研模式（用 research 工具写出调研报告）",
+      strip: "调研报告 · 第 {revision} 版 · {lines} 行",
+      open: "打开调研报告",
+      modalTitle: "调研报告 · 第 {revision} 版",
+    },
+
+    research: {
+      modalAria: "调研报告",
+      close: "关闭",
+      contents: "目录",
+      sources: "来源",
+      sourcesCount: "{count} 个来源",
+      minutes: "{count} 分钟阅读",
+      copyMarkdown: "复制 Markdown",
+      copyTitle: "把报告的 Markdown 源文复制到剪贴板。",
+      copied: "已复制 Markdown",
+      copyFailed: "复制失败",
+      print: "打印 / PDF",
+      printTitle: "把报告导出为 PDF（A4，浅色主题）。",
+      pdfSaved: "已保存 PDF",
+      jumpToSource: "跳到来源",
+      openLink: "打开链接",
+      citeAria: "来源 {n}",
     },
 
     confirm: {
@@ -478,6 +506,7 @@ const zhCN: Messages = {
     turnSubWorkspace: "子工作区",
     turnRoles: "角色",
     turnSkills: "技能",
+    turnMode: "模式",
     // 活动面板头（ActivityHead，PATCH v2.18）：进行中 / 结束两态 + 摘要。
     activityRegion: "助手活动",
     activityWorking: "正在思考",

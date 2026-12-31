@@ -696,6 +696,15 @@ pub struct AppConfig {
     /// the source of truth), so a Settings save cannot flip it.
     #[serde(default, skip_serializing)]
     pub plan_mode: bool,
+    /// Research mode (`crate::research`) — a per-conversation, runtime-only
+    /// switch: `chat_completion` copies `session_meta.research_mode` into this
+    /// turn's frozen config, `build_prompt_bundle` then appends the built-in
+    /// `research-mode` skill block and `build_turn_tools` adds the `research`
+    /// tool (the Tools-panel selection itself is unchanged — the mode is not
+    /// read-only). Never serialized to `config.json` (the session table is the
+    /// source of truth), so a Settings save cannot flip it.
+    #[serde(default, skip_serializing)]
+    pub research_mode: bool,
     /// Character cap on the unified diff sent back to the model after the user
     /// edits the plan file (Settings → Advanced). `None` = the built-in
     /// default (12 000); `0` = uncapped. Read through
@@ -938,6 +947,7 @@ impl Default for AppConfig {
             selected_tools: vec![],
             self_evolution_mode: false,
             plan_mode: false,
+            research_mode: false,
             plan_feedback_max_chars: None,
             plan_diff_context_lines: None,
             plugins_enabled: false,
