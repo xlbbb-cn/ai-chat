@@ -46,8 +46,9 @@ src/                       # React 19 + TS frontend
                            # reveal fallback, and the DOM -> link readback;
                            # pure rules, tested in messageLink.test.ts
   utils/planEditorMarkdown.ts # the plan editor's markdown-it instance: no
-                           # highlight.js / KaTeX, links & images stay literal
-                           # markdown text, breaks: false (source-faithful)
+                           # highlight.js / KaTeX, breaks: false (source-faithful);
+                           # link / autolink / image render, destinations stay in
+                           # data-link-href / data-plan-image-src (never an href)
   utils/htmlToMarkdown.ts  # plan editor DOM -> Markdown: the `MdNode` mirror
                            # + pure `renderMdBlock` / `serializePlanBlocks`
                            # (untouched blocks keep their source bytes) + the
@@ -57,6 +58,13 @@ src/                       # React 19 + TS frontend
   utils/planDiffMarks.ts   # paint the diff on the editor DOM (`plan-rt-add` /
                            # `plan-rt-del` / ghost blocks), clear it, and
                            # `normalizeBlockHtml` for the serializer's compare
+  utils/planMermaid.ts     # mermaid block in the plan editor: augment a
+                           # `pre > code.language-mermaid` block (data-plan-mermaid,
+                           # data-mode diagram|source, view child, 源码/预览 toggle),
+                           # draw via mermaidDiagrams.renderMermaidSvg, theme redraw
+  utils/planEditorImages.ts # hydrate a workspace image placeholder in the plan
+                           # editor (chat cache + readWorkspaceImage); a refusal
+                           # becomes .plan-rt-image-missing keeping data-plan-image-src
   utils/researchReport.ts  # research report dialect parser: title/deck, sections,
                            # kpi / bars fences, callouts, `## Sources`, citation
                            # markers, reading time (pure, researchReport.test.ts)

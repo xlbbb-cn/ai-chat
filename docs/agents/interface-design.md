@@ -2362,8 +2362,9 @@ preview: the plan is edited in place as rich text.
   prose rules from `MarkdownPreview.css` (only the left padding is overridden —
   `.plan-rt-doc.md-preview`, 14px); it is a `contentEditable` document rendered
   once by the editor's own markdown-it (`utils/planEditorMarkdown.ts` — no
-  highlight.js, no KaTeX, links and images stay literal markdown). Its focus
-  ring is a 2px `--c-accent-text` inset rule on the left edge.
+  highlight.js, no KaTeX; links, images and `mermaid` fences render — see
+  *Rich text editor: links, images and mermaid*, PATCH v2.21). Its focus ring
+  is a 2px `--c-accent-text` inset rule on the left edge.
 - **Toolbar**: `.plan-rt-toolbar` (hairline bottom border, groups split by a
   1px `--c-border` rule). `.plan-rt-btn` is a 26px quiet button (`--c-muted`
   ink, hover `--c-hover`); a pressed toggle (`aria-pressed="true"` — bold,
@@ -2392,6 +2393,65 @@ preview: the plan is edited in place as rich text.
   while the conversation's turn is streaming: submit and implement are disabled
   then. Esc or a scrim click with unsaved edits arms the close first and says so
   on the same line; the second press discards.
+
+### Rich text editor: links, images and mermaid
+
+The shared editor's markdown-it (`utils/planEditorMarkdown.ts`) renders links,
+images and `mermaid` fences (PATCH v2.21) — it used to disable `link` /
+`autolink` / `image`, leaving them literal text. The DOM never carries a
+Markdown-written `href`: the webview must not navigate on its own, so every
+destination survives in a `data-*` attribute for the serializer instead.
+
+- **`validateLink` accepts everything on purpose.** markdown-it's gate does not
+  leave a refused destination as text — it still builds the token with
+  `href=''` (`rules_inline/image.mjs`), so `[x](javascript:…)` would serialize
+  back as `[x]()` and lose the address. Safety is in the two render rules: no
+  `href` is ever emitted.
+- **Links.** `link_open` renders `<a data-link-href="…">` always; only a
+  destination `parseMessageLink` accepts (`http(s)`, `file:`) gets
+  `class="plan-rt-link message-link"`, `role="link"`, `tabindex="0"` and
+  `data-link-kind` + `data-link-url` / `data-link-path` — the same shape the
+  chat's link readback uses. Ctrl/⌘+click on it calls `openMessageLink` (the
+  document's delegated `onClick`); a plain click just drops the caret in the
+  text. Anything else stays plain-text-coloured
+  (`.plan-rt-doc a:not(.plan-rt-link)`) and unclickable.
+- **Images.** A source on the chat's `SAFE_IMAGE_SRC` list (`http(s)`,
+  `data:image/(png|jpe?g|gif|webp|bmp);base64,`) renders as
+  `<img class="plan-rt-image" src loading="lazy" referrerpolicy="no-referrer">`;
+  a workspace path (`localImageSrc`, a raster extension) renders a placeholder
+  `<img class="plan-rt-image plan-rt-image-local" src="<transparent gif>"
+  data-local-src …>`, which `utils/planEditorImages.ts::hydratePlanImages`
+  swaps for a data URL through the chat's cache and `readWorkspaceImage`. A
+  refusal replaces it with `.plan-rt-image-missing` (alt text visible); any
+  other source is `.plan-rt-image-literal` (alt text visible). All three carry
+  `data-plan-image-src` (+ `data-plan-image-alt`), so the serializer writes
+  `![alt](src)` back even when the picture cannot be shown.
+- **Mermaid.** A fence stays a `<pre><code class="language-mermaid">` block —
+  the serializer's `renderFence` already turns that back into a `mermaid`
+  fence. `utils/planMermaid.ts::augmentMermaidBlocks` (scanning
+  `pre > code.language-mermaid` anywhere in the document) adds
+  `class="plan-rt-mermaid"` + `data-plan-mermaid` + `data-mode="diagram"`, a
+  `<div data-plan-mermaid-view contenteditable="false">` that receives the
+  SVG, and a `.plan-rt-mermaid-toggle` button (`源码` / `预览`) pinned to the
+  block's top-right corner. `mountPlanMermaids` renders each diagram through
+  the exported `mermaidDiagrams.renderMermaidSvg` (same queue, token theme and
+  `pruneMermaidSvg` as a chat card), re-renders on a theme switch via
+  `watchTheme` and unsubscribes with the new `figureCard.unwatchTheme`;
+  clicking the toggle flips `data-mode` to `source`, where the `<code>`
+  becomes editable and the view hides, and back re-renders from the edited
+  source. A failed render shows the error line in `--c-danger` and leaves the
+  source.
+- **Serialization.** `renderInline`: `a` → `[text](dest)` from `data-link-href`;
+  `img` / `span[data-plan-image-src]` → `![alt](dest)`
+  (`markdownDestination` wraps a destination with whitespace or parens in
+  `<…>`). `normalizeBlockHtml` re-syncs the block compare: it removes the
+  mermaid view / toggle, the `plan-rt-mermaid` class + `data-plan-mermaid` +
+  `data-mode` + the code's `contenteditable`, and resets a hydrated local
+  image's `src` to the transparent placeholder (dropping `data-hydrated`) —
+  the snapshot is taken before `augmentMermaidBlocks`, so an untouched block
+  equals it and is written back byte for byte. A block whose local image
+  failed to hydrate serializes from the DOM instead (the missing span writes
+  the same `![alt](src)`).
 
 ### Research report overlay (research mode)
 
@@ -4066,6 +4126,29 @@ rotated (82px), a click opens (82px) and a second folds (20px), re-rendering
 the same calls as `done` folds the open round on its own and re-running them
 opens it again; focus lands on the toggle with the `--c-accent-text` ring.
 
+## PATCH v2.21 — the editor reads links, images and mermaid
+
+User: 「富文本编辑器现在不能解析 mermaid 图以及链接和图片，增加支持」.
+
+- **The editor's markdown-it** (`utils/planEditorMarkdown.ts`) turns `link` /
+  `autolink` / `image` back on; destinations live in `data-link-href` /
+  `data-plan-image-src` (never an `href`), images hydrate through the chat's
+  whitelist + `readWorkspaceImage` (`utils/planEditorImages.ts`), and a
+  `mermaid` fence is drawn by `utils/planMermaid.ts` with a `源码` / `预览`
+  toggle (`data-plan-mermaid` + `data-mode`; the serializer still reads the
+  `code` child through `renderFence`). `normalizeBlockHtml` peels the chrome
+  off the block compare. See *Rich text editor: links, images and mermaid*.
+
+Verified: `node node_modules/typescript/bin/tsc --noEmit` 0; `node
+node_modules/vitest/vitest.mjs run` 37 files / 433 passed; `node
+node_modules/vite/bin/vite.js build` OK; `cargo check --lib --tests` OK;
+render probe (headless Edge over CDP on a `.data/tmp` page served by vite dev
+on 5199): DOM has no `href`, a `javascript:` link is plain text and
+unclickable, the data-URL image loads (`naturalWidth` 120), a missing
+workspace image becomes `.plan-rt-image-missing` with its source kept, the
+mermaid block draws an `<svg>` and re-draws on a theme switch, `源码` /
+`预览` toggles and re-draws from edited source, untouched blocks stay
+byte-identical.
 ## Do's and Don'ts
 
 ### Do

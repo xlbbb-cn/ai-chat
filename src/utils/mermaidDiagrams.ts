@@ -368,6 +368,15 @@ async function renderSource(source: string, theme: DiagramTheme): Promise<string
   return pruneMermaidSvg(svg);
 }
 
+/**
+ * Draw one diagram for a host element — the plan editor's mermaid block
+ * (`utils/planMermaid.ts`): the same queue, token theme and SVG pruning a chat
+ * card goes through, without the card frame.
+ */
+export function renderMermaidSvg(source: string, host: Element): Promise<string> {
+  return enqueue(() => renderSource(source, readTheme(host)));
+}
+
 // ─── Cards ──────────────────────────────────────────────────────────────────
 
 interface DiagramHandle {

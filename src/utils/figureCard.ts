@@ -224,6 +224,11 @@ export function watchTheme(redraw: () => void): void {
   });
 }
 
+/** Drop a callback `watchTheme` registered (an editor that unmounted). */
+export function unwatchTheme(redraw: () => void): void {
+  themeRedraws.delete(redraw);
+}
+
 // ─── Card construction ──────────────────────────────────────────────────────
 
 /** The five nodes a card is made of, before anything is drawn into them. */

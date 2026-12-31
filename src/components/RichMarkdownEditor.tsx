@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -27,6 +28,13 @@ import { splitMarkdownBlocks } from "../utils/markdownBlocks";
 import { planBlockOps } from "../utils/planDiff";
 import { applyDiffMarks, clearDiffMarks } from "../utils/planDiffMarks";
 import { planMd } from "../utils/planEditorMarkdown";
+import { hydratePlanImages } from "../utils/planEditorImages";
+import {
+  augmentMermaidBlocks,
+  mountPlanMermaids,
+  toggleMermaidSource,
+} from "../utils/planMermaid";
+import { messageLinkFrom, openMessageLink } from "../utils/messageLink";
 import "./MarkdownPreview.css";
 import "./RichMarkdownEditor.css";
 
@@ -98,6 +106,8 @@ export function RichMarkdownEditor({
   });
   /** True while the diff paint is still on screen (until the first input). */
   const diffShownRef = useRef(false);
+  /** Stops the mermaid theme watch and in-flight redraws of this mount. */
+  const mermaidDisposeRef = useRef<(() => void) | null>(null);
   const onDiffChangeRef = useRef(onDiffChange);
   onDiffChangeRef.current = onDiffChange;
   const [pressed, setPressed] = useState<Record<string, boolean>>({});
@@ -132,8 +142,24 @@ export function RichMarkdownEditor({
       diffShownRef.current = applied;
       onDiffChangeRef.current?.(applied);
     }
+    // Stage 0: a ```mermaid fence becomes a drawn block and a workspace image
+    // placeholder is filled from the sandbox. Both run *after* the snapshot —
+    // the chrome and the hydrated src are stripped again by
+    // `normalizeBlockHtml`, so an untouched block still compares equal.
+    augmentMermaidBlocks(root);
+    hydratePlanImages(root);
+    mermaidDisposeRef.current?.();
+    mermaidDisposeRef.current = mountPlanMermaids(root);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(
+    () => () => {
+      mermaidDisposeRef.current?.();
+      mermaidDisposeRef.current = null;
+    },
+    [],
+  );
 
   useImperativeHandle(
     ref,
@@ -235,6 +261,27 @@ export function RichMarkdownEditor({
 
   const onDrop = useCallback((event: MouseEvent<HTMLDivElement>) => {
     event.preventDefault();
+  }, []);
+
+  // Delegated clicks inside the editable document: the mermaid source toggle,
+  // and Ctrl/⌘+click on a whitelisted link (`messageLinkFrom` only answers
+  // `.message-link` anchors). The anchor carries no href, so a plain click
+  // just drops the caret into the text — the webview never navigates.
+  const onDocClick = useCallback((event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target as Element | null;
+    const toggle = target?.closest?.(".plan-rt-mermaid-toggle");
+    if (toggle) {
+      event.preventDefault();
+      const pre = toggle.closest("[data-plan-mermaid]");
+      if (pre) toggleMermaidSource(pre);
+      return;
+    }
+    const anchor = target?.closest?.("a.message-link");
+    if (!anchor || !(event.ctrlKey || event.metaKey)) return;
+    const link = messageLinkFrom(event.target);
+    if (!link) return;
+    event.preventDefault();
+    void openMessageLink(link).catch(() => {});
   }, []);
 
   const onKeyDown = useCallback(
@@ -395,6 +442,7 @@ export function RichMarkdownEditor({
         onKeyDown={onKeyDown}
         onKeyUp={refreshPressed}
         onMouseUp={refreshPressed}
+        onClick={onDocClick}
       />
     </div>
   );

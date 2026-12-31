@@ -180,3 +180,89 @@
     padding-left: 8px;
     margin-left: -8px;
 }
+
+/* ── Links and images (`utils/planEditorMarkdown.ts`) ───────────────────────
+   `.md-preview a` (MarkdownPreview.css) already paints every anchor in the
+   accent; in the editor only a whitelisted destination should look like a
+   link. A refused image renders as its alt text, with the same muted tone. */
+
+.plan-rt-link {
+    cursor: pointer;
+}
+
+.plan-rt-doc a:not(.plan-rt-link) {
+    color: inherit;
+    border-bottom: 0;
+}
+
+.plan-rt-doc img.plan-rt-image {
+    display: inline-block;
+    max-width: 100%;
+    height: auto;
+    border-radius: var(--r-sm);
+    border: 0.5px solid var(--c-border-i);
+    vertical-align: middle;
+}
+
+.plan-rt-image-missing,
+.plan-rt-image-literal {
+    color: var(--c-muted);
+    font-style: italic;
+}
+
+/* ── Mermaid blocks (`utils/planMermaid.ts`) ─────────────────────────────────
+   A fenced ```mermaid block keeps its `<pre><code>` (that is what the
+   serializer writes back); the drawn view and the 源码/预览 toggle are chrome
+   inside it. `data-mode` decides which of the two is on screen. */
+
+.plan-rt-mermaid {
+    position: relative;
+}
+
+.plan-rt-mermaid[data-mode="diagram"] > code {
+    display: none;
+}
+
+.plan-rt-mermaid[data-mode="source"] > [data-plan-mermaid-view],
+.plan-rt-mermaid[data-mode="source"] > .plan-rt-mermaid-toggle {
+    display: none;
+}
+
+.plan-rt-mermaid-view {
+    white-space: normal;
+    overflow-x: auto;
+    padding: 6px 4px;
+}
+
+.plan-rt-mermaid-view svg {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+}
+
+.plan-rt-mermaid-view[data-state="error"] {
+    color: var(--c-danger);
+    font-size: 12px;
+}
+
+.plan-rt-mermaid-toggle {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    height: 22px;
+    padding: 0 6px;
+    border: 1px solid var(--c-border-i);
+    border-radius: var(--r-sm);
+    background: var(--c-surface);
+    color: var(--c-muted);
+    font-family: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+    transition: color var(--t-dur) var(--t-ease), background var(--t-dur) var(--t-ease);
+}
+
+.plan-rt-mermaid-toggle:hover {
+    color: var(--c-text);
+    background: var(--c-hover);
+}

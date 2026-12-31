@@ -244,6 +244,11 @@ export function clearDiffMarks(root: HTMLElement): boolean {
   return true;
 }
 
+/** `utils/messageMarkdown.ts`'s 1×1 transparent GIF (same value; kept local so
+ * the serializer does not pull the chat renderer and its CSS into its graph). */
+const TRANSPARENT_PIXEL =
+  "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
 /**
  * The block's markup as if the diff marks had never been painted — the
  * comparison key `serializePlan` uses against the snapshot taken at load, so
@@ -259,6 +264,28 @@ export function normalizeBlockHtml(block: Element): string {
     parent.removeChild(node);
   });
   clone.classList.remove("plan-rt-block-add", "plan-rt-block-changed");
+
+  // Editor-drawn chrome is not content either: the mermaid block's view and
+  // source toggle, the hydrated data URL of a workspace image (`planMermaid.ts`,
+  // `planEditorImages.ts`). Peeled off so an untouched block still compares
+  // equal to its load snapshot and is written back byte for byte.
+  clone
+    .querySelectorAll("[data-plan-mermaid-view], .plan-rt-mermaid-toggle")
+    .forEach((node) => node.remove());
+  if (clone.hasAttribute("data-plan-mermaid")) {
+    clone.removeAttribute("data-plan-mermaid");
+    clone.removeAttribute("data-mode");
+    clone.classList.remove("plan-rt-mermaid");
+    clone
+      .querySelectorAll("code[contenteditable]")
+      .forEach((code) => code.removeAttribute("contenteditable"));
+  }
+  clone.querySelectorAll("img.plan-rt-image-local").forEach((img) => {
+    // The placeholder src the markdown renderer wrote, before hydration.
+    img.setAttribute("src", TRANSPARENT_PIXEL);
+    img.removeAttribute("data-hydrated");
+  });
+
   if (clone.getAttribute("class") === "") clone.removeAttribute("class");
   return clone.outerHTML;
 }

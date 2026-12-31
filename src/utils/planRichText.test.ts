@@ -150,6 +150,40 @@ describe("renderMdBlock", () => {
       ),
     ).toBe("nowafter");
   });
+
+  it("serializes a link from data-link-href and an image from its kept source", () => {
+    const link = mdElement("a", [mdText("docs")], {
+      "data-link-href": "https://example.com/a b",
+      class: "plan-rt-link message-link",
+      "data-link-kind": "web",
+      "data-link-url": "https://example.com/a b",
+    });
+    expect(renderMdBlock(mdElement("p", [link]))).toBe("[docs](<https://example.com/a b>)");
+
+    expect(
+      renderMdBlock(
+        mdElement("p", [
+          mdElement("img", [], {
+            alt: "pic",
+            src: "data:image/png;base64,AAAA",
+            "data-plan-image-src": "data:image/png;base64,AAAA",
+          }),
+        ]),
+      ),
+    ).toBe("![pic](data:image/png;base64,AAAA)");
+
+    // A refused image's alt-text span still writes the image Markdown back.
+    expect(
+      renderMdBlock(
+        mdElement("p", [
+          mdElement("span", [mdText("alt")], {
+            "data-plan-image-src": "figures/a.png",
+            "data-plan-image-alt": "alt",
+          }),
+        ]),
+      ),
+    ).toBe("![alt](figures/a.png)");
+  });
 });
 
 describe("serializePlanBlocks", () => {
@@ -228,12 +262,40 @@ describe("splitMarkdownBlocks", () => {
 describe("createPlanMarkdown", () => {
   const md = createPlanMarkdown();
 
-  it("keeps links, images and math as literal markdown text", () => {
-    const html = md.render("see [docs](https://x) and ![img](a.png) and $x$");
-    expect(html).not.toContain("<a ");
-    expect(html).not.toContain("<img");
-    expect(html).toContain("[docs](https://x)");
-    expect(html).toContain("$x$");
+  it("renders links with data attributes only — never an href", () => {
+    const html = md.render("see [docs](https://example.com/a) and <https://example.org>");
+    expect(html).toContain('data-link-href="https://example.com/a"');
+    expect(html).toContain("plan-rt-link message-link");
+    expect(html).toContain('data-link-kind="web"');
+    expect(html).toContain('data-link-url="https://example.com/a"');
+    expect(html).not.toMatch(/\shref=/);
+    expect(html).toContain('data-link-kind="web"');
+    expect(html).toContain("https://example.org");
+  });
+
+  it("keeps a non-whitelisted destination as plain, unclickable text", () => {
+    const html = md.render("[x](javascript:alert(1))");
+    expect(html).toContain('<a data-link-href="javascript:alert(1)">');
+    expect(html).not.toContain("plan-rt-link");
+    expect(html).not.toMatch(/\shref=/);
+  });
+
+  it("renders safe and workspace images, the rest as alt text with the source kept", () => {
+    const safe = md.render("![a](data:image/png;base64,AAAA)");
+    expect(safe).toContain("<img ");
+    expect(safe).toContain("data-plan-image-src=");
+    expect(safe).toContain("plan-rt-image");
+
+    const local = md.render("![pic](figures/a.png)");
+    expect(local).toContain("plan-rt-image-local");
+    expect(local).toContain('data-local-src="figures/a.png"');
+
+    const refused = md.render("![alt](../secret.exe)");
+    expect(refused).not.toContain("<img");
+    expect(refused).toContain("plan-rt-image-literal");
+    expect(refused).toContain('data-plan-image-src="../secret.exe"');
+
+    expect(md.render("$x$")).toContain("$x$");
   });
 
   it("still renders the formatting a plan uses", () => {

@@ -118,6 +118,17 @@ export function escapeMarkdownText(text: string): string {
     .join("\n");
 }
 
+/**
+ * A link destination for the `[text](dest)` / `![alt](dest)` forms: bare,
+ * unless it carries whitespace or parentheses — then CommonMark's
+ * angle-bracketed destination (`<dest>`) keeps the Markdown parseable.
+ */
+function markdownDestination(url: string): string {
+  if (!/[\s()<>]/.test(url)) return url;
+  const inner = url.replace(/</g, "%3C").replace(/>/g, "%3E");
+  return `<${inner}>`;
+}
+
 function wrapInlineCode(raw: string): string {
   const content = raw.replace(/\u00a0/g, " ").replace(/\n/g, " ");
   if (content === "") return "";
@@ -137,6 +148,9 @@ function renderInline(nodes: MdNode[]): string {
     // skip it by attribute, never by tag — a user's own ~~strike~~ is a `del`
     // too and must survive the round trip.
     if (node.attrs["data-plan-diff"] === "del") continue;
+    // The mermaid block's view and source toggle are editor chrome, not content.
+    if ("data-plan-mermaid-view" in node.attrs) continue;
+    if ((node.attrs.class ?? "").includes("plan-rt-mermaid-toggle")) continue;
     const inner = renderInline(node.children);
     switch (node.tag) {
       case "strong":
@@ -166,14 +180,31 @@ function renderInline(nodes: MdNode[]): string {
         out += "  \n";
         break;
       case "a": {
-        const href = node.attrs.href ?? "";
+        const href = node.attrs["data-link-href"] ?? node.attrs.href ?? "";
         const text = inner.trim();
-        out += href ? `[${text}](${href})` : text;
+        out += href ? `[${text}](${markdownDestination(href)})` : text;
         break;
       }
-      case "img":
-        out += escapeMarkdownText(node.attrs.alt ?? "");
+      case "img": {
+        const src = node.attrs["data-plan-image-src"] ?? node.attrs.src ?? "";
+        const alt = node.attrs.alt ?? "";
+        out += src
+          ? `![${escapeMarkdownText(alt)}](${markdownDestination(src)})`
+          : escapeMarkdownText(alt);
         break;
+      }
+      case "span": {
+        // A refused or missing image stays visible as its alt text, with the
+        // source on the element so the Markdown image is written back.
+        const src = node.attrs["data-plan-image-src"];
+        if (src === undefined) {
+          out += inner;
+          break;
+        }
+        const alt = node.attrs["data-plan-image-alt"] ?? "";
+        out += `![${escapeMarkdownText(alt)}](${markdownDestination(src)})`;
+        break;
+      }
       default:
         out += inner;
     }
