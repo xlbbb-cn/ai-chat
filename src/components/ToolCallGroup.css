@@ -63,6 +63,12 @@
     gap: 2px;
 }
 
+/* A round that carries sub-agent cards: the cards need a hair more air between
+   them than the bare rows do (PATCH v2.21). */
+.tool-rows--agents {
+    gap: 4px;
+}
+
 .tool-row {
     display: flex;
     align-items: flex-start;

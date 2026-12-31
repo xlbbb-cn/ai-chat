@@ -8,7 +8,7 @@
 //! agent's mid-turn injection. Nothing here talks to an external broker.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use rusqlite::OptionalExtension;
 use serde::Serialize;
@@ -27,6 +27,12 @@ use crate::AppState;
 /// Peer id of the planner. Plan task ids are sanitized so they can never
 /// collide with this reserved id (see `parse_task_plan`).
 pub const PLANNER_ID: &str = "planner";
+
+/// Sender id / display name of the user's meeting-room seat (PATCH v2.24). A
+/// synthetic sender: never a registered peer, no inbox, no limits, invisible
+/// to `status()` and `describe_peers()`.
+pub const USER_SENDER_ID: &str = "user";
+pub const USER_SENDER_NAME: &str = "User";
 
 /// Prefix attached to every message injected into a sub-agent session. It must
 /// read as peer coordination, not as a new user request, because some models
@@ -57,6 +63,37 @@ const MAX_ACTIVITY: usize = 200;
 const MAX_TOOL_RESULT_BYTES: usize = 16_000;
 const MAX_SUMMARY_CHARS: usize = 600;
 const MAX_STATUS_ACTIVE_TASKS: usize = 5;
+
+/// Buses alive right now, by bus id, held weakly: the meeting-room composer
+/// reaches the running mission's bus from an IPC command, and the registry
+/// must never keep a finished batch's bus alive. `MissionBus::close` forgets
+/// the entry; a dropped bus simply fails to upgrade.
+static LIVE_BUSES: OnceLock<Mutex<HashMap<String, Weak<MissionBus>>>> = OnceLock::new();
+
+fn live_buses() -> &'static Mutex<HashMap<String, Weak<MissionBus>>> {
+    LIVE_BUSES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Remember a live bus by id right after it is wrapped in an `Arc`.
+pub(crate) fn register_live_bus(bus: &Arc<MissionBus>) {
+    if let Ok(mut map) = live_buses().lock() {
+        map.insert(bus.bus_id().to_string(), Arc::downgrade(bus));
+    }
+}
+
+fn unregister_live_bus(bus_id: &str) {
+    if let Ok(mut map) = live_buses().lock() {
+        map.remove(bus_id);
+    }
+}
+
+/// The running mission's bus for `bus_id`, if that batch is still live.
+pub(crate) fn live_bus(bus_id: &str) -> Option<Arc<MissionBus>> {
+    live_buses()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(bus_id).and_then(Weak::upgrade))
+}
 
 // ─── Public types ─────────────────────────────────────────────────────────────
 
@@ -637,40 +674,48 @@ impl MissionBus {
         target: BusTarget,
         body: &str,
     ) -> Result<PublishedMessage, String> {
-        let text = body.trim().to_string();
-        if text.is_empty() {
-            return Err("message body cannot be empty".to_string());
-        }
-        if text.chars().count() > MAX_BODY_CHARS {
-            return Err(format!(
-                "message body is too long ({} chars, max {MAX_BODY_CHARS})",
-                text.chars().count()
-            ));
-        }
+        let text = validated_body(body)?;
+        let sender = {
+            let inner = self.lock();
+            if inner.closed {
+                return Err("the mission bus is already closed".to_string());
+            }
+            let sender = inner
+                .peers
+                .get(from_id)
+                .map(|peer| peer.peer.clone())
+                .ok_or_else(|| format!("unknown mbus sender '{from_id}'"))?;
+            let limit = if sender.is_planner {
+                PLANNER_MAX_MESSAGES
+            } else {
+                MAX_MESSAGES_PER_PEER
+            };
+            let sent = inner
+                .peers
+                .get(from_id)
+                .map(|peer| peer.sent_count)
+                .unwrap_or(0);
+            if sent >= limit {
+                return Err(format!(
+                    "message limit reached for '{from_id}' ({limit} messages per mission)"
+                ));
+            }
+            sender
+        };
+        self.publish_message(sender, target, text)
+    }
 
+    /// The one routing path for every publish: `publish` (a registered peer)
+    /// and `publish_from_user` (the meeting room's user seat) both land here.
+    fn publish_message(
+        &self,
+        sender: BusPeer,
+        target: BusTarget,
+        text: String,
+    ) -> Result<PublishedMessage, String> {
         let mut inner = self.lock();
         if inner.closed {
             return Err("the mission bus is already closed".to_string());
-        }
-        let sender = inner
-            .peers
-            .get(from_id)
-            .map(|peer| peer.peer.clone())
-            .ok_or_else(|| format!("unknown mbus sender '{from_id}'"))?;
-        let limit = if sender.is_planner {
-            PLANNER_MAX_MESSAGES
-        } else {
-            MAX_MESSAGES_PER_PEER
-        };
-        let sent = inner
-            .peers
-            .get(from_id)
-            .map(|peer| peer.sent_count)
-            .unwrap_or(0);
-        if sent >= limit {
-            return Err(format!(
-                "message limit reached for '{from_id}' ({limit} messages per mission)"
-            ));
         }
         if inner.total_messages >= MAX_MESSAGES_PER_BUS {
             return Err(format!(
@@ -934,6 +979,30 @@ impl MissionBus {
             pair_limits,
             created_at_ms,
         })
+    }
+
+    /// The user's meeting-room post (PATCH v2.24): a topic message from the
+    /// synthetic `user` sender. Routing is a peer's topic post — only peers
+    /// subscribed to the topic and able to receive now get it — without the
+    /// per-peer limit or a `sent_count` (the user holds no inbox and is not a
+    /// peer).
+    pub fn publish_from_user(
+        &self,
+        topic: &str,
+        body: &str,
+    ) -> Result<PublishedMessage, String> {
+        let text = validated_body(body)?;
+        let sender = BusPeer {
+            id: USER_SENDER_ID.to_string(),
+            agent_id: USER_SENDER_ID.to_string(),
+            agent_name: USER_SENDER_NAME.to_string(),
+            description: String::new(),
+            cwd: None,
+            dependencies: Vec::new(),
+            can_receive: false,
+            is_planner: false,
+        };
+        self.publish_message(sender, BusTarget::Topic(topic.to_string()), text)
     }
 
     pub fn take_inbox(&self, peer_id: &str, limit: usize) -> Vec<BusMessage> {
@@ -1214,6 +1283,7 @@ impl MissionBus {
         let mut inner = self.lock();
         inner.closed = true;
         drop(inner);
+        unregister_live_bus(self.bus_id());
         self.notify.notify_waiters();
     }
 
@@ -1516,6 +1586,10 @@ pub(crate) fn prepare_added_task(
             id,
             agent_id: agent_id.to_string(),
             description: description.to_string(),
+            // Sub-tasks (`add_task`) do not carry a target / starting facts yet;
+            // a planner directive that sends them is kept as-is.
+            objective: args["objective"].as_str().unwrap_or("").trim().to_string(),
+            preconditions: args["preconditions"].as_str().unwrap_or("").trim().to_string(),
             context: args["context"].as_str().unwrap_or("").trim().to_string(),
             cwd,
             images,
@@ -1925,6 +1999,36 @@ pub fn publish_and_record(
     }
 
     Ok(message)
+}
+
+/// The user's meeting-room post, published and recorded like any peer message:
+/// the Mission panel replays it and the `agent-mbus-message` event reaches the
+/// UI. Errors (no subscriber, closed bus, size) go straight back to the
+/// composer.
+pub fn publish_from_user_and_record(
+    app: &AppHandle,
+    bus: &MissionBus,
+    topic: &str,
+    body: &str,
+) -> Result<PublishedMessage, String> {
+    let message = bus.publish_from_user(topic, body)?;
+    record_message(app, bus, &message.as_message(), &message.recipients);
+    Ok(message)
+}
+
+/// Trim a message body and enforce the bus limits every publish path shares.
+fn validated_body(body: &str) -> Result<String, String> {
+    let text = body.trim().to_string();
+    if text.is_empty() {
+        return Err("message body cannot be empty".to_string());
+    }
+    if text.chars().count() > MAX_BODY_CHARS {
+        return Err(format!(
+            "message body is too long ({} chars, max {MAX_BODY_CHARS})",
+            text.chars().count()
+        ));
+    }
+    Ok(text)
 }
 
 impl PublishedMessage {
@@ -2384,6 +2488,36 @@ mod tests {
         assert_eq!(published.recipients.len(), 1);
         assert_eq!(published.recipients[0].id, "t2");
         assert_eq!(bus.take_inbox("t2", 8).len(), 1);
+    }
+
+    #[test]
+    fn a_user_room_post_is_a_topic_message_without_a_registered_sender() {
+        let bus = bus();
+        // Nobody subscribed to that channel: the error names the reason.
+        let err = bus
+            .publish_from_user("review", "status?")
+            .expect_err("no subscriber");
+        assert!(err.contains("no peer is currently subscribed"), "{err}");
+
+        // The user is not a peer: not addressable, no inbox.
+        assert!(bus.peer(USER_SENDER_ID).is_none());
+
+        bus.subscribe("t1", &["review".to_string()])
+            .expect("subscribe should succeed");
+        let published = bus
+            .publish_from_user("review", "  please post your findings  ")
+            .expect("user post");
+        assert_eq!(published.from_id, USER_SENDER_ID);
+        assert_eq!(published.from_name, USER_SENDER_NAME);
+        assert_eq!(published.target_kind, "topic");
+        assert_eq!(published.topic, "review");
+        assert_eq!(published.body, "please post your findings");
+        assert_eq!(published.recipients.len(), 1);
+        assert_eq!(published.recipients[0].id, "t1");
+        assert_eq!(bus.take_inbox("t1", 8).len(), 1);
+
+        // Empty bodies are refused like any other publish.
+        assert!(bus.publish_from_user("review", "   ").is_err());
     }
 
     #[test]

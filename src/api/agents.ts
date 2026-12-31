@@ -7,6 +7,7 @@ import type {
   AgentOrchestration,
   AgentMissionSnapshot,
   AgentBusMessage,
+  AgentThreadView,
   CliProbe,
   CloudProbe,
   KeyValue,
@@ -62,6 +63,49 @@ export async function listMissionBusMessages(
   limit = 200,
 ): Promise<AgentBusMessage[]> {
   return invoke("list_mission_bus_messages", { missionId, limit });
+}
+
+/**
+ * One agent's durable thread (PATCH v2.23): the summary and the newest rows of
+ * `agent_thread_messages`, oldest first. Creates nothing — a thread exists
+ * once the agent ran a task.
+ */
+export async function getAgentThread(
+  agentId: string,
+  limit = 200,
+): Promise<AgentThreadView> {
+  return invoke("get_agent_thread", { agentId, limit });
+}
+
+/**
+ * Private chat to one sub-agent (PATCH v2.24): the message becomes a `chat`
+ * row of the agent's thread and a chat turn runs on that thread context. The
+ * call returns as soon as the turn is queued — refresh `getAgentThread` for
+ * the reply. Only `llm` agents hold a thread.
+ */
+export async function sendAgentChat(
+  agentId: string,
+  text: string,
+  sessionId?: string | null,
+): Promise<void> {
+  return invoke("send_agent_chat", {
+    agentId,
+    text,
+    sessionId: sessionId ?? null,
+  });
+}
+
+/**
+ * The meeting room's group post (PATCH v2.24): the user writes to a live
+ * mbus topic as the synthetic `user` sender. Rejects with the bus error when
+ * nobody subscribed to that topic can receive right now.
+ */
+export async function publishRoomMessage(
+  busId: string,
+  topic: string,
+  body: string,
+): Promise<void> {
+  return invoke("publish_room_message", { busId, topic, body });
 }
 
 // ─── Agent probes (Sub Agents panel "Test" buttons) ──────────────────────────

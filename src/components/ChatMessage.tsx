@@ -303,6 +303,15 @@ interface Props {
   /** The call the inspector is showing, marked on its row. */
   inspectedToolCallId?: string | null;
   /**
+   * `agent_name → emoji` from the sub-agent roster: a sub-agent call card's
+   * avatar (`AgentCallCard`). Absent falls back to the robot glyph.
+   */
+  agentEmojis?: Record<string, string>;
+  /** Open one sub-agent task's conversation in the agents panel ("对话"). */
+  onOpenAgentChat?: (taskId: string) => void;
+  /** Open the meeting room of a sub-agent task's mission bus ("会议室"). */
+  onOpenAgentRoom?: (taskId: string, busId: string) => void;
+  /**
    * Live background work for this turn. Only the newest assistant message gets
    * it, so the group is drawn once — between the todo list and the body.
    */
@@ -673,6 +682,9 @@ function ChatMessageRow({
   onCancelBackground,
   onInspectToolCall,
   inspectedToolCallId,
+  agentEmojis,
+  onOpenAgentChat,
+  onOpenAgentRoom,
   backgroundTasks,
   backgroundWaiting,
   subWorkspace,
@@ -1108,6 +1120,9 @@ function ChatMessageRow({
                   onCancelBackground={onCancelBackground}
                   onInspect={onInspectToolCall ? handleInspectToolCall : undefined}
                   inspectedCallId={inspectedToolCallId}
+                  agentEmojis={agentEmojis}
+                  onOpenAgentChat={onOpenAgentChat}
+                  onOpenAgentRoom={onOpenAgentRoom}
                 />
               ),
             },

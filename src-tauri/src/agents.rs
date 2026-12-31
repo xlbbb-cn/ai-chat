@@ -38,6 +38,7 @@ mod helper;
 mod mission;
 mod mode;
 mod planning;
+pub(crate) mod thread;
 
 pub use self::config::*;
 pub(crate) use self::execution::*;
@@ -114,6 +115,10 @@ const PLANNER_CONVERSATION_MAX_BYTES: usize = 400;
 const SNAPSHOT_CONTEXT_MAX_CHARS: usize = 2_000;
 /// Per-task description repeated in every sub-agent mission snapshot.
 const SNAPSHOT_TASK_DESC_MAX_CHARS: usize = 300;
+/// Root task objective repeated in every sub-agent mission snapshot.
+const SNAPSHOT_OBJECTIVE_MAX_CHARS: usize = 300;
+/// Root task preconditions repeated in every sub-agent mission snapshot.
+const SNAPSHOT_PRECONDITIONS_MAX_CHARS: usize = 600;
 /// Tasks rendered in the snapshot; the rest stay reachable via `get_active_tasks`.
 const SNAPSHOT_MAX_TASKS: usize = 30;
 
@@ -124,6 +129,19 @@ pub struct Task {
     pub id: String,
     pub agent_id: String,
     pub description: String,
+    /// The target state of this task and what must be true when it is done
+    /// (acceptance). Never a restatement of `description`; the planner and the
+    /// main agent's `call_subagent` supply it. Empty on plans that predate the
+    /// field — the parser falls back to `description`.
+    #[serde(default)]
+    pub objective: String,
+    /// What is already true / already available when this task starts: the
+    /// artifacts of dependency tasks (`<task-id>/<filename>` under the exchange
+    /// root), decisions and constraints already settled, verified facts from
+    /// the conversation. Anything assumed is marked as an assumption. Empty on
+    /// plans that predate the field.
+    #[serde(default)]
+    pub preconditions: String,
     #[serde(default)]
     pub context: String,
     /// Workspace-relative directory the agent must start in. `None` (or an
@@ -263,7 +281,6 @@ const AGENT_CONTEXT_COMPRESSION_THRESHOLD: f32 = 0.8;
 const AGENT_WORKING_MEMORY_MESSAGES: usize = 60;
 /// Messages kept verbatim after a compression (same as the main chat).
 const AGENT_MIN_RECENT_MESSAGES: usize = 12;
-const AGENT_SUMMARY_MAX_TOKENS: u32 = 768;
 const AGENT_DEFAULT_CONTEXT_WINDOW: usize = 131_072;
 const AGENT_CONTINUE_PROMPT: &str = "Continue autonomously. Re-read the injected mission snapshot and active task list. Use the external task tools to add, update, or complete tasks, and only call mark_mission_accomplished when the mission is truly done.";
 
@@ -674,6 +691,8 @@ pub(crate) fn list_agent_missions(
         agent_id: String,
         bus_id: Option<String>,
         root_task_description: String,
+        root_task_objective: String,
+        root_task_preconditions: String,
         root_task_context: String,
         status: String,
         mission_accomplished: bool,
@@ -695,7 +714,8 @@ pub(crate) fn list_agent_missions(
         let mut stmt = db
             .prepare(
                 "SELECT mission_id, COALESCE(session_id, ''), agent_id, bus_id, \
-                        root_task_description, root_task_context, status, \
+                        root_task_description, root_task_objective, root_task_preconditions, \
+                        root_task_context, status, \
                         mission_accomplished, episodic_summary, final_report, \
                         COALESCE(help_notes, ''), \
                         COALESCE(created_at, ''), COALESCE(updated_at, '') \
@@ -713,14 +733,16 @@ pub(crate) fn list_agent_missions(
                     agent_id: row.get(2)?,
                     bus_id: row.get(3)?,
                     root_task_description: row.get(4)?,
-                    root_task_context: row.get(5)?,
-                    status: row.get(6)?,
-                    mission_accomplished: row.get::<_, i64>(7)? != 0,
-                    episodic_summary: row.get(8)?,
-                    final_report: row.get(9)?,
-                    help_notes: row.get(10)?,
-                    created_at: row.get(11)?,
-                    updated_at: row.get(12)?,
+                    root_task_objective: row.get(5)?,
+                    root_task_preconditions: row.get(6)?,
+                    root_task_context: row.get(7)?,
+                    status: row.get(8)?,
+                    mission_accomplished: row.get::<_, i64>(9)? != 0,
+                    episodic_summary: row.get(10)?,
+                    final_report: row.get(11)?,
+                    help_notes: row.get(12)?,
+                    created_at: row.get(13)?,
+                    updated_at: row.get(14)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -743,6 +765,8 @@ pub(crate) fn list_agent_missions(
                     .unwrap_or_else(|| row.agent_id.clone()),
                 bus_id: row.bus_id,
                 root_task_description: row.root_task_description,
+                root_task_objective: row.root_task_objective,
+                root_task_preconditions: row.root_task_preconditions,
                 root_task_context: row.root_task_context,
                 status: row.status,
                 mission_accomplished: row.mission_accomplished,

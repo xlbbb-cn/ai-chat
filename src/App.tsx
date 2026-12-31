@@ -683,6 +683,21 @@ const SIDEBAR_HIDDEN = { opacity: 0, x: -20, pointerEvents: "none" as const };
  */
 const RIGHT_PANEL_HIDDEN = { opacity: 0, x: 20, pointerEvents: "none" as const };
 
+/**
+ * `agent_name → emoji` lookup for the transcript cards: a sub-agent card draws
+ * the agent's own `emoji` (the same mark the agents panel shows) and falls back
+ * to the robot glyph when the roster knows no emoji for that name.
+ */
+function agentEmojiByName(
+  agents: Array<{ name: string; emoji?: string }>,
+): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const agent of agents) {
+    if (agent.name && agent.emoji) map[agent.name] = agent.emoji;
+  }
+  return map;
+}
+
 export default function App() {
   const { t, setLocale } = useI18n();
   /** Spring physics must be off when the OS asks for reduced motion. */
@@ -1155,6 +1170,27 @@ export default function App() {
    */
   const [autoPlanEnabled, setAutoPlanEnabled] = useState(true);
   const [agentStatuses, setAgentStatuses] = useState<Record<string, AgentStatus>>({});
+  /**
+   * `agent_name → emoji` from the sub-agent roster, kept for the transcript
+   * cards' avatars (see `AgentCallCard`). Refreshed whenever the roster is
+   * re-read, so renaming or editing an agent's emoji reaches the next card.
+   */
+  const [agentEmojis, setAgentEmojis] = useState<Record<string, string>>({});
+  /**
+   * The sub-agent task a transcript card asked to open in the agents panel.
+   * `seq` bumps per click so clicking the same card twice focuses again.
+   */
+  const [agentFocus, setAgentFocus] = useState<{ taskId: string; seq: number } | null>(null);
+  /**
+   * The meeting room a transcript card asked to open (PATCH v2.24): the
+   * mission bus of that card and the task it belongs to. `seq` bumps per click
+   * so the same card re-focuses the room.
+   */
+  const [agentRoom, setAgentRoom] = useState<{
+    taskId: string;
+    busId: string;
+    seq: number;
+  } | null>(null);
   /**
    * Live conversation of each sub-agent task, keyed by task id and rendered in
    * the agents side panel. Captured here because the stream events land here;
@@ -3819,7 +3855,10 @@ export default function App() {
 
   useEffect(() => {
     listSubAgents()
-      .then((agents) => setActiveAgentCount(agents.filter((a) => a.enabled).length))
+      .then((agents) => {
+        setActiveAgentCount(agents.filter((a) => a.enabled).length);
+        setAgentEmojis(agentEmojiByName(agents));
+      })
       .catch(console.error);
     getAgentOrchestration()
       .then((orch) => {
@@ -4062,6 +4101,7 @@ export default function App() {
           status: "running",
           cwd: cwd ?? undefined,
           started_at: Date.now(),
+          bus_id: currentMbusIdRef.current ?? undefined,
         };
         currentToolCallsRef.current = [...currentToolCallsRef.current, entry];
         updateActiveAssistantToolCalls(currentToolCallsRef.current);
@@ -4091,6 +4131,9 @@ export default function App() {
                       : ("done" as const),
                 summary: summary ?? entry.summary,
                 thinking: undefined,
+                elapsed_ms: entry.started_at
+                  ? Math.max(0, Date.now() - entry.started_at)
+                  : undefined,
               }
             : entry
         );
@@ -4112,6 +4155,9 @@ export default function App() {
                 status: "error" as const,
                 error: error ?? undefined,
                 thinking: undefined,
+                elapsed_ms: entry.started_at
+                  ? Math.max(0, Date.now() - entry.started_at)
+                  : undefined,
               }
             : entry
         );
@@ -4315,7 +4361,12 @@ export default function App() {
               mbus: {
                 sent: (entry.mbus?.sent ?? 0) + 1,
                 received: entry.mbus?.received ?? 0,
-                last: { direction: "out" as const, label: targetLabel, body },
+                last: {
+                  direction: "out" as const,
+                  label: targetLabel,
+                  body,
+                  kind: payload.target_kind,
+                },
               },
             };
           }
@@ -4325,7 +4376,12 @@ export default function App() {
               mbus: {
                 sent: entry.mbus?.sent ?? 0,
                 received: (entry.mbus?.received ?? 0) + 1,
-                last: { direction: "in" as const, label: fromLabel, body },
+                last: {
+                  direction: "in" as const,
+                  label: fromLabel,
+                  body,
+                  kind: payload.target_kind,
+                },
               },
             };
           }
@@ -6922,6 +6978,34 @@ export default function App() {
       el?.setSelectionRange(text.length, text.length);
     });
   }
+  /** Re-read the roster's emoji map for the transcript cards' avatars. */
+  function refreshAgentEmojis() {
+    listSubAgents()
+      .then((agents) => setAgentEmojis(agentEmojiByName(agents)))
+      .catch(console.error);
+  }
+  /**
+   * Open the agents side panel on one sub-agent task's conversation — the
+   * transcript card's "对话" action. Functional setters only, so the handler's
+   * identity is stable: `ChatMessage` is memoised and a fresh closure per render
+   * would re-render every card on every streamed token.
+   */
+  const handleOpenAgentChat = useCallback((taskId: string) => {
+    if (!taskId) return;
+    setSidebar((prev) => (prev === "agents" ? prev : "agents"));
+    setAgentFocus((prev) => ({ taskId, seq: (prev?.seq ?? 0) + 1 }));
+  }, []);
+  /**
+   * Open the agents side panel on a sub-agent task's meeting room — the
+   * transcript card's "会议室" action. Stable identity, like the chat handler:
+   * `ChatMessage` is memoised and a fresh closure per render would re-render
+   * every card on every streamed token.
+   */
+  const handleOpenAgentRoom = useCallback((taskId: string, busId: string) => {
+    if (!busId) return;
+    setSidebar((prev) => (prev === "agents" ? prev : "agents"));
+    setAgentRoom((prev) => ({ taskId, busId, seq: (prev?.seq ?? 0) + 1 }));
+  }, []);
   async function handleStartVoice() {
     if (voiceMode || voiceStartingRef.current || !voiceInputEnabled) return;
     voiceStartingRef.current = true;
@@ -8371,7 +8455,10 @@ export default function App() {
               <SidebarPanel>
               <AgentsPanel
                 onClose={closeSidebar}
-                onAgentsChange={(count) => setActiveAgentCount(count)}
+                onAgentsChange={(count) => {
+                  setActiveAgentCount(count);
+                  refreshAgentEmojis();
+                }}
                 useAgentsEnabled={useAgentsEnabled}
                 onToggleUseAgents={setUseAgentsEnabled}
                 autoPlanEnabled={autoPlanEnabled}
@@ -8379,6 +8466,8 @@ export default function App() {
                 agentStatuses={agentStatuses}
                 agentTranscripts={panelAgentTranscripts}
                 onChatWithAgent={handleChatWithAgent}
+                focusTask={agentFocus}
+                roomFocus={agentRoom}
                 sessionId={sessionId}
               />
               </SidebarPanel>
@@ -8621,6 +8710,9 @@ export default function App() {
                 inspectedCallId={
                   inspector?.messageId === m.id ? inspector.callId || null : null
                 }
+                agentEmojis={agentEmojis}
+                onOpenAgentChat={handleOpenAgentChat}
+                onOpenAgentRoom={handleOpenAgentRoom}
                 />
               ) : (
                 // One row failing to render must not blank the transcript, so
@@ -8641,6 +8733,9 @@ export default function App() {
                   inspectedToolCallId={
                     inspector?.messageId === m.id ? inspector.callId || null : null
                   }
+                    agentEmojis={agentEmojis}
+                    onOpenAgentChat={handleOpenAgentChat}
+                    onOpenAgentRoom={handleOpenAgentRoom}
                     onNotice={setError}
                     backgroundTasks={
                       m.role === "assistant" && newest ? backgroundTasks : undefined

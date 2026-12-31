@@ -114,7 +114,7 @@ Every planner-dispatched mission creates an in-process pub/sub bus (`mbus`): the
 8. Allowed tools: check a subset of `file_actions` / `run_shell`; **All** / **None** shortcuts are available.
 9. Save and enable.
 
-The panel only offers those three execution tools; `timer` is always filtered. Every `llm` sub-agent also starts with the **`memory` tool** and the memory scopes are **shared with the main agent**: `session` is keyed by the main chat's `session_id` (main agent + every sibling task), `user` / `repo` live in `<workspace>/.data/memory`, and `evolution` exists in self-evolution mode. The sub-agent prompt tells it to search memory before starting and record one concise conclusion before finishing; it never runs `consolidate`. `cli` / `cloud` agents cannot call app tools, so they receive no memory digest. In **self-evolution mode** a sub-agent additionally receives `file_actions`, because it may evolve skills.
+The panel only offers `file_actions` / `run_shell`; `timer` is always filtered. **A sub-agent has no `memory` tool** (PATCH v2.23, thread isolation): `memory`, `use_skill`, `mcp_self`, `agent_admin` and `timer` are stripped at runtime even when an old config still lists them, and self-evolution mode adds neither tools nor skills content to a sub-agent. `cli` / `cloud` agents cannot call app tools. Every sub-agent owns one durable **thread** (see "Sub-agent threads"), and cross-agent traffic stays on mbus only.
 
 A task's static prompt also carries a **conversation summary** (`MAIN CONVERSATION`, at most 12 entries / 12 KB): the delegating `description` and `context` can be thin, so the summary lets the task read what the user actually asked. It is background only — the task description stays authoritative.
 
@@ -286,6 +286,28 @@ Rules:
 - Every call (and every planner mission) gets an **exchange directory**: `<workspace>/.data/tmp/agents/<session-id>/<batch-id>/` with a `shared/` folder plus one folder per task. The sub-agent's prompt names its own and the shared folder; large working files should be written there instead of being squeezed into the answer, and a dependent task is told to read `<exchange-root>/<task-id>/<file>`. It is a handoff between tasks, not the delivered copy: whatever the user should keep is written into the workspace's project folder (`./<project>/...`) by the main agent. The mission report and the `call_subagent` result list the produced files with sizes, so the main agent can open them with `file_actions`.
 - The exchange area lives in a sub-directory of `.data/tmp`: a plain file directly in `tmp/` expires after a day, sub-directories are never swept, and the whole `tmp/` tree stays out of backups; the session's directory is deleted with the session. `cloud` agents cannot reach the local workspace and return deliverables inline; `llm` and `cli` agents use the folders.
 - The final answer is still written by the main agent; sub-agents never reply to the user directly.
+
+## Sub-agent threads
+
+Every sub-agent (by `agent_id`) owns one **durable thread** in the workspace's `.data/chat.db`, kept across chats and tasks (`agent_threads`, `agent_thread_messages`, `agent_thread_summaries`). It compresses context the way the main agent's session does:
+
+- Task briefs (the four-paragraph brief from the planner / `call_subagent`: description / objective / preconditions / context), the run's assistant messages and tool results, the final answer and delivered mbus messages all append to the thread (`kind`: `task` / `run` / `final` / `mbus`; `chat` is reserved for user chat).
+- Each run replays the thread after the **summary watermark**. At 80% of the context window (or more than 60 messages) the chat's pipeline runs: `compress_prepare` splits → structured summary + acceptance gate → mechanical ledger fallback; the summary lands in `agent_thread_summaries` (`covered_until_id` = last message id folded in), framed by the thread summary shell (no `history_recall` / memory-archive note — a thread has neither).
+- The old per-task `agent_missions.episodic_summary` is no longer written; the snapshot drops its `Episodic memory:` section — the thread summary replaces it.
+- Runs of one agent are **serialized** (a thread lock): two tasks for the same agent in one batch queue.
+- Isolation: no `memory` tool, no skills content, no self-evolution. Cross-agent traffic is still mbus only (tool calls/results land as tool rows; delivered peer messages as `mbus` rows).
+- In the **Agents** panel each agent card has a **Thread** fold-out (expanding calls `get_agent_thread` for the newest 200 rows): the Context summary panel first (when present), then message rows (Task / Chat / mbus message / Reply / Final answer / Tool call / Tool result); with a summary, a "Context compressed · covers up to #<id>" divider sits before the first message past `covered_until_id`. A transcript card's **Chat** button opens this thread too and scrolls to it.
+
+## Meeting room
+
+The **Room** action at the foot of a transcript sub-agent card (`kind === "agent"`) opens the meeting room (a dialog of the agents panel): one mission batch (one `bus_id`) as a room — the seated sub-agents, the group channel and each seat's private thread in one view.
+
+- **Seated** (left column): the room's group channel `#broadcast` first, then one seat per `agent_id` (emoji, name, lamp, mission status — deduped from the `list_agent_missions` rows of that `bus_id`).
+- **Group** (right column): the mbus topic log (`list_mission_bus_messages` filtered to `target_kind === "topic"`); the user's own posts (`from_id: "user"`) carry the accent-soft "you" mark. The room refreshes every 2 s (the Missions monitor's cadence).
+- **Private**: clicking a seat shows that sub-agent's **thread** (the P2 data; the same `AgentThreadLog` the panel's Thread block uses — summary, message rows and the "Context compressed · covers up to #<id>" divider).
+- **Composer** (P4):
+  - Group → `publish_room_message(bus_id, "broadcast", text)`: posts to `#broadcast` (every peer is subscribed to it) as the synthetic `user` sender. Peers subscribed and able to receive get it on their next inbox drain; "no peer is currently subscribed" / bus no longer live errors show under the composer.
+  - Private → `send_agent_chat(agent_id, text, session_id)`: the message becomes a `chat` row of that agent's thread and triggers a private **chat turn** (`run_agent_chat_turn`: the same thread lock, thread window + summary, the agent's own system prompt and isolated tools; no mission tools, no snapshot, no mbus, no MCP; tools run one at a time). The turn is detached — the reply shows on a later 2 s poll and no activity-panel card is created. Only `llm` sub-agents hold a thread and can chat.
 
 ## Mission state and monitor
 

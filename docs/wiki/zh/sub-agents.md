@@ -114,7 +114,7 @@ Rabbit Chat Studio 支持三种运行时：
 8. 可用工具：勾选 `file_actions` / `run_shell` 的子集；有 **全选** / **全不选** 快捷键。
 9. 保存并启用。
 
-面板只提供这三个执行类工具，`timer` 永远被过滤。每个 `llm` 子智能体还默认带 **`memory` 工具**，且记忆作用域与主智能体**共享**：`session` 按主对话的 `session_id` 归属（主智能体 + 所有同级任务），`user` / `repo` 在 `<工作区>/.data/memory`，`evolution` 在自我进化模式下存在。子智能体提示要求它开工前先搜记忆、收工前记一条简明结论；它从不执行 `consolidate`。`cli` / `cloud` 智能体调不了应用工具，因此拿不到记忆摘要。**自我进化模式**下子智能体额外获得 `file_actions`，因为它可能要演进技能。
+面板只提供 `file_actions` / `run_shell` 这两个执行类工具；`timer` 永远被过滤。**子智能体没有 `memory` 工具**（PATCH v2.23，线程隔离）：`memory`、`use_skill`、`mcp_self`、`agent_admin`、`timer` 都在运行时被剔除，哪怕旧配置里还列着；自我进化模式也不会给子智能体追加任何工具或 skills 内容。`cli` / `cloud` 智能体调不了应用工具。每个子智能体有自己的一条持久**线程**（见「子智能体线程」），跨智能体交流只走 mbus。
 
 任务的静态提示里还带一段**主对话摘要**（`MAIN CONVERSATION`，最多 12 条 / 12 KB）：委派时给的 `description` 与 `context` 可能很薄，这段摘要让它看到用户的原话。它只用于理解背景，任务描述仍然是权威的。
 
@@ -282,6 +282,28 @@ choices.0.message.content
 - 每次调用（以及每次规划任务）都有一个**交换目录**：`<工作区>/.data/tmp/agents/<会话 id>/<批次 id>/`，含一个 `shared/` 和每个任务一个目录。子智能体的提示会点明自己的目录与共享目录；大输出应写在这里而不是硬塞进答复，依赖任务则被告知去读 `<交换根>/<任务 id>/<文件>`。它只是任务之间的中转，不是交付副本：要留给用户的东西由主智能体写进工作区的项目目录（`./<项目>/...`）。任务报告与 `call_subagent` 结果会列出产出文件及大小，主智能体可用 `file_actions` 打开。
 - 交换区放在 `.data/tmp` 的子目录里：直接放在 `tmp/` 的普通文件一天后过期，子目录不会被扫到，但整个 `tmp/` 不进配置备份；它随会话一起删除。`cloud` 智能体够不到本地工作区，只能内联返回交付物；`llm` 与 `cli` 使用目录。
 - 最终答复仍由主智能体撰写；子智能体从不直接回复用户。
+
+## 子智能体线程
+
+每个子智能体（按 `agent_id`）在工作区的 `.data/chat.db` 里有一条**持久的线程**，跨对话、跨任务延续（三张表：`agent_threads`、`agent_thread_messages`、`agent_thread_summaries`）。它像主智能体的会话一样做上下文压缩：
+
+- 任务派发（planner / `call_subagent` 的四段式 brief：description / objective / preconditions / context）、执行中的 assistant 消息与工具结果、最终答复、投递进来的 mbus 消息都追加进线程（`kind` 为 `task` / `run` / `final` / `mbus`；`chat` 留给私聊）。
+- 每次运行回放线程里**摘要水位之后**的消息；上下文用量到 80%（或消息数超过 60）时走主智能体同一套压缩管线：`compress_prepare` 切分 → 结构化摘要 + 验收 → 失败回退机械账本；摘要写进 `agent_thread_summaries`（`covered_until_id` = 已并入摘要的最后一条消息 id），摘要消息壳用线程版（不带 `history_recall` / 记忆归档提示——线程两样都没有）。
+- 旧的 `agent_missions.episodic_summary` 不再写入；任务快照去掉 `Episodic memory:` 段——线程摘要取代它。
+- 同一个 agent 的运行**串行**（线程锁）：同批派给同一 agent 的两个任务会排队。
+- 隔离：线程里没有 `memory`、没有 skills 内容、没有自进化；跨 agent 仍只靠 mbus（mbus 调用/结果作为 tool 行、投递进来的 peer 消息作为 `mbus` 行记在线程里）。
+- **子智能体** 面板里，每张智能体卡片下有 **线程** 折叠块（展开时 `get_agent_thread` 拉取最新 200 条）：先「上下文摘要」框（如有），再是消息行（`任务` / `私聊` / `mbus 消息` / `回复` / `最终答复` / `工具调用` / `工具结果`）；有摘要时在 `covered_until_id` 之后的第一条消息前画「上下文已压缩 · 覆盖到 #<id>」分隔。对话卡片上的「对话」按钮会同时打开该智能体的线程并滚到它。
+
+## 会议室
+
+对话流里子智能体卡片（`kind === "agent"`）底部的「会议室」按钮打开**会议室**（agents 面板里的独立弹窗）：一次任务批（一个 mission / `bus_id`）的在座子智能体、群聊频道、各自的私聊线程，都在一个界面里。
+
+- **在座**（左列）：第一项是会议室群聊 `#broadcast`，其下每个 `agent_id` 一席（emoji、名字、状态灯、任务状态——来自本 `bus_id` 的 `list_agent_missions`，同一 agent 跑多任务去重）。
+- **群聊**（右列）：mbus 的 topic 记录（`list_mission_bus_messages` 过滤 `target_kind === "topic"`），`from_id: "user"` 的「你」用强调底色。房间每 2 秒刷新（和任务监视器同节奏）。
+- **私聊**：点一个座位 → 该子智能体的**线程**（P2 数据，`AgentThreadLog` 与面板里的「线程」块同一组件：摘要 + 消息行 + `上下文已压缩 · 覆盖到 #<id>` 分隔）。
+- **发送框**（P4）：
+  - 群聊 → `publish_room_message(bus_id, "broadcast", 文本)`：以合成的 `user` 发送者发到 `#broadcast`（每个 peer 都默认订阅它）。能接收的订阅者在下一次收件箱排空时收到；没人订阅 / 总线已结束会直接把错误显示在输入框下方。
+  - 私聊 → `send_agent_chat(agent_id, 文本, session_id)`：消息作为 `chat` 行写进该 agent 的线程并触发一轮**私聊回合**（`run_agent_chat_turn`：同一把线程锁、线程窗口 + 摘要、agent 自己的 system prompt 与隔离后的工具；无 mission 工具、无快照、无 mbus、无 MCP；工具逐个执行）。回合是后台跑的，回复在之后的 2 秒轮询里出现（不会在活动面板里生成卡片）。仅 `llm` 子智能体有线程、能私聊。
 
 ## 任务状态与监视器
 

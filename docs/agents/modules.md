@@ -159,6 +159,16 @@ src/                       # React 19 + TS frontend
                            # ActivityRail (the activity panel: head, step
                            # rail, state glyph + connector hairline — own
                            # .css),
+                           # AgentCallCard (a sub-agent call as a card: emoji
+                           # mark, name + #index, clock + lamp, brief / live
+                           # line / answer / mbus voice line / actions — own
+                           # .css), StatusMark (a call row's trailing lamp,
+                           # shared by ToolCallGroup and AgentCallCard),
+                           # AgentThreadLog (one sub-agent thread: summary
+                           # panel, message rows, compression divider),
+                           # AgentRoomPanel (the meeting room: seats, mbus
+                           # topic channel, private thread, composer — own
+                           # .css),
                            # InspectorPanel (the right dock: one tool call's
                            # input and output),
                            # TitleBar, Toolbar (with ToolbarMoreMenu, the ⋯
@@ -333,6 +343,11 @@ src-tauri/
     slots.rs               #   process-wide per-agent instance gate for
                            #     `max_per_agent`: mission tasks and parallel
                            #     `call_subagent` calls share the one limit
+    thread.rs              #   per-agent durable thread (agent_threads /
+                           #     agent_thread_messages / agent_thread_summaries):
+                           #     window replay after the summary watermark,
+                           #     chat-pipeline compression, per-agent run lock,
+                           #     private chat turn (send_agent_chat)
   src/skills.rs            # SKILL.md frontmatter parser, list/save/delete,
                            # workspace skill status (.data/skills.status)
   src/repo_import.rs       # import for the Skills / Sub Agents panels, read from the

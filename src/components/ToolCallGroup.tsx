@@ -14,15 +14,17 @@
  * background call still carries its cancel button, and a call with a preview
  * still expands its output in place.
  */
-import type { ToolCallEntry, ToolCallStatus } from "../types";
+import type { ToolCallEntry } from "../types";
 import { memo, useEffect, useState } from "react";
 import { useI18n, type MessageKey, type TranslateVars } from "../i18n";
-import { FontAwesomeIcon, faBan, faTriangleExclamation } from "../icons";
+import { FontAwesomeIcon } from "../icons";
 import { isActiveStatus, toolKind, toolKindLabelKey } from "../toolKinds";
 import { formatBytes, formatDuration } from "../utils/format";
 import { stripAnsi } from "../utils/ansi";
 import { ActivityRail, type ActivityState } from "./ActivityRail";
 import { AnsiText } from "./AnsiText";
+import { AgentCallCard } from "./AgentCallCard";
+import { StatusMark } from "./StatusMark";
 import "./ToolCallGroup.css";
 
 type Translate = (key: MessageKey, vars?: TranslateVars) => string;
@@ -47,53 +49,12 @@ interface Props {
   onInspect?: (entry: ToolCallEntry) => void;
   /** The call the inspector is showing, marked on its row. */
   inspectedCallId?: string | null;
-}
-
-/**
- * Trailing mark: how far the call got, or why it stopped short — a traffic
- * light, one lamp per state.
- *
- * Dots describe the process (queued, waiting, running, skipped) and nothing at
- * all is drawn for `done` — success stays the quiet default. A glyph states a
- * reason instead (`blocked`, `cancelled`): those rows must not be mistaken for
- * a failure, which is the red dot and is kept for a call that really broke.
- *
- * The running light is the green lamp, and it blinks because it is the one
- * state that is still *working*: a fast blink while a tool executes, a slower
- * one while the model is still reasoning behind the row. Inside a row it is
- * the only moving ink, so "something is happening here" is one glance away.
- */
-function StatusMark({
-  status,
-  thinking = false,
-  t,
-}: {
-  status: ToolCallStatus;
-  thinking?: boolean;
-  t: Translate;
-}) {
-  if (status === "done") return null;
-  if (status === "blocked" || status === "cancelled") {
-    return (
-      <span
-        className={`tool-call-state tool-call-state--${status}`}
-        title={t(`toolGroup.state.${status}`)}
-      >
-        <FontAwesomeIcon icon={status === "blocked" ? faTriangleExclamation : faBan} />
-      </span>
-    );
-  }
-  if (status === "running") {
-    return (
-      <span
-        className={`tool-call-light tool-call-light--running${
-          thinking ? " tool-call-light--thinking" : ""
-        }`}
-        aria-hidden="true"
-      />
-    );
-  }
-  return <span className={`tool-call-light tool-call-light--${status}`} aria-hidden="true" />;
+  /** `agent_name → emoji` for the sub-agent call cards' avatars. */
+  agentEmojis?: Record<string, string>;
+  /** Open a sub-agent task's conversation in the agents panel ("对话"). */
+  onOpenAgentChat?: (taskId: string) => void;
+  /** Open the meeting room of a sub-agent task's mission bus ("会议室"). */
+  onOpenAgentRoom?: (taskId: string, busId: string) => void;
 }
 
 /**
@@ -235,6 +196,9 @@ function ToolCallGroupRow({
   onCancelBackground,
   onInspect,
   inspectedCallId,
+  agentEmojis,
+  onOpenAgentChat,
+  onOpenAgentRoom,
 }: Props) {
   const { t } = useI18n();
   const entries = toolCalls ?? [];
@@ -267,6 +231,8 @@ function ToolCallGroupRow({
   const blockedCount = entries.filter((e) => e.status === "blocked").length;
   const cancelledCount = entries.filter((e) => e.status === "cancelled").length;
   const skippedCount = entries.filter((e) => e.status === "skipped").length;
+  /** Sub-agent rows draw as cards (PATCH v2.21) and need a slightly wider gap. */
+  const hasAgentCards = entries.some((entry) => entry.kind === "agent");
   /**
    * The call's live / result line.
    *
@@ -402,9 +368,25 @@ function ToolCallGroupRow({
           </span>
         </button>
         {open && (
-          <ul className="tool-rows">
+          <ul className={`tool-rows${hasAgentCards ? " tool-rows--agents" : ""}`}>
             {entries.map((entry, index) => {
               const inspected = inspectedCallId === entry.task_id;
+              // A sub-agent call is a card of its own — the seat the agent
+              // holds while it works (PATCH v2.21), not a tool row.
+              if (entry.kind === "agent") {
+                return (
+                  <AgentCallCard
+                    key={entry.task_id || `agent-${index}`}
+                    entry={entry}
+                    now={now}
+                    emoji={agentEmojis?.[entry.agent_name]}
+                    inspected={inspected}
+                    onInspect={onInspect}
+                    onOpenChat={onOpenAgentChat}
+                    onOpenRoom={onOpenAgentRoom}
+                  />
+                );
+              }
               // A digest stub has no id yet (the real list is one fetch away,
               // `loadRowToolCalls`): there is nothing to inspect until it
               // arrives, so the row stays plain text.

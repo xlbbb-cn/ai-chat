@@ -330,3 +330,45 @@ export interface AgentMissionSnapshot {
   updated_at: string;
 }
 
+/** One persisted message of a sub-agent thread (`get_agent_thread`). */
+export interface AgentThreadMessage {
+  id: number;
+  role: "system" | "user" | "assistant" | "tool" | string;
+  /** `chat` user message · `task` dispatched brief · `run` execution · `final` hand-off · `mbus` peer message */
+  kind: "chat" | "task" | "run" | "final" | "mbus" | string;
+  /** The OpenAI message object exactly as it went to the model. */
+  message: {
+    role?: string;
+    content?: string | null | Array<{ type?: string; text?: string }>;
+    tool_calls?: Array<{
+      id?: string;
+      type?: string;
+      function?: { name?: string; arguments?: string };
+    }>;
+    tool_call_id?: string;
+    reasoning_content?: string;
+    [key: string]: unknown;
+  };
+  meta: string;
+  created_at: string;
+}
+
+/** The thread's compressed past: the summary and the id it covers up to. */
+export interface AgentThreadSummary {
+  summary: string;
+  covered_until_id: number;
+  boundary_text: string;
+  updated_at: string;
+}
+
+/** `get_agent_thread`: one agent's durable thread (PATCH v2.23). */
+export interface AgentThreadView {
+  agent_id: string;
+  agent_name: string;
+  summary: AgentThreadSummary | null;
+  /** Newest messages, oldest first (a window of the whole thread). */
+  messages: AgentThreadMessage[];
+  /** Rows in the whole thread. */
+  total: number;
+}
+

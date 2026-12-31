@@ -180,7 +180,7 @@ fn v2_config_adopts_smart_selection_once() {
     .expect("config parses");
     normalize_config(&mut config);
     assert!(config.orchestration.auto_configure);
-    assert_eq!(config.version, 6);
+    assert_eq!(config.version, 7);
 
     // … while a v3 file keeps whatever the user chose.
     let mut config: AgentsConfig = serde_json::from_str(
@@ -248,11 +248,13 @@ fn v3_config_migrates_the_old_iteration_default_once() {
 
     assert_eq!(config.agents[0].max_iterations, 0);
     assert_eq!(config.agents[1].max_iterations, 25);
-    assert_eq!(config.version, 6);
+    assert_eq!(config.version, 7);
 }
 
 #[test]
-fn v4_config_adds_shared_memory_to_llm_agents_once() {
+fn sub_agent_configs_drop_the_shared_memory_tool() {
+    // v4 config: v5 adds `memory` once and v7 removes it again — a sub-agent
+    // thread is isolated (PATCH v2.23) and holds no memory tool at all.
     let mut config: AgentsConfig = serde_json::from_str(
         r#"{"version":4,"agents":[
             {"id":"llm","agent_type":"llm","allowed_tools":["file_actions"]},
@@ -262,20 +264,24 @@ fn v4_config_adds_shared_memory_to_llm_agents_once() {
     .expect("config parses");
     normalize_config(&mut config);
 
-    assert!(config.agents[0]
+    assert!(!config.agents[0]
         .allowed_tools
         .iter()
         .any(|tool| tool == "memory"));
+    assert!(config.agents[0]
+        .allowed_tools
+        .iter()
+        .any(|tool| tool == "file_actions"));
     assert!(!config.agents[1]
         .allowed_tools
         .iter()
         .any(|tool| tool == "memory"));
-    assert_eq!(config.version, 6);
+    assert_eq!(config.version, 7);
 
-    // A v5 file keeps a deliberate opt-out.
+    // A v5 file that listed `memory` (v5 added it by default) loses it too.
     let mut config: AgentsConfig = serde_json::from_str(
         r#"{"version":5,"agents":[
-            {"id":"llm","agent_type":"llm","allowed_tools":["file_actions"]}
+            {"id":"llm","agent_type":"llm","allowed_tools":["file_actions","memory"]}
         ]}"#,
     )
     .expect("config parses");
@@ -333,13 +339,42 @@ fn expect_mission(decision: PlanDecision) -> TaskPlan {
 #[test]
 fn plan_parser_strips_fences_and_preamble() {
     let raw = "Here is the plan you asked for:\n```json\n{\"tasks\":[{\"id\":\"t1\",\
-               \"agent_id\":\"a\",\"description\":\"do it\"}],\"execution_mode\":\"parallel\"}\n```\nEnjoy!";
+               \"agent_id\":\"a\",\"description\":\"do it\",\"objective\":\"it is done when the file exists\",\
+               \"preconditions\":\"none — starting from the conversation\"}],\
+               \"execution_mode\":\"parallel\"}\n```\nEnjoy!";
     let (decision, issues) = parse_task_plan(raw, &roster_ids(&["a"])).expect("plan parses");
     let plan = expect_mission(decision);
     assert_eq!(plan.tasks.len(), 1);
     assert_eq!(plan.tasks[0].id, "t1");
     assert_eq!(plan.execution_mode, "parallel");
     assert!(issues.is_empty(), "unexpected issues: {issues:?}");
+}
+
+#[test]
+fn plan_parser_trims_and_reports_missing_objective_and_preconditions() {
+    // A task without an objective falls back to its description and reports the
+    // gap; a task without preconditions reports it too — neither task is dropped.
+    // Both fields are trimmed (a planner wraps them in newlines now and then).
+    let raw = r#"{"tasks":[
+        {"id":"t1","agent_id":"a","description":"do it"},
+        {"id":"t2","agent_id":"a","description":"do more","objective":"  done when the file exists  ","preconditions":"  none — starting from the conversation  "}
+    ],"execution_mode":"parallel"}"#;
+    let (decision, issues) = parse_task_plan(raw, &roster_ids(&["a"])).expect("plan parses");
+    let plan = expect_mission(decision);
+    assert_eq!(plan.tasks.len(), 2);
+    assert_eq!(plan.tasks[0].objective, "do it");
+    assert_eq!(plan.tasks[1].objective, "done when the file exists");
+    assert_eq!(
+        plan.tasks[1].preconditions,
+        "none — starting from the conversation"
+    );
+    assert!(issues
+        .iter()
+        .any(|issue| issue.contains("task 't1': empty objective, fell back to description")));
+    assert!(issues
+        .iter()
+        .any(|issue| issue.contains("task 't1': empty preconditions")));
+    assert!(!issues.iter().any(|issue| issue.contains("task 't2'")));
 }
 
 #[test]
@@ -529,6 +564,8 @@ fn task_result_skipped_carries_reason() {
         id: "t1".to_string(),
         agent_id: "a".to_string(),
         description: "x".to_string(),
+        objective: "x is done".to_string(),
+        preconditions: String::new(),
         context: String::new(),
         cwd: None,
         images: Vec::new(),
@@ -647,8 +684,9 @@ fn mission_snapshot_clips_pathological_task_lists() {
     let mission = MissionStateSnapshot {
         mission_id: "m1".to_string(),
         root_task_description: "root".to_string(),
+        root_task_objective: "root objective".to_string(),
+        root_task_preconditions: String::new(),
         root_task_context: "c".repeat(10_000),
-        episodic_summary: String::new(),
         mission_accomplished: false,
         final_report: String::new(),
         active_tasks: Vec::new(),
@@ -659,6 +697,188 @@ fn mission_snapshot_clips_pathological_task_lists() {
         "snapshot not clipped: {} chars",
         prompt.chars().count()
     );
+}
+
+#[test]
+fn mission_snapshot_states_the_objective_and_preconditions() {
+    let mission = MissionStateSnapshot {
+        mission_id: "m1".to_string(),
+        root_task_description: "review the patch".to_string(),
+        root_task_objective: "the review is written and names the three risks".to_string(),
+        root_task_preconditions: "t1/report.md exists; the suite passes".to_string(),
+        root_task_context: "ctx".to_string(),
+        mission_accomplished: false,
+        final_report: String::new(),
+        active_tasks: Vec::new(),
+    };
+    let prompt = build_mission_snapshot_prompt(&mission);
+    assert!(
+        prompt.contains("Objective (authoritative): the review is written and names the three risks")
+    );
+    assert!(prompt.contains("Preconditions: t1/report.md exists; the suite passes"));
+}
+
+#[test]
+fn mission_state_roundtrips_objective_and_preconditions() {
+    let db = crate::db::open_memory_db().expect("memory db");
+    let agent = llm_agent("a", "Agent A");
+    let task = Task {
+        id: "t7".to_string(),
+        agent_id: "a".to_string(),
+        description: "review the patch".to_string(),
+        objective: "the review is written and names the three risks".to_string(),
+        preconditions: "t1/report.md exists; the suite passes".to_string(),
+        context: "ctx".to_string(),
+        cwd: None,
+        images: Vec::new(),
+        params: serde_json::Map::new(),
+        dependencies: Vec::new(),
+    };
+    initialize_mission_state(&db, "s1", &agent, &task, None).expect("mission init");
+    let snapshot = load_mission_state(&db, "t7").expect("mission loads");
+    assert_eq!(snapshot.root_task_description, "review the patch");
+    assert_eq!(
+        snapshot.root_task_objective,
+        "the review is written and names the three risks"
+    );
+    assert_eq!(
+        snapshot.root_task_preconditions,
+        "t1/report.md exists; the suite passes"
+    );
+}
+
+// ─── P2: the per-agent thread (PATCH v2.23) ──────────────────────────────────
+
+#[test]
+fn agent_thread_roundtrips_messages_and_the_summary_watermark() {
+    let db = crate::db::open_memory_db().expect("memory db");
+    let agent = llm_agent("reviewer", "Reviewer");
+    super::thread::ensure_thread(&db, &agent).expect("thread row");
+
+    let brief = json!({ "role": "user", "content": "Execute this mission.\nPrimary task: review" });
+    let brief_id = super::thread::append_thread_message(
+        &db,
+        &agent.id,
+        "user",
+        "task",
+        &brief,
+        Some(&json!({ "task_id": "t1", "session_id": "s1" })),
+    )
+    .expect("append brief");
+    let run_id = super::thread::append_thread_message(
+        &db,
+        &agent.id,
+        "assistant",
+        "run",
+        &json!({ "role": "assistant", "content": null, "tool_calls": [{
+            "id": "call_1", "type": "function",
+            "function": { "name": "file_actions", "arguments": "{}" }
+        }] }),
+        None,
+    )
+    .expect("append run");
+
+    // Before any summary the window is the whole thread, oldest first, and the
+    // message object round-trips verbatim (tool_calls included).
+    let window = super::thread::load_thread_window(&db, &agent.id, 0).expect("window");
+    assert_eq!(window.len(), 2);
+    assert_eq!(window[0].id, brief_id);
+    assert_eq!(window[0].kind, "task");
+    assert_eq!(window[1].id, run_id);
+    assert!(window[1].message["tool_calls"].is_array());
+
+    // The watermark is an id, not a count: folding everything up to `brief_id`
+    // leaves only the messages after it.
+    super::thread::save_thread_summary(&db, &agent.id, "1. Completed Work\n…", brief_id, "anchor")
+        .expect("summary");
+    let summary = super::thread::load_thread_summary(&db, &agent.id)
+        .expect("load summary")
+        .expect("summary row");
+    assert_eq!(summary.covered_until_id, brief_id);
+    assert_eq!(summary.boundary_text, "anchor");
+    let after = super::thread::load_thread_window(&db, &agent.id, summary.covered_until_id)
+        .expect("window after watermark");
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].id, run_id);
+
+    // The UI view hands the summary, the newest messages and the total.
+    let view = super::thread::load_thread_view(&db, &agent.id, 10).expect("view");
+    assert_eq!(view.agent_name, "Reviewer");
+    assert_eq!(view.total, 2);
+    assert_eq!(view.messages.len(), 2);
+    assert_eq!(
+        view.summary.as_ref().map(|row| row.covered_until_id),
+        Some(brief_id)
+    );
+}
+
+#[test]
+fn thread_request_puts_the_summary_ahead_of_the_window_and_the_snapshot_last() {
+    let summary = super::thread::ThreadSummary {
+        summary: "1. Completed Work\n- reviewed the patch".to_string(),
+        covered_until_id: 7,
+        boundary_text: String::new(),
+        updated_at: String::new(),
+    };
+    let window = vec![json!({ "role": "user", "content": "follow-up task" })];
+    let messages = super::thread::build_thread_agent_messages(
+        "STATIC SYSTEM",
+        Some(&summary),
+        &window,
+        "MISSION SNAPSHOT",
+    );
+    assert_eq!(messages.len(), 4);
+    assert_eq!(messages[0]["role"], "system");
+    assert_eq!(messages[0]["content"], "STATIC SYSTEM");
+    // The summary is a user-role message with the chat's summary marker and
+    // continuation framing — and no verify note pointing at tools a sub-agent
+    // does not have (`history_recall`, the session memory archive).
+    assert_eq!(messages[1]["role"], "user");
+    let summary_text = messages[1]["content"].as_str().expect("summary text");
+    assert!(summary_text.starts_with("INTERNAL CONTEXT - SESSION SUMMARY"));
+    assert!(summary_text.contains("This session is being continued"));
+    assert!(summary_text.contains("reviewed the patch"));
+    assert!(!summary_text.contains("history_recall"));
+    // No summary row: the window starts right after the system prompt.
+    let without_summary = super::thread::build_thread_agent_messages(
+        "STATIC SYSTEM",
+        None,
+        &window,
+        "MISSION SNAPSHOT",
+    );
+    assert_eq!(without_summary.len(), 3);
+    assert_eq!(without_summary[1]["content"], "follow-up task");
+    assert_eq!(without_summary.last().unwrap()["content"], "MISSION SNAPSHOT");
+    assert_eq!(messages.last().unwrap()["content"], "MISSION SNAPSHOT");
+}
+
+#[test]
+fn a_sub_agent_holds_no_memory_skill_or_evolution_tool_or_prompt() {
+    let mut agent = llm_agent("reviewer", "Reviewer");
+    // An old config still lists `memory` and the evolved tool ids.
+    agent.allowed_tools = vec![
+        "file_actions".to_string(),
+        "memory".to_string(),
+        "use_skill".to_string(),
+        "mcp_self".to_string(),
+        "agent_admin".to_string(),
+        "timer".to_string(),
+        "run_shell".to_string(),
+    ];
+    assert_eq!(
+        sub_agent_tool_ids(&agent),
+        vec!["file_actions".to_string(), "run_shell".to_string()]
+    );
+
+    // The static prompt carries the agent's own prompt and the execution
+    // rules — no self-evolution / shared-memory / skills block.
+    agent.system_prompt = "You review patches.".to_string();
+    let prompt = build_agent_static_system_prompt(&agent, "");
+    assert!(prompt.contains("You review patches."));
+    assert!(!prompt.contains("SHARED MEMORY"));
+    assert!(!prompt.contains("SELF-EVOLUTION"));
+    assert!(!prompt.contains("skills"));
+    assert!(!prompt.contains("memory"));
 }
 
 fn temp_agents_dir(label: &str) -> std::path::PathBuf {
@@ -726,7 +946,7 @@ fn saving_config_keeps_only_runtime_config_for_file_backed_agents() {
     let saved: Value =
         serde_json::from_str(&std::fs::read_to_string(&path).expect("read config"))
             .expect("json");
-    assert_eq!(saved["version"], 6);
+    assert_eq!(saved["version"], 7);
     let agents = saved["agents"].as_array().expect("agents array");
     assert_eq!(agents.len(), 2, "virtual agents are never persisted");
 
@@ -846,7 +1066,7 @@ fn configured_load_migrates_inline_prompts_and_panel_reads_the_index() {
     assert_eq!(library.emoji.as_deref(), Some("📚"));
     assert_eq!(
         library.allowed_tools,
-        vec!["file_actions".to_string(), "memory".to_string()]
+        vec!["file_actions".to_string()]
     );
     assert!(!library.enable_mcp);
 
@@ -875,6 +1095,8 @@ fn plan_task(id: &str, dependencies: &[&str]) -> Task {
         id: id.to_string(),
         agent_id: "a".to_string(),
         description: "x".to_string(),
+        objective: String::new(),
+        preconditions: String::new(),
         context: String::new(),
         cwd: None,
         images: Vec::new(),

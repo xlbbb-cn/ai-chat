@@ -467,6 +467,27 @@
     font-style: italic;
 }
 
+/* The thread summary covers every row up to the watermark; this marker sits
+   at the cut where the verbatim window begins (PATCH v2.23). */
+.agent-thread-mark {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 2px 0;
+    font-size: 10px;
+    line-height: 14px;
+    letter-spacing: 0.03em;
+    color: var(--c-placeholder);
+}
+
+.agent-thread-mark::before,
+.agent-thread-mark::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--c-border);
+}
+
 .agent-conversation-caret {
     width: 6px;
     height: 11px;

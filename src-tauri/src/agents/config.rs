@@ -320,7 +320,10 @@ pub struct AgentsConfig {
     /// Schema version. Version 2 moved `llm` agent definitions to
     /// `<app_data>/agents/**/*.md`; v3 turned smart selection on by default;
     /// v4 made `max_iterations` unlimited by default; v5 enabled the shared
-    /// `memory` tool for every `llm` sub-agent. This file is configuration only.
+    /// `memory` tool for every `llm` sub-agent; v6 folded `run_cmd` into
+    /// `run_shell`; v7 removes `memory` again — a sub-agent thread is isolated
+    /// (PATCH v2.23) and holds no shared memory tool. This file is
+    /// configuration only.
     #[serde(default = "default_config_version")]
     pub version: u32,
     #[serde(default)]
@@ -334,7 +337,7 @@ pub struct AgentsConfig {
 }
 
 pub(crate) fn default_config_version() -> u32 {
-    6
+    7
 }
 
 impl Default for AgentsConfig {
@@ -418,6 +421,17 @@ pub fn normalize_config(config: &mut AgentsConfig) {
             });
         }
         config.version = 6;
+    }
+
+    // v7: sub-agents are isolated (PATCH v2.23) — a thread is the agent's own
+    // context and there is no shared `memory` tool any more (the runtime
+    // filters it out regardless, whatever a config lists). Drop it from saved
+    // agents so the panel and the runtime agree.
+    if config.version < 7 {
+        for agent in &mut config.agents {
+            agent.allowed_tools.retain(|tool| tool != "memory");
+        }
+        config.version = 7;
     }
 
     for agent in &mut config.agents {

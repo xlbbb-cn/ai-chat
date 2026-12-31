@@ -4149,6 +4149,152 @@ workspace image becomes `.plan-rt-image-missing` with its source kept, the
 mermaid block draws an `<svg>` and re-draws on a theme switch, `源码` /
 `预览` toggles and re-draws from edited source, untouched blocks stay
 byte-identical.
+
+## PATCH v2.22 — a sub-agent call is a card, not a tool row
+
+User: 「重新设计 子agent调用的时候，UI card 显示样式，参考 aisdkagents agent-list」
+and 「后面要做类似会议室的能力（可以单独和每个子agent对话，子agent也可以群聊
+【使用mbus实现】）」.
+
+- **A `kind === "agent"` entry is an `AgentCallCard`** (`AgentCallCard.tsx` +
+  `AgentCallCard.css`): `ToolCallGroup` branches in `entries.map` before the
+  tool row, adds `tool-rows--agents` (4px gap) and takes two new props —
+  `agentEmojis` (a `name → emoji` map from the roster; the robot glyph in
+  `--c-kind-agent` when the name is unknown) and `onOpenAgentChat`.
+- **Anatomy**: 26px mark (`--c-surface-2` box, emoji at 14px or the glyph);
+  name 13px/500; `#index` in the shared `.card-count` (18px stated height — it
+  never re-inherits the 22px title line); the clock (`now - started_at`) pushed
+  right, then the lamp; the brief 12px `--c-muted` (plus a mono `in cwd`); the
+  live line while running (`activity` or `toolGroup.waitingOutput`; `waiting`
+  states itself) with `思考 N 字` at the right; the answer (`summary`, two-line
+  clamp); an error block in `--c-danger`; the **voice line** (11px: arrow ←/→,
+  the channel label in `--c-body` 500, the body in quotes via
+  `toolGroup.agent.voiceBody`, counts tabular at the right); the foot —
+  `.text-btn` 「对话」 (`openChat`), and 「会议室」 only when `onOpenRoom` and
+  the entry's `bus_id` exist (P3). `skipped` dims the card to 0.55 and drops
+  the foot; a count without a `last` message degrades to counts in the foot.
+- **Data the card reads** (`src/types/chat.ts`, stamped by `App.tsx`):
+  `ToolCallEntry.elapsed_ms` (`Date.now() - started_at` when
+  `agent-task-done` / `agent-task-error` lands), `bus_id` (`agent-task-start`
+  takes the current `agent-plan-start` bus id) and `ToolCallMbus.last.kind`
+  (`direct` / `topic`, from `agent-mbus-message`'s `target_kind`).
+- **「对话」** (`App.tsx` `handleOpenAgentChat`, stable `useCallback`): opens the
+  agents side panel and bumps `agentFocus`; `AgentsPanel` takes `focusTask`,
+  unfolds that task's conversation (`conversationToggles`) and scrolls
+  `agent-conversation-<taskId>` into view one frame later. Until the agent
+  thread (P2) lands this opens the live task conversation that already exists.
+- **Later phases**: P2 agent thread (one persistent thread per agent, main-agent
+  compression, no memory/skills/self-evolution), P3 meeting room read-only
+  (seats + mbus topic group log + the agent thread as the private log), P4 the
+  composer (private → the thread; group → the mbus topic).
+
+Verified: `node node_modules/typescript/bin/tsc --noEmit` clean; `node
+node_modules/vitest/vitest.mjs run` 37 files / 433 passed; `node
+node_modules/vite/bin/vite.js build` OK.
+
+## PATCH v2.23 — the sub-agent has a thread, and the panel reads it
+
+P2 of the meeting-room direction. User: 「子agent的对话实现参照主agent，上下文
+压缩，但是不需要具备自进化能力，每个agent 自己单独的线程空间，交流靠mbus」.
+
+- **Backend** (`src-tauri/src/agents/thread.rs`, `PATCH v2.23` in code
+  comments): one durable thread per `agent_id` in three additive tables —
+  `agent_threads`, `agent_thread_messages` (the OpenAI message stored verbatim,
+  so a replay needs no re-derivation; `kind` `task` / `run` / `final` / `mbus`
+  / `chat`) and `agent_thread_summaries` (summary + `covered_until_id` id
+  watermark, not a count). A run appends the task brief (`task`, meta
+  `task_id/session_id/bus_id`), every assistant/tool message (`run`), delivered
+  mbus injections (`mbus`) and the hand-off (`final`), then replays the window
+  after the watermark.
+- **Compression reuses the chat's pipeline**: `compress_prepare` with
+  `AGENT_MIN_RECENT_MESSAGES` (12) → `ContextCompressor::summarize` (7-section
+  structured summary + acceptance gate) → mechanical ledger fallback; the
+  summary message uses the new `render_thread_summary_message_body` (marker +
+  continuation framing, **no** `CONTEXT_SUMMARY_VERIFY_NOTE` — a thread has no
+  `history_recall` and no session memory archive). Compression is gated on the
+  same 0.8 ratio over the agent's context budget, or > 60 messages.
+- **Isolation** is enforced in `prepare_agent_run` (`sub_agent_tool_ids`):
+  `memory`, `use_skill`, `mcp_self`, `agent_admin` and `timer` are filtered at
+  runtime whatever the config lists; no `SELF_EVOLUTION_REQUIRED_TOOLS`
+  append, no `self_evolution_prompt`, no `SHARED MEMORY` block,
+  `get_all_tools(..., false, ...)`. `agents/config.rs` v7 strips `memory` from
+  saved agents, `files.rs` `DISCOVERED_DEFAULT_TOOLS` and the panel's
+  `DEFAULT_LLM_TOOLS` are `["file_actions"]`, and `memory` is gone from
+  `KNOWN_TOOLS`. One run per agent at a time (`lock_agent_thread`).
+- **The old episodic summary is retired**: `build_mission_snapshot_prompt`
+  drops its `Episodic memory:` section and the `agent_missions.episodic_summary`
+  writers are gone (the column stays for old rows).
+- **Panel** (`AgentsPanel.tsx`): under the live 「对话」 block each agent card
+  gains a 「线程」 block in the same `agent-conversation-*` shape — a toggle
+  with the row count; every open calls `get_agent_thread(agent.id, 200)`
+  (refetches, so a just-settled run shows up). Body: the summary as the
+  existing prompt panel (`agents.threadSummary`), then log rows (`prompt`
+  panels for Task / Chat / mbus message; text entries for Reply / Final
+  answer; mono `tool` entries for tool calls and tool results). With a
+  summary, `.agent-thread-mark` — a 1px hairline split with 10px
+  `--c-placeholder` text 「上下文已压缩 · 覆盖到 #<id>」 — sits before the first
+  message past `covered_until_id`.
+- **「对话」 now lands on the thread**: `focusTask`'s effect resolves the
+  agent from `agentTranscripts`, opens its thread (same refetch), and scrolls
+  `agent-thread-<agentId>` into view; the live transcript block still unfolds.
+- **New IPC**: `get_agent_thread(agent_id, limit) → ThreadView` (read level in
+  `plugins/bridge/catalog.rs`).
+
+Verified: `cargo check --lib --tests` clean; `cargo test --lib` 1236 passed /
+0 failed / 2 ignored (new: `agent_thread_roundtrips_messages_and_the_summary_watermark`,
+`thread_request_puts_the_summary_ahead_of_the_window_and_the_snapshot_last`,
+`a_sub_agent_holds_no_memory_skill_or_evolution_tool_or_prompt`);
+`tsc --noEmit` clean; `vitest run` 37 files / 433 passed; `vite build` OK.
+
+## PATCH v2.24 — the meeting room: seats, the bus channel, a private thread, and the composer
+
+P3 + P4 of the meeting-room direction. User: 「可以单独和每个子agent对话，子agent
+也可以群聊（使用mbus实现）」, 「私聊写线程并跑一轮；群聊 user→mbus topic」.
+
+- **The room** (`AgentRoomPanel.tsx` + `.css`) opens as its own dialog in the
+  agents panel — reuses `.mission-monitor-overlay` / `.mission-monitor-modal`.
+  `AgentsPanel.roomFocus` (`{taskId, busId, seq}`) sets the bus; the card's
+  「会议室」 action (`AgentCallCard.onOpenRoom(taskId, busId)` → `ToolCallGroup`
+  → `ChatMessage` → `App.handleOpenAgentRoom`, a stable `useCallback`) opens
+  it. Two columns: 「在座」 at the left (the room's group channel first —
+  `#broadcast`, then one seat per `agent_id` with emoji / name / lamp /
+  mission status, deduped from the `list_agent_missions` rows of that
+  `bus_id`), the channel or the private thread at the right, the composer at
+  the bottom.
+- **群聊 = mbus topic log**: `list_mission_bus_messages` for the bus's mission
+  → rows with `target_kind === "topic"` drawn as `.agent-room-msg` rows (22px
+  mark, name, `#topic`, 11px clock, 12.5/18 body); `from_id === "user"` draws
+  the `--c-accent-soft` 「你」 mark. The room polls every 2s (same cadence as
+  the Missions monitor).
+- **私聊 = the agent's thread**: the seat's pane is the shared
+  `AgentThreadLog` (extracted from `AgentsPanel`, which now uses it too) —
+  summary panel, message rows, `.agent-thread-mark` watermark divider.
+- **P4 backend**:
+  - `MissionBus::publish_from_user(topic, body)` +
+    `publish_from_user_and_record` — a synthetic `user` sender
+    (`USER_SENDER_ID` / `USER_SENDER_NAME`) with the same validation and
+    routing as a peer topic post, no per-peer limit and no `sent_count`. IPC
+    finds the live bus through a weak `LIVE_BUSES` registry
+    (`register_live_bus` in `planning.rs`; forgotten by `close`).
+  - `publish_room_message(bus_id, topic, body)` IPC (write level, catalog) —
+    errors (「no peer is currently subscribed」, the bus no longer live) go to
+    the composer's `.agent-room-error` line.
+  - `send_agent_chat(agent_id, text, session_id)` IPC (turn level, catalog)
+    spawns `thread::run_agent_chat_turn`: thread lock, the user's `chat` row,
+    the same window/summary replay, the agent's own (isolated) system prompt
+    and tools, no mission tools / snapshot / mbus / MCP. Tools run one at a
+    time; assistant and tool rows are `run`, the closing answer is `final`.
+  - The composer targets `#broadcast` (every peer is subscribed to it) for
+    the room, or the selected agent for a private chat; after sending, the
+    room refreshes the bus or the thread. A chat reply arrives on a later poll
+    (the turn is detached; no activity-panel card is created).
+- **i18n**: `room.*` (title, seats, group/private, hints, targets, empty,
+  send, you, planner) in zh-CN and en.
+
+Verified: `cargo check --lib --tests` clean; `cargo test --lib` 1237 passed /
+0 failed / 2 ignored (`a_user_room_post_is_a_topic_message_without_a_registered_sender`);
+`tsc --noEmit` clean; `vitest run` 37 files / 433 passed; `vite build` OK.
+
 ## Do's and Don'ts
 
 ### Do
@@ -4205,6 +4351,8 @@ byte-identical.
 | `src/utils/figurePng.ts` | SVG / canvas → base64 PNG (computed styles inlined, 2× backing store) |
 | `src/utils/svgSanitize.ts` | Element allowlist and attribute blocklist for model-authored SVG |
 | `src/components/ToolCallGroup.css` | Tool rounds as steps of the activity panel: the demo's `.tool-rows` (kind / name + mono target / one detail line / lamp slot), the per-row status lamps, the round's own title-row toggle + chevron (PATCH v2.20), and the output expander / mbus / cancel bits |
+| `src/components/AgentCallCard.tsx` + `AgentCallCard.css` | A sub-agent call as a card (PATCH v2.22): emoji mark, name + `#index` (`.card-count`), clock + lamp, brief, live line, answer / error, mbus voice line, and the 对话 / 会议室 foot — the seat the agent holds in the round (the meeting room reuses the same mark) |
+| `src/components/StatusMark.tsx` | The trailing lamp of a call row (`done` draws nothing, a glyph for `blocked` / `cancelled`, dots for the rest) — shared by `ToolCallGroup` and `AgentCallCard` |
 | `src/components/TodoList.css` | The plan step's demo `.todo-block`: the 3px progress track + tabular count, the items and their four-state ring icons (`.todo-icon`), the optional description line |
 | `src/components/FileMentionPopup.css` | Composer mention popup — one surface shared by the `@file`, `/` capability and `#folder` pickers (`FileMentionPopup.tsx` also owns the per-row `text` / `path` outcome badge); `SlashMentionPopup.css` adds the capability glyph colour, the agent emoji box and the left-to-right description (its rows wear the shared `.file-mention-badge` with the row's kind: `agent` / `skill` / `tool`) |
 | `src/components/{Skills,Mcp,Tools,Agents,History}Panel.css` | Panel-specific layout only — chrome comes from the shared primitives |

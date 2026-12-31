@@ -604,6 +604,16 @@ const zhCN: Messages = {
     confirmTitle: "允许执行此 Shell 命令？",
     rejected: "用户已拒绝",
     mbusCounts: "消息总线 · 发送 {sent} · 接收 {received}",
+    /* 子代理调用卡片（PATCH v2.21）：动作、实时行右侧的思考字数、mbus 语气行的
+       计数与正文引号。 */
+    agent: {
+      openChat: "对话",
+      room: "会议室",
+      thinkingChars: "思考 {count} 字",
+      sent: "{count} 发",
+      received: "{count} 收",
+      voiceBody: "「{body}」",
+    },
     metrics: {
       lines: "{count} 行",
       linesRange: "第 {from}–{to} 行",
@@ -1341,6 +1351,18 @@ const zhCN: Messages = {
     conversationTool: "工具调用",
     conversationEmpty: "等待输出…",
     conversationSettled: "未记录输出",
+    thread: "线程",
+    threadSummary: "上下文摘要",
+    threadLoading: "加载中…",
+    threadEmpty: "这条线程还没有消息",
+    threadCompressed: "上下文已压缩 · 覆盖到 #{id}",
+    threadTask: "任务",
+    threadChat: "私聊",
+    threadBus: "mbus 消息",
+    threadUser: "消息",
+    threadAssistant: "回复",
+    threadFinal: "最终答复",
+    threadToolResult: "工具结果",
     chat: "新对话",
     chatHint: "以此智能体开启新对话",
     promptEditor: {
@@ -1745,6 +1767,29 @@ const zhCN: Messages = {
     statusRunning: "运行中",
     statusFailed: "失败",
     statusStopped: "已停止",
+  },
+
+  // 会议室（PATCH v2.24）：在座座位、群聊频道（mbus topic）、私聊线程与发送框。
+  room: {
+    title: "会议室",
+    close: "关闭会议室",
+    seats: "{count} 位在座",
+    seatsAria: "在座成员",
+    seatsTitle: "在座",
+    subtitle: "群聊频道与私聊线程",
+    group: "会议室",
+    private: "私聊",
+    groupState: "群聊 · {count} 条",
+    hintGroup: "mbus topic · 广播",
+    hintPrivate: "该子智能体的独立线程",
+    emptyGroup: "群里还没有消息",
+    targetRoom: "发给：会议室 #{topic}",
+    targetAgent: "发给：{name} · 私聊",
+    placeholderGroup: "在会议室里说点什么…",
+    placeholderPrivate: "只发给这位子智能体…",
+    send: "发送",
+    you: "你",
+    planner: "规划器",
   },
 };
 

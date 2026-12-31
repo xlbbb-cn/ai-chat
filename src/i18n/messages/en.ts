@@ -672,6 +672,16 @@ const en = {
     confirmTitle: "Allow this shell command?",
     rejected: "Rejected by user",
     mbusCounts: "mbus · {sent} sent · {received} received",
+    /* Sub-agent call card (PATCH v2.21): actions, the thinking count beside the
+       live line, the mbus voice line's counts and its quotation marks. */
+    agent: {
+      openChat: "Chat",
+      room: "Room",
+      thinkingChars: "thinking {count} chars",
+      sent: "{count} sent",
+      received: "{count} received",
+      voiceBody: "“{body}”",
+    },
     metrics: {
       lines: { one: "{count} line", other: "{count} lines" },
       linesRange: "lines {from}–{to}",
@@ -1464,6 +1474,18 @@ const en = {
     conversationTool: "Tool call",
     conversationEmpty: "Waiting for output…",
     conversationSettled: "No output recorded",
+    thread: "Thread",
+    threadSummary: "Context summary",
+    threadLoading: "Loading…",
+    threadEmpty: "No messages in this thread yet",
+    threadCompressed: "Context compressed · covers up to #{id}",
+    threadTask: "Task",
+    threadChat: "Chat",
+    threadBus: "mbus message",
+    threadUser: "Message",
+    threadAssistant: "Reply",
+    threadFinal: "Final answer",
+    threadToolResult: "Tool result",
     chat: "New chat",
     chatHint: "Start a new conversation with this agent",
     promptEditor: {
@@ -1898,6 +1920,33 @@ const en = {
     statusRunning: "running",
     statusFailed: "failed",
     statusStopped: "stopped",
+  },
+
+  // Meeting room (PATCH v2.24): seats, the group channel (mbus topic), a
+  // private thread and the composer.
+  room: {
+    title: "Meeting room",
+    close: "Close the meeting room",
+    seats: { one: "{count} seated", other: "{count} seated" },
+    seatsAria: "Seated agents",
+    seatsTitle: "Seated",
+    subtitle: "Group channel and private threads",
+    group: "Room",
+    private: "Private",
+    groupState: {
+      one: "Group · {count} message",
+      other: "Group · {count} messages",
+    },
+    hintGroup: "mbus topic · broadcast",
+    hintPrivate: "This agent's own thread",
+    emptyGroup: "No messages in the room yet",
+    targetRoom: "To: room #{topic}",
+    targetAgent: "To: {name} · private",
+    placeholderGroup: "Say something to the room…",
+    placeholderPrivate: "Just to this agent…",
+    send: "Send",
+    you: "You",
+    planner: "Planner",
   },
 } as const;
 

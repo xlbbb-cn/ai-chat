@@ -1,0 +1,223 @@
+/* A sub-agent call is a card, not a tool row (PATCH v2.21): the seat the agent
+   holds while it works. 1px hairline, 4px radius, no shadow; the emoji mark and
+   the shared `#index` chip (`.card-count`, App.css) carry identity, the muted
+   brief / live / result lines carry content, the voice line carries the last
+   mbus message, and the foot carries the actions. Colours are tokens only; the
+   lamp is the shared `.tool-call-light*` (ToolCallGroup.css) and the buttons
+   the shared `.text-btn` (App.css) — nothing here restates them. */
+
+.agent-call {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-sm);
+    background: var(--c-surface);
+    transition: background-color var(--t-dur) var(--t-ease),
+        border-color var(--t-dur) var(--t-ease);
+}
+
+.agent-call:hover {
+    background: var(--c-hover);
+    border-color: var(--c-border-i);
+}
+
+.agent-call--inspectable {
+    cursor: pointer;
+}
+
+.agent-call--inspectable:focus-visible {
+    outline: 1px solid var(--c-accent-text);
+    outline-offset: -1px;
+}
+
+/* The call the inspector is showing: same soft fill a selected row carries —
+   no accent bar; the card is what the panel beside the transcript describes. */
+.agent-call--inspected,
+.agent-call--inspected:hover {
+    background: var(--c-accent-soft);
+    border-color: var(--c-border-i);
+}
+
+/* A task that never ran (planner skip): dimmed, no actions. */
+.agent-call[data-status="skipped"] {
+    opacity: 0.55;
+}
+
+.agent-call-mark {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    margin-top: 1px;
+    border-radius: var(--r-sm);
+    background: var(--c-surface-2);
+    color: var(--c-kind-agent);
+    font-size: 14px;
+    line-height: 1;
+}
+
+.agent-call-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.agent-call-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    min-height: 22px;
+}
+
+.agent-call-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 500;
+    color: var(--c-text);
+}
+
+/* The clock sits right, before the lamp: `margin-left:auto` pushes both. */
+.agent-call-time {
+    flex: none;
+    margin-left: auto;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--c-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.agent-call-state {
+    flex: none;
+    width: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+}
+
+.agent-call-brief {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--c-muted);
+}
+
+.agent-call-cwd {
+    font-family: var(--font-mono);
+    font-size: 11px;
+}
+
+.agent-call-live {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--c-body);
+}
+
+.agent-call-live-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.agent-call-meta {
+    flex: none;
+    margin-left: auto;
+    color: var(--c-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/* The answer (or, while running, the narration so far): two lines, then cut. */
+.agent-call-result {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    font-size: 12px;
+    line-height: 17px;
+    color: var(--c-body);
+}
+
+.agent-call-error {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--c-danger);
+}
+
+/* The voice line: the last mbus message. 11px muted; the channel label reads in
+   body ink (500), the body in quotes; counts are tabular at the right edge. */
+.agent-call-voice {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+    font-size: 11px;
+    line-height: 16px;
+    color: var(--c-muted);
+}
+
+.agent-call-voice-arrow {
+    flex: none;
+    width: 12px;
+    text-align: center;
+}
+
+.agent-call-voice-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.agent-call-voice-text b {
+    font-weight: 500;
+    color: var(--c-body);
+}
+
+.agent-call-count {
+    flex: none;
+    margin-left: auto;
+    font-size: 11px;
+    line-height: 16px;
+    color: var(--c-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/* The actions row: `.text-btn` (App.css) carries 6px of its own padding, so the
+   row pulls left by that much to line the first label up with the text above. */
+.agent-call-foot {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-height: 18px;
+    margin: 2px 0 0 -6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .agent-call {
+        transition: none;
+    }
+}

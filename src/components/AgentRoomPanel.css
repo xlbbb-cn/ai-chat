@@ -1,0 +1,436 @@
+/* The meeting room (PATCH v2.24): seats at the left (the room's group channel
+   first, then one seat per sub-agent), the channel log or a private thread at
+   the right, the composer at the bottom — inside the mission-monitor modal
+   (`.mission-monitor-overlay` / `.mission-monitor-modal`). Colours are tokens
+   only; 4px radius, hairlines, no shadow of its own. */
+
+.agent-room {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    background: var(--c-bg);
+}
+
+.agent-room-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 11px 14px 10px;
+    border-bottom: 0.5px solid var(--c-border);
+    background: var(--glass-backdrop);
+}
+
+.agent-room-title {
+    margin: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 600;
+    color: var(--c-text);
+}
+
+.agent-room-badge {
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--c-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.agent-room-sub {
+    margin: 2px 0 0;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--c-muted);
+}
+
+.agent-room-chan {
+    font-family: var(--font-mono);
+    font-size: 11px;
+}
+
+.agent-room-close {
+    flex: none;
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-sm);
+    background: var(--c-surface);
+    color: var(--c-muted);
+    cursor: pointer;
+}
+
+.agent-room-close:hover {
+    background: var(--c-hover);
+    color: var(--c-text);
+}
+
+.agent-room-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: stretch;
+}
+
+.agent-room-seats {
+    flex: none;
+    width: 230px;
+    padding: 10px;
+    border-right: 1px solid var(--c-border);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    overflow: auto;
+}
+
+.agent-room-seats-title {
+    margin: 0 0 2px;
+    font-size: 11px;
+    line-height: 16px;
+    color: var(--c-muted);
+}
+
+.agent-room-seat {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    text-align: left;
+    padding: 6px 8px;
+    border: 1px solid transparent;
+    border-radius: var(--r-sm);
+    background: transparent;
+    cursor: pointer;
+}
+
+.agent-room-seat:hover {
+    background: var(--c-hover);
+}
+
+.agent-room-seat.is-active {
+    background: var(--c-accent-soft);
+    border-color: var(--c-border-i);
+}
+
+.agent-room-seat-mark {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--r-sm);
+    background: var(--c-surface-2);
+    color: var(--c-kind-agent);
+    font-size: 13px;
+    line-height: 1;
+}
+
+.agent-room-seat-mark--group {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--c-muted);
+}
+
+.agent-room-seat-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.agent-room-seat-name {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+    color: var(--c-text);
+}
+
+.agent-room-seat-name > span:first-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.agent-room-seat-chip {
+    flex: none;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--c-muted);
+}
+
+.agent-room-seat-lamp {
+    flex: none;
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+}
+
+.agent-room-lamp {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--c-border-i);
+}
+
+.agent-room-lamp--running {
+    background: var(--c-success);
+    animation: room-pulse 1.4s ease-in-out infinite;
+}
+
+.agent-room-lamp--error {
+    background: var(--c-danger);
+}
+
+.agent-room-lamp--done {
+    background: var(--c-success);
+    opacity: 0.5;
+}
+
+@keyframes room-pulse {
+    50% {
+        opacity: 0.35;
+    }
+}
+
+.agent-room-seat-state {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    line-height: 14px;
+    color: var(--c-muted);
+}
+
+.agent-room-thread {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.agent-room-thread-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 10px 12px 4px;
+}
+
+.agent-room-thread-head .agent-room-chan {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--c-text);
+}
+
+.agent-room-kind {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    height: 16px;
+    padding: 0 6px;
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-sm);
+    font-size: 11px;
+    line-height: 14px;
+    color: var(--c-muted);
+}
+
+.agent-room-hint {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--c-muted);
+}
+
+.agent-room-msgs {
+    flex: 1;
+    min-height: 0;
+    list-style: none;
+    margin: 0;
+    padding: 6px 12px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow: auto;
+}
+
+.agent-room-empty {
+    padding: 10px 0;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--c-muted);
+}
+
+.agent-room-msg {
+    display: flex;
+    gap: 8px;
+}
+
+.agent-room-msg-mark {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    margin-top: 1px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--r-sm);
+    background: var(--c-surface-2);
+    color: var(--c-kind-agent);
+    font-size: 12px;
+    line-height: 1;
+}
+
+.agent-room-msg--me .agent-room-msg-mark {
+    background: var(--c-accent-soft);
+    color: var(--c-accent-text);
+    font-size: 11px;
+    font-weight: 500;
+}
+
+.agent-room-msg-main {
+    flex: 1;
+    min-width: 0;
+}
+
+.agent-room-msg-head {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+}
+
+.agent-room-msg-name {
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+    color: var(--c-text);
+}
+
+.agent-room-msg-chan {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    color: var(--c-muted);
+}
+
+.agent-room-msg-time {
+    flex: none;
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--c-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.agent-room-msg-body {
+    margin: 0;
+    font-size: 12.5px;
+    line-height: 18px;
+    color: var(--c-body);
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+/* The private thread is the same `agent-conversation-*` log the Agents panel
+   draws; only the scroll container is the room's. */
+.agent-room-thread-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 4px 12px 10px;
+}
+
+.agent-room-thread-log {
+    margin-top: 2px;
+}
+
+.agent-room-composer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border-top: 1px solid var(--c-border);
+}
+
+.agent-room-target {
+    flex: none;
+    max-width: 200px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-sm);
+    background: var(--c-surface-2);
+    font-size: 11px;
+    line-height: 26px;
+    color: var(--c-body);
+}
+
+.agent-room-input {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-sm);
+    background: var(--c-bg);
+    font-size: 12px;
+    color: var(--c-text);
+}
+
+.agent-room-input::placeholder {
+    color: var(--c-muted);
+}
+
+.agent-room-input:focus {
+    outline: none;
+    border-color: var(--c-border-i);
+}
+
+.agent-room-send {
+    flex: none;
+    height: 28px;
+    padding: 0 12px;
+    border: 1px solid var(--c-accent);
+    border-radius: var(--r-sm);
+    background: var(--c-accent);
+    color: var(--c-on-accent);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.agent-room-send:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.agent-room-error {
+    padding: 0 12px 10px;
+    font-size: 11px;
+    line-height: 16px;
+    color: var(--c-danger);
+    overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .agent-room-lamp--running {
+        animation: none;
+    }
+}

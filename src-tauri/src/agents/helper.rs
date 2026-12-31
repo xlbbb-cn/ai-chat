@@ -127,6 +127,26 @@ pub(crate) fn resolve_completion_limit(agent: &SubAgent) -> u32 {
         .unwrap_or(LLM_DEFAULT_MAX_COMLETE_TOKENS)
 }
 
+/// The tool ids a sub-agent may actually hold (PATCH v2.23). Whatever the
+/// agent config lists: `timer` is a chat-session tool (it resumes the chat
+/// later), and a sub-agent is isolated — no shared `memory` (a thread is its
+/// own context), no `use_skill` / `mcp_self` / `agent_admin` (no skills
+/// content, no roster tool). Runtime filter, so an older config behaves the
+/// same and self-evolution mode never widens it.
+pub(crate) fn sub_agent_tool_ids(agent: &SubAgent) -> Vec<String> {
+    agent
+        .allowed_tools
+        .iter()
+        .filter(|tool| {
+            !matches!(
+                tool.as_str(),
+                "timer" | "memory" | "use_skill" | "mcp_self" | "agent_admin"
+            )
+        })
+        .cloned()
+        .collect()
+}
+
 /// Everything a sub-agent run needs before its first request. Built once;
 /// the loop owns the returned counters and working memory.
 struct AgentRunSetup<'a> {
@@ -141,6 +161,11 @@ struct AgentRunSetup<'a> {
     failure_limit: u32,
     mission_id: String,
     working_memory: Vec<Value>,
+    /// Row ids parallel to `working_memory` (0 = never persisted: the
+    /// `AGENT_CONTINUE_PROMPT` nudge). Thread compression watermarks on these.
+    thread_ids: Vec<i64>,
+    /// The agent thread's compressed past, replayed ahead of the window.
+    thread_summary: Option<super::thread::ThreadSummary>,
     total_tokens: u32,
     tool_calls_count: u32,
 }
@@ -158,7 +183,6 @@ async fn prepare_agent_run<'a>(
     workspace_dir: &Path,
     task_cwd: &Path,
     exchange: Option<&exchange::ExchangeArea>,
-    skill_access_root: Option<&Path>,
     mcp_session: &mcp::AgentMcpSession,
     mbus: Option<&mbus::MissionBus>,
 ) -> Result<AgentRunSetup<'a>, TaskResult> {
@@ -167,25 +191,14 @@ async fn prepare_agent_run<'a>(
     // chat: a sub-agent is still part of the same gateway conversation.
     let headers = upstream_request_headers(config, session_id);
     let max_complete_tokens = resolve_completion_limit(agent);
-    // `timer` is a chat-session tool (it resumes the conversation later), so it
-    // is never handed to a sub-agent even if an agent config lists it.
-    let mut agent_tool_ids: Vec<String> = agent
-        .allowed_tools
-        .iter()
-        .filter(|tool| tool.as_str() != "timer")
-        .cloned()
-        .collect();
-    // Self-evolution mode owns `file_actions` and `memory`: a sub-agent that
-    // may evolve skills must also be able to read and write them, and to
-    // remember what it learned.
-    if config.self_evolution_mode {
-        for required in crate::SELF_EVOLUTION_REQUIRED_TOOLS {
-            if !agent_tool_ids.iter().any(|tool| tool == required) {
-                agent_tool_ids.push(required.to_string());
-            }
-        }
-    }
-    let mut tools_list = tools::get_all_tools(&agent_tool_ids, config.self_evolution_mode, false, false);
+    // `timer` is a chat-session tool (it resumes the conversation later), and a
+    // sub-agent is fully isolated (PATCH v2.23): no shared `memory`, no
+    // `use_skill` / `mcp_self` (no skills content at all), no `agent_admin`
+    // (the main agent's roster tool). The filter runs whatever the agent
+    // config lists — a config saved before this rule behaves the same — and
+    // self-evolution mode never adds its required tools to a sub-agent.
+    let agent_tool_ids = sub_agent_tool_ids(agent);
+    let mut tools_list = tools::get_all_tools(&agent_tool_ids, false, false, false);
     drop_mcp_self(&mut tools_list);
     tools_list.extend(tools::get_agent_task_tools());
     // The mission bus is available only inside a planner-dispatched batch.
@@ -228,36 +241,41 @@ async fn prepare_agent_run<'a>(
         AGENT_DEFAULT_CONTEXT_WINDOW as u32,
     ) as usize;
 
-    let mut self_evolution_context = crate::skills::self_evolution_prompt(
-        skill_access_root.as_deref(),
-        true,  // sub-agent: no `use_skill` / `mcp_self`, no memory hint
-        false,
-        &agent_tool_ids,
-    );
-
-    // Verified facts are not preloaded here either: the sub-agent searches the
-    // `evolution` memory scope on demand (see the self-evolution text), which
-    // keeps every task's first request small.
-
-    // The workspace script library is shared with the main chat. Only a
-    // sub-agent that can actually run commands sees the listing.
+    // No self-evolution prompt and no skills content: a sub-agent gets the
+    // workspace script library (when it can run commands — not a skill) and
+    // nothing else beyond its own system prompt.
+    let mut workspace_context = String::new();
     if agent_tool_ids.iter().any(|tool| tool == "run_shell") {
-        let scripts_context =
-            crate::tools::scripts::prompt_block(&workspace_dir, config.self_evolution_mode);
-        if !scripts_context.is_empty() {
-            if !self_evolution_context.is_empty() {
-                self_evolution_context.push_str("\n\n");
-            }
-            self_evolution_context.push_str(&scripts_context);
-        }
+        workspace_context = crate::tools::scripts::prompt_block(&workspace_dir, false);
     }
 
+    // The task brief, four paragraphs (PATCH v2.22): what to do (description),
+    // the target and its acceptance (objective), the starting facts
+    // (preconditions — verify, don't redo) and the background (context). An
+    // empty field says so in words: a blank line would read like something the
+    // model may silently skip.
+    const BRIEF_NOT_STATED: &str =
+        "(not stated — state your assumption before acting if it matters)";
+    let objective = if task.objective.trim().is_empty() {
+        BRIEF_NOT_STATED
+    } else {
+        task.objective.trim()
+    };
+    let preconditions = if task.preconditions.trim().is_empty() {
+        BRIEF_NOT_STATED
+    } else {
+        task.preconditions.trim()
+    };
     let task_system = format!(
-        "Execute this mission.\nPrimary task: {}\nContext: {}\nTreat the external mission snapshot as authoritative and keep the explicit task list updated through tools.",
-        task.description, task.context
+        "Execute this mission.\nPrimary task: {}\nObjective — the target, and what must be true when done: {}\nPreconditions — already true when you start (verify, do not redo): {}\nContext: {}\nTreat the external mission snapshot as authoritative and keep the explicit task list updated through tools.",
+        task.description, objective, preconditions, task.context
     );
 
-    {
+    let (thread_summary, working_memory, thread_ids): (
+        Option<super::thread::ThreadSummary>,
+        Vec<Value>,
+        Vec<i64>,
+    ) = {
         let state = app.state::<AppState>();
         let db = match state.db.lock() {
             Ok(db) => db,
@@ -308,17 +326,70 @@ async fn prepare_agent_run<'a>(
                 tokens_used: total_tokens,
             });
         }
-    }
+
+        // ── The agent's thread (PATCH v2.23) ──────────────────────────────
+        // The brief becomes a row of the agent's own durable thread, and this
+        // run replays the thread after the summary watermark as its working
+        // memory: task briefs, past execution and user chat share one context
+        // per agent. A brand-new thread starts from the brief alone.
+        let thread_load = (|| -> Result<
+            (Option<super::thread::ThreadSummary>, Vec<Value>, Vec<i64>),
+            String,
+        > {
+            super::thread::ensure_thread(&db, agent)?;
+            super::thread::append_thread_message(
+                &db,
+                &agent.id,
+                "user",
+                "task",
+                &json!({ "role": "user", "content": task_system }),
+                Some(&json!({
+                    "task_id": task.id,
+                    "session_id": session_id,
+                    "bus_id": mbus.map(|bus| bus.bus_id()),
+                })),
+            )?;
+            let summary = super::thread::load_thread_summary(&db, &agent.id)?;
+            let after = summary
+                .as_ref()
+                .map(|row| row.covered_until_id)
+                .unwrap_or(0);
+            let window = super::thread::load_thread_window(&db, &agent.id, after)?;
+            let ids = window.iter().map(|row| row.id).collect();
+            let messages = window.into_iter().map(|row| row.message).collect();
+            Ok((summary, messages, ids))
+        })();
+        match thread_load {
+            Ok(loaded) => loaded,
+            Err(err) => {
+                crate::events::emit(
+                    &app,
+                    crate::events::AGENT_TASK_ERROR,
+                    crate::events::AgentTaskError {
+                        task_id: task.id.clone(),
+                        session_id: session_id.to_string(),
+                        agent_id: agent.id.clone(),
+                        error: err.clone(),
+                    },
+                );
+                return Err(TaskResult {
+                    task_id: task.id.clone(),
+                    agent_id: agent.id.clone(),
+                    agent_name: agent.name.clone(),
+                    status: "error".to_string(),
+                    content: format!("Error: {}", err),
+                    tool_calls_count,
+                    tokens_used: total_tokens,
+                });
+            }
+        }
+    };
     crate::events::emit(
         &app,
         crate::events::AGENT_TASK_STATE,
         json!({ "mission_id": mission_id, "session_id": session_id, "status": "running", "event": "initialized" }),
     );
 
-    let working_memory: Vec<Value> = vec![json!({
-        "role": "user",
-        "content": task_system,
-    })];
     // Static system prompt: built once, reused every iteration (cache-friendly).
     // The working directory lives here rather than in the mission snapshot so it
     // survives context compression (the static system message is re-sent on
@@ -369,29 +440,6 @@ async fn prepare_agent_run<'a>(
     let exchange_block = exchange
         .map(|area| area.prompt_block(&task.id, can_write_files))
         .unwrap_or_default();
-    // All sub-agents share the same session/user/repo memory scopes: session
-    // is keyed by the main chat id, user/repo are workspace files. The tool is
-    // present by default (v5 migration / panel default) but can be unchecked.
-    let memory_block = if agent_tool_ids.iter().any(|tool| tool == "memory") {
-        let evolution = if config.self_evolution_mode {
-            "- `evolution`: verified experience that outlives one session.\n"
-        } else {
-            ""
-        };
-        format!(
-            "\n\nSHARED MEMORY: the `memory` tool is shared with the main agent and every sibling task:\n\
-             - `session`: this chat's shared notes.\n\
-             - `repo`: durable project facts and decisions in the workspace.\n\
-             - `user`: user preferences.\n\
-             {}\
-             Search before starting (`memory search`) and add one concise conclusion before finishing \
-             (`memory add`); prefix mission notes with `{}-...`, never store credentials, and do not \
-             run `consolidate` — skill consolidation belongs to the main agent.",
-            evolution, task.id,
-        )
-    } else {
-        String::new()
-    };
     // ── What the user actually asked ─────────────────────────────────────────
     // A task receives only `description` + `context` from its delegator, which
     // can be thin or second-hand. The compact transcript of the real
@@ -424,13 +472,12 @@ async fn prepare_agent_run<'a>(
     };
     let static_system_prompt = format!(
         "{}\n\nWorking directory: {} — `run_shell` and serve processes start here, while \
-         `file_actions` paths stay relative to the workspace root ({}).{}{}{}{}{}",
-        build_agent_static_system_prompt(agent, &self_evolution_context),
+         `file_actions` paths stay relative to the workspace root ({}).{}{}{}{}",
+        build_agent_static_system_prompt(agent, &workspace_context),
         task_cwd.display(),
         workspace_dir.display(),
         mbus_block,
         exchange_block,
-        memory_block,
         conversation_block,
         tool_fit,
     );
@@ -470,6 +517,8 @@ async fn prepare_agent_run<'a>(
         failure_limit,
         mission_id,
         working_memory,
+        thread_ids,
+        thread_summary,
         total_tokens,
         tool_calls_count,
     })
@@ -532,6 +581,18 @@ fn finish_agent_run(
         .as_ref()
         .map(|mission| mission.mission_accomplished)
         .unwrap_or(false);
+    // The hand-off text becomes the thread's final row: the thread ends where
+    // this run's report ends (PATCH v2.23).
+    if let Ok(db) = app.state::<AppState>().db.lock() {
+        let _ = super::thread::append_thread_message(
+            &db,
+            &agent.id,
+            "assistant",
+            "final",
+            &json!({ "role": "assistant", "content": final_content }),
+            Some(&json!({ "task_id": task.id, "session_id": session_id })),
+        );
+    }
     crate::events::emit(
         &app,
         crate::events::AGENT_TASK_DONE,
@@ -581,6 +642,11 @@ pub(crate) async fn run_llm_agent_body(
     mcp_session: &mcp::AgentMcpSession,
     mbus: Option<&mbus::MissionBus>,
 ) -> TaskResult {
+    // One run per agent at a time (PATCH v2.23): the thread is the agent's only
+    // context, so two runs for the same agent (the planner may dispatch it
+    // twice in one batch) would interleave their messages. Waiters queue.
+    let _thread_lock = super::thread::lock_agent_thread(&agent.id).await;
+
     crate::events::emit(
         &app,
         crate::events::AGENT_TASK_START,
@@ -603,7 +669,6 @@ pub(crate) async fn run_llm_agent_body(
         &workspace_dir,
         &task_cwd,
         exchange,
-        skill_access_root.as_deref(),
         mcp_session,
         mbus,
     )
@@ -624,6 +689,8 @@ pub(crate) async fn run_llm_agent_body(
         failure_limit,
         mission_id,
         mut working_memory,
+        mut thread_ids,
+        mut thread_summary,
         mut total_tokens,
         mut tool_calls_count,
     } = setup;
@@ -702,7 +769,7 @@ pub(crate) async fn run_llm_agent_body(
             bus.mark_iteration(&task.id, iterations, total_tokens);
         }
 
-        let mut mission_snapshot = {
+        let mission_snapshot = {
             let state = app.state::<AppState>();
             let db = match state.db.lock() {
                 Ok(db) => db,
@@ -759,26 +826,33 @@ pub(crate) async fn run_llm_agent_body(
 
         let snapshot_prompt = build_mission_snapshot_prompt(&mission_snapshot);
 
-        match compress_working_memory_if_needed(
+        // Thread compression: the same split / structured summary / acceptance
+        // gate the main chat runs, with the thread's id watermark instead of a
+        // memory archive (PATCH v2.23). The summary travels ahead of the window
+        // in `build_thread_agent_messages`; the older messages stay on disk.
+        let compression = super::thread::ThreadCompression {
+            app,
             client,
-            &url,
-            endpoint.api_key,
-            &headers,
+            url: &url,
+            api_key: endpoint.api_key,
+            headers: &headers,
             model,
+            session_id,
+            cancelled,
+            agent_id: &agent.id,
+        };
+        match super::thread::compress_thread_if_needed(
+            &compression,
             &static_system_prompt,
             &snapshot_prompt,
-            &mut working_memory,
-            &mut mission_snapshot.episodic_summary,
             context_budget,
+            &mut working_memory,
+            &mut thread_ids,
+            &mut thread_summary,
         )
         .await
         {
             Ok(true) => {
-                let state = app.state::<AppState>();
-                if let Ok(db) = state.db.lock() {
-                    let _ =
-                        save_mission_summary(&db, &mission_id, &mission_snapshot.episodic_summary);
-                };
                 crate::events::emit(
                     &app,
                     crate::events::AGENT_TASK_STATE,
@@ -819,7 +893,9 @@ pub(crate) async fn run_llm_agent_body(
             let queued = bus.take_inbox(&task.id, mbus::MAX_DELIVERIES_PER_ROUND);
             if !queued.is_empty() {
                 for message in &queued {
-                    working_memory.push(json!({
+                    // Peer coordination is part of what the agent saw: it lands
+                    // in the thread (kind `mbus`) as well as in this round.
+                    let injected = json!({
                         "role": "user",
                         "content": format!(
                             "{}\nfrom: {} ({})\nvia: {}\n\n{}",
@@ -833,7 +909,16 @@ pub(crate) async fn run_llm_agent_body(
                             },
                             message.body,
                         ),
-                    }));
+                    });
+                    let id = append_thread_message_best_effort(
+                        app,
+                        &agent.id,
+                        "mbus",
+                        &injected,
+                        Some(&json!({ "from_id": message.from_id, "topic": message.topic })),
+                    );
+                    working_memory.push(injected);
+                    thread_ids.push(id);
                 }
                 crate::events::emit(
                     &app,
@@ -881,7 +966,12 @@ pub(crate) async fn run_llm_agent_body(
             }
         }
         let mut messages =
-            build_agent_messages(&static_system_prompt, &working_memory, &snapshot_prompt);
+            super::thread::build_thread_agent_messages(
+                &static_system_prompt,
+                thread_summary.as_ref(),
+                &working_memory,
+                &snapshot_prompt,
+            );
         sanitize_tool_pairs(&mut messages);
 
         let mut req_body = json!({
@@ -1026,6 +1116,11 @@ pub(crate) async fn run_llm_agent_body(
                 );
 
                 if agent_tool_calls.is_empty() {
+                    // Whether this text is the task's final answer is only
+                    // known after the mission snapshot loads, so the thread row
+                    // waits for that verdict (`final` = the answer, `run` =
+                    // narration before a continuation nudge).
+                    let mut narration: Option<Value> = None;
                     if !content.trim().is_empty() {
                         // Keep the round's reasoning trace: thinking-mode APIs
                         // require it on replayed assistant messages.
@@ -1034,7 +1129,9 @@ pub(crate) async fn run_llm_agent_body(
                         if !reasoning_content.is_empty() {
                             assistant_msg["reasoning_content"] = json!(reasoning_content.as_str());
                         }
-                        working_memory.push(assistant_msg);
+                        working_memory.push(assistant_msg.clone());
+                        thread_ids.push(0);
+                        narration = Some(assistant_msg);
                     }
 
                     let mission_snapshot = {
@@ -1104,6 +1201,17 @@ pub(crate) async fn run_llm_agent_body(
                         let state = app.state::<AppState>();
                         if let Ok(db) = state.db.lock() {
                             let _ = save_mission_final_report(&db, &mission_id, &final_content);
+                            // The thread's final row: the answer this task
+                            // hands back. The narration copy above was never
+                            // persisted (id 0), so this is the only row.
+                            let _ = super::thread::append_thread_message(
+                                &db,
+                                &agent.id,
+                                "assistant",
+                                "final",
+                                &json!({ "role": "assistant", "content": final_content }),
+                                Some(&json!({ "task_id": task.id, "session_id": session_id })),
+                            );
                         }
 
                         let summary: String = final_content.chars().take(200).collect();
@@ -1130,8 +1238,18 @@ pub(crate) async fn run_llm_agent_body(
                         };
                     }
 
+                    // Not the final answer yet: keep this round as narration.
+                    if let Some(message) = narration {
+                        let id = append_thread_message_best_effort(
+                            app, &agent.id, "run", &message, None,
+                        );
+                        if let Some(last) = thread_ids.last_mut() {
+                            *last = id;
+                        }
+                    }
                     working_memory
                         .push(json!({ "role": "user", "content": AGENT_CONTINUE_PROMPT }));
+                    thread_ids.push(0);
                     continue;
                 }
 
@@ -1161,7 +1279,10 @@ pub(crate) async fn run_llm_agent_body(
                 if !reasoning_content.is_empty() {
                     assistant_msg["reasoning_content"] = json!(reasoning_content.as_str());
                 }
+                let assistant_id =
+                    append_thread_message_best_effort(app, &agent.id, "run", &assistant_msg, None);
                 working_memory.push(assistant_msg);
+                thread_ids.push(assistant_id);
 
                 // Execute this round's tool calls. Independent reads share a
                 // segment and run together (`max_parallel_tools`, default 4);
@@ -1458,9 +1579,20 @@ pub(crate) async fn run_llm_agent_body(
                             preview_text(&result.text, 160)
                         ),
                     );
-                    working_memory.push(
-                        json!({ "role": "tool", "tool_call_id": &call.id, "content": result.text }),
+                    let tool_message = json!({
+                        "role": "tool",
+                        "tool_call_id": &call.id,
+                        "content": result.text,
+                    });
+                    let tool_id = append_thread_message_best_effort(
+                        app,
+                        &agent.id,
+                        "run",
+                        &tool_message,
+                        Some(&json!({ "tool": call.name })),
                     );
+                    working_memory.push(tool_message);
+                    thread_ids.push(tool_id);
                 }
             }
         }
@@ -1523,6 +1655,31 @@ fn record_agent_interaction(
     );
 }
 
+/// Append a message to the agent's thread (PATCH v2.23) without letting a
+/// storage failure take the run down: the message stays in the run's working
+/// memory and gets id 0 — the compression watermark skips zero ids, so the
+/// summary never claims coverage of a row that does not exist.
+fn append_thread_message_best_effort(
+    app: &AppHandle,
+    agent_id: &str,
+    kind: &str,
+    message: &Value,
+    meta: Option<&Value>,
+) -> i64 {
+    let role = message["role"].as_str().unwrap_or("user");
+    let state = app.state::<AppState>();
+    let Ok(db) = state.db.lock() else {
+        return 0;
+    };
+    match super::thread::append_thread_message(&db, agent_id, role, kind, message, meta) {
+        Ok(id) => id,
+        Err(err) => {
+            log_agent_event(app, "WARN", format!("agent thread append failed: {err}"));
+            0
+        }
+    }
+}
+
 /// Last non-empty assistant text in the working memory. Used when the planner
 /// ends a task before the model produced a dedicated final answer.
 pub(crate) fn last_assistant_content(working_memory: &[Value]) -> Option<String> {
@@ -1553,6 +1710,16 @@ pub(crate) fn finalize_mission_task(
     let state = app.state::<AppState>();
     if let Ok(db) = state.db.lock() {
         let _ = mark_mission_accomplished(&db, mission_id, Some(&content));
+        // Planner-ended / pre-flagged runs close here: the hand-off text is
+        // the thread's final row (PATCH v2.23).
+        let _ = super::thread::append_thread_message(
+            &db,
+            &agent.id,
+            "assistant",
+            "final",
+            &json!({ "role": "assistant", "content": content }),
+            Some(&json!({ "task_id": task.id, "session_id": session_id })),
+        );
     }
 
     let summary: String = content.chars().take(200).collect();

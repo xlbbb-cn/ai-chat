@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:," />
+<title>子智能体卡片 v2 · 会议室方向</title>
+<style>
+  :root {
+    --c-bg: #fafbfc;
+    --c-surface: #ffffff;
+    --c-surface-2: #e8ecf1;
+    --c-bg-alt: #f1f4f8;
+    --c-border: #dde2e9;
+    --c-border-i: #c4cdd8;
+    --c-hover: #f1f5f9;
+    --c-text: #1a2332;
+    --c-body: #2d3b4e;
+    --c-muted: #5c6b7e;
+    --c-accent: #2563eb;
+    --c-accent-text: #2563eb;
+    --c-accent-soft: #e8effd;
+    --c-on-accent: #ffffff;
+    --c-success: #15803d;
+    --c-success-soft: #e3f4e9;
+    --c-warning: #b45309;
+    --c-warning-soft: #fdf1de;
+    --c-danger: #c62818;
+    --c-danger-soft: #fde9e6;
+    --c-kind-act: #2f62d8;
+    --c-kind-reason: #7c4dbe;
+    --c-kind-agent: #2f62d8;
+    --c-kind-plan: #b3541e;
+    --c-kind-cli: #2f8f6b;
+    --c-kind-web: #2b6cb0;
+    --c-kind-file: #7a5b2c;
+    --c-kind-user: #5a6b7c;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --r-sm: 4px;
+    --t-dur: 140ms;
+    --t-ease: cubic-bezier(.3, 0, 0, 1);
+  }
+  [data-theme="dark"] {
+    --c-bg: #0b1220;
+    --c-surface: #111a2b;
+    --c-surface-2: #1b2638;
+    --c-bg-alt: #0f1727;
+    --c-border: #243449;
+    --c-border-i: #33465f;
+    --c-hover: #16233a;
+    --c-text: #e8edf5;
+    --c-body: #cbd5e4;
+    --c-muted: #8b9ab0;
+    --c-accent: #3b82f6;
+    --c-accent-text: #7ab1f7;
+    --c-accent-soft: #1c3151;
+    --c-on-accent: #ffffff;
+    --c-success: #4ade80;
+    --c-success-soft: #143121;
+    --c-warning: #fbbf24;
+    --c-warning-soft: #3a2a0e;
+    --c-danger: #f87171;
+    --c-danger-soft: #3a1717;
+    --c-kind-act: #7aa7f7;
+    --c-kind-reason: #b592ea;
+    --c-kind-agent: #7aa7f7;
+    --c-kind-plan: #e5a168;
+    --c-kind-cli: #6bd1a8;
+    --c-kind-web: #7fbbf0;
+    --c-kind-file: #d8b26a;
+    --c-kind-user: #9db1c8;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    padding: 24px 24px 64px;
+    background: var(--c-bg);
+    color: var(--c-body);
+    font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  [hidden] { display: none !important; }
+  p { margin: 0; }
+  button { font: inherit; color: inherit; }
+
+  /* ── demo chrome ─────────────────────────────────────────────── */
+  .demo-bar {
+    max-width: 920px; margin: 0 auto 18px;
+    display: flex; flex-wrap: wrap; gap: 12px 18px;
+    align-items: flex-start; justify-content: space-between;
+  }
+  .demo-bar h1 { margin: 0 0 4px; font-size: 16px; line-height: 24px; font-weight: 600; color: var(--c-text); }
+  .demo-lead { max-width: 560px; font-size: 12px; line-height: 18px; color: var(--c-muted); }
+  .demo-controls { display: flex; align-items: center; gap: 10px; }
+  .seg { display: inline-flex; border: 1px solid var(--c-border); border-radius: var(--r-sm); overflow: hidden; background: var(--c-surface); }
+  .seg-btn { border: 0; background: transparent; height: 28px; padding: 0 12px; font-size: 12px; color: var(--c-muted); cursor: pointer; }
+  .seg-btn + .seg-btn { border-left: 1px solid var(--c-border); }
+  .seg-btn.on { background: var(--c-accent-soft); color: var(--c-accent-text); font-weight: 500; }
+  .demo-btn { border: 1px solid var(--c-border); border-radius: var(--r-sm); height: 28px; padding: 0 12px; background: var(--c-surface); font-size: 12px; color: var(--c-body); cursor: pointer; }
+  .demo-btn:hover { background: var(--c-hover); }
+  .demo-view { max-width: 920px; margin: 0 auto; }
+  .demo-note { max-width: 920px; margin: 12px auto 0; font-size: 11px; line-height: 16px; color: var(--c-muted); }
+  .mono { font-family: var(--font-mono); font-size: 11px; }
+
+  /* ── activity panel (mirrors ActivityRail / ToolCallGroup) ──── */
+  .activity { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--r-sm); padding: 8px 10px; }
+  .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .step { display: flex; gap: 8px; }
+  .step-rail { flex: none; width: 16px; display: flex; flex-direction: column; align-items: center; }
+  .step-glyph { width: 16px; height: 16px; margin-top: 1px; display: inline-flex; align-items: center; justify-content: center; color: var(--c-kind-act); }
+  .spin { animation: spin 1.8s linear infinite; transform-origin: 50% 50%; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .step-line { flex: 1; width: 1px; background: var(--c-border); margin-top: 3px; }
+  .step-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+  .step-title-row { display: flex; align-items: baseline; gap: 8px; min-height: 22px; }
+  .step-title { font-size: 13px; line-height: 20px; font-weight: 500; color: var(--c-text); }
+  .step-time { margin-left: auto; font-size: 12px; line-height: 16px; color: var(--c-muted); font-variant-numeric: tabular-nums; }
+  .step-chevron { color: var(--c-muted); display: inline-flex; align-self: center; }
+  .tool-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  .tool-rows--agents { gap: 4px; }
+
+  /* ── sub-agent card (v2) ─────────────────────────────────────── */
+  .agent-call {
+    display: flex; gap: 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--c-border);
+    border-radius: var(--r-sm);
+    background: var(--c-surface);
+    transition: background-color var(--t-dur) var(--t-ease), border-color var(--t-dur) var(--t-ease);
+  }
+  .agent-call:hover { background: var(--c-hover); border-color: var(--c-border-i); }
+  .agent-call[data-status="skipped"] { opacity: 0.55; }
+  .agent-call-mark {
+    flex: none; width: 26px; height: 26px; margin-top: 1px;
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: var(--r-sm); background: var(--c-surface-2);
+    font-size: 14px; line-height: 1;
+  }
+  .agent-call-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .agent-call-head { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 22px; }
+  .agent-call-name {
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 13px; line-height: 20px; font-weight: 500; color: var(--c-text);
+  }
+  .card-count {
+    flex: none; display: inline-flex; align-items: center;
+    height: 18px; padding: 0 8px;
+    border: 1px solid var(--c-border); border-radius: var(--r-sm);
+    color: var(--c-muted); font-size: 11px; line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+  .agent-call-time { flex: none; margin-left: auto; font-size: 12px; line-height: 16px; color: var(--c-muted); font-variant-numeric: tabular-nums; }
+  .agent-call-state { flex: none; width: 14px; display: inline-flex; justify-content: center; }
+  .tool-call-light { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--c-border-i); }
+  .tool-call-light--running { background: var(--c-success); animation: lamp 1.4s ease-in-out infinite; }
+  .tool-call-light--thinking { background: var(--c-success); animation: lamp 2.8s ease-in-out infinite; }
+  .tool-call-light--error { background: var(--c-danger); }
+  @keyframes lamp { 50% { opacity: 0.35; } }
+  .agent-call-brief { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--c-muted); }
+  .agent-call-live { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 12px; line-height: 16px; color: var(--c-body); }
+  .agent-call-live-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-call-meta { flex: none; margin-left: auto; color: var(--c-muted); font-variant-numeric: tabular-nums; }
+  .agent-call-result { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 12px; line-height: 17px; color: var(--c-body); }
+  .agent-call-error { font-size: 12px; line-height: 16px; color: var(--c-danger); }
+  .agent-call-voice { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 11px; line-height: 16px; color: var(--c-muted); }
+  .agent-call-voice-arrow { flex: none; width: 12px; text-align: center; }
+  .agent-call-voice-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-call-voice-text b { font-weight: 500; color: var(--c-body); }
+  .agent-call-voice-count { flex: none; margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .agent-call-foot { display: flex; align-items: center; gap: 12px; margin-top: 2px; min-height: 16px; }
+  .text-btn { border: 0; background: transparent; padding: 0; font-size: 12px; line-height: 16px; color: var(--c-accent-text); cursor: pointer; }
+  .text-btn:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+  /* ── meeting room sketch（P2 只读 / P3 收发）─────────────── */
+  .room { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--r-sm); overflow: hidden; }
+  .room-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--c-border); }
+  .room-title { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--c-text); }
+  .room-sub { margin: 0; font-size: 12px; line-height: 16px; color: var(--c-muted); }
+  .room-head-right { margin-left: auto; font-size: 11px; color: var(--c-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .room-body { display: flex; align-items: stretch; min-height: 400px; }
+  .room-seats { flex: none; width: 240px; padding: 10px; border-right: 1px solid var(--c-border); display: flex; flex-direction: column; gap: 4px; }
+  .room-seats-title { margin: 0 0 2px; font-size: 11px; line-height: 16px; color: var(--c-muted); }
+  .room-seat {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    padding: 6px 8px; text-align: left;
+    border: 1px solid transparent; border-radius: var(--r-sm);
+    background: transparent; cursor: pointer;
+  }
+  .room-seat:hover { background: var(--c-hover); }
+  .room-seat.is-active { background: var(--c-accent-soft); border-color: var(--c-border-i); }
+  .room-seat-mark { flex: none; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--r-sm); background: var(--c-surface-2); font-size: 13px; line-height: 1; }
+  .room-seat-mark--group { font-family: var(--font-mono); font-size: 12px; color: var(--c-muted); }
+  .room-seat-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .room-seat-name { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--c-text); }
+  .room-seat-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .room-seat-idx { flex: none; font-size: 11px; font-weight: 400; color: var(--c-muted); font-variant-numeric: tabular-nums; }
+  .room-seat-chip { flex: none; font-size: 11px; font-weight: 400; color: var(--c-muted); font-family: var(--font-mono); }
+  .room-seat-lamp { flex: none; margin-left: auto; }
+  .room-seat-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 14px; color: var(--c-muted); }
+  .room-thread { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .room-thread-head { display: flex; align-items: baseline; gap: 8px; padding: 10px 12px 4px; }
+  .room-chan { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--c-text); }
+  .room-chan-kind { flex: none; display: inline-flex; align-items: center; height: 16px; padding: 0 6px; border: 1px solid var(--c-border); border-radius: var(--r-sm); font-size: 11px; line-height: 14px; color: var(--c-muted); }
+  .room-thread-hint { margin-left: auto; font-size: 11px; color: var(--c-muted); }
+  .room-msgs { list-style: none; margin: 0; padding: 6px 12px 10px; display: flex; flex-direction: column; gap: 10px; flex: 1; max-height: 300px; overflow: auto; }
+  .room-msg { display: flex; gap: 8px; }
+  .room-msg-mark { flex: none; width: 22px; height: 22px; margin-top: 1px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--r-sm); background: var(--c-surface-2); font-size: 12px; line-height: 1; }
+  .room-msg--me .room-msg-mark { background: var(--c-accent-soft); color: var(--c-accent-text); font-size: 11px; font-weight: 500; }
+  .room-msg-main { flex: 1; min-width: 0; }
+  .room-msg-head { display: flex; align-items: baseline; gap: 6px; }
+  .room-msg-name { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--c-text); }
+  .room-msg-chan { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--c-muted); }
+  .room-msg-time { flex: none; margin-left: auto; font-size: 11px; color: var(--c-muted); font-variant-numeric: tabular-nums; }
+  .room-msg-body { margin: 0; font-size: 12.5px; line-height: 18px; color: var(--c-body); overflow-wrap: anywhere; }
+  .room-empty { padding: 10px 0; font-size: 12px; line-height: 16px; color: var(--c-muted); }
+  .room-composer { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--c-border); }
+  .room-target { flex: none; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; height: 28px; padding: 0 8px; border: 1px solid var(--c-border); border-radius: var(--r-sm); background: var(--c-surface-2); font-size: 11px; line-height: 26px; color: var(--c-body); }
+  .room-input { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--c-border); border-radius: var(--r-sm); background: var(--c-bg); font-size: 12px; color: var(--c-text); }
+  .room-input::placeholder { color: var(--c-muted); }
+  .room-send { flex: none; height: 28px; padding: 0 12px; border: 1px solid var(--c-accent); border-radius: var(--r-sm); background: var(--c-accent); color: var(--c-on-accent); font-size: 12px; cursor: pointer; }
+  .room-send:hover { filter: brightness(1.08); }
+
+  @media (max-width: 720px) {
+    .room-body { flex-direction: column; }
+    .room-seats { width: auto; border-right: 0; border-bottom: 1px solid var(--c-border); flex-direction: row; flex-wrap: wrap; }
+    .room-seats-title { width: 100%; }
+    .room-seat { width: auto; flex: 1 1 200px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spin, .tool-call-light--running, .tool-call-light--thinking { animation: none; }
+  }
+</style>
+</head>
+<body>
+<header class="demo-bar">
+  <div>
+    <h1>子智能体卡片 v2 · 会议室方向</h1>
+    <p class="demo-lead">卡片即会议室里的「座位」：多一行 mbus 语气行（方向 + 频道 + 摘要 + 计数），底部两个动作「对话 / 会议室」。私聊 = 该 agent 的独立线程（任务 + 私聊同线程），群聊 = mbus topic。</p>
+  </div>
+  <div class="demo-controls">
+    <div class="seg" role="group" aria-label="视图">
+      <button type="button" class="seg-btn on" data-view="cards">卡片</button>
+      <button type="button" class="seg-btn" data-view="room">会议室草图</button>
+    </div>
+    <button type="button" class="demo-btn" id="theme-btn">深色</button>
+  </div>
+</header>
+
+<main class="demo-canvas">
+  <section id="view-cards" class="demo-view">
+    <div class="activity">
+      <ol class="steps">
+        <li class="step" data-status="working">
+          <span class="step-rail" aria-hidden="true">
+            <span class="step-glyph">
+              <svg class="spin" viewBox="0 0 24 24" width="14" height="14" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" pathLength="1" stroke-dasharray="0.22 0.78"/></svg>
+            </span>
+            <span class="step-line"></span>
+          </span>
+          <div class="step-body">
+            <div class="step-title-row">
+              <span class="step-title">2 个进行中 · 1 个已完成 · 1 个失败</span>
+              <span class="step-time">49s</span>
+              <span class="step-chevron" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span>
+            </div>
+            <ul class="tool-rows tool-rows--agents">
+              <li class="agent-call" data-status="running">
+                <span class="agent-call-mark" aria-hidden="true">🧑‍💻</span>
+                <div class="agent-call-body">
+                  <div class="agent-call-head">
+                    <span class="agent-call-name">代码审查员</span>
+                    <span class="card-count">#1</span>
+                    <span class="agent-call-time">12s</span>
+                    <span class="agent-call-state"><span class="tool-call-light tool-call-light--running"></span></span>
+                  </div>
+                  <p class="agent-call-brief">审查 ToolCallGroup.tsx 的状态归并与折叠逻辑，找出回归风险</p>
+                  <p class="agent-call-live"><span class="agent-call-live-text">运行 file_actions · read src/components/ToolCallGroup.tsx</span><span class="agent-call-meta">思考 1,284 字</span></p>
+                  <p class="agent-call-voice"><span class="agent-call-voice-arrow" aria-hidden="true">←</span><span class="agent-call-voice-text"><b>规划器</b> ·「先给结论，再列风险」</span><span class="agent-call-voice-count">1 收</span></p>
+                  <div class="agent-call-foot">
+                    <button type="button" class="text-btn">对话</button>
+                    <button type="button" class="text-btn">会议室</button>
+                  </div>
+                </div>
+              </li>
+              <li class="agent-call" data-status="running">
+                <span class="agent-call-mark" aria-hidden="true">📚</span>
+                <div class="agent-call-body">
+                  <div class="agent-call-head">
+                    <span class="agent-call-name">文档检索员</span>
+                    <span class="card-count">#2</span>
+                    <span class="agent-call-time">5s</span>
+                    <span class="agent-call-state"><span class="tool-call-light tool-call-light--thinking"></span></span>
+                  </div>
+                  <p class="agent-call-brief">在 docs/ 中定位 activity panel 的规范条款并给出行号</p>
+                  <p class="agent-call-live"><span class="agent-call-live-text">正在读 docs/agents/interface-design.md</span><span class="agent-call-meta">412 字</span></p>
+                  <div class="agent-call-foot"><button type="button" class="text-btn">对话</button></div>
+                </div>
+              </li>
+              <li class="agent-call" data-status="done">
+                <span class="agent-call-mark" aria-hidden="true">🧪</span>
+                <div class="agent-call-body">
+                  <div class="agent-call-head">
+                    <span class="agent-call-name">测试工程师</span>
+                    <span class="card-count">#3</span>
+                    <span class="agent-call-time">34s</span>
+                  </div>
+                  <p class="agent-call-brief">为 AgentCallCard 补三个状态的单测</p>
+                  <p class="agent-call-result">结论：新增 running / done / error 三个用例，并入 toolCallGroup.test.tsx，12 passed；覆盖了 #index 徽标定高与计时清零。</p>
+                  <p class="agent-call-voice"><span class="agent-call-voice-arrow" aria-hidden="true">→</span><span class="agent-call-voice-text"><b>#review</b> ·「用例已补，见 toolCallGroup.test.tsx」</span><span class="agent-call-voice-count">1 发</span></p>
+                  <div class="agent-call-foot">
+                    <button type="button" class="text-btn">对话</button>
+                    <button type="button" class="text-btn">会议室</button>
+                  </div>
+                </div>
+              </li>
+              <li class="agent-call" data-status="error">
+                <span class="agent-call-mark" aria-hidden="true">🧷</span>
+                <div class="agent-call-body">
+                  <div class="agent-call-head">
+                    <span class="agent-call-name">依赖分析员</span>
+                    <span class="card-count">#4</span>
+                    <span class="agent-call-time">7.4s</span>
+                    <span class="agent-call-state"><span class="tool-call-light tool-call-light--error"></span></span>
+                  </div>
+                  <p class="agent-call-brief">确认 call_subagent 的并发上限配置</p>
+                  <p class="agent-call-error">模型调用超时（60s）：provider 返回 402，额度不足</p>
+                  <div class="agent-call-foot"><button type="button" class="text-btn">对话</button></div>
+                </div>
+              </li>
+              <li class="agent-call" data-status="skipped">
+                <span class="agent-call-mark" aria-hidden="true">🛡️</span>
+                <div class="agent-call-body">
+                  <div class="agent-call-head">
+                    <span class="agent-call-name">安全审查员</span>
+                    <span class="card-count">#5</span>
+                  </div>
+                  <p class="agent-call-brief">未执行 —— 依赖的前一项任务失败，本任务被跳过</p>
+                </div>
+              </li>
+            </ul>
+          </div>
+        </li>
+      </ol>
+    </div>
+    <p class="demo-note">草图：<b>P2</b> 子智能体线程（每个 agent 一条常驻线程——任务派发、执行、工具结果、最终答复与你的私聊都进同一条线程，上下文压缩参照主 agent，无 memory / skills / 自进化）→ <b>P3</b> 会议室只读（座位列表 + 群聊 mbus topic + 私聊 = agent 线程）→ <b>P4</b> composer：私聊写入该 agent 线程并触发它跑一轮；群聊把「你」的消息发到 mbus topic。点左侧座位切换群聊 / 私聊，发送可追加一条「你」的消息试看。</p>
+  </section>
+
+  <section id="view-room" class="demo-view" hidden>
+    <div class="room">
+      <div class="room-head">
+        <div>
+          <h2 class="room-title">会议室</h2>
+          <p class="room-sub">3 位子智能体在座 · 群聊频道 <span class="mono">#review</span> · 卡片 v2 设计评审</p>
+        </div>
+        <span class="room-head-right">mbus · 4 条</span>
+      </div>
+      <div class="room-body">
+        <aside class="room-seats" aria-label="在座">
+          <div class="room-seats-title">在座</div>
+          <div id="seat-list"></div>
+        </aside>
+        <div class="room-thread">
+          <div class="room-thread-head">
+            <span class="room-chan" id="thread-chan">#review</span>
+            <span class="room-chan-kind" id="thread-kind">群聊</span>
+            <span class="room-thread-hint" id="thread-hint">mbus topic</span>
+          </div>
+          <ol class="room-msgs" id="room-msgs"></ol>
+          <form class="room-composer" id="room-composer">
+            <span class="room-target" id="room-target">发给：会议室 #review</span>
+            <input class="room-input" id="room-input" placeholder="在会议室里说点什么…" autocomplete="off" />
+            <button class="room-send" type="submit">发送</button>
+          </form>
+        </div>
+      </div>
+    </div>
+    <p class="demo-note">草图：<b>P2</b> 只读（座位列表 + 群聊 / 私聊记录，全部已有数据：mbus 表 + live 事件）；<b>P3</b> 接输入框（用户消息经新 IPC 进 mbus，direct 进某个 task 的 inbox、topic 进 #频道）。点左侧座位切换群聊 / 私聊，发送可追加一条「你」的消息试看。</p>
+  </section>
+</main>
+
+<script>
+  const seats = [
+    { id: "group", isGroup: true, name: "会议室", chip: "#review", state: "群聊 · 全部子智能体" },
+    { id: "review", name: "代码审查员", emoji: "🧑‍💻", idx: "#1", state: "运行中 · file_actions · read", lamp: "running" },
+    { id: "docs", name: "文档检索员", emoji: "📚", idx: "#2", state: "思考中 · 412 字", lamp: "thinking" },
+    { id: "test", name: "测试工程师", emoji: "🧪", idx: "#3", state: "已完成 · 34s" },
+  ];
+  const threads = {
+    group: {
+      chan: "#review", kind: "群聊", hint: "mbus topic", target: "发给：会议室 #review",
+      placeholder: "在会议室里说点什么…", meChan: "#review",
+      msgs: [
+        { name: "规划器", mark: "🤖", chan: "#review", time: "20:14", body: "先给结论，再列风险。审查完请把结论发到 #review。" },
+        { name: "测试工程师", mark: "🧪", chan: "#review", time: "20:15", body: "用例已补，见 toolCallGroup.test.tsx，12 passed。" },
+        { name: "文档检索员", mark: "📚", chan: "#review", time: "20:15", body: "规范里 activity panel 的处理在 1971 行那节，卡片沿用同一套 step 几何。" },
+        { me: true, name: "你", chan: "#review", time: "20:16", body: "@测试工程师 把失败的那条用例贴出来。" },
+      ],
+    },
+    review: {
+      chan: "与代码审查员的私聊", kind: "私聊", hint: "agent 线程", target: "发给：代码审查员 · 私聊",
+      placeholder: "只发给代码审查员…", meChan: "→ 代码审查员",
+      msgs: [
+        { me: true, name: "你", chan: "→ 代码审查员", time: "20:11", body: "先只看 ToolCallGroup.tsx 那一段。" },
+        { name: "代码审查员", mark: "🧑‍💻", chan: "→ 你", time: "20:12", body: "收到，我先把 entries.map 的分支列给你。" },
+      ],
+    },
+    docs: {
+      chan: "与文档检索员的私聊", kind: "私聊", hint: "agent 线程", target: "发给：文档检索员 · 私聊",
+      placeholder: "只发给文档检索员…", meChan: "→ 文档检索员",
+      msgs: [],
+    },
+    test: {
+      chan: "与测试工程师的私聊", kind: "私聊", hint: "agent 线程", target: "发给：测试工程师 · 私聊",
+      placeholder: "只发给测试工程师…", meChan: "→ 测试工程师",
+      msgs: [
+        { me: true, name: "你", chan: "→ 测试工程师", time: "20:16", body: "把失败的那条用例贴出来。" },
+        { name: "测试工程师", mark: "🧪", chan: "→ 你", time: "20:17", body: "第 3 条 done 用例在 timer 清零前就断言了，已改成 waitFor。" },
+      ],
+    },
+  };
+
+  const state = { view: "cards", theme: "light", active: "group" };
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const lampClass = (k) => k === "running" ? "tool-call-light--running" : k === "thinking" ? "tool-call-light--thinking" : k === "error" ? "tool-call-light--error" : "";
+
+  function renderSeats() {
+    $("seat-list").innerHTML = seats.map((s) => {
+      const active = s.id === state.active ? " is-active" : "";
+      if (s.isGroup) {
+        return '<button type="button" class="room-seat' + active + '" data-seat="' + s.id + '">'
+          + '<span class="room-seat-mark room-seat-mark--group">#</span>'
+          + '<span class="room-seat-main">'
+          + '<span class="room-seat-name"><span>' + esc(s.name) + '</span><span class="room-seat-chip">' + esc(s.chip) + '</span></span>'
+          + '<span class="room-seat-state">' + esc(s.state) + '</span>'
+          + '</span></button>';
+      }
+      const lamp = s.lamp ? '<span class="room-seat-lamp"><span class="tool-call-light ' + lampClass(s.lamp) + '"></span></span>' : '';
+      return '<button type="button" class="room-seat' + active + '" data-seat="' + s.id + '">'
+        + '<span class="room-seat-mark">' + s.emoji + '</span>'
+        + '<span class="room-seat-main">'
+        + '<span class="room-seat-name"><span>' + esc(s.name) + '</span><span class="room-seat-idx">' + esc(s.idx) + '</span>' + lamp + '</span>'
+        + '<span class="room-seat-state">' + esc(s.state) + '</span>'
+        + '</span></button>';
+    }).join("");
+  }
+
+  function renderThread() {
+    const t = threads[state.active];
+    $("thread-chan").textContent = t.chan;
+    $("thread-kind").textContent = t.kind;
+    $("thread-hint").textContent = t.hint;
+    $("room-target").textContent = t.target;
+    $("room-input").placeholder = t.placeholder;
+
+    const list = $("room-msgs");
+    if (t.msgs.length === 0) {
+      list.innerHTML = '<li class="room-empty">还没有私聊。发第一条消息，它会写进这位子智能体的独立线程并触发它跑一轮。</li>';
+      return;
+    }
+    list.innerHTML = t.msgs.map((m) => {
+      const mark = m.me ? "你" : m.mark;
+      return '<li class="room-msg' + (m.me ? " room-msg--me" : "") + '">'
+        + '<span class="room-msg-mark" aria-hidden="true">' + (m.me ? "你" : esc(mark)) + '</span>'
+        + '<div class="room-msg-main">'
+        + '<div class="room-msg-head"><span class="room-msg-name">' + esc(m.name) + '</span><span class="room-msg-chan">' + esc(m.chan) + '</span><span class="room-msg-time">' + esc(m.time) + '</span></div>'
+        + '<p class="room-msg-body">' + esc(m.body) + '</p>'
+        + '</div></li>';
+    }).join("");
+    list.scrollTop = list.scrollHeight;
+  }
+
+  function renderRoom() {
+    renderSeats();
+    renderThread();
+  }
+
+  document.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.view = btn.dataset.view;
+      document.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("on", b === btn));
+      $("view-cards").hidden = state.view !== "cards";
+      $("view-room").hidden = state.view !== "room";
+    });
+  });
+
+  $("theme-btn").addEventListener("click", () => {
+    state.theme = state.theme === "light" ? "dark" : "light";
+    document.documentElement.dataset.theme = state.theme;
+    $("theme-btn").textContent = state.theme === "light" ? "深色" : "浅色";
+  });
+
+  $("seat-list").addEventListener("click", (e) => {
+    const btn = e.target.closest(".room-seat");
+    if (!btn) return;
+    state.active = btn.dataset.seat;
+    renderRoom();
+  });
+
+  $("room-composer").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = $("room-input");
+    const value = input.value.trim();
+    if (!value) return;
+    const t = threads[state.active];
+    const d = new Date();
+    const time = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+    t.msgs.push({ me: true, name: "你", chan: t.meChan, time, body: value });
+    input.value = "";
+    renderThread();
+  });
+
+  renderRoom();
+</script>
+</body>
+</html>

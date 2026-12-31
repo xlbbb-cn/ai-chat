@@ -391,7 +391,7 @@ fn build_prompt_bundle(
             ));
         }
         let agents_sys_msg = format!(
-        "Agents you can reach with `call_subagent` (exact `agent_id`, self-contained `task_description` — they never see this conversation). Types: `llm` runs an autonomous tool loop inside the app; `cli` is a headless coding CLI on this machine that edits workspace files directly; `cloud` runs the task on a remote endpoint (its generated images/videos are saved into the workspace and reported as file paths). Pass `images` (workspace-relative input files) for image-to-image / image-to-video agents and `params` (template variables like size/quality/duration) when the agent accepts them. Prefer `llm` for reasoning/reporting, `cli`/`cloud` for large end-to-end coding; a first `cli`/`cloud` run may need the user's approval.\n\
+        "Agents you can reach with `call_subagent` (exact `agent_id`, self-contained `task_description`, plus `objective` — the target state and what must be true when done — and `preconditions` — what is already true: artifacts with paths, verified facts, constraints — since they never see this conversation). Types: `llm` runs an autonomous tool loop inside the app; `cli` is a headless coding CLI on this machine that edits workspace files directly; `cloud` runs the task on a remote endpoint (its generated images/videos are saved into the workspace and reported as file paths). Pass `images` (workspace-relative input files) for image-to-image / image-to-video agents and `params` (template variables like size/quality/duration) when the agent accepts them. Prefer `llm` for reasoning/reporting, `cli`/`cloud` for large end-to-end coding; a first `cli`/`cloud` run may need the user's approval.\n\
         Workspace root: {} — pass a workspace-relative `cwd` (e.g. \"./apps/web\") when the task targets a subfolder, omit it for the root.\n\n\
         Available agents:\n{}",
         workspace_dir_for_roots.display(),
@@ -1388,7 +1388,7 @@ pub(crate) async fn build_turn_tools(
             "type": "function",
             "function": {
                 "name": "call_subagent",
-                "description": "Delegate a task to a configured agent (llm / cli / cloud). Use an exact `agent_id` from the available-agents list; the agent never sees this conversation, so `task_description` must be self-contained. Waits and returns the final result.",
+                "description": "Delegate a task to a configured agent (llm / cli / cloud). Use an exact `agent_id` from the available-agents list; the agent never sees this conversation, so `task_description` must be self-contained, and `objective` (the target state and what must be true when done) plus `preconditions` (what is already true: artifacts, verified facts, constraints) state the task's target and its starting point. Waits and returns the final result.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -1399,6 +1399,14 @@ pub(crate) async fn build_turn_tools(
                         "task_description": {
                             "type": "string",
                             "description": "Detailed, self-contained task prompt for the agent."
+                        },
+                        "objective": {
+                            "type": "string",
+                            "description": "The target state of the task and what must be true when it is done (acceptance). One or two sentences; never a restatement of task_description."
+                        },
+                        "preconditions": {
+                            "type": "string",
+                            "description": "What is already true / already available when the task starts: artifacts (with paths), verified facts, constraints. Mark anything assumed as an assumption."
                         },
                         "context": {
                             "type": "string",

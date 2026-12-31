@@ -40,8 +40,9 @@ use uuid::Uuid;
 /// Tools a newly discovered `llm` agent starts with.
 ///
 /// Discovered agents are disabled by default, so granting the read/write tool
-/// does not run anything on its own. `run_shell` stays opt-in.
-pub const DISCOVERED_DEFAULT_TOOLS: [&str; 2] = ["file_actions", "memory"];
+/// does not run anything on its own. `run_shell` stays opt-in; there is no
+/// `memory` — a sub-agent thread is isolated (PATCH v2.23).
+pub const DISCOVERED_DEFAULT_TOOLS: [&str; 1] = ["file_actions"];
 
 /// Where the app puts agents created from the panel.
 pub const CUSTOM_CATEGORY: &str = "custom";
@@ -1146,7 +1147,7 @@ mod tests {
         assert!(!discovered.enabled);
         assert_eq!(
             discovered.allowed_tools,
-            vec!["file_actions".to_string(), "memory".to_string()]
+            vec!["file_actions".to_string()]
         );
 
         // The file disappeared but the index is stale: the panel must not show a ghost.

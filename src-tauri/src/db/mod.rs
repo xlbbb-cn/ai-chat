@@ -492,6 +492,8 @@ fn init_schema(db: &Connection) -> rusqlite::Result<()> {
             parent_task_id TEXT, \
             agent_id TEXT NOT NULL, \
             root_task_description TEXT NOT NULL, \
+            root_task_objective TEXT NOT NULL DEFAULT '', \
+            root_task_preconditions TEXT NOT NULL DEFAULT '', \
             root_task_context TEXT NOT NULL DEFAULT '', \
             status TEXT NOT NULL DEFAULT 'running', \
             mission_accomplished INTEGER NOT NULL DEFAULT 0, \
@@ -513,6 +515,16 @@ fn init_schema(db: &Connection) -> rusqlite::Result<()> {
     // Mission message bus of the orchestration batch (NULL for direct
     // `call_subagent` runs and old rows). Added lazily like `help_notes`.
     let _ = db.execute("ALTER TABLE agent_missions ADD COLUMN bus_id TEXT", []);
+    // The task brief's target and starting facts (PATCH v2.22): the mission
+    // snapshot repeats them every iteration, so they ride on the mission row.
+    let _ = db.execute(
+        "ALTER TABLE agent_missions ADD COLUMN root_task_objective TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+    let _ = db.execute(
+        "ALTER TABLE agent_missions ADD COLUMN root_task_preconditions TEXT NOT NULL DEFAULT ''",
+        [],
+    );
     // Durable record of planner/agent bus traffic, shown in the Mission panel.
     // One row per publish (topic fan-out is summarised by `recipient_count`).
     db.execute(
@@ -553,6 +565,49 @@ fn init_schema(db: &Connection) -> rusqlite::Result<()> {
     db.execute(
         "CREATE INDEX IF NOT EXISTS idx_agent_tasks_mission_status \
          ON agent_tasks (mission_id, status)",
+        [],
+    )?;
+    // Sub-agent threads (PATCH v2.23): one durable conversation per sub-agent
+    // (`agent_id`), shared across chats and tasks. A message row stores the
+    // exact OpenAI message object (content + tool_calls / tool_call_id), so a
+    // run replays the thread verbatim; the summary row carries the id
+    // watermark (`covered_until_id`) up to which the thread has been folded
+    // into the summary. Additive only — chat sessions never read these tables
+    // (threads are not `history` rows and never show up in the chat list).
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS agent_threads (\
+            agent_id TEXT PRIMARY KEY, \
+            agent_name TEXT NOT NULL, \
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP, \
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP\
+        )",
+        [],
+    )?;
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS agent_thread_messages (\
+            id INTEGER PRIMARY KEY AUTOINCREMENT, \
+            agent_id TEXT NOT NULL, \
+            role TEXT NOT NULL, \
+            kind TEXT NOT NULL, \
+            content TEXT NOT NULL, \
+            meta TEXT NOT NULL DEFAULT '', \
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP\
+        )",
+        [],
+    )?;
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_agent_thread_messages_agent \
+         ON agent_thread_messages (agent_id, id)",
+        [],
+    )?;
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS agent_thread_summaries (\
+            agent_id TEXT PRIMARY KEY, \
+            summary TEXT NOT NULL, \
+            covered_until_id INTEGER NOT NULL DEFAULT 0, \
+            boundary_text TEXT NOT NULL DEFAULT '', \
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP\
+        )",
         [],
     )?;
     // ─── The turn archive: a derived, read-shaped projection of `history` ────

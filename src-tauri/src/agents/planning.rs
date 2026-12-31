@@ -457,7 +457,23 @@ pub(crate) fn parse_task_plan(raw: &str, roster: &[String]) -> Result<(PlanDecis
         used_ids.insert(unique.clone());
         task.id = unique;
         task.description = task.description.trim().to_string();
+        task.objective = task.objective.trim().to_string();
+        task.preconditions = task.preconditions.trim().to_string();
         task.context = task.context.trim().to_string();
+        // A task's target and its starting facts are what the sub-agent reads
+        // first (PATCH v2.22). An old plan (or a model that skipped them) still
+        // runs: the objective falls back to the description and the empty
+        // preconditions are reported in the plan's issues, never dropped.
+        if task.objective.is_empty() {
+            issues.push(format!(
+                "task '{}': empty objective, fell back to description",
+                task.id
+            ));
+            task.objective = task.description.clone();
+        }
+        if task.preconditions.is_empty() {
+            issues.push(format!("task '{}': empty preconditions", task.id));
+        }
         // The planner may write "", "." or "./" for "the workspace root".
         // A path that leaves the workspace is not sandboxable, so it is cleared
         // here instead of failing the task once the mission already runs.
@@ -853,7 +869,11 @@ pub async fn orchestrate(
             } else {
                 bus
             };
-            Some(Arc::new(bus))
+            let bus = Arc::new(bus);
+            // The meeting room's composer (PATCH v2.24) finds a live bus by id
+            // through the weak registry; `close` / drop make it unreachable.
+            mbus::register_live_bus(&bus);
+            Some(bus)
         } else {
             None
         }
@@ -1108,7 +1128,14 @@ fn plan_subject_block(workspace_dir: &Path, exchange_root: &Path) -> String {
         - `images` — workspace-relative input files the conversation names, for an image/video agent \
         (e.g. [\"figures/src.png\"]).\n\
         - `params` — request-template variables a cloud agent accepts (e.g. {{\"size\":\"2048x1152\",\
-        \"quality\":\"high\"}}).\n\n",
+        \"quality\":\"high\"}}).\n\
+        - `objective` — the target state of this task and what must be true when it is done \
+        (acceptance). One or two sentences; never a restatement of `description`.\n\
+        - `preconditions` — what is already true and already available when this task starts: \
+        artifacts produced by dependency tasks (name them `<task-id>/<filename>` relative to the \
+        exchange root), decisions and constraints already settled, facts verified in the \
+        conversation. Mark anything assumed as an assumption; never invent. With no prior work \
+        write \"none — starting from <what the conversation gives>\".\n\n",
         workspace_root = workspace_dir.display(),
         exchange_root = exchange_root.display(),
     )
@@ -1124,7 +1151,13 @@ fn plan_rules(roster: &[String], require_listed: bool) -> String {
         ""
     };
     format!(
-        "- At most {MAX_PLAN_TASKS} tasks — merge anything beyond that into an existing task.\n\
+        "- Every task states both `objective` and `preconditions`, accurate and grounded: reuse \
+        only facts the conversation or the dependency results actually established, and for every \
+        dependency name the artifact the task consumes and where. `objective` says what is true \
+        when the task is done (not a restatement of `description`); `preconditions` says what is \
+        true when it starts. If the goal cannot be pinned down, the plan is wrong — fix the plan, \
+        do not leave the field vague.\n\
+        - At most {MAX_PLAN_TASKS} tasks — merge anything beyond that into an existing task.\n\
         - Order is expressed by `dependencies` alone (the ids that must finish first); concurrency \
         is derived from that graph, so do not state it.\n\
         - Every agent_id must be exactly one of: {roster}{listed}\n\
@@ -1154,6 +1187,8 @@ fn single_task_fallback(
             id: "t1".to_string(),
             agent_id: agent.id.clone(),
             description: preview_text(request.trim(), 200),
+            objective: "Answer the user's request directly and completely.".to_string(),
+            preconditions: "No prior work — the conversation is the only input.".to_string(),
             context: "The planner produced no usable plan; execute the request directly.".to_string(),
             cwd: None,
             images: Vec::new(),
@@ -1197,7 +1232,8 @@ pub(crate) async fn plan_tasks(
         {{\"delegate\":false,\"why\":\"...\"}}\n\
         or\n\
         {{\"delegate\":true,\"tasks\":[{{\"id\":\"t1\",\"agent_id\":\"<id>\",\"description\":\"...\",\
-          \"context\":\"...\",\"cwd\":\"<workspace-relative dir, omit for root>\",\
+          \"objective\":\"...\",\"preconditions\":\"...\",\"context\":\"...\",\
+          \"cwd\":\"<workspace-relative dir, omit for root>\",\
           \"images\":[],\"params\":{{}},\"dependencies\":[]}}]}}\n\
         Rules:\n{rules}",
         agents_desc = roster_catalogue(agents),
@@ -1443,7 +1479,8 @@ fn merged_plan_prompt(roster: &[SubAgent], workspace_dir: &Path, exchange_root: 
         or\n\
         {{\"delegate\":true,\"why\":\"<one short sentence>\",\"agents\":[{{\"id\":\"<id>\",\
         \"role\":\"<short role>\",\"why\":\"<one short sentence>\"}}],\
-        \"tasks\":[{{\"id\":\"t1\",\"agent_id\":\"<id>\",\"description\":\"...\",\"context\":\"...\",\
+        \"tasks\":[{{\"id\":\"t1\",\"agent_id\":\"<id>\",\"description\":\"...\",\
+        \"objective\":\"...\",\"preconditions\":\"...\",\"context\":\"...\",\
         \"cwd\":\"<workspace-relative dir, omit for root>\",\"images\":[],\"params\":{{}},\
         \"dependencies\":[]}}]}}\n\
         Rules:\n{rules}",
@@ -1617,6 +1654,8 @@ mod tests {
                     id: (*id).to_string(),
                     agent_id: (*agent_id).to_string(),
                     description: format!("{id} does its part"),
+                    objective: format!("{id} is done and its part exists"),
+                    preconditions: "No prior work — starting from the conversation.".to_string(),
                     context: String::new(),
                     cwd: None,
                     images: Vec::new(),

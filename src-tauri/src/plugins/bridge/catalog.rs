@@ -93,11 +93,14 @@ pub const HARD_DENY: &[&str] = &[
 /// Every method the bridge knows, with the level it is gated at.
 const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "get_agent_orchestration", level: Level::Read, bridged: true, summary: "" },
+    MethodInfo { name: "get_agent_thread", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_agent_mentions", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_agent_missions", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_mission_bus_messages", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_sub_agents", level: Level::Read, bridged: true, summary: "" },
+    MethodInfo { name: "publish_room_message", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "refresh_agent_index", level: Level::Write, bridged: true, summary: "" },
+    MethodInfo { name: "send_agent_chat", level: Level::Turn, bridged: true, summary: "" },
     MethodInfo { name: "app_export_pdf", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "app_open_agents_dir", level: Level::Write, bridged: true, summary: "" },
     MethodInfo { name: "app_open_data_dir", level: Level::Write, bridged: true, summary: "" },
@@ -255,11 +258,14 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
     match method {
         // ── agents ──
         "get_agent_orchestration" => json_ok(crate::ipc::agents::get_agent_orchestration(caller.state()?)),
+        "get_agent_thread" => json_try(crate::ipc::agents::get_agent_thread(args.req("agent_id")?, args.opt("limit")?, caller.app()?.clone()).await),
         "list_agent_mentions" => json_ok(crate::ipc::agents::list_agent_mentions(caller.state()?)),
         "list_agent_missions" => json_try(crate::ipc::agents::list_agent_missions(args.req("session_id")?, caller.app()?.clone()).await),
         "list_mission_bus_messages" => json_try(crate::ipc::agents::list_mission_bus_messages(args.req("mission_id")?, args.opt("limit")?, caller.app()?.clone()).await),
         "list_sub_agents" => json_ok(crate::ipc::agents::list_sub_agents(caller.state()?)),
+        "publish_room_message" => json_try(crate::ipc::agents::publish_room_message(args.req("bus_id")?, args.req("topic")?, args.req("body")?, caller.app()?.clone()).await),
         "refresh_agent_index" => json_try(crate::ipc::agents::refresh_agent_index(caller.state()?)),
+        "send_agent_chat" => json_try(crate::ipc::agents::send_agent_chat(args.req("agent_id")?, args.req("text")?, args.opt("session_id")?, caller.app()?.clone()).await),
         // ── app ──
         "app_export_pdf" => json_try(crate::ipc::app::app_export_pdf(args.req("html")?, args.req("out_path")?).await),
         "app_open_agents_dir" => json_try(crate::ipc::app::app_open_agents_dir(caller.app()?.clone())),

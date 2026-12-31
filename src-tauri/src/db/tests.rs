@@ -2643,3 +2643,59 @@ fn the_launch_pass_only_moves_forward() {
         (MaintenancePhase::Checking, 0, 0)
     );
 }
+
+/// A database created before PATCH v2.22 has an `agent_missions` table without
+/// the task brief's two columns; opening the schema adds them lazily (like
+/// `help_notes` / `bus_id`) and the old rows read as empty strings.
+#[test]
+fn agent_missions_gains_the_objective_and_preconditions_columns_on_an_old_db() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(
+        "CREATE TABLE agent_missions (\
+            mission_id TEXT PRIMARY KEY, \
+            session_id TEXT, \
+            parent_task_id TEXT, \
+            agent_id TEXT NOT NULL, \
+            root_task_description TEXT NOT NULL, \
+            root_task_context TEXT NOT NULL DEFAULT '', \
+            status TEXT NOT NULL DEFAULT 'running', \
+            mission_accomplished INTEGER NOT NULL DEFAULT 0, \
+            episodic_summary TEXT NOT NULL DEFAULT '', \
+            final_report TEXT NOT NULL DEFAULT '', \
+            help_notes TEXT NOT NULL DEFAULT '', \
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP, \
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP\
+        )",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO agent_missions (mission_id, session_id, agent_id, root_task_description) \
+         VALUES ('old', 's1', 'a', 'an old mission')",
+        [],
+    )
+    .unwrap();
+
+    init_schema(&db).unwrap();
+
+    let mut stmt = db
+        .prepare("PRAGMA table_info(agent_missions)")
+        .expect("pragma");
+    let columns: Vec<String> = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("columns");
+    assert!(columns.contains(&"root_task_objective".to_string()));
+    assert!(columns.contains(&"root_task_preconditions".to_string()));
+
+    let (objective, preconditions): (String, String) = db
+        .query_row(
+            "SELECT root_task_objective, root_task_preconditions FROM agent_missions \
+             WHERE mission_id = 'old'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("old row reads with empty defaults");
+    assert_eq!(objective, "");
+    assert_eq!(preconditions, "");
+}

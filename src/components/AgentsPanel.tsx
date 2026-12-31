@@ -3,10 +3,11 @@ import {
   listSubAgents, saveSubAgent, deleteSubAgent, listAgentMentions,
   getAgentOrchestration, saveAgentOrchestration,
   probeAgentCli, probeAgentCloud, openAgentsDir, refreshSubAgentIndex,
-  getConfig, setModelContextLength,
+  getConfig, setModelContextLength, getAgentThread,
 } from "../api";
 import type {
   AgentMention,
+  AgentThreadView,
   AgentType,
   AgentTranscriptTask,
   CliAgentSettings,
@@ -35,6 +36,8 @@ import { PromptEditorModal } from "./PromptEditorModal";
 import { Portal } from "./Portal";
 import { Dropdown } from "./Dropdown";
 import { AgentMissionPanel } from "./AgentMissionPanel";
+import { AgentRoomPanel } from "./AgentRoomPanel";
+import { AgentThreadLog } from "./AgentThreadLog";
 import { ImportPage } from "./ImportPage";
 import "./AgentsPanel.css";
 
@@ -46,11 +49,11 @@ interface ToolOption {
 }
 
 /**
- * Tools an `llm` sub-agent may be granted. `memory` is offered by default so
- * every sub-agent reads and writes the same session/user/repo store; the user
- * can still uncheck it per agent. `todos` stays with the main agent (the
- * backend still understands that id for backwards compatibility, but it is not
- * offered here).
+ * Tools an `llm` sub-agent may be granted. A sub-agent thread is isolated
+ * (PATCH v2.23): there is no shared `memory` any more — the backend filters it
+ * out of any config that still lists it, so it is not offered here either.
+ * `todos` stays with the main agent (the backend still understands that id for
+ * backwards compatibility, but it is not offered here).
  */
 const KNOWN_TOOLS: ToolOption[] = [
   {
@@ -62,11 +65,6 @@ const KNOWN_TOOLS: ToolOption[] = [
     id: "run_shell",
     label: "run_shell",
     hintKey: "agents.toolHints.runShell",
-  },
-  {
-    id: "memory",
-    label: "memory",
-    hintKey: "agents.toolHints.memory",
   },
 ];
 
@@ -118,6 +116,17 @@ interface Props {
    * behind Settings, where it needed the chat to be open anyway.
    */
   sessionId?: string | null;
+  /**
+   * A sub-agent task the transcript card asked to open ("对话"): the panel
+   * unfolds its conversation and scrolls it into view. `seq` bumps per click, so
+   * clicking the same card twice focuses again.
+   */
+  focusTask?: { taskId: string; seq: number } | null;
+  /**
+   * A meeting room the transcript card asked to open ("会议室"): the mission
+   * bus of that card. `seq` bumps per click, so the same card re-focuses.
+   */
+  roomFocus?: { taskId: string; busId: string; seq: number } | null;
 }
 
 /** Newest conversation lines rendered per task; the rest stay in state. */
@@ -159,7 +168,7 @@ function emptyCloudSettings(): CloudAgentSettings {
 }
 
 /** Tools a newly created `llm` agent starts with (matches discovered agents). */
-const DEFAULT_LLM_TOOLS = ["file_actions", "memory"];
+const DEFAULT_LLM_TOOLS = ["file_actions"];
 
 const emptyAgent = (agentType: AgentType = "llm"): SubAgent => ({
   id: "",
@@ -322,6 +331,8 @@ export function AgentsPanel({
   agentTranscripts,
   onChatWithAgent,
   sessionId,
+  focusTask,
+  roomFocus,
 }: Props) {
   const { t } = useI18n();
   const [agents, setAgents] = useState<SubAgent[]>([]);
@@ -361,6 +372,8 @@ export function AgentsPanel({
   const [refreshing, setRefreshing] = useState(false);
   /** Mission monitor dialog — opened from the footer, closed by its own ×. */
   const [missionsOpen, setMissionsOpen] = useState(false);
+  /** Meeting room dialog (PATCH v2.24) — one mission bus per open. */
+  const [roomBusId, setRoomBusId] = useState<string | null>(null);
   /** Second-level import page (pushed over the roster, see ImportPage). */
   const [importOpen, setImportOpen] = useState(false);
   /**
@@ -369,6 +382,13 @@ export function AgentsPanel({
    * runs default to collapsed but stay readable.
    */
   const [conversationToggles, setConversationToggles] = useState<Record<string, boolean>>({});
+  /**
+   * Durable per-agent thread (PATCH v2.23): loaded on expand and refreshed on
+   * every later open. Missing key = never loaded; `null` = loaded with no rows.
+   */
+  const [agentThreads, setAgentThreads] = useState<Record<string, AgentThreadView | null>>({});
+  const [threadToggles, setThreadToggles] = useState<Record<string, boolean>>({});
+  const [threadLoading, setThreadLoading] = useState<Record<string, boolean>>({});
   /** Per-model context windows — the same map the backend budgets from. */
   const [modelContextLengths, setModelContextLengths] = useState<Record<string, number>>({});
   /** Model inherited when an agent leaves its model field empty. */
@@ -1147,7 +1167,62 @@ export function AgentsPanel({
       return next ?? prev;
     });
   }, [runningTaskIds]);
+  // A task focused from a transcript card's "对话" button: unfold its live
+  // conversation and open the agent's durable thread (PATCH v2.23), then bring
+  // the thread into view. The body only exists once expanded, so the scroll
+  // waits one frame for the state to commit.
+  useEffect(() => {
+    if (!focusTask) return;
+    setConversationToggles((prev) =>
+      prev[focusTask.taskId] ? prev : { ...prev, [focusTask.taskId]: true },
+    );
+    const focusedAgent = Object.values(agentTranscripts ?? {}).find(
+      (task) => task.task_id === focusTask.taskId,
+    )?.agent_id;
+    if (focusedAgent && !threadToggles[focusedAgent]) {
+      toggleAgentThread(focusedAgent, true);
+    }
+    const frame = window.requestAnimationFrame(() => {
+      const target = focusedAgent
+        ? document.getElementById(`agent-thread-${focusedAgent}`)
+        : document.getElementById(`agent-conversation-${focusTask.taskId}`);
+      target?.scrollIntoView({ block: "nearest" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusTask]);
 
+  // A transcript card's "会议室" opens the room for its mission bus (PATCH
+  // v2.24). The room's × clears `roomBusId` locally; the next click bumps `seq`
+  // and reopens it.
+  useEffect(() => {
+    if (!roomFocus) return;
+    setRoomBusId(roomFocus.busId);
+  }, [roomFocus]);
+
+  /**
+   * Open / close one agent's thread and (re)load its rows (PATCH v2.23). Every
+   * open refetches, so the newest messages of a run that just settled show up
+   * without a panel remount.
+   */
+  function toggleAgentThread(agentId: string, open?: boolean) {
+    const next = open ?? !threadToggles[agentId];
+    setThreadToggles((prev) => (Boolean(prev[agentId]) === next ? prev : { ...prev, [agentId]: next }));
+    if (!next) return;
+    setThreadLoading((prev) => ({ ...prev, [agentId]: true }));
+    getAgentThread(agentId, 200)
+      .then((view) => setAgentThreads((prev) => ({ ...prev, [agentId]: view })))
+      .catch((error) => {
+        console.error(error);
+        setAgentThreads((prev) => ({ ...prev, [agentId]: null }));
+      })
+      .finally(() => setThreadLoading((prev) => ({ ...prev, [agentId]: false })));
+  }
+
+  /**
+   * One stored thread message → the compact log rows the panel draws: the
+   * assistant's text, its tool calls, tool results, and the user-role rows
+   * (task brief, chat, mbus delivery). Reasoning text is never persisted.
+   */
   const groups: Array<{ category: string; agents: SubAgent[] }> = [];
   for (const agent of visibleAgents) {
     const category = agentCategory(agent);
@@ -1809,6 +1884,47 @@ export function AgentsPanel({
                             </div>
                           );
                         })()}
+                        {(() => {
+                          const view = agentThreads[agent.id];
+                          const open = Boolean(threadToggles[agent.id]);
+                          const loading = Boolean(threadLoading[agent.id]);
+                          const bodyId = `agent-thread-${agent.id}`;
+                          return (
+                            <div
+                              className="agent-conversation-block"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                className="agent-conversation-toggle"
+                                aria-expanded={open}
+                                aria-controls={bodyId}
+                                onClick={() => toggleAgentThread(agent.id)}
+                              >
+                                <span className="section-toggle-chevron">
+                                  <FontAwesomeIcon
+                                    icon={open ? faChevronUp : faChevronDown}
+                                  />
+                                </span>
+                                <span>{t("agents.thread")}</span>
+                                {loading && (
+                                  <span
+                                    className="agent-conversation-live"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <span className="agent-conversation-count">
+                                  {view ? view.total : "–"}
+                                </span>
+                              </button>
+                              {open && (
+                                <div className="agent-conversation" id={bodyId}>
+                                  <AgentThreadLog view={view} loading={loading} />
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   );
@@ -1863,6 +1979,26 @@ export function AgentsPanel({
           >
             <div className="mission-monitor-modal">
               <AgentMissionPanel sessionId={sessionId} onClose={() => setMissionsOpen(false)} />
+            </div>
+          </div>
+        </Portal>
+      )}
+
+      {roomBusId && sessionId && (
+        <Portal>
+          <div
+            className="mission-monitor-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("room.title")}
+          >
+            <div className="mission-monitor-modal">
+              <AgentRoomPanel
+                sessionId={sessionId}
+                busId={roomBusId}
+                agents={agents}
+                onClose={() => setRoomBusId(null)}
+              />
             </div>
           </div>
         </Portal>

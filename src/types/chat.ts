@@ -50,6 +50,13 @@ export interface ToolCallEntry {
   /** Epoch ms when the row was created; drives the live elapsed timer. */
   started_at?: number;
   /**
+   * Wall-clock time of a settled sub-agent task, measured on the frontend from
+   * `started_at` when `agent-task-done` / `agent-task-error` arrives. Ordinary
+   * tool rows carry `outcome.duration_ms` instead; absent on rows persisted
+   * before the field existed (and on a settled row's digest stub).
+   */
+  elapsed_ms?: number;
+  /**
    * Latest tool the sub-agent is running (`agent-task-tool`). Shown instead of
    * an empty summary while a round produces no content, so the row keeps
    * moving between model calls.
@@ -83,6 +90,12 @@ export interface ToolCallEntry {
    * it is persisted with the tool-call entry.
    */
   mbus?: ToolCallMbus;
+  /**
+   * The mbus this task was dispatched under (`agent-plan-start`'s `bus_id`),
+   * stamped on the agent row so a meeting-room deep link can find its mission.
+   * Absent when the turn ran without mbus.
+   */
+  bus_id?: string;
   /**
    * What the call produced, measured by the backend when it settled (see
    * `tools/outcome.rs`). The transcript's row renders it as numbers and a
@@ -171,6 +184,8 @@ export interface ToolCallMbus {
     /** Display label: "Planner", a peer agent name, or "#topic". */
     label: string;
     body: string;
+    /** `topic` = a group channel post, `direct` = one-to-one; absent on old rows. */
+    kind?: "direct" | "topic";
   };
 }
 

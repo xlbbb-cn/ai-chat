@@ -55,6 +55,21 @@ pub(crate) fn render_summary_message_body(body: &str) -> String {
     )
 }
 
+/// Body of a sub-agent thread summary message (PATCH v2.23): the same marker
+/// and continuation framing the chat session summary uses, without the
+/// normative verify note. That note points at `history_recall` and the session
+/// memory archive — a sub-agent has neither (its thread is isolated: no
+/// memory tool, no skills content), so its earlier messages are reachable only
+/// as the summary itself and the note would promise a capability that is not
+/// there. `extract_summary_body` peels the marker and framing and tolerates
+/// the missing suffix.
+pub(crate) fn render_thread_summary_message_body(body: &str) -> String {
+    format!(
+        "{CONTEXT_SUMMARY_MARKER}\n{CONTEXT_SUMMARY_CONTINUATION_PREFIX}\n\n{}",
+        body.trim()
+    )
+}
+
 pub(crate) fn extract_summary_body(content: &str) -> Option<String> {
     let rest = content.strip_prefix(CONTEXT_SUMMARY_MARKER)?;
     // Skip the framing when present. Five generations exist: legacy rows go

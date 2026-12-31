@@ -29,6 +29,8 @@ pub struct MissionStateView {
     /// mission. `None` for direct `call_subagent` runs and old rows.
     pub bus_id: Option<String>,
     pub root_task_description: String,
+    pub root_task_objective: String,
+    pub root_task_preconditions: String,
     pub root_task_context: String,
     pub status: String,
     pub mission_accomplished: bool,
@@ -47,8 +49,9 @@ pub struct MissionStateView {
 pub(crate) struct MissionStateSnapshot {
     pub(crate) mission_id: String,
     pub(crate) root_task_description: String,
+    pub(crate) root_task_objective: String,
+    pub(crate) root_task_preconditions: String,
     pub(crate) root_task_context: String,
-    pub(crate) episodic_summary: String,
     pub(crate) mission_accomplished: bool,
     pub(crate) final_report: String,
     pub(crate) active_tasks: Vec<MissionTaskRecord>,
@@ -91,12 +94,14 @@ pub fn initialize_mission_state(
     // the upsert must reset the previous run's state: otherwise a new task
     // would start "accomplished" with the old final report and help log.
     db.execute(
-        "INSERT INTO agent_missions (mission_id, session_id, agent_id, root_task_description, root_task_context, bus_id) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+        "INSERT INTO agent_missions (mission_id, session_id, agent_id, root_task_description, root_task_objective, root_task_preconditions, root_task_context, bus_id) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
          ON CONFLICT(mission_id) DO UPDATE SET \
            session_id = excluded.session_id, \
            agent_id = excluded.agent_id, \
            root_task_description = excluded.root_task_description, \
+           root_task_objective = excluded.root_task_objective, \
+           root_task_preconditions = excluded.root_task_preconditions, \
            root_task_context = excluded.root_task_context, \
            bus_id = excluded.bus_id, \
            status = 'running', \
@@ -106,7 +111,16 @@ pub fn initialize_mission_state(
            help_notes = '', \
            created_at = CURRENT_TIMESTAMP, \
            updated_at = CURRENT_TIMESTAMP",
-        rusqlite::params![mission_id, session_id, agent.id, task.description, task.context, bus_id],
+        rusqlite::params![
+            mission_id,
+            session_id,
+            agent.id,
+            task.description,
+            task.objective,
+            task.preconditions,
+            task.context,
+            bus_id
+        ],
     )
     .map_err(|e| e.to_string())?;
 
@@ -355,8 +369,8 @@ pub(crate) fn load_mission_state(
 ) -> Result<MissionStateSnapshot, String> {
     let mut stmt = db
         .prepare(
-            "SELECT mission_id, root_task_description, root_task_context, episodic_summary, \
-                    mission_accomplished, final_report \
+            "SELECT mission_id, root_task_description, root_task_objective, root_task_preconditions, \
+                    root_task_context, mission_accomplished, final_report \
              FROM agent_missions WHERE mission_id = ?1 LIMIT 1",
         )
         .map_err(|e| e.to_string())?;
@@ -366,10 +380,11 @@ pub(crate) fn load_mission_state(
             Ok(MissionStateSnapshot {
                 mission_id: row.get(0)?,
                 root_task_description: row.get(1)?,
-                root_task_context: row.get(2)?,
-                episodic_summary: row.get(3)?,
-                mission_accomplished: row.get::<_, i64>(4)? != 0,
-                final_report: row.get(5)?,
+                root_task_objective: row.get(2)?,
+                root_task_preconditions: row.get(3)?,
+                root_task_context: row.get(4)?,
+                mission_accomplished: row.get::<_, i64>(5)? != 0,
+                final_report: row.get(6)?,
                 active_tasks: Vec::new(),
             })
         })
@@ -408,63 +423,13 @@ pub(crate) fn build_active_tasks_snapshot(tasks: &[MissionTaskRecord]) -> String
     lines.join("\n")
 }
 
-pub(crate) fn truncate_for_summary(text: &str, max_chars: usize) -> String {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    trimmed.chars().take(max_chars).collect::<String>()
-}
-
-pub(crate) fn summarize_message_for_memory(message: &Value) -> Option<String> {
-    let role = message
-        .get("role")
-        .and_then(|value| value.as_str())
-        .unwrap_or("unknown");
-
-    if let Some(tool_calls) = message.get("tool_calls").and_then(|value| value.as_array()) {
-        let tool_names = tool_calls
-            .iter()
-            .filter_map(|call| call.get("function"))
-            .filter_map(|function| function.get("name"))
-            .filter_map(|name| name.as_str())
-            .collect::<Vec<_>>();
-        if !tool_names.is_empty() {
-            return Some(format!(
-                "- assistant requested tools: {}",
-                tool_names.join(", ")
-            ));
-        }
-    }
-
-    let content = message
-        .get("content")
-        .map(content_to_text)
-        .map(|value| truncate_for_summary(&value, 400))
-        .unwrap_or_default();
-
-    if content.is_empty() {
-        None
-    } else {
-        Some(format!("- {role}: {content}"))
-    }
-}
-
-pub(crate) fn format_memory_excerpt(messages: &[Value]) -> String {
-    messages
-        .iter()
-        .filter_map(summarize_message_for_memory)
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 /// Static part of the sub-agent prompt — computed once per mission and reused
 /// across iterations so the LLM prompt cache keeps hitting on the prefix.
-pub(crate) fn build_agent_static_system_prompt(agent: &SubAgent, self_evolution_context: &str) -> String {
-    let self_evolution_block = if self_evolution_context.trim().is_empty() {
+pub(crate) fn build_agent_static_system_prompt(agent: &SubAgent, workspace_context: &str) -> String {
+    let workspace_block = if workspace_context.trim().is_empty() {
         String::new()
     } else {
-        format!("\n\n{}", self_evolution_context)
+        format!("\n\n{}", workspace_context)
     };
     format!(
         "{}\n\nAutonomous execution sub-agent. External mission state is authoritative for task tracking.\n\
@@ -473,19 +438,13 @@ pub(crate) fn build_agent_static_system_prompt(agent: &SubAgent, self_evolution_
          clear active tasks before finishing. \
          The latest mission snapshot is appended as the final system message every turn — \
          always treat it as authoritative.{}",
-        agent.system_prompt, self_evolution_block,
+        agent.system_prompt, workspace_block,
     )
 }
 
 /// Dynamic mission snapshot — refreshed every iteration and appended as the
 /// LAST message so changes never invalidate the cached prefix before it.
 pub(crate) fn build_mission_snapshot_prompt(mission: &MissionStateSnapshot) -> String {
-    let episodic_summary = if mission.episodic_summary.trim().is_empty() {
-        "(empty)".to_string()
-    } else {
-        mission.episodic_summary.clone()
-    };
-
     let completion_state = if mission.mission_accomplished {
         "Mission completion flag is already set. Unless a final cleanup step is still required, produce the final answer."
     } else {
@@ -494,27 +453,16 @@ pub(crate) fn build_mission_snapshot_prompt(mission: &MissionStateSnapshot) -> S
 
     format!(
         "MISSION SNAPSHOT (refreshed each turn):\n\
-         Mission ID: {}\nPrimary task: {}\nContext: {}\n{}\n\
-         Active tasks:\n{}\nEpisodic memory:\n{}",
+         Mission ID: {}\nPrimary task: {}\nObjective (authoritative): {}\nPreconditions: {}\nContext: {}\n{}\n\
+         Active tasks:\n{}",
         mission.mission_id,
         mission.root_task_description,
+        preview_text(&mission.root_task_objective, SNAPSHOT_OBJECTIVE_MAX_CHARS),
+        preview_text(&mission.root_task_preconditions, SNAPSHOT_PRECONDITIONS_MAX_CHARS),
         preview_text(&mission.root_task_context, SNAPSHOT_CONTEXT_MAX_CHARS),
         completion_state,
         build_active_tasks_snapshot(&mission.active_tasks),
-        episodic_summary,
     )
-}
-
-pub(crate) fn build_agent_messages(
-    static_system_prompt: &str,
-    working_memory: &[Value],
-    snapshot_prompt: &str,
-) -> Vec<Value> {
-    let mut messages = Vec::with_capacity(working_memory.len() + 2);
-    messages.push(json!({ "role": "system", "content": static_system_prompt }));
-    messages.extend(working_memory.iter().cloned());
-    messages.push(json!({ "role": "system", "content": snapshot_prompt }));
-    messages
 }
 
 pub(crate) fn estimate_message_tokens(messages: &[Value]) -> usize {
@@ -533,99 +481,4 @@ pub(crate) fn estimate_message_tokens(messages: &[Value]) -> usize {
         .iter()
         .map(|message| serde_json::to_string(message).unwrap_or_default().len() / 4)
         .sum()
-}
-
-pub(crate) async fn summarize_agent_memory(
-    client: &Client,
-    url: &str,
-    api_key: &str,
-    headers: &[(String, String)],
-    model: &str,
-    current_summary: &str,
-    messages_to_compress: &[Value],
-) -> Result<String, String> {
-    let excerpt = format_memory_excerpt(messages_to_compress);
-    if excerpt.trim().is_empty() {
-        return Ok(current_summary.trim().to_string());
-    }
-
-    let raw = call_llm_once(
-        client,
-        url,
-        api_key,
-        headers,
-        vec![
-            json!({
-                "role": "system",
-                "content": "You compress autonomous agent working memory. Preserve durable facts, decisions, blockers, evidence, file paths, and unresolved threads. Do not reproduce full tool transcripts or exact TODO lists because tasks are tracked externally. Return plain text bullet points only."
-            }),
-            json!({
-                "role": "user",
-                "content": format!(
-                    "Current episodic summary:\n{}\n\nNew interaction excerpt to compress:\n{}\n\nMerge them into one concise episodic memory.",
-                    if current_summary.trim().is_empty() {
-                        "(empty)"
-                    } else {
-                        current_summary.trim()
-                    },
-                    excerpt
-                )
-            }),
-        ],
-        model,
-        AGENT_SUMMARY_MAX_TOKENS,
-        None,
-    )
-    .await?;
-
-    Ok(raw.trim().to_string())
-}
-
-pub(crate) async fn compress_working_memory_if_needed(
-    client: &Client,
-    url: &str,
-    api_key: &str,
-    headers: &[(String, String)],
-    model: &str,
-    static_system_prompt: &str,
-    snapshot_prompt: &str,
-    working_memory: &mut Vec<Value>,
-    episodic_summary: &mut String,
-    context_budget: usize,
-) -> Result<bool, String> {
-    let candidate_messages =
-        build_agent_messages(static_system_prompt, working_memory, snapshot_prompt);
-    let estimated_tokens = estimate_message_tokens(&candidate_messages);
-    let threshold = (context_budget as f32 * AGENT_CONTEXT_COMPRESSION_THRESHOLD) as usize;
-    let should_compress = working_memory.len() > AGENT_WORKING_MEMORY_MESSAGES
-        || estimated_tokens >= threshold.max(1);
-
-    if !should_compress {
-        return Ok(false);
-    }
-
-    // Always keep the recent window verbatim, whether the trigger was the token
-    // budget or the message ceiling. Summarising down to the last 60 messages
-    // after a 61-message runaway would leave the summary far too large.
-    let keep_count = AGENT_MIN_RECENT_MESSAGES.min(working_memory.len());
-
-    if working_memory.len() <= keep_count || keep_count == 0 {
-        return Ok(false);
-    }
-
-    let split_index = working_memory.len() - keep_count;
-    let older_messages: Vec<Value> = working_memory.drain(..split_index).collect();
-    let merged_summary = summarize_agent_memory(
-        client,
-        url,
-        api_key,
-        headers,
-        model,
-        episodic_summary,
-        &older_messages,
-    )
-    .await?;
-
-    *episodic_summary = merged_summary;
-    Ok(true)
 }

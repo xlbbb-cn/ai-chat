@@ -822,8 +822,11 @@ until this file has been read once in the session.
 3. `save` — one agent per call, no batch.
 4. `list` again and read the field it prints (`prompt: N chars` / `command: …` /
    `endpoint: …`). That line is your only confirmation the write landed.
-5. Delegate: `call_subagent {"agent_id": …, "task_description": …, "cwd": …}`. The roster is
-   resolved once per turn, so a new agent answers from the NEXT message, not this one.
+5. Delegate: `call_subagent {"agent_id": …, "task_description": …, "objective": …, "preconditions": …, "cwd": …}`.
+   `objective` is the target state and what must be true when done; `preconditions` is what is
+   already true (artifacts with paths, verified facts, constraints) — the sub-agent never sees
+   this conversation. The roster is resolved once per turn, so a new agent answers from the
+   NEXT message, not this one.
 
 ## The `agent` object
 

@@ -357,6 +357,8 @@ async fn call_subagent(
 ) -> String {
     let agent_id = args_json["agent_id"].as_str().unwrap_or("");
     let task_desc = args_json["task_description"].as_str().unwrap_or("");
+    let task_objective = args_json["objective"].as_str().unwrap_or("").trim();
+    let task_preconditions = args_json["preconditions"].as_str().unwrap_or("").trim();
     let task_context = args_json["context"].as_str().unwrap_or("");
 
     if !subagents_enabled {
@@ -370,6 +372,15 @@ async fn call_subagent(
         id: uuid::Uuid::new_v4().to_string(),
         agent_id: agent_id.to_string(),
         description: task_desc.to_string(),
+        // The brief's target falls back to `task_description` (an old caller
+        // sends no `objective`); the starting facts stay empty — the sub-agent
+        // then reads "(not stated)" and states its own assumption.
+        objective: if task_objective.is_empty() {
+            task_desc.to_string()
+        } else {
+            task_objective.to_string()
+        },
+        preconditions: task_preconditions.to_string(),
         context: task_context.to_string(),
         cwd: agents::normalize_task_cwd(args_json["cwd"].as_str()),
         images: agents::sanitize_task_images(
