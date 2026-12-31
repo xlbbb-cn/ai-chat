@@ -3779,12 +3779,12 @@ it never jumps up into prose the reader has passed.
 | show every call expanded, no disclosure at all | **refused** the same way: 工具默认折叠. One click opens the round; the summary line still carries count, state, kind strip and the newest row's preview |
 | unbox only the tools, keep thinking / plan / background as cards | **refused.** A flow with three boxed cards between its text steps reads as a stack again. All four kinds lose their fill and outline together |
 | order every round `[calls, prose]` whatever the model wrote | **no.** A round that wrote "我先看一下文件" before calling a tool said it *before* the call; the prose is cut where the anchor was stamped, so round prose precedes its calls and the next round's prose follows them |
-| let the pen follow "whichever text segment last received tokens" | **refused.** That handed the live flag — reveal spans and the pen — to the settled prose *above* the tool rows whenever the new round's tail was still empty. Only the flow's last item, and only a prose item, is live |
+| let the pen follow "whichever text segment last received tokens" | **refused.** That handed the live flag — the entry fade and the pen — to the settled prose *above* the tool rows whenever the new round's tail was still empty. Only the flow's last item, and only a prose item, is live |
 | place a digest's calls only after the disclosure is opened | **changed.** The flow draws each round's summary unconditionally and a digest stub has neither description nor anchor, so a transcript page fetches the full call list on mount (`loadRowToolCalls`) instead of on expand |
 
 **The writing pen always ends the body, below the newest tool rows.**
 `ReplyBody` keeps the pen inline at the end of the live prose
-(`writingTailHost`, the typewriter's tail). When the flow's last item is a tool
+(`writingTailHost`, the text's tail). When the flow's last item is a tool
 round — or the tail prose is still empty — `FlowWritingTail` holds the same pen
 (`createWritingIndicator`) on its own line at the flow's live edge
 (`.message-flow-tail`, one prose line tall). So the pen never vanishes between
@@ -4193,7 +4193,7 @@ byte-identical.
 | `src/components/ChatMessage.css` | Transcript turns, the assistant flow (`.message-flow`), reasoning, the writing pen, code blocks, tables (`--ts-*` are aliases of `--c-*`) |
 | `src/components/ActivityRail.tsx` + `ActivityRail.css` | The activity panel (PATCH v2.17; demo-aligned in PATCH v2.18): `.activity` + `.activity-head` (`ActivityHead`: state glyph box, label, summary, timer, chevron, folded inline form), `.steps` / `.step` / `.step-rail` / `.step-glyph` / `.step-line` / `.step-body` / `.step-title-row`, the state inks keyed off `data-status` (+ `data-tone="success"`), the spin and label-sweep keyframes |
 | `src/components/TurnContextStrip.css` | The turn's `#` / `+` / `/` choices as one quiet glyph line (`.turn-context`) in the composer's status bar — no fill, no border |
-| `src/components/ReplyBody.tsx` | One prose body of the assistant flow (and the user bubble): the imperative markdown writer, figure/diagram mounting, per-char reveal, reply window, and the inline writing pen at the end of the live body |
+| `src/components/ReplyBody.tsx` | One prose body of the assistant flow (and the user bubble): the imperative markdown writer, figure/diagram mounting, chunk entry fade, reply window, and the inline writing pen at the end of the live body |
 | `src/utils/turnFlow.ts` | The assistant turn's ordered flow: `groupToolRounds` groups calls by their `text_at` anchor, `buildTurnFlow` cuts the prose at those anchors — pure, tested in `src/utils/turnFlow.test.ts` |
 | `src/components/ResearchReportModal.tsx` + `ResearchReportModal.css` | The research report overlay (research mode): Halo sheet, header band (copy / print / close), sticky outline + scrollspy, `.rr-*` document (title/deck, KPI cards, bar chart, callout, sources), `.rr-cite` chips + `.rr-cite-card` preview |
 | `src/utils/researchReport.ts` | The research-report Markdown dialect parser: title/deck, sections, `kpi` / `bars` fences, callouts, `## Sources`, citation markers, reading time (pure, tested in `src/utils/researchReport.test.ts`) |

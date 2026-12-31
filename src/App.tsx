@@ -5614,11 +5614,12 @@ export default function App() {
       return;
     }
 
-    // Tokens arrive tens per second; commit the live row once per frame. The
-    // accumulators above stay synchronous (a tool row stamps its anchor from
-    // `streamAnchorRef`), only the state commit is deferred. A frame that
-    // outlived its turn is dropped by the ref guard: Stop, a handoff and the
-    // terminal handlers all clear `currentAssistantMessageIdRef` first.
+    // Tokens arrive tens per second; the live row commits once per commit
+    // window (55 ms — half the reply's 110 ms flush, see `utils/turnFlush.ts`).
+    // The accumulators above stay synchronous (a tool row stamps its anchor
+    // from `streamAnchorRef`), only the state commit is deferred. A commit
+    // that outlived its turn is dropped by the ref guard: Stop, a handoff and
+    // the terminal handlers all clear `currentAssistantMessageIdRef` first.
     const turnFlush = createTurnStreamCoalescer(() => {
       if (currentAssistantMessageIdRef.current !== assistantId) return;
       setBackgroundWaiting(0);
@@ -6359,9 +6360,9 @@ export default function App() {
     let accumulatedContent = "";
     let accumulatedReasoning = "";
 
-    // Same cadence as `sendMessage`: commit the live row once per frame, keep
-    // the accumulators and the anchor synchronous, and let the ref guard drop a
-    // frame whose turn is already over.
+    // Same cadence as `sendMessage`: commit the live row once per commit
+    // window, keep the accumulators and the anchor synchronous, and let the
+    // ref guard drop a commit whose turn is already over.
     const turnFlush = createTurnStreamCoalescer(() => {
       if (currentAssistantMessageIdRef.current !== assistantId) return;
       setBackgroundWaiting(0);

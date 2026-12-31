@@ -6,7 +6,7 @@
  * its tool rounds, and every one of them needs the same treatment the single
  * body used to get — markdown rendered per top-level block, figure and diagram
  * cards mounted imperatively, path highlighting, the reply window for long
- * settled bodies, the typewriter reveal and the writing pen for the one body
+ * settled bodies, the entry fade and the writing pen for the one body
  * that is still streaming.
  *
  * The container is rendered empty: the markdown subtree is owned imperatively
@@ -53,10 +53,6 @@ import {
   useStreamedText,
   writingTailHost,
   STREAM_ANIMATED_CHARS,
-  STREAM_CHAR_FADE_MS,
-  STREAM_CHAR_SPREAD_MS,
-  STREAM_CHAR_STAGGER_MS,
-  STREAM_CHAR_SPAN_LIMIT,
   WRITING_LOOP_MS,
 } from "../utils/messageStream";
 import {
@@ -228,6 +224,7 @@ function ReplyBodyInner({
   const diagrams = rendered.diagrams;
 
   const contentRef = useRef<HTMLDivElement>(null);
+  /** The body's text as of the last flush, so a flush finds the run it added. */
   const streamedTextRef = useRef("");
   const renderedHtmlRef = useRef("");
   /** What is in the body right now, so a flush can patch only the tail. */
@@ -237,18 +234,9 @@ function ReplyBodyInner({
   const appliedDirectivesRef = useRef("");
   const writingPenRef = useRef<HTMLSpanElement | null>(null);
   const writingStartRef = useRef(0);
-  // Per-character reveal schedule. `starts[i]` is the absolute time at which
-  // character `base + i` of the rendered text begins to fade in. It outlives
-  // the innerHTML rebuild: a character still fading when the next commit
-  // replaces the subtree is re-wrapped with a negative animation delay, which
-  // resumes it at the frame it had reached instead of snapping to full opacity.
-  const streamRevealRef = useRef<{ base: number; starts: number[] }>({
-    base: 0,
-    starts: [],
-  });
   // The top-level blocks the last write of the body put in the document. The
   // passes that follow a write — path highlighting in the same effect, the
-  // reveal spans in the next — visit these and not the whole body.
+  // chunk fade in the next — visit these and not the whole body.
   const writtenBlocksRef = useRef<HTMLElement[]>([]);
 
   useEffect(() => {
@@ -271,10 +259,8 @@ function ReplyBodyInner({
     if (!el) return;
 
     // The markdown subtree is owned imperatively (the JSX renders this div
-    // empty), so React never touches it. Tokens still arrive faster than the
-    // visible flush, and each rebuild destroys the reveal spans mid-fade, so
-    // the HTML is replaced only when it actually changed; the schedule below
-    // re-wraps whatever was still fading.
+    // empty), so React never touches it. The HTML is replaced only when it
+    // actually changed; the fade below covers the run each flush added.
     const htmlChanged = renderedHtmlRef.current !== renderedMainContent;
     // A reply that just stopped streaming is rebuilt once more even when its
     // text did not change: a dynamic figure is a frame element, Chromium reloads
@@ -431,17 +417,23 @@ function ReplyBodyInner({
     }
 
     if (!streaming) {
-      // A settled row has no reveal schedule to keep, and reading the whole
-      // body's text here would walk every node of a long reply on each commit —
-      // on a session switch that is every row of the transcript at once. The
-      // next stream starts from zero (`previous` is empty).
-      streamRevealRef.current.base = 0;
-      streamRevealRef.current.starts.length = 0;
+      // A settled row has no fade to keep, and reading the whole body's text
+      // here would walk every node of a long reply on each commit — on a
+      // session switch that is every row of the transcript at once. The next
+      // stream starts from zero (`previous` is empty).
       streamedTextRef.current = "";
       return;
     }
     if (!htmlChanged) return;
 
+    // One fade per flush: the run of text this flush added is wrapped in a
+    // single `.stream-chunk` span and fades in as one piece. This replaces
+    // the per-character `.stream-char` spans: an opacity animation on inline
+    // spans is not composited, so up to 120 of them per flush ran on the main
+    // thread every frame and a long reply dropped frames (measured on the
+    // frame-pacing probe: 33 ms median frame gap on a 36k reply; one span per
+    // flush, 16.7 ms). The span is built from the text node's own data and the
+    // block is replaced on the next flush, so nothing accumulates in the DOM.
     const current = el.textContent ?? "";
     const previous = streamedTextRef.current;
     streamedTextRef.current = current;
@@ -487,145 +479,34 @@ function ReplyBodyInner({
     ) {
       suffix += 1;
     }
-    const suffixStart = current.length - suffix;
-
-    const now = performance.now();
-    const schedule = streamRevealRef.current;
-    const oldBase = schedule.base;
-    const oldStarts = schedule.starts;
-    const visibleAt = now - STREAM_CHAR_FADE_MS - 1;
-
-    // Only the tail is animated; older text is already visible and never needs
-    // a wrapper. The window also bounds the schedule array's size.
-    let windowStart = Math.max(0, current.length - STREAM_ANIMATED_CHARS);
-    if (windowStart > 0) {
-      // Never begin the window in the middle of a surrogate pair (emoji).
-      const before = current.charCodeAt(windowStart - 1);
-      const after = current.charCodeAt(windowStart);
+    let newEnd = current.length - suffix;
+    if (newEnd <= prefix) return;
+    // Never end a run in the middle of a surrogate pair (emoji).
+    if (newEnd < current.length) {
+      const before = current.charCodeAt(newEnd - 1);
+      const after = current.charCodeAt(newEnd);
       if (
         before >= 0xd800 &&
         before <= 0xdbff &&
         after >= 0xdc00 &&
         after <= 0xdfff
       ) {
-        windowStart -= 1;
+        newEnd += 1;
       }
     }
-    const starts = new Array<number>(current.length - windowStart).fill(
-      visibleAt,
-    );
-
-    // Shared prefix: keep every start that is still inside the window.
-    for (let index = windowStart; index < prefix; index += 1) {
-      const oldOffset = index - oldBase;
-      if (oldOffset >= 0 && oldOffset < oldStarts.length) {
-        starts[index - windowStart] = oldStarts[oldOffset];
-      }
-    }
-
-    // Shared suffix: characters that already existed keep their original
-    // start (or stay visible), even though the middle before them changed.
-    const suffixStartOld = previous.length - suffix;
-    for (
-      let index = Math.max(suffixStart, windowStart);
-      index < current.length;
-      index += 1
-    ) {
-      const oldOffset = suffixStartOld + (index - suffixStart) - oldBase;
-      if (oldOffset >= 0 && oldOffset < oldStarts.length) {
-        starts[index - windowStart] = oldStarts[oldOffset];
-      }
-    }
-
-    // The rewritten/new middle gets fresh starts. A small commit gets the full
-    // stagger (a visible character-by-character cascade); a burst compresses
-    // its delay and groups adjacent characters so it still lands inside the
-    // spread.
-    const middleFrom = Math.max(prefix, windowStart);
-    const middleCount = Math.max(0, suffixStart - middleFrom);
-    let groupSize = 1;
-    if (middleCount > 0) {
-      groupSize = Math.max(1, Math.ceil(middleCount / STREAM_CHAR_SPAN_LIMIT));
-      const groups = Math.ceil(middleCount / groupSize);
-      const step =
-        groups > 1
-          ? Math.min(
-              STREAM_CHAR_STAGGER_MS,
-              STREAM_CHAR_SPREAD_MS / (groups - 1),
-            )
-          : 0;
-      let offset = 0;
-      let group = 0;
-      while (offset < middleCount) {
-        let end = Math.min(offset + groupSize, middleCount);
-        if (end < middleCount) {
-          // A run must not end between a high and a low surrogate.
-          const before = current.charCodeAt(middleFrom + end - 1);
-          const after = current.charCodeAt(middleFrom + end);
-          if (
-            before >= 0xd800 &&
-            before <= 0xdbff &&
-            after >= 0xdc00 &&
-            after <= 0xdfff
-          ) {
-            end += 1;
-          }
-        }
-        if (end <= offset) end = Math.min(offset + 2, middleCount);
-        const startedAt = now + group * step;
-        for (let index = offset; index < end; index += 1) {
-          starts[middleFrom - windowStart + index] = startedAt;
-        }
-        offset = end;
-        group += 1;
-      }
-    }
-
-    // Forget characters whose fade has already finished; they are plain visible
-    // text now and never need a wrapper again.
-    const firstActive = starts.findIndex(
-      (startedAt) => startedAt + STREAM_CHAR_FADE_MS > now,
-    );
-    if (firstActive === -1) {
-      schedule.base = current.length;
-      schedule.starts.length = 0;
-      return;
-    }
-    schedule.base = windowStart + firstActive;
-    schedule.starts = starts.slice(firstActive);
-
-    let activeFrom = schedule.base;
-    if (activeFrom > 0 && activeFrom < current.length) {
-      // Do not let the split point fall between a high and a low surrogate.
-      const before = current.charCodeAt(activeFrom - 1);
-      const after = current.charCodeAt(activeFrom);
-      if (
-        before >= 0xd800 &&
-        before <= 0xdbff &&
-        after >= 0xdc00 &&
-        after <= 0xdfff
-      ) {
-        schedule.base = activeFrom - 1;
-        schedule.starts.unshift(schedule.starts[0]);
-        activeFrom = schedule.base;
-      }
-    }
-    if (activeFrom >= current.length) return;
 
     // The nodes are collected from the blocks the last write put in the
-    // document, not from the whole body: the characters still fading are the
-    // newest ones, and they sit in those blocks (a kept block keeps the spans
-    // it was given when it was written). The offset of the first written block
-    // is the text before it — the whole text minus the text from there to the
-    // end — so finding it costs no walk over the kept blocks either. Should an
-    // active character ever lie before them, the whole body is walked as
-    // before; the reveal is then only slower, never wrong.
+    // document, not from the whole body: the new run sits in those blocks.
+    // The offset of the first written block is the text before it — the whole
+    // text minus the text from there to the end — so finding it costs no walk
+    // over the kept blocks either. Should the run ever start before them, the
+    // whole body is walked instead; the fade is then only slower, never wrong.
     const written = writtenBlocksRef.current;
     let scopes: Node[] = [el];
     let offset = 0;
     if (written.length > 0) {
       const firstStart = current.length - textFrom(written[0], el);
-      if (firstStart >= 0 && firstStart <= activeFrom) {
+      if (firstStart >= 0 && firstStart <= prefix) {
         scopes = written;
         offset = firstStart;
       }
@@ -641,7 +522,8 @@ function ReplyBodyInner({
     }
 
     for (const { node, start } of textNodes) {
-      if (start + node.data.length <= activeFrom) continue;
+      const nodeEnd = start + node.data.length;
+      if (nodeEnd <= prefix || start >= newEnd) continue;
       if (!node.data.trim()) continue;
       // Code, formulas and controls already carry their own markup; a wrapper
       // there would fight highlight.js / KaTeX or animate a button label.
@@ -652,47 +534,23 @@ function ReplyBodyInner({
       )
         continue;
 
-      let tail = node;
-      let tailStart = start;
-      if (start < activeFrom) {
-        tail = node.splitText(activeFrom - start);
-        tailStart = activeFrom;
+      const localFrom = Math.max(0, prefix - start);
+      const localTo = Math.min(node.data.length, newEnd - start);
+      if (localTo <= localFrom) continue;
+
+      // Isolate the new run (both edges cut inside this node at most), then
+      // wrap it in the one span that carries the fade.
+      let target = node;
+      if (localFrom > 0) target = target.splitText(localFrom);
+      if (localTo - localFrom < target.data.length) {
+        target.splitText(localTo - localFrom);
       }
-      const parent = tail.parentNode;
+      const parent = target.parentNode;
       if (!parent) continue;
-
-      const text = tail.data;
-      const fragment = document.createDocumentFragment();
-      let local = 0;
-      while (local < text.length) {
-        let end = Math.min(local + groupSize, text.length);
-        // Extend a run that would otherwise end between a high and a low
-        // surrogate, so an emoji never fades in two pieces.
-        if (end < text.length) {
-          const before = text.charCodeAt(end - 1);
-          const after = text.charCodeAt(end);
-          if (
-            before >= 0xd800 &&
-            before <= 0xdbff &&
-            after >= 0xdc00 &&
-            after <= 0xdfff
-          ) {
-            end += 1;
-          }
-        }
-        if (end <= local) end = Math.min(local + 2, text.length);
-
-        const startedAt = schedule.starts[tailStart + local - schedule.base];
-        const char = document.createElement("span");
-        char.className = "stream-char";
-        // Negative delays resume a fade that the previous DOM had already
-        // started; positive ones hold a character back until its turn.
-        char.style.animationDelay = `${Math.round(startedAt - now)}ms`;
-        char.textContent = text.slice(local, end);
-        fragment.appendChild(char);
-        local = end;
-      }
-      parent.replaceChild(fragment, tail);
+      const chunk = document.createElement("span");
+      chunk.className = "stream-chunk";
+      chunk.textContent = target.data;
+      parent.replaceChild(chunk, target);
     }
   });
 

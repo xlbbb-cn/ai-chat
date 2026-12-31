@@ -71,7 +71,7 @@ src/                       # React 19 + TS frontend
   utils/messageHighlights.ts # `@file`, path, skill and agent mention highlighting
                            # plus local-image hydration (Tauri stat) and the
                            # `data-hydrated` mark the viewer gates on; DOM-free rules
-  utils/messageStream.ts   # streamed-text reveal (`useStreamedText`) and the
+  utils/messageStream.ts   # streamed-text throttle (`useStreamedText`) and the
                            # writing indicator; DOM-free timing rules
   utils/turnFlow.ts        # the assistant turn as an ordered flow: tool rounds
                            # grouped by their `text_at` anchor, the prose cut at
@@ -124,7 +124,7 @@ src/                       # React 19 + TS frontend
                            # `toolbarLayout.test.ts`
   components/              # ChatMessage (the turn shell: renders the flow),
                            # ReplyBody (one prose body of that flow: the DOM
-                           # writer, figures, reveal, reply window, writing pen),
+                           # writer, figures, entry fade, reply window, writing pen),
                            # HistoryPanel, SettingsPanel,
                            # SkillsPanel, ToolsPanel, McpPanel, AgentsPanel,
                            # ImportPage (the second-level import page both

@@ -38,7 +38,7 @@ export interface MountedBubble {
  * gives `[]`.
  *
  * This is the scope for a pass over freshly written markup (path
- * highlighting, the reveal spans). A kept block's text cannot change while a
+ * highlighting, the chunk fade). A kept block's text cannot change while a
  * reply streams, so a pass that already visited it has nothing left to find —
  * and the body of a long reply is not walked again on every token.
  */

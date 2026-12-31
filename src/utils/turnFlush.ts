@@ -1,5 +1,6 @@
 /**
- * Coalesce a live turn's streamed tokens into one React commit per frame.
+ * Coalesce a live turn's streamed tokens into one React commit per commit
+ * window (~55 ms), not per animation frame.
  *
  * A provider streams tokens at its own pace — tens per second on a fast
  * connection. Every token used to call `setMessages` with a fresh copy of the
@@ -7,59 +8,59 @@
  * per-token `scrollHeight` read the follow-tail effect does). The accumulators
  * stay synchronous: `streamAnchorRef` is still updated in the token callback
  * itself, because tool rows are stamped from it. Only the state commit is
- * deferred to the next animation frame.
+ * deferred.
+ *
+ * Why not one commit per frame: the visible reply only changes on the 110 ms
+ * markdown flush (`useStreamedText` / `STREAM_FLUSH_MS`), so a 60 Hz commit
+ * was ~6× the React renders for no visible change. Half a flush (55 ms) keeps
+ * every flush tick reading text that is at most half a flush old, so the two
+ * independent timers cannot drift into a skipped tick. A timer instead of
+ * `requestAnimationFrame` also keeps the commit off the rendering steps of
+ * the frame it lands in.
  *
  * One-off transitions (the answer's first token settling the main agent's
  * running step) deliberately stay synchronous — a tool row announced before
- * the frame must not be caught by a deferred settle.
+ * the next commit must not be caught by a deferred settle.
  *
- * A frame that outlives its turn (Stop, handoff to a background driver, a
+ * A commit that outlives its turn (Stop, handoff to a background driver, a
  * terminal event that already wrote the row) is dropped by the caller's own
  * check — see the `currentAssistantMessageIdRef` guard in `App.tsx`.
  */
 export interface TurnStreamCoalescer {
-  /** Request a commit of the latest token state at the next frame. */
+  /** Request a commit of the latest token state within the commit window. */
   touch(): void;
-  /** Apply a pending commit right now and clear the frame. */
+  /** Apply a pending commit right now and clear the timer. */
   flush(): void;
   /** Drop a pending commit without applying it. */
   cancel(): void;
 }
 
-function requestFrame(callback: () => void): number {
-  if (typeof requestAnimationFrame === "function") {
-    return requestAnimationFrame(() => callback());
-  }
-  // Node (unit tests) has no frame loop: a plain timeout keeps the same
-  // coalescing behaviour.
-  return setTimeout(callback, 16) as unknown as number;
-}
-
-function cancelFrame(handle: number): void {
-  if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(handle);
-  else clearTimeout(handle as unknown as ReturnType<typeof setTimeout>);
-}
+/**
+ * Commit cadence while a turn streams, in milliseconds. Half of
+ * `STREAM_FLUSH_MS` (110, `messageStream.ts`) — see the header comment.
+ */
+const COMMIT_INTERVAL_MS = 55;
 
 export function createTurnStreamCoalescer(commit: () => void): TurnStreamCoalescer {
-  let frame = 0;
+  let timer = 0;
 
   return {
     touch() {
-      if (frame) return;
-      frame = requestFrame(() => {
-        frame = 0;
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = 0;
         commit();
-      });
+      }, COMMIT_INTERVAL_MS);
     },
     flush() {
-      if (!frame) return;
-      cancelFrame(frame);
-      frame = 0;
+      if (!timer) return;
+      clearTimeout(timer);
+      timer = 0;
       commit();
     },
     cancel() {
-      if (frame) cancelFrame(frame);
-      frame = 0;
+      if (timer) clearTimeout(timer);
+      timer = 0;
     },
   };
 }

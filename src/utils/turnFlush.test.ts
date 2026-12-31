@@ -1,21 +1,23 @@
 /**
- * `turnFlush` coalesces the live turn's token commits to one per frame.
+ * `turnFlush` coalesces the live turn's token commits to one per commit window
+ * (55 ms — half the 110 ms markdown flush, see `turnFlush.ts`).
  *
- * - several `touch()` calls inside one frame = one commit;
+ * - several `touch()` calls inside one window = one commit;
  * - `cancel()` drops a pending commit without calling it (terminal write owns the row);
- * - `flush()` applies the pending commit synchronously and clears the frame.
+ * - `flush()` applies the pending commit synchronously and clears the timer.
  *
- * Node has no frame loop, so the coalescer falls back to a 16 ms timeout — fake
- * timers drive it deterministically.
+ * Fake timers drive it deterministically.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTurnStreamCoalescer } from "./turnFlush";
+
+const COMMIT_MS = 55;
 
 describe("createTurnStreamCoalescer", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it("commits once per frame no matter how many tokens touched it", () => {
+  it("commits once per window no matter how many tokens touched it", () => {
     const commit = vi.fn();
     const turn = createTurnStreamCoalescer(commit);
 
@@ -24,12 +26,14 @@ describe("createTurnStreamCoalescer", () => {
     turn.touch();
     expect(commit).not.toHaveBeenCalled();
 
-    vi.advanceTimersByTime(16);
+    vi.advanceTimersByTime(COMMIT_MS - 1);
+    expect(commit).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
     expect(commit).toHaveBeenCalledTimes(1);
 
-    // The frame is cleared: a later token schedules a fresh commit.
+    // The timer is cleared: a later token schedules a fresh commit.
     turn.touch();
-    vi.advanceTimersByTime(16);
+    vi.advanceTimersByTime(COMMIT_MS);
     expect(commit).toHaveBeenCalledTimes(2);
   });
 
@@ -38,23 +42,23 @@ describe("createTurnStreamCoalescer", () => {
     const turn = createTurnStreamCoalescer(commit);
     turn.touch();
     turn.cancel();
-    vi.advanceTimersByTime(64);
+    vi.advanceTimersByTime(COMMIT_MS * 4);
     expect(commit).not.toHaveBeenCalled();
 
     // Still usable afterwards: a fresh touch schedules a fresh commit.
     turn.touch();
-    vi.advanceTimersByTime(16);
+    vi.advanceTimersByTime(COMMIT_MS);
     expect(commit).toHaveBeenCalledTimes(1);
   });
 
-  it("flush applies the pending commit synchronously and leaves no frame behind", () => {
+  it("flush applies the pending commit synchronously and leaves no timer behind", () => {
     const commit = vi.fn();
     const turn = createTurnStreamCoalescer(commit);
     turn.touch();
     turn.flush();
     expect(commit).toHaveBeenCalledTimes(1);
 
-    vi.advanceTimersByTime(64);
+    vi.advanceTimersByTime(COMMIT_MS * 4);
     expect(commit).toHaveBeenCalledTimes(1);
 
     // Nothing pending: a second flush is a no-op.

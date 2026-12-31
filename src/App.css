@@ -338,10 +338,10 @@
      without a visible tail. */
   --t-ease: cubic-bezier(0.25, 1, 0.5, 1);
   --t-dur: 0.18s;
-  /* Streaming typewriter: per-character fade length. `STREAM_CHAR_FADE_MS`
-     in ChatMessage.tsx mirrors this value, because the reveal schedule uses it
-     to decide which characters still need to be re-wrapped after a rebuild. */
-  --t-dur-stream: 0.2s;
+  /* Streaming entry fade: one `.stream-chunk` fades for exactly one flush
+     (`STREAM_FLUSH_MS`, 110 ms in `utils/messageStream.ts`), so the fade
+     finishes before the next flush replaces the block that carries it. */
+  --t-dur-stream: 0.11s;
 
   /* Layout — height of the custom window chrome. Fullscreen portals and the
      sidebar start below it so the drag region stays reachable. */

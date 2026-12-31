@@ -281,26 +281,21 @@
   outline-offset: 1px;
 }
 
-/* Per-character typewriter: every character that was not fully revealed when
-   the last commit replaced the markdown subtree is wrapped in `.stream-char`
-   with a start time relative to now (negative = resume mid-fade, positive =
-   wait its turn). The result is a continuous character-by-character
-   materialisation instead of a whole chunk fading in at once. */
-.message-content .stream-char {
-  animation: message-stream-char var(--t-dur-stream) var(--t-ease) both;
+/* Streamed entry: the run of text one flush added is wrapped in a single
+   `.stream-chunk` span (`ReplyBody.tsx`) and fades in as one piece. This used
+   to wrap every character in its own `.stream-char` span with a staggered
+   start time. An opacity animation on inline spans is not composited, so up
+   to 120 spans per flush repainted on the main thread every frame: a
+   36k-char reply dropped to a 33 ms median frame gap on the frame-pacing
+   probe (`stream-probe.ps1`). One span per ~110 ms flush measured 16.7 ms —
+   the same opacity fade, applied to one box instead of a hundred. The
+   duration mirrors a flush (`--t-dur-stream`) so the fade finishes before the
+   next flush replaces the block that carries it. */
+.message-content .stream-chunk {
+  animation: message-stream-chunk var(--t-dur-stream) var(--t-ease);
 }
 
-/* A character materialises: it fades in from invisible to sharp text. The
-   stagger between characters (set inline by ChatMessage.tsx) is what makes the
-   typing read as one continuous line.
-
-   The fade used to start `0.22em` out of focus. An animated `filter` puts
-   every character span on its own compositing layer and blurs it on each
-   frame — up to 120 spans per flush on a long reply — and that is what made
-   the whole window stutter while a long answer streamed: the compositor was
-   busy with the reply, so scrolling, typing and hovering waited for it.
-   Opacity alone is composited without rasterising the text again. */
-@keyframes message-stream-char {
+@keyframes message-stream-chunk {
   from {
     opacity: 0;
   }
@@ -311,7 +306,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .message-content .stream-char {
+  .message-content .stream-chunk {
     animation: none;
   }
 }
@@ -734,10 +729,13 @@
 }
 
 .message-writing-ink path {
-  stroke-dasharray: 100;
-  stroke-dashoffset: 100;
-  animation: message-writing-ink 1.5s var(--ts-ease) infinite;
-  animation-delay: var(--writing-delay, 0ms);
+  /* The stroke used to draw itself with an animated `stroke-dashoffset`. An
+     SVG stroke repaint is main-thread work on every frame of the loop, so the
+     ink stays drawn instead and the nib alone carries the motion (the pen's
+     animation cost the frame-pacing probe ~30 dropped frames per 12 s of
+     streaming). */
+  stroke-dasharray: none;
+  stroke-dashoffset: 0;
 }
 
 /* Nib walks along the stroke with a small writing wobble. */
@@ -767,38 +765,9 @@
   }
 }
 
-/* Ink draws in behind the nib, lingers, then fades before the next stroke. */
-@keyframes message-writing-ink {
-  0% {
-    stroke-dashoffset: 100;
-    opacity: 0.15;
-  }
-
-  15% {
-    opacity: 0.7;
-  }
-
-  72% {
-    stroke-dashoffset: 0;
-    opacity: 0.7;
-  }
-
-  100% {
-    stroke-dashoffset: 0;
-    opacity: 0.15;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .message-writing-nib,
-  .message-writing-ink path {
+  .message-writing-nib {
     animation: none;
-  }
-
-  /* At rest the stroke is simply drawn in full. */
-  .message-writing-ink path {
-    stroke-dasharray: none;
-    stroke-dashoffset: 0;
   }
 }
 
