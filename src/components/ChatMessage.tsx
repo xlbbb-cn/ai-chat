@@ -23,8 +23,12 @@ import { TodoList } from "./TodoList";
 import { ActivityHead, ActivityRail, type ActivityHeadState } from "./ActivityRail";
 import { ImageLightbox, type PreviewImage } from "./ImageLightbox";
 import { ReplyBody } from "./ReplyBody";
-import { loadRowReasoning, loadRowToolCalls } from "../api";
 import { parseStoredToolCalls } from "../historyRows";
+import {
+  getCachedReasoning,
+  loadReasoningText,
+  loadRowToolCallsText,
+} from "../utils/transcriptCaches";
 import { exportHtmlAsPdf, type PdfExportResult } from "../utils/pdfExport";
 import { saveAllFigures } from "../utils/figureCard";
 import { inlineDiagramsForPrint } from "../utils/mermaidDiagrams";
@@ -413,6 +417,42 @@ function InjectedNote({ injection }: { injection: ChatInjection }) {
   );
 }
 
+/** First-paint cap for one stored thinking trace (64 KiB). */
+const THINKING_FIRST_PAINT_CHARS = 64 * 1024;
+/** Shared cap for thinking markdown cache entries (in characters). */
+const THINKING_HTML_CACHE_MAX_CHARS = 4_000_000;
+const thinkingHtmlCache = new Map<string, string>();
+let thinkingHtmlCachedChars = 0;
+
+function shownCodeUnit(text: string, index: number): number {
+  return text.charCodeAt(index);
+}
+
+/** Markdown render for settled thinking traces, shared across mounts. */
+function renderReasoningCached(source: string): string {
+  const hit = thinkingHtmlCache.get(source);
+  if (hit !== undefined) {
+    thinkingHtmlCache.delete(source);
+    thinkingHtmlCache.set(source, hit);
+    return hit;
+  }
+  const html = renderMarkdown(md, source);
+  thinkingHtmlCache.set(source, html);
+  thinkingHtmlCachedChars += source.length;
+  while (
+    thinkingHtmlCache.size > 1 &&
+    (thinkingHtmlCachedChars > THINKING_HTML_CACHE_MAX_CHARS ||
+      thinkingHtmlCache.size > 300)
+  ) {
+    const oldest = thinkingHtmlCache.keys().next();
+    if (oldest.done) break;
+    const key = oldest.value;
+    thinkingHtmlCache.delete(key);
+    thinkingHtmlCachedChars -= key.length;
+  }
+  return html;
+}
+
 /**
  * The turn's thinking, as the first item of the message flow.
  *
@@ -466,11 +506,28 @@ const ThinkingBlock = memo(function ThinkingBlock({
   // trace and replaced the entire body's innerHTML. Same cadence here, and the
   // parse is cached on the throttled text so a re-render for any other reason
   // (`answerChars` growing while the answer streams) reuses the same HTML.
-  const shownText = useStreamedText(text, streaming);
+  // Long stored traces can run past 400 KB. Parsing a megabyte of markdown +
+  // code highlighting in one synchronous render would stall the frame that
+  // opens the conversation, so the first paint caps at 64 KB (the body is
+  // scrollable inside `.message-reasoning-content`) with a plain text button
+  // below to render the rest on demand. Streaming traces keep streaming whole.
+  const streamedText = useStreamedText(text, streaming);
+  const [showFullTrace, setShowFullTrace] = useState(false);
+  const isCapped = !streaming && !showFullTrace && streamedText.length > THINKING_FIRST_PAINT_CHARS;
+  const shownText = useMemo(() => {
+    if (!isCapped) return streamedText;
+    let cut = THINKING_FIRST_PAINT_CHARS;
+    // Never split a surrogate pair at the cut.
+    const lastUnit = shownCodeUnit(streamedText, cut - 1);
+    if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) cut -= 1;
+    return streamedText.slice(0, cut);
+  }, [isCapped, streamedText]);
   const reasoningHtml = useMemo(
-    () => (shownText ? renderMarkdown(md, shownText) : ""),
+    () => (shownText ? renderReasoningCached(shownText) : ""),
     [shownText],
   );
+  const showFullButton =
+    !streaming && !showFullTrace && text.length > THINKING_FIRST_PAINT_CHARS;
 
   // The trace is no longer behind a per-step disclosure (PATCH v2.18): the step
   // always shows its body, so a row whose page carried only the sidecar asks
@@ -586,6 +643,17 @@ const ThinkingBlock = memo(function ThinkingBlock({
             }}
             dangerouslySetInnerHTML={{ __html: reasoningHtml }}
           />
+        )}
+        {showFullButton && (
+          <button
+            type="button"
+            className="message-reasoning-more"
+            onClick={() => setShowFullTrace(true)}
+          >
+            {t("chat.reasoningShowFull", {
+              size: Math.ceil(text.length / 1024),
+            })}
+          </button>
         )}
       </div>
     </li>
@@ -770,27 +838,38 @@ function ChatMessageRow({
   // block fetched by row id could never render.
   const storedReasoning =
     message.reasoning_content || embeddedThought.reasoningContent || null;
-  const [loadedReasoning, setLoadedReasoning] = useState<string | null>(null);
+  const [loadedReasoning, setLoadedReasoning] = useState<string | null>(() =>
+    !storedReasoning && message.dbId !== undefined
+      ? getCachedReasoning(message.dbId) ?? null
+      : null,
+  );
   // The call list a transcript page did not send (see `tool_calls_digest`).
-  // The flow draws every call in place, so the real list is fetched on mount —
-  // a digest stub carries no description and no anchor to place it by.
+  // The flow already draws every round in place from `message.tool_calls`
+  // (anchored stubs built from the digest); the full list — with outcome
+  // previews, errors and timings — is fetched only when the reader opens a
+  // round, at most once per row, and cached across remounts.
   const [loadedToolCalls, setLoadedToolCalls] = useState<ToolCallEntry[] | null>(null);
-  useEffect(() => {
-    if (!isAssistant || loadedToolCalls || !message.tool_calls_digest || !message.dbId) return;
-    let cancelled = false;
-    loadRowToolCalls(message.dbId)
-      .then((raw) => {
-        if (cancelled) return;
-        const parsed = raw ? parseStoredToolCalls(raw) : undefined;
+  const [toolListLoaded, setToolListLoaded] = useState(false);
+  const toolLoadRef = useRef<Promise<string | null> | null>(null);
+  const requestFullToolCalls = useCallback(() => {
+    if (
+      toolListLoaded ||
+      !message.tool_calls_digest ||
+      message.dbId === undefined
+    ) {
+      return;
+    }
+    if (!toolLoadRef.current) {
+      toolLoadRef.current = loadRowToolCallsText(message.dbId).catch(() => null);
+    }
+    toolLoadRef.current.then((raw) => {
+      if (raw) {
+        const parsed = parseStoredToolCalls(raw);
         if (parsed) setLoadedToolCalls(parsed);
-      })
-      .catch(() => {
-        /* the reply still draws; only its calls stay hidden */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isAssistant, loadedToolCalls, message.tool_calls_digest, message.dbId]);
+      }
+      setToolListLoaded(true);
+    });
+  }, [toolListLoaded, message.tool_calls_digest, message.dbId]);
   const reasoningContent = storedReasoning ?? loadedReasoning ?? "";
   // The thinking block exists from the sidecar alone, before a single character
   // of the trace is on this side.
@@ -805,10 +884,9 @@ function ChatMessageRow({
       : textContent;
   // The turn as a flow (`utils/turnFlow.ts`): each tool round is anchored at the
   // body-text offset it opened at, and the prose is cut there — round's prose,
-  // its calls, next round's prose, … A digest page has no drawable calls until
-  // the fetch above lands, so its flow is the prose alone until then.
-  const flowCalls =
-    loadedToolCalls ?? (message.tool_calls_digest ? undefined : message.tool_calls);
+  // its calls, next round's prose, … Anchored digest stubs already place the
+  // rounds in the flow, so the cut is the same before the full list arrives.
+  const flowCalls = loadedToolCalls ?? message.tool_calls;
   const rounds = useMemo(
     () => (isAssistant ? groupToolRounds(flowCalls) : []),
     [isAssistant, flowCalls],
@@ -885,12 +963,19 @@ function ChatMessageRow({
       : null;
 
   // The first open of a sidecar-only row asks for the trace text, once.
+  const requestReasoningRowId = message.dbId;
+  const reasoningRequestRef = useRef(false);
   const requestReasoningText = useCallback(() => {
-    if (storedReasoning || loadedReasoning !== null || !message.dbId) return;
-    loadRowReasoning(message.dbId)
-      .then((text) => setLoadedReasoning(text ?? ""))
-      .catch(() => setLoadedReasoning(null));
-  }, [storedReasoning, loadedReasoning, message.dbId]);
+    if (storedReasoning || loadedReasoning !== null || requestReasoningRowId === undefined) return;
+    if (reasoningRequestRef.current) return;
+    reasoningRequestRef.current = true;
+    loadReasoningText(requestReasoningRowId)
+      .then((text) => setLoadedReasoning(text))
+      .catch(() => {
+        // Allow a retry if the shared read failed; do not loop on mount.
+        reasoningRequestRef.current = false;
+      });
+  }, [storedReasoning, loadedReasoning, requestReasoningRowId]);
 
   // The imperative body machinery lives in `ReplyBody.tsx`: one body per
   // stretch of prose in the flow, plus the single body of a user turn. What the
@@ -1116,7 +1201,24 @@ function ChatMessageRow({
               node: (
                 <ToolCallGroup
                   key={item.key}
-                  toolCalls={item.round.entries}
+                  toolCalls={
+                    loadedToolCalls
+                      ? item.round.entries.map((stub) => {
+                          if (!stub.task_id) return stub;
+                          const full = loadedToolCalls.find(
+                            (candidate) => candidate.task_id === stub.task_id,
+                          );
+                          return full
+                            ? { ...full, text_at: stub.text_at ?? full.text_at }
+                            : stub;
+                        })
+                      : item.round.entries
+                  }
+                  onOpen={
+                    toolListLoaded || !message.tool_calls_digest
+                      ? undefined
+                      : requestFullToolCalls
+                  }
                   onCancelBackground={onCancelBackground}
                   onInspect={onInspectToolCall ? handleInspectToolCall : undefined}
                   inspectedCallId={inspectedToolCallId}

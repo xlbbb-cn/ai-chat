@@ -4375,6 +4375,29 @@ Verified: `cargo test --lib agents::thread` 1 passed（新测
 无关）；`tsc --noEmit` clean；`vitest run` 37 files / 433 passed；`vite build`
 OK.
 
+## PATCH v2.27 — opening a stored page: anchored tool stubs, batched traces, 64 KiB trace first paint
+
+Opening a history conversation must draw its first page without pulling every
+row's full tool outcomes and thinking trace in separate waves. Product shape is
+unchanged from v2.18 / v2.25 (thinking steps still show their body by default;
+tool rounds still rest folded and render no `.tool-rows` DOM while folded):
+
+- **Tool rounds**: the closed title row is drawn from the page's digest stubs
+  plus `tool_calls_anchors` (same counts, statuses, round keys and `text_at`
+  placement as the full list). Expanding a round fetches the row's full call
+  list once (`ToolCallGroup.onOpen`) to fill descriptions, summaries and
+  outcomes inside the open `.tool-rows`.
+- **Thinking first-paint cap**: one settled trace renders its markdown body up
+  to **64 KiB** (with its existing 108px internal scroll on
+  `.message-reasoning-content`). Only when `text.length > 64 KiB` does a plain
+  text button `.message-reasoning-more` (`chat.reasoningShowFull` — 「显示完整思考
+  （共 N KB）」 / `Show full reasoning (N KB total)`, 12px/18px in
+  `--c-accent-text` / fallback `--c-accent`, no fill, underline on hover) appear
+  directly below the scroll box, outside it so it never scrolls away. Clicking
+  renders the full trace in place. Streaming traces are never capped.
+- Traces are preloaded for the page in one batched IPC (`load_rows_reasoning`)
+  and cached across session switches, rather than fetched card by card.
+
 ## Do's and Don'ts
 
 ### Do

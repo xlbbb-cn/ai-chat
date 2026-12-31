@@ -124,6 +124,23 @@ pub(crate) async fn load_row_reasoning(
     .await
 }
 
+/// Thinking text for a batch of stored rows (`[[row_id, text], ...]`).
+///
+/// Opening a history page mounts several thinking cards at once. Reading them
+/// together turns N per-card invokes (each contending for `lock_db` on its own)
+/// into one lock acquisition and one IPC reply that lands in a single wave.
+#[tauri::command]
+pub(crate) async fn load_rows_reasoning(
+    row_ids: Vec<i64>,
+    app: tauri::AppHandle,
+) -> Result<Vec<(i64, String)>, String> {
+    crate::ipc::off_ui::db(&app, move |_, state| {
+        let db = crate::db::lock_db(&state);
+        crate::db::read_reasoning_many(&db, &row_ids).map_err(|e| e.to_string())
+    })
+    .await
+}
+
 /// The full tool-call list of one stored row.
 ///
 /// The transcript page sends a digest instead — one `[status, kind, tool,

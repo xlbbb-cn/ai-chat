@@ -78,15 +78,17 @@ function settleEntry(entry: ToolCallEntry): ToolCallEntry {
 /**
  * The stub list a transcript page sends instead of the calls themselves.
  *
- * Each element is `[status, kind, tool, action]` — exactly what the *closed*
- * tool card reads for a row it is not showing: its status counts and its kind
- * strip. The newest call arrives whole (`tool_calls_last`), because the closed
- * card previews it with its outcome (`✓ lines 40–80 · 0.8s`). Opening the group
- * is what asks for the rest (`loadRowToolCalls`).
+ * Each element is `[status, kind, tool, action]` — what the *closed* tool card
+ * reads. `anchors` (`[[text_at, task_id, duration_ms], ...]`, aligned by index)
+ * gives every stub its real `text_at` and `task_id`, so the flow places rounds
+ * at the same prose offsets and under the same round keys the full list would
+ * produce — opening a group swaps `loadedToolCalls` in without re-chunking the
+ * prose around it. The newest call arrives whole (`tool_calls_last`).
  */
 function digestToToolCalls(
   digest: string,
   last: string | undefined,
+  anchors?: string,
 ): ToolCallEntry[] | undefined {
   let tuples: unknown;
   try {
@@ -95,23 +97,60 @@ function digestToToolCalls(
     return undefined;
   }
   if (!Array.isArray(tuples) || tuples.length === 0) return undefined;
-  const entries = tuples.map((item): ToolCallEntry => {
+  let anchorList: Array<[unknown, unknown, unknown]> | null = null;
+  if (anchors) {
+    try {
+      const parsed: unknown = JSON.parse(anchors);
+      if (Array.isArray(parsed)) anchorList = parsed;
+    } catch { /* fall back to unanchored stubs */ }
+  }
+  const entries = tuples.map((item, index): ToolCallEntry => {
     const [status, kind, tool, action] = Array.isArray(item) ? item : [];
+    const anchor = Array.isArray(anchorList?.[index])
+      ? (anchorList![index] as [unknown, unknown, unknown])
+      : null;
+    const textAt = anchor && typeof anchor[0] === "number" ? anchor[0] : undefined;
+    const taskId = anchor && typeof anchor[1] === "string" ? anchor[1] : "";
+    const durationMs =
+      anchor && typeof anchor[2] === "number" ? anchor[2] : undefined;
     return settleEntry({
-      task_id: "",
+      task_id: taskId,
       agent_name: "",
       description: "",
       status: status as ToolCallEntry["status"],
       ...(kind ? { kind: kind as ToolCallEntry["kind"] } : {}),
       ...(tool ? { tool: String(tool) } : {}),
       ...(action ? { action: String(action) } : {}),
+      ...(textAt !== undefined && Number.isFinite(textAt)
+        ? { text_at: textAt }
+        : {}),
+      ...(durationMs !== undefined && Number.isFinite(durationMs)
+        ? { outcome: { tool: tool ? String(tool) : "", duration_ms: durationMs } }
+        : {}),
     });
   });
   if (last) {
     try {
       const full = JSON.parse(last) as ToolCallEntry;
       if (full && typeof full === "object") {
-        entries[entries.length - 1] = settleEntry(full);
+        const settled = settleEntry(full);
+        const fallbackAnchor = Array.isArray(anchorList?.[entries.length - 1])
+          ? (anchorList![entries.length - 1] as [unknown, unknown, unknown])
+          : null;
+        // Keep `text_at` aligned with the stubs when the full last entry's own
+        // copy is missing (or vice versa): both sides place this call in the
+        // exact same round.
+        if (
+          settled.text_at === undefined &&
+          fallbackAnchor &&
+          typeof fallbackAnchor[0] === "number"
+        ) {
+          settled.text_at = fallbackAnchor[0];
+        }
+        if (!settled.task_id && fallbackAnchor && typeof fallbackAnchor[1] === "string") {
+          settled.task_id = fallbackAnchor[1];
+        }
+        entries[entries.length - 1] = settled;
       }
     } catch { /* keep the stub — the group still counts and opens */ }
   }
@@ -140,7 +179,11 @@ export function recordsToMessages(sessionRecords: HistoryRecord[]): Message[] {
   for (const r of sessionRecords) {
     let toolCalls: ToolCallEntry[] | undefined;
     if (r.tool_calls_digest) {
-      toolCalls = digestToToolCalls(r.tool_calls_digest, r.tool_calls_last);
+      toolCalls = digestToToolCalls(
+        r.tool_calls_digest,
+        r.tool_calls_last,
+        r.tool_calls_anchors,
+      );
     } else if (r.tool_calls) {
       toolCalls = parseStoredToolCalls(r.tool_calls);
     }
@@ -168,7 +211,10 @@ export function recordsToMessages(sessionRecords: HistoryRecord[]): Message[] {
       } catch { /* ignore malformed */ }
     }
     messages.push({
-      id: crypto.randomUUID(),
+      // Stable identity per stored row: switching away and back must not mint
+      // fresh React keys that remount every `ChatMessage` and `ReplyBody` from
+      // scratch. `mergeTranscriptTail` also matches on `dbId`.
+      id: `row-${r.id}`,
       role: r.role as "user" | "assistant",
       content: parseStoredContent(r.content),
       ...(attachments ? { attachments } : {}),

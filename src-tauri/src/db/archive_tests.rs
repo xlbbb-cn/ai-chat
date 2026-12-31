@@ -663,3 +663,66 @@ fn skill_usage_aggregates_loaded_skills_across_turns() {
     assert_eq!(deploy.turns, 1);
     assert_eq!(deploy.last_used.as_deref(), Some("2026-12-20 10:00:00"));
 }
+
+#[test]
+fn read_reasoning_many_returns_packed_and_plain_traces_in_one_read() {
+    use super::logs::packed_optional;
+    let conn = archive_conn();
+    let small_id = store_row(&conn, "s1", "assistant", "a", None, Some("short trace"));
+    let big_trace = format!("plan the work\n\n{}", "x".repeat(6_000));
+    let big_id = store_row(&conn, "s1", "assistant", "b", None, Some(&big_trace));
+    let (head, blob) = packed_optional(Some(&big_trace));
+    assert!(blob.is_some(), "a multi-kB trace should pack");
+    conn.execute(
+        "UPDATE history SET reasoning_content = ?1, reasoning_packed = ?2 WHERE id = ?3",
+        rusqlite::params![head, blob, big_id],
+    )
+    .unwrap();
+    let no_trace_id = store_row(&conn, "s1", "user", "q", None, None);
+
+    let batch = read_reasoning_many(
+        &conn,
+        &[big_id, small_id, no_trace_id, 999_999],
+    )
+    .unwrap();
+    let map: std::collections::HashMap<i64, String> = batch.into_iter().collect();
+    assert_eq!(map.get(&small_id).map(String::as_str), Some("short trace"));
+    assert_eq!(map.get(&big_id).map(String::as_str), Some(big_trace.as_str()));
+    assert!(!map.contains_key(&no_trace_id), "rows with no trace are omitted");
+    assert_eq!(
+        read_reasoning(&conn, big_id).unwrap().as_deref(),
+        map.get(&big_id).map(String::as_str),
+        "batch read and single-row read agree byte for byte"
+    );
+    assert!(read_reasoning_many(&conn, &[]).unwrap().is_empty());
+
+    // Past SQLite's legacy 999 bind-parameter ceiling, in chunks.
+    let many: Vec<i64> = (0..900).map(|i| small_id + 1000 + i).chain(std::iter::once(small_id)).chain(std::iter::once(small_id)).collect();
+    let large_batch = read_reasoning_many(&conn, &many).unwrap();
+    assert_eq!(
+        large_batch.into_iter().filter(|(id, _)| *id == small_id).count(),
+        1,
+        "duplicate ids are deduped and yield one row for the row"
+    );
+}
+
+#[test]
+fn a_projected_page_sends_flow_anchors_alongside_the_digest() {
+    let calls = r#"[
+        {"task_id":"c1","kind":"tool","tool":"run_shell","status":"done","text_at":5,"outcome":{"duration_ms":12,"lines":3}},
+        {"task_id":"c2","kind":"tool","tool":"file_actions","status":"done","text_at":5,"outcome":{"duration_ms":5}},
+        {"task_id":"c3","kind":"tool","tool":"read_file","status":"done","text_at":18,"outcome":{"duration_ms":2}}
+    ]"#;
+    let conn = archive_conn();
+    let row_id = store_row(&conn, "s1", "assistant", "hello world and then the answer", Some(calls), None);
+    project_row(&conn, row_id).unwrap();
+    let page = query_session_messages_page(&conn, "s1", None, 12).unwrap();
+    let row = &page.messages[0];
+    assert_eq!(row.tool_calls, None);
+    let anchors: serde_json::Value =
+        serde_json::from_str(row.tool_calls_anchors.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        anchors,
+        serde_json::json!([[5, "c1", 12], [5, "c2", 5], [18, "c3", 2]])
+    );
+}

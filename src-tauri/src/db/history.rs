@@ -54,6 +54,13 @@ pub struct HistoryRecord {
     pub tool_calls_digest: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_calls_last: Option<String>,
+    /// Per-call `[text_at, task_id, duration_ms]` anchors aligned with
+    /// `tool_calls_digest`, derived from the stored call list on the blocking
+    /// pool. They let the flow place tool rounds at their exact prose offsets
+    /// without shipping (or inflating on the main thread) `outcome` payloads.
+    /// `None` on full reads, where `tool_calls` itself is present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_calls_anchors: Option<String>,
 }
 
 // ─── Attachment payload store ────────────────────────────────────────────────
@@ -760,6 +767,7 @@ fn history_record_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryR
         reasoning_peek: None,
         tool_calls_digest: None,
         tool_calls_last: None,
+        tool_calls_anchors: None,
     })
 }
 
@@ -1051,7 +1059,81 @@ fn fill_page_sidecars(
         Err(err) if archive_unusable(&err) => return Ok(false),
         Err(err) => return Err(err),
     };
-    Ok(pending == 0)
+    if pending != 0 {
+        return Ok(false);
+    }
+    fill_tool_anchors(conn, rows)?;
+    Ok(true)
+}
+
+/// Add `[text_at, task_id, duration_ms]` per call to each page row's digest.
+///
+/// The tuple digest only carries what a closed group counts (`status`, `kind`,
+/// `tool`, `action`) — not `text_at`, which lives only in the stored call JSON.
+/// Without the anchors the webview cannot place a tool round inside the reply
+/// until it fetches the whole list (up to ~1 MB of `outcome` text for one row).
+/// Running here on the blocking pool inside the page's existing lock costs one
+/// deflate + parse per tool-bearing row (~20 KB of anchors sent to the window
+/// instead of ~470 KB of full call JSON on open). `None` when the call list and
+/// its `turn_toolcall` projection disagree on length: the row then falls back
+/// to the legacy leading group, never a wrong anchor.
+fn fill_tool_anchors(
+    conn: &Connection,
+    rows: &mut [HistoryRecord],
+) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare(
+        "SELECT tool_calls, tool_calls_packed FROM history WHERE id = ?1",
+    )?;
+    for row in rows.iter_mut() {
+        let Some(digest_raw) = row.tool_calls_digest.as_deref() else {
+            continue;
+        };
+        let Ok(digest) = serde_json::from_str::<serde_json::Value>(digest_raw) else {
+            continue;
+        };
+        let Some(tuples) = digest.as_array() else {
+            continue;
+        };
+        let Ok((head, packed)) = stmt.query_row(rusqlite::params![row.id], |r| {
+            Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<Vec<u8>>>(1)?))
+        }) else {
+            continue;
+        };
+        let Some(raw) = unpack_optional(head, packed) else {
+            continue;
+        };
+        let Ok(calls) = serde_json::from_str::<Vec<serde_json::Value>>(&raw) else {
+            continue;
+        };
+        if calls.len() != tuples.len() {
+            continue;
+        }
+        let anchors: Vec<serde_json::Value> = calls
+            .iter()
+            .map(|call| {
+                let number = |value: Option<&serde_json::Value>| -> serde_json::Value {
+                    value
+                        .filter(|v| v.is_number())
+                        .cloned()
+                        .unwrap_or(serde_json::Value::Null)
+                };
+                let task_id = call
+                    .get("task_id")
+                    .filter(|v| v.is_string())
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
+                let duration = number(call.get("outcome").and_then(|o| o.get("duration_ms")));
+                serde_json::Value::Array(vec![
+                    number(call.get("text_at")),
+                    task_id,
+                    duration,
+                ])
+            })
+            .collect();
+        row.tool_calls_anchors =
+            Some(serde_json::Value::Array(anchors).to_string());
+    }
+    Ok(())
 }
 
 /// One page of a session's transcript, oldest first.

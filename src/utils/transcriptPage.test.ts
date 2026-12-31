@@ -31,12 +31,11 @@ describe("mergeTranscriptTail", () => {
   });
 
   it("keeps the identity of a row the window already shows", () => {
-    // `recordsToMessages` mints a fresh uuid per read; the key, the reply window
-    // state and `pendingRetryMessageId` all hang off it.
+    // `recordsToMessages` uses a stable `row-<dbId>` per row, and even a page
+    // whose id differs keeps the window's key, reply window state and
+    // `pendingRetryMessageId` pointing at the row the reader already sees.
     const shown = stored(2);
-    // A re-read mints its own id for the same row — that is the point.
     const reread: Message = { ...stored(2), id: "freshly-minted", content: "regenerated" };
-    expect(reread.id).not.toBe(shown.id);
     const merged = mergeTranscriptTail([stored(1), shown], [reread]);
     expect(merged[1].id).toBe(shown.id);
     expect(merged[1].content).toBe("regenerated");

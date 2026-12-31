@@ -501,6 +501,7 @@ const zhCN: Messages = {
 
   chat: {
     thoughtProcess: "思考过程",
+    reasoningShowFull: "显示完整思考（共 {size} KB）",
     turnSubWorkspace: "子工作区",
     turnRoles: "角色",
     turnSkills: "技能",

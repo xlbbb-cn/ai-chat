@@ -13,6 +13,7 @@ import {
   parseStoredContent,
   recordsToMessages,
 } from "./historyRows";
+import { groupToolRounds, buildTurnFlow } from "./utils/turnFlow";
 
 function rec(patch: Partial<HistoryRecord> = {}): HistoryRecord {
   return {
@@ -44,8 +45,8 @@ describe("parseStoredContent", () => {
     const [message] = recordsToMessages([
       rec({ tool_calls_digest: digest, tool_calls_last: last }),
     ]);
-    // One stub per call, in call order — the counts and the kind strip need
-    // every one of them.
+    // One stub per call, in call order — the closed card counts and kind strip
+    // read the anchored stubs without fetching the full list.
     expect(message.tool_calls).toHaveLength(2);
     expect(message.tool_calls?.[0]).toMatchObject({
       status: "done",
@@ -58,6 +59,36 @@ describe("parseStoredContent", () => {
     expect(message.tool_calls?.[1].description).toBe("write the file");
     expect(message.tool_calls?.[1].outcome?.exit_code).toBe(1);
     expect(message.tool_calls_digest).toBe(true);
+  });
+
+  it("places anchored digest stubs in the same flow rounds as the full list", () => {
+    const full = [
+      { task_id: "c1", kind: "tool", tool: "run_shell", status: "done", text_at: 5, description: "ls", outcome: { tool: "run_shell", duration_ms: 12, preview: "file list" } },
+      { task_id: "c2", kind: "tool", tool: "run_shell", status: "done", text_at: 5, description: "pwd", outcome: { tool: "run_shell", duration_ms: 5 } },
+      { task_id: "c3", kind: "tool", tool: "file_actions", status: "done", text_at: 12, description: "read", outcome: { tool: "file_actions", duration_ms: 2 } },
+    ];
+    const digest = JSON.stringify(full.map((e) => [e.status, e.kind, e.tool, undefined]));
+    const anchors = JSON.stringify(full.map((e) => [e.text_at, e.task_id, e.outcome.duration_ms]));
+    const [digestMsg] = recordsToMessages([rec({ content: "1234567890abcdef", tool_calls_digest: digest, tool_calls_last: JSON.stringify(full[2]), tool_calls_anchors: anchors })]);
+    const [fullMsg] = recordsToMessages([rec({ content: "1234567890abcdef", tool_calls: JSON.stringify(full) })]);
+
+    const stubRounds = groupToolRounds(digestMsg.tool_calls);
+    const fullRounds = groupToolRounds(fullMsg.tool_calls);
+    expect(stubRounds.map((r) => [r.textAt, r.key, r.entries.length])).toEqual(
+      fullRounds.map((r) => [r.textAt, r.key, r.entries.length]),
+    );
+    expect(buildTurnFlow(digestMsg.content as string, stubRounds).map((i) => i.key)).toEqual(
+      buildTurnFlow(fullMsg.content as string, fullRounds).map((i) => i.key),
+    );
+    // Duration survives the stub so the round title's elapsed figure matches.
+    expect(stubRounds[0].entries[0].outcome?.duration_ms).toBe(12);
+  });
+
+  it("gives stored rows stable ids across repeated reads", () => {
+    const first = recordsToMessages([rec({ id: 11 }), rec({ id: 12 })]);
+    const second = recordsToMessages([rec({ id: 11 }), rec({ id: 12 })]);
+    expect(first.map((m) => m.id)).toEqual(["row-11", "row-12"]);
+    expect(second.map((m) => m.id)).toEqual(first.map((m) => m.id));
   });
 
   it("survives a malformed digest without a tool group", () => {

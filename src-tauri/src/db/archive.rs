@@ -505,6 +505,48 @@ pub(crate) fn read_reasoning(conn: &Connection, row_id: i64) -> rusqlite::Result
     Ok(row.and_then(|(head, packed)| unpack_optional(head, packed)))
 }
 
+/// Thinking text for several stored rows in one call (`IN` chunks of 400 to
+/// stay under SQLite's default 999 bound-parameter limit).
+///
+/// A transcript page's thinking cards all ask for their trace on mount. One
+/// batched read holds `lock_db` once and returns every row's text together, so
+/// the window renders them in a single update instead of one wave per row.
+/// Rows with no stored thinking text are omitted from the result; callers cache
+/// the miss as empty so they do not ask again.
+pub(crate) fn read_reasoning_many(
+    conn: &Connection,
+    row_ids: &[i64],
+) -> rusqlite::Result<Vec<(i64, String)>> {
+    const CHUNK: usize = 400;
+    let mut unique: Vec<i64> = row_ids.to_vec();
+    unique.sort_unstable();
+    unique.dedup();
+    let mut out = Vec::new();
+    for chunk in unique.chunks(CHUNK) {
+        if chunk.is_empty() {
+            continue;
+        }
+        let placeholders = std::iter::repeat("?")
+            .take(chunk.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "SELECT id, reasoning_content, reasoning_packed FROM history \
+             WHERE id IN ({placeholders})"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(chunk.iter()))?;
+        while let Some(row) = rows.next()? {
+            let id: i64 = row.get(0)?;
+            let text = unpack_optional(row.get(1)?, row.get(2)?);
+            if let Some(text) = text {
+                out.push((id, text));
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// The full tool-call list of one row, inflated from `history`.
 ///
 /// A page read sends a digest instead (see [`page_digests`]); this is what the

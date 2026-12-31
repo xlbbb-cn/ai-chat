@@ -611,6 +611,7 @@ fn conversation_summary_is_budgeted_and_keeps_the_newest_entries() {
             reasoning_peek: None,
             tool_calls_digest: None,
             tool_calls_last: None,
+            tool_calls_anchors: None,
         })
         .collect();
 
@@ -649,6 +650,7 @@ fn conversation_summary_respects_the_byte_budget() {
             reasoning_peek: None,
             tool_calls_digest: None,
             tool_calls_last: None,
+            tool_calls_anchors: None,
         })
         .collect();
 

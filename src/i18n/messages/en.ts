@@ -552,6 +552,7 @@ const en = {
 
   chat: {
     thoughtProcess: "Thought Process",
+    reasoningShowFull: "Show full reasoning ({size} KB total)",
     turnSubWorkspace: "Sub-workspace",
     turnRoles: "Roles",
     turnSkills: "Skills",

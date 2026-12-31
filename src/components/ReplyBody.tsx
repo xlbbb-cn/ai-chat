@@ -44,7 +44,7 @@ import {
   type MessageLink,
 } from "../utils/messageLink";
 import {
-  renderMarkdownBlocksCachedSafe,
+  renderMarkdownBlocksSharedSafe,
   renderPlainText,
   useKatexReady,
 } from "../utils/messageMarkdown";
@@ -206,7 +206,7 @@ function ReplyBodyInner({
         bubbleCache = new Map<string, string>();
         blockCache.bubbles[index] = bubbleCache;
       }
-      return renderMarkdownBlocksCachedSafe(drawn.markdown, bubbleCache);
+      return renderMarkdownBlocksSharedSafe(drawn.markdown, bubbleCache, cacheFlags);
     });
     // A marker that split the reply differently left trailing bubble caches
     // behind that the next pass would not reach.
@@ -229,6 +229,8 @@ function ReplyBodyInner({
   const renderedHtmlRef = useRef("");
   /** What is in the body right now, so a flush can patch only the tail. */
   const mountedBlocksRef = useRef<MountedBubble[]>([]);
+  /** Whether the last write went through `writeReplyWindowed` (see below). */
+  const wasWindowedRef = useRef(false);
   /** The streaming flag the mounted cards were built with (see the rebuild below). */
   const mountedStreamingRef = useRef(false);
   const appliedDirectivesRef = useRef("");
@@ -323,7 +325,19 @@ function ReplyBodyInner({
       // is never swapped back in (an `iframe` card would reload its document).
       // A settle repaints everything instead, because a dynamic figure draws
       // differently once the turn is over.
-      if (renderedBlocks && streamingChanged) {
+      // First paint of a settled history body (`mountedBlocksRef` empty, never
+      // streamed) is windowed too: a long reply mounts only its tail window and
+      // slots, with the observer hydrating blocks near the scroller on demand.
+      // Earlier this fell into `writeReplyBlocks` because `mountedStreamingRef`
+      // starts `false` and a stored row's `streaming` is `false`, so every block
+      // was written into the DOM in one frame. A windowed write is also used on
+      // settle (`streamingChanged`) and whenever the previous write was
+      // windowed (`wasWindowedRef`) so a settle never tail-patches slot holders.
+      if (
+        renderedBlocks &&
+        !plain &&
+        (streamingChanged || (!streaming && mountedBlocksRef.current.length === 0) || (wasWindowedRef.current && htmlChanged))
+      ) {
         // A settled reply is windowed (`utils/replyWindow.ts`): a long body
         // writes a slot per block and hydrates the blocks near the viewport,
         // so mounting a history of long replies no longer builds every fence,
@@ -335,16 +349,19 @@ function ReplyBodyInner({
           renderedBlocks,
           runBlockPasses,
         );
+        wasWindowedRef.current = true;
       } else if (renderedBlocks) {
         mountedBlocksRef.current = writeReplyBlocks(
           el,
           renderedBlocks,
           mountedBlocksRef.current,
         );
+        wasWindowedRef.current = false;
       } else {
         // A user turn is written once and never patched.
         el.innerHTML = renderedMainContent;
         mountedBlocksRef.current = [];
+        wasWindowedRef.current = false;
       }
       renderedHtmlRef.current = renderedMainContent;
       mountedStreamingRef.current = streaming;

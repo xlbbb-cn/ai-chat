@@ -76,6 +76,11 @@ src/                       # React 19 + TS frontend
                            # `data-hydrated` mark the viewer gates on; DOM-free rules
   utils/messageStream.ts   # streamed-text throttle (`useStreamedText`) and the
                            # writing indicator; DOM-free timing rules
+  utils/transcriptCaches.ts # cross-mount reasoning text cache + 24ms micro-batching
+                            # (`load_rows_reasoning`, ≤128 ids/batch, LRU), tool
+                            # list text cache (`load_row_tool_calls`, fetched on
+                            # group open) and page prefetch from
+                            # `loadSessionMessagePage`; tested in transcriptCaches.test.ts
   utils/turnFlow.ts        # the assistant turn as an ordered flow: tool rounds
                            # grouped by their `text_at` anchor, the prose cut at
                            # those anchors (`groupToolRounds` / `buildTurnFlow`);

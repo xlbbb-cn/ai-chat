@@ -205,6 +205,7 @@ mod tests {
             reasoning_peek: None,
             tool_calls_digest: None,
             tool_calls_last: None,
+            tool_calls_anchors: None,
         }
     }
 

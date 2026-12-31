@@ -149,6 +149,23 @@
   min-width: 0;
 }
 
+.message-reasoning-more {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--c-accent-text, var(--c-accent));
+  cursor: pointer;
+}
+
+.message-reasoning-more:hover {
+  text-decoration: underline;
+}
+
 /* The reference's `.step-text`: 12px/18 `--c-muted`, max-height 108px, scrolls
    inside the step. The body is rendered Markdown, not the demo's raw text, so
    it keeps normal white-space (the demo's `pre-wrap` belongs to its plain

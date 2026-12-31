@@ -1,6 +1,7 @@
 import {
   invoke,
 } from "@tauri-apps/api/core";
+import { prefetchReasoningRows } from "../utils/transcriptCaches";
 import {
   compactAttachmentsForDb,
 } from "../attachments";
@@ -50,6 +51,13 @@ export interface HistoryRecord {
    */
   tool_calls_digest?: string;
   tool_calls_last?: string;
+  /**
+   * Parallel to `tool_calls_digest`: one `[text_at, task_id, duration_ms]`
+   * anchor per call, so a digest page can place tool rounds in the flow at
+   * their real offsets without fetching the full list first. Absent on full
+   * reads (where `tool_calls` itself is present).
+   */
+  tool_calls_anchors?: string;
 }
 
 /**
@@ -180,11 +188,13 @@ export async function loadSessionMessagePage(
   beforeId?: number,
   limit?: number,
 ): Promise<SessionMessagesPage> {
-  return invoke("load_session_messages_page", {
+  const page = await invoke<SessionMessagesPage>("load_session_messages_page", {
     sessionId,
     beforeId: beforeId ?? null,
     limit: limit ?? null,
   });
+  prefetchReasoningRows(page.messages);
+  return page;
 }
 
 /**
@@ -198,6 +208,17 @@ export async function loadRowReasoning(
   rowId: number,
 ): Promise<string | null> {
   return invoke("load_row_reasoning", { rowId });
+}
+
+/**
+ * Thinking text for several stored rows in one round-trip (`[row_id, text][]`).
+ * Used by the shared reasoning cache so a page's thinking cards arrive in one
+ * wave instead of one invoke per card. Rows without thinking text are omitted.
+ */
+export async function loadRowsReasoning(
+  rowIds: number[],
+): Promise<Array<[number, string]>> {
+  return invoke("load_rows_reasoning", { rowIds });
 }
 
 /**

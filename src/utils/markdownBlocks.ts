@@ -72,6 +72,8 @@ export function renderMarkdownBlocksCached(
   instance: MarkdownIt,
   source: string,
   cache: Map<string, string>,
+  shared?: Map<string, string>,
+  sharedScope = "",
 ): string[] {
   const env: Record<string, unknown> = {};
   const tokens = instance.parse(source, env);
@@ -90,15 +92,27 @@ export function renderMarkdownBlocksCached(
       map && map[1] !== undefined
         ? `${stamp}\u0002${lines.slice(map[0], map[1]).join("\n")}`
         : "";
+    const sharedKey = shared && key !== "" ? `${sharedScope}\u0003${key}` : "";
     if (key !== "") {
-      const hit = previous.get(key);
+      const hit = previous.get(key) ?? (sharedKey ? shared?.get(sharedKey) : undefined);
       if (hit !== undefined) {
         cache.set(key, hit);
         return hit;
       }
     }
     const html = instance.renderer.render(group, instance.options, env);
-    if (key !== "") cache.set(key, html);
+    if (key !== "") {
+      cache.set(key, html);
+      if (shared && sharedKey && !shared.has(sharedKey)) {
+        shared.set(sharedKey, html);
+        // Bound the process-wide store so long sessions do not grow it forever.
+        while (shared.size > 4_000) {
+          const oldest = shared.keys().next();
+          if (oldest.done) break;
+          shared.delete(oldest.value);
+        }
+      }
+    }
     return html;
   });
 }

@@ -246,6 +246,37 @@ export function renderMarkdownBlocksCachedSafe(
 }
 
 /**
+ * Process-wide LRU of rendered block html, shared across bubbles and across
+ * session switches (`key` already carries the reference-link stamp, the block
+ * source, and a mode tag in `sharedScope`).
+ */
+const sharedBlockHtmlCache = new Map<string, string>();
+
+/** Test-only: clear the shared block cache. */
+export function clearSharedBlockHtmlCache(): void {
+  sharedBlockHtmlCache.clear();
+}
+
+/**
+ * [`renderMarkdownBlocksCachedSafe`] backed by the process-wide block cache:
+ * blocks rendered in another bubble, another flow segment, or an earlier visit
+ * to this conversation are reused without re-running highlight.js / KaTeX.
+ */
+export function renderMarkdownBlocksSharedSafe(
+  source: string,
+  cache: Map<string, string>,
+  flags: string,
+): string[] {
+  try {
+    return renderMarkdownBlocksCached(md, source, cache, sharedBlockHtmlCache, flags);
+  } catch (error) {
+    console.error("Markdown rendering failed", error);
+    cache.clear();
+    return [`<pre class="markdown-fallback">${escapeHtml(source)}</pre>`];
+  }
+}
+
+/**
  * Rules only a reply's own markup needs.
  *
  * The shared shell — light palette, prose rules, page box — lives in

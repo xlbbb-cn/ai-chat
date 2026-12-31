@@ -2247,16 +2247,29 @@ export default function App() {
   useEffect(() => {
     const el = messagesRef.current;
     if (!el) return;
+    // Coalesce bursts of mutations into one layout write per frame: a page's
+    // thinking traces / hydrated reply blocks can mutate the subtree several
+    // times in one task, and reading `scrollHeight` on every mutation forces a
+    // synchronous layout each time.
+    let frame = 0;
     const observer = new MutationObserver(() => {
-      if (followBottomRef.current) {
-        el.scrollTop = el.scrollHeight;
-        programmaticScrollRef.current = el.scrollTop;
-      }
-      syncScrollEdges();
-      maybeFillViewport();
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (!messagesRef.current) return;
+        if (followBottomRef.current) {
+          el.scrollTop = el.scrollHeight;
+          programmaticScrollRef.current = el.scrollTop;
+        }
+        syncScrollEdges();
+        maybeFillViewport();
+      });
     });
     observer.observe(el, { childList: true });
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+    };
   }, [maybeFillViewport, syncScrollEdges]);
 
   /**
@@ -3444,13 +3457,6 @@ export default function App() {
       .catch(() => {
         // A missing answer only means the conversation keeps the mode off.
       });
-    void getPlan(sessionId)
-      .then((view) => {
-        if (!cancelled) setPlanView(view);
-      })
-      .catch(() => {
-        // A missing answer only means no plan strip.
-      });
     return () => {
       cancelled = true;
     };
@@ -3471,13 +3477,6 @@ export default function App() {
       })
       .catch(() => {
         // A missing answer only means the conversation keeps the mode off.
-      });
-    void getResearch(sessionId)
-      .then((view) => {
-        if (!cancelled) setResearchView(view);
-      })
-      .catch(() => {
-        // A missing answer only means no report yet.
       });
     return () => {
       cancelled = true;

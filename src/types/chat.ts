@@ -272,10 +272,11 @@ export interface Message {
   streaming?: boolean;
   tool_calls?: ToolCallEntry[];
   /**
-   * The list above is a *digest*: a transcript page sent only what the closed
-   * tool card draws (per-call status/kind/tool/action, plus the newest call
-   * whole). `loadRowToolCalls` fetches the real list the first time the group is
-   * opened — see `tool_calls_digest` in `api/history.ts`.
+   * The list above is a *digest*: a transcript page sent lightweight per-call
+   * stubs (status/kind/tool/action plus flow anchors, and the newest call
+   * whole) to place the rounds without shipping full outcomes. The rounds draw
+   * from it on the first paint; `loadRowToolCalls` fetches the full list when a
+   * group is opened — see `tool_calls_digest` in `api/history.ts`.
    */
   tool_calls_digest?: boolean;
   /** Display metadata for files attached to a user message. */

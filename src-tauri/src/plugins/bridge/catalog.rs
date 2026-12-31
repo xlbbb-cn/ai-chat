@@ -165,6 +165,7 @@ const METHODS: &[MethodInfo] = &[
     MethodInfo { name: "list_interactions", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "list_session_meta", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "load_row_reasoning", level: Level::Read, bridged: true, summary: "The full thinking text of one stored row." },
+    MethodInfo { name: "load_rows_reasoning", level: Level::Read, bridged: true, summary: "Thinking text for a batch of stored rows." },
     MethodInfo { name: "load_row_tool_calls", level: Level::Read, bridged: true, summary: "The full tool-call list of one stored row." },
     MethodInfo { name: "load_session_messages", level: Level::Read, bridged: true, summary: "" },
     MethodInfo { name: "load_session_messages_page", level: Level::Read, bridged: true, summary: "One page of a conversation, oldest first — what the chat view mounts." },
@@ -338,6 +339,7 @@ pub async fn dispatch(caller: &Caller, args: &Args, method: &str) -> Result<Valu
         "list_interactions" => json_try(crate::ipc::history::list_interactions(args.req("session_id")?, caller.app()?.clone()).await),
         "list_session_meta" => json_try(crate::ipc::history::list_session_meta(caller.app()?.clone()).await),
         "load_row_reasoning" => json_try(crate::ipc::history::load_row_reasoning(args.req("row_id")?, caller.app()?.clone()).await),
+        "load_rows_reasoning" => json_try(crate::ipc::history::load_rows_reasoning(args.req("row_ids")?, caller.app()?.clone()).await),
         "load_row_tool_calls" => json_try(crate::ipc::history::load_row_tool_calls(args.req("row_id")?, caller.app()?.clone()).await),
         "load_session_messages" => json_ok(paginate_history(crate::ipc::history::load_session_messages(args.req("session_id")?, caller.app()?.clone()).await, args)),
         "load_session_messages_page" => json_try(crate::ipc::history::load_session_messages_page(args.req("session_id")?, args.opt("before_id")?, args.opt("limit")?, caller.app()?.clone()).await),
@@ -682,6 +684,7 @@ mod tests {
             reasoning_peek: None,
             tool_calls_digest: None,
             tool_calls_last: None,
+            tool_calls_anchors: None,
         }
     }
 

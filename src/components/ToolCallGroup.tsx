@@ -41,6 +41,12 @@ interface Props {
    * streamed-token render as long as the calls themselves did not change.
    */
   toolCalls?: ToolCallEntry[];
+  /**
+   * Fired when the reader expands this round. A transcript page draws rounds
+   * from anchored stubs first; the caller uses this to fetch the row's full
+   * call list (`loadRowToolCalls`) once per row on first expansion.
+   */
+  onOpen?: () => void;
   /** Stop a running background tool task (`run_in_background`). */
   onCancelBackground?: (taskId: string) => void;
   /**
@@ -194,6 +200,7 @@ function resultLine(entry: ToolCallEntry): string {
 
 function ToolCallGroupRow({
   toolCalls,
+  onOpen,
   onCancelBackground,
   onInspect,
   inspectedCallId,
@@ -347,7 +354,10 @@ function ToolCallGroupRow({
           type="button"
           className="step-title-row tool-call-toggle"
           aria-expanded={open}
-          onClick={() => setOpen((value) => !value)}
+          onClick={() => {
+            if (!open) onOpen?.();
+            setOpen((value) => !value);
+          }}
         >
           <span className="step-title">{titleText}</span>
           {roundSeconds && <span className="step-time">{roundSeconds}</span>}
