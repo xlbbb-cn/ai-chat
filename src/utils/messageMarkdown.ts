@@ -1,6 +1,6 @@
 import type { MessageContent, TurnUsageMeta } from "../types";
 import type { Locale, MessageKey, TranslateVars } from "../i18n";
-import { renderMarkdownBlocks } from "./markdownBlocks";
+import { renderMarkdownBlocks, renderMarkdownBlocksCached } from "./markdownBlocks";
 import MarkdownIt from "markdown-it";
 import "highlight.js/styles/github.css";
 import "katex/dist/katex.min.css";
@@ -222,6 +222,25 @@ export function renderMarkdownBlocksSafe(source: string): string[] {
     return renderMarkdownBlocks(md, source);
   } catch (error) {
     console.error("Markdown rendering failed", error);
+    return [`<pre class="markdown-fallback">${escapeHtml(source)}</pre>`];
+  }
+}
+
+/**
+ * [`renderMarkdownBlocksSafe`] reusing the cached html of every block whose
+ * source did not change (`renderMarkdownBlocksCached`). A failure empties the
+ * cache: the fallback is one escaped block, and no earlier block's html is
+ * known to describe what this source renders to any more.
+ */
+export function renderMarkdownBlocksCachedSafe(
+  source: string,
+  cache: Map<string, string>,
+): string[] {
+  try {
+    return renderMarkdownBlocksCached(md, source, cache);
+  } catch (error) {
+    console.error("Markdown rendering failed", error);
+    cache.clear();
     return [`<pre class="markdown-fallback">${escapeHtml(source)}</pre>`];
   }
 }

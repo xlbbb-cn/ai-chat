@@ -333,10 +333,18 @@
    deeper, or the tail paragraph would gain a bottom margin it never had. */
 .message-content .reply-block {
   display: block;
-  /* Off screen, the browser skips laying out and painting a hydrated block.
-     Its box is remembered so the scrollbar length stays honest. */
+}
+
+/* Only a hydrated holder has content to skip: a slot is an empty box whose
+   height is its `min-height` estimate. Off screen, the browser skips laying
+   out and painting a hydrated block; `auto` keeps the size it laid out last
+   time, and the fallback before that first layout is the estimate
+   `replyWindow.ts` writes inline (`contain-intrinsic-size`). A paragraph's
+   `1em` was far below a real block, so a holder written while still in the
+   observer's margin collapsed to one line and jumped when it scrolled in. */
+.message-content .reply-block:not(.reply-block-slot) {
   content-visibility: auto;
-  contain-intrinsic-size: auto 1em;
+  contain-intrinsic-size: auto 24px;
 }
 
 .message-content .reply-block:last-child > p:last-child {

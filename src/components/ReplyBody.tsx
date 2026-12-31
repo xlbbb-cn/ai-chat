@@ -44,7 +44,7 @@ import {
   type MessageLink,
 } from "../utils/messageLink";
 import {
-  renderMarkdownBlocksSafe,
+  renderMarkdownBlocksCachedSafe,
   renderPlainText,
   useKatexReady,
 } from "../utils/messageMarkdown";
@@ -145,6 +145,18 @@ function ReplyBodyInner({
   // Only a reply draws: what the user typed stays literal, so a pasted `svg`
   // snippet in the composer is still code.
   const katexReady = useKatexReady();
+  // Per-block render cache (`renderMarkdownBlocksCachedSafe`): while a reply
+  // streams only the last block's source changes between two flushes, so every
+  // earlier block is handed back the html it was rendered to last time instead
+  // of being highlighted and typeset again. One map per bubble — a bubble is
+  // where figure/diagram slot indices are numbered, and the bubbles of a reply
+  // are rendered one after the other — and dropped when the streaming flag or
+  // KaTeX's readiness flips, because either changes what every block renders
+  // to. See the `rendered` memo below.
+  const blockHtmlCacheRef = useRef<{
+    flags: string;
+    bubbles: Map<string, string>[];
+  }>({ flags: "", bubbles: [] });
   const rendered = useMemo<{
     /** Per bubble, the html of each of its top-level blocks (`utils/replyBlocks.ts`). */
     blocks: string[][] | null;
@@ -163,6 +175,13 @@ function ReplyBodyInner({
         diagrams: [],
       };
     }
+    // See `blockHtmlCacheRef`: a global input change empties the cache.
+    const cacheFlags = `${streaming ? "stream" : "settled"}|${katexReady ? "katex" : "raw"}`;
+    const blockCache = blockHtmlCacheRef.current;
+    if (blockCache.flags !== cacheFlags) {
+      blockCache.flags = cacheFlags;
+      blockCache.bubbles.length = 0;
+    }
     // One reply, several bubbles (`src/bubbles.ts`): a person sends a line, then
     // another. Each block runs the whole figure → diagram → markdown pipeline on
     // its own, and the wrapper div is the only markup this file adds — the
@@ -177,7 +196,7 @@ function ReplyBodyInner({
     // checks that across every construct this transcript draws.
     const figures: FigureSpec[] = [];
     const diagrams: DiagramSpec[] = [];
-    const blocks = splitBubbles(streamedText).map((block) => {
+    const blocks = splitBubbles(streamedText).map((block, index) => {
       const extracted = extractFigures(block, { streaming: streaming });
       // Mermaid runs second: an ordinary fence survives `extractFigures`
       // verbatim, so both kinds of drawing can share one reply.
@@ -186,8 +205,16 @@ function ReplyBodyInner({
       });
       figures.push(...extracted.figures);
       diagrams.push(...drawn.diagrams);
-      return renderMarkdownBlocksSafe(drawn.markdown);
+      let bubbleCache = blockCache.bubbles[index];
+      if (!bubbleCache) {
+        bubbleCache = new Map<string, string>();
+        blockCache.bubbles[index] = bubbleCache;
+      }
+      return renderMarkdownBlocksCachedSafe(drawn.markdown, bubbleCache);
     });
+    // A marker that split the reply differently left trailing bubble caches
+    // behind that the next pass would not reach.
+    blockCache.bubbles.length = blocks.length;
     const html = blocks
       .map((bubble) => `<div class="reply-bubble">${bubble.join("")}</div>`)
       .join("");

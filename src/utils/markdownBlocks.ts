@@ -52,6 +52,58 @@ export function renderMarkdownBlocks(instance: MarkdownIt, source: string): stri
 }
 
 /**
+ * [`renderMarkdownBlocks`] with a per-block cache: the html of every group whose
+ * own source slice did not change is reused instead of rendered again.
+ *
+ * This is what keeps a long reply's 110ms flush cheap. `markdown-it`'s parse
+ * still runs over the whole bubble, but the expensive half — rendering a group,
+ * which highlights every fence with highlight.js and typesets every formula
+ * with KaTeX — runs only for the block that actually changed (during a stream:
+ * the last one).
+ *
+ * `cache` maps block source → html and is rewritten to hold exactly the blocks
+ * of this pass, so a block that disappeared does not linger in it. A key also
+ * carries the document's link-reference definitions (`env.references`):
+ * `[text][ref]` renders as a link only because `[ref]: url` exists in some other
+ * block, so once a document has references a block's html is not a function of
+ * its own slice alone.
+ */
+export function renderMarkdownBlocksCached(
+  instance: MarkdownIt,
+  source: string,
+  cache: Map<string, string>,
+): string[] {
+  const env: Record<string, unknown> = {};
+  const tokens = instance.parse(source, env);
+  const lines = source.split("\n");
+  const references = (env.references ?? null) as Record<string, { href?: string }> | null;
+  const stamp = references
+    ? Object.keys(references)
+        .map((label) => `${label}\u0000${references[label]?.href ?? ""}`)
+        .join("\u0001")
+    : "";
+  const previous = new Map(cache);
+  cache.clear();
+  return groupTopLevelTokens(tokens).map((group) => {
+    const map = group[0]?.map;
+    const key =
+      map && map[1] !== undefined
+        ? `${stamp}\u0002${lines.slice(map[0], map[1]).join("\n")}`
+        : "";
+    if (key !== "") {
+      const hit = previous.get(key);
+      if (hit !== undefined) {
+        cache.set(key, hit);
+        return hit;
+      }
+    }
+    const html = instance.renderer.render(group, instance.options, env);
+    if (key !== "") cache.set(key, html);
+    return html;
+  });
+}
+
+/**
  * Split a Markdown source into the original text of its top-level blocks —
  * the exact lines each block occupies, cut at `markdown-it`'s own token `map`
  * (the same grouping [`renderMarkdownBlocks`] renders).

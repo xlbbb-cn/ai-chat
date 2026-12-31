@@ -6,7 +6,13 @@
  * (`.data/scripts/blocks-probe.ps1`).
  */
 import { describe, expect, it } from "vitest";
-import { estimateBlockHeight, WINDOW_HEAD_START, WINDOW_MIN_BLOCKS } from "./replyWindow";
+import {
+  drainWithinBudget,
+  estimateBlockHeight,
+  hasPendingWindowHydration,
+  WINDOW_HEAD_START,
+  WINDOW_MIN_BLOCKS,
+} from "./replyWindow";
 
 describe("estimateBlockHeight", () => {
   it("is positive for any block, so a slot never collapses", () => {
@@ -45,5 +51,36 @@ describe("window thresholds", () => {
     // user sees first, so the head start must come from the end.
     expect(WINDOW_HEAD_START).toBeGreaterThan(0);
     expect(WINDOW_HEAD_START).toBeLessThan(WINDOW_MIN_BLOCKS);
+  });
+});
+
+describe("drainWithinBudget", () => {
+  it("stops once the frame budget is spent and leaves the rest queued", () => {
+    const queue = [1, 2, 3, 4, 5];
+    let clock = 0;
+    const ran: number[] = [];
+    const count = drainWithinBudget(
+      queue,
+      (job) => {
+        ran.push(job);
+        clock += 1.5;
+      },
+      () => clock,
+      4,
+    );
+    // 1.5 → 3 → 4.5 ≥ 4: the third job ends the frame, the last two wait.
+    expect(ran).toEqual([1, 2, 3]);
+    expect(count).toBe(3);
+    expect(queue).toEqual([4, 5]);
+  });
+
+  it("runs the whole queue when it fits the budget", () => {
+    const queue = [1, 2];
+    expect(drainWithinBudget(queue, () => {}, () => 0, 4)).toBe(2);
+    expect(queue).toEqual([]);
+  });
+
+  it("reports no pending hydration when no body is windowed", () => {
+    expect(hasPendingWindowHydration()).toBe(false);
   });
 });

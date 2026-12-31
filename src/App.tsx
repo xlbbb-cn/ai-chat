@@ -27,6 +27,7 @@ import {
 } from "./utils/transcriptPage";
 import { pickTurnSettings, type TurnSettings } from "./turnSettings";
 import { createTurnStreamCoalescer } from "./utils/turnFlush";
+import { hasPendingWindowHydration } from "./utils/replyWindow";
 
 import { ChatMessageBoundary } from "./components/ChatMessageBoundary";
 import { stripControlMarkers, stripTrailingControlMarkers } from "./turnMarkers";
@@ -197,6 +198,17 @@ const TRANSCRIPT_MAX_ENTRIES = 60;
 const TRANSCRIPT_MAX_CHARS = 20_000;
 /** One entry (an answer or thinking burst) stops growing at this length. */
 const TRANSCRIPT_ENTRY_MAX_CHARS = 4_000;
+
+/**
+ * How long the page-anchor follow watches the anchored row after a prepend
+ * (see `startPrependFollow`): at most this many frames, and it ends early once
+ * layout has been still for a few frames with no windowed hydration queued
+ * (`utils/replyWindow.ts`). At 60 fps the cap is ~1.5 s — the frames in which
+ * the prepended page's slots are hydrated.
+ */
+const PREPEND_FOLLOW_MAX_FRAMES = 90;
+/** Frames of unchanged layout (and an empty hydrate queue) that end the follow. */
+const PREPEND_FOLLOW_QUIET_FRAMES = 3;
 
 /**
  * Append a streamed chunk to a task's transcript.
@@ -1279,6 +1291,8 @@ export default function App() {
     scrollHeight: number;
     following: boolean;
   } | null>(null);
+  /** Frame handle of the prepend anchor follow (`startPrependFollow`); 0 = none. */
+  const prependFollowFrameRef = useRef(0);
   /** `scrollHeight` right after the previous viewport fill; `null` when no fill
    *  is in flight. See the fill effect below. */
   const fillMarkRef = useRef<number | null>(null);
@@ -2009,6 +2023,64 @@ export default function App() {
       });
   }, [hasEarlier, messages]);
 
+  /** Cancel a running prepend follow (a new prepend, unmount). */
+  const stopPrependFollow = useCallback(() => {
+    if (prependFollowFrameRef.current) {
+      cancelAnimationFrame(prependFollowFrameRef.current);
+      prependFollowFrameRef.current = 0;
+    }
+  }, []);
+
+  /**
+   * Keep the anchored row where the layout effect put it while the prepended
+   * page's slots hydrate on the frames that follow (`utils/replyWindow.ts`).
+   *
+   * The row's viewport position is `contentTop + offsetInContent - scrollTop`.
+   * A frame's change splits into the reader's own scrolling (a `scrollTop`
+   * change) and a layout change above the row (a hydrated block is taller or
+   * shorter than its estimate was): that layout part is exactly
+   * `(top - previousTop) + (scrollTop - previousScrollTop)`, and adding it to
+   * `scrollTop` leaves the row where the reader had it — scrolling included.
+   *
+   * Bounded: it ends once layout has been still for a few frames and nothing
+   * is queued to hydrate, and in any case after `PREPEND_FOLLOW_MAX_FRAMES`.
+   */
+  const startPrependFollow = useCallback(
+    (el: HTMLElement, anchor: HTMLElement) => {
+      stopPrependFollow();
+      let top = anchor.getBoundingClientRect().top;
+      let scrollTop = el.scrollTop;
+      let frames = 0;
+      let quiet = 0;
+      const step = () => {
+        prependFollowFrameRef.current = 0;
+        frames += 1;
+        if (!anchor.isConnected || frames > PREPEND_FOLLOW_MAX_FRAMES) return;
+        const nextTop = anchor.getBoundingClientRect().top;
+        const nextScrollTop = el.scrollTop;
+        const layoutDelta = nextTop - top + (nextScrollTop - scrollTop);
+        if (Math.abs(layoutDelta) > 0.5) {
+          el.scrollTop = nextScrollTop + layoutDelta;
+          // Our own move: the scrollbar logic must not read it as the reader
+          // scrolling (`programmaticScrollRef`).
+          programmaticScrollRef.current = el.scrollTop;
+          quiet = 0;
+        } else {
+          quiet += 1;
+        }
+        top = anchor.getBoundingClientRect().top;
+        scrollTop = el.scrollTop;
+        if (quiet >= PREPEND_FOLLOW_QUIET_FRAMES && !hasPendingWindowHydration()) return;
+        prependFollowFrameRef.current = requestAnimationFrame(step);
+      };
+      prependFollowFrameRef.current = requestAnimationFrame(step);
+    },
+    [stopPrependFollow],
+  );
+
+  // The follow is a bare frame loop; it must not outlive the component.
+  useEffect(() => stopPrependFollow, [stopPrependFollow]);
+
   /**
    * Put the reader back where the page found them, before the browser paints.
    *
@@ -2046,7 +2118,16 @@ export default function App() {
     // for it (see `programmaticScrollRef`).
     programmaticScrollRef.current = el.scrollTop;
     syncScrollEdges();
-  }, [messages, syncScrollEdges]);
+    // The correction above accounts for the prepended page as it landed. Its
+    // windowed slots hydrate on the frames that follow (`utils/replyWindow.ts`)
+    // and every hydrated block above the reader moves it again: follow the
+    // anchored row for a short while, adding each frame's layout delta above
+    // it to `scrollTop` — the reader's own scrolling in that frame is kept.
+    stopPrependFollow();
+    if (!pending.following && pending.anchor && pending.anchor.isConnected) {
+      startPrependFollow(el, pending.anchor);
+    }
+  }, [messages, syncScrollEdges, startPrependFollow, stopPrependFollow]);
 
   /**
    * Re-arm the follow once the user scrolls back to (near) the bottom, and ask
