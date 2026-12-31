@@ -29,6 +29,7 @@ import { exportHtmlAsPdf, type PdfExportResult } from "../utils/pdfExport";
 import { saveAllFigures } from "../utils/figureCard";
 import { inlineDiagramsForPrint } from "../utils/mermaidDiagrams";
 import { mentionDisplayName } from "../composerFiles";
+import { directiveOnlySkillText } from "../utils/composerDirectives";
 import { hydrateAllBlocks } from "../utils/replyWindow";
 import { createWritingIndicator } from "../utils/messageStream";
 import {
@@ -691,6 +692,17 @@ function ChatMessageRow({
   // A user turn is literal: no markdown, and the inlined attachment bodies are
   // stripped (their bytes are already named by the `@mention` token).
   const userDisplayContent = isUser ? stripAttachedFileBlocks(textContent) : "";
+  // Directives are hidden from the bubble, so a message that was only a
+  // `/skill` token would leave it blank; show the invoked skill's name
+  // instead (`directiveOnlySkillText`). Any message with prose of its own
+  // keeps the usual hiding.
+  const userBubbleText = isUser
+    ? directiveOnlySkillText(userDisplayContent, {
+        subWorkspace,
+        agentTokens: directiveAgentTokens,
+        skills: turnSkills,
+      }) ?? userDisplayContent
+    : "";
   // Notes *about* this turn rather than model output, lifted out of the reply
   // so they render as one footnote card at the end of the turn instead of
   // interrupting the prose:
@@ -1166,7 +1178,7 @@ function ChatMessageRow({
         {isUser ? (
           <ReplyBody
             scope={String(message.id)}
-            text={userDisplayContent}
+            text={userBubbleText}
             streaming={false}
             plain
             subWorkspace={subWorkspace}

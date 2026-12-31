@@ -129,7 +129,8 @@ ai-chat/
 │  ├─ api.ts                    invoke/listen wrappers
 │  ├─ types.ts                  shared TS types
 │  ├─ fileMention.ts            `@file` popup query/scoring (ranges, conversion, hand-off)
-│  ├─ slashMention.ts           `/skill` popup query/scoring
+│  ├─ slashMention.ts           `/` picker skill tokens and scoring
+│  ├─ composerCapabilities.ts   `/` capability rows (tool/skill/agent) + kind
 │  ├─ attachments.ts            materializes `@path` mentions on send
 │  ├─ components/               Chat/History/Settings/Skills/Tools/MCP/Agents/
 │  │                            Profile/Monitor/Update/TitleBar/FileMentionPopup/

@@ -240,21 +240,15 @@ const zhCN: Messages = {
       unitPart: "第 {page} / {total} 项（{unit}）",
     },
     slashMention: {
-      title: "斜杠命令与技能引用",
+      title: "斜杠命令与能力引用",
       hint: "↑↓ 选择 · Enter/Tab 插入或执行 · Esc 关闭",
-      loading: "正在读取工作区技能…",
-      noMatches: "没有匹配“{query}”的技能。",
+      loading: "正在读取工作区技能与子 agent…",
+      noMatches: "没有匹配“{query}”的能力。",
       listFailed: "无法列出工作区技能：{error}",
       modeOn: "{mode}模式已开启（下一条消息生效）",
       modeOff: "{mode}模式已关闭",
     },
     agentMention: {
-      title: "嵌入子 agent 角色",
-      hint: "↑↓ 选择 · Enter/Tab 插入 · Esc 关闭 · 仅新会话可用",
-      loading: "正在读取子 agent…",
-      noMatches: "没有匹配“{query}”的子 agent。",
-      noSelectable:
-        "没有已启用且带系统提示词的 llm 子 agent，请先在子 agent 面板启用。",
       listFailed: "无法列出子 agent：{error}",
     },
     subWorkspace: {
@@ -279,8 +273,7 @@ const zhCN: Messages = {
       saveFailed: "无法保存 {name}：{error}",
       dropFailed: "无法加入拖入的文件：{error}",
       toolFile: "引用文件",
-      toolSkill: "调用技能",
-      toolAgent: "智能体",
+      toolCapability: "调用能力",
       toolWorkspace: "子工作区",
     },
     messageRenderFailed: "这条消息无法渲染：{error}",
@@ -288,13 +281,14 @@ const zhCN: Messages = {
     interfaceCrashedHint:
       "窗口渲染时，消息之外的地方抛出了错误，界面被整体卸载以保住会话。内容没有丢失（会话已保存），重新加载即可继续。",
     reloadWindow: "重新加载窗口",
-    // The `#` and `+` tokens only exist in a new conversation — the backend
-    // freezes them on the first send — so this variant is the one a fresh
-    // composer shows; `inputPlaceholder` is what a continuing one reads.
+    // The `#` token and the `/` picker's agent rows only exist in a new
+    // conversation — the backend freezes them on the first send — so this
+    // variant is the one a fresh composer shows; `inputPlaceholder` is what a
+    // continuing one reads.
     inputPlaceholder:
-      "输入消息…（@ 引用文件，/ 调用技能，Enter 发送）",
+      "输入消息…（@ 引用文件，/ 调用能力，Enter 发送）",
     inputPlaceholderNew:
-      "输入消息…（@ 引用文件，/ 调用技能，+ 嵌入子代理，# 选子工作区,Enter 发送）",
+      "输入消息…（@ 引用文件，/ 调用能力，# 选子工作区，Enter 发送）",
     injections: {
       title: "本轮内追加",
       queued: "等待送达",

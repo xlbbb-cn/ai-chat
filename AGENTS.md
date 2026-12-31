@@ -60,12 +60,19 @@ might not open.
   (written with `file_actions write`, run by one direct `run_shell` call of a
   script in that folder). Details:
   [`docs/agents/turn-policy.md`](docs/agents/turn-policy.md) → Plan mode.
+- **The composer's `/` picker is the one capability list** — built-in commands
+  (`tool`), workspace skills (`skill`) and embeddable sub-agents (`agent`)
+  ranked together and each row labelled with its kind
+  (`src/composerCapabilities.ts`); the old `+` popup merged into it. Details:
+  [`docs/agents/interface-design.md`](docs/agents/interface-design.md) →
+  Composer mention popups.
 - **Built-in features are triggered by built-in slash commands.** A built-in
   command is `/name` typed as the whole draft (or picked from the `/` popup)
-  and is never sent as a message; commands are listed ahead of the workspace
-  skills and **shadow a skill of the same name** (`src/slashCommands.ts`).
-  There is no composer button for them — `/plan` and `/research` are the first
-  two, with the active mode stated in the composer's status bar. Details:
+  and is never sent as a message; commands are the `tool` rows ahead of the
+  workspace skills and **shadow a skill of the same name**
+  (`src/slashCommands.ts`). There is no composer button for them — `/plan` and
+  `/research` are the first two, with the active mode stated in the composer's
+  status bar. Details:
   [`docs/agents/turn-policy.md`](docs/agents/turn-policy.md) → Built-in slash
   commands.
 - **Research mode is not read-only.** While `config.research_mode` is on

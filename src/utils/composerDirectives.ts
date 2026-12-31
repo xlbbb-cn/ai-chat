@@ -76,6 +76,39 @@ export function composerDirectiveSpans(
 }
 
 /**
+ * The text a user bubble shows when the message is nothing but composer
+ * directives: the invoked `/skill` names, in order (`/code-review` →
+ * `code-review`, `/a /b` → `a b`).
+ *
+ * Hiding the directives is the rule, but a message that was only `/skill` has
+ * no prose left once they are hidden and the bubble would be blank. When the
+ * message carries prose of its own — or its only directives are a `#folder` /
+ * a `+agent` role, which never show — the answer is `null` and the bubble
+ * hides the directives as before.
+ */
+export function directiveOnlySkillText(
+  text: string,
+  directives: ComposerDirectives,
+): string | null {
+  const spans = composerDirectiveSpans(text, directives);
+  if (spans.length === 0) return null;
+  let rest = "";
+  let cursor = 0;
+  for (const span of spans) {
+    rest += text.slice(cursor, span.start);
+    cursor = span.end;
+  }
+  rest += text.slice(cursor);
+  if (rest.trim() !== "") return null;
+  const skills = new Set(directives.skills ?? []);
+  const names = spans
+    .map((span) => text.slice(span.start, span.end))
+    .filter((token) => token.startsWith("/") && skills.has(token.slice(1)))
+    .map((token) => token.slice(1));
+  return names.length > 0 ? names.join(" ") : null;
+}
+
+/**
  * A session title with the composer's directives taken out.
  *
  * The history list names a conversation by its first user message, and that

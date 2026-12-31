@@ -1,17 +1,26 @@
-/* Inline `/skill` picker for the composer (see components/SlashMentionPopup.tsx).
+/* Inline `/` capability picker for the composer (see components/SlashMentionPopup.tsx).
 
-   The surface — frame, header, rows, active state — is the `@file` popup from
-   FileMentionPopup.css, reused verbatim so both mentions look and behave
-   identically. Only the two deltas below are declared here. */
+   The surface — frame, header, rows, active state, badge box — is the `@file`
+   popup from FileMentionPopup.css, reused verbatim so both mentions look and
+   behave identically. Only the deltas below are declared here. */
 
-/* A skill is a reference rather than an attachment, so its glyph wears the
-   accent (like a link) instead of a per-kind colour. */
+/* Every capability is a reference rather than an attachment, so its glyph
+   wears the accent (like a link) instead of a per-kind colour — the kind
+   badge beside the name states what the row is. */
 .slash-mention-icon {
   color: var(--c-accent-text);
 }
 
+/* The agent definition may carry an emoji badge; it must sit on the same
+   16px optical box as a Font Awesome glyph. */
+.slash-mention-emoji {
+  font-size: 14px;
+  line-height: 1;
+  text-align: center;
+}
+
 /* `@file` rows print a path right-to-left so deep paths keep their tail; a
-   skill description must read straight through. */
+   capability description must read straight through. */
 .slash-mention-item .file-mention-path {
   direction: ltr;
   text-align: right;

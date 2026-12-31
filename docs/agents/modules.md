@@ -90,6 +90,11 @@ src/                       # React 19 + TS frontend
                            #   registry, exact-draft match, popup rows ahead of
                            #   skills, the built-in-shadows-skill rule; pure,
                            #   tested in `slashCommands.test.ts`
+  composerCapabilities.ts  # the `/` capability picker's rows: built-in
+                           #   commands (`tool`), skills (`skill`) and
+                           #   sub-agents (`agent`) ranked together and labelled
+                           #   with their kind; pure, tested in
+                           #   `composerCapabilities.test.ts`
   pacing.ts                # human typing rhythm for streamed reply tokens
                            # (the voice layer's transcript half)
   bubbles.ts               # `¶` → two or three message bubbles in one reply

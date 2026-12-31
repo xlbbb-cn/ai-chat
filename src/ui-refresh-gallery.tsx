@@ -94,13 +94,7 @@ function ComposerCard({
                 <span className="composer-tool-glyph" aria-hidden="true">
                   /
                 </span>
-                <span className="composer-tool-label">{t("app.composer.toolSkill")}</span>
-              </button>
-              <button type="button" className="composer-tool">
-                <span className="composer-tool-glyph" aria-hidden="true">
-                  +
-                </span>
-                <span className="composer-tool-label">{t("app.composer.toolAgent")}</span>
+                <span className="composer-tool-label">{t("app.composer.toolCapability")}</span>
               </button>
             </div>
           )}

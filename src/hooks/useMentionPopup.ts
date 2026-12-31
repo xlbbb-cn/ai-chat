@@ -27,8 +27,8 @@ export interface MentionToken {
 const CLOSED: MentionPopupState = { open: false, query: "", start: 0 };
 
 export function useMentionPopup<T>(opts: {
-  /** Reads the option list; the hook caches it for `ttlMs`. */
-  load: () => Promise<T[]>;
+  /** Reads the option list (the whole loaded value); the hook caches it for `ttlMs`. */
+  load: () => Promise<T>;
   ttlMs: number;
   /** The token under the caret, or `null` when there is none. */
   detect: (value: string, caret: number) => MentionToken | null;
@@ -39,9 +39,9 @@ export function useMentionPopup<T>(opts: {
 }) {
   const [state, setState] = useState<MentionPopupState>(CLOSED);
   const [index, setIndex] = useState(0);
-  const [options, setOptions] = useState<T[] | null>(null);
+  const [options, setOptions] = useState<T | null>(null);
   const [loading, setLoading] = useState(false);
-  const cache = useRef<{ at: number; options: T[] } | null>(null);
+  const cache = useRef<{ at: number; options: T } | null>(null);
   const pending = useRef(false);
 
   const close = useCallback(() => {
@@ -91,7 +91,7 @@ export function useMentionPopup<T>(opts: {
   );
 
   /** Seed the cache from outside (a roster the app already loaded elsewhere). */
-  const prime = useCallback((loaded: T[]) => {
+  const prime = useCallback((loaded: T) => {
     cache.current = { at: Date.now(), options: loaded };
     setOptions(loaded);
   }, []);

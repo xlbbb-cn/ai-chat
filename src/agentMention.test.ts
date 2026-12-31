@@ -11,6 +11,7 @@ import {
   agentTokenInsertion,
   hasAgentToken,
   isAgentTokenAnchor,
+  placeAgentToken,
   scoreAgentMention,
   type AgentMentionOption,
 } from "./agentMention";
@@ -114,6 +115,30 @@ describe("agentTokenInsertion", () => {
 
   it("adds no space when the insertion point ends a line or a word gap", () => {
     expect(agentTokenInsertion("#project \nfix it", 18)).toEqual({ index: 9, fragment: "+" });
+  });
+});
+
+describe("placeAgentToken", () => {
+  it("writes the token in place at an anchor", () => {
+    expect(placeAgentToken("", 0, "design")).toEqual({ text: "+design", caret: 7 });
+    expect(placeAgentToken("+design ", 8, "review")).toEqual({
+      text: "+design +review",
+      caret: 15,
+    });
+  });
+
+  it("moves a token chosen from prose to the draft's head", () => {
+    expect(placeAgentToken("fix the build", 13, "design")).toEqual({
+      text: "+design fix the build",
+      caret: 8,
+    });
+  });
+
+  it("keeps an existing head in front and spaces the token from what follows", () => {
+    expect(placeAgentToken("#project fix it", 14, "design")).toEqual({
+      text: "#project +design fix it",
+      caret: 17,
+    });
   });
 });
 

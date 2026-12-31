@@ -110,3 +110,28 @@ export function agentTokenInsertion(
 ): { index: number; fragment: string } | null {
   return tokenInsertion(text, caret, "+", "#+");
 }
+
+/**
+ * Put `+<token>` into `text` at the nearest anchor the `+` grammar accepts and
+ * return the new draft plus the caret right behind the token.
+ *
+ * The `/` capability picker accepts an agent row wherever a `/` was typed, but
+ * a `+token` only counts at the draft's head (`isTokenAnchor`), so the token
+ * moves there: in place when the caret already sits at an anchor, else right
+ * after the existing `#folder` / `+agent` head (or at the draft's first
+ * character).
+ */
+export function placeAgentToken(
+  text: string,
+  caret: number,
+  token: string,
+): { text: string; caret: number } {
+  const word = `+${token}`;
+  const spot = tokenInsertion(text, caret, "+", "#+");
+  const index = spot ? spot.index : caret;
+  const suffix = spot && spot.fragment.endsWith(" ") ? " " : "";
+  return {
+    text: `${text.slice(0, index)}${word}${suffix}${text.slice(index)}`,
+    caret: index + word.length + suffix.length,
+  };
+}

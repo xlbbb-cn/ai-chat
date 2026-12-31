@@ -274,21 +274,15 @@ const en = {
       unitPart: "{page} / {total} ({unit})",
     },
     slashMention: {
-      title: "Slash commands & skill references",
+      title: "Slash commands & capability references",
       hint: "↑↓ choose · Enter/Tab insert or run · Esc close",
-      loading: "Loading workspace skills…",
-      noMatches: "No skill matches “{query}”.",
+      loading: "Loading workspace skills and sub-agents…",
+      noMatches: "No capability matches “{query}”.",
       listFailed: "Could not list workspace skills: {error}",
       modeOn: "{mode} mode on — applies to the next turn",
       modeOff: "{mode} mode off",
     },
     agentMention: {
-      title: "Embed sub-agent role",
-      hint: "↑↓ choose · Enter/Tab insert · Esc close · new sessions only",
-      loading: "Loading sub-agents…",
-      noMatches: "No sub-agent matches “{query}”.",
-      noSelectable:
-        "No enabled llm sub-agent with a system prompt — enable one in the Sub Agents panel.",
       listFailed: "Could not list sub-agents: {error}",
     },
     subWorkspace: {
@@ -314,8 +308,7 @@ const en = {
       saveFailed: "Could not save {name}: {error}",
       dropFailed: "Could not attach the dropped file: {error}",
       toolFile: "File",
-      toolSkill: "Skill",
-      toolAgent: "Agent",
+      toolCapability: "Capability",
       toolWorkspace: "Folder",
     },
     messageRenderFailed: "This message could not be rendered: {error}",
@@ -323,12 +316,13 @@ const en = {
     interfaceCrashedHint:
       "Something outside a message threw while the window was rendering, so the whole interface was taken down to keep the session intact. Nothing is lost — the conversation is stored; reload to draw it again.",
     reloadWindow: "Reload window",
-    // `#` and `+` exist in a new conversation only (frozen by its first
-    // send); `inputPlaceholderNew` is the fresh-composer variant.
+    // `#` (and the `/` picker's agent rows) exist in a new conversation only
+    // (frozen by its first send); `inputPlaceholderNew` is the fresh-composer
+    // variant.
     inputPlaceholder:
-      "Type a message… (@ file, / skill, Enter to send)",
+      "Type a message… (@ file, / capability, Enter to send)",
     inputPlaceholderNew:
-      "Type a message… (@ file, / skill, + agent, # sub-workspace , Enter to send)",
+      "Type a message… (@ file, / capability, # sub-workspace, Enter to send)",
     injections: {
       title: "Added mid-turn",
       queued: "Waiting to be delivered",

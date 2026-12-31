@@ -17,7 +17,7 @@ This is enforced by the skills/tools layer. Don't add code that lets a skill esc
 Built-in features are triggered by `/name` commands typed in the composer, not by toolbar buttons (`src/slashCommands.ts` is the registry; the first two are `/plan` and `/research`, the per-conversation modes). The rules:
 
 - `/name` as the whole draft — typed and sent, or accepted from the `/` popup — runs the command and takes the token out of the draft: it never travels as a message. Only a real composer send counts (`overrideText` / an auto-resume is never a command); the mid-turn injection path (`appendComposer`) intercepts it too, so the switch applies to the next turn like any mode flip.
-- The `/` popup lists built-in commands ahead of the workspace skills (`builtinSlashOptions`).
+- The `/` popup is the one capability picker (`composerCapabilities::capabilityOptions`): built-in commands come first as `tool` rows (`builtinSlashOptions`), then workspace skills (`skill`) and embeddable sub-agents (`agent`), each row wearing its kind as a badge; the agent rows exist only in a conversation with no history.
 - A built-in command **shadows a skill of the same name**: the popup shows only the command row, and the name is filtered out of `knownSkillNames`, so `skillTokensIn` never counts it as a `/skill` token and the user bubble never hides it.
 - While a mode is on, the composer's status bar states it (`TurnContextStrip`'s `mode` group: glyph + the mode's own word) and the flip is reported in the notice slot (`app.slashMention.modeOn` / `modeOff`). The two modes are mutually exclusive.
 

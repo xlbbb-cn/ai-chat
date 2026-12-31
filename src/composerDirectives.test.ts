@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 import {
   composerDirectiveSpans,
+  directiveOnlySkillText,
   stripTitleDirectives,
   type ComposerDirectives,
 } from "./utils/composerDirectives";
@@ -58,6 +59,34 @@ describe("composerDirectiveSpans", () => {
 
   it("matches nothing without directives", () => {
     expect(hidden("#project +设计 /pdf", {})).toEqual([]);
+  });
+});
+
+describe("directiveOnlySkillText", () => {
+  it("shows the skill name when the message is only a `/skill` token", () => {
+    expect(directiveOnlySkillText("/code-review", { skills: ["code-review"] })).toBe(
+      "code-review",
+    );
+    expect(directiveOnlySkillText("/pdf  ", { skills: ["pdf"] })).toBe("pdf");
+  });
+
+  it("shows every invoked skill, in order", () => {
+    expect(
+      directiveOnlySkillText("/pdf /code-review", { skills: ["pdf", "code-review"] }),
+    ).toBe("pdf code-review");
+  });
+
+  it("hides as usual once the message has prose of its own", () => {
+    expect(directiveOnlySkillText("/pdf 读一下这个", { skills: ["pdf"] })).toBeNull();
+  });
+
+  it("keeps folder and role tokens hidden when they are all the message holds", () => {
+    expect(
+      directiveOnlySkillText("#project +设计", {
+        subWorkspace: "project",
+        agentTokens: ["设计"],
+      }),
+    ).toBeNull();
   });
 });
 

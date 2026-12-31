@@ -1028,8 +1028,8 @@ above the row in both states.
 
 #### Composer trigger strip (`.composer-tool`)
 
-The expanded composer's second line starts with `@` file, `/` skill,
-`+` agent and `#` folder. Each tool is a quiet text button: 12px `--c-muted` label, the character
+The expanded composer's second line starts with `@` file, `/` capability and
+`#` folder. Each tool is a quiet text button: 12px `--c-muted` label, the character
 itself as `--c-accent-text` ink at 13px/600, `min-height: 34px`,
 `padding: 4px 8px`, 4px radius, transparent at rest. Hover → `--c-hover` fill and
 a `--c-text` label; focus → a 1px `--c-accent-text` outline at a 1px offset.
@@ -1039,8 +1039,9 @@ carry the row.
 
 A button writes the character typing would have written and then hands over to
 the same `sync*` function (`insertComposerTrigger` in `App.tsx`), so the popup
-query, the caret reset and the acceptance rules stay in one place. `+` and `#`
-follow their popups' own gate and are absent once a turn exists (`#` also
+query, the caret reset and the acceptance rules stay in one place. There is no
+`+` button: a sub-agent role is picked from the `/` capability list. `#`
+follows its popup's own gate and is absent once a turn exists (it also
 disappears once the conversation carries a frozen sub-workspace).
 
 **The strip exists only in the expanded state.** The single-line layout has a
@@ -1056,10 +1057,10 @@ measures the old width, and the composer could never return to one line.
 layout CSS `order` pulls the full-width textarea to the first line and sends
 the strip and the controls group to the second. The resting field stays
 exactly as it was, and the placeholder teaches
-the same four
-characters — in a new conversation only. `#` and `+` are frozen by the first
-send, so a continuing conversation reads the shorter hint
-(`app.inputPlaceholder`, without them) and the fresh composer reads
+the same three
+characters — in a new conversation only. `#` (and the `/` picker's agent rows)
+are frozen by the first send, so a continuing conversation reads the shorter
+hint (`app.inputPlaceholder`, without them) and the fresh composer reads
 `app.inputPlaceholderNew`.
 
 #### Primary button while a turn runs (`send-btn`)
@@ -1394,36 +1395,41 @@ keyframe, which the same media query switches off.
   flipped up when the room below is short; the `⋯` more panel passes its own
   420px min-width so the clamp keeps its left edge on screen too.
 
-#### Composer mention popups (`@file`, `/skill`, `+agent`, `#folder`)
+#### Composer mention popups (`@file`, `/` capabilities, `#folder`)
 
-One surface, five triggers, one behaviour. `components/FileMentionPopup.css` owns
-the frame — header, rows, active fill, empty state — and
+One surface, three triggers, one behaviour. `components/FileMentionPopup.css`
+owns the frame — header, rows, active fill, empty state, badge box — and
 `components/FileMentionPopup.tsx` (`@file`, with a per-row outcome badge),
-`components/SlashMentionPopup.tsx`,
-`components/AgentMentionPopup.tsx` and `components/SubWorkspacePopup.tsx`
+`components/SlashMentionPopup.tsx` and `components/SubWorkspacePopup.tsx`
 render those `.file-mention-*` classes.
-`SlashMentionPopup.css` may only add the skill glyph colour
-(`--c-accent-text`) and the left-to-right description row,
-`AgentMentionPopup.css` the same two deltas plus the emoji badge box, and
-`SubWorkspacePopup.css` the folder glyph colour, the right-to-left path and the
-bolder name of the "new folder" row; none may restate the frame.
+`SlashMentionPopup.css` may only add the capability glyph colour
+(`--c-accent-text`), the agent emoji box and the left-to-right description
+row, and `SubWorkspacePopup.css` the folder glyph colour, the right-to-left
+path and the bolder name of the "new folder" row; none may restate the frame.
 
 - Sits `bottom: calc(100% + 6px)` inside `.input-row`, full input width,
   `max-height: 240px` with its own scroll.
 - **Never takes focus.** A row accepts on `mousedown` + `preventDefault`, so the
   caret stays in the textarea and the popup is drivable by keyboard alone.
-- Keyboard contract, identical for all five: `↑` / `↓` move, `Enter` / `Tab`
+- Keyboard contract, identical for all three: `↑` / `↓` move, `Enter` / `Tab`
   accept, `Esc` dismisses. Only the active row wears the `--c-accent-soft` fill.
 - Row: 4px radius, transparent at rest, `--c-hover` on hover; name `--c-text`
   500, meta (path or description) `--c-muted` 11px, truncated, `margin-left: auto`.
+- The `/` picker's rows additionally wear their kind as the shared badge
+  (`.file-mention-badge`, 10px `--c-muted`, 1px hairline) right after the name:
+  `agent`, `skill` or `tool` — one list mixes all three, so each row says what
+  it is.
 - **At most one popup is open** — the token grammars are mutually exclusive
-  (`@` needs a word boundary and stops at whitespace/`@`/`#`; `/` needs a word boundary and
-  no whitespace/`@`/`#`; `+` and `#` open only at the draft's first character or
-  right after the line's `#folder` / `+agent` head — `#` only after `+agent`
-  words, so a second `#` is an ordinary character — and neither takes a space
-  right after the trigger (`#` takes no second `#` either), which is what keeps
-  a Markdown heading, `C#`, the `#12` of an `@file` line range, `2 + 2` and a
-  token inside prose out), so no stacking rule is needed.
+  (`@` needs a word boundary and stops at whitespace/`@`/`#`; `/` needs a word
+  boundary and no whitespace/`@`/`#`; `#` opens only at the draft's first
+  character or right after the line's `+agent` head — only after `+agent`
+  words, so a second `#` is an ordinary character — and takes no space after
+  the trigger (`#` takes no second `#` either), which is what keeps a Markdown
+  heading, `C#`, the `#12` of an `@file` line range and a token inside prose
+  out), so no stacking rule is needed. `+` opens no popup of its own any more:
+  an `agent` row accepted from `/` writes `+token` at the draft's head (or
+  right after its existing `#folder` / `+agent` head — `placeAgentToken`) and
+  `hasAgentToken` reads it there.
 - **`@` has one token and three outcomes, decided on send.** The list is every
   expressible path, not only what the model can read: the send step attaches
   the bytes, converts the container to Markdown, or hands the assistant the path
@@ -1431,15 +1437,17 @@ bolder name of the "new folder" row; none may restate the frame.
   plus that path on send — `pathOnlyMentions`). Each row previews
   which, with a `text` or `path` badge — the badge is the only place the popup
   promises something about the future, which is why it follows the converter
-  registry rather than a hardcoded extension list. The `/` picker leaves a plain
-  `/skill-name` token in the body for the model to
-  resolve with `use_skill`; the `+` picker leaves a `+agent-token` the backend
-  resolves into a session-scoped system-prompt snapshot (only in a conversation
-  with no history yet); the `#` picker leaves a `#folder` token that the backend
-  freezes into the session's sub-workspace — the folder this conversation's file
-  tools and `@` list are confined to — and it too is offered only before the
-  first send, because the folder can never change afterwards.
-- **All five close while a reply streams.** The composer is then an injection
+  registry rather than a hardcoded extension list. The `/` picker is the one
+  capability list: a `skill` row leaves a plain `/skill-name` token in the body
+  for the model to resolve with `use_skill`; an `agent` row leaves a
+  `+agent-token` at the draft's head which the backend resolves into a
+  session-scoped system-prompt snapshot (agent rows only in a conversation with
+  no history yet); a `tool` row is a built-in command and runs at once. The `#`
+  picker leaves a `#folder` token that the backend freezes into the session's
+  sub-workspace — the folder this conversation's file tools and `@` list are
+  confined to — and it too is offered only before the first send, because the
+  folder can never change afterwards.
+- **All three close while a reply streams.** The composer is then an injection
   channel, and an injected token promises an attachment, a skill load or a role
   snapshot that injected text cannot carry.
 
@@ -2081,7 +2089,11 @@ This is the one place with a deliberate asymmetry:
   (sub-workspace), `+agent` (embedded roles) and `/skill` (invoked skills) —
   are instructions to the model, not prose: the user bubble **hides their
   tokens** (`.composer-directive`, `display: none`; wrapped rather than
-  deleted, so a copy still carries what was sent), and the composer's status
+  deleted, so a copy still carries what was sent). A message that is nothing
+  but a `/skill` token has no prose left to show, so its bubble prints the
+  skill's own name instead (`/code-review` → `code-review`,
+  `composerDirectives::directiveOnlySkillText`; a `#folder`- or `+agent`-only
+  message stays blank as before), and the composer's status
   bar states the same choices as **one quiet line** (`.turn-context`) — the
   draft's choices before the first reply, the frozen ones afterwards (see
   *Composer status bar* under Layout and density). The reply no longer prints
@@ -4111,7 +4123,7 @@ opens it again; focus lands on the toggle with the `--c-accent-text` ring.
 | `src/utils/svgSanitize.ts` | Element allowlist and attribute blocklist for model-authored SVG |
 | `src/components/ToolCallGroup.css` | Tool rounds as steps of the activity panel: the demo's `.tool-rows` (kind / name + mono target / one detail line / lamp slot), the per-row status lamps, the round's own title-row toggle + chevron (PATCH v2.20), and the output expander / mbus / cancel bits |
 | `src/components/TodoList.css` | The plan step's demo `.todo-block`: the 3px progress track + tabular count, the items and their four-state ring icons (`.todo-icon`), the optional description line |
-| `src/components/FileMentionPopup.css` | Composer mention popup — one surface shared by the `@file`, `/skill` and `+agent` pickers (`FileMentionPopup.tsx` also owns the per-row `text` / `path` outcome badge); `SlashMentionPopup.css` / `AgentMentionPopup.css` only add the glyph colour and the left-to-right description |
+| `src/components/FileMentionPopup.css` | Composer mention popup — one surface shared by the `@file`, `/` capability and `#folder` pickers (`FileMentionPopup.tsx` also owns the per-row `text` / `path` outcome badge); `SlashMentionPopup.css` adds the capability glyph colour, the agent emoji box and the left-to-right description (its rows wear the shared `.file-mention-badge` with the row's kind: `agent` / `skill` / `tool`) |
 | `src/components/{Skills,Mcp,Tools,Agents,History}Panel.css` | Panel-specific layout only — chrome comes from the shared primitives |
 | `src/components/SettingsPanel.css` | Settings page (`--t-*` are aliases of `--c-*`) |
 | `src/components/Dropdown.tsx` | The one select / listbox (trigger, portal, keyboard contract) — the only dropdown in the app |

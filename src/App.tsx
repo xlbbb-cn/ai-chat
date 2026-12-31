@@ -84,7 +84,6 @@ import { StartScreen } from "./components/StartScreen";
 import { FileMentionPopup } from "./components/FileMentionPopup";
 import { StopConfirm } from "./components/StopConfirm";
 import { SlashMentionPopup } from "./components/SlashMentionPopup";
-import { AgentMentionPopup } from "./components/AgentMentionPopup";
 import { SubWorkspacePopup } from "./components/SubWorkspacePopup";
 import type {
   AppConfig,
@@ -144,19 +143,11 @@ import {
   partitionByModelSupport,
   preparePastedFiles,
 } from "./composerFiles";
-import { activeSlashQuery, scoreSkillOption, skillTokensIn, toSkillOptions } from "./slashMention";
-import type { SkillMentionOption } from "./slashMention";
-import {
-  builtinSlashCommandOf,
-  builtinSlashOptions,
-  isBuiltinCommandName,
-} from "./slashCommands";
-import {
-  activeAgentQuery,
-  agentTokenInsertion,
-  hasAgentToken,
-  scoreAgentMention,
-} from "./agentMention";
+import { activeSlashQuery, skillTokensIn, toSkillOptions } from "./slashMention";
+import { capabilityOptions } from "./composerCapabilities";
+import type { CapabilityCatalog, CapabilityOption } from "./composerCapabilities";
+import { builtinSlashCommandOf, isBuiltinCommandName } from "./slashCommands";
+import { hasAgentToken, placeAgentToken } from "./agentMention";
 import type { AgentMentionOption } from "./agentMention";
 import {
   activeSubWorkspaceQuery,
@@ -633,10 +624,8 @@ function wrapIndex(value: number, size: number): number {
   return ((value % size) + size) % size;
 }
 
-/** How long the `/skill` popup trusts its cached skill list. */
-const SKILL_MENTIONS_TTL_MS = 15_000;
-/** How long the `+agent` popup trusts its cached sub-agent roster. */
-const AGENT_MENTIONS_TTL_MS = 15_000;
+/** How long the `/` picker trusts its cached skill + sub-agent lists. */
+const CAPABILITY_MENTIONS_TTL_MS = 15_000;
 /** How long the `#` popup trusts its cached folder listing. */
 const WORKSPACE_DIRS_TTL_MS = 15_000;
 
@@ -749,9 +738,10 @@ export default function App() {
    * reads it when the list is fetched, not as a render dependency.
    */
   const subWorkspaceScopeRef = useRef("");
-  // The three composer popups (`@file`, `/skill`, `+agent`) share one state
-  // machine — see `hooks/useMentionPopup.ts`. `start` is the index of the
-  // trigger character; the whole token is replaced when an item is accepted.
+  // The composer popups (`@file`, `/` capabilities, `#folder`) share one
+  // state machine — see `hooks/useMentionPopup.ts`. `start` is the index of
+  // the trigger character; the whole token is replaced when an item is
+  // accepted.
   const fileMentionListFailed = useCallback(
     (err: unknown) => setError(t("app.fileMention.listFailed", { error: String(err) })),
     [t],
@@ -764,7 +754,7 @@ export default function App() {
     (err: unknown) => setError(t("app.agentMention.listFailed", { error: String(err) })),
     [t],
   );
-  const fileMention = useMentionPopup<WorkspaceFileEntry>({
+  const fileMention = useMentionPopup<WorkspaceFileEntry[]>({
     // The `@` list only offers files inside the conversation's `#`
     // sub-workspace (`subWorkspaceScopeRef`, kept in step below); the paths
     // stay workspace-relative, so a mention reads back unchanged.
@@ -780,47 +770,52 @@ export default function App() {
   const setMentionIndex = fileMention.setIndex;
   const workspaceFiles = fileMention.options;
   const workspaceFilesLoading = fileMention.loading;
-  const skillMention = useMentionPopup<SkillMentionOption>({
-    load: async () => toSkillOptions(await listSkills()),
-    ttlMs: SKILL_MENTIONS_TTL_MS,
+  /**
+   * Load the `/` picker's catalog: the workspace's skills and the sub-agent
+   * roster. A roster failure is reported but does not keep the skills away —
+   * the two lists come from different stores.
+   */
+  const loadCapabilityCatalog = useCallback(async (): Promise<CapabilityCatalog> => {
+    const skills = await listSkills();
+    let agents: AgentMentionOption[] = [];
+    try {
+      agents = await listAgentMentions();
+    } catch (err) {
+      agentMentionListFailed(err);
+    }
+    return { skills: toSkillOptions(skills), agents };
+  }, [agentMentionListFailed]);
+  /**
+   * Composer `/` capability picker: built-in commands (`tool`), workspace
+   * skills (`skill`) and embeddable sub-agents (`agent`) in one list — the old
+   * `+agent` popup merged into it.
+   *
+   * `embeddedAgents` holds the agents whose `+token` was accepted; their ids
+   * travel with the first message only, because the backend freezes a
+   * snapshot from then on.
+   */
+  const capabilityMention = useMentionPopup<CapabilityCatalog>({
+    load: loadCapabilityCatalog,
+    ttlMs: CAPABILITY_MENTIONS_TTL_MS,
     detect: activeSlashQuery,
     blocked: () => streaming,
     onError: slashMentionListFailed,
   });
-  const slashState = skillMention.state;
-  const setSlashState = skillMention.setState;
-  const slashIndex = skillMention.index;
-  const setSlashIndex = skillMention.setIndex;
-  const slashSkills = skillMention.options;
-  const slashSkillsLoading = skillMention.loading;
-  /**
-   * Composer `+agent` popup: embeds a sub-agent's system prompt into a **new**
-   * conversation. `embeddedAgents` holds the agents whose `+token` was
-   * accepted; their ids travel with the first message only, because the
-   * backend freezes a snapshot from then on.
-   */
-  const agentMention = useMentionPopup<AgentMentionOption>({
-    load: listAgentMentions,
-    ttlMs: AGENT_MENTIONS_TTL_MS,
-    detect: activeAgentQuery,
-    blocked: () => streaming || backupExporting || messages.length > 0,
-    onError: agentMentionListFailed,
-  });
-  const agentMentionState = agentMention.state;
-  const setAgentMentionState = agentMention.setState;
-  const agentMentionIndex = agentMention.index;
-  const setAgentMentionIndex = agentMention.setIndex;
-  const agentMentionOptions = agentMention.options;
-  const agentMentionLoading = agentMention.loading;
+  const slashState = capabilityMention.state;
+  const setSlashState = capabilityMention.setState;
+  const slashIndex = capabilityMention.index;
+  const setSlashIndex = capabilityMention.setIndex;
+  const capabilityCatalog = capabilityMention.options;
+  const slashLoading = capabilityMention.loading;
+  const invalidateCapabilityCatalog = capabilityMention.invalidate;
   const [embeddedAgents, setEmbeddedAgents] = useState<AgentMentionOption[]>([]);
   /**
-   * Drop the pending `+agent` selections. Called whenever the session changes
+   * Drop the pending agent selections. Called whenever the session changes
    * (new chat, history load, fork): a role belongs to the conversation it was
    * chosen for, never to the next one.
    */
   const resetEmbeddedAgents = useCallback(() => {
     setEmbeddedAgents([]);
-    setAgentMentionState({ open: false, query: "", start: 0 });
   }, []);
   /**
    * The `#` sub-workspace this conversation is pinned to (workspace-relative),
@@ -845,7 +840,7 @@ export default function App() {
    * frozen folder — the backend freezes it on the first send, so offering the
    * picker afterwards would promise a change it ignores.
    */
-  const subWorkspace = useMentionPopup<SubWorkspaceOption>({
+  const subWorkspace = useMentionPopup<SubWorkspaceOption[]>({
     load: listWorkspaceDirs,
     ttlMs: WORKSPACE_DIRS_TTL_MS,
     detect: activeSubWorkspaceQuery,
@@ -3709,19 +3704,7 @@ export default function App() {
   useEffect(() => {
     listSubAgents()
       .then((agents) => setActiveAgentCount(agents.filter((a) => a.enabled).length))
-      .catch(console.error)
-      // Preload the `+agent` roster after the panel roster: both read the same
-      // definition store (and a legacy migration may rewrite it), so the two
-      // calls are serialised instead of racing. The roster feeds both the popup
-      // and the transcript token highlighting, which must work before the
-      // popup is ever opened.
-      .finally(() => {
-        listAgentMentions()
-          .then((options) => {
-            agentMention.prime(options);
-          })
-          .catch(console.error);
-      });
+      .catch(console.error);
     getAgentOrchestration()
       .then((orch) => {
         setUseAgentsEnabled(orch.use_agents);
@@ -3741,16 +3724,15 @@ export default function App() {
         resetConversation();
         setHistoryRefreshKey((key) => key + 1);
         // A restored backup can reference skills that are absent from the
-        // current workspace, so re-validate before activating them. The
-        // `+agent` roster is refreshed too: a backup swap can enable or
-        // disable sub-agents.
-        const [, servers, mentions] = await Promise.all([
+        // current workspace, so re-validate before activating them. The `/`
+        // picker's cached catalog is dropped too: a backup swap can change the
+        // skills or enable/disable sub-agents.
+        const [, servers] = await Promise.all([
           applyConfigToUi(),
           listMcpServers(),
-          listAgentMentions(),
         ]);
         setActiveMcpCount(servers.filter((s) => s.enabled).length);
-        agentMention.prime(mentions);
+        invalidateCapabilityCatalog();
       } catch (err) {
         console.error(err);
       }
@@ -3758,7 +3740,7 @@ export default function App() {
     return () => {
       unlisten.then((fn) => fn());
     };
-  }, [applyConfigToUi, resetConversation]);
+  }, [applyConfigToUi, resetConversation, invalidateCapabilityCatalog]);
 
   // `history-changed` is reported by whoever stores a row: this webview (which
   // already has the message in `messages`) and, through the IPC bridge, a
@@ -5452,7 +5434,6 @@ export default function App() {
       // leaves the key unclaimed), and a stale popup would hang over the turn.
       setMentionState({ open: false, query: "", start: 0 });
       setSlashState({ open: false, query: "", start: 0 });
-      setAgentMentionState({ open: false, query: "", start: 0 });
     }
     streamingRef.current = true;
     setStreaming(true);
@@ -6545,12 +6526,12 @@ export default function App() {
     // the popup is often open while an IME is active.
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
 
-    // An open composer popup (`@file`, `/skill` or `+agent`) owns the
-    // arrow keys, Enter/Tab and Escape while it is visible. Their token
+    // An open composer popup (`@file`, `/` capabilities or `#` folder) owns
+    // the arrow keys, Enter/Tab and Escape while it is visible. Their token
     // grammars are mutually exclusive (no trigger character can appear inside
     // another token), so at most one is open and it decides which list, index
     // and accept handler the keys act on. One table instead of a branch per
-    // popup, so a fifth trigger cannot forget a key.
+    // popup, so a further trigger cannot forget a key.
     const popups = [
       {
         open: mentionState.open,
@@ -6573,18 +6554,6 @@ export default function App() {
         },
       },
       {
-        open: agentMentionState.open,
-        count: agentMentionItems.length,
-        move: (delta: number) =>
-          setAgentMentionIndex((prev) =>
-            wrapIndex(prev + delta, agentMentionItems.length),
-          ),
-        accept: () => {
-          const item = agentMentionItems[agentMentionActiveIndex];
-          if (item) acceptAgentMention(item);
-        },
-      },
-      {
         open: subWorkspaceState.open,
         count: subWorkspaceItems.length,
         move: (delta: number) =>
@@ -6603,7 +6572,6 @@ export default function App() {
         e.preventDefault();
         closeMention();
         closeSlash();
-        closeAgentMention();
         closeSubWorkspace();
         return;
       }
@@ -6769,10 +6737,10 @@ export default function App() {
     resetConversation();
   }
   /**
-   * Start a fresh conversation addressed to one sub-agent: the composer's
-   * `+agent` popup, minus the typing. The `+token` is seeded in the new
+   * Start a fresh conversation addressed to one sub-agent: the `/` capability
+   * picker's `agent` row, minus the typing. The `+token` is seeded in the new
    * session's draft and the agent rides in `embeddedAgents`, so the first send
-   * freezes the role snapshot exactly like a typed mention would.
+   * freezes the role snapshot exactly like a picked agent would.
    */
   async function handleChatWithAgent(mention: AgentMentionOption) {
     const beforeId = sessionIdRef.current;
@@ -7258,61 +7226,87 @@ export default function App() {
     [closeMention, input, mentionState.start],
   );
 
-  // ─── Composer `/skill` mentions ───────────────────────────────────────────
+  // ─── Composer `/` capability picker ───────────────────────────────────────
 
   /**
-   * Skills the `/skill` popup offers, ranked by relevance.
-   *
-   * Nothing is filtered out: `use_skill` resolves any skill in the workspace,
-   * so mentioning a disabled one is still meaningful — enabling only preloads
-   * its description into the system prompt. Within one relevance tier the
-   * enabled skills come first, because those are the ones the model already
-   * knows about.
+   * Whether a sub-agent may still be embedded: a `+token` only travels with a
+   * conversation that has no message yet (the backend snapshots the role on
+   * the first send), and not while a reply streams or a backup runs.
+   */
+  const agentsEmbeddable = !streaming && !backupExporting && messages.length === 0;
+
+  /**
+   * The `/` picker's rows, ranked and labelled by `capabilityOptions`:
+   * built-in commands (`tool`), skills (`skill`) and — while the conversation
+   * can still embed a role — sub-agents (`agent`).
    */
   const slashItems = useMemo(() => {
     if (!slashState.open) return [];
-    // Built-in slash commands come first and shadow a skill of the same name
-    // (`slashCommands.ts`) — the built-in always wins.
-    const commands = builtinSlashOptions(slashState.query, t);
-    const scored: { item: SkillMentionOption; score: number; rank: number }[] = [];
-    for (const option of slashSkills ?? []) {
-      if (isBuiltinCommandName(option.name)) continue;
-      const score = scoreSkillOption(option, slashState.query);
-      if (score === null) continue;
-      const enabled = skillStatus?.skills[option.name]?.enabled === true;
-      scored.push({ item: option, score, rank: enabled ? 0 : 1 });
-    }
-    scored.sort(
-      (a, b) => a.score - b.score || a.rank - b.rank || a.item.name.localeCompare(b.item.name),
+    return capabilityOptions(
+      {
+        query: slashState.query,
+        skills: capabilityCatalog?.skills ?? [],
+        agents: agentsEmbeddable ? capabilityCatalog?.agents ?? [] : [],
+        isSkillEnabled: (name) => skillStatus?.skills[name]?.enabled === true,
+        t,
+      },
+      MENTION_MAX_ITEMS,
     );
-    return [...commands, ...scored.map((entry) => entry.item)].slice(0, MENTION_MAX_ITEMS);
-  }, [slashState.open, slashState.query, slashSkills, skillStatus, t]);
+  }, [
+    slashState.open,
+    slashState.query,
+    capabilityCatalog,
+    agentsEmbeddable,
+    skillStatus,
+    t,
+  ]);
 
   /** Index stays valid while the filtered list shrinks under the cursor. */
   const slashActiveIndex = Math.min(slashIndex, Math.max(0, slashItems.length - 1));
 
-  const closeSlash = skillMention.close;
-  const syncSlashFromInput = skillMention.sync;
+  const closeSlash = capabilityMention.close;
+  const syncSlashFromInput = capabilityMention.sync;
 
   /**
-   * Insert `/<skill>` for `item`, replacing the `/` + query that opened the
-   * popup, and leave the caret right behind the token.
+   * Accept a `/` row, replacing the `/query` that opened the popup (the whole
+   * token, wherever the caret sits in it):
+   *
+   * - `tool` runs at once — the command's token leaves the draft and never
+   *   travels as text;
+   * - `agent` writes `+<token>` at the draft's head, the only anchor that
+   *   embeds a role, and records the agent in `embeddedAgents`;
+   * - `skill` leaves `/<name>` in the body as the reference the model resolves
+   *   with `use_skill`.
    */
   const acceptSlash = useCallback(
-    (item: SkillMentionOption) => {
+    (item: CapabilityOption) => {
       const el = textareaRef.current;
-      const caret = el?.selectionStart ?? input.length;
-      const before = input.slice(0, slashState.start);
-      const after = input.slice(Math.max(caret, slashState.start));
-      // A built-in command runs at once: the `/query` token leaves the draft
-      // and the command executes — it is never sent as text.
-      if (isBuiltinCommandName(item.name)) {
+      const start = slashState.start;
+      let end = start + 1;
+      while (end < input.length && !/[\s/@#]/.test(input[end])) end += 1;
+      const before = input.slice(0, start);
+      const after = input.slice(end);
+      if (item.kind === "tool") {
         setInput(`${before}${after}`);
         closeSlash();
         runBuiltinSlashCommand(item.name);
         requestAnimationFrame(() => {
           el?.focus();
           el?.setSelectionRange(before.length, before.length);
+        });
+        return;
+      }
+      if (item.kind === "agent" && item.agent) {
+        const agent = item.agent;
+        const placed = placeAgentToken(`${before}${after}`, before.length, agent.token);
+        setInput(placed.text);
+        setEmbeddedAgents((prev) =>
+          prev.some((existing) => existing.id === agent.id) ? prev : [...prev, agent],
+        );
+        closeSlash();
+        requestAnimationFrame(() => {
+          el?.focus();
+          el?.setSelectionRange(placed.caret, placed.caret);
         });
         return;
       }
@@ -7335,14 +7329,14 @@ export default function App() {
    */
   const knownSkillNames = useMemo(() => {
     const names = new Set<string>();
-    for (const option of slashSkills ?? []) names.add(option.name);
+    for (const option of capabilityCatalog?.skills ?? []) names.add(option.name);
     for (const name of Object.keys(skillStatus?.skills ?? {})) names.add(name);
     // A built-in slash command shadows a skill of the same name — the name is
     // never collected as a skill token.
     return Array.from(names)
       .filter((name) => !isBuiltinCommandName(name))
       .sort();
-  }, [slashSkills, skillStatus]);
+  }, [capabilityCatalog, skillStatus]);
 
   /**
    * The `/skill` names each user message invoked, so its bubble can hide them.
@@ -7378,71 +7372,6 @@ export default function App() {
         knownSkills: knownSkillNames,
       }),
     [input, pinnedSubWorkspace, embeddedAgents, sessionRoles, messages, knownSkillNames],
-  );
-
-  // ─── Composer `+agent` mentions ───────────────────────────────────────────
-
-  /**
-   * Agents the `+agent` popup offers, ranked by relevance.
-   *
-   * The backend already filters to enabled `llm` agents with a real system
-   * prompt; nothing else can contribute one. The popup itself is only
-   * reachable while the transcript is empty (see `syncAgentMentionFromInput`).
-   */
-  const agentMentionItems = useMemo(() => {
-    if (!agentMentionState.open || !agentMentionOptions) return [];
-    const scored: { item: AgentMentionOption; score: number }[] = [];
-    for (const option of agentMentionOptions) {
-      const score = scoreAgentMention(option, agentMentionState.query);
-      if (score === null) continue;
-      scored.push({ item: option, score });
-    }
-    scored.sort(
-      (a, b) => a.score - b.score || a.item.name.localeCompare(b.item.name),
-    );
-    return scored.slice(0, MENTION_MAX_ITEMS).map((entry) => entry.item);
-  }, [agentMentionState.open, agentMentionState.query, agentMentionOptions]);
-
-  /** Index stays valid while the filtered list shrinks under the cursor. */
-  const agentMentionActiveIndex = Math.min(
-    agentMentionIndex,
-    Math.max(0, agentMentionItems.length - 1),
-  );
-
-  const closeAgentMention = agentMention.close;
-  const syncAgentMentionFromInput = agentMention.sync;
-
-  /**
-   * Insert `+<token>` for `item`, replacing the `+` + query that opened the
-   * popup, and leave the caret right behind it. A trailing space keeps the
-   * line in the `+token +token` grammar, so the next `+` opens the popup again.
-   */
-  const acceptAgentMention = useCallback(
-    (item: AgentMentionOption) => {
-      const el = textareaRef.current;
-      const token = `+${item.token}`;
-      // The whole `+query` run is replaced, not just the part before the
-      // caret: the caret can sit inside the token (a click or an arrow key),
-      // and replacing only its prefix would glue the remaining letters onto
-      // the accepted token.
-      const start = agentMentionState.start;
-      let end = start + 1;
-      while (end < input.length && !/[\s+@/<>#]/.test(input[end])) end += 1;
-      const before = input.slice(0, start);
-      const after = input.slice(end);
-      const suffix = /^\s/.test(after) ? "" : " ";
-      setInput(`${before}${token}${suffix}${after}`);
-      setEmbeddedAgents((prev) =>
-        prev.some((agent) => agent.id === item.id) ? prev : [...prev, item],
-      );
-      closeAgentMention();
-      requestAnimationFrame(() => {
-        const position = before.length + token.length + suffix.length;
-        el?.focus();
-        el?.setSelectionRange(position, position);
-      });
-    },
-    [agentMentionState.start, closeAgentMention, input],
   );
 
   // ─── Composer `#` sub-workspace ───────────────────────────────────────────
@@ -7526,28 +7455,25 @@ export default function App() {
   /**
    * Insert a trigger character at the caret and open the picker it stands for.
    *
-   * The composer's second row offers `@`, `/` and `+` as buttons, but they are
+   * The composer's second row offers `@`, `/` and `#` as buttons, but they are
    * not a second input path: each writes exactly the character typing would
    * have written and then hands over to the same `sync*` function, so the
    * popup query, the caret reset and the acceptance rules stay in one place.
+   * The `/` button opens the one capability picker (`tool` / `skill` /
+   * `agent`) — the old `+` button is gone, agents are picked from `/`.
    *
-   * `#` and `+` are the exception: their grammar accepts only the draft's
-   * first character or the spot after the line's `#folder` / `+agent` head,
-   * so a caret in prose would write a character that opens nothing.
-   * `subWorkspaceTokenInsertion` / `agentTokenInsertion` name the nearest
-   * allowed spot instead, and the caret lands right after the character so
-   * the query is still typed in place.
+   * `#` is the exception: its grammar accepts only the draft's first
+   * character or the spot after the line's `+agent` head, so a caret in prose
+   * would write a character that opens nothing.
+   * `subWorkspaceTokenInsertion` names the nearest allowed spot instead, and
+   * the caret lands right after the character so the query is still typed in
+   * place.
    */
   const insertComposerTrigger = useCallback(
-    (trigger: "@" | "/" | "+" | "#") => {
+    (trigger: "@" | "/" | "#") => {
       const el = textareaRef.current;
       const caret = el?.selectionStart ?? input.length;
-      const spot =
-        trigger === "#"
-          ? subWorkspaceTokenInsertion(input, caret)
-          : trigger === "+"
-            ? agentTokenInsertion(input, caret)
-            : null;
+      const spot = trigger === "#" ? subWorkspaceTokenInsertion(input, caret) : null;
       const at = spot ? spot.index : caret;
       const written = spot ? spot.fragment : trigger;
       const next = `${input.slice(0, at)}${written}${input.slice(at)}`;
@@ -7559,17 +7485,10 @@ export default function App() {
         el?.setSelectionRange(position, position);
         if (trigger === "@") syncMentionFromInput(next, position);
         else if (trigger === "/") syncSlashFromInput(next, position);
-        else if (trigger === "+") syncAgentMentionFromInput(next, position);
         else syncSubWorkspaceFromInput(next, position);
       });
     },
-    [
-      input,
-      syncAgentMentionFromInput,
-      syncMentionFromInput,
-      syncSlashFromInput,
-      syncSubWorkspaceFromInput,
-    ],
+    [input, syncMentionFromInput, syncSlashFromInput, syncSubWorkspaceFromInput],
   );
 
   // ─── Files pasted / dropped onto the composer ─────────────────────────────
@@ -8778,20 +8697,11 @@ export default function App() {
               onHover={setSubWorkspaceIndex}
               onSelect={acceptSubWorkspace}
             />
-            <AgentMentionPopup
-              open={agentMentionState.open}
-              items={agentMentionItems}
-              activeIndex={agentMentionActiveIndex}
-              loading={agentMentionLoading}
-              query={agentMentionState.query}
-              onHover={setAgentMentionIndex}
-              onSelect={acceptAgentMention}
-            />
             <SlashMentionPopup
               open={slashState.open}
               items={slashItems}
               activeIndex={slashActiveIndex}
-              loading={slashSkillsLoading}
+              loading={slashLoading}
               query={slashState.query}
               onHover={setSlashIndex}
               onSelect={acceptSlash}
@@ -8824,7 +8734,6 @@ export default function App() {
                 const caret = e.target.selectionStart ?? value.length;
                 syncMentionFromInput(value, caret);
                 syncSlashFromInput(value, caret);
-                syncAgentMentionFromInput(value, caret);
                 syncSubWorkspaceFromInput(value, caret);
               }}
               onKeyDown={handleKeyDown}
@@ -8836,12 +8745,12 @@ export default function App() {
               onBlur={() => {
                 closeMention();
                 closeSlash();
-                closeAgentMention();
                 closeSubWorkspace();
               }}
-              // The `#`/`+` hint only belongs to a NEW conversation: both
-              // tokens are frozen by the first send, so a continuing one cannot
-              // use them and should not advertise them.
+              // The `#` hint (and the `/` picker's agent rows) only belongs to
+              // a NEW conversation: both tokens are frozen by the first send,
+              // so a continuing one cannot use them and should not advertise
+              // them.
               placeholder={
                 composerBusy
                   ? t("app.injections.placeholder")
@@ -8873,20 +8782,8 @@ export default function App() {
                   onClick={() => insertComposerTrigger("/")}
                 >
                   <span className="composer-tool-glyph" aria-hidden="true">/</span>
-                  <span className="composer-tool-label">{t("app.composer.toolSkill")}</span>
+                  <span className="composer-tool-label">{t("app.composer.toolCapability")}</span>
                 </button>
-                {/* An embedded role shapes a NEW conversation, so the button
-                    follows the popup's own gate. */}
-                {!streaming && messages.length === 0 && (
-                  <button
-                    type="button"
-                    className="composer-tool"
-                    onClick={() => insertComposerTrigger("+")}
-                  >
-                    <span className="composer-tool-glyph" aria-hidden="true">+</span>
-                    <span className="composer-tool-label">{t("app.composer.toolAgent")}</span>
-                  </button>
-                )}
                 {/* The sub-workspace exists before the first send only: the
                     backend freezes it then, so a conversation that already
                     carries one cannot move. */}

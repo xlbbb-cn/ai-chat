@@ -130,7 +130,8 @@ ai-chat/
 │  ├─ api.ts                    invoke/listen 封装
 │  ├─ types.ts                  共享 TS 类型
 │  ├─ fileMention.ts            `@文件` 弹窗查询/打分（区间、转换、路径移交）
-│  ├─ slashMention.ts           `/技能` 弹窗查询/打分
+│  ├─ slashMention.ts           `/` 选择器的技能 token 与打分
+│  ├─ composerCapabilities.ts   `/` 能力行（tool/skill/agent）与种类标注
 │  ├─ attachments.ts            发送时把 `@路径` 提及落成附件
 │  ├─ components/               Chat/History/Settings/Skills/Tools/MCP/Agents/
 │  │                            Profile/Monitor/Update/TitleBar/FileMentionPopup/
