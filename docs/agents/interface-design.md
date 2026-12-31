@@ -2051,10 +2051,11 @@ This is the one place with a deliberate asymmetry:
   4px radius, and each block is a `.step` in an `<ol class="steps">`: a 24px
   `step-rail` (state glyph on the 22px `.step-title-row`, 1px connector down to
   the next step) and the `.step-body`. A tool round's 22px title row is its own
-  fold toggle (PATCH v2.20): the round rests collapsed, opens while any of its
-  calls is in flight and folds back once it settles; every other step
-  (thinking, todos, background) still has no disclosure, and the panel head
-  folds the whole run. Prose between runs stays bare on the canvas; the
+  fold toggle (PATCH v2.20; folded by default in v2.25): every round rests
+  collapsed — a call in flight included — and only a click on that row opens
+  it; every other step (thinking, todos, background) still has no disclosure,
+  and the panel head folds the whole run. Prose between runs stays bare on the
+  canvas; the
   `--c-card-*` washes are no longer painted by the flow (their tokens stay for
   `kind-ink-check.py`).
 - **Mid-turn injections fold at three lines.** What the user pushed into a
@@ -4105,13 +4106,15 @@ folds on its own once it settles.
   DOM. The button resets to the text row (`font: inherit`, `color: inherit`,
   no fill, `--r-sm` radius) and keeps the head's `:focus-visible` ring
   (`1.5px --c-accent-text`, offset 1px).
-- **Rest folded, running open.** `open` initialises to `hasRunning` and re-syncs
-  only when `hasRunning` flips (queued / waiting / running counts as in
-  flight): a settled round is one line at rest — a reloaded transcript
-  included; a round with a call in flight opens by itself, and it folds on its
-  own once the round settles. A manual toggle holds until the next flip. The
-  panel head and its `activityOpen` (default open) are unchanged; thinking,
-  todos and background keep no disclosure of their own.
+- **Folded by default** (narrowed in PATCH v2.25). `open` initialises to
+  `false`: every round is one line at rest — a call in flight and a reloaded
+  transcript included — and only the title-row toggle opens it (`.tool-rows`
+  mounts only while open, so a folded round renders no row DOM). v2.20 had the
+  round open by itself while a call was in flight and fold when it settled;
+  v2.25 removed that sync — the title row (`N in progress · M completed`) and
+  the rail glyph already state the run. The panel head and its `activityOpen`
+  (default open) are unchanged; thinking, todos and background keep no
+  disclosure of their own.
 - **The v2.18 refusal is narrowed to the tool round** — the one-head rule still
   governs every other step; the round's own title row is the one place a fold
   follows the calls.
@@ -4294,6 +4297,40 @@ P3 + P4 of the meeting-room direction. User: 「可以单独和每个子agent对
 Verified: `cargo check --lib --tests` clean; `cargo test --lib` 1237 passed /
 0 failed / 2 ignored (`a_user_room_post_is_a_topic_message_without_a_registered_sender`);
 `tsc --noEmit` clean; `vitest run` 37 files / 433 passed; `vite build` OK.
+
+## PATCH v2.25 — every tool round rests folded, a running one included
+
+User: 「优化一下，默认所有工具调用卡都是折叠状态，折叠态不渲染DOM」 — narrows
+PATCH v2.20: no round opens by itself while its calls are in flight; only the
+title-row toggle opens it, and a folded round renders no row DOM.
+
+- **`open` starts at `false`.** `ToolCallGroup` no longer initialises `open`
+  from `hasRunning` nor re-syncs it when `hasRunning` flips; the title row
+  (`toolGroup.running`「2 个进行中 · 0 个已完成」→ a settled count, the round's
+  `.step-time` once it has one, the chevron) and the rail state glyph are what
+  say a round is still working. A manual toggle simply stays where the reader
+  left it — nothing re-opens or re-folds on its own.
+- **Folded is folded DOM.** `.tool-rows` still mounts only inside `{open && …}`:
+  a folded round is one `.step-title-row` button on the rail and zero row
+  nodes (`.tool-row` / `.agent-call` / output `<details>` never enter the
+  document while folded). The panel head (`activityOpen`, default open) and the
+  other steps are unchanged.
+- **Docs**: the v2.20 「Rest folded, running open」 bullet now reads as the
+  superseded behaviour; the Chat transcript paragraph and the wiki pages say
+  folded by default (running round too), toggle to open, no row DOM while
+  folded.
+
+Verified: `node node_modules/typescript/bin/tsc --noEmit` clean; `node
+node_modules/vitest/vitest.mjs run` 37 files / 433 passed; `node
+node_modules/vite/bin/vite.js build` OK; render probe (real `ToolCallGroup` in
+a `.data/tmp` page on a 5199 dev server, headless Edge over CDP): a settled
+round and a `running`/`queued` round both mount `aria-expanded="false"` with
+no `.tool-rows` / 0 tool-row / agent-call nodes (step 20px, title
+「2 个进行中 · 0 个已完成」); a click opens (2 rows, 82px, chevron rotated) and
+a second folds it again (0 row nodes, 20px); settling a running round and
+running it again change nothing on their own; a round opened by hand stays
+open across those status flips; focus lands on the toggle with the
+`--c-accent-text` ring.
 
 ## Do's and Don'ts
 

@@ -3,10 +3,11 @@
  * panel (PATCH v2.17; aligned with the demo `assistant-info.html` in PATCH
  * v2.18).
  *
- * The round's title row is its own fold control (PATCH v2.20): the step rests
- * collapsed to that one line (a settled round states its count and total
- * time), opens by itself while one of its calls is still in flight, and folds
- * back once the round settles. The panel head still folds the whole run.
+ * The round's title row is its own fold control (PATCH v2.20; folded by
+ * default in v2.25): the step rests collapsed to that one line (a settled
+ * round states its count and total time, a running one its in-flight count),
+ * every round starts folded — a call in flight included — and only the toggle
+ * opens it. The panel head still folds the whole run.
  * Opened, the step shows its demo `.tool-rows`: the kind glyph in its own hue
  * on the left, the name plus its mono target, one muted detail line (what the
  * call did or why it broke, then the measured outcome), the status lamp at the
@@ -214,13 +215,11 @@ function ToolCallGroupRow({
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [hasRunning]);
-  // The round's own disclosure (PATCH v2.20): folded at rest, opened while a
-  // call is in flight, folded again when the round settles. The effect only
-  // re-syncs when `hasRunning` flips, so a manual toggle holds in between.
-  const [open, setOpen] = useState(() => hasRunning);
-  useEffect(() => {
-    setOpen(hasRunning);
-  }, [hasRunning]);
+  // The round's own disclosure (PATCH v2.20; folded by default in v2.25): every
+  // round starts folded — a call in flight included — and only the title-row
+  // toggle opens it. `.tool-rows` mounts only while open, so a folded round
+  // renders its one title line and no row DOM.
+  const [open, setOpen] = useState(false);
   if (entries.length === 0) return null;
   const runningEntry = entries.find((e) => isActiveStatus(e.status));
   const isRunning = runningEntry !== undefined;
