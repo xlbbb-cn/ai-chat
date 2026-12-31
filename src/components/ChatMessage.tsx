@@ -31,7 +31,7 @@ import { inlineDiagramsForPrint } from "../utils/mermaidDiagrams";
 import { mentionDisplayName } from "../composerFiles";
 import { directiveOnlySkillText } from "../utils/composerDirectives";
 import { hydrateAllBlocks } from "../utils/replyWindow";
-import { createWritingIndicator } from "../utils/messageStream";
+import { createWritingIndicator, useStreamedText } from "../utils/messageStream";
 import {
   buildTurnFlow,
   groupToolRounds,
@@ -240,6 +240,10 @@ function replyPlainText(flow: HTMLElement | null): string {
   const parts: string[] = [];
   try {
     for (const root of roots) {
+      // A windowed body (`utils/replyWindow.ts`) keeps its off-screen blocks
+      // as empty slots, so a clone taken before the reader scrolled down holds
+      // none of their text. Hydrate first, exactly like the print/PDF path.
+      hydrateAllBlocks(root);
       const clone = root.cloneNode(true) as HTMLElement;
       clone
         .querySelectorAll(".code-block-toolbar, .chat-figure-link, .chat-figure-status")
@@ -412,7 +416,7 @@ function InjectedNote({ injection }: { injection: ChatInjection }) {
  * and an eager render of every stored trace was the single largest node count
  * a loaded conversation carried).
  */
-function ThinkingBlock({
+const ThinkingBlock = memo(function ThinkingBlock({
   text,
   hasCard,
   streaming,
@@ -446,6 +450,18 @@ function ThinkingBlock({
   onNotice?: (message: string, tone?: ChatNoticeTone) => void;
 }) {
   const { t } = useI18n();
+
+  // The trace arrives token by token. The prose body is throttled to one
+  // markdown commit per `STREAM_FLUSH_MS` (`useStreamedText`), the trace had no
+  // throttle at all: every reasoning token ran markdown-it over the whole
+  // trace and replaced the entire body's innerHTML. Same cadence here, and the
+  // parse is cached on the throttled text so a re-render for any other reason
+  // (`answerChars` growing while the answer streams) reuses the same HTML.
+  const shownText = useStreamedText(text, streaming);
+  const reasoningHtml = useMemo(
+    () => (shownText ? renderMarkdown(md, shownText) : ""),
+    [shownText],
+  );
 
   // The trace is no longer behind a per-step disclosure (PATCH v2.18): the step
   // always shows its body, so a row whose page carried only the sidecar asks
@@ -559,13 +575,13 @@ function ThinkingBlock({
                 );
               });
             }}
-            dangerouslySetInnerHTML={{ __html: renderMarkdown(md, text) }}
+            dangerouslySetInnerHTML={{ __html: reasoningHtml }}
           />
         )}
       </div>
     </li>
   );
-}
+});
 
 /**
  * The writing pen when the flow has no live prose body to hold it: a tool round

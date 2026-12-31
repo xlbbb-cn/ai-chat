@@ -97,6 +97,10 @@ src/                       # React 19 + TS frontend
                            #   `composerCapabilities.test.ts`
   pacing.ts                # human typing rhythm for streamed reply tokens
                            # (the voice layer's transcript half)
+  utils/turnFlush.ts       # coalesces a live turn's token commits to one per
+                           # animation frame (accumulators stay synchronous,
+                           # the terminal write cancels the frame); pure,
+                           # tested in `src/utils/turnFlush.test.ts`
   bubbles.ts               # `¶` → two or three message bubbles in one reply
   initiative.ts            # the voice layer's proactive half: when to speak
                            # first, and every reason not to

@@ -26,6 +26,7 @@ import {
   mergeTranscriptTail,
 } from "./utils/transcriptPage";
 import { pickTurnSettings, type TurnSettings } from "./turnSettings";
+import { createTurnStreamCoalescer } from "./utils/turnFlush";
 
 import { ChatMessageBoundary } from "./components/ChatMessageBoundary";
 import { stripControlMarkers, stripTrailingControlMarkers } from "./turnMarkers";
@@ -1894,6 +1895,15 @@ export default function App() {
    * bottom shade when more messages remain below. At the very top / bottom the
    * corresponding shade is gone, so the edges "rest" against the bars.
    */
+  /** Last shade written per bar, so a no-op scroll does not touch the class. */
+  const scrollEdgesRef = useRef<{
+    toolbar: HTMLElement | null;
+    inputArea: HTMLElement | null;
+    toolbarShaded: boolean;
+    inputAreaShaded: boolean;
+  }>({ toolbar: null, inputArea: null, toolbarShaded: false, inputAreaShaded: false });
+  /** The pending scroll frame of `handleMessagesScroll` (0 = none). */
+  const scrollFrameRef = useRef(0);
   const syncScrollEdges = useCallback(() => {
     const el = messagesRef.current;
     if (!el) return;
@@ -1902,8 +1912,24 @@ export default function App() {
     // window: at `scrollTop` 0 there is content left for the reader to reach.
     const atTop = el.scrollTop <= 0 && !hiddenAboveRef.current;
     const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
-    toolbarRef.current?.classList.toggle("is-scrolled", scrollable && !atTop);
-    inputAreaRef.current?.classList.toggle("is-scrolled", scrollable && !atBottom);
+    const top = scrollable && !atTop;
+    const bottom = scrollable && !atBottom;
+    const previous = scrollEdgesRef.current;
+    // The two bars carry the glass treatment, so a class write is a style
+    // invalidation; only touch a bar when its shade really flips (or when the
+    // element itself was swapped).
+    const toolbar = toolbarRef.current;
+    if (toolbar !== previous.toolbar || top !== previous.toolbarShaded) {
+      previous.toolbar = toolbar;
+      previous.toolbarShaded = top;
+      toolbar?.classList.toggle("is-scrolled", top);
+    }
+    const inputArea = inputAreaRef.current;
+    if (inputArea !== previous.inputArea || bottom !== previous.inputAreaShaded) {
+      previous.inputArea = inputArea;
+      previous.inputAreaShaded = bottom;
+      inputArea?.classList.toggle("is-scrolled", bottom);
+    }
   }, []);
 
   /**
@@ -2034,11 +2060,20 @@ export default function App() {
    */
   const handleMessagesScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
     const el = event.currentTarget;
-    followBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
-    if (hasEarlier && el.scrollTop <= Math.max(TRANSCRIPT_EDGE_PX, el.clientHeight)) {
-      revealEarlierPage();
-    }
-    syncScrollEdges();
+    // A wheel or a scrollbar drag fires this at display rate, and each call
+    // read three layout metrics and rewrote the bars' classes. Fold the burst
+    // into one measurement per frame. Scroll events and frame callbacks run in
+    // the same rendering step (scroll steps first), so `followBottomRef` is
+    // still fresh before a token commit from a later task can read it.
+    if (scrollFrameRef.current) return;
+    scrollFrameRef.current = requestAnimationFrame(() => {
+      scrollFrameRef.current = 0;
+      followBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
+      if (hasEarlier && el.scrollTop <= Math.max(TRANSCRIPT_EDGE_PX, el.clientHeight)) {
+        revealEarlierPage();
+      }
+      syncScrollEdges();
+    });
   }, [hasEarlier, revealEarlierPage, syncScrollEdges]);
 
   /**
@@ -5498,7 +5533,31 @@ export default function App() {
       return;
     }
 
-    const cleanup = await chatCompletion([], activeSkillIds, sessionId, selectedModel, {      onToken(token) {
+    // Tokens arrive tens per second; commit the live row once per frame. The
+    // accumulators above stay synchronous (a tool row stamps its anchor from
+    // `streamAnchorRef`), only the state commit is deferred. A frame that
+    // outlived its turn is dropped by the ref guard: Stop, a handoff and the
+    // terminal handlers all clear `currentAssistantMessageIdRef` first.
+    const turnFlush = createTurnStreamCoalescer(() => {
+      if (currentAssistantMessageIdRef.current !== assistantId) return;
+      setBackgroundWaiting(0);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id !== assistantId
+            ? m
+            : {
+                ...m,
+                content: accumulatedContent,
+                ...(accumulatedReasoning
+                  ? { reasoning_content: accumulatedReasoning }
+                  : {}),
+              }
+        )
+      );
+    });
+
+    const cleanup = await chatCompletion([], activeSkillIds, sessionId, selectedModel, {
+      onToken(token) {
         accumulatedContent += token;
         // Never surface a control marker: both are the last thing the model
         // writes, so trimming one the moment it completes keeps the live
@@ -5506,43 +5565,39 @@ export default function App() {
         accumulatedContent = stripTrailingControlMarkers(accumulatedContent);
         // The anchor a tool row opened from here on is stamped with.
         streamAnchorRef.current = accumulatedContent.length;
-        const shouldMarkDone = hasRunningToolCallRef.current;
-        if (shouldMarkDone) hasRunningToolCallRef.current = false;
-        setBackgroundWaiting(0);
-        setMessages((prev) =>
-          prev.map((m) => {
-            if (m.id !== assistantId) return m;
-
-            const nextToolCalls = shouldMarkDone
-              ? (m.tool_calls ?? []).map((e) =>
-                // The answer starting means the main agent's own step is
-                // done. A sub-agent row / planner row keeps its own status
-                // until its terminal event arrives.
-                isActiveStatus(e.status) &&
-                e.kind !== "agent" &&
-                e.kind !== "planner"
-                  ? settleInFlight(e, "done")
-                  : e
-              )
-              : m.tool_calls;
-
-            return {
-              ...m,
-              content: accumulatedContent,
-              ...(nextToolCalls ? { tool_calls: nextToolCalls } : {}),
-            };
-          })
-        );
+        if (hasRunningToolCallRef.current) {
+          hasRunningToolCallRef.current = false;
+          // One-off per round: the answer's first token ends the main agent's
+          // own step. Kept synchronous — a tool row announced before the next
+          // frame must not be swept into a deferred settle. A sub-agent row /
+          // planner row keeps its own status until its terminal event arrives.
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id !== assistantId
+                ? m
+                : {
+                    ...m,
+                    tool_calls: (m.tool_calls ?? []).map((e) =>
+                      isActiveStatus(e.status) &&
+                      e.kind !== "agent" &&
+                      e.kind !== "planner"
+                        ? settleInFlight(e, "done")
+                        : e
+                    ),
+                  }
+            )
+          );
+        }
+        turnFlush.touch();
       },
       onReasoningToken(token) {
         accumulatedReasoning += token;
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantId ? { ...m, reasoning_content: accumulatedReasoning } : m
-          )
-        );
+        turnFlush.touch();
       },
       onRetry({ content, reasoning }) {
+        // A frame scheduled by the failed attempt's last tokens is applied
+        // first; the rewind below then supersedes the row it wrote.
+        turnFlush.flush();
         // The failed attempt's tokens were appended verbatim, so dropping its
         // exact tail restores the accumulator to the pre-request state; the
         // retry then re-streams the whole response. A tail that does not
@@ -5573,6 +5628,9 @@ export default function App() {
         );
       },
       onDone() {
+        // The terminal write below owns the row: drop a frame the last tokens
+        // scheduled, so it cannot overwrite `streaming: false`.
+        turnFlush.cancel();
         setBackgroundWaiting(0);
         // Close the turn's statistics before persisting: the footer under the
         // finished reply and the stored row must show the same figures.
@@ -5630,6 +5688,9 @@ export default function App() {
         cleanupRef.current = null;
       },
       onError(err) {
+        // The failure row below is the terminal write: a pending frame must not
+        // put the latest content back over it.
+        turnFlush.cancel();
         // The user may be elsewhere (minimized, another window): report the
         // failure with a desktop notification card. Cancelled turns are
         // filtered inside — the user already knows they stopped it.
@@ -6217,6 +6278,27 @@ export default function App() {
     let accumulatedContent = "";
     let accumulatedReasoning = "";
 
+    // Same cadence as `sendMessage`: commit the live row once per frame, keep
+    // the accumulators and the anchor synchronous, and let the ref guard drop a
+    // frame whose turn is already over.
+    const turnFlush = createTurnStreamCoalescer(() => {
+      if (currentAssistantMessageIdRef.current !== assistantId) return;
+      setBackgroundWaiting(0);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id !== assistantId
+            ? m
+            : {
+                ...m,
+                content: accumulatedContent,
+                ...(accumulatedReasoning
+                  ? { reasoning_content: accumulatedReasoning }
+                  : {}),
+              }
+        )
+      );
+    });
+
     const cleanup = await chatCompletion([], activeSkillIds, sessionId, selectedModel, {
       onToken(token) {
         accumulatedContent += token;
@@ -6226,43 +6308,37 @@ export default function App() {
         accumulatedContent = stripTrailingControlMarkers(accumulatedContent);
         // The anchor a tool row opened from here on is stamped with.
         streamAnchorRef.current = accumulatedContent.length;
-        const shouldMarkDone = hasRunningToolCallRef.current;
-        if (shouldMarkDone) hasRunningToolCallRef.current = false;
-        setBackgroundWaiting(0);
-        setMessages((prev) =>
-          prev.map((m) => {
-            if (m.id !== assistantId) return m;
-
-            const nextToolCalls = shouldMarkDone
-              ? (m.tool_calls ?? []).map((e) =>
-                // The answer starting means the main agent's own step is
-                // done. A sub-agent row / planner row keeps its own status
-                // until its terminal event arrives.
-                isActiveStatus(e.status) &&
-                e.kind !== "agent" &&
-                e.kind !== "planner"
-                  ? settleInFlight(e, "done")
-                  : e
-              )
-              : m.tool_calls;
-
-            return {
-              ...m,
-              content: accumulatedContent,
-              ...(nextToolCalls ? { tool_calls: nextToolCalls } : {}),
-            };
-          })
-        );
+        if (hasRunningToolCallRef.current) {
+          hasRunningToolCallRef.current = false;
+          // Same one-off settle as the first-turn handler, kept synchronous
+          // so a step announced before the next frame is not swept in.
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id !== assistantId
+                ? m
+                : {
+                    ...m,
+                    tool_calls: (m.tool_calls ?? []).map((e) =>
+                      isActiveStatus(e.status) &&
+                      e.kind !== "agent" &&
+                      e.kind !== "planner"
+                        ? settleInFlight(e, "done")
+                        : e
+                    ),
+                  }
+            )
+          );
+        }
+        turnFlush.touch();
       },
       onReasoningToken(token) {
         accumulatedReasoning += token;
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantId ? { ...m, reasoning_content: accumulatedReasoning } : m
-          )
-        );
+        turnFlush.touch();
       },
       onRetry({ content, reasoning }) {
+        // Same as the first-turn handler: apply the frame the failed attempt's
+        // last tokens scheduled, then let the rewind below supersede it.
+        turnFlush.flush();
         // The failed attempt's tokens were appended verbatim, so dropping its
         // exact tail restores the accumulator to the pre-request state; the
         // retry then re-streams the whole response. A tail that does not
@@ -6293,6 +6369,9 @@ export default function App() {
         );
       },
       onDone() {
+        // The terminal write below owns the row: drop a frame the last tokens
+        // scheduled, so it cannot overwrite `streaming: false`.
+        turnFlush.cancel();
         setBackgroundWaiting(0);
         // Close the turn's statistics before persisting: the footer under the
         // finished reply and the stored row must show the same figures.
@@ -6348,6 +6427,9 @@ export default function App() {
         cleanupRef.current = null;
       },
       onError(err) {
+        // The failure row below is the terminal write: a pending frame must not
+        // put the latest content back over it.
+        turnFlush.cancel();
         // The user may be elsewhere (minimized, another window): report the
         // failure with a desktop notification card. Cancelled turns are
         // filtered inside — the user already knows they stopped it.
@@ -7342,16 +7424,30 @@ export default function App() {
    * The `/skill` names each user message invoked, so its bubble can hide them.
    * Read once per transcript commit — parsing every body on every render would
    * walk the whole conversation on each streamed token.
+   *
+   * The list is cached on the message object: a streamed token replaces only
+   * the assistant row (`prev.map` returns every other row untouched), so the
+   * cached arrays keep their references and `memo(ChatMessage)` keeps skipping
+   * the user rows. Without the cache every token handed each user bubble a
+   * fresh array and re-rendered all of them.
    */
+  const turnSkillsCache = useMemo(
+    () => new WeakMap<Message, string[]>(),
+    [knownSkillNames],
+  );
   const turnSkillsByMessage = useMemo(() => {
     const skills = new Map<string, string[]>();
     for (const m of messages) {
-      if (m.role === "user") {
-        skills.set(m.id, skillTokensIn(contentToText(m.content), knownSkillNames));
+      if (m.role !== "user") continue;
+      let tokens = turnSkillsCache.get(m);
+      if (!tokens) {
+        tokens = skillTokensIn(contentToText(m.content), knownSkillNames);
+        turnSkillsCache.set(m, tokens);
       }
+      skills.set(m.id, tokens);
     }
     return skills;
-  }, [messages, knownSkillNames]);
+  }, [messages, knownSkillNames, turnSkillsCache]);
 
   /**
    * What the composer's status bar states: the `#` folder this conversation
@@ -7361,6 +7457,14 @@ export default function App() {
    * the frozen values take over as soon as the first send clears the draft, so
    * the bar never blinks empty between a send and the next draft.
    */
+  // Only the boolean matters to the status bar: a streamed token changes
+  // `messages` on every commit, and depending on the array itself rebuilt the
+  // whole context object each time.
+  const hasReply = useMemo(
+    () => messages.some((m) => m.role === "assistant"),
+    [messages],
+  );
+
   const composerContext = useMemo(
     () =>
       composerContextValues({
@@ -7368,10 +7472,10 @@ export default function App() {
         pinnedSubWorkspace,
         embeddedAgents,
         sessionRoles,
-        hasReply: messages.some((m) => m.role === "assistant"),
+        hasReply,
         knownSkills: knownSkillNames,
       }),
-    [input, pinnedSubWorkspace, embeddedAgents, sessionRoles, messages, knownSkillNames],
+    [input, pinnedSubWorkspace, embeddedAgents, sessionRoles, hasReply, knownSkillNames],
   );
 
   // ─── Composer `#` sub-workspace ───────────────────────────────────────────
