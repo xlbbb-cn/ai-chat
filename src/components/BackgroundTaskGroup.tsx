@@ -7,6 +7,7 @@ import { toolKind, toolKindLabelKey } from "../toolKinds";
 import { formatUptime } from "../utils/time";
 import { stripAnsi } from "../utils/ansi";
 import { ActivityRail } from "./ActivityRail";
+import { AnsiText } from "./AnsiText";
 import "./BackgroundTaskGroup.css";
 
 interface Props {
@@ -196,8 +197,10 @@ function BackgroundTaskGroupCard({ tasks, waiting, sessionId, onCancelTask }: Pr
                                         <div className="svc-code">
                                             {process.shell_type} · {process.code}
                                         </div>
-                                        {process.recent_output.trim() !== "" && (
-                                            <pre className="svc-output">{process.recent_output}</pre>
+                                        {stripAnsi(process.recent_output).trim() !== "" && (
+                                            <pre className="svc-output">
+                                                <AnsiText text={process.recent_output} />
+                                            </pre>
                                         )}
                                     </li>
                                 ))}

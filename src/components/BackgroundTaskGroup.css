@@ -160,7 +160,11 @@
     color: var(--c-body);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    overflow: hidden;
+    /* The 5.5em cap stays, but long output scrolls in place instead of being
+       clipped; contain keeps the inner scroll from chaining to `.svc-list`. */
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     /* App cap: live output never grows the transcript without bound. */
     max-height: 5.5em;
 }
