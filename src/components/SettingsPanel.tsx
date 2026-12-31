@@ -9,7 +9,7 @@ import { formatBytes } from "../utils/format";
 import { mergeConfigSave } from "../configSave";
 import { FontAwesomeIcon, faCaretDown, faCheck, faImages, faSpinner, faXmark } from "../icons";
 import { confirm as confirmDialog, open as openDialog } from "@tauri-apps/plugin-dialog";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../api/events";
 import { PromptEditorModal } from "./PromptEditorModal";
 import { MonitorPanel } from "./MonitorPanel";
 import { SecurityCheckCard } from "./SecurityCheckCard";

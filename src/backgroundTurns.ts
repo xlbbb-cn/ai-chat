@@ -17,7 +17,7 @@
  * the foreground listeners in one synchronous step, so no event is lost or
  * double-processed across the boundary.
  */
-import { listen, UnlistenFn } from "@tauri-apps/api/event";
+import { listen, type UnlistenFn } from "./api/events";
 import {
   injectUserMessage,
   saveHistory,

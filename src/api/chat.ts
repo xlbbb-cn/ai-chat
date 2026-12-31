@@ -1,10 +1,7 @@
 import {
   invoke,
 } from "@tauri-apps/api/core";
-import {
-  listen,
-  UnlistenFn,
-} from "@tauri-apps/api/event";
+import { listen, type UnlistenFn } from "./events";
 import {
   isPacingEnabled,
   TokenPacer,

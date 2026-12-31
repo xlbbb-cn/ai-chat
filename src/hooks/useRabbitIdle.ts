@@ -1,5 +1,5 @@
 import { useEffect, type RefObject } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../api/events";
 import {
   RABBIT_ACTION_FALL_MS,
   RABBIT_ACTION_RISE_MS,

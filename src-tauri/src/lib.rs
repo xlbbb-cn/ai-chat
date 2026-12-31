@@ -37,6 +37,7 @@ mod backup;
 mod db;
 mod doc_mentions;
 mod env;
+mod event_batch;
 mod events;
 mod evolution_maintenance;
 mod executable;
@@ -1148,6 +1149,7 @@ pub fn run() {
             }
         })
         .setup(move |app| {
+            crate::event_batch::start(app.handle());
             let data_dir = app
                 .path()
                 .app_data_dir()

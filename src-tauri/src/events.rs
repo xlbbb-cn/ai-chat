@@ -12,48 +12,104 @@
 //! call site, but their names still come from this module so a typo cannot
 //! silently split an event into two.
 //!
-//! This module has exactly one outbound dependency: `plugins::bridge`. A plugin
-//! may watch these events through the IPC bridge, so [`emit`] hands every
-//! payload to it after the webview — and `bridge` may not call back in here for
-//! anything but the name constants, or an event would echo forever. Everything
-//! else stays dependency-free, so this module is still safe to import from every
-//! layer, including from `ipc/`.
+//! Window delivery (`app.emit_to`) stays in this file so this remains the only
+//! emit funnel (checked by `nothing_bypasses_the_emit_funnel`); the queue and
+//! per-frame coalescing live in `crate::event_batch` (which calls no Tauri emit
+//! APIs). Every merged item still goes to `plugins::bridge` exactly once on
+//! flush. `bridge` may not call back in here for anything but the name
+//! constants, or an event would echo forever.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
-/// The one way the backend speaks to the webview.
+/// The single Tauri event carrying one frame's events for `main` as an ordered
+/// `Vec<BatchItem>`. `src/api/events.ts` (`listen`) is its only subscriber.
+pub const APP_EVENT_BATCH: &str = "app-event-batch";
+
+/// One item inside an [`APP_EVENT_BATCH`] array: the original contract name
+/// and payload shape, so consumers keep their existing `listen(name, cb)` API.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchItem {
+    pub name: String,
+    pub payload: serde_json::Value,
+}
+
+/// The one way the backend speaks to the main webview.
 ///
-/// Every emit goes through here so the IPC bridge sees what the window sees:
-/// the payload is serialized once, handed to `app.emit` by reference, then to
-/// `plugins::bridge::publish`, which fans it out to the plugin instances whose
-/// `ipc.events` allow the name — a no-op when nobody asked, so a chat stream
-/// pays two cheap lock checks per token and nothing else.
-///
-/// A serialization failure falls back to letting Tauri serialize the value
-/// itself: an event must never be dropped because the bridge wanted a `Value`.
+/// Every broadcast goes through here: payloads are serialized once and
+/// queued in `event_batch`, which merges adjacent token deltas of the same
+/// stream and packs a frame of events into one [`APP_EVENT_BATCH`] per window.
+/// Interactive/terminal barrier events wake the flush immediately. On flush
+/// `plugins::bridge::publish` receives each (merged) item once, so plugin
+/// `ipc.events` subscribers still see the original event names and fields at
+/// the merged rate. The `notify` window only keeps native listeners for
+/// `confirm-closed` / `todo-ask-closed`, which are forwarded directly on flush.
 pub fn emit<S: Serialize + Clone>(app: &AppHandle, name: &str, payload: S) {
     match serde_json::to_value(&payload) {
-        Ok(value) => {
-            let _ = app.emit(name, &value);
-            crate::plugins::bridge::publish(app, name, &value);
-        }
+        Ok(value) => crate::event_batch::push_broadcast(app, name, value),
         Err(_) => {
-            let _ = app.emit(name, payload);
+            // Still use the batch envelope so main's dispatcher sees a
+            // well-formed array rather than an unhandled raw event name.
+            let fallback = [BatchItem {
+                name: name.to_string(),
+                payload: serde_json::Value::Null,
+            }];
+            let _ = app.emit_to("main", APP_EVENT_BATCH, &fallback);
         }
     }
 }
 
-/// [`emit`] for one second window (`notify`): that webview alone receives it,
-/// but the IPC bridge still sees it.
+/// [`emit`] for a specific window label: `notify` keeps native Tauri delivery
+/// (three low-frequency listeners on `notify.tsx`), any other target (e.g.
+/// `main` from the macOS status menu) goes through the frame batch scheduler.
 pub fn emit_to<S: Serialize + Clone>(app: &AppHandle, target: &str, name: &str, payload: S) {
     match serde_json::to_value(&payload) {
-        Ok(value) => {
+        Ok(value) if target == crate::notify::NOTIFY_WINDOW => {
             let _ = app.emit_to(target, name, &value);
             crate::plugins::bridge::publish(app, name, &value);
         }
-        Err(_) => {
+        Ok(value) => crate::event_batch::push_explicit(app, target, name, value),
+        Err(_) if target == crate::notify::NOTIFY_WINDOW => {
             let _ = app.emit_to(target, name, payload);
+        }
+        Err(_) => {
+            let fallback = [BatchItem {
+                name: name.to_string(),
+                payload: serde_json::Value::Null,
+            }];
+            let _ = app.emit_to(target, APP_EVENT_BATCH, &fallback);
+        }
+    }
+}
+
+/// Called only from `event_batch`'s single flush task after it drains the FIFO,
+/// so window batches and bridge publishes are emitted in strict FIFO order and
+/// `publish` is called once per merged item (never once per window copy).
+pub(crate) fn flush_event_batch(
+    app: &AppHandle,
+    drained: Vec<crate::event_batch::DrainedEvent>,
+) {
+    let mut per_window: Vec<(String, Vec<BatchItem>)> = Vec::new();
+    for item in drained {
+        if item.forward_to_notify {
+            let _ = app.emit_to(crate::notify::NOTIFY_WINDOW, &item.name, &item.payload);
+        }
+        crate::plugins::bridge::publish(app, &item.name, &item.payload);
+        for target in item.targets {
+            let entry = BatchItem {
+                name: item.name.clone(),
+                payload: item.payload.clone(),
+            };
+            if let Some((_, batch)) = per_window.iter_mut().find(|(label, _)| label == &target) {
+                batch.push(entry);
+            } else {
+                per_window.push((target, vec![entry]));
+            }
+        }
+    }
+    for (target, batch) in &per_window {
+        if !batch.is_empty() {
+            let _ = app.emit_to(target, APP_EVENT_BATCH, batch);
         }
     }
 }
@@ -804,10 +860,27 @@ mod tests {
             SPEECH_ENV_PROGRESS,
             PLAN_UPDATED,
             RESEARCH_UPDATED,
+            APP_EVENT_BATCH,
+            AGENT_MBUS_ROUTE,
         ];
         let unique: std::collections::HashSet<_> = names.iter().collect();
         assert_eq!(unique.len(), names.len(), "duplicate event name");
-        assert_eq!(names.len(), 60);
+        assert_eq!(names.len(), 62);
+    }
+
+    /// The batch envelope is half of `src/api/events.ts`'s contract: name and
+    /// field keys must match `APP_EVENT_BATCH` / `BatchItem` there verbatim.
+    #[test]
+    fn app_event_batch_contract_is_pinned() {
+        assert_eq!(APP_EVENT_BATCH, "app-event-batch");
+        let item = BatchItem {
+            name: CHAT_TOKEN.to_string(),
+            payload: json!({ "turn_id": "t1", "text": "hi" }),
+        };
+        assert_eq!(
+            serde_json::to_value(&item).unwrap(),
+            json!({ "name": "chat-token", "payload": { "turn_id": "t1", "text": "hi" } })
+        );
     }
 
     #[test]

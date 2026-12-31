@@ -14,6 +14,9 @@ src/                       # React 19 + TS frontend
   App.tsx                  # main UI shell
   api.ts                   # `export *` barrel over api/ (invoke/listen wrappers)
   api/                     # one file per `src-tauri/src/ipc/` domain
+  api/events.ts            # `listen()` over the backend `app-event-batch` frame envelope
+                           #   (single native subscription, FIFO dispatch, per-callback
+                           #   try/catch; `notify.tsx` keeps native Tauri `listen`)
   types.ts                 # `export *` barrel over types/
   types/                   # shared TS types, split by the same domains
   hooks/                   # `useStartupVeil`, `useMentionPopup`, `useRabbitIdle` (the
@@ -290,6 +293,8 @@ src-tauri/
                            #     browser.rs, process.rs (/proc, process group), shell.rs
                            #     (bash/sh), fs.rs
   src/events.rs            # event-name constants + payload structs (push IPC contract)
+  src/event_batch.rs       # frame/window emission queue behind events::emit
+                           #   (`app-event-batch`; adjacent token-run merge, 16 ms flush)
   src/ipc/                 # thin #[tauri::command] layer, one module per domain
     app.rs config.rs chat.rs evolution.rs history.rs skills.rs
     plan.rs              #   plan mode: get/set_session_plan_mode, get_plan, plan_save_edit

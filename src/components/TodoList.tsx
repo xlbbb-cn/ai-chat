@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../api/events";
 import { getActiveTodoList } from "../api";
 import type { TodoListSummary, TodoRecord, TodoStateEvent } from "../types";
 import { useI18n } from "../i18n";
