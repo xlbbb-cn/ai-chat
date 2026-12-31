@@ -11,6 +11,149 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
 
 只保留最近 20 个版本；更早的版本见 [Releases](https://github.com/xlbbb-cn/ai-chat/releases)。
 
+## [v3.18.5](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.18.5) — 2026-12-31
+
+### 新增
+
+- **agents**: 子智能体线程实时输出改走 mbus route，会议室去掉轮询（PATCH v2.26） ([`4fb1865`](https://github.com/xlbbb-cn/ai-chat/commit/4fb1865a9a85552b78121266675e2c2a057ba789))
+  - 行为：新增 `AGENT_MBUS_ROUTE`（"agent-mbus-route"）与 `AgentMbusRoute { session_id, route, agent_id, kind, token?, row?, error? }` 作为 route 通道：bus 的 fan-out 去掉记账——不落 `agent_bus_messages`（每 bus 30 条上限，装不下 token 流）、不进 peer 收件箱、不计限；线程 route id = `thread:<agent_id>`（`mbus::thread_route`）。
+  - 行为：`mbus.rs` 增 `route_token` / `route_row` / `thread_row_value` / `route_turn_start` / `route_turn_end` / `route_rewind`；`llm_client::StreamOptions` 增 `route: Option<(&str,&str)>`（设置后 token/reasoning delta 走 route，重试 rewind 走 route 的 `rewind`、不发 `chat-retry`，其余 5 处构造填 `route: None`）；`thread::run_agent_chat_turn` 广播 turn-start、每条 append 即 row、结束/失败发 turn-end（带 error），并新增 `append_task_final_row`；`helper.rs` 线程行广播 row。
+  - 行为：`AgentRoomPanel` 去掉 2s 轮询，`agent-mbus-route` 驱动私聊（token/reasoning 草稿、row 追加、turn-end 清草稿并 reload 线程，失败显示 `.agent-room-turn-error`），`agent-mbus-message` 刷群聊、`agent-task-*` 刷座位；`AgentsPanel` 线程块监听 row；两处 listen 改从 `../api/events` 导入。
+  - 文件：src-tauri/src/{events.rs,llm_client.rs,agents/{mbus,thread,helper,supervisor}.rs,evolution_maintenance.rs,llm_complete/context.rs}；src/{types/agents.ts,api/agents.ts,components/{AgentRoomPanel.tsx,AgentRoomPanel.css,AgentsPanel.tsx},i18n/messages/{zh-CN,en}.ts}。
+  - 文档：docs/agents/interface-design.md（PATCH v2.26）、docs/agents/change-log.md、docs/wiki/{zh,en}/sub-agents.md。
+  - 来由：用户「回复靠轮询呈现，为什么不适用mbus 实现流式输出呢？mbus作为一个route」。 Verified: cargo test --lib 1251 passed / 0 failed / 2 ignored；node node_modules/vitest/vitest.mjs run 39 files / 446 passed；tsc --noEmit 退出 0；build-frontend.ps1 OK（三块改动共享整棵工作树的一次验证）。
+- **ui**: 工具调用轮一律默认折叠，运行中也折叠、折叠态不渲染 DOM（PATCH v2.25） ([`53d11b3`](https://github.com/xlbbb-cn/ai-chat/commit/53d11b359c14ff320b0442720736efbe149f83bc))
+  - 行为：所有工具调用轮默认折叠（queued / waiting / running 的轮也一样），只有点击标题行才展开或收起；折叠态只渲染标题行，不渲染 `.tool-rows` 的任何节点（.tool-row / .agent-call / 输出 <details>）。不再「运行中展开、结算后自动收起」：手动开合在状态翻转后保持。
+  - src/components/ToolCallGroup.tsx：`open` 初值由 `hasRunning` 改为固定 `false`，删掉 `hasRunning` 翻转时 `setOpen(hasRunning)` 的 effect；头部注释同步。运行中的标题行（「N 个进行中 · M 个已完成」）与轨道状态标记表明状态。
+  - 文档：docs/agents/interface-design.md（Chat transcript 段、v2.20「Rest folded, running open」bullet 改为 Folded by default、新增 PATCH v2.25）、docs/wiki/{zh,en}/interface-and-chat.md、docs/wiki/{zh,en}/tools-overview.md、docs/agents/change-log.md 新行。
+  - 来由：用户「优化一下，默认所有工具调用卡都是折叠状态，折叠态不渲染DOM」。
+- **agents**: 子智能体卡片 v2、任务前提/目标、每 agent 持久线程与会议室（PATCH v2.22–v2.24） ([`d594d4d`](https://github.com/xlbbb-cn/ai-chat/commit/d594d4dc165de5bbfe8b5c86a787f227f9edebce))
+  - 行为（P1，PATCH v2.22）：对话流里 `kind === "agent"` 的调用改画成 `AgentCallCard` 卡片——emoji 头像（roster 无则 faRobot）、名字 + 共享 `.card-count` `#序`（显式 18px 高）、耗时 + 状态灯、简介 + cwd、实时行 + 思考字数、答复/错误、mbus 语气行、动作「对话」（`focusTask` 展开该任务对话并滚动）。`StatusMark` 抽到 `StatusMark.tsx` 共享；`ToolCallGroup` 加 `agentEmojis` / `onOpenAgentChat` 与 `tool-rows--agents` 间距；App 落 `elapsed_ms` / `bus_id` / `mbus.last.kind` 三字段。
+  - 行为（P1b）：`Task` 增 `objective` / `preconditions`（`#[serde(default)]`）；两份 planner 提示共享的 `plan_subject_block` / `plan_rules` 与 JSON 示例要求两字段，`single_task_fallback` 填默认，`parse_task_plan` trim 并对空 objective 回退 description / 空 preconditions 记 issue；子 agent 首条 `task_system` 改四段式（空值打印 "(not stated …)"）；`agent_missions` 加 `root_task_objective` / `root_task_preconditions`（含老库懒 ALTER），快照每轮输出 `Objective (authoritative):` / `Preconditions:`（300/600 字截断）；`call_subagent` schema/映射与两处系统提示补两可选参数。
+  - 行为（P2，PATCH v2.23）：每 agent 一条持久线程——三表 `agent_threads` / `agent_thread_messages`（OpenAI 消息原样存，kind task/run/final/mbus/chat）/ `agent_thread_summaries`（`covered_until_id` 水位）+ `agents/thread.rs`（ensure/append/window/summary/view、`build_thread_agent_messages`、`compress_thread_if_needed`、`lock_agent_thread`）；run 回放水位后窗口（任务 brief、assistant/tool、mbus 投递、final 落线程），压缩复用主 agent 管线（`compress_prepare` → `ContextCompressor::summarize` → 机械回退；线程版摘要壳无 verify note）；隔离：`sub_agent_tool_ids` 运行时剔 `memory/use_skill/mcp_self/agent_admin/timer`，删自进化提示与 memory 块，`config.rs` v7 剥 memory，`files.rs` / 面板默认工具去 memory；Agents 面板加「线程」折叠块（共享 `AgentThreadLog`，摘要框、消息行、`.agent-thread-mark` 压缩分隔）。
+  - 行为（P3/P4，PATCH v2.24）：会议室 modal `AgentRoomPanel`——在座座位（`list_agent_missions` 按 `bus_id` 去重）+ 群聊（mbus topic 日志）+ 私聊（agent 线程）+ composer；卡片「会议室」`onOpenRoom(taskId, busId)` 端到端接通。私聊 `send_agent_chat` → `thread::run_agent_chat_turn`（chat 行 + 线程上下文跑一轮，无 mission 工具/快照/mbus/MCP，detached）；群聊 `publish_room_message` → `MissionBus::publish_from_user` 以合成 `user` 发送者发到 `#broadcast`（弱引用 `LIVE_BUSES` 注册表，`planning.rs` 注册、`close` 注销）；两 IPC 已在 `lib.rs` 注册、`catalog.rs` 分级。
+  - 文件：`src-tauri/src/{agents.rs,agents/{thread.rs,helper.rs,mission.rs,mbus.rs,planning.rs,config.rs,files.rs,tests.rs},db/{mod.rs,tests.rs},ipc/agents.rs,lib.rs,llm_complete/{context.rs,engine.rs,tool_call.rs},plugins/bridge/catalog.rs,prompt.rs}`；`src/{App.tsx,api/agents.ts,types/{chat.ts,agents.ts},components/{AgentCallCard.tsx,AgentCallCard.css,AgentRoomPanel.tsx,AgentRoomPanel.css,AgentThreadLog.tsx,StatusMark.tsx,ToolCallGroup.tsx,ToolCallGroup.css,ChatMessage.tsx,AgentsPanel.tsx,AgentsPanel.css},i18n/messages/{zh-CN,en}.ts}`；`subagent-room-demo.html`。
+  - 文档：`docs/agents/interface-design.md` PATCH v2.22–v2.24；`docs/agents/change-log.md` 4 行（表头下，新在前）；`docs/agents/modules.md` 新模块（AgentCallCard / StatusMark / AgentThreadLog / AgentRoomPanel / agents/thread.rs）；wiki zh/en `interface-and-chat.md`（子智能体卡片条）与 `sub-agents.md`（子智能体线程 / 会议室节）。
+  - 来由：用户「重新设计 子agent调用的时候，UI card 显示样式，参考 aisdkagents agent-list；出一个 html demo ui」→「继续优化设计，后面要做类似会议室的能力（可以单独和每个子agent对话，子agent也可以群聊【使用mbus实现】）」→「子agent的对话实现参照主agent，上下文压缩，但是不需要具备自进化能力，每个agent 自己单独的线程空间，交流靠mbus」→「planner 在派发任务的时候，需要描述准确当前任务的前提条件，以及目标任务」→「继续做 P3/P4」。
+  - Verified: `node node_modules/typescript/bin/tsc --noEmit` exit 0；`node node_modules/vitest/vitest.mjs run` 37 files / 433 passed；`node node_modules/vite/bin/vite.js build` OK（36.79s）；`cargo check --lib --tests` clean；`cargo test --lib` 1237 passed / 0 failed / 2 ignored；`node scripts/gen-wiki.mjs` 40 页（zh 20 / en 20）无断链；render probe（headless Edge，AgentCallCard 5 态）：卡片高 117/99/118/99/58px、`.agent-call-head` 22px、`#序` 徽标 18px 高、圆角 4px、无横向溢出（会议室/线程面板未单独探针，仅 tsc/vitest/build 覆盖）。
+- **ui**: 共享富文本编辑器渲染 mermaid 图、链接和图片（PATCH v2.21） ([`e78748f`](https://github.com/xlbbb-cn/ai-chat/commit/e78748ff95aee0d3b9563afa29fb1ca154181248))
+  - 行为：RichMarkdownEditor 的 markdown-it 放开 link / autolink / image——链接目的地只存 data-link-href（DOM 永不出现 href，Ctrl/⌘+点击经 openMessageLink 打开；白名单外只是普通文字）；图片走聊天的 SAFE_IMAGE_SRC 或工作区路径（readWorkspaceImage 水合，取不到换成 .plan-rt-image-missing 并保留源）；```mermaid 围栏块画成图，块右上角「源码 / 预览」切换（主题切换重绘）；normalizeBlockHtml 与序列化配套往返，未触碰的块按原字节写回
+  - 文件：新增 src/utils/planMermaid.ts、src/utils/planEditorImages.ts；改 src/utils/{planEditorMarkdown,htmlToMarkdown,planDiffMarks,figureCard,mermaidDiagrams,planRichText.test}.ts、src/components/{RichMarkdownEditor.tsx,RichMarkdownEditor.css}、src/i18n/messages/{zh-CN,en}.ts 的 app.planMode.rt.mermaid*
+  - 文档：docs/agents/interface-design.md（Rich text editor: links, images and mermaid + PATCH v2.21）、modules.md、change-log.md 顶部新行、wiki zh/en
+  - 来由：用户「富文本编辑器现在不能解析 mermaid 图以及链接和图片，增加支持」
+- **ui**: 输入框「+」并入「/」能力弹窗（标注 agent/skill/tool），只发 /skill 时气泡显示技能名 ([`7bd7f8e`](https://github.com/xlbbb-cn/ai-chat/commit/7bd7f8eafa9db9330885a612420085fdefba0dd1))
+  - 行为：输入框的「+」（子 agent 弹窗）并入「/」——`/` 弹窗成为唯一能力列表， 每一行用共享徽标（`.file-mention-badge`）标注种类 `agent` / `skill` / `tool` （tool = 内置斜杠命令 `/plan` `/research`，skill = 工作区技能，agent = 可嵌入 子 agent）。接受时：`tool` 立即执行并删掉 token；`skill` 插 `/name`（整段替换 `/query`）；`agent` 用 `placeAgentToken` 把 `+<token>` 落到草稿头部锚点并写入 `embeddedAgents`（agent 行仍只在新会话、无消息时出现）。`+` 不再有独立弹窗， `+token` 语义不变。
+  - 行为：只发一条 `/xxxxx`（后面没有更多内容）时，用户气泡显示技能名 `xxxxx` （多个用空格连接）而不是空白；带正文的消息照旧隐藏指令 token。
+  - 新增 `src/composerCapabilities.ts`：`capabilityOptions` 把内置命令（`tool`）、 技能（`skill`）、子 agent（`agent`）合并排序（命令在前并遮蔽同名 skill，其余按 相关度、启用技能同档优先）；`CapabilityOption` 带 `kind` 与 agent 载荷； `CapabilityCatalog` 是 `/` 弹窗一次加载的 `{skills, agents}`。 `composerCapabilities.test.ts` 5 例。
+  - `components/SlashMentionPopup.tsx` 改吃 `CapabilityOption[]`（每行 kind 徽标 + emoji 盒入 CSS）；删除 `components/AgentMentionPopup.tsx` 与 `.css`。
+  - `App.tsx`：`skillMention` + `agentMention` 两个 `useMentionPopup` 合成 `capabilityMention`（`loadCapabilityCatalog` 读技能，`listAgentMentions` 失败单独 报错但仍出技能；`blocked` 只受 `streaming`）；`acceptSlash` 按 `kind` 分派； 删掉 `+` 工具条按钮、`insertComposerTrigger("+")` 分支、`+agent` 弹窗的键盘表项 与 sync/close/accept 调用；`knownSkillNames` 改读 `capabilityCatalog.skills`； 备份恢复时 `invalidateCapabilityCatalog()` 取代 `agentMention.prime`。
+  - `hooks/useMentionPopup.ts`：泛型 `T` 改为「加载到的整张表」（`load: () => Promise<T>`）， `fileMention` / `subWorkspace` 相应传 `WorkspaceFileEntry[]` / `SubWorkspaceOption[]`。
+  - `agentMention.ts`：新增 `placeAgentToken(text, caret, token)`（按 `composerHead` 锚点落 `+token` 并返回新文本与新光标）；`agentMention.test.ts` 补 3 例。
+  - `utils/composerDirectives.ts`：新增 `directiveOnlySkillText(text, directives)`； `ChatMessage.tsx` 用它让「只发 `/skill`」的用户气泡显示技能名；补 4 例。
+  - i18n zh/en：`slashMention` 改能力口径、`agentMention` 只留 `listFailed`、 `composer.toolSkill` → `toolCapability`（删 `toolAgent`）、`inputPlaceholder(New)` 去 `+`；`ui-refresh-gallery.tsx` 同步去 `+` 按钮。
+  - 文档：`interface-design.md`（触发条、弹窗段、指令隐藏段、文件映射）、 `architecture.md`、`turn-policy.md`、`modules.md`、`AGENTS.md`、`change-log.md` 新行、wiki zh/en（interface-and-chat、development-and-architecture、index）。
+  - 来由：用户「输入框 + 与 / 进行合并， +功能合入 / 能力，并在弹出框标注是 agent/skill/tool；另外 使用 skill “/xxxxx ”没有更多的时候，将 xxxx 显示为用户信息」。
+- **ui**: 助手消息里的工具调用轮默认折叠（PATCH v2.20） ([`2cc6cc3`](https://github.com/xlbbb-cn/ai-chat/commit/2cc6cc3752b366e1e22675c09a7cba9a244f18d9))
+  - 行为：工具轮的标题行成为它自己的折叠开关（标题 / 轮次耗时 / 16px chevron）： 静止折叠；该轮有 queued / waiting / running 调用时自动展开，全部结算后自动 收起；手动开关保持到下次 hasRunning 翻转。思考正文、待办、后台仍不单独折叠， 活动面板头与 activityOpen（默认展开）不变。
+  - ToolCallGroup.tsx：open 初值 hasRunning，useEffect 在 hasRunning 翻转时 setOpen(hasRunning)；标题行改为 <button className="step-title-row tool-call-toggle" aria-expanded={open}> 并加 .tool-call-chevron（路径同 ActivityHead）；.tool-rows 只在 open 时挂载；头部注释更新。
+  - ToolCallGroup.css：.tool-call-toggle 按钮 reset（整行可点、--r-sm 圆角）+ :focus-visible 环；.tool-call-chevron（--c-muted）展开时旋转 180°； prefers-reduced-motion 关过渡。
+  - 文档：interface-design.md（Chat transcript 段、v2.18 Step disclosure / Tempting 行改注、新增 PATCH v2.20、File map）、wiki zh/en interface-and-chat 与 tools-overview、change-log.md 新行。
+  - 来由：用户「助手消息中，工具调用卡片，默认折叠状态」，确认「只折叠工具调用轮， 思考正文仍默认展开」「运行中展开，轮结束后自动收起」。
+- **ui**: 调研模式 + 调研报告弹窗，/plan /research 改为内置斜杠命令 ([`6fbb254`](https://github.com/xlbbb-cn/ai-chat/commit/6fbb254f9d6abdf8dfe42ecb8c3a7831d8ac584d))
+  - 后端：新增 src-tauri/src/research.rs（内置 research-mode 技能 + research 工具把整篇 Markdown 报告写进 .data/research/<session_id>.md，.bak.N 版本，fork 复制）；session_meta 加 research_mode （懒 ALTER + 列检查）；config.rs 加运行时字段 research_mode 并在 chat_completion 冻结本轮； engine 在 research_mode && !plan_mode 时注入 prompt_block 并追加 research 工具；tools/execute 加 research 分支（模式关则拒绝）；events.rs 加 research-updated（event_names_are_unique 补上 PLAN_UPDATED + RESEARCH_UPDATED）；ipc/research.rs 三个命令 + lib.rs 注册 + 启动时 ensure_builtin_skill；plugins/bridge/catalog.rs 三条 MethodInfo 与分派臂；plan.rs 的备份/修订 helper 改 pub(crate) 供 research 复用
+  - 前端：types/research.ts、api/research.ts（barrel 各一行）；utils/researchReport.ts 解析报告 方言（# Title、> Deck、## Key findings、kpi / bars 围栏块、callout、GFM 表格、## Sources、 [n] 引用、阅读时长）+ researchReport.test.ts；components/ResearchReportModal（.tsx/.css） 只读弹窗：Halo 卡、顶栏（日期·来源数·阅读分钟 + 复制 Markdown / 打印 PDF / 关闭）、sticky 目录 scrollspy、.rr-* 文档（KPI 卡、条形图、callout、来源）、引用 chip → 预览卡 → 跳到来源 / 打开链接
+  - 触发方式：新增 src/slashCommands.ts（内置斜杠命令注册表：/plan、/research）+ 单测；App.tsx 的 slashItems 把内置命令排在 skill 前并屏蔽同名 skill，knownSkillNames 过滤内置名，acceptSlash 直接执行命令并删掉 token，sendMessage / appendComposer 拦截整段草稿命令；删掉输入栏的计划 / 调研两个开关（App.css 的 .composer-plan-toggle 块、planToggleRef / researchToggleRef、 composerControlsWidth 恢复只算控件组）；TurnContextStrip 加 mode 组显示当前模式；执行命令后 弹开启 / 关闭提示；ui-refresh-gallery 去掉开关按钮
+  - 文档按钮：ChatMessage.tsx 删掉信息流里的 PlanFileEntry 步骤，新增 MessageDocActions （助手消息尾部新行 .message-doc-actions：「打开计划」「打开调研报告」两个 .message-doc-btn， 版本与行数进 title）；toolKinds.ts 加 research
+  - 文档：turn-policy.md（Built-in slash commands + Research mode）、interface-design.md （Research report overlay、Message-tail document row、composer 段去计划开关、PATCH v2.19、 File map）、modules.md、AGENTS.md 两条契约、wiki zh/en interface-and-chat 与 tools-overview、 change-log.md 顶部一行
+  - 来由：用户「参考 aisdkagents research-report 页面，增加调研模式，调研报告 UI 参考以上页面」； 确认「计划打开按钮和调研报告打开按钮，放在助手信息尾部新行」「其他使用默认推荐」；随后 「计划和调研触发方法换成 /plan /research 触发，不显示按钮」「内置方法以后都做成这种触发方法， 当与 skill 重名时优先内置工具」
+- **ui**: 计划条从输入栏上方搬进助手信息流（活动面板步骤） ([`6f89da3`](https://github.com/xlbbb-cn/ai-chat/commit/6f89da35c18f18aa6e481294045d66c62850d537))
+  - App.tsx：删掉 .input-area 里的 .plan-strip 整块（输入栏上方那行归还 .composer-statusbar）； todoMessageId 改名 newestAssistantMessageId（todos 与计划条目共用最近助手消息）；新增 planFileSummary（按 planView memo），把 planFile / onOpenPlan={handleOpenPlan} 传给最近助手行的 ChatMessage
+  - ChatMessage.tsx：新增 PlanFileEntry（.activity-step.plan-file + ActivityRail state="done" + .plan-file-row role="status"：.plan-file-text（title=路径）+ .plan-file-open 按钮），在 entries 中排在 todos 之后； 新增 planFile（Pick<PlanView, "path" | "revision" | "lines">）与 onOpenPlan props
+  - App.css：删除旧 .plan-strip / .plan-strip-text / .plan-strip-actions / .plan-strip-btn 整段
+  - ChatMessage.css：新增 .plan-file-row / .plan-file-text（13px --c-body 步骤标题行）/ .plan-file-open （右缘按钮，悬停 --c-hover）
+  - 文档：interface-design.md（Plan strip 段改写为 Plan-file step、review overlay 句同步）、 turn-policy.md（review loop 句）、wiki zh/en interface-and-chat.md 与 tools-overview.md、 change-log.md 顶部一行
+  - 根因：计划条占在 .input-area 顶部与 .composer-statusbar 抢位，会把输入栏状态栏盖掉
+- **ui**: 助手信息流改为活动面板 + 步骤轨（参考 thinking-state） ([`2092520`](https://github.com/xlbbb-cn/ai-chat/commit/20925202fdbad83d4add89b895042b6b68c62b04))
+  - 相邻交互块合并成一个 .activity 面板，四类块（思维正文 / 工具调用 / todos / 后台服务）成为 24px 轨道上的 .activity-step；新增 ActivityRail.tsx + ActivityRail.css（状态 glyph：working 旋转弧 / done 勾 / error 叉 / waiting 空心环 / skipped 短横，tone=success 给后台工作；连接线绝对定位跟随步骤高度）
+  - ChatMessage：ThinkingBlock 去 DotMatrix 头标、先进 details 加 activity-step；渲染前把 flow 条目按相邻交互块分组成 .activity，正文与笔保持裸文本并切断 run
+  - ToolCallGroup / TodoList / BackgroundTaskGroup：去各自头标，根元素改 activity-step 并按状态映射 rail glyph
+  - 样式：去掉 --c-card-* 卡片填充/描边/圆角与卡片 inset（token 保留），删除 .message-reasoning-mark / .tool-call-group-mark / .todo-list-icon / .background-group-dot / .tool-call-group--running 及其动效；展开细线与 hover 带只到面板内沿、不跨轨道；后台 entry 去边框与填充
+  - 文档：interface-design.md（Dot-matrix §2 改写、Chat transcript、新增 PATCH v2.17、File map 加 ActivityRail 行）、modules.md 登记 ActivityRail、change-log.md 顶部一行
+  - demo：assistant-info.html（单文件，内联/面板形态 + 流式重播 + 浅/深）
+- **agents**: 子 agent 调度改事件驱动 + 每 agent 并发上限 + 运行中动态改图 ([`065ff19`](https://github.com/xlbbb-cn/ai-chat/commit/065ff198dec964a90fda6e4b0d225c04fa2443cd))
+  - P1 调度：execute_parallel 由「按 max_concurrent 切批、批内等最慢」的波次屏障改为事件驱动就绪队列（单个长生命周期 JoinSet，完成即补位）；新增纯状态机 DagSchedule（关键路径向上秩 task_priorities、order_ready 优先级降序+计划序破平局、take_ready / take_cascade_skips / drain_unresolvable / remaining）；保留未知 agent 预检、级联跳过、环兜底、panic/abort 归因与 Stop 语义
+  - P2 资源槽位：AgentOrchestration 新增 max_per_agent（0–10，默认 0 = 不限制，同 agent 可并发多实例）；DagSchedule 按 agent_id 计占用并在 settle/block 时释放；AgentsPanel / types / i18n 加设置项
+  - P2 补充：新增进程级实例门 agents/slots.rs（AgentSlots + RAII AgentSlotGuard，acquire 等待可被取消中断），run_sub_agent 入口 acquire，使并发的 call_subagent 与 mission 任务共用 max_per_agent 上限
+  - P3 动态任务图：mbus 给 planner 新增 add_task / cancel_task（prepare_added_task 复用计划清洗规则：agent 必须在 mission 总线内、id 唯一且非 planner、依赖仅限已知 id、cwd 在工作区内、16 任务上限）；MissionBus 加 with_scheduler / submit_schedule / add_task_peer / peer_state；executor 通过命令通道与完成事件 select!，DagSchedule::add_task 重算优先级、cancel_pending 只取消未开始任务；supervisor 边界 / 提示 / 动作摘要同步；串行 mission 不接受这两个动作
+  - 文档：change-log.md、modules.md（slots.rs）、architecture.md、wiki en/zh sub-agents.md
+- **chat**: 回复正文渲染 markdown 链接 + 可选「准确性准则」注入提示词 ([`8f055c5`](https://github.com/xlbbb-cn/ai-chat/commit/8f055c59990fd8b92c4409fe4a29b83bc00de3cf))
+  - 回复正文与思考过程渲染 `[文字](url)`：http(s) 交系统浏览器，file: 交 open_workspace_target("open")（白名单外自动回退 "reveal"），其余 scheme、 相对链接与裸 URL 保持字面；解析规则集中于 utils/messageLink.ts 并作为 markdown-it 的 validateLink，锚点不带 href（role="link" + data-link-*）， WebView 自身不会导航
+  - Settings → System 新增「准确性准则」开关（默认关闭）：开启后每条请求在 system_message 之后追加固定的准确性准则块，中英文随界面语言切换 （prompt.rs 常量 + config.accuracy_guidelines + engine 拼装）
+  - 文档：modules.md、interface-design.md、change-log.md
+
+### 修复
+
+- **ui**: 后台任务卡片输出渲染 ANSI 颜色并可滚动 ([`d9d75c8`](https://github.com/xlbbb-cn/ai-chat/commit/d9d75c8f037b28d2d1fa7b743b2ea1a7df4810e7))
+  - 行为：Serve 进程的 recent_output 改用 AnsiText 渲染 SGR 终端颜色（原始转义串不再原样显示，空输出判断改走 stripAnsi）；.svc-output/.svc-preview 保留 5.5em 上限，overflow 改为 overflow-x: hidden + overflow-y: auto + overscroll-behavior: contain，长输出可原地滚动且不串联外层 .svc-list；单行任务 preview 仍用 stripAnsi。
+  - 文件：src/components/BackgroundTaskGroup.tsx、src/components/BackgroundTaskGroup.css
+  - 文档：docs/agents/interface-design.md Service card 行补充滚动与 AnsiText 说明
+  - 来由：用户截图反馈「后台任务卡片2处优化。1 格式化字符，2，输出内容可以滚动」，并确认「保留颜色」 Verified: 提交树 worktree（HEAD + 本次 3 文件）tsc --noEmit exit 0、vitest run 37 files / 430 tests passed；工作树 vite build 通过（47.82s）、ansi.test.ts 15/15；render-probe（真实 BackgroundTaskGroup 组件）无原始转义串/控制字符，颜色 span 生效（green rgb(20,104,43)、cyan rgb(11,115,115)、bold 600），overflow-y auto + overscroll-behavior contain，clientHeight 61 < scrollHeight 168 可滚动（scrollTop 40 生效），errors 为空
+- **ui**: 思考卡实时计时按推理段累加，修复后续轮推理时时钟停住 ([`ef2a57d`](https://github.com/xlbbb-cn/ai-chat/commit/ef2a57de3f5bcd56dbc0977b6633d7bba5eeedbd))
+  - ThinkingBlock 计时由单段 reasoningStartRef 改为 clock { committed, start }： 推理文本增长开启一段 burst，正文长度增长或新工具调用出现时关段并累加到 committed，后续轮推理再开段续计；只在 burst 进行中跑 200ms tick。 props 以 answerChars + toolCallCount 取代 hasAnswer。
+  - 根因：hasAnswer 取整条消息累积的 content，多轮工具回合第二轮推理时恒为 true，计时 effect 提前 return，时间冻结而 reasoning 仍在流式输出。
+  - 文档：interface-design.md 计时口径同步，change-log.md 追加记录。
+- **tools**: tool and MCP timeouts no longer end the turn early ([`2e9d932`](https://github.com/xlbbb-cn/ai-chat/commit/2e9d932f83a6cfbbed44c438927eed66650027ea))
+  - run_shell 前台超时改为整进程树 kill（不再只靠 kill_on_drop 杀直接子进程）：删掉 run_command / 后台专用 runner，统一为 tools/process.rs::run_prepared_raced（spawn 进自有进程组、两条管道由 reader 任务读入共享缓冲、select 里 race child.wait() 与 timeout / cancel）；超时结果带已打印输出的尾部（每流最后 4 KiB）+ 恢复提示（更大的 timeout_seconds、run_in_background、run_type serve），新增两个单测。
+  - MCP 超时不再计入 tool_failure_limit：ToolResult.transient + mcp::is_timeout_error；超时结果附带重试 / run_in_background（600 s）/ 换工具的建议。
+  - 前台 MCP 请求超时统一为可配置的 mcp_request_timeout_secs（默认 120 s，上限 3600，Settings → 高级）：替换 stdio 10 s 与 SSE/HTTP 60 s 三个常量，启动和写配置时推入 mcp 的进程级值；同步 i18n / types / wiki。
+  - 后台 hold 预算 BACKGROUND_HOLD_MAX_ROUNDS 3 → 30（30×120 s 覆盖后台任务最长 3600 s 预算）。
+  - 审批 gate 900 s 无人回答时文案改为「不是拒绝，先继续做不需要这一步的工作」（tools::NO_ANSWER_GUIDANCE，run_shell / 外部 agent / mcp_self 三处共用）。
+  - 没有开放 todo 计划时，失败工具轮次之后的最终答复续跑一次（FAILURE_LOOP_MAX_NUDGES / INTERNAL CONTEXT - FAILED TOOL ROUND）。
+  - 同批带上：设置页分区合并（高级/备份/调试 → 高级配置 一组，安全检查并入 API 与模型）及 PluginManagerPanel bus 行换行修复。
+  - 文档：docs/agents/{turn-policy,architecture,modules,change-log}.md 与 docs/wiki en/zh 对应页。
+- **platform**: align CFStringCreateWithCString extern signature ([`a23054e`](https://github.com/xlbbb-cn/ai-chat/commit/a23054e5339eaa21801ab38066433aaa2b45637c))
+
+### 性能
+
+- **chat**: 历史会话打开卡顿治理（PATCH v2.27） ([`13d45fe`](https://github.com/xlbbb-cn/ai-chat/commit/13d45fef8aa1c31e8d316068a4b4e460452b0777))
+  - 行为：分页新增 `tool_calls_anchors`（Rust 阻塞池解压提取 `[text_at, task_id, duration_ms]`，不进前端 JSON 大包），`digest` 存根直接画在正确的 `turnFlow` 轮次位置；工具全量列表改为 `ToolCallGroup.onOpen` 展开时才拉（`utils/transcriptCaches.ts` 按行缓存，去掉 `ChatMessage` 挂载即拉）。
+  - 行为：思考全文改为 `load_rows_reasoning` 批量接口 + `utils/transcriptCaches.ts` 24ms 微批共享缓存并在 `loadSessionMessagePage` 预热（替代每卡片各自 `load_row_reasoning` 陆续落地重渲染）；超过 64 KiB 的思考首屏截断并给一键展开按钮（`chat.reasoningShowFull`）。
+  - 行为：`recordsToMessages` 改用稳定 `row-<dbId>` id（原每次随机 uuid 导致切回全树重挂）；`ReplyBody` 修复首挂 settled 正文不走 `writeReplyWindowed` 并加跨组件共享 markdown 块缓存（`markdownBlocks.ts` / `messageMarkdown.ts`）；`App.tsx` 吸底 `MutationObserver` 按 rAF 合帧并去掉切换时重复的 `getPlan`/`getResearch` 请求。
+  - 文件：src-tauri (`db/history.rs`, `db/archive.rs`, `db/archive_tests.rs`, `ipc/history.rs`, `plugins/bridge/catalog.rs`, `lib.rs`, 其余 HistoryRecord 构造点测试)；src (`api/history.ts`, `historyRows.ts`, `components/{ChatMessage.tsx,ChatMessage.css,ToolCallGroup.tsx,ReplyBody.tsx}`, `utils/{transcriptCaches,markdownBlocks,messageMarkdown}.ts`, `types/chat.ts`, `i18n/messages/{zh-CN,en}.ts`, `App.tsx` 等)。
+  - 文档：docs/agents/{interface-design,architecture,modules,change-log}.md。
+  - 来由：用户反馈「打开会话历史会卡顿一下」。 Verified: cargo test --lib 1251 passed / 0 failed / 2 ignored；node node_modules/vitest/vitest.mjs run 39 files / 446 passed；tsc --noEmit 退出 0；build-frontend.ps1 OK（三块改动共享整棵工作树的一次验证）。
+- **events**: 后端事件按帧 + 按窗口合并投递，前端单点订阅 app-event-batch ([`4295b5d`](https://github.com/xlbbb-cn/ai-chat/commit/4295b5dbc42637eea2a7fec0dee8c509b331a511))
+  - 行为：`events::emit` 与非 `notify` 的 `events::emit_to` 不再逐条走 Tauri emit（每条都会在 WebView 主线程触发一次 ExecuteScript），改由新模块 `src-tauri/src/event_batch.rs` 排队合批：16 ms 帧窗、单 flush 任务、每窗每帧最多一条 `app-event-batch` 数组事件；4 类纯追加 token 流（`chat-token`、`chat-reasoning-token`、`agent-task-token`、`agent-task-reasoning`）在 Rust 侧按相邻同 key 拼接（`(turn_id, session_id)` / `(task_id, session_id)`，64 KB 上限，严格 FIFO 不重排），交互/终止/导航事件立即唤醒冲刷；`plugins::bridge::publish` 每合并条目一次；`notify` 窗口保留原生 `listen`（`confirm-closed` / `todo-ask-closed` 由 flush 直转）。
+  - 行为：前端新增 `src/api/events.ts` 单点订阅 `app-event-batch` 按序派发（单回调异常隔离、同批 unlisten 立即生效），主窗口各模块 `listen` 改从 `./api/events` / `../api/events` 导入；`chat-usage` 与 `tool-call` progress 不做语义合并，`agent-mbus-route` 按实时化约定原样进批、不拼接。
+  - 文件：src-tauri/src/{event_batch.rs,events.rs,lib.rs}；src/api/{events.ts,events.test.ts}；src/{App.tsx,backgroundTurns.ts,api/{app,chat,evolution,mcp,plugins,voiceInput}.ts,components/{AgentMissionPanel,PluginManagerPanel,SettingsPanel,TitleBar,TodoList,VoiceInputBar}.tsx,hooks/useRabbitIdle.ts}。
+  - 文档：docs/agents/architecture.md、docs/agents/modules.md、docs/agents/change-log.md。
+  - 来由：用户「后端投递前需要先进行按帧和窗口合并，尽可能减少 emit 的投递次数」「要减少所有 emit 的频率，数据能在 rust 进行合并以及处理的优先在 rust 侧处理完成，减轻前端压力」。 Verified: cargo test --lib 1251 passed / 0 failed / 2 ignored；node node_modules/vitest/vitest.mjs run 39 files / 446 passed；tsc --noEmit 退出 0；build-frontend.ps1 OK（三块改动共享整棵工作树的一次验证）。
+- **chat**: 流式掉帧 P2 —— 逐字 .stream-char 改为每 flush 一个 .stream-chunk 淡入、写字笔静态、turnFlush 55ms 提交 ([`462ae5f`](https://github.com/xlbbb-cn/ai-chat/commit/462ae5f50e5f59424ab5da86e7c46750e7bf0908))
+  - 行为：ReplyBody 删 streamRevealRef 与逐字符 stagger/window 调度（不再按字符切 span），改为每次 streaming flush 用 textContent 前缀/后缀差量找新增区间 [prefix, newEnd)，只在覆盖该区间的文本节点上 splitText 并包成单个 .stream-chunk span（跳过 pre / svg / math / annotation / button / a / .katex / .chat-figure，保持 emoji 代理对边界与 STREAM_ANIMATED_CHARS 上限）；span 随下次 flush 替换块而消失，不再累积 DOM 节点。messageStream 删 STREAM_CHAR_FADE_MS / STREAM_CHAR_SPREAD_MS / STREAM_CHAR_STAGGER_MS / STREAM_CHAR_SPAN_LIMIT（保留 STREAM_ANIMATED_CHARS 与 STREAM_FLUSH_MS），createWritingIndicator 去掉 ink pathLength=100。ChatMessage.css：.stream-char + message-stream-char → .stream-chunk + message-stream-chunk（时长取 --t-dur-stream），.message-writing-ink path 改为静态已绘制 stroke（stroke-dasharray: none; stroke-dashoffset: 0）、删 message-writing-ink keyframes、reduced-motion 只关 nib；App.css --t-dur-stream 0.2s→0.11s（= 一个 flush）。turnFlush 由每帧 rAF 改 setTimeout(…, 55)（COMMIT_INTERVAL_MS = 55 ≈ STREAM_FLUSH_MS/2，避免与 useStreamedText 110ms interval 相位错拍），flush / cancel 语义与同步累积、currentAssistantMessageIdRef 守卫不变；turnFlush.test 同步；App.tsx 两处注释与 replyBlocks.ts 注释同步。
+  - 文件：src/components/ReplyBody.tsx、src/utils/messageStream.ts、src/components/ChatMessage.css、src/App.css、src/utils/turnFlush.ts、src/utils/turnFlush.test.ts、src/utils/replyBlocks.ts、src/App.tsx（仅注释）
+  - 文档：docs/agents/architecture.md、docs/agents/interface-design.md、docs/agents/modules.md、docs/agents/change-log.md（P2 行）、docs/wiki/zh/interface-and-chat.md、docs/wiki/en/interface-and-chat.md
+  - 来由：用户「流式输出的时候，依然会掉帧」→ 诊断后「全做」（stream-probe 实测：旧逐字 span 下帧间隔中位 33.2–33.4ms、12s 估丢 405–530 帧；禁用其动画即回 16.7ms） Verified: 提交树 worktree（index-only）tsc --noEmit exit 0；vitest run 37 files / 433 passed；vite build OK 42.57s；node scripts/gen-wiki.mjs 40 页无断链；stream-probe.ps1（真实 ChatMessage、36k/12s、headless Edge）改后 timer commit=55：773/729 帧、帧间隔中位 16.7ms、p99 16.8–50ms、估算丢帧 16–59（改前 405–530），中段 DOM ~3.0k 节点（改前 ~6.4–7.3k）；mode=raf 对照 754 帧 / 16.7ms。
+- **chat**: 长回复卡顿 P1 —— 正文按块 html 缓存、window 槽位分帧 hydrate、估算 contain-intrinsic-size、prepend 锚点跟随 ([`220374c`](https://github.com/xlbbb-cn/ai-chat/commit/220374caf509725e2e386e15bd80e1db7aeba003))
+  - 行为：markdownBlocks 新增 renderMarkdownBlocksCached（块源行切片 + references stamp 为键复用未变块 html），messageMarkdown 新增 renderMarkdownBlocksCachedSafe（失败清缓存回退），ReplyBody 每气泡一份 Map 的 rendered memo 改用它（streaming / katexReady 翻转即清空）；replyWindow observer 只入队，rAF pumpHydration 按 HYDRATE_FRAME_BUDGET=4ms 分帧 hydrate，hydrateBlock 返回 holder 由帧批次统一回调 onHydrate，hydrateAllBlocks 先 dropQueue、releaseReplyWindow 取消帧清队，全部 hydrate 后断开 observer，导出 hasPendingWindowHydration()，holder（含尾部 4 块）内联 contain-intrinsic-size: auto <estimateBlockHeight>px；ChatMessage.css 把 content-visibility / contain-intrinsic-size 限定到 .reply-block:not(.reply-block-slot)；App.tsx 新增 startPrependFollow / stopPrependFollow，prepend 后最多 90 帧、静止 3 帧且无 pending hydrate 时停，每帧把布局增量加到 scrollTop 并写入 programmaticScrollRef，unmount 清理。
+  - 文件：src/utils/markdownBlocks.ts、src/utils/markdownBlocks.test.ts（新）、src/utils/messageMarkdown.ts、src/utils/replyWindow.ts、src/utils/replyWindow.test.ts、src/components/ReplyBody.tsx、src/components/ChatMessage.css、src/App.tsx
+  - 文档：docs/agents/architecture.md、docs/agents/change-log.md（P1 行）
+  - 来由：用户「P1确认，实施」（P1-3 块回收仍待拍板，P1-6 等 profile） Verified: tsc --noEmit exit 0；vitest run 37 files / 430 passed（含新增 markdownBlocks 4 例 + replyWindow 3 例）；build-frontend.ps1 OK（vite v7.3.3，26.17s）；提交树 = 工作树（暂存后未暂存 diff 为空）。
+- **chat**: 流式输出 / 长回复卡顿 P0 修复（推理块节流、token 合帧、收窄 O(n) memo、copyReply hydrate、滚动合帧） ([`650596c`](https://github.com/xlbbb-cn/ai-chat/commit/650596cdd0fde05cc6cdf74f076d2dfc3a1c0bd3))
+  - 行为：live 回合的 onToken / onReasoningToken 只累加、每帧提交一次（新增 createTurnStreamCoalescer，onRetry 先 flush、onDone/onError 先 cancel，过期帧按 currentAssistantMessageIdRef 丢弃；答案首 token 的 running 工具行 settle 仍同步）；ThinkingBlock 改 memo + useStreamedText 节流 + useMemo 缓存渲染；turnSkillsByMessage 按 message 对象 WeakMap 缓存、composerContext 的 messages 依赖换成 hasReply 布尔；handleMessagesScroll 用 rAF 合帧、syncScrollEdges 只在 shade 翻转时写 class；replyPlainText 克隆前先 hydrateAllBlocks。
+  - 文件：src/utils/turnFlush.ts（新）、src/utils/turnFlush.test.ts（新）、src/App.tsx、src/components/ChatMessage.tsx
+  - 文档：docs/agents/modules.md（turnFlush 条目）、docs/agents/change-log.md（P0 行）
+  - 来由：用户「/code-plan 助手消息太长的时候，滑动信息卡顿，如何优化」+「长文，推理在输出的时候卡顿明显」；按 P0 方案实施（P1 回收与块级 memo 另提） Verified: tsc --noEmit exit 0；vitest run 37 files / 430 passed（整棵工作树）；build-frontend.ps1 OK；提交树 worktree（只含本提交）tsc exit 0、vitest 36 files / 423 passed。
+
+### 杂项
+
+- bump version to 3.18.5 ([`6bd088c`](https://github.com/xlbbb-cn/ai-chat/commit/6bd088c82344c842ed39230de72999d899be80bc))
+
+### 其它
+
+- stash ([`9eedd33`](https://github.com/xlbbb-cn/ai-chat/commit/9eedd33aeb00993d5e5be64fa4d87bb4065e7571))
+
+**完整对比**：[v3.18.2...v3.18.5](https://github.com/xlbbb-cn/ai-chat/compare/v3.18.2...v3.18.5)
+
 ## [v3.18.2](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.18.2) — 2026-12-29
 
 ### 新增
@@ -876,38 +1019,3 @@ npm run changelog -- --from <上一个 tag> --to <本次 tag> --details --write
   - Four edges no longer exist and are tightened away: `ipc -> webview_menu`, `notify -> webview_menu` (merged into `platform/windows/context_menu.rs`), `tools -> executable`, `window -> util`.
 
 **完整对比**：[v3.15.7...v3.16.0](https://github.com/xlbbb-cn/ai-chat/compare/v3.15.7...v3.16.0)
-
-## [v3.15.7](https://github.com/xlbbb-cn/ai-chat/releases/tag/v3.15.7) — 2026-12-16
-
-### 新增
-
-- **ui**: a picture in a reply is capped, then opened whole ([`ba83dc2`](https://github.com/xlbbb-cn/ai-chat/commit/ba83dc268ee16ca5a33dcfdc948d69634cf3a00e))
-
-### 修复
-
-- **ui**: the MCP description cap shares a row with the failure limit in Settings ([`8ddc6aa`](https://github.com/xlbbb-cn/ai-chat/commit/8ddc6aa861cd3f261bba338e6f1abcf783fa0fc4))
-- **db**: the file checks itself at launch, and damage costs a read, not the transcript ([`49b45d8`](https://github.com/xlbbb-cn/ai-chat/commit/49b45d872673d5012e2aac8ccb759241f6f7bbeb))
-  - A damaged archive now costs a slower read. `archive_missing` becomes `archive_unusable`: the fallback this module promises ("every reader falls back to the row when an anchor is missing") now also answers for an archive that is *there and unreadable* — `SQLITE_CORRUPT`, `NOTADB`, an I/O error — not only for one that is absent. `insert_history_row` hands the projection error back instead of returning it and runs the projection inside its own `SAVEPOINT`, so a failing statement cannot refuse the enclosing `COMMIT`; `save_history` / `save_turn_transcript` log it as a `WARN` that says the row is stored, `project_session` and the launch backfill stop quietly on an unwritable archive instead of propagating.
-  - A launch checks the file and repairs the one thing this build can rebuild. `db::heal_archive` runs `PRAGMA quick_check` on the launch pass's own blocking thread: sound → nothing happens; a complaint confined to the four archive tables → `WARN` naming it and how many rows were re-projected; a complaint that survives → `ERROR` saying the damage is outside the archive. The tables are unregistered through `PRAGMA writable_schema` (`DELETE FROM sqlite_master`, indexes matched by `tbl_name`), never `DROP`ped — a drop walks the damaged b-tree to move its pages to the free list and fails with the very error being repaired, measured on the real incident file — so the damaged pages merely become unreachable. A file below 256 MB is `VACUUM`ed on the spot to reclaim them; above it the launch pass's compaction owns the rewrite.
-
-### 性能
-
-- **mcp**: a server's schema cost is measured, capped on request, and both knobs reach Settings ([`04d3a35`](https://github.com/xlbbb-cn/ai-chat/commit/04d3a3527bf3a6f82c487608b9f66d2bec3a7209))
-  - Metering. `build_turn_tools` folds every enabled server's adapted function entries into `McpSchemaCost { tools, tokens, chars }` (`schema_cost_of` / `schema_cost`; `tokens` is `estimate_text_tokens` over the entry JSON, the same yardstick `estimate_prompt_tokens` uses), keeps the map in `AppState::mcp_schema_costs` and logs one INFO line when it changes. The MCP panel reads it (`get_mcp_schema_costs`, also bridged at `Level::Read`) and prints "N tools · ≈ X tokens per request" under the transport line. Measured here: the firecrawl server (44 tools) cost ~30K tokens of schema on every request against four calls in 1,976 requests.
-  - Slimming. `config.mcp_description_max_chars` (`None` = off, default) caps every `description` in an MCP tool's schema — whitespace folded, cut at a sentence/word boundary with an ellipsis, deterministic — while names, types, enums and required lists stay. `adapt_tool_for_llm` grew a 4th argument; engine, sub-agent helper and `mcp_self` callers updated. Switching it changes the `tools` array once (`prefix_break = tools`).
-  - Settings → Advanced now edits both knobs: `reasoning_replay_keep_rounds` (empty = off) and `mcp_description_max_chars` (empty = off, placeholder 400), with en/zh strings.
-- **prompt**: the estimate counts reasoning, a miss names its break, old reasoning stops riding along ([`c3ca7dc`](https://github.com/xlbbb-cn/ai-chat/commit/c3ca7dc0ea0f6ea6199e640d3fcbd32e8144bbaf))
-  - The estimate counts reasoning. `estimate_prompt_tokens` and `security::body_accounting` now add `reasoning_content`, which a thinking model replays into every later round: leaving it out put the recorded `prompt_estimate` 1.61x below the provider's `prompt_tokens` across 1,060 DeepSeek requests (glm-5.4, which sends no reasoning back, sat at 0.93x), so the 0.9 pre-check fired only past the window it guards. The pre-check then applies a measured scale — `next_prompt_scale` folds each response's reported `prompt_tokens` over the estimate of that same request into an EWMA and `scaled_estimate` applies it, clamped to 0.8–2.5.
-  - A cache miss names the block that broke it. `prompt_shape` fingerprints `tools` and every message (FNV-1a) and `first_prefix_break` compares a round's shape with the previous round of the same session: the result rides in the new `api_requests.prefix_break` column (`tools` / `system@0` = whole cache gone, `<kind>@<index>`, `truncated@<n>`, `model`, `cold`, NULL = pure append, the cache-hit case) and in the `llm_api` interaction metadata, and a hit ratio below 0.9 with a named non-`cold` break logs a `WARN`. The baseline is `AppState::prompt_shapes` — in memory, 32 sessions.
-  - Old reasoning stops riding along (`config.reasoning_replay_keep_rounds`, `None` = off by default): `trim_old_reasoning` blanks the `reasoning_content` of assistant messages older than the newest `k` rounds — to `""`, never removed, because a provider that requires the key rejects the message without it — gated at a 60K-token estimate and 20K blankable characters, so the prefix re-prefill a cut costs is batched (~every 8 rounds) instead of paid every round. Cuts show up as `assistant@<index>` in `prefix_break`.
-- **transcript**: read a turn from storage, through a turn archive ([`0587523`](https://github.com/xlbbb-cn/ai-chat/commit/0587523b62e76c193c9a0283d7d5c24a1505229c))
-  - Each finished turn is archived at turn end into four new tables — `turn_message` (the anchor), `turn_reasoning` (chars + the tail the closed card peeks at), `turn_toolcall` (one row per call) and `turn_context` (injections, attachments, usage, loaded skills). Written in the same transaction as the history row, deleted with it, re-projected by a fork, swept by compaction, backfilled at launch. `history` is not altered — four `CREATE TABLE IF NOT EXISTS` and nothing else, so an older build sharing the file ignores the archive and every reader falls back to the row when an anchor is missing.
-  - The page carries `reasoning_chars`/`reasoning_peek` instead of the trace and `tool_calls_digest`/`tool_calls_last` instead of the call list; the stored text arrives on the first open (`load_row_reasoning`, `load_row_tool_calls`).
-  - `query_turn_context` stops inflating a call list that cannot produce a skill: a row with an anchor and no `loaded_skills` reads the column as NULL, a row without an anchor keeps its own list.
-  - Both collapsed cards stop mounting their bodies — a closed `<details>` keeps its children in the DOM, so the thinking markdown and the tool `<ul>` render only while open.
-
-### 杂项
-
-- bump version to 3.15.7 ([`6179a5a`](https://github.com/xlbbb-cn/ai-chat/commit/6179a5a9ec052e08839bc7f41df375f263678317))
-
-**完整对比**：[v3.15.6...v3.15.7](https://github.com/xlbbb-cn/ai-chat/compare/v3.15.6...v3.15.7)
