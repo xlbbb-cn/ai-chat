@@ -372,3 +372,21 @@ export interface AgentThreadView {
   total: number;
 }
 
+/**
+ * `agent-mbus-route` (PATCH v2.26): one ephemeral event on an mbus route —
+ * stream deltas, thread rows, turn boundaries, rewinds. The route
+ * `thread:<agent_id>` carries one sub-agent's live output; nothing here is
+ * persisted (the thread rows are), counted or delivered to a peer's inbox.
+ */
+export interface AgentMbusRouteEvent {
+  session_id: string;
+  /** `thread:<agent_id>` — see `threadRoute()` in `api/agents.ts`. */
+  route: string;
+  agent_id: string;
+  kind: "token" | "reasoning" | "row" | "turn-start" | "turn-end" | "rewind";
+  token?: string;
+  /** A `get_agent_thread` row, for `kind === "row"`. */
+  row?: AgentThreadMessage;
+  error?: string;
+}
+

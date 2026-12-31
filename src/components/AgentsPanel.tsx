@@ -7,6 +7,7 @@ import {
 } from "../api";
 import type {
   AgentMention,
+  AgentMbusRouteEvent,
   AgentThreadView,
   AgentType,
   AgentTranscriptTask,
@@ -17,6 +18,7 @@ import type {
   AgentOrchestration,
 } from "../types";
 import { useI18n, type MessageKey } from "../i18n";
+import { listen } from "../api/events";
 import {
   FontAwesomeIcon,
   faAnglesLeft,
@@ -1217,6 +1219,42 @@ export function AgentsPanel({
       })
       .finally(() => setThreadLoading((prev) => ({ ...prev, [agentId]: false })));
   }
+
+  // Live rows on the agent thread route (PATCH v2.26): a row appended by a
+  // running chat turn or task run lands in the panel's thread block without a
+  // reopen. Tokens are ignored here — the block draws rows, not drafts.
+  useEffect(() => {
+    let disposed = false;
+    const unlisten: Array<() => void> = [];
+    listen<AgentMbusRouteEvent>("agent-mbus-route", (event) => {
+      const payload = event.payload;
+      if (!payload || payload.kind !== "row" || !payload.row) return;
+      if (payload.session_id && sessionId && payload.session_id !== sessionId) return;
+      const row = payload.row;
+      setAgentThreads((prev) => {
+        const view = prev[payload.agent_id];
+        if (!view) return prev;
+        if (view.messages.some((message) => message.id === row.id)) return prev;
+        return {
+          ...prev,
+          [payload.agent_id]: {
+            ...view,
+            messages: [...view.messages, row],
+            total: view.total + 1,
+          },
+        };
+      });
+    })
+      .then((un) => {
+        if (disposed) un();
+        else unlisten.push(un);
+      })
+      .catch((error) => console.error("Failed to listen for agent thread rows:", error));
+    return () => {
+      disposed = true;
+      for (const un of unlisten) un();
+    };
+  }, [sessionId]);
 
   /**
    * One stored thread message → the compact log rows the panel draws: the

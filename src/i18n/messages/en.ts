@@ -1947,6 +1947,9 @@ const en = {
     send: "Send",
     you: "You",
     planner: "Planner",
+    streaming: "Generating…",
+    thinking: "thinking · {count} chars",
+    turnFailed: "The turn failed: {error}",
   },
 } as const;
 

@@ -457,20 +457,73 @@ fn append_chat_row(
         return 0;
     };
     let role = message["role"].as_str().unwrap_or("assistant");
+    let meta = json!({ "session_id": session_id });
     match append_thread_message(
         &db,
         agent_id,
         role,
         kind,
         message,
-        Some(&json!({ "session_id": session_id })),
+        Some(&meta),
     ) {
-        Ok(id) => id,
+        Ok(id) => {
+            // The row fans out on the agent's thread route the moment it
+            // lands (PATCH v2.26): the room / thread block append it without
+            // a reload.
+            super::mbus::route_row(
+                app,
+                session_id,
+                agent_id,
+                super::mbus::thread_row_value(id, role, kind, message, Some(&meta)),
+            );
+            id
+        }
         Err(err) => {
             super::log_agent_event(app, "WARN", format!("agent chat thread append failed: {err}"));
             0
         }
     }
+}
+
+/// Append the hand-off (`final`) row of a task run and fan it out on the
+/// agent's thread route (PATCH v2.26). Returns the row id (`0` = a storage
+/// failure left the report unrouted).
+pub(crate) fn append_task_final_row(
+    app: &tauri::AppHandle,
+    session_id: &str,
+    agent_id: &str,
+    task_id: &str,
+    content: &str,
+) -> i64 {
+    let message = json!({ "role": "assistant", "content": content });
+    let meta = json!({ "task_id": task_id, "session_id": session_id });
+    let state = app.state::<AppState>();
+    let id = match state.db.lock() {
+        Ok(db) => match append_thread_message(
+            &db,
+            agent_id,
+            "assistant",
+            "final",
+            &message,
+            Some(&meta),
+        ) {
+            Ok(id) => id,
+            Err(err) => {
+                super::log_agent_event(app, "WARN", format!("agent thread append failed: {err}"));
+                0
+            }
+        },
+        Err(_) => 0,
+    };
+    if id > 0 {
+        super::mbus::route_row(
+            app,
+            session_id,
+            agent_id,
+            super::mbus::thread_row_value(id, "assistant", "final", &message, Some(&meta)),
+        );
+    }
+    id
 }
 
 /// One private chat turn (PATCH v2.24): the user's message lands as a `chat`
@@ -481,9 +534,11 @@ fn append_chat_row(
 /// `compress_thread_if_needed`.
 ///
 /// Serialized with task runs by the per-agent lock. `send_agent_chat` spawns
-/// this detached: the composer returns at once and the room / thread block
-/// pick the reply up on their next refresh. The closing answer is a `final`
-/// row; every intermediate assistant / tool message is a `run` row.
+/// this detached: the composer returns at once, and the reply streams to the
+/// UI on the agent's mbus route (`agent-mbus-route`: turn-start, token /
+/// reasoning deltas, row, turn-end — PATCH v2.26) instead of through a poll.
+/// The closing answer is a `final` row; every intermediate assistant / tool
+/// message is a `run` row.
 pub(crate) async fn run_agent_chat_turn(
     app: &tauri::AppHandle,
     client: &reqwest::Client,
@@ -497,35 +552,49 @@ pub(crate) async fn run_agent_chat_turn(
     use std::sync::atomic::Ordering;
 
     let _lock = lock_agent_thread(&agent.id).await;
+    let route = super::mbus::thread_route(&agent.id);
 
     // The user's row first — the message is part of the thread whether or not
     // the model ends up answering.
     let chat_row = json!({ "role": "user", "content": text });
-    let (mut summary, mut working_memory, mut thread_ids) = {
+    let chat_meta = json!({ "session_id": session_id });
+    let prepared = {
         let state = app.state::<AppState>();
         let Ok(db) = state.db.lock() else {
             return;
         };
-        let prepared = ensure_thread(&db, agent)
-            .and_then(|_| {
-                append_thread_message(
-                    &db,
-                    &agent.id,
-                    "user",
-                    "chat",
-                    &chat_row,
-                    Some(&json!({ "session_id": session_id })),
-                )
-            })
-            .and_then(|_| load_run_window(&db, &agent.id));
-        match prepared {
-            Ok(loaded) => loaded,
-            Err(err) => {
-                super::log_agent_event(app, "WARN", format!("agent chat thread prep failed: {err}"));
-                return;
-            }
+        ensure_thread(&db, agent).and_then(|_| {
+            let chat_id = append_thread_message(
+                &db,
+                &agent.id,
+                "user",
+                "chat",
+                &chat_row,
+                Some(&chat_meta),
+            )?;
+            let (summary, messages, ids) = load_run_window(&db, &agent.id)?;
+            Ok((chat_id, summary, messages, ids))
+        })
+    };
+    let (chat_id, mut summary, mut working_memory, mut thread_ids) = match prepared {
+        Ok(loaded) => loaded,
+        Err(err) => {
+            super::log_agent_event(app, "WARN", format!("agent chat thread prep failed: {err}"));
+            return;
         }
     };
+    // The user's row and the turn start go out on the thread route at once:
+    // the room draws the message the moment it lands, then the streaming
+    // draft (PATCH v2.26).
+    if chat_id > 0 {
+        super::mbus::route_row(
+            app,
+            session_id,
+            &agent.id,
+            super::mbus::thread_row_value(chat_id, "user", "chat", &chat_row, Some(&chat_meta)),
+        );
+    }
+    super::mbus::route_turn_start(app, session_id, &agent.id);
 
     let agent_tool_ids = super::sub_agent_tool_ids(agent);
     let mut workspace_context = String::new();
@@ -584,6 +653,7 @@ pub(crate) async fn run_agent_chat_turn(
         agent_id: &agent.id,
     };
 
+    let mut turn_error: Option<String> = None;
     for _round in 0..CHAT_TURN_MAX_ROUNDS {
         if cancelled.load(Ordering::SeqCst) {
             break;
@@ -634,8 +704,10 @@ pub(crate) async fn run_agent_chat_turn(
         );
 
         // No task events: a chat turn is not a mission task, so the activity
-        // panel must not grow a card for it. The thread rows are the record;
-        // the UI refreshes the thread on its own.
+        // panel must not grow a card for it. The reply streams on the agent's
+        // mbus route (PATCH v2.26) — `route` takes precedence over
+        // token_event / reasoning_event in the stream layer — and every row
+        // lands on the same route; the UI subscribes to `agent-mbus-route`.
         let streamed = crate::llm_client::stream_llm_request(
             app,
             client,
@@ -649,8 +721,9 @@ pub(crate) async fn run_agent_chat_turn(
                 session_id: Some(session_id),
                 turn_id: None,
                 reasoning_event: None,
+                route: Some((&route, &agent.id)),
                 emit_usage: false,
-                emit_tokens: false,
+                emit_tokens: true,
                 emit_errors: false,
                 usage_max_tokens: None,
                 headers: &headers,
@@ -663,6 +736,7 @@ pub(crate) async fn run_agent_chat_turn(
             Ok(sr) => sr,
             Err(err) => {
                 super::log_agent_event(app, "WARN", format!("agent chat round failed: {err}"));
+                turn_error = Some(err);
                 break;
             }
         };
@@ -737,5 +811,37 @@ pub(crate) async fn run_agent_chat_turn(
             working_memory.push(tool_message);
             thread_ids.push(tool_id);
         }
+    }
+
+    // The turn is over (answered, cancelled or failed): the UI clears its
+    // streaming draft; `error` is shown under the thread when set.
+    super::mbus::route_turn_end(app, session_id, &agent.id, turn_error.as_deref());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_thread_route_id_and_row_shape() {
+        assert_eq!(
+            super::super::mbus::thread_route("reviewer"),
+            "thread:reviewer"
+        );
+        // The live row matches `get_agent_thread`'s row shape: id, role, kind,
+        // the message object, meta, and a blank created_at (the DB stamps it).
+        let row = super::super::mbus::thread_row_value(
+            7,
+            "user",
+            "chat",
+            &json!({ "role": "user", "content": "hi" }),
+            Some(&json!({ "session_id": "s1" })),
+        );
+        assert_eq!(row["id"], 7);
+        assert_eq!(row["role"], "user");
+        assert_eq!(row["kind"], "chat");
+        assert_eq!(row["message"]["content"], "hi");
+        assert!(row["meta"].as_str().unwrap().contains("s1"));
+        assert_eq!(row["created_at"], "");
     }
 }

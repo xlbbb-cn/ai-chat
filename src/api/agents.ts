@@ -77,11 +77,17 @@ export async function getAgentThread(
   return invoke("get_agent_thread", { agentId, limit });
 }
 
+/** The mbus route id of one sub-agent's thread (`agent-mbus-route`). */
+export function threadRoute(agentId: string): string {
+  return `thread:${agentId}`;
+}
+
 /**
  * Private chat to one sub-agent (PATCH v2.24): the message becomes a `chat`
  * row of the agent's thread and a chat turn runs on that thread context. The
- * call returns as soon as the turn is queued — refresh `getAgentThread` for
- * the reply. Only `llm` agents hold a thread.
+ * call returns as soon as the turn is queued; the reply streams on the
+ * agent's mbus route (`agent-mbus-route`, PATCH v2.26) and its rows land in
+ * the thread. Only `llm` agents hold a thread.
  */
 export async function sendAgentChat(
   agentId: string,

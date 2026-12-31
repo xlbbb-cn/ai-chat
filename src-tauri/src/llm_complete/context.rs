@@ -1209,6 +1209,7 @@ impl ContextCompressor<'_> {
                 session_id: None,
                 turn_id: None,
                 reasoning_event: None,
+                route: None,
                 emit_usage: false,
                 emit_tokens: false,
                 emit_errors: false,

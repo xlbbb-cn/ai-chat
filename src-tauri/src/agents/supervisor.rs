@@ -379,6 +379,7 @@ async fn run_activation(
                 session_id: None,
                 turn_id: None,
                 reasoning_event: None,
+                route: None,
                 emit_usage: false,
                 usage_max_tokens: None,
                 headers,

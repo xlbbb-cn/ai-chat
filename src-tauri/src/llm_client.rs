@@ -411,6 +411,12 @@ pub struct StreamOptions<'a> {
     /// own event so the task row can show a live "thinking" line while the
     /// model reasons — without leaking that text into the chat transcript.
     pub reasoning_event: Option<&'a str>,
+    /// When set, content and reasoning deltas are routed onto an mbus route
+    /// (`(route, agent_id)` → `agent-mbus-route`, kind `token` / `reasoning`)
+    /// instead of `token_event` / `reasoning_event` payloads, and a retry
+    /// rewind goes out as a `rewind` route event (PATCH v2.26). A thread chat
+    /// turn streams its reply this way; every other caller leaves it `None`.
+    pub route: Option<(&'a str, &'a str)>,
     /// Emit `chat-usage` and populate prompt/completion token counts.
     pub emit_usage: bool,
     /// Emit content deltas on `token_event`. The planner supervisor turns this
@@ -948,7 +954,18 @@ pub(crate) fn process_stream_chunk(
         if let Some(sink) = opts.progress {
             sink.append_reasoning(reasoning);
         }
-        if let Some(event) = opts.reasoning_event {
+        if let Some((route, agent_id)) = opts.route {
+            // A routed stream (PATCH v2.26): the delta goes out on the mbus
+            // route as a `reasoning` event instead of a task / chat event.
+            crate::agents::mbus::route_token(
+                &app,
+                opts.session_id.unwrap_or(""),
+                route,
+                agent_id,
+                "reasoning",
+                reasoning,
+            );
+        } else if let Some(event) = opts.reasoning_event {
             if let Some(task_id) = opts.task_id {
                 crate::events::emit(
                     &app,
@@ -995,7 +1012,16 @@ pub(crate) fn process_stream_chunk(
             sink.append_content(token);
         }
         if opts.emit_tokens {
-            if let Some(task_id) = opts.task_id {
+            if let Some((route, agent_id)) = opts.route {
+                crate::agents::mbus::route_token(
+                    &app,
+                    opts.session_id.unwrap_or(""),
+                    route,
+                    agent_id,
+                    "token",
+                    token,
+                );
+            } else if let Some(task_id) = opts.task_id {
                 crate::events::emit(
                     &app,
                     opts.token_event,
@@ -1253,6 +1279,12 @@ pub(crate) fn announce_stream_retry(
     content: &str,
     reasoning: &str,
 ) {
+    // A routed stream (PATCH v2.26) gets its own rewind on the route; the main
+    // chat's `chat-retry` event is never sent for it.
+    if let Some((route, agent_id)) = opts.route {
+        crate::agents::mbus::route_rewind(&app, opts.session_id.unwrap_or(""), route, agent_id);
+        return;
+    }
     // Main chat only: sub-agent tokens land in task rows that have no clear
     // event, and UI-less callers (summaries, planner) have nothing to clear.
     if opts.task_id.is_none() && opts.emit_tokens {
@@ -1942,6 +1974,7 @@ pub(crate) async fn stream_request(
             session_id,
             turn_id,
             reasoning_event: Some(crate::events::CHAT_REASONING_TOKEN),
+            route: None,
             emit_usage: true,
             emit_tokens: true,
             emit_errors: true,

@@ -1790,6 +1790,9 @@ const zhCN: Messages = {
     send: "发送",
     you: "你",
     planner: "规划器",
+    streaming: "生成中…",
+    thinking: "思考中 · {count} 字",
+    turnFailed: "本轮失败：{error}",
   },
 };
 

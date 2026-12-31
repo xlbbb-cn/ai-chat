@@ -434,3 +434,21 @@
         animation: none;
     }
 }
+
+/* Live stream draft of a chat turn (PATCH v2.26): an assistant entry drawn
+   under the persisted rows until the turn's own row lands. */
+.agent-room-stream {
+    margin-top: 4px;
+}
+
+.agent-room-stream .agent-conversation-text {
+    white-space: pre-wrap;
+}
+
+.agent-room-turn-error {
+    margin-top: 4px;
+    font-size: 11px;
+    line-height: 16px;
+    color: var(--c-danger);
+    overflow-wrap: anywhere;
+}

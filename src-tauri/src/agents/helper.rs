@@ -581,18 +581,10 @@ fn finish_agent_run(
         .as_ref()
         .map(|mission| mission.mission_accomplished)
         .unwrap_or(false);
-    // The hand-off text becomes the thread's final row: the thread ends where
-    // this run's report ends (PATCH v2.23).
-    if let Ok(db) = app.state::<AppState>().db.lock() {
-        let _ = super::thread::append_thread_message(
-            &db,
-            &agent.id,
-            "assistant",
-            "final",
-            &json!({ "role": "assistant", "content": final_content }),
-            Some(&json!({ "task_id": task.id, "session_id": session_id })),
-        );
-    }
+    // The hand-off text becomes the thread's final row — the thread ends
+    // where this run's report ends, and the row fans out on the thread route
+    // (PATCH v2.26).
+    super::thread::append_task_final_row(app, session_id, &agent.id, &task.id, &final_content);
     crate::events::emit(
         &app,
         crate::events::AGENT_TASK_DONE,
@@ -912,6 +904,7 @@ pub(crate) async fn run_llm_agent_body(
                     });
                     let id = append_thread_message_best_effort(
                         app,
+                        session_id,
                         &agent.id,
                         "mbus",
                         &injected,
@@ -1034,6 +1027,7 @@ pub(crate) async fn run_llm_agent_body(
                 // Live "thinking" line on the task row. The reasoning text is
                 // never persisted in the mission report; only the UI shows it.
                 reasoning_event: Some(crate::events::AGENT_TASK_REASONING),
+                route: None,
                 emit_usage: false,
                 emit_tokens: true,
                 // A sub-agent request failure must not emit `chat-error`: the
@@ -1201,18 +1195,18 @@ pub(crate) async fn run_llm_agent_body(
                         let state = app.state::<AppState>();
                         if let Ok(db) = state.db.lock() {
                             let _ = save_mission_final_report(&db, &mission_id, &final_content);
-                            // The thread's final row: the answer this task
-                            // hands back. The narration copy above was never
-                            // persisted (id 0), so this is the only row.
-                            let _ = super::thread::append_thread_message(
-                                &db,
-                                &agent.id,
-                                "assistant",
-                                "final",
-                                &json!({ "role": "assistant", "content": final_content }),
-                                Some(&json!({ "task_id": task.id, "session_id": session_id })),
-                            );
                         }
+                        // The thread's final row: the answer this task hands
+                        // back. The narration copy above was never persisted
+                        // (id 0), so this is the only row — and it fans out on
+                        // the thread route (PATCH v2.26).
+                        super::thread::append_task_final_row(
+                            app,
+                            session_id,
+                            &agent.id,
+                            &task.id,
+                            &final_content,
+                        );
 
                         let summary: String = final_content.chars().take(200).collect();
                         crate::events::emit(
@@ -1241,7 +1235,7 @@ pub(crate) async fn run_llm_agent_body(
                     // Not the final answer yet: keep this round as narration.
                     if let Some(message) = narration {
                         let id = append_thread_message_best_effort(
-                            app, &agent.id, "run", &message, None,
+                            app, session_id, &agent.id, "run", &message, None,
                         );
                         if let Some(last) = thread_ids.last_mut() {
                             *last = id;
@@ -1280,7 +1274,14 @@ pub(crate) async fn run_llm_agent_body(
                     assistant_msg["reasoning_content"] = json!(reasoning_content.as_str());
                 }
                 let assistant_id =
-                    append_thread_message_best_effort(app, &agent.id, "run", &assistant_msg, None);
+                    append_thread_message_best_effort(
+                        app,
+                        session_id,
+                        &agent.id,
+                        "run",
+                        &assistant_msg,
+                        None,
+                    );
                 working_memory.push(assistant_msg);
                 thread_ids.push(assistant_id);
 
@@ -1586,6 +1587,7 @@ pub(crate) async fn run_llm_agent_body(
                     });
                     let tool_id = append_thread_message_best_effort(
                         app,
+                        session_id,
                         &agent.id,
                         "run",
                         &tool_message,
@@ -1661,6 +1663,7 @@ fn record_agent_interaction(
 /// summary never claims coverage of a row that does not exist.
 fn append_thread_message_best_effort(
     app: &AppHandle,
+    session_id: &str,
     agent_id: &str,
     kind: &str,
     message: &Value,
@@ -1672,7 +1675,17 @@ fn append_thread_message_best_effort(
         return 0;
     };
     match super::thread::append_thread_message(&db, agent_id, role, kind, message, meta) {
-        Ok(id) => id,
+        Ok(id) => {
+            // The row fans out on the agent's thread route (PATCH v2.26):
+            // a room's private pane appends it live.
+            super::mbus::route_row(
+                app,
+                session_id,
+                agent_id,
+                super::mbus::thread_row_value(id, role, kind, message, meta),
+            );
+            id
+        }
         Err(err) => {
             log_agent_event(app, "WARN", format!("agent thread append failed: {err}"));
             0
@@ -1710,17 +1723,10 @@ pub(crate) fn finalize_mission_task(
     let state = app.state::<AppState>();
     if let Ok(db) = state.db.lock() {
         let _ = mark_mission_accomplished(&db, mission_id, Some(&content));
-        // Planner-ended / pre-flagged runs close here: the hand-off text is
-        // the thread's final row (PATCH v2.23).
-        let _ = super::thread::append_thread_message(
-            &db,
-            &agent.id,
-            "assistant",
-            "final",
-            &json!({ "role": "assistant", "content": content }),
-            Some(&json!({ "task_id": task.id, "session_id": session_id })),
-        );
     }
+    // Planner-ended / pre-flagged runs close here: the hand-off text is the
+    // thread's final row, fanned out on the thread route (PATCH v2.26).
+    super::thread::append_task_final_row(app, session_id, &agent.id, &task.id, &content);
 
     let summary: String = content.chars().take(200).collect();
     crate::events::emit(

@@ -1,20 +1,32 @@
 /**
- * The meeting room (PATCH v2.24): one mission's sub-agents as seats, the group
- * channel (mbus topic log) and each seat's private thread.
+ * The meeting room (PATCH v2.24; live over the mbus route since v2.26): one
+ * mission's sub-agents as seats, the group channel (mbus topic log) and each
+ * seat's private thread.
  *
  * Data: seats and the bus come from `list_agent_missions` (filtered by
  * `bus_id`) and `list_mission_bus_messages`; a private thread is the agent's
  * P2 thread (`get_agent_thread`) drawn by the shared `AgentThreadLog`.
+ *
+ * Live (PATCH v2.26), no polling:
+ *   - `agent-mbus-route` on the agent's thread route (`thread:<agent_id>`):
+ *     `turn-start` opens a draft, `token` / `reasoning` feed it, `rewind`
+ *     drops it for the retry, `row` appends the persisted thread row, and
+ *     `turn-end` closes the draft (carrying the failure when it failed).
+ *   - `agent-mbus-message` — a message recorded on this room's bus reloads
+ *     the topic log.
+ *   - `agent-task-*` — a task event of this session reloads the seats
+ *     (mission rows are the source of seat state).
  *
  * Composer (P4):
  *   - 群聊 → `publish_room_message`: the user posts to the always-subscribed
  *     `broadcast` topic as the synthetic `user` sender; peers subscribed and
  *     able to receive now get it in their next inbox drain.
  *   - 私聊 → `send_agent_chat`: the message becomes a `chat` row of that
- *     agent's thread and a chat turn runs on it (detached; the poll picks the
- *     reply up).
+ *     agent's thread and a chat turn runs on it (its answer streams on the
+ *     thread route).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "../api/events";
 import {
   getAgentThread,
   listAgentMissions,
@@ -24,7 +36,10 @@ import {
 } from "../api";
 import type {
   AgentBusMessage,
+  AgentMbusMessageEvent,
+  AgentMbusRouteEvent,
   AgentMissionSnapshot,
+  AgentThreadMessage,
   AgentThreadView,
   SubAgent,
 } from "../types";
@@ -35,6 +50,27 @@ import "./AgentRoomPanel.css";
 
 /** The user's group channel: every peer is subscribed to mbus `broadcast`. */
 const ROOM_TOPIC = "broadcast";
+
+/** Task events that can change a seat's state — each reloads the mission rows. */
+const SEAT_EVENTS = [
+  "agent-task-start",
+  "agent-task-done",
+  "agent-task-error",
+  "agent-task-skipped",
+  "agent-task-state",
+  "agent-aggregate-done",
+  "agent-plan-start",
+];
+
+/** The streaming draft of one chat turn (fed by the thread route). */
+interface LiveTurn {
+  active: boolean;
+  text: string;
+  reasoningChars: number;
+  error: string | null;
+}
+
+const IDLE_TURN: LiveTurn = { active: false, text: "", reasoningChars: 0, error: null };
 
 interface Props {
   sessionId: string;
@@ -106,10 +142,13 @@ export function AgentRoomPanel({ sessionId, busId, agents, onClose }: Props) {
   const [activeSeat, setActiveSeat] = useState<string>("room");
   const [threads, setThreads] = useState<Record<string, AgentThreadView | null>>({});
   const [threadLoading, setThreadLoading] = useState(false);
+  /** The streaming draft of each agent's current chat turn (thread route). */
+  const [streams, setStreams] = useState<Record<string, LiveTurn>>({});
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
   const listRef = useRef<HTMLOListElement | null>(null);
+  const threadRef = useRef<HTMLDivElement | null>(null);
 
   const loadMissions = useCallback(async () => {
     try {
@@ -174,21 +213,162 @@ export function AgentRoomPanel({ sessionId, busId, agents, onClose }: Props) {
     void loadBus(busMissionId);
   }, [loadBus, busMissionId]);
 
-  // Two-second poll, same cadence as the Missions monitor: bus traffic and
-  // thread rows land in SQLite while the batch (or a chat turn) runs.
+  // Opening a seat loads its thread; later rows arrive on the thread route.
   useEffect(() => {
     if (activeSeat !== "room") {
       void loadThread(activeSeat);
     }
-    const interval = window.setInterval(() => {
-      void loadMissions();
-      void loadBus(busMissionId);
-      if (activeSeat !== "room") {
-        void loadThread(activeSeat);
+  }, [activeSeat, loadThread]);
+
+  // Live thread events on the mbus route (PATCH v2.26): deltas feed the draft
+  // of that agent's chat turn, `row` appends the persisted rows, turn events
+  // open and close the draft.
+  useEffect(() => {
+    let disposed = false;
+    const unlisten: Array<() => void> = [];
+    listen<AgentMbusRouteEvent>("agent-mbus-route", (event) => {
+      const payload = event.payload;
+      if (!payload || !payload.agent_id) return;
+      if (payload.session_id && payload.session_id !== sessionId) return;
+      const agentId = payload.agent_id;
+      switch (payload.kind) {
+        case "turn-start":
+          setStreams((prev) => ({
+            ...prev,
+            [agentId]: { active: true, text: "", reasoningChars: 0, error: null },
+          }));
+          break;
+        case "token": {
+          const token = payload.token ?? "";
+          if (!token) break;
+          setStreams((prev) => {
+            const cur = prev[agentId] ?? IDLE_TURN;
+            return {
+              ...prev,
+              [agentId]: { ...cur, active: true, text: cur.text + token },
+            };
+          });
+          break;
+        }
+        case "reasoning": {
+          const token = payload.token ?? "";
+          if (!token) break;
+          setStreams((prev) => {
+            const cur = prev[agentId] ?? IDLE_TURN;
+            return {
+              ...prev,
+              [agentId]: {
+                ...cur,
+                active: true,
+                reasoningChars: cur.reasoningChars + token.length,
+              },
+            };
+          });
+          break;
+        }
+        case "rewind":
+          setStreams((prev) => {
+            const cur = prev[agentId];
+            return cur ? { ...prev, [agentId]: { ...cur, text: "", reasoningChars: 0 } } : prev;
+          });
+          break;
+        case "row": {
+          const row: AgentThreadMessage | undefined = payload.row;
+          if (!row) break;
+          setThreads((prev) => {
+            const view = prev[agentId];
+            if (!view) return prev;
+            if (view.messages.some((message) => message.id === row.id)) return prev;
+            return {
+              ...prev,
+              [agentId]: { ...view, messages: [...view.messages, row], total: view.total + 1 },
+            };
+          });
+          if (row.role === "assistant") {
+            // The round's own text has landed as a row: the draft it was
+            // streaming is now redundant.
+            setStreams((prev) => {
+              const cur = prev[agentId];
+              return cur ? { ...prev, [agentId]: { ...cur, text: "", reasoningChars: 0 } } : prev;
+            });
+          }
+          break;
+        }
+        case "turn-end":
+          setStreams((prev) => {
+            return {
+              ...prev,
+              [agentId]: {
+                active: false,
+                text: "",
+                reasoningChars: 0,
+                error: payload.error ?? null,
+              },
+            };
+          });
+          if (agentId) {
+            void loadThread(agentId);
+          }
+          break;
+        default:
+          break;
       }
-    }, 2000);
-    return () => window.clearInterval(interval);
-  }, [activeSeat, busMissionId, loadMissions, loadBus, loadThread]);
+    })
+      .then((un) => {
+        if (disposed) un();
+        else unlisten.push(un);
+      })
+      .catch((error) => console.error("Failed to listen for the thread route:", error));
+    return () => {
+      disposed = true;
+      for (const un of unlisten) un();
+    };
+  }, [sessionId, loadThread]);
+
+  // Live bus traffic: a message recorded on this room's bus reloads the log
+  // (the event carries no row id — it is the trigger, the row is the record,
+  // same as the Missions monitor).
+  useEffect(() => {
+    let disposed = false;
+    const unlisten: Array<() => void> = [];
+    listen<AgentMbusMessageEvent>("agent-mbus-message", (event) => {
+      if (event.payload?.bus_id === busId) {
+        void loadBus(busMissionId);
+      }
+    })
+      .then((un) => {
+        if (disposed) un();
+        else unlisten.push(un);
+      })
+      .catch((error) => console.error("Failed to listen for the room bus:", error));
+    return () => {
+      disposed = true;
+      for (const un of unlisten) un();
+    };
+  }, [busId, busMissionId, loadBus]);
+
+  // Seat state comes from the mission rows; any task event of this session
+  // can change one, so reload them then. No polling.
+  useEffect(() => {
+    let disposed = false;
+    const unlisten: Array<() => void> = [];
+    for (const name of SEAT_EVENTS) {
+      listen<{ session_id?: string }>(name, (event) => {
+        const sid = event.payload?.session_id;
+        if (sid && sid !== sessionId) return;
+        void loadMissions();
+      })
+        .then((un) => {
+          if (disposed) un();
+          else unlisten.push(un);
+        })
+        .catch((error) => console.error("Failed to listen for task events:", error));
+    }
+    return () => {
+      disposed = true;
+      for (const un of unlisten) un();
+    };
+  }, [sessionId, loadMissions]);
 
   const groupMessages = useMemo(
     () => busMessages.filter((message) => message.target_kind === "topic"),
@@ -211,6 +391,13 @@ export function AgentRoomPanel({ sessionId, busId, agents, onClose }: Props) {
 
   const seat = seats.find((candidate) => candidate.id === activeSeat) ?? null;
   const threadView = activeSeat === "room" ? null : threads[activeSeat] ?? null;
+  const live = activeSeat === "room" ? IDLE_TURN : streams[activeSeat] ?? IDLE_TURN;
+
+  // Follow the newest row / streaming draft of the private thread.
+  useEffect(() => {
+    const scroller = threadRef.current;
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+  }, [activeSeat, threadView?.messages.length, live.text.length, live.reasoningChars]);
 
   async function handleSend(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -224,9 +411,10 @@ export function AgentRoomPanel({ sessionId, busId, agents, onClose }: Props) {
         setDraft("");
         void loadBus(busMissionId);
       } else {
+        // The chat turn appends the `chat` row and streams its answer on the
+        // thread route; the room listens and draws both.
         await sendAgentChat(activeSeat, text, sessionId);
         setDraft("");
-        void loadThread(activeSeat);
       }
     } catch (error) {
       setComposerError(String(error));
@@ -341,12 +529,30 @@ export function AgentRoomPanel({ sessionId, busId, agents, onClose }: Props) {
               ))}
             </ol>
           ) : (
-            <div className="agent-room-thread-scroll">
+            <div className="agent-room-thread-scroll" ref={threadRef}>
               <div
                 className="agent-conversation agent-room-thread-log"
                 id={`agent-thread-room-${activeSeat}`}
               >
                 <AgentThreadLog view={threadView} loading={threadLoading && !threadView} />
+                {live.active && (
+                  <div className="agent-conversation-entry text agent-room-stream">
+                    <span className="agent-conversation-kind">
+                      {t("agents.threadAssistant")}
+                    </span>
+                    <span className="agent-conversation-text">
+                      {live.text ||
+                        (live.reasoningChars > 0
+                          ? t("room.thinking", { count: live.reasoningChars })
+                          : t("room.streaming"))}
+                    </span>
+                  </div>
+                )}
+                {live.error && (
+                  <div className="agent-room-turn-error" role="alert">
+                    {t("room.turnFailed", { error: live.error })}
+                  </div>
+                )}
               </div>
             </div>
           )}

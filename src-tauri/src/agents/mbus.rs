@@ -2415,6 +2415,127 @@ pub(crate) fn list_mission_bus_messages(
     list_bus_messages(&db, &bus_id, limit.unwrap_or(200))
 }
 
+// ─── Routes: ephemeral fan-out to the UI (PATCH v2.26) ──────────────────────
+
+/// The route id of one sub-agent's thread: the agent's chat turns stream their
+/// answer here (`token` / `reasoning`), their rows land here as they are
+/// appended, and task runs fan their thread rows out on the same route.
+///
+/// A route is the bus's fan-out channel without the bus's bookkeeping: never
+/// persisted to `agent_bus_messages` (30 messages per bus — a token stream
+/// would not fit), never delivered to a peer's inbox, never counted against
+/// the message limits. The UI is the only subscriber.
+pub fn thread_route(agent_id: &str) -> String {
+    format!("thread:{agent_id}")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_route(
+    app: &AppHandle,
+    session_id: &str,
+    route: &str,
+    agent_id: &str,
+    kind: &str,
+    token: Option<&str>,
+    row: Option<Value>,
+    error: Option<&str>,
+) {
+    crate::events::emit(
+        app,
+        crate::events::AGENT_MBUS_ROUTE,
+        crate::events::AgentMbusRoute {
+            session_id: session_id.to_string(),
+            route: route.to_string(),
+            agent_id: agent_id.to_string(),
+            kind: kind.to_string(),
+            token: token.map(str::to_string),
+            row,
+            error: error.map(str::to_string),
+        },
+    );
+}
+
+/// A content (`token`) or `reasoning` delta on the route. The stream layer
+/// calls this per SSE delta; nothing is persisted — the thread rows are.
+pub fn route_token(
+    app: &AppHandle,
+    session_id: &str,
+    route: &str,
+    agent_id: &str,
+    kind: &str,
+    token: &str,
+) {
+    emit_route(app, session_id, route, agent_id, kind, Some(token), None, None);
+}
+
+/// One thread row in the shape `get_agent_thread` returns (id, role, kind,
+/// the message object, meta and created_at — the live row carries "" for the
+/// timestamp: the DB stamps it and the UI does not draw it).
+pub fn thread_row_value(
+    id: i64,
+    role: &str,
+    kind: &str,
+    message: &Value,
+    meta: Option<&Value>,
+) -> Value {
+    json!({
+        "id": id,
+        "role": role,
+        "kind": kind,
+        "message": message,
+        "meta": meta.map(|value| value.to_string()).unwrap_or_default(),
+        "created_at": "",
+    })
+}
+
+/// A thread row just appended to `agent_thread_messages`.
+pub fn route_row(app: &AppHandle, session_id: &str, agent_id: &str, row: Value) {
+    emit_route(
+        app,
+        session_id,
+        &thread_route(agent_id),
+        agent_id,
+        "row",
+        None,
+        Some(row),
+        None,
+    );
+}
+
+/// A chat turn started: the UI resets its draft and marks the thread live.
+pub fn route_turn_start(app: &AppHandle, session_id: &str, agent_id: &str) {
+    emit_route(
+        app,
+        session_id,
+        &thread_route(agent_id),
+        agent_id,
+        "turn-start",
+        None,
+        None,
+        None,
+    );
+}
+
+/// A chat turn ended; `error` carries the failure message when it failed.
+pub fn route_turn_end(app: &AppHandle, session_id: &str, agent_id: &str, error: Option<&str>) {
+    emit_route(
+        app,
+        session_id,
+        &thread_route(agent_id),
+        agent_id,
+        "turn-end",
+        None,
+        None,
+        error,
+    );
+}
+
+/// A retry rewound the partial stream: the UI drops its draft and lets the
+/// retry stream it again.
+pub fn route_rewind(app: &AppHandle, session_id: &str, route: &str, agent_id: &str) {
+    emit_route(app, session_id, route, agent_id, "rewind", None, None, None);
+}
+
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]

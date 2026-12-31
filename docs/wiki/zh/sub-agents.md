@@ -299,11 +299,12 @@ choices.0.message.content
 对话流里子智能体卡片（`kind === "agent"`）底部的「会议室」按钮打开**会议室**（agents 面板里的独立弹窗）：一次任务批（一个 mission / `bus_id`）的在座子智能体、群聊频道、各自的私聊线程，都在一个界面里。
 
 - **在座**（左列）：第一项是会议室群聊 `#broadcast`，其下每个 `agent_id` 一席（emoji、名字、状态灯、任务状态——来自本 `bus_id` 的 `list_agent_missions`，同一 agent 跑多任务去重）。
-- **群聊**（右列）：mbus 的 topic 记录（`list_mission_bus_messages` 过滤 `target_kind === "topic"`），`from_id: "user"` 的「你」用强调底色。房间每 2 秒刷新（和任务监视器同节奏）。
+- **群聊**（右列）：mbus 的 topic 记录（`list_mission_bus_messages` 过滤 `target_kind === "topic"`），`from_id: "user"` 的「你」用强调底色。房间不轮询：群聊由 `agent-mbus-message`（本 bus 的消息）刷新，座位由 `agent-task-*` 事件刷新。
+- **实时（PATCH v2.26，mbus route）**：私聊回合的流式输出走 `agent-mbus-route`（route id `thread:<agent_id>`）——`turn-start` / `token` / `reasoning` 画草稿，`row` 追加已落库的线程行（任务运行的线程行也走同一 route），`turn-end` 清草稿（失败带 error），`rewind` 为流层重试。route 事件不落 `agent_bus_messages`、不进 peer 收件箱、不计 bus 限额。
 - **私聊**：点一个座位 → 该子智能体的**线程**（P2 数据，`AgentThreadLog` 与面板里的「线程」块同一组件：摘要 + 消息行 + `上下文已压缩 · 覆盖到 #<id>` 分隔）。
 - **发送框**（P4）：
   - 群聊 → `publish_room_message(bus_id, "broadcast", 文本)`：以合成的 `user` 发送者发到 `#broadcast`（每个 peer 都默认订阅它）。能接收的订阅者在下一次收件箱排空时收到；没人订阅 / 总线已结束会直接把错误显示在输入框下方。
-  - 私聊 → `send_agent_chat(agent_id, 文本, session_id)`：消息作为 `chat` 行写进该 agent 的线程并触发一轮**私聊回合**（`run_agent_chat_turn`：同一把线程锁、线程窗口 + 摘要、agent 自己的 system prompt 与隔离后的工具；无 mission 工具、无快照、无 mbus、无 MCP；工具逐个执行）。回合是后台跑的，回复在之后的 2 秒轮询里出现（不会在活动面板里生成卡片）。仅 `llm` 子智能体有线程、能私聊。
+  - 私聊 → `send_agent_chat(agent_id, 文本, session_id)`：消息作为 `chat` 行写进该 agent 的线程并触发一轮**私聊回合**（`run_agent_chat_turn`：同一把线程锁、线程窗口 + 摘要、agent 自己的 system prompt 与隔离后的工具；无 mission 工具、无快照、无 mbus、无 MCP；工具逐个执行）。回合是后台跑的，回答流在 `agent-mbus-route`（`thread:<agent_id>`）上实时到达会议室，`turn-end` 收尾（不会在活动面板里生成卡片）。仅 `llm` 子智能体有线程、能私聊。
 
 ## 任务状态与监视器
 

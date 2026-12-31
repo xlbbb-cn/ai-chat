@@ -4332,6 +4332,49 @@ running it again change nothing on their own; a round opened by hand stays
 open across those status flips; focus lands on the toggle with the
 `--c-accent-text` ring.
 
+## PATCH v2.26 — the thread streams on an mbus route, not a poll
+
+User: 「回复靠轮询呈现，为什么不适用mbus 实现流式输出呢？mbus作为一个route」.
+
+A route is the bus's fan-out without the bus's bookkeeping: `agent-mbus-route`
+(`events::AGENT_MBUS_ROUTE`) carries one `AgentMbusRoute { session_id, route,
+agent_id, kind, token?, row?, error? }`, never persisted to
+`agent_bus_messages` (30 messages per bus — a token stream would not fit),
+never delivered to a peer's inbox, never counted against the message limits.
+The route id of a thread is `thread:<agent_id>` (`mbus::thread_route`); the
+meeting room and the Agents panel's thread block are the subscribers.
+
+- **Stream layer**: `StreamOptions.route: Option<(&str, &str)>` — when set,
+  `token` / `reasoning` deltas are emitted on `agent-mbus-route` instead of
+  `token_event` / `reasoning_event`, and a retry rewind goes out as `rewind`
+  (no `chat-retry` for a routed turn). A thread chat turn sets it
+  (`emit_tokens: true`, `reasoning_event: None`); the other five
+  `StreamOptions` call sites carry `route: None`.
+- **Chat turn** (`thread::run_agent_chat_turn`): the `chat` row and a
+  `turn-start` go out on the route at once; every appended row (chat / run /
+  final / tool) is routed as a `get_agent_thread`-shaped `row`; the turn closes
+  with `turn-end` (carrying the failure message when the round failed).
+- **Task runs**: `append_thread_message_best_effort` and the new
+  `thread::append_task_final_row` route every thread row (the `task` brief
+  precedes the run and stays unrouted; `run` / `mbus` / `final` rows fan out).
+- **Meeting room** (`AgentRoomPanel`): the 2s poll is gone. `agent-mbus-route`
+  drives the private thread — draft from `token` / `reasoning`, rows appended
+  on `row`, draft cleared on `turn-end` and when the round's assistant row
+  lands; the draft entry is `.agent-room-stream`, the failure
+  `.agent-room-turn-error`. `agent-mbus-message` reloads the topic log on a
+  message for this bus; `agent-task-*` events reload the seats. Listeners come
+  from `src/api/events.ts` (the frame-batched event envelope), not
+  `@tauri-apps/api/event`.
+- **Agents panel**: its thread block appends `row` route events to a loaded
+  thread (tokens are ignored there — the block draws rows, not drafts).
+- **i18n**: `room.streaming`, `room.thinking`, `room.turnFailed` (zh/en).
+
+Verified: `cargo test --lib agents::thread` 1 passed（新测
+`the_thread_route_id_and_row_shape`）与 `cargo test --lib agents::` 全过；全量
+`cargo test --lib` 的 2 个失败在另一会话的 `event_batch::tests::*`（与本次改动
+无关）；`tsc --noEmit` clean；`vitest run` 37 files / 433 passed；`vite build`
+OK.
+
 ## Do's and Don'ts
 
 ### Do

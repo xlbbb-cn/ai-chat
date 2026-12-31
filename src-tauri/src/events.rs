@@ -418,6 +418,10 @@ pub const AGENT_PLANNER_ACTION: &str = "agent-planner-action";
 pub const AGENT_PLANNER_TOKEN: &str = "agent-planner-token";
 pub const AGENT_MBUS_MESSAGE: &str = "agent-mbus-message";
 pub const AGENT_MBUS_DELIVERED: &str = "agent-mbus-delivered";
+/// The mbus route channel (PATCH v2.26): ephemeral events fanned out to the
+/// UI — stream tokens, thread rows, turn ends. Never persisted, never routed
+/// to a peer's inbox, never counted against the bus message limits.
+pub const AGENT_MBUS_ROUTE: &str = "agent-mbus-route";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AgentTaskStart {
@@ -489,6 +493,27 @@ pub struct AgentTaskTool {
 pub struct AgentAggregateDone {
     pub task_count: usize,
     pub session_id: String,
+}
+
+/// One event on an mbus route (PATCH v2.26). The route is the transport the
+/// UI subscribes to: `thread:<agent_id>` carries that agent's live stream
+/// (`token` / `reasoning` deltas, `rewind` on a retry, `turn-start` /
+/// `turn-end`) and the thread `row`s as they are appended.
+#[derive(Debug, Clone, Serialize)]
+pub struct AgentMbusRoute {
+    pub session_id: String,
+    /// `thread:<agent_id>` — see `agents::mbus::thread_route`.
+    pub route: String,
+    pub agent_id: String,
+    /// `token` | `reasoning` | `row` | `turn-start` | `turn-end` | `rewind`
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    /// A `get_agent_thread`-shaped row when `kind == "row"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 // ─── Evolution maintenance ───────────────────────────────────────────────────
